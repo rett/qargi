@@ -51,9 +51,33 @@ mkdir -p "$T/sctask"; cp -r "$T/good" "$T/sctask/out"; printf 'TASK: x\nSCOPE: i
 out=$($DA review check "$T/sctask/out" 2>&1); [ $? = 1 ] && echo "$out" | grep -q "outside SCOPE (internal/, docs/): man/a.1" && ok "the SCOPE of the run's task block is the limit, the manifest has none" || no "scope task block: $out"
 jq '.scope = ["internal/", "docs/", "man/"]' "$T/sctask/out/manifest.json" > "$T/sctask/m.json" && mv "$T/sctask/m.json" "$T/sctask/out/manifest.json"
 $DA review check "$T/sctask/out" 2>&1 | grep -q "outside SCOPE" && ok "a member's wider scope[] does not widen the task block's SCOPE" || no "scope task block wins"
-printf 'TASK: x\nSCOPE: none\n' > "$T/sctask/task.md"
+printf 'TASK: x\nSCOPE: none\n\nDONE: true\n' > "$T/sctask/task.md"
 out=$($DA review check "$T/sctask/out" 2>&1); [ $? = 0 ] && ok "a task block with SCOPE: none leaves the manifest's scope[] as the limit" || no "scope none: $out"
 $DA review check "$T/good" 2>&1 | grep -q "outside SCOPE" && no "a series with no scope was checked against one" || ok "without a recorded scope nothing is checked against one"
+
+# DONE: the line that ends the run's task block is the check the lead set; a DONE line in the task text is not it
+mkdir -p "$T/done"; cp -r "$T/good" "$T/done/out"
+printf 'BASE: main\nSCOPE: none\n\nTASK:\nx\nDONE: true\n\nDONE: bash tests/check.sh\n' > "$T/done/task.md"
+setdone() { jq --arg c "$2" --arg s "${3:-}" '.done.command = $c | if $s == "BLOCKED" then .status = $s | .commits = [] else . end' \
+  "$1/manifest.json" > "$1/m.json" && mv "$1/m.json" "$1/manifest.json"; }
+setdone "$T/done/out" 'bash tests/check.sh'
+out=$($DA review check "$T/done/out" 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -q 'DONE' <<<"$out" && ok "a manifest that quotes the DONE that ends the task block passes" || no "DONE match: rc=$rc $out"
+setdone "$T/done/out" 'true'
+out=$($DA review check "$T/done/out" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '^FAIL the manifest.s done.command (`true`) is not the DONE of the task block (`bash tests/check.sh`)' <<<"$out" \
+  && ok "a manifest whose done.command is another command than the block's DONE fails, both named (a DONE line in the task text is not the lead's)" || no "DONE mismatch: rc=$rc $out"
+# a block that does not end with its DONE line (the layout before the contract split, or one written by hand) is refused: the DONE comparison is never skipped
+printf 'ROLE: build (class write)\n\nABILITY:\nx\n\nTASK:\nx\n\nDONE: bash tests/check.sh\n\nBASE: main\nBASE_SHA: %s\nSCOPE: none\n\nCARD:\nx\n' "$BASE" > "$T/done/task.md"
+for c in 'bash tests/check.sh' true; do
+  setdone "$T/done/out" "$c"
+  out=$($DA review check "$T/done/out" 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q '^FAIL .*task block .* does not end with its .DONE: . line.*older or hand-written layout.*re-prepare the run' <<<"$out" \
+    && ok "a task block of the older layout is refused with the cause, done.command '$c'" || no "older layout, '$c': rc=$rc $out"
+done
+rm -rf "$T/done/out/patches"; setdone "$T/done/out" 'bash tests/check.sh' BLOCKED
+out=$($DA review check "$T/done/out" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '^FAIL .*does not end with its .DONE: . line' <<<"$out" && ok "a BLOCKED run with no commits is refused for a task block of the older layout too" || no "older layout, blocked: rc=$rc $out"
 
 # A wide single patch prompts substantive cohesion inspection.
 git reset -q --soft "$BASE"; mk "all the work" "everything" "2026-10-27T11:00:00"
