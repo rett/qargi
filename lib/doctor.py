@@ -13,6 +13,11 @@ The command does not fail on a finding: exit 0, or 1 with --strict when any chec
                  lead.context_window) and whether each model id the project's roles name is in it, and the model of the lead's own
                  session (the last turn of its transcript, read only): a model that is in neither warns, since its window is only
                  assumed and no percentage or compact advice is given for it. A lead model that cannot be determined is not a warning.
+  user-agents    a user-level agent file of a runtime that keeps agent files (the directory its definition's resources.agents.user_dir
+                 names) that bears the name of a registered member, which qargi's old flat registry left behind: the runtime may
+                 load it in a session with no project agents (a git worktree), so it drifts unseen. It says whether the file differs from the
+                 member file of each project that holds the member, and the two ways out (back it up and refresh it from the member file, or
+                 move it aside). Nothing is written. (lib/agent_copies.py; qargi agent list prints the same lines.)
   tools          flock and timeout are on PATH: flock keeps two runs of a finishing verb, and the writers of the ref journal and the records, apart;
                  timeout bounds the questions put to a remote. A missing one warns, with what each is for and the package that has it.
   install        the install records of install.sh in the live configuration directory (install.d, install.json; read with
@@ -183,6 +188,40 @@ def check_guard(project):
         return check(name, "warn", detail + ", but the members of project %s are not current: %s" % (project, ", ".join("%s %s" % s for s in states)),
                      ["fix: qargi agent refresh %s --project %s" % (m, project) for m, _ in states])
     return check(name, "ok", detail + "; the members of project %s are current" % project)
+
+
+# ---------------------------------------------------------------------------------------------------------------- user-agents
+
+def check_user_agents():
+    """The user-level agent files that bear the name of a registered member (lib/agent_copies.py): one warning with a fix line each. Every project's
+    members are looked at, the file being the host's. Only reads."""
+    name = "user-agents"
+    if not members_recorded():
+        return dict(check(name, "ok", "no member is recorded on this host, so no user-level agent file can bear a member's name"), files=[])
+    import agent_copies as AC
+    conf = PA.conf()
+    members = AC.members_of(os.path.join(conf, "agents.json"))
+    try:
+        found = AC.copies(members, conf, os.path.expanduser("~"))
+    except Exception as e:              # noqa: BLE001  (a check that cannot be made is unknown, never an error)
+        return dict(check(name, "unknown", "the user-level agent files could not be checked: %s" % clean(e.__class__.__name__)), files=[])
+    if not found:
+        return dict(check(name, "ok", "no user-level agent file bears the name of a registered member"), files=[])
+    said = []
+    fix = []
+    for c in found:
+        differs = [e for e in c["entries"] if e["state"] == "differs"]
+        said.append("%s (%s)" % (clean(tilde(c["path"]), 160), "differs from the member file of project %s" % ", ".join(clean(e["project"], 80) for e in differs) if differs
+                                 else "equal to the member file now" if all(e["state"] == "equal" for e in c["entries"]) else "cannot be compared with the member file"))
+        refresh, aside = AC.how_to(c)
+        fix.append("fix: %s (nothing is run for you):" % clean(tilde(c["path"]), 160))
+        fix += ["  back it up and refresh it from the member file: " + refresh] if refresh else []
+        fix.append("  or move it aside: " + aside)
+    detail = ("%d user-level agent file%s bear%s the name of a registered member, so a session of the runtime with no project agents (a git worktree of the project) "
+              "can load %s and it drifts unseen: %s") % (len(found), "" if len(found) == 1 else "s", "s" if len(found) == 1 else "",
+                                                          "it" if len(found) == 1 else "them", "; ".join(said))
+    return dict(check(name, "warn", detail, fix), files=[{"path": c["path"], "member": c["name"], "runtime": c["runtime"],
+                                                          "against": [{"project": e["project"], "file": e["file"], "state": e["state"]} for e in c["entries"]]} for c in found])
 
 
 # ---------------------------------------------------------------------------------------------------------------- tools
@@ -604,7 +643,7 @@ def main(argv):
     if project is False:
         print("qargi doctor: no stored project '%s'" % names[0], file=sys.stderr)
         return 2
-    checks = [check_remove_ipc(), check_guard(project), check_shm(), check_tools(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     warns = sum(1 for c in checks if c["status"] == "warn")
     code = 1 if strict and warns else 0
     if as_json:

@@ -12,6 +12,8 @@
 #   agent.sh add NAME [--roles build,write,review,test] [--model M] [--effort E] --project P
 #   agent.sh list [--project P]            also stores, per project listed, the time and each member's STALE or DRIFT in STATE/agent-states.json
 #                                          (what the lead card's line "members STALE or DRIFT as of TIME" reads; a failed write is ignored, and a caller with DA_NOSETUP set, qargi doctor, writes nothing)
+#                                          and on standard error, read only (lib/agent_copies.py), a warning line for a user-level agent file that bears a member's name
+#                                          and for a git worktree of a project that has no project agents directory
 #   agent.sh rename OLD NEW [--project P]
 #   agent.sh refresh NAME [--project P]    re-render a member from the current definition, keeping its name, roles, model and effort;
 #                                          writes the copy in config and the runtime's file again (a missing file comes back)
@@ -23,7 +25,7 @@
 # which `qargi project link P --resource agents` links into the checkout; none: straight into the checkout's agents directory, hidden from git
 # by its own line of the repository's exclude file (lib/checkout_exclude.py), written before the file and removed with it by rename and remove;
 # a path the repository tracks is refused (checkout-tracked-conflict) and nothing is written over it.
-# Nothing is ever written to a runtime's user-level directory (for Claude Code ~/.claude/agents).
+# Nothing is ever written to a runtime's user-level directory (for Claude Code ~/.claude/agents); a file there that bears a member's name is only reported (list, doctor).
 #   agent.sh models [--project P] [--json]     the bases, the profiles (shipped and the project's), the members and what is wrong with them
 #   agent.sh remove NAME [--project P]
 #   agent.sh for ROLE [--profile P] [--runtime NAME] [--project P] [--json]     the member of the project, model and effort for ROLE under a profile: dispatch spawns it
@@ -1020,7 +1022,9 @@ case $verb in
         | sort_by(.seq // 0)[] | [.project, .name, (.roles | join(",")), (.model // "-") + "/" + (.effort // "default"),
         (.file + (if ($st[.project + "/" + .name] // []) | length > 0 then " (" + (($st[.project + "/" + .name]) | join(", ")) + ": qargi agent refresh " + .name + " --project " + .project + ")" else "" end))] | @tsv' "$MEMBERS_FILE")
     if [ -n "$rows" ]; then column -t -s "$(printf '\t')" <<<"$rows"
-    else echo "no members${PROJ:+ in project $PROJ} yet: qargi agent add NAME [--roles build,write,review,test] --project ${PROJ:-P}"; fi;;
+    else echo "no members${PROJ:+ in project $PROJ} yet: qargi agent add NAME [--roles build,write,review,test] --project ${PROJ:-P}"; fi
+    # what the table cannot show, on standard error and read only: a user-level agent file that bears a member's name, and a git worktree with no project agents
+    python3 -I "$root/lib/agent_copies.py" warn "$MEMBERS_FILE" ${PROJ:+"$PROJ"} >&2 || true;;
   rename)
     old=${POS[0]:-}; new=${POS[1]:-}
     [ -n "$old" ] && [ -n "$new" ] || usage_die "usage: qargi agent rename OLD NEW [--project P]"
