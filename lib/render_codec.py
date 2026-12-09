@@ -9,7 +9,8 @@
   record_digest(record)    sha256 over the canonical bytes without the top-level `signature` member (section 2.3)
   body_digest(body)        sha256 over the canonical bytes of the whole body, a member named `signature` included
   bytes_digest(data)       sha256 over raw bytes; every digest is written `sha256:` and 64 lowercase hex digits
-  ed25519_*                RFC 8032 Ed25519 in pure Python (the standard library has none); checked against RFC 8032 test 1
+  ed25519_*                RFC 8032 Ed25519 in pure Python (the standard library has none); checked against RFC 8032 test 1; a public
+                           key or an R point that is not canonically encoded or has small order is refused
   key_id(public)           the OpenSSH SHA256 fingerprint of an Ed25519 key, as `ssh-keygen -l` prints it
   sign_ed / verify_ed      the `sig-ed` signature object of a gate or broker record (section 3)
   owner_check(...)         the eight ordered checks of an owner record's SSHSIG against the pinned principal and fingerprint (section 3)
@@ -140,14 +141,26 @@ def body_digest(body) -> str:
 
 # =============================================================================================== Ed25519 (RFC 8032 section 5.1)
 #
-# Pure Python on the standard library, which has no Ed25519. It is NOT constant time: Python's integers take time that depends on their
-# values, and so does every modular operation below. Signing with a secret scalar uses _mul_fixed, which runs the same sequence of point
-# operations for every scalar (a double and an add for each of 256 bits, the result picked by index), so the gross control flow does not
-# follow the key's bits; the arithmetic underneath still varies. That is acceptable for the gate key: it lives on the owner's machine in a
-# file only the owner can read, it signs a few requests per render, and nobody else runs code on that machine with timers fine enough to see
-# those variations who could not read the key file anyway; the broker sees only when a request arrives, after the network's jitter. What the
-# key can do is bounded too: it asks the broker for work inside an owner-signed envelope whose caps the broker meters. Verification handles
-# only public values and uses the faster _mul.
+# Pure Python on the standard library, which has no Ed25519, and no tool the project installs signs raw Ed25519 either: `ssh-keygen -Y
+# sign` and ssh-agent sign only the SSHSIG wrapping (section 3's owner records), never the raw canonical bytes a `sig-ed` record needs. So the
+# gate signs here, and that has a cost that is stated plainly:
+#
+# Signing is NOT constant time. Python's integers take time that depends on their values, and so does every modular operation below.
+# _mul_fixed runs the same sequence of point operations for every scalar (a double and an add for each of 256 bits, the result picked by
+# index), so the gross control flow does not follow the key's bits, but the arithmetic underneath still varies with the secret scalar and
+# the nonce. A process that can time the gate's signing finely enough may learn something about the key. Who can do that:
+#   - the owner's own account, which can read the key file anyway;
+#   - ANOTHER LOCAL ACCOUNT on the same machine: file permissions keep it from the key file, but not from timers, caches and scheduling it
+#     shares with the gate's process. This is the case the permissions do not cover. No attack is known to us against this code, and none
+#     was tried, but nothing here rules one out; a gate on a machine shared with accounts that are not trusted is outside what this
+#     implementation protects;
+#   - the broker, which sees only when a request arrives, after the network's jitter.
+# What the key can do is bounded: it asks the broker for work inside an owner-signed envelope whose caps the broker meters, and the owner
+# replaces it by signing an envelope for a new gate key.
+#
+# Verification handles only public values and uses the faster _mul. It refuses a public key or an R point that is not canonically encoded
+# (y >= p, or x = 0 with the sign bit set) or has small order (8 * P is the identity): with such a pinned key the group equation can hold
+# for a signature that proves no possession of a key. S must be below the group order.
 
 _P = 2**255 - 19
 _Q = 2**252 + 27742317777372353535851937790883648493
@@ -222,6 +235,7 @@ def _compress(p):
 
 
 def _decompress(s):
+    """The point S encodes, or None when S is not the canonical encoding of a point (y >= p, x = 0 with the sign bit set, no square root)."""
     if len(s) != 32:
         return None
     y = int.from_bytes(s, "little")
@@ -229,6 +243,22 @@ def _decompress(s):
     y &= (1 << 255) - 1
     x = _recover_x(y, sign)
     return None if x is None else (x, y, 1, x * y % _P)
+
+
+def _small_order(p):
+    """True when 8 * P is the identity: P is one of the eight points of the torsion subgroup."""
+    for _ in range(3):
+        p = _add(p, p)
+    return _equal(p, _IDENTITY)
+
+
+def ed25519_public_ok(public) -> bool:
+    """True when PUBLIC is 32 bytes that canonically encode a point of the curve that does not have small order: a key a signature can
+    prove possession of. Never raises."""
+    if not isinstance(public, (bytes, bytearray)) or len(public) != 32:
+        return False
+    a = _decompress(bytes(public))
+    return a is not None and not _small_order(a)
 
 
 def _expand(seed):
@@ -269,7 +299,7 @@ def ed25519_verify(public: bytes, message: bytes, signature: bytes) -> bool:
     if len(public) != 32 or len(signature) != 64:
         return False
     a, r = _decompress(bytes(public)), _decompress(bytes(signature[:32]))
-    if a is None or r is None:
+    if a is None or r is None or _small_order(a) or _small_order(r):
         return False
     s = int.from_bytes(signature[32:], "little")
     if s >= _Q:

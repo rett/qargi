@@ -969,10 +969,12 @@ class Gate:
 
     def __init__(self, key, envelope, broker_key, broker, state=None):
         """KEY: this gate's GateKey. ENVELOPE: a record verify_envelope accepted. BROKER_KEY: the pinned broker key, {"key_id", "public"}
-        (public in base64); the envelope must name it. BROKER: a Broker."""
+        (public in base64); the envelope must name it, and a key of small order or not canonically encoded is refused. BROKER: a Broker."""
         public = C.b64decode_strict(broker_key["public"])
         if len(public) != 32 or C.key_id(public) != broker_key["key_id"]:
             raise ValueError("the pinned broker key's id is not its fingerprint")
+        if not C.ed25519_public_ok(public):
+            raise ValueError("the pinned broker key is not a usable Ed25519 key (not canonically encoded, or of small order)")
         if envelope["broker_key_id"] != broker_key["key_id"]:
             raise GateError("BROKER_MISMATCH", "the envelope names another broker key")
         self.key, self.envelope, self.broker = key, envelope, broker

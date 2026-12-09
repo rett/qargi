@@ -317,6 +317,62 @@ class Signatures(Tmp):
         self.assertEqual(C.owner_check(rec, OWNER_PIN, "render-reconcile"), "OWNER_NAMESPACE")
 
 
+class Points(Tmp):
+    """Ed25519 refuses a public key or an R point of small order, and any encoding that is not canonical."""
+    SMALL = ["01" + "00" * 31, "ec" + "ff" * 30 + "7f", "00" * 32, "00" * 31 + "80",
+             "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+             "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+             "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+             "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa"]
+    NOT_CANONICAL = ["ed" + "ff" * 30 + "7f", "ee" + "ff" * 30 + "7f", "01" + "00" * 30 + "80"]
+    IDENTITY = bytes.fromhex(SMALL[0])
+
+    def test_small_order_keys_prove_nothing(self):
+        """With the identity as the key, R the identity and S zero, the group equation holds for every message."""
+        for message in (b"", b"any message", C.canonical(ENVELOPE)):
+            self.assertFalse(C.ed25519_verify(self.IDENTITY, message, self.IDENTITY + bytes(32)))
+        for h in self.SMALL:
+            p = bytes.fromhex(h)
+            self.assertFalse(C.ed25519_public_ok(p), h)
+            for r in self.SMALL:
+                self.assertFalse(C.ed25519_verify(p, b"m", bytes.fromhex(r) + bytes(32)), (h, r))
+        for k in PUBLIC.values():
+            self.assertTrue(C.ed25519_public_ok(k))
+
+    def test_a_small_order_r_with_a_real_key(self):
+        launch = CHECK["launch-gate"]["record"]
+        raw = base64.b64decode(launch["signature"]["value"])
+        for r in self.SMALL:
+            forged = dict(launch, signature=dict(launch["signature"], value=base64.b64encode(bytes.fromhex(r) + raw[32:]).decode()))
+            self.assertFalse(C.verify_ed(forged, PUBLIC["gate"]))
+
+    def test_encodings_that_are_not_canonical(self):
+        for h in self.NOT_CANONICAL:
+            p = bytes.fromhex(h)
+            self.assertFalse(C.ed25519_public_ok(p), h)
+            self.assertFalse(C.ed25519_verify(p, b"", self.IDENTITY + bytes(32)), h)
+        self.assertFalse(C.ed25519_public_ok(b"\x01" * 31))
+
+    def test_an_owner_signature_by_a_small_order_key(self):
+        ns = b"render-envelope"
+        env = C.unsigned(ENVELOPE)
+        blob = (b"SSHSIG" + (1).to_bytes(4, "big") + sstr(C.ssh_public_blob(self.IDENTITY)) + sstr(ns) + sstr(b"") + sstr(b"sha512")
+                + sstr(sstr(b"ssh-ed25519") + sstr(self.IDENTITY + bytes(32))))
+        armored = "-----BEGIN SSH SIGNATURE-----\n" + base64.b64encode(blob).decode() + "\n-----END SSH SIGNATURE-----\n"
+        pin = {"principal": OWNER_PIN["principal"], "key_id": C.key_id(self.IDENTITY)}
+        rec = dict(env, signature={"alg": "sshsig", "namespace": "render-envelope", "principal": pin["principal"], "key_id": pin["key_id"],
+                                   "value": armored})
+        self.assertEqual(C.owner_check(rec, pin, "render-envelope"), "OWNER_SIGNATURE")
+
+    def test_the_gate_refuses_a_small_order_pinned_broker_key(self):
+        for h in self.SMALL[:2]:
+            p = bytes.fromhex(h)
+            pinned = {"key_id": C.key_id(p), "public": base64.b64encode(p).decode()}
+            with self.assertRaises(ValueError):
+                G.Gate(G.GateKey.from_seed(SEED["gate"]), dict(ENVELOPE, broker_key_id=pinned["key_id"]), pinned, G.Broker(), self.state)
+        self.assertFalse(os.path.exists(self.state))
+
+
 # =============================================================================================== the pack hash (skill-manifest/1)
 
 class PackHash(unittest.TestCase):
