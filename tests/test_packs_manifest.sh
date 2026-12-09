@@ -304,6 +304,49 @@ r=$(fj '[.manifest_sha256, ([.files[] | select(.refused != null) | .path + ":" +
 rm -f "$P/Case.txt" "$P/case.txt"; mkdir "$P/Sub" "$P/sub"; printf 'x\n' > "$P/Sub/f.txt"; printf 'y\n' > "$P/sub/f.txt"
 [ "$(fj '[.manifest_sha256, ([.files[] | select(.refused != null) | .path] | join(","))] | join("|")')" = "|Sub/f.txt,sub/f.txt" ] && ok "the collision is of whole paths, in a subdirectory too" || no "subdirectory collision: $(fj '.files')"
 rm -rf "$P/Sub" "$P/sub"
+# the names above a path count: directory names that differ only by case collide (Docs/a with docs/b), and so do a file and a directory (A with a/x)
+mkdir "$P/Docs" "$P/docs"; printf 'x\n' > "$P/Docs/a"; printf 'y\n' > "$P/docs/b"
+[ "$(fj '[.manifest_sha256, ([.files[] | select(.refused != null) | .path + ":" + .refused] | join(","))] | join("|")')" = "|Docs/a:case-collision,docs/b:case-collision" ] \
+  && ok "directory names that differ only by case collide: Docs/a and docs/b are both refused" || no "prefix collision: $(fj '.files')"
+rm -rf "$P/Docs" "$P/docs"; mkdir "$P/a"; printf 'x\n' > "$P/A"; printf 'y\n' > "$P/a/x"
+[ "$(fj '[.manifest_sha256, ([.files[] | select(.refused != null) | .path + ":" + .refused] | join(","))] | join("|")')" = "|A:case-collision,a/x:case-collision" ] \
+  && ok "a file and a directory that differ only by case collide: A and a/x are both refused" || no "file/dir case collision: $(fj '.files')"
+rm -rf "$P/A" "$P/a"
+# depth: 32 parts are taken, a 33rd is refused (the directory at 32 parts is the refused entry, too-deep, and nothing in it is read)
+deep() { local d="$P" i; for ((i = 1; i < $1; i++)); do d=$d/d; done; mkdir -p "$d"; printf 'deep\n' > "$d/f"; }
+deep 32
+{ [ "$(fj .manifest_sha256)" != null ] && [ "$(fj .manifest_sha256)" = "$(mf "$P" new)" ] && [ "$(fj '[.files[] | .refused] | map(select(. != null)) | length')" = 0 ]; } \
+  && ok "a path of 32 parts is taken, and in the manifest" || no "32 parts: $(fj .manifest_sha256) $(fj '.files | map(.refused)')"
+rm -rf "$P/d"; deep 33
+{ [ "$(fj .manifest_sha256)" = null ] && [ "$(fj '[.files[] | select(.refused != null) | .refused] | join(",")')" = too-deep ] && [ "$(fj '.files | map(select(.sha256 == null and .refused == null)) | length')" = 0 ]; } \
+  && ok "a path of 33 parts is refused (too-deep), and manifest_sha256 is null" || no "33 parts: $(fj .manifest_sha256) $(fj '.files | map(.refused)')"
+rm -rf "$P/d"; [ "$(fj .manifest_sha256)" = "$m0" ] || no "test setup: the fixture pack is not as it was after the depth cases"
+# the rules a directory cannot show (it holds no file and directory of one name), checked on the rows: a path that is a file and a directory, a path
+# of 33 parts, and the case rules for the names above a path
+r=$(python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+import packs_manifest as M
+def run(*paths):
+    rows = [M.entry(p, "a" * 64, False, 1) for p in paths]
+    h = M.apply_manifest_rule(rows)
+    return ("hash" if h else "null") + ":" + ",".join("%s=%s" % (r["path"], r["refused"]) for r in rows)
+print(run("a", "a/b", "c"))
+print(run("a/b/c", "a/b", "d"))
+print(run("/".join(["d"] * 32 + ["f"])), run("/".join(["d"] * 31 + ["f"])).split(":")[0])
+print(run("Docs/a", "docs/b", "x"))
+print(run("a/B/c", "a/b/d"))
+print(run("a/b", "a/c", "A.txt", "a.txt"))
+print(run("ok/a", "ok/b", "z"))
+print(M.path_problem("/".join(["d"] * 33)), M.path_problem("/".join(["d"] * 32)), M.MAX_DEPTH)' "$ROOT")
+want="null:a=file-dir-conflict,a/b=file-dir-conflict,c=None
+null:a/b/c=file-dir-conflict,a/b=file-dir-conflict,d=None
+null:$(printf 'd/%.0s' $(seq 32))f=too-deep hash
+null:Docs/a=case-collision,docs/b=case-collision,x=None
+null:a/B/c=case-collision,a/b/d=case-collision
+null:a/b=None,a/c=None,A.txt=case-collision,a.txt=case-collision
+hash:ok/a=None,ok/b=None,z=None
+too-deep None 31"
+[ "$r" = "$want" ] && ok "a name that is a file and a directory, a path of 33 parts and the case of directory names are refused on the rows; the walk enters directories to 31 deep" || { no "row rules"; diff <(printf '%s\n' "$want") <(printf '%s\n' "$r"); }
 ln -s "$T/outside.txt" "$P/link.md"
 [ "$(fj '[.manifest_sha256, ([.files[] | select(.refused != null) | .refused] | join(","))] | join("|")')" = "|symlink" ] && ok "a symbolic link is still refused, and the pack has no manifest_sha256" || no "symlink: $(fj '.files')"
 rm -f "$P/link.md"; [ "$(fj .manifest_sha256)" = "$m0" ] || no "test setup: the fixture pack is not as it was after the link"

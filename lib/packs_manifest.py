@@ -19,7 +19,7 @@ as must the fstat of each directory before and after its walk and the record's: 
 (`changed`), and the approval is then `unverified`. A symbolic link is listed as a refused entry and never read, nor is anything it points to;
 a special file (a pipe, a socket, a device) is refused and never opened for reading, so a pipe cannot block the verb. A name that is not
 valid UTF-8 or holds a control character is refused too (its path is written out with the bytes escaped), as is a directory deeper than
-MAX_DEPTH: neither is read, so the content hash, which would need them, is not computed (null, approval `unverified`). The pack is not
+MAX_DEPTH (31, so that no path has more than 32 parts): neither is read, so the content hash, which would need them, is not computed (null, approval `unverified`). The pack is not
 modified, no lock is taken, nothing is written, and nothing is printed of a file but its path, its size and its SHA-256: no file content, no
 credential, no path outside the library.
 
@@ -33,8 +33,9 @@ content_sha256 is superseded by manifest_sha256 and stays as it is for one relea
 manifest_rule names, skill-manifest/1: the SHA-256 of the text with one line `path TAB sha256 TAB exec LF` for each file, sorted by the bytes of
 its path, exec being 1 when the OWNER's execute bit of the file's mode (as the descriptor gives it) is set and 0 when it is not (the owner_exec
 of a file row; `exec` stays the any-bit that content_sha256 uses). A path is printable ASCII (0x20-0x7e) without a double quote, backslash, `<`,
-`>` or `&`, relative, with no empty, `.` or `..` part, and no two paths differ only by ASCII case. A file that breaks it is refused as
-non-ascii, bad-char, bad-path or case-collision (every file of a collision), though it was read, keeps its SHA-256 and still has its line in
+`>` or `&`, relative, with no empty, `.` or `..` part, and no two paths differ only by ASCII case. A directory name counts too: no two names (a path or a directory above it)
+differ only by ASCII case, and none is both a file and a directory (file-dir-conflict); a path has at most 32 parts (too-deep). A file that breaks it is refused as
+non-ascii, bad-char, bad-path, case-collision (every file under a colliding name), file-dir-conflict or too-deep, though it was read, keeps its SHA-256 and still has its line in
 content_sha256. A pack with no file is refused as empty-pack. A pack with any refused entry, of any reason, has manifest_sha256 null.
 
 Exit status: 0 with the document or the text, 2 for a wrong call, 1 when what the document needs cannot be read (Failure) or standard output
@@ -58,7 +59,8 @@ SCHEMA = 1
 MANIFEST_RULE = "skill-manifest/1"
 FORBIDDEN = frozenset('"\\<>&')      # printable ASCII a path of skill-manifest/1 may not hold
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")
-MAX_DEPTH = 32                       # directories below the pack's own; deeper is refused, not followed
+MAX_PARTS = 32                       # the most parts (names between slashes) a path of skill-manifest/1 has: a file at the 33rd is refused
+MAX_DEPTH = MAX_PARTS - 1            # directories below the pack's own that are entered (a file in one is at most MAX_PARTS parts); deeper is refused, not followed
 CHUNK = 1 << 20
 RECORD_MAX = 16 << 20                # a record is read whole (the approval hash covers what it declares); a larger one is refused
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -345,37 +347,52 @@ def content_sha256(files):
 def path_problem(path):
     """Why PATH (a file's path, as the document carries it) breaks the path rule of skill-manifest/1, or None: only printable ASCII 0x20-0x7e
     (non-ascii), none of FORBIDDEN (bad-char), and relative with `/` between its parts and no empty, `.` or `..` part, so that nothing a path
-    normalisation would change is left (bad-path). A control character is `unsafe-name`, found where the directory is listed."""
+    normalisation would change is left (bad-path), and at most MAX_PARTS parts (too-deep). A control character is `unsafe-name`, found where the directory is listed."""
     if not all(0x20 <= ord(c) <= 0x7e for c in path):
         return "non-ascii"
     if any(c in FORBIDDEN for c in path):
         return "bad-char"
-    if any(part in ("", ".", "..") for part in path.split("/")):
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
         return "bad-path"
-    return None
+    return "too-deep" if len(parts) > MAX_PARTS else None
 
 
 def ascii_fold(path):
     return path.translate({c: c + 32 for c in range(ord("A"), ord("Z") + 1)})
 
 
+def names_of(path):
+    """The path and each directory name above it (its prefixes): `a/b/c` is a/b/c, a/b and a."""
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
 def apply_manifest_rule(files):
-    """Mark in FILES (rows, in place) the files that were read but break the rule of skill-manifest/1: path_problem, and each of a group of paths
-    that differ only by ASCII case (case-collision: all of the group, as none is the one to keep). A pack with no entry at all is refused as
-    empty-pack. The row keeps what was read (SHA-256, exec bits, size); only `refused` says why the manifest does not take it. Returns the
-    skill-manifest/1 hash: None when any entry is refused, for any reason, else the SHA-256 of the lines `path TAB sha256 TAB exec LF`, sorted
-    by the bytes of the path, exec being 1 when the owner's execute bit is set and 0 when it is not."""
+    """Mark in FILES (rows, in place) the files that were read but break the rule of skill-manifest/1: path_problem; a name that is a file and a
+    directory (file-dir-conflict: `a` and `a/b`, every file concerned); and names, a file's path or a directory name above it, that differ only by
+    ASCII case (case-collision, every file under any of them: `Docs/a` with `docs/b`, the file `A` with `a/x`; none is the one to keep). A pack with
+    no entry at all is refused as empty-pack. The row keeps what was read (SHA-256, exec bits, size); only `refused` says why the manifest does not
+    take it. Returns the skill-manifest/1 hash: None when any entry is refused, for any reason, else the SHA-256 of the lines
+    `path TAB sha256 TAB exec LF`, sorted by the bytes of the path, exec being 1 when the owner's execute bit is set and 0 when it is not."""
     for f in files:
         if f["refused"] is None:
             f["refused"] = path_problem(f["path"])
+    live = [f for f in files if f["refused"] is None]
+    dirs = {n for f in live for n in names_of(f["path"])[:-1]}
+    both = {f["path"] for f in live} & dirs
+    for f in live:
+        if any(n in both for n in names_of(f["path"])):
+            f["refused"] = "file-dir-conflict"
+    live = [f for f in live if f["refused"] is None]
     groups = {}
-    for f in files:
-        if f["refused"] is None:
-            groups.setdefault(ascii_fold(f["path"]), []).append(f)
-    for g in groups.values():
-        if len(g) > 1:
-            for f in g:
-                f["refused"] = "case-collision"
+    for f in live:
+        for n in names_of(f["path"]):
+            groups.setdefault(ascii_fold(n), set()).add(n)
+    clash = {n for g in groups.values() if len(g) > 1 for n in g}
+    for f in live:
+        if any(n in clash for n in names_of(f["path"])):
+            f["refused"] = "case-collision"
     if not files:
         files.append(entry(".", refused="empty-pack"))
     if any(f["refused"] for f in files):
