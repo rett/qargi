@@ -1329,7 +1329,8 @@ render_warning() {
 }
 
 # The task block, RUN/task.md, written by prepare for every runtime when --task-file is given: the lead hands the member its path unchanged.
-# taskblock_check TASKFILE DONE ROLE REPO BASE SCOPE... refuses, before anything is made: a task file that is a link, not a regular file, empty, over 1 MiB or with a NUL;
+# taskblock_check TASKFILE DONE ROLE REPO BASE SCOPE... reads the task file once into TASK_TEXT and refuses, before anything is made: a task file that is a link, not a
+# regular file, that cannot be read, over 1 MiB, with a NUL, or empty (each check of its text reads TASK_TEXT, the text the block carries);
 # a DONE that is plainly not a command line (empty, several lines, or text bash -n cannot parse: a sentence with an apostrophe or a bracket); for a simple command
 # the command words of the line must be real: the word that starts every simple command (after any NAME=value words and redirections, at the start of the line and after
 # ; & && || | ( or $( ) must be an executable on PATH, a shell builtin or keyword, or a script path. A line that merely contains an operator ("coverage > 80%",
@@ -1344,10 +1345,20 @@ taskblock_check() {
   local f=$1 done=$2 role=$3 repo=$4 base=$5 s rd p ok w0 tw first; shift 5
   [ ! -L "$f" ] || usage_die "--task-file $f is a link: give the file itself"
   [ -f "$f" ] || usage_die "--task-file $f: no such file"
-  grep -q '[^[:space:]]' "$f" || usage_die "--task-file $f is empty: the task block needs the task"
-  [ "$(wc -c < "$f")" -le 1048576 ] || usage_die "--task-file $f is over 1 MiB"
-  [ "$(tr -d '\000' < "$f" | wc -c)" = "$(wc -c < "$f")" ] || usage_die "--task-file $f holds a NUL byte: it must be text"
-  ! grep -Eq "$TB_SCOPE_RE" "$f" || usage_die "--task-file $f has a line that starts SCOPE:, which review check would read as the limit: give the paths with --scope"
+  # the one read of the task file: TASK_TEXT is the text the block carries (prepare passes it to taskblock_write), and every check of the file below
+  # reads it, never the file, so a file that changes after this read cannot put an empty or unchecked task in the block. The reader stops after 1 MiB and
+  # a byte and passes no NUL (a shell variable cannot hold one): status 3 and 4; the trailing x keeps the final newlines
+  TASK_TEXT=$(set -o pipefail; cat -- "$f" | python3 -I -c 'import sys
+d = sys.stdin.buffer.read(1048577)
+sys.exit(3 if len(d) > 1048576 else 4 if b"\0" in d else sys.stdout.buffer.write(d) * 0)' && printf x) \
+    || case $? in
+         3) usage_die "--task-file $f is over 1 MiB";;
+         4) usage_die "--task-file $f holds a NUL byte: it must be text";;
+         *) fail "could not read the task file $f; nothing was made";;
+       esac
+  TASK_TEXT=${TASK_TEXT%x}
+  grep -q '[^[:space:]]' <<<"$TASK_TEXT" || usage_die "--task-file $f is empty: the task block needs the task"
+  ! grep -Eq "$TB_SCOPE_RE" <<<"$TASK_TEXT" || usage_die "--task-file $f has a line that starts SCOPE:, which review check would read as the limit: give the paths with --scope"
   [ -n "$done" ] || usage_die "--task-file needs --done COMMAND: the check that says the task is done, as a command (make test, bash tests/x.sh)"
   case $done in *$'\n'*) usage_die "--done is one command line, not several lines: put them in a script and give its path";; esac
   bash -n -c "$done" >/dev/null 2>&1 || usage_die "--done '$done' is not a command line: bash cannot parse it (it reads as prose)"
@@ -1437,7 +1448,7 @@ taskblock_write() {
 verb=${1:-}; shift || true
 case $verb in
   prepare)
-    REPO='' URL='' CRED='' BASE='' SLUG='' SCR='' ROLE=build PROFILE='' RTOPT='' TASKF='' DONE='' SCOPES=()
+    REPO='' URL='' CRED='' BASE='' SLUG='' SCR='' ROLE=build PROFILE='' RTOPT='' TASKF='' TASK_TEXT='' DONE='' SCOPES=()
     while [ $# -gt 0 ]; do
       case $1 in --repo) need_val "$1" $#; REPO=$2; shift 2;; --repo-url) need_val "$1" $#; URL=$2; shift 2;; --credential-file) need_val "$1" $#; CRED=$2; shift 2;; --base) need_val "$1" $#; BASE=$2; shift 2;; --slug) need_val "$1" $#; SLUG=$2; shift 2;; --scratch) need_val "$1" $#; SCR=$2; shift 2;; --role) need_val "$1" $#; ROLE=$2; shift 2;; --profile) need_val "$1" $#; PROFILE=$2; shift 2;;
         --runtime) need_val "$1" $#; RTOPT=$2; shift 2;;
@@ -1624,14 +1635,8 @@ case $verb in
     CT_CORE=$(cat "$CT/core.md" && printf x) || fail "could not read the contract's core $CT/core.md; nothing was made"
     CT_CLASS=$(cat "$CT/$CLASS.md" && printf x) || fail "could not read the contract's part of the class $CLASS, $CT/$CLASS.md; nothing was made"
     CT_CORE=${CT_CORE%x} CT_CLASS=${CT_CLASS%x}
-    # the task file, read once here with the contract, before anything is made: the task block is written from this text, so a file that is gone or
-    # unreadable by now fails prepare with nothing made, and the text the block carries is checked again here for a SCOPE line (the trailing x as above)
-    TASK_TEXT=''
-    if [ -n "$TASKF" ]; then
-      TASK_TEXT=$(cat -- "$TASKF" && printf x) || fail "could not read the task file $TASKF; nothing was made"
-      TASK_TEXT=${TASK_TEXT%x}
-      ! grep -Eq "$TB_SCOPE_RE" <<<"$TASK_TEXT" || usage_die "--task-file $TASKF has a line that starts SCOPE:, which review check would read as the limit: give the paths with --scope"
-    fi
+    # the task file was read once, by taskblock_check above, before anything was made: the task block is written from that text (TASK_TEXT), the bytes
+    # every check of the file read, and nothing opens the file again
     [ -z "$TASKF" ] || taskblock_contract_check "$CLASS"
     RUN=$(mktemp -d "$SCR/qargi.XXXXXX")
     mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract"
