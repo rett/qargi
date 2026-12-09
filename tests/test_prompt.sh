@@ -160,4 +160,13 @@ grep -q "PROMPT: unknown" <<<"$out" && ok "the prompt state with an unreadable a
 st=$(bash -c ". '$T/copy/lib/lib.sh'; prompt_stamp build alpha" 2>/dev/null); rc=$?
 [ $rc != 0 ] && [ -z "$st" ] && ok "prompt_stamp prints nothing and fails when the prompt cannot be rendered" || no "stamp: rc=$rc '$st'"
 chmod 644 "$T/copy/lib/providers/claude-platform/cloud-run.md"
+
+# a core that cannot be read (a directory in its place: no read of it succeeds, whoever runs the test) fails the contract, though the class part after it
+# reads well: no later read hides it, so no prompt and no stamp is made without the core
+mv "$T/copy/contract/core.md" "$T/core.orig"; mkdir "$T/copy/contract/core.md"
+bash -c ". '$T/copy/lib/lib.sh'; cloud_contract write alpha" >/dev/null 2>&1 && no "cloud_contract succeeded without the core" || ok "cloud_contract fails when core.md cannot be read and the class part can"
+bash -c ". '$T/copy/lib/lib.sh'; agent_prompt build alpha" >/dev/null 2>&1 && no "a cloud agent's prompt was made without the core" || ok "and so does the prompt of a cloud agent"
+st=$(bash -c ". '$T/copy/lib/lib.sh'; prompt_stamp build alpha" 2>/dev/null); rc=$?
+[ $rc != 0 ] && [ -z "$st" ] && ok "and no stamp is made without the core" || no "stamp without the core: rc=$rc '$st'"
+rmdir "$T/copy/contract/core.md"; mv "$T/core.orig" "$T/copy/contract/core.md"
 rm -rf "$T"; exit $fail

@@ -1074,12 +1074,15 @@ prompt_root() {
 # project uses on the cloud surface (resources.contract_addenda of its definition: its own rules about its surface, which the neutral contract
 # does not name). Without a project, or for a project with no cloud provider set, there is no addendum: no runtime is ever assumed. A project whose
 # cloud provider is set but does not resolve, and a runtime whose addenda cannot be read (a file missing, not text, a library pack changed since it was
-# sealed), fail the prompt rather than leaving them out.
+# sealed), fail the prompt rather than leaving them out. So does a core or a class part that cannot be read: each read is checked on its own, so the
+# status of a later one never hides it.
 cloud_contract() { # class [project]
   local ct prov part='read-only'; ct=$(prompt_root)/contract
   [ "$1" != write ] || part='write'
   shift
-  { cat "$ct/core.md"; echo; cat "$ct/$part.md"; } || return 1
+  cat "$ct/core.md" || return 1
+  echo
+  cat "$ct/$part.md" || return 1
   prov=$(project_provider_if_set "${1:-}" cloud) || { echo "qargi: the prompt of a cloud agent of project ${1:-} cannot be made: its cloud provider does not resolve, so the contract addenda of its runtime would be left out" >&2; return 1; }
   [ -n "$prov" ] || return 0
   pymod provider addenda "$prov" cloud

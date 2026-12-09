@@ -1387,8 +1387,8 @@ taskblock_check() {
 }
 
 # taskblock_write RUN ROLE CLASS REPO URL BASE BSHA TMP DONE TASKFILE SCOPE...: RUN/task.md. It begins with the stable part, the same for every run of the role in the
-# project, so that a runtime can cache it, and holds no path of the run: the contract (the run's copy of the core, the part of the class and the runtime's addenda,
-# RUN/contract: none of them may hold a line that review check reads as SCOPE or DONE), ROLE (with the class), ABILITY (the role's text) and PROFILE (the repository's
+# project, so that a runtime can cache it, and holds no path of the run: the contract (the core, the part of the class and the runtime's addenda as prepare read
+# them, CT_CORE, CT_CLASS and ADDENDA, the texts of the run's copy in RUN/contract: none of them may hold a line that review check reads as SCOPE or DONE), ROLE (with the class), ABILITY (the role's text) and PROFILE (the repository's
 # profile, CONFIG/profiles/<repository>.md, when there is one). The part of this run follows: CARD, the role's card (lib/rolecard.py, with the run's real paths), what
 # the guard and the verbs hold the role to, so that a member reads a limit before it is refused by it; BASE, BASE_SHA, SCOPE (paths comma separated; none without any)
 # and the paths, said once here (SCOPE is the first SCOPE line of the block, which review check reads); SUBMODULES (the submodules checked out for the role, when there
@@ -1398,30 +1398,33 @@ taskblock_check() {
 # a read-only role whose runtime returns the member's final message as the report is told so, and to write nothing (rolecard.py run-card). The card is one block with
 # no blank line in it, and none of its lines reads as SCOPE or DONE to review check.
 taskblock_write() {
-  local run=$1 role=$2 class=$3 repo=$4 url=$5 base=$6 bsha=$7 tmpd=$8 done=$9 f=${10} name pf rd out s card sc=''; shift 10
+  local run=$1 role=$2 class=$3 repo=$4 url=$5 base=$6 bsha=$7 tmpd=$8 done=$9 f=${10} name pf rd out s t card sc=''; shift 10
   for s in "$@"; do s=${s#./}; sc+="${sc:+, }$s"; done
   rd=$(role_dir "$role"); out=$run/task.md.new
   card=$(python3 -I "$(dirname "$0")/rolecard.py" run-card "$role" "$run" "${R:-}" "${CPJ:-}" </dev/null) || { echo "qargi: could not make the card of role $role" >&2; return 1; }
   if [ -n "$repo" ]; then name=$(basename -- "$repo"); else name=${url%/}; name=${name##*/}; name=${name%.git}; fi
   pf=$DA_CONF/profiles/$name.md
   for s in core.md "$class.md" runtime-addenda.md; do
-    [ ! -f "$run/contract/$s" ] || ! grep -Eq -e "$TB_SCOPE_RE" -e '^DONE: ' "$run/contract/$s" \
+    case $s in core.md) t=$CT_CORE;; runtime-addenda.md) t=$ADDENDA;; *) t=$CT_CLASS;; esac
+    ! grep -Eq -e "$TB_SCOPE_RE" -e '^DONE: ' <<<"$t" \
       || { echo "qargi: the contract text $s has a line that starts SCOPE: or DONE:, which review check would read as the run's own" >&2; return 1; }
   done
-  {
-    cat "$run/contract/core.md"; printf '\n'; cat "$run/contract/$class.md"
-    [ ! -f "$run/contract/runtime-addenda.md" ] || { printf '\n'; cat "$run/contract/runtime-addenda.md"; }
-    printf '\nROLE: %s (class %s)\n\nABILITY:\n' "$role" "$class"; cat "$rd/ROLE.md"
-    if [ -n "$name" ] && [ -f "$pf" ] && [ ! -L "$pf" ] && grep -q '[^[:space:]]' "$pf" && ! grep -Eq "$TB_SCOPE_RE" "$pf"; then printf '\nPROFILE:\n'; cat "$pf"; fi
+  # a subshell, so a read that fails stops the block (exit) and no later output hides it; the contract is the text prepare read (CT_CORE, CT_CLASS, ADDENDA)
+  (
+    printf '%s\n%s' "$CT_CORE" "$CT_CLASS"
+    [ -z "${ADDENDA:-}" ] || printf '\n%s\n' "$ADDENDA"
+    printf '\nROLE: %s (class %s)\n\nABILITY:\n' "$role" "$class"; cat "$rd/ROLE.md" || exit 1
+    if [ -n "$name" ] && [ -f "$pf" ] && [ ! -L "$pf" ] && grep -q '[^[:space:]]' "$pf" && ! grep -Eq "$TB_SCOPE_RE" "$pf"; then printf '\nPROFILE:\n'; cat "$pf" || exit 1; fi
     printf '\nCARD:\n%s\n' "$card"
     printf '\nBASE: %s\nBASE_SHA: %s\nSCOPE: %s\nRUN_DIR: %s\nCLONE: %s/clone\nOUT: %s/out\nTMP: %s\nGIT: %s/git\nCONTRACT: %s/contract\n' \
       "$base" "$bsha" "${sc:-none}" "$run" "$run" "$run" "$tmpd" "$run" "$run"
     [ -z "${SUBS:-}" ] || printf 'SUBMODULES: %s\n' "${SUBS#SUBMODULES=}"
     [ -z "${INOTE:-}" ] || printf '\nNOTES:\n- %s\n' "$INOTE"
     [ -z "${MEMPKT:-}" ] || printf '\nMEMORY:\n%s\n' "$MEMPKT"
-    printf '\nTASK:\n'; cat "$f"
+    printf '\nTASK:\n'; cat "$f" || exit 1
     printf '\nDONE: %s\n' "$done"
-  } > "$out" && mv -f "$out" "$run/task.md"
+  ) > "$out" || { rm -f "$out"; return 1; }
+  mv -f "$out" "$run/task.md"
 }
 
 verb=${1:-}; shift || true
@@ -1607,12 +1610,20 @@ case $verb in
           LEAD=$("$(dirname "$0")/marshal.sh" status "${BASE#feature/}" --project "$MPROJ" --json 2>/dev/null | jq -r '.features[0].lead.id // empty' 2>/dev/null) || LEAD=''
         fi;;
     esac
+    # the contract of the run, read once before anything is made: the core and the part of the run's class (the runtime's addenda are ADDENDA above). A text
+    # that cannot be read refuses the run here, and the run's copy and the task block are written from what was read, so no later read can fail unseen
+    # (a trailing x keeps the final newlines of each text)
+    CT=$(prompt_root)/contract
+    CT_CORE=$(cat "$CT/core.md" && printf x) || die "could not read the contract's core $CT/core.md; nothing was made"
+    CT_CLASS=$(cat "$CT/$CLASS.md" && printf x) || die "could not read the contract's part of the class $CLASS, $CT/$CLASS.md; nothing was made"
+    CT_CORE=${CT_CORE%x} CT_CLASS=${CT_CLASS%x}
     RUN=$(mktemp -d "$SCR/qargi.XXXXXX")
     mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract"
     # the contract of the run (CONTRACT below): the core, the part of the run's class, the runtime's addenda as one more file, and manifest.example.json
     # that the write part points at; the task block carries the texts (taskblock_write), the directory keeps the run's copy of them
-    cp "$(prompt_root)/contract/core.md" "$(prompt_root)/contract/$CLASS.md" "$(prompt_root)/contract/manifest.example.json" "$RUN/contract/" || die "could not copy the contract"
-    [ -z "$ADDENDA" ] || printf '%s\n' "$ADDENDA" > "$RUN/contract/runtime-addenda.md"
+    { printf '%s' "$CT_CORE" > "$RUN/contract/core.md" && printf '%s' "$CT_CLASS" > "$RUN/contract/$CLASS.md" && cp "$CT/manifest.example.json" "$RUN/contract/"; } \
+      || die "could not write the contract of the run into $RUN/contract"
+    [ -z "$ADDENDA" ] || printf '%s\n' "$ADDENDA" > "$RUN/contract/runtime-addenda.md" || die "could not write the contract of the run into $RUN/contract"
     # a private temporary directory for the run's test sandboxes (SHM above); `clean` removes it, so a run leaves nothing behind in /dev/shm and
     # parallel runs never touch each other's files
     # TMP is made, its identity read and its generation token written in one step (lib/attempts.py make_tmp): TMPEV is that evidence, and lifecycle
