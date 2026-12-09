@@ -1958,7 +1958,7 @@ WP=$T/wprot; git init -q -b main "$WP/r"
   mkdir -p internal tools/.claude/agents; echo a > internal/a.go; echo t > tools/t.md; echo g > tools/.claude/agents/g.md; git add -A; git commit -q -m base )
 wb=$(git -C "$WP/r" rev-parse HEAD)
 wseries() { # NAME -> WP/NAME/out holds the series wb..HEAD of WP/r (renames found), with its manifest; WP/NAME/task.md has the SCOPE internal/
-  mkdir -p "$WP/$1/out/patches"; printf 'TASK: x\nSCOPE: internal/\n' > "$WP/$1/task.md"
+  mkdir -p "$WP/$1/out/patches"; printf 'TASK: x\nSCOPE: internal/\n\nDONE: true\n' > "$WP/$1/task.md"
   ( cd "$WP/r" || exit 1; BASE=$wb; git format-patch -q -M -o "$WP/$1/out/patches" "$wb..HEAD"; manifest "$WP/$1/out"; echo "# s" > "$WP/$1/out/series.md" )
 }
 ( cd "$WP/r" || exit 1; echo b >> internal/a.go; mkdir -p tools/.claude/skills/x; echo s > tools/.claude/skills/x/SKILL.md; git add -A
@@ -2009,7 +2009,7 @@ qmv tools/t.md "internal/é b.md"; qpath qmv2 1 "outside SCOPE (internal/): tool
 qmv internal/a.go "internal/é b.go"; qpath qmv3 0 "" "a quoted rename inside SCOPE passes"
 qadd "tools/.claude/skills/x y/SKILL.md"
 qpath qsp3 1 "lie in a location the guard protects (installed skills or agent definitions): tools/.claude/skills/x y/SKILL.md;" "a widened scope fails a protected path with a space" "$WREC"
-mkdir -p "$WP/qbad/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qbad/out/"; printf 'TASK: x\nSCOPE: internal/\n' > "$WP/qbad/task.md"
+mkdir -p "$WP/qbad/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qbad/out/"; printf 'TASK: x\nSCOPE: internal/\n\nDONE: true\n' > "$WP/qbad/task.md"
 printf 'From 0 Mon Sep 17 00:00:00 2001\nFrom: t <t@example.net>\nDate: Tue, 27 Oct 2026 10:00:00 +0000\nSubject: [PATCH] tools: a plain file\n\nA mode change whose two names differ and hold a space.\n---\ndiff --git a/tools/a b b/tools/c d\nold mode 100644\nnew mode 100755\n' \
   > "$WP/qbad/out/patches/0001-tools-a-plain-file.patch"
 out=$(QARGI_SCOPE_WIDENED=$WREC python3 -I "$RCK" "$WP/qbad/out" 2>&1); rc=$?
@@ -2037,14 +2037,14 @@ QENC=b64; qadd ".claude/skills/x/SKILL.md"; qpath qb641 1 "outside SCOPE (intern
 qadd "internal/b.go"; qpath qb642 0 "" "a base64 body inside SCOPE passes"
 QENC=qp; qadd ".claude/skills/x/SKILL.md"; qpath qqp1 1 "outside SCOPE (internal/): .claude/skills/x/SKILL.md;" "a quoted-printable body with soft line breaks outside SCOPE fails"
 qadd "internal/b.go"; qpath qqp2 0 "" "a quoted-printable body inside SCOPE passes"; QENC=
-mkdir -p "$WP/qdot/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qdot/out/"; printf 'TASK: x\nSCOPE: internal/\n' > "$WP/qdot/task.md"
+mkdir -p "$WP/qdot/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qdot/out/"; printf 'TASK: x\nSCOPE: internal/\n\nDONE: true\n' > "$WP/qdot/task.md"
 printf 'From 0 Mon Sep 17 00:00:00 2001\nFrom: t <t@example.net>\nDate: Tue, 27 Oct 2026 10:00:00 +0000\nSubject: [PATCH] tools: a plain file\n\nA path that climbs out of internal/.\n---\ndiff --git a/internal/../x b/internal/../x\nnew file mode 100644\n--- /dev/null\n+++ b/internal/../x\n@@ -0,0 +1 @@\n+x\n' \
   > "$WP/qdot/out/patches/0001-tools-a-plain-file.patch"
 out=$(QARGI_SCOPE_WIDENED='[]' python3 -I "$RCK" "$WP/qdot/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^FAIL 0001-tools-a-plain-file.patch: 1 path(s) with a .. component (internal/../x)" <<<"$out"; } && ok "a path with a .. component fails" || no "dotdot path: rc=$rc $out"
 # a patch file is a mail in mbox format, as git format-patch writes it: git am reads a file in another format in its own way (an StGit series names other patch
 # files, which git am reads relative to the series' directory and this check never sees), so such a file fails with its format named, subject and body or not
-mkdir -p "$WP/qfmt/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qfmt/out/"; printf 'TASK: x\nSCOPE: internal/\n' > "$WP/qfmt/task.md"
+mkdir -p "$WP/qfmt/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qfmt/out/"; printf 'TASK: x\nSCOPE: internal/\n\nDONE: true\n' > "$WP/qfmt/task.md"
 for kf in '# This series applies on GIT commit 0123456789abcdef0123456789abcdef01234567|an StGit series file' '# HG changeset patch|a Mercurial patch'; do
   printf '%s\nSubject: [PATCH] tools: a plain file\n\nA file that git am does not read as a mail.\n---\n../../elsewhere.patch\n' "${kf%%|*}" > "$WP/qfmt/out/patches/0001-tools-a-plain-file.patch"
   out=$(QARGI_SCOPE_WIDENED='[]' python3 -I "$RCK" "$WP/qfmt/out" 2>&1); rc=$?
