@@ -864,5 +864,25 @@ out=$(lerr --project cpyp); ! grep -q 'worktree' <<<"$out" && ok "worktrees: one
 rmdir "$T/wtcopyproj/.claude/agents" "$T/wtcopyproj/.claude"
 out=$(lerr --project alpha); ! grep -q 'wtcopyproj' <<<"$out" && ok "worktrees: another project's list does not name it" || no "other project worktree: $out"
 $DA agent remove copymember --project cpyp >/dev/null 2>&1; out=$(lerr --project cpyp); ! grep -q 'worktree' <<<"$out" && ok "worktrees: a project with no members has nothing to load, so none is flagged" || no "no members: $out"
+# one member name in two projects, each with its own member file: the refresh command a listing suggests is the requested project's, never another's;
+# a listing of every project, where the files differ, names the choices and gives no copy command
+git init -q "$T/repotwinb"
+jq -n --arg p "$T/repotwinb" '{schema:1,project:"beta",repo:{url:"https://github.com/example/beta",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/beta.json"
+$DA agent add twinmember --project alpha --roles build >/dev/null 2>&1 || no "twin copies: add twinmember to alpha"
+$DA agent add twinmember --project beta --roles test >/dev/null 2>&1 || no "twin copies: add twinmember to beta"
+TA=$T/repo/.claude/agents/twinmember.md; TB=$T/repotwinb/.claude/agents/twinmember.md
+{ [ -f "$TA" ] && [ -f "$TB" ] && ! cmp -s "$TA" "$TB"; } || no "twin copies: the two member files should exist and differ"
+mkdir -p "$U"; cp "$TA" "$U/twinmember.md"
+out=$(lerr --project beta)
+{ grep -q "cp -p $U/twinmember.md $U/twinmember.md.bak && cp $TB $U/twinmember.md)" <<<"$out" && ! grep -q "&& cp $TA $U/twinmember.md" <<<"$out"; } \
+  && ok "twin copies: a listing of beta suggests beta's member file" || no "twin beta: $out"
+out=$(lerr --project alpha)
+{ grep -q "cp -p $U/twinmember.md $U/twinmember.md.bak && cp $TA $U/twinmember.md)" <<<"$out" && ! grep -q "&& cp $TB $U/twinmember.md" <<<"$out"; } \
+  && ok "twin copies: a listing of alpha suggests alpha's member file" || no "twin alpha: $out"
+out=$(lerr)
+{ grep -q "user-level agent file $U/twinmember.md" <<<"$out" && grep -q "the member files differ by project (project alpha has $TA; project beta has $TB)" <<<"$out" \
+  && ! grep -q "&& cp $TA $U/twinmember.md" <<<"$out" && ! grep -q "&& cp $TB $U/twinmember.md" <<<"$out" && grep -q "or move it aside (mv $U/twinmember.md $U/twinmember.md.bak)" <<<"$out"; } \
+  && ok "twin copies: a listing of every project names the choices and prints no copy command" || no "twin unscoped: $out"
+rm -f "$U/twinmember.md"; $DA agent remove twinmember --project alpha >/dev/null 2>&1; $DA agent remove twinmember --project beta >/dev/null 2>&1
 rm -rf "$T"
 exit $fail
