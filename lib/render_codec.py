@@ -3,7 +3,9 @@
 
   parse_wire(bytes)        strict wire parsing (section 2.1): no byte order mark, valid UTF-8, no lone surrogate, no duplicate member
                            (compared after unescaping), ASCII member names, integers only (no fraction, no exponent, no -0) within
-                           +-(2^53-1), no NaN or Infinity; anything else raises WireError
+                           +-(2^53-1), no NaN or Infinity; anything else raises WireError. Bounded before anything is decoded: at most
+                           MAX_WIRE_BYTES bytes and MAX_NODES values (an upper bound counted on the raw bytes), so a large frame is
+                           refused before the decoder allocates its tree
   canonical(value)         canonical bytes (section 2.2): members sorted by name, no whitespace, shortest integers, only `"`, `\\` and the
                            controls escaped (lowercase \\u00XX), every other code point literal UTF-8 (U+007F, `/`, `<`, `>`, `&`, U+2028)
   record_digest(record)    sha256 over the canonical bytes without the top-level `signature` member (section 2.3)
@@ -23,6 +25,8 @@ import json
 import os
 
 MAX_INT = 2**53 - 1
+MAX_WIRE_BYTES = 1 << 20        # the largest record or broker answer parse_wire takes unless the caller gives another bound
+MAX_NODES = 1 << 16             # the most JSON values (objects, lists, strings, numbers, literals) one parsed value may hold
 
 
 class WireError(ValueError):
@@ -31,12 +35,16 @@ class WireError(ValueError):
 
 # =============================================================================================== wire parsing and canonical bytes
 
-def check_value(value):
+def check_value(value, max_nodes=MAX_NODES):
     """Raise WireError unless VALUE holds only what the wire allows: null, booleans, integers within +-(2^53-1), strings that are valid
-    Unicode (no lone surrogate), lists, and objects whose member names are ASCII strings. Iterative, so deep nesting cannot exhaust the stack."""
-    stack = [value]
+    Unicode (no lone surrogate), lists, and objects whose member names are ASCII strings, and no more than MAX_NODES values (None: no
+    bound, for a value this process built). Iterative, so deep nesting cannot exhaust the stack."""
+    stack, nodes = [value], 0
     while stack:
         v = stack.pop()
+        nodes += 1
+        if max_nodes is not None and nodes > max_nodes:
+            raise WireError("the value holds more than %d values" % max_nodes)
         if v is None or isinstance(v, bool):
             continue
         if isinstance(v, str):
@@ -67,7 +75,7 @@ def canonical(value) -> bytes:
     """The canonical bytes of VALUE (section 2.2). Python's encoder with ensure_ascii off escapes exactly `"`, `\\` and the controls below
     U+0020 (\\b \\t \\n \\f \\r, the others as lowercase \\u00XX) and nothing else; member names are ASCII, so sorting them as strings is
     sorting them as bytes."""
-    check_value(value)
+    check_value(value, None)
     try:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (ValueError, RecursionError) as e:
@@ -93,10 +101,22 @@ def _refuse_number(token):
     raise WireError("the number %.20s is not allowed" % token)
 
 
-def parse_wire(data: bytes):
-    """Parse DATA under the strict rules of section 2.1, or raise WireError."""
+def wire_nodes(data: bytes) -> int:
+    """An upper bound on the number of JSON values DATA can hold, counted on the raw bytes without decoding them: every value but the
+    first follows a `,` or opens right after a `[` or `{`, so the values are at most 1 + the count of those three bytes (the ones inside
+    strings make the bound looser, never smaller)."""
+    return 1 + data.count(b",") + data.count(b"[") + data.count(b"{")
+
+
+def parse_wire(data: bytes, limit=MAX_WIRE_BYTES, max_nodes=MAX_NODES):
+    """Parse DATA under the strict rules of section 2.1, or raise WireError. DATA longer than LIMIT bytes, or able to hold more than
+    MAX_NODES values, is refused before it is decoded."""
     if not isinstance(data, (bytes, bytearray)):
         raise WireError("wire data must be bytes")
+    if len(data) > limit:
+        raise WireError("the bytes are longer than %d" % limit)
+    if wire_nodes(data) > max_nodes:
+        raise WireError("the bytes can hold more than %d values" % max_nodes)
     if bytes(data[:3]) == b"\xef\xbb\xbf":
         raise WireError("the bytes start with a byte order mark")
     try:
@@ -107,13 +127,13 @@ def parse_wire(data: bytes):
         raise
     except (ValueError, RecursionError) as e:
         raise WireError("the bytes are not strict JSON: %s" % type(e).__name__) from None
-    check_value(value)
+    check_value(value, max_nodes)
     return value
 
 
-def parse_record(data: bytes) -> dict:
+def parse_record(data: bytes, limit=MAX_WIRE_BYTES) -> dict:
     """A record off the wire: strict JSON whose top level is an object."""
-    value = parse_wire(data)
+    value = parse_wire(data, limit)
     if not isinstance(value, dict):
         raise WireError("a record is a JSON object")
     return value

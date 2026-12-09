@@ -164,6 +164,34 @@ class Canonical(unittest.TestCase):
             C.parse_wire("{}")
 
 
+class WireBounds(unittest.TestCase):
+    def test_a_frame_is_bounded_before_it_is_decoded(self):
+        big = b'"' + b"a" * C.MAX_WIRE_BYTES + b'"'
+        wide = b"[" + b"0," * C.MAX_NODES + b"0]"
+        real = C.json.loads
+
+        def never(*a, **k):
+            raise AssertionError("decoded")
+        C.json.loads = never
+        try:
+            for data in (big, wide, b"{" + b'"a":{' * 70000 + b"}" * 70001):
+                with self.assertRaises(C.WireError):
+                    C.parse_wire(data)
+        finally:
+            C.json.loads = real
+        self.assertEqual(len(C.parse_wire(big, limit=len(big))), C.MAX_WIRE_BYTES)
+        self.assertEqual(len(C.parse_wire(b"[" + b"0," * 999 + b"0]")), 1000)
+
+    def test_a_parsed_value_is_bounded_too(self):
+        with self.assertRaises(C.WireError):
+            C.check_value(list(range(C.MAX_NODES)))
+        C.check_value(list(range(C.MAX_NODES - 1)))
+        self.assertEqual(len(C.canonical(list(range(C.MAX_NODES)))), len(json.dumps(list(range(C.MAX_NODES)), separators=(",", ":"))))
+        with self.assertRaises(G.GateError) as e:
+            G.verify_envelope(dict(ENVELOPE, extra=list(range(C.MAX_NODES))), OWNER_PIN, G.GateKey.from_seed(SEED["gate"]))
+        self.assertEqual(e.exception.code, "MALFORMED")
+
+
 # =============================================================================================== keys
 
 class Keys(Tmp):
@@ -582,6 +610,22 @@ class Order(unittest.TestCase):
         for bad in (dict(good, body_b64=base64.b64encode(body + b"!").decode()), dict(good, slot="intent-1-image-2"),
                     dict(good, attempt_id="att-2"), dict(good, body_b64="not base64!"), {"slot": "intent-1-image-1"}, "x"):
             self.assertEqual(self.code([r1], delivered=[bad]), ("OUTPUT_MISMATCH", None), repr(bad)[:50])
+        # the base64 length is compared with the signed size before anything is decoded
+        texts = (base64.b64encode(body + b"!" * 4000).decode(), "A" * 10**6, base64.b64encode(body[:-3]).decode())
+        decoded, real = [], C.b64decode_strict
+        C.b64decode_strict = lambda text: (text in texts and decoded.append(text)) or real(text)
+        try:
+            for text in texts:
+                self.assertEqual(self.code([r1], delivered=[dict(good, body_b64=text)]), ("OUTPUT_MISMATCH", None))
+            self.assertEqual(decoded, [])
+        finally:
+            C.b64decode_strict = real
+        cap = G.MAX_OUTPUT_BYTES
+        G.MAX_OUTPUT_BYTES = len(body) - 1                              # a signed size above the bound is refused, whatever the bytes
+        try:
+            self.assertEqual(self.code([r1], delivered=[good]), ("OUTPUT_MISMATCH", None))
+        finally:
+            G.MAX_OUTPUT_BYTES = cap
         # the latest receipt of the attempt decides: a later one without the slot's output refuses the bytes
         r2 = receipt(self.ref, 2, C.record_digest(r1), launch=self.l1)
         self.assertEqual(self.code([r1, r2], delivered=[good]), ("OUTPUT_MISMATCH", None))

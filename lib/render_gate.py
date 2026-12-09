@@ -67,7 +67,9 @@ class Broker:
     """What the gate needs of a broker: one call per gate request, each given the signed record and returning the broker's answer as a
     dict ({"answer": ..., "receipts": [...], "history": [...], "next_sequence": ..., "output": {...}, "code": ...}, the shape of the
     vectors' answers), or raising BrokerUnreachable. The transport is not decided; a later stage implements this, and parses what the broker
-    sends with render_codec.parse_wire (duplicate members and a byte order mark are visible only in the bytes)."""
+    sends with render_codec.parse_wire (duplicate members and a byte order mark are visible only in the bytes), which refuses a frame
+    beyond its byte and value bounds before decoding it (an output answer needs a larger byte bound: the base64 of the size the receipt
+    signs, at most MAX_OUTPUT_BYTES)."""
 
     def launch(self, record):
         raise NotImplementedError
@@ -334,7 +336,8 @@ def wire_sequence(v):
 
 
 def _as_record(data):
-    """A record given as wire bytes (parsed strictly) or as a parsed object (checked against the wire rules); WireError otherwise."""
+    """A record given as wire bytes (parsed strictly, within the wire bounds) or as a parsed object (checked against the wire rules and the
+    node bound); WireError otherwise."""
     if isinstance(data, (bytes, bytearray)):
         return C.parse_record(data)
     if not isinstance(data, dict):
@@ -753,6 +756,7 @@ class Journal:
 
 HISTORY_PAGE = 100
 MAX_PAGES = 64                  # 4,096 receipts per envelope (section 9) in pages of 100 is 41 pages
+MAX_OUTPUT_BYTES = 256 << 20    # the output budget of one envelope (section 9): no slot is larger
 
 
 class _Malformed(Exception):
@@ -794,6 +798,11 @@ def _needs_history(stream, held):
     return False
 
 
+def _b64_length(size):
+    """The length of the canonical padded base64 of SIZE bytes."""
+    return 4 * ((size + 2) // 3)
+
+
 def verify_receipts(*, broker_public, envelope, journal, held, stream, history=None, delivered=()):
     """qargi's checks of section 12 over the receipts of one delivery (STREAM, in the order they came), for the envelope ENVELOPE ({"id",
     "sha256"}), the broker key BROKER_PUBLIC (32 bytes), the journal JOURNAL (attempt id -> {"launch_sha256", "request_sha256",
@@ -809,7 +818,8 @@ def verify_receipts(*, broker_public, envelope, journal, held, stream, history=N
         link to the previous receipt (RECEIPT_FORK); a later one is caught up from the history, every entry of every page going through
         these same steps (the overlap with held receipts and any suffix included); a gap the history cannot fill is RECEIPT_SEQUENCE_GAP
       5 the journal: launch digest, declared body digest, intent and pack hash        INTENT_MISMATCH
-    then 6: each delivered body rehashes to the latest receipt's output for its slot  OUTPUT_MISMATCH.
+    then 6: each delivered body rehashes to the latest receipt's output for its slot  OUTPUT_MISMATCH; its base64 length is compared with
+    the signed size before anything is decoded.
 
     Returns {"verdict", "code", "at_sequence", "head", "send_stop"}: verdict ok or stopped-by-broker (the state of the latest verified
     receipt, so an owner's reopening opens it again), stop (a check failed: send render-stop/1 with this code and at_sequence, which is
@@ -897,12 +907,18 @@ def verify_receipts(*, broker_public, envelope, journal, held, stream, history=N
             return result("stop", why, r.get("sequence") if isinstance(r, dict) else None)
     for d in delivered:
         try:
-            data = C.b64decode_strict(d["body_b64"])
+            text = d["body_b64"]
             ours = [held[s] for s in sorted(held) if held[s]["attempt_id"] == d["attempt_id"]]
             outs = [o for o in (ours[-1]["outputs"] if ours else []) if o["slot"] == d["slot"]]
-        except (ValueError, KeyError, TypeError):
+        except (KeyError, TypeError):
             return result("stop", "OUTPUT_MISMATCH")
-        if not outs or outs[0]["sha256"] != C.bytes_digest(data) or outs[0]["size"] != len(data):
+        if not outs or outs[0]["size"] > MAX_OUTPUT_BYTES or not isinstance(text, str) or len(text) != _b64_length(outs[0]["size"]):
+            return result("stop", "OUTPUT_MISMATCH")                    # bounded by the signed size before anything is decoded
+        try:
+            data = C.b64decode_strict(text)
+        except ValueError:
+            return result("stop", "OUTPUT_MISMATCH")
+        if outs[0]["sha256"] != C.bytes_digest(data) or outs[0]["size"] != len(data):
             return result("stop", "OUTPUT_MISMATCH")
     if held and held[max(held)]["envelope_state"] == "stopped":
         return result("stopped-by-broker")
