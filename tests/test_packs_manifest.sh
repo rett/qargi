@@ -50,7 +50,7 @@ man --json > "$T/m1.json" 2> "$T/e"; rc=$?
 man --json > "$T/m2.json" 2>/dev/null; cmp -s "$T/m1.json" "$T/m2.json" && ok "the document is the same on a second run" || no "unstable JSON"
 man --all --json > "$T/m3.json" 2>/dev/null; cmp -s "$T/m1.json" "$T/m3.json" && ok "--all is the same as no argument" || no "--all differs"
 man > "$T/t1" 2>/dev/null; man > "$T/t2" 2>/dev/null; { [ -s "$T/t1" ] && cmp -s "$T/t1" "$T/t2"; } && ok "the text is the same on a second run" || no "unstable text"
-[ "$(grep -c '^[a-z]' "$T/t1")" = 2 ] && grep -q '^skill style: approved, content sha256 [0-9a-f]\{64\}, hash [0-9a-f]\{16\}, exec bits bound, compatible any, ' "$T/t1" \
+[ "$(grep -c '^[a-z]' "$T/t1")" = 2 ] && grep -q '^skill style: approved, manifest sha256 [0-9a-f]\{64\}, content sha256 [0-9a-f]\{64\}, hash [0-9a-f]\{16\}, exec bits bound, compatible any, ' "$T/t1" \
   && grep -q '^  1 [0-9a-f]\{64\} [0-9]* bin/run.sh$' "$T/t1" && ok "the text is one line for each pack and one for each of its files" || { no "text form"; cat "$T/t1"; }
 
 # --- content_sha256 as the docs define it, computed apart: the lines `<exec bit> <sha256 of the file> <path>`, sorted by path, of the regular files but .pack.json
@@ -244,7 +244,7 @@ cp "$T/links.bak" "$PK/links.json"
 jq '.links += [{pack: "skill:ghost", scope: "user"}]' "$T/links.bak" > "$PK/links.json"
 man alpha build --json > "$T/m6c.json" 2>"$T/e"; rc=$?
 { [ "$rc" = 0 ] && $JK validate qargi-pack-manifest "$T/m6c.json" 2>/dev/null \
-  && jq -e '[.packs[] | select(.name == "ghost")] | length == 1 and .[0].approval == "missing" and .[0].files == [] and .[0].content_sha256 == null and .[0].drift == false' "$T/m6c.json" >/dev/null; } \
+  && jq -e '[.packs[] | select(.name == "ghost")] | length == 1 and .[0].approval == "missing" and .[0].files == [] and .[0].content_sha256 == null and .[0].manifest_sha256 == null and .[0].manifest_rule == "skill-manifest/1" and .[0].drift == false' "$T/m6c.json" >/dev/null; } \
   && ok "a linked pack missing from the library is a row with approval missing" || no "missing pack (rc=$rc): $(jq -c '.packs[] | select(.name == "ghost")' "$T/m6c.json" 2>/dev/null) $(head -c 200 "$T/e")"
 man alpha build | grep -qx 'skill ghost: missing (linked, but the library holds no such pack)' && ok "and the text says so on its line" || no "missing pack text: $(man alpha build 2>&1 | head -3)"
 cp "$T/links.bak" "$PK/links.json"
@@ -253,6 +253,77 @@ chmod 000 "$PK/skills"; out=$(man --json 2>"$T/e"); rc=$?; chmod 755 "$PK/skills
 { [ "$rc" = 1 ] && [ -z "$out" ] && grep -q 'skills directory of the pack library cannot be read' "$T/e"; } && ok "an unreadable skills directory: exit 1, no document" || no "unreadable skills (rc=$rc): $(head -c 200 <<<"$out") $(cat "$T/e")"
 mv "$PK/skills" "$T/skills.real"; ln -s "$T/skills.real" "$PK/skills"; out=$(man alpha build --json 2>"$T/e"); rc=$?; rm -f "$PK/skills"; mv "$T/skills.real" "$PK/skills"
 { [ "$rc" = 1 ] && [ -z "$out" ]; } && ok "a skills directory that is a link: exit 1, no document (for a role too)" || no "linked skills directory (rc=$rc): $(head -c 200 <<<"$out")"
+
+# --- manifest_sha256 under the rule skill-manifest/1: the lines `path TAB sha256 TAB exec LF` sorted by path bytes, exec from the OWNER's execute bit,
+# of a small fixture pack in a library of its own. Computed apart by a short python one-liner (mf: `new` is the rule, `old` the lines of content_sha256),
+# and pinned, so a change of the rule fails here
+FX=$T/f; P=$FX/c/packs/skills/fx; mkdir -p "$P/bin" "$P/Dir with space" "$FX/s"
+printf 'alpha\n' > "$P/a.txt"; printf '#!/bin/sh\necho hi\n' > "$P/bin/run.sh"; chmod 755 "$P/bin/run.sh"; printf 'bravo\n' > "$P/Dir with space/b.md"; printf 'zed\n' > "$P/Zed.txt"
+chmod 644 "$P/a.txt" "$P/Dir with space/b.md" "$P/Zed.txt"
+mf() { python3 -I -c 'import hashlib, os, sys
+r, old = sys.argv[1], sys.argv[2] == "old"
+def line(p):
+    f = os.path.join(r, p); h = hashlib.sha256(open(f, "rb").read()).hexdigest(); m = os.stat(f).st_mode
+    return "%d %s %s\n" % (bool(m & 0o111), h, p) if old else "%s\t%s\t%d\n" % (p, h, bool(m & 0o100))
+ps = sorted(os.path.relpath(os.path.join(d, f), r) for d, _, fs in os.walk(r) for f in fs if f != ".pack.json")
+print(hashlib.sha256("".join(map(line, ps)).encode()).hexdigest())' "$1" "$2"; }
+fman() { QARGI_CONF=$FX/c QARGI_STATE=$FX/s "$DA" packs manifest --json; }
+fj() { fman | jq -r ".packs[0] | $1"; }
+PIN=bf4a09d9b12b5b1c5ecd8f0032a7be67379d1dc49abd8b363f0a943d988d9ccf
+[ "$(fj .manifest_sha256)" = "$(mf "$P" new)" ] && [ "$(fj .manifest_sha256)" = "$PIN" ] && ok "manifest_sha256 is the SHA-256 of the lines 'path TAB sha256 TAB exec LF' sorted by path bytes (an independent computation, and the pinned digest)" || no "manifest_sha256 $(fj .manifest_sha256) != $(mf "$P" new) / $PIN"
+[ "$(fj .manifest_rule)" = skill-manifest/1 ] && [ "$(fj '.files | map(.path) | join(",")')" = "Dir with space/b.md,Zed.txt,a.txt,bin/run.sh" ] \
+  && ok "manifest_rule names the rule, and the paths sort by bytes (a capital before a small letter, a space in a name kept)" || no "rule/order: $(fj .manifest_rule) $(fj '.files | map(.path)')"
+[ "$(fj .content_sha256)" = "$(mf "$P" old)" ] && ok "content_sha256 is unchanged: the old lines, the old hash" || no "content_sha256 changed: $(fj .content_sha256) != $(mf "$P" old)"
+[ "$(jq -c '[.packs[] | select(.approval != "missing") | [.manifest_rule, (.manifest_sha256 | test("^[0-9a-f]{64}$"))]] | unique' "$T/m1.json")" = '[["skill-manifest/1",true]]' ] \
+  && ok "every pack of the library has its manifest_sha256 and manifest_rule (a tool pack too)" || no "library rows: $(jq -c '[.packs[] | [.name, .manifest_rule, .manifest_sha256]]' "$T/m1.json")"
+{ [ "$(fj '.files | map(select(.path == "bin/run.sh") | [.exec, .owner_exec]) | .[0] | tostring')" = '[true,true]' ] && [ "$(fj '.files | map(select(.path == "a.txt") | [.exec, .owner_exec]) | .[0] | tostring')" = '[false,false]' ]; } \
+  && ok "a file row has its owner_exec beside exec" || no "owner_exec: $(fj '.files')"
+man | grep -q '^skill style: approved, manifest sha256 [0-9a-f]\{64\}, ' && ok "the text of a pack gives its manifest sha256" || no "text: manifest sha256"
+# a mode change alters it, and only the owner's bit counts: a group or other execute bit changes content_sha256 and not the manifest
+m0=$(fj .manifest_sha256); c0=$(fj .content_sha256)
+chmod 755 "$P/a.txt"; m1=$(fj .manifest_sha256)
+[ "$m1" != "$m0" ] && [ "$m1" = "$(mf "$P" new)" ] && ok "a mode change (the owner's execute bit) alters manifest_sha256" || no "chmod 755: $m0 $m1"
+chmod 654 "$P/a.txt"
+{ [ "$(fj .manifest_sha256)" = "$m0" ] && [ "$(fj .content_sha256)" != "$c0" ] && [ "$(fj '.files | map(select(.path == "a.txt") | [.exec, .owner_exec]) | .[0] | tostring')" = '[true,false]' ]; } \
+  && ok "a group execute bit with no owner bit: exec is true, owner_exec false, manifest_sha256 as it was (the owner's bit decides)" || no "chmod 654: $(fj .manifest_sha256) $(fj '.files')"
+chmod 644 "$P/a.txt"; [ "$(fj .manifest_sha256)" = "$m0" ] || no "test setup: a.txt is not back at 644"
+# a path that breaks the rule is a refused entry, and the pack has no manifest_sha256; the file was read, so content_sha256 keeps its line
+nonascii=$(printf 'caf\303\251.txt'); bad=1
+for spec in "$nonascii:non-ascii" 'q"uote:bad-char' 'back\slash:bad-char' 'lt<x:bad-char' 'gt>x:bad-char' 'amp&x:bad-char' "$(printf 'lf\nname'):unsafe-name"; do
+  n=${spec%:*}; why=${spec##*:}; printf 'x\n' > "$P/$n"
+  r=$(fj '[.manifest_sha256, ([.files[] | select(.refused != null) | .refused] | join(","))] | join("|")')
+  [ "$r" = "|$why" ] || { bad=0; no "path $(printf %q "$n"): $r (want |$why)"; }
+  if [ "$why" != unsafe-name ]; then [ "$(fj .content_sha256)" = "$(mf "$P" old)" ] || { bad=0; no "content_sha256 of $(printf %q "$n") changed"; }; fi
+  rm -f "$P/$n"
+done
+[ "$bad" = 1 ] && ok "a non-ASCII name, a quote, a backslash, <, > and & in a name (and a line feed) are refused, manifest_sha256 is null, content_sha256 is as it was"
+[ "$(fj .manifest_sha256)" = "$m0" ] || no "test setup: the fixture pack is not as it was"
+printf 'x\n' > "$P/Case.txt"; printf 'y\n' > "$P/case.txt"
+r=$(fj '[.manifest_sha256, ([.files[] | select(.refused != null) | .path + ":" + .refused] | join(","))] | join("|")')
+[ "$r" = "|Case.txt:case-collision,case.txt:case-collision" ] && ok "two paths that differ only by ASCII case are both refused (case-collision), and manifest_sha256 is null" || no "case collision: $r"
+rm -f "$P/Case.txt" "$P/case.txt"; mkdir "$P/Sub" "$P/sub"; printf 'x\n' > "$P/Sub/f.txt"; printf 'y\n' > "$P/sub/f.txt"
+[ "$(fj '[.manifest_sha256, ([.files[] | select(.refused != null) | .path] | join(","))] | join("|")')" = "|Sub/f.txt,sub/f.txt" ] && ok "the collision is of whole paths, in a subdirectory too" || no "subdirectory collision: $(fj '.files')"
+rm -rf "$P/Sub" "$P/sub"
+ln -s "$T/outside.txt" "$P/link.md"
+[ "$(fj '[.manifest_sha256, ([.files[] | select(.refused != null) | .refused] | join(","))] | join("|")')" = "|symlink" ] && ok "a symbolic link is still refused, and the pack has no manifest_sha256" || no "symlink: $(fj '.files')"
+rm -f "$P/link.md"; [ "$(fj .manifest_sha256)" = "$m0" ] || no "test setup: the fixture pack is not as it was after the link"
+# an empty pack, with a record or without, has no manifest and a refused entry empty-pack; a pack with only an empty directory too (it is refused as empty-dir)
+mkdir -p "$FX/c/packs/skills/nothing" "$FX/c/packs/skills/recordonly"; printf '{}' > "$FX/c/packs/skills/recordonly/.pack.json"
+for e in nothing recordonly; do
+  [ "$(fman | jq -c --arg n "$e" '.packs[] | select(.name == $n) | [.manifest_sha256, .manifest_rule, [.files[] | [.path, .refused]]]')" = '[null,"skill-manifest/1",[[".","empty-pack"]]]' ] \
+    && ok "an empty pack ($e) is refused as empty-pack: manifest_sha256 null" || no "empty pack $e: $(fman | jq -c --arg n "$e" '.packs[] | select(.name == $n)')"
+done
+mkdir -p "$FX/c/packs/skills/onlydir/d"
+[ "$(fman | jq -c '.packs[] | select(.name == "onlydir") | [.manifest_sha256, [.files[] | .refused]]')" = '[null,["empty-dir"]]' ] && ok "a pack of an empty directory has no manifest_sha256 either" || no "only an empty directory"
+fman > "$T/mf.json"; $JK validate qargi-pack-manifest "$T/mf.json" 2>/dev/null && ok "the document with the new refusals validates" || no "the new refusals break the registry file"
+# the path rule on its own, for the forms a directory cannot hold (no absolute path, no `.` or `..` part, nothing a normalisation would change)
+r=$(python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+import packs_manifest as M
+bad = ["/abs", "../up", "a/../b", "./a", "a//b", "a/", "", "café", "a\"b", "a\\b", "a<b", "a>b", "a&b", "a\tb"]
+good = ["a", "a b/c.d", "a-b_c.d/E", "~x!#$%()*+,-.:;=?@[]^`{|}"]
+print(" ".join(str(M.path_problem(p)) for p in bad), "|", " ".join(str(M.path_problem(p)) for p in good))' "$ROOT")
+[ "$r" = "bad-path bad-path bad-path bad-path bad-path bad-path bad-path non-ascii bad-char bad-char bad-char bad-char bad-char non-ascii | None None None None" ] && ok "path_problem: absolute, dot, dot-dot and empty parts, non-ASCII, a tab and the five characters are refused; plain printable ASCII is taken" || no "path_problem: $r"
 
 # --- calls that are wrong
 man alpha >/dev/null 2>&1; [ $? = 2 ] && ok "one argument is a usage error (exit 2)" || no "one argument accepted"

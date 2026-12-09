@@ -29,6 +29,14 @@ else 0; the path is relative to the pack's directory with `/` between its parts;
 is left out, as it is in the content hash. For a tool pack the one file is its JSON file, its path the name of that file. A refused entry is
 no line of the text; a pack with one is not described whole by its hash, and every reader looks at `refused` before it trusts it.
 
+content_sha256 is superseded by manifest_sha256 and stays as it is for one release. manifest_sha256 is the hash of the shared rule that
+manifest_rule names, skill-manifest/1: the SHA-256 of the text with one line `path TAB sha256 TAB exec LF` for each file, sorted by the bytes of
+its path, exec being 1 when the OWNER's execute bit of the file's mode (as the descriptor gives it) is set and 0 when it is not (the owner_exec
+of a file row; `exec` stays the any-bit that content_sha256 uses). A path is printable ASCII (0x20-0x7e) without a double quote, backslash, `<`,
+`>` or `&`, relative, with no empty, `.` or `..` part, and no two paths differ only by ASCII case. A file that breaks it is refused as
+non-ascii, bad-char, bad-path or case-collision (every file of a collision), though it was read, keeps its SHA-256 and still has its line in
+content_sha256. A pack with no file is refused as empty-pack. A pack with any refused entry, of any reason, has manifest_sha256 null.
+
 Exit status: 0 with the document or the text, 2 for a wrong call, 1 when what the document needs cannot be read (Failure) or standard output
 cannot take the text, 70 for a document that breaks its registry file."""
 import errno
@@ -47,6 +55,8 @@ import packs_origin as PO  # noqa: E402
 
 KIND = "qargi-pack-manifest"
 SCHEMA = 1
+MANIFEST_RULE = "skill-manifest/1"
+FORBIDDEN = frozenset('"\\<>&')      # printable ASCII a path of skill-manifest/1 may not hold
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")
 MAX_DEPTH = 32                       # directories below the pack's own; deeper is refused, not followed
 CHUNK = 1 << 20
@@ -72,17 +82,18 @@ def safe_name(name):
     return not CONTROL.search(name)
 
 
-def entry(path, sha=None, exec_bit=False, size=None, refused=None):
-    return {"path": path, "sha256": sha, "exec": exec_bit, "size": size, "refused": refused}
+def entry(path, sha=None, exec_bit=False, size=None, refused=None, owner_exec=False):
+    return {"path": path, "sha256": sha, "exec": exec_bit, "owner_exec": owner_exec, "size": size, "refused": refused}
 
 
 class Item:
     """One entry of a pack's collection: what the files list shows, and what the content hash needs (its kind, links, link target, entries)."""
-    __slots__ = ("rel", "kind", "nlink", "sha", "exec_bit", "size", "refused", "target", "kids", "listed")
+    __slots__ = ("rel", "kind", "nlink", "sha", "exec_bit", "size", "refused", "target", "kids", "listed", "owner_exec")
 
-    def __init__(self, rel, kind=b"U", nlink=1, sha=None, exec_bit=False, size=None, refused=None, target=b"", kids=None, listed=True):
+    def __init__(self, rel, kind=b"U", nlink=1, sha=None, exec_bit=False, size=None, refused=None, target=b"", kids=None, listed=True,
+                 owner_exec=False):
         self.rel, self.kind, self.nlink, self.sha, self.exec_bit, self.size = rel, kind, nlink, sha, exec_bit, size
-        self.refused, self.target, self.kids, self.listed = refused, target, kids, listed
+        self.refused, self.target, self.kids, self.listed, self.owner_exec = refused, target, kids, listed, owner_exec
 
     def blocks_hash(self):
         """True when the content hash needs what this entry did not give: its bytes (a file not read), its name (an unsafe one) or what is below it.
@@ -90,7 +101,7 @@ class Item:
         return self.refused not in (None, "symlink", "not-regular", "empty-dir")
 
     def row(self):
-        return entry(shown(self.rel), self.sha, self.exec_bit, self.size, self.refused)
+        return entry(shown(self.rel), self.sha, self.exec_bit, self.size, self.refused, self.owner_exec)
 
 
 def ident(st):
@@ -192,7 +203,7 @@ def walk_dir(dfd, prefix, depth, items):
         elif stat.S_ISREG(st.st_mode):
             why, fst, sha, size, _ = read_at(dfd, name, st, one_link=True)
             items.append(Item(rel, kind, st.st_nlink, refused=why) if why else
-                         Item(rel, kind, fst.st_nlink, sha, bool(fst.st_mode & 0o111), size))
+                         Item(rel, kind, fst.st_nlink, sha, bool(fst.st_mode & 0o111), size, owner_exec=bool(fst.st_mode & stat.S_IXUSR)))
         else:
             items.append(Item(rel, kind, st.st_nlink, refused="not-regular"))
     if ident(os.fstat(dfd)) != ident(before):
@@ -305,7 +316,8 @@ def collect(kind, kind_fd, name):
     if kind == "tool":
         rec = Record(kind_fd, name + ".pack.json", name + ".pack.json")
         why, fst, sha, size, _ = read_at(kind_fd, base, st, one_link=True)
-        items = [Item(base, b"f", st.st_nlink, refused=why) if why else Item(base, b"f", fst.st_nlink, sha, bool(fst.st_mode & 0o111), size)]
+        items = [Item(base, b"f", st.st_nlink, refused=why) if why else
+                 Item(base, b"f", fst.st_nlink, sha, bool(fst.st_mode & 0o111), size, owner_exec=bool(fst.st_mode & stat.S_IXUSR))]
         rec.check_unchanged()
         return items, rec, False
     try:
@@ -327,6 +339,49 @@ def collect(kind, kind_fd, name):
 def content_sha256(files):
     lines = b"".join(("%d %s %s\n" % (1 if f["exec"] else 0, f["sha256"], f["path"])).encode("utf-8")
                      for f in files if f["refused"] is None)
+    return hashlib.sha256(lines).hexdigest()
+
+
+def path_problem(path):
+    """Why PATH (a file's path, as the document carries it) breaks the path rule of skill-manifest/1, or None: only printable ASCII 0x20-0x7e
+    (non-ascii), none of FORBIDDEN (bad-char), and relative with `/` between its parts and no empty, `.` or `..` part, so that nothing a path
+    normalisation would change is left (bad-path). A control character is `unsafe-name`, found where the directory is listed."""
+    if not all(0x20 <= ord(c) <= 0x7e for c in path):
+        return "non-ascii"
+    if any(c in FORBIDDEN for c in path):
+        return "bad-char"
+    if any(part in ("", ".", "..") for part in path.split("/")):
+        return "bad-path"
+    return None
+
+
+def ascii_fold(path):
+    return path.translate({c: c + 32 for c in range(ord("A"), ord("Z") + 1)})
+
+
+def apply_manifest_rule(files):
+    """Mark in FILES (rows, in place) the files that were read but break the rule of skill-manifest/1: path_problem, and each of a group of paths
+    that differ only by ASCII case (case-collision: all of the group, as none is the one to keep). A pack with no entry at all is refused as
+    empty-pack. The row keeps what was read (SHA-256, exec bits, size); only `refused` says why the manifest does not take it. Returns the
+    skill-manifest/1 hash: None when any entry is refused, for any reason, else the SHA-256 of the lines `path TAB sha256 TAB exec LF`, sorted
+    by the bytes of the path, exec being 1 when the owner's execute bit is set and 0 when it is not."""
+    for f in files:
+        if f["refused"] is None:
+            f["refused"] = path_problem(f["path"])
+    groups = {}
+    for f in files:
+        if f["refused"] is None:
+            groups.setdefault(ascii_fold(f["path"]), []).append(f)
+    for g in groups.values():
+        if len(g) > 1:
+            for f in g:
+                f["refused"] = "case-collision"
+    if not files:
+        files.append(entry(".", refused="empty-pack"))
+    if any(f["refused"] for f in files):
+        return None
+    lines = b"".join(("%s\t%s\t%d\n" % (f["path"], f["sha256"], 1 if f["owner_exec"] else 0)).encode("ascii")
+                     for f in sorted(files, key=lambda e: e["path"].encode("ascii")))
     return hashlib.sha256(lines).hexdigest()
 
 
@@ -388,6 +443,8 @@ def pack_of(kind_fd, kind, name):
     if rec is not None and rec.refused:
         files.append(rec.row())
     files.sort(key=lambda e: e["path"].encode("utf-8"))
+    content = content_sha256(files)        # before the manifest rule: it is what it was, a line for each file that was read
+    manifest = apply_manifest_rule(files)
     record_ok = rec is not None and not rec.refused
     have = None if root_refused or rec is None else approval_hash(kind, items, rec)
     want = C.approved_from(rec.data, rec.ask) if record_ok else ""
@@ -398,7 +455,8 @@ def pack_of(kind_fd, kind, name):
     else:
         approval = "unverified" if have is None else "approved" if want == have else "drift"
     return {"name": name, "pack_kind": kind, "compatible_providers": compat_of(rec) if record_ok else None, "content_hash": have,
-            "content_sha256": content_sha256(files), "files": files, "origin": origin_of(rec) if record_ok else None, "approval": approval,
+            "content_sha256": content, "manifest_sha256": manifest, "manifest_rule": MANIFEST_RULE, "files": files,
+            "origin": origin_of(rec) if record_ok else None, "approval": approval,
             "drift": approval == "drift", "exec_bound": record_ok and isinstance(rec.data, dict) and "exec" in rec.data}
 
 
@@ -540,7 +598,8 @@ def usable(row, answers, project):
 
 def missing_row(kind, name):
     """The row of a pack that is linked (or was listed) but is not in the library: approval `missing`, nothing else known."""
-    return {"name": name, "pack_kind": kind, "compatible_providers": None, "content_hash": None, "content_sha256": None, "files": [], "origin": None,
+    return {"name": name, "pack_kind": kind, "compatible_providers": None, "content_hash": None, "content_sha256": None, "manifest_sha256": None, "manifest_rule": MANIFEST_RULE,
+            "files": [], "origin": None,
             "approval": "missing", "drift": False, "exec_bound": False}
 
 
@@ -586,8 +645,8 @@ def text_of(doc):
         if r["approval"] == "missing":
             lines.append("%s %s: missing (linked, but the library holds no such pack)" % (r["pack_kind"], C.esc(r["name"])))
             continue
-        lines.append("%s %s: %s, content sha256 %s, hash %s, exec bits %s, compatible %s, origin %s, %d file%s" % (
-            r["pack_kind"], C.esc(r["name"]), r["approval"], r["content_sha256"], r["content_hash"] or "none", "bound" if r["exec_bound"] else "not bound",
+        lines.append("%s %s: %s, manifest sha256 %s, content sha256 %s, hash %s, exec bits %s, compatible %s, origin %s, %d file%s" % (
+            r["pack_kind"], C.esc(r["name"]), r["approval"], r["manifest_sha256"] or "none", r["content_sha256"], r["content_hash"] or "none", "bound" if r["exec_bound"] else "not bound",
             C.esc(", ".join(c)) if c else "not declared", C.esc(origin_text(r["origin"])), len(r["files"]), "" if len(r["files"]) == 1 else "s"))
         for f in r["files"]:
             if f["refused"]:

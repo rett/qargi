@@ -119,8 +119,9 @@ VERB_DOCS = {
     "qargi-pack-manifest": lambda: {
         "schema": 1, "kind": "qargi-pack-manifest", "scope": "role", "project": "acme", "role": "build",
         "packs": [{"name": "style", "pack_kind": "skill", "compatible_providers": ["any"], "content_hash": "0123456789abcdef", "content_sha256": "a" * 64,
-                   "files": [{"path": "SKILL.md", "sha256": "b" * 64, "exec": False, "size": 12, "refused": None},
-                             {"path": "link.md", "sha256": None, "exec": False, "size": None, "refused": "symlink"}],
+                   "manifest_sha256": None, "manifest_rule": "skill-manifest/1",
+                   "files": [{"path": "SKILL.md", "sha256": "b" * 64, "exec": False, "owner_exec": False, "size": 12, "refused": None},
+                             {"path": "link.md", "sha256": None, "exec": False, "owner_exec": False, "size": None, "refused": "symlink"}],
                    "origin": {"type": "git", "url": "https://forge.example/a/b.git", "ref": "main", "commit": None, "path": None, "id": None, "version": None,
                               "restored": False},
                    "approval": "drift", "drift": True, "exec_bound": True}]},
