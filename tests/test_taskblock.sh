@@ -248,5 +248,14 @@ for c in "contract/core.md:DONE: true" "contract/write.md:SCOPE: lib/" "lib/prov
     && ok "a '${c#*:}' line in ${c%%:*} is refused before the run is made: no run directory, the registry unchanged" || no "${c%%:*}: rc=$rc runs $before/$(runs) $out"
   cp "$T/text.orig" "$f"
 done
+# the task file is read once, with the contract texts, before anything is made: a read that fails after the checks (a file removed or unreadable
+# by then, here a cat that fails for it alone) fails prepare with no run directory left and the registry unchanged, so no open run is left behind
+mkdir -p "$T/fakebin"; realcat=$(type -P cat)
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = "$FAIL_READ" ] && { echo "cat: $a: Input/output error" >&2; exit 1; }; done\nexec %s "$@"\n' "$realcat" > "$T/fakebin/cat"
+chmod +x "$T/fakebin/cat"
+before=$(runs); reg=$(regsum)
+out=$(FAIL_READ=$T/task.txt PATH=$T/fakebin:$PATH $QC local prepare --repo "$R" --base main --scratch "$T" --slug tf-read --task-file "$T/task.txt" --done 'bash tests/check.sh' 2>&1); rc=$?
+{ [ "$rc" != 0 ] && grep -q "could not read the task file .*task.txt; nothing was made" <<<"$out" && [ "$(runs)" = "$before" ] && [ "$(regsum)" = "$reg" ]; } \
+  && ok "a task file whose read fails after the checks fails prepare, naming it, with no run directory left and the registry unchanged" || no "task file read: rc=$rc runs $before/$(runs) $out"
 
 exit $fail

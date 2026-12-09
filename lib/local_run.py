@@ -398,6 +398,16 @@ def block_paths(run, tmp):
     return ["RUN_DIR: " + run, "CLONE: " + os.path.join(run, "clone"), "OUT: " + os.path.join(run, "out"), "TMP: " + tmp, "GIT: " + os.path.join(run, "git")]
 
 
+# a line that states a path field of the run, read as a member could read it: after any indentation or Markdown marks (a list dash, a quote, emphasis, code),
+# with a colon or an equals sign after the label
+PATH_FIELD = re.compile(r"[\s>*_`-]*(?:RUN_DIR|CLONE|OUT|TMP|GIT)\s*[:=]")
+
+
+def header_paths(head):
+    """The lines of a block header that state a path field of the run (PATH_FIELD), in their order: a stale `OUT:` in a profile or a role's text is one."""
+    return [line for line in head if PATH_FIELD.match(line)]
+
+
 def block_header(task_text):
     """The lines of a task block before its first line `TASK:`: the part prepare writes (the contract, ROLE, ABILITY, PROFILE, CARD, the base and the paths),
     never the task's text. None for a block with no such line."""
@@ -421,13 +431,15 @@ def run_contract(run, cls):
 
 def compose_prompt(doc, task_text, cls, run, tmp):
     """The member body, the task block, and what qargi recorded for the run. A block whose prepared header (block_header: before TASK, never the task's text)
-    carries the run's contract for its class and states each path in a line of its own as qargi wrote them (the task block of prepare does) is given
-    as it is, and the footer names the class only: the contract and the paths are said once. Any other block (one given with --task FILE, written by hand,
-    or quoting the paths in its task) gets the run's contract for its class before it and the recorded paths after it, so a task text never stands for them."""
+    carries the run's contract for its class and states each path in a line of its own as qargi wrote them (the task block of prepare does), with no other
+    line for any path field (header_paths: exactly the recorded lines, in their order), is given as it is, and the footer names the class only: the contract
+    and the paths are said once. Any other block (one given with --task FILE, written by hand, quoting the paths in its task, or with a second line for a path
+    field, such as a stale OUT: in a profile) gets the run's contract for its class before it and the recorded paths after it, so a task text never stands
+    for them and a member is never left to choose between two values."""
     contract = run_contract(run, cls)
     head = block_header(task_text)
     text = "\n".join(head) if head is not None else ""
-    if head is not None and all(l in head for l in block_paths(run, tmp)) and all(t in text for t in contract):
+    if head is not None and header_paths(head) == block_paths(run, tmp) and all(t in text for t in contract):
         pre = ""
         rec = "CLASS=%s\nThe paths are the block's RUN_DIR, CLONE, OUT, TMP and GIT lines, before TASK." % cls
     else:
