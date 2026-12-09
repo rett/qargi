@@ -1,16 +1,19 @@
 {
-  "schema": 1,
+  "schema": 2,
   "name": "flux-3-1",
   "version": "1.0.0",
   "description": "FLUX 3.1 Quality, the hosted image model of Black Forest Labs, at about 1 megapixel, priced per image; conditional for illustrations until the rights of each reference are cleared.",
   "modality": "image",
+  "rules": "generator-rules/1",
   "service": {
     "vendor": "Black Forest Labs",
     "hosts": ["api.bfl.ai"],
+    "download_hosts": [],
     "regions": ["global"],
     "notes": [
       "US and EU endpoints exist beside the global one (regional endpoints and expiry, integration guidelines); their hostnames were not verified, so none is listed: add each after a real call shows it.",
-      "A result is fetched from the address the answer returns, within 10 minutes; the host of that address was not verified and is not listed, so it is added after a real call shows it."
+      "A result is fetched from the address the answer returns, within 10 minutes; the host of that address was not verified and is not listed (download_hosts is empty), so it is added after a real call shows it; until then a result cannot be fetched through the broker.",
+      "The broker rules (the request fields, the body and response paths, the status values, the credit rate, the zero-charge rule and the transport paths) are the stand-ins of the render broker's fixture, with its bounds narrowed to this pack's price: one image of about 1 megapixel. They are unverified until an owner-signed qualification record establishes them; the pack carries no qualification state."
     ]
   },
   "models": [
@@ -23,6 +26,8 @@
   ],
   "units": {
     "enforced": "image",
+    "max_per_request": 1,
+    "derivation": {"kind": "per-image-tier/1", "count_field": "num_images", "width_field": "width", "height_field": "height", "tier_pixels": 1048576},
     "worst_case": {
       "formula": "per_image",
       "images_per_request": 1,
@@ -45,6 +50,54 @@
       }
     ]
   },
+  "request": {
+    "kind": "json-object/1",
+    "fields": {
+      "prompt": {"type": "string", "required": true, "params": {"min_length": 1, "max_length": 2000}},
+      "width": {"type": "integer", "required": true, "params": {"minimum": 256, "maximum": 1024, "multiple_of": 16}},
+      "height": {"type": "integer", "required": true, "params": {"minimum": 256, "maximum": 1024, "multiple_of": 16}},
+      "num_images": {"type": "integer", "required": true, "params": {"minimum": 1, "maximum": 1}},
+      "output_format": {"type": "enum", "required": true, "params": {"values": ["jpeg", "png"]}},
+      "seed": {"type": "integer", "required": false, "params": {"minimum": 0, "maximum": 4294967295}},
+      "reference_images": {
+        "type": "references",
+        "required": false,
+        "params": {"max_items": 10, "max_item_bytes": 10485760, "media_types": {"image/jpeg": "ffd8ff", "image/png": "89504e470d0a1a0a"}}
+      }
+    },
+    "format_field": "output_format",
+    "reference_fields": ["reference_images"]
+  },
+  "usage": {
+    "kind": "fields-at-phase/1",
+    "fields": [
+      {"role": "cost", "path": "cost", "unit": "credits", "authoritative_phase": "ready"},
+      {"role": "output-megapixels", "path": "output_mp", "unit": "megapixels", "authoritative_phase": "ready"}
+    ],
+    "credits_per_unit": 3,
+    "output_mp_decimals": 2,
+    "output_mp_pixels": 1000000
+  },
+  "operation": {
+    "kind": "submit-poll-fetch/1",
+    "job_id_path": "id",
+    "polling_url_path": "polling_url",
+    "status_path": "status",
+    "result_urls_path": "result.samples",
+    "pending": ["Pending"],
+    "ready": "Ready",
+    "job_id_encoding": "rfc3986-query-value/1",
+    "failed_billing": "unknown"
+  },
+  "zero_charge": {
+    "kind": "status-and-field/1",
+    "rules": [{"status": 402, "body_path": "detail", "equals": "Insufficient credits"}]
+  },
+  "transport": {
+    "submit": {"method": "POST", "path": "/v1/flux-3.1-quality", "auth_header": "x-key", "client_retries": 0, "redirects": "refuse"},
+    "poll": {"method": "GET", "path": "/v1/get_result", "query_name": "id", "auth_header": "x-key", "client_retries": 0, "redirects": "refuse"},
+    "fetch": {"method": "GET", "auth_header": null, "client_retries": 0, "redirects": "refuse"}
+  },
   "usage_report": {
     "fields": [
       {"path": "cost", "reports": "cost", "unit": "credits", "nullable": true},
@@ -62,6 +115,9 @@
     },
     "max_references": 10,
     "output_formats": ["jpeg", "png"],
+    "media_types": {"jpeg": "image/jpeg", "png": "image/png"},
+    "max_mp_tier": 1,
+    "max_output_bytes": 20000000,
     "max_size": {
       "megapixels": 1,
       "note": "The largest size this pack's price covers (the 1K tier); larger tiers exist and cost more, so a render under this pack does not ask for them."
@@ -72,7 +128,7 @@
       {"url": "https://help.bfl.ai/articles/5259400552-what-happens-when-i-run-out-of-credits", "accessed": "2026-12-08"}
     ]
   },
-  "credential": {"credential_ref": "bfl"},
+  "credential": {"credential_ref": "bfl", "kind": "api-key"},
   "provenance": {
     "c2pa_expected": true,
     "watermark": "invisible-pixel",
