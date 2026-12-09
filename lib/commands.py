@@ -2767,7 +2767,9 @@ COMMANDS["generator"] = {
              "generator are a later stage). A pack never holds a credential, never sets a cap and never accepts an output: the validator refuses a key that looks "
              "like any of them, and a value that looks like a secret. Nothing here makes a call or spends: the paid call, its cap and the acceptance of its output "
              "are later stages, and the lead's and yours. list, show and lint read and change nothing, so a member and a coordinator may run them; a member's guard "
-             "refuses any other generator verb. The format is docs/skills-tools-and-memory/generators.md."),
+             "refuses any other generator verb. A pack is at schema 2; schema 1 is retired and refused. It may state the broker rules generator-rules/1 (optional: "
+             "the typed request fields, the units derivation and the usage roles the render broker prices and bounds a request from); a pack without them is valid "
+             "and cannot be rendered through the broker. The format is docs/skills-tools-and-memory/generators.md."),
     "scripts": ["generator.py"],
     "verbs": {
         "list": verb("List the generator packs of the library: name, version, modality, unit, rights decision, approval and description (read only)", [],
@@ -2779,14 +2781,19 @@ COMMANDS["generator"] = {
                            "never a cap and never what a call cost; a promotion is shown with its end date and is not in the estimate. The rights decision is printed "
                            "with its conditions, and each term with its address and the date it was read. A model that no real call has answered with is shown as "
                            "not verified. When the pack breaks a rule of the format its approval and each finding, as an invalid line, are printed, none of its "
-                           "fields, and the exit status is 1.")),
+                           "fields, and the exit status is 1. After the units line a broker block is printed: the broker rules generator-rules/1 the pack states "
+                           "(request fields, units, usage, limits), with a note that the pack carries no qualification state, or that it states none and cannot be rendered "
+                           "through the broker.")),
         "lint": verb("Check one generator pack directory against the format (read only)", [("DIR", "dir")],
                      [opt("--name", "the pack name the directory is meant to have (default: its base name); generator.json's name must equal it", "NAME")],
                      desc=("The one validator of the format: generator.json against lib/generator-schema.json (unknown fields are refused at every level), no key that "
                            "names a credential (credential.credential_ref, a name, excepted), a cap or an acceptance, no value that looks like a secret, hosts as exact "
                            "hostnames, every source with its address and the date it was read, the enforced unit and the worst-case formula agreeing with the "
                            "modality and the price table, a rights decision that agrees with the terms and names its conditions, what is recorded per item (the plan "
-                           "tier and the date the terms were read among it), and no control, bidi or invisible formatting character in any text (by Unicode category). It "
+                           "tier and the date the terms were read among it), and no control, bidi or invisible formatting character in any text (by Unicode category). "
+                           "The schema is 2: a pack at schema 1 is refused with the way to move it. The broker rules generator-rules/1 are optional: a rules version, rule "
+                           "kind, field type or parameter the broker cannot run is refused (PACK_UNSUPPORTED in the finding), and a pack without rules passes with the note "
+                           "\"no broker rules: cannot be rendered through the broker\", printed before the verdict. It "
                            "prints FAIL FILE [RULE] text per finding, then generator lint: ok or fail, and the refusal generator-invalid for the first finding (exit 1). "
                            "It reads the one directory and changes nothing."),
                      examples=["qargi generator lint DIR"]),
