@@ -391,9 +391,20 @@ def member_body(doc):
     return body.replace("{skills_dir}", skills).rstrip("\n")
 
 
+def block_paths(run, tmp):
+    """The path lines of the run as taskblock_write (lib/local.sh) writes them into RUN/task.md, before TASK."""
+    return ["RUN_DIR: " + run, "CLONE: " + os.path.join(run, "clone"), "OUT: " + os.path.join(run, "out"), "TMP: " + tmp, "GIT: " + os.path.join(run, "git")]
+
+
 def compose_prompt(doc, task_text, cls, run, tmp):
-    rec = "\n".join(["CLASS=" + cls, "RUN_DIR=" + run, "CLONE=" + os.path.join(run, "clone"), "OUT=" + os.path.join(run, "out"),
-                     "TMP=" + tmp, "GIT=" + os.path.join(run, "git")])
+    """The member body, the task block, and what qargi recorded for the run: the class, and the paths unless the block already states each of them in a
+    line of its own as qargi wrote them (the task block of prepare does, before TASK): the paths are said once, and a task text never stands for them."""
+    lines = set(task_text.split("\n"))
+    if all(l in lines for l in block_paths(run, tmp)):
+        rec = "CLASS=%s\nThe paths are the block's RUN_DIR, CLONE, OUT, TMP and GIT lines, before TASK." % cls
+    else:
+        rec = "\n".join(["CLASS=" + cls, "RUN_DIR=" + run, "CLONE=" + os.path.join(run, "clone"), "OUT=" + os.path.join(run, "out"),
+                         "TMP=" + tmp, "GIT=" + os.path.join(run, "git")])
     return (member_body(doc) + "\n\n## Task block\n\n" + task_text.rstrip("\n") +
             "\n\n## Recorded by qargi for this run (these, not the task text, say the class and the paths)\n\n" + rec + "\n")
 

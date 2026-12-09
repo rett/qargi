@@ -82,7 +82,18 @@ A cloud run replaces step 1 and 2 with `start` and a session of an instance (`li
 
 The wrapper uses a run-specific home, disables global and system Git configuration, clears inherited credentials and disables Git SSH transport and prompts. Together with the disabled push URL, these protections block ordinary pushes through the supplied setup. They do not prove that a push is impossible. Runtime sandbox and guard behavior has its own qualified scope, described for [members and providers](../members-and-providers/README.md) and [Codex](../members-and-providers/codex.md).
 
-The memory packet uses the clone's committed repo tier as its base and directs members to avoid tier writes and propose new or changed notes in the report for the lead to file. It lists other configured tiers and their locations. Filesystem permissions depend on the runtime and run class. A write member can have a writable clone. `lib/tiercontext.py` reports tier availability and uncommitted repo-tier changes. Tier precedence and locations are described in the [memory tiers documentation](../skills-tools-and-memory/memory.md#memory-tiers).
+The task block (`RUN/task.md`, written by `taskblock_write` in `lib/local.sh`) puts the text that is the same for every run of a role first, so a
+runtime can cache it, and holds no path of the run there: the contract's core, the part of the run's class (`contract/write.md` or `contract/read-only.md`) and
+the runtime's contract addenda, then `ROLE` with `ABILITY` (the role's text) and `PROFILE`. The part of the run follows: `CARD`, the base and the run's
+paths (said once; a command runtime's prompt names the class after the block and points at those lines instead of repeating them), `SUBMODULES`, `NOTES`,
+`MEMORY`, `TASK`, and last `DONE`, the line `qargi review check` compares the manifest with. The core tells the member to read the repository's agent
+instructions first, the profile's rule as well.
+
+TODO: make that read order runtime-aware (a runtime that loads the instruction file itself need not read it again) once the instruction files of the
+managed projects fit the runtimes' budgets; until then a file over the budget loses its tail (`qargi local prepare` warns), and the read is the only way
+a member gets it.
+
+The memory packet uses the clone's committed repo tier as its base and directs members to avoid tier writes and propose new or changed notes in the report for the lead to file. It lists the other tiers that exist and their locations. Filesystem permissions depend on the runtime and run class. A write member can have a writable clone. `lib/tiercontext.py` reports tier availability and uncommitted repo-tier changes. Tier precedence and locations are described in the [memory tiers documentation](../skills-tools-and-memory/memory.md#memory-tiers).
 
 ## What is advice and what is checked
 

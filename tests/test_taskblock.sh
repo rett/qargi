@@ -37,6 +37,14 @@ golden taskblock-build.md "$RUN/task.md"
 grep -qx "TASK_FILE=$RUN/task.md" <<<"$PREP" && ok "prepare prints TASK_FILE=RUN/task.md, the path the lead hands the member" || no "no TASK_FILE line"
 grep -q "^BASE_SHA: $(git -C "$R" rev-parse main)$" "$RUN/task.md" && ok "the block names the base SHA" || no "base sha"
 grep -q '^SCOPE: lib/, docs/guide.md$' "$RUN/task.md" && ok "SCOPE is one line, the paths comma separated" || no "scope line: $(grep SCOPE: "$RUN/task.md")"
+# the stable part (the contract, the role and the profile, up to CARD:) is the same text for every run of the role, and names no path of a run, so a runtime
+# can cache it; the part of the run follows: the card, the paths, then TASK, and DONE ends the block
+G1=$RUN; stable() { sed '/^CARD:$/,$d' "$1/task.md"; }
+prep --slug gold2 --role build --task-file "$T/task.txt" --done 'make test' --scope docs/ || no "a second build run"
+{ [ "$(stable "$G1")" = "$(stable "$RUN")" ] && ! grep -qF -e "$G1" -e "$RUN" -e "$T" <<<"$(stable "$RUN")"; } && ok "the part before the card is the same for two runs and holds no path" || no "stable part differs: $(diff <(stable "$G1") <(stable "$RUN") | head)"
+order=$(grep -nE '^(CARD:|BASE: |RUN_DIR: |TASK:|DONE: )' "$RUN/task.md" | cut -d: -f2 | tr '\n' ' ')
+[ "$order" = "CARD BASE RUN_DIR TASK DONE " ] && [ "$(tail -n 1 "$RUN/task.md")" = 'DONE: make test' ] && ok "the card, the paths, TASK, then DONE as the last line" || no "order: $order / $(tail -n 1 "$RUN/task.md")"
+[ "$(grep -c "^CLONE: $RUN/clone\$" "$RUN/task.md")" = 1 ] && [ "$(grep -c "$RUN/clone" "$RUN/task.md")" = 1 ] && ok "the block names the clone once" || no "clone named $(grep -c "$RUN/clone" "$RUN/task.md") times"
 prep --slug goldrev --role review --task-file "$T/task.txt" --done 'bash tests/check.sh' || no "prepare of a review run with a task block failed"
 golden taskblock-review.md "$RUN/task.md"
 grep -q '^SCOPE: none$' "$RUN/task.md" && ok "without --scope the block says SCOPE: none" || no "scope none"
@@ -53,7 +61,7 @@ R2=$T/cxrepo; git init -q -b main "$R2" && mkdir -p "$R2/tests" && cp "$R/tests/
 jq -n --arg p "$R2" '{schema:1,project:"cxproj",repo:{url:"https://github.com/example/cxproj",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"codex",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/cxproj.json"
 cxprep() { local out; out=$("$T/tool/bin/qargi" local prepare --repo "$R2" --base main --scratch "$T" --task-file "$T/task.txt" --done 'bash tests/check.sh' "$@" 2>&1) || { echo "$out"; return 1; }
   RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); }
-cardof() { sed -n '/^CARD:$/,$p' "$1" | tail -n +2; }
+cardof() { awk 'f && /^$/ {exit} f {print} /^CARD:$/ {f=1}' "$1"; }   # the card is one block: the lines after CARD: up to the blank line
 if cxprep --slug cxrev --role review; then
   card=$(cardof "$RUN/task.md")
   [ "$card" = "$(python3 -I lib/rolecard.py run-card review "$RUN" codex cxproj)" ] && ok "a review run of codex carries the card of its runtime and class" || no "codex review card: $card"

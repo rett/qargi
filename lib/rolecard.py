@@ -73,7 +73,6 @@ READ_ONLY = (
     ("Class read-only (a barrier, not a sandbox):", (), ()),
     ("Read anything but the lead's keys; write only OUT and TMP (tool caches are not judged).",
      ("cat {clone}/README.md", "echo x > {tmp}/note", "echo x > {out}/report.md"), ("cat ~/.qargi/config/credentials/marshal_signing", "echo x > {clone}/note")),
-    ("Do not run the whole suite, only the checks covering what you review.", (), ()),
     ("The report is OUT/report.md; if the file tool is refused, `qargi local report {run} < FILE` or `--from NAME` (it reads OUT only).",
      ("qargi local report {run} < {tmp}/report.md", "qargi local report {run} --from report.md"), ()),
     ("To test patches, copy in TMP: `git -C {tmp} clone {clone} x` (a relative directory lands under -C: {tmp}/x), then `git -C {tmp}/x am --keep-cr {out}/NAME.patch`; "
@@ -112,7 +111,6 @@ WRITE = (
     ("A computed plan goes in your report with its token; never apply it.",
      ("qargi release push 1.0", "qargi release plan 1.0"), ()),
     ("Report a refusal's [code]; do not work round it.", (), ()),
-    ("Run only the checks covering your change; the lead runs the suite.", (), ()),
     (TEXT_LINE[0], (), TEXT_LINE[2] + ("git commit -m 'x\nssh host' --allow-empty",)),
 )
 
@@ -122,9 +120,8 @@ FINAL = (
     ("Class read-only (a barrier, not a sandbox):", (), ()),
     ("Read what the review needs; write nothing, not even in OUT or TMP: qargi writes OUT/report.md and OUT/manifest.json for you.", (), ()),
     ("Your final message is the report, published as OUT/report.md when the run ends: make it the whole report, in the read-only shape of "
-     "output-format.md, ending with its verdict line.", (), ()),
-    ("Do not run the whole suite, only the checks covering what you review; one that writes files, or a DONE that reads OUT, is not run: say so in the report.",
-     (), ()),
+     "the contract's read-only part, ending with its verdict line.", (), ()),
+    ("A check that writes files, or a DONE that reads OUT, is not run: say so in the report.", (), ()),
     ("Read BASE with `git show BASE_SHA:PATH` and `git diff BASE_SHA`, and a patch as text: nothing can be applied.", ("git show abc123:PATH", "git diff abc123"), ()),
     ("A write that is refused is not to be worked round: say in the report what it stopped.", (), ()),
 )

@@ -81,7 +81,7 @@ class Cards(unittest.TestCase):
         its contract addendum): a card that tells it to write OUT/report.md, to use `qargi local report` or to copy into TMP tells it what cannot be done."""
         text = RC.card("review", runtime="codex")["card"]
         for need in ("Your final message is the report, published as OUT/report.md", "write nothing, not even in OUT or TMP", "qargi writes OUT/report.md and OUT/manifest.json",
-                     "Do not run the whole suite", "not run", "git show BASE_SHA:PATH", "git diff BASE_SHA", "ending with its verdict line"):
+                     "A check that writes files, or a DONE that reads OUT, is not run", "not run", "git show BASE_SHA:PATH", "git diff BASE_SHA", "ending with its verdict line"):
             self.assertIn(need, text)
         for gone in ("write only OUT", "The report is OUT/report.md", "qargi local report", "--from NAME", "file tool", "TMP/", "TMPDIR", "cp -a", "git -C", "clone", "[code]"):
             self.assertNotIn(gone, text)
@@ -241,17 +241,19 @@ class Cards(unittest.TestCase):
 
     def test_the_read_only_card_says_the_things_a_reviewer_has_got_wrong(self):
         text = RC.card("review")["card"]
-        for need in ("Do not run the whole suite", "OUT/report.md", "qargi local report RUN < FILE", "--from NAME", "reads OUT only", "git -C TMP clone CLONE x",
+        for need in ("OUT/report.md", "qargi local report RUN < FILE", "--from NAME", "reads OUT only", "git -C TMP clone CLONE x",
                      "a relative directory lands under -C", "git -C TMP/x am", "cp -a CLONE TMP/x", "git worktree add", "git show BASE_SHA:PATH", "git diff BASE_SHA",
                      "Assign no variable that picks a program or options", "PATH, HOME, TMPDIR, GIT_*, LD_*, BASH_*, PYTHONPATH, NODE_OPTIONS", "see `qargi help guard`",
                      "A target platform (GOOS, GOARCH)", "systemd-run", "Never assign TMPDIR. Command dispatch sets it to TMP; in-session, check the inherited TMPDIR before a test that writes", "[code]", RC.TEXT_LINE[0]):
             self.assertIn(need, text)
         self.assertNotIn("Other build variables", text, "a variable that is not a target platform is not allowed because it is a build variable")
         text = RC.card("build")["card"]
-        for need in ("git push", "the lead's verbs", "the lead's directories", "with its token; never apply it", "[code]", "the lead runs the suite", RC.TEXT_LINE[0]):
+        for need in ("git push", "the lead's verbs", "the lead's directories", "with its token; never apply it", "[code]", RC.TEXT_LINE[0]):
             self.assertIn(need, text)
         for text in (RC.card("build")["card"], RC.card("review")["card"]):
             self.assertIn("starts with git push, ssh or gh is refused: write such text with your file tool", text)
+        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("build", runtime="codex")["card"], RC.card("review", runtime="codex")["card"]):
+            self.assertNotIn("suite", text, "which checks a member runs is the contract's rule (its class part), said once")
 
 
 class RoleText(unittest.TestCase):
@@ -660,16 +662,19 @@ class Prepare(Fixture):
         with open(os.path.join(run_dir, "task.md"), encoding="utf-8") as f:
             return run_dir, f.read()
 
-    def test_the_task_block_carries_the_card_of_the_role_made_with_the_runs_paths_after_the_path_lines(self):
+    def test_the_task_block_carries_the_card_of_the_role_made_with_the_runs_paths_before_the_path_lines(self):
         for role in ("build", "review", "test", "write"):
             run_dir, text = self.prepare(role, "s" + role, "lib/", "docs/guide.md")
             card = run(PY + [os.path.join(LIB, "rolecard.py"), "card", role, "--run", run_dir], env=self.env)
             self.assertEqual(card.returncode, 0, card.stderr)
             head, _, tail = text.partition("\nCARD:\n")
-            self.assertEqual(tail, card.stdout, "%s: the card is the last block, and the whole of it" % role)
-            self.assertRegex(head, r"CONTRACT: [^\n]+/contract\n$", "the card follows the path lines")
+            block, sep, _ = tail.partition("\n\nBASE: ")
+            self.assertTrue(sep, "%s: the path lines follow the card" % role)
+            self.assertEqual(block + "\n", card.stdout, "%s: the card is one block, and the whole of it" % role)
+            self.assertNotIn(run_dir, head, "%s: the stable part before the card holds no path of the run" % role)
             self.assertEqual(len(re.findall(r"(?m)^CARD:$", text)), 1)
-            self.assertNotIn("\n\n", tail.rstrip("\n"), "no blank line in the card: a block that follows it is a block of its own")
+            self.assertNotIn("\n\n", block, "no blank line in the card: a block that follows it is a block of its own")
+            self.assertTrue(text.rstrip("\n").split("\n")[-1].startswith("DONE: "), "%s: DONE ends the block" % role)
             self.assertEqual(SCOPE_LINE.search(text).group(1), "lib/, docs/guide.md", "the card adds no SCOPE line: review check reads the first one")
             self.assertEqual(len([l for l in text.split("\n") if l.startswith("DONE: ")]), 1)
 
@@ -686,7 +691,7 @@ class Prepare(Fixture):
         with open(os.path.join(LIB, "local.sh"), encoding="utf-8") as f:
             src = f.read()
         self.assertNotRegex(src, r"SUBMODULES: %s[^\n]*>> ")
-        self.assertRegex(src, r"(?s)taskblock_write\(\) \{.*SUBMODULES: .*CARD:")
+        self.assertRegex(src, r"(?s)taskblock_write\(\) \{.*CARD:.*CONTRACT: .*SUBMODULES: .*TASK:")
 
 
 
