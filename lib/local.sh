@@ -1386,6 +1386,17 @@ taskblock_check() {
   ! grep -Eq "$TB_SCOPE_RE" "$rd/ROLE.md" || die "the text of role $role has a line that starts SCOPE:, which review check would read as the limit"
 }
 
+# taskblock_contract_check CLASS: refuses, before the run is made or registered, a contract text the task block would carry (CT_CORE, CT_CLASS of the class and
+# the runtime's ADDENDA, as prepare read them) with a line that review check reads as the run's own SCOPE or DONE; a refusal leaves no run.
+taskblock_contract_check() {
+  local s t
+  for s in core.md "$1.md" runtime-addenda.md; do
+    case $s in core.md) t=$CT_CORE;; runtime-addenda.md) t=${ADDENDA:-};; *) t=$CT_CLASS;; esac
+    ! grep -Eq -e "$TB_SCOPE_RE" -e '^DONE: ' <<<"$t" \
+      || die "the contract text $s has a line that starts SCOPE: or DONE:, which review check would read as the run's own; nothing was made"
+  done
+}
+
 # taskblock_write RUN ROLE CLASS REPO URL BASE BSHA TMP DONE TASKFILE SCOPE...: RUN/task.md. It begins with the stable part, the same for every run of the role in the
 # project, so that a runtime can cache it, and holds no path of the run: the contract (the core, the part of the class and the runtime's addenda as prepare read
 # them, CT_CORE, CT_CLASS and ADDENDA, the texts of the run's copy in RUN/contract: none of them may hold a line that review check reads as SCOPE or DONE), ROLE (with the class), ABILITY (the role's text) and PROFILE (the repository's
@@ -1398,17 +1409,13 @@ taskblock_check() {
 # a read-only role whose runtime returns the member's final message as the report is told so, and to write nothing (rolecard.py run-card). The card is one block with
 # no blank line in it, and none of its lines reads as SCOPE or DONE to review check.
 taskblock_write() {
-  local run=$1 role=$2 class=$3 repo=$4 url=$5 base=$6 bsha=$7 tmpd=$8 done=$9 f=${10} name pf rd out s t card sc=''; shift 10
+  local run=$1 role=$2 class=$3 repo=$4 url=$5 base=$6 bsha=$7 tmpd=$8 done=$9 f=${10} name pf rd out s card sc=''; shift 10
   for s in "$@"; do s=${s#./}; sc+="${sc:+, }$s"; done
   rd=$(role_dir "$role"); out=$run/task.md.new
   card=$(python3 -I "$(dirname "$0")/rolecard.py" run-card "$role" "$run" "${R:-}" "${CPJ:-}" </dev/null) || { echo "qargi: could not make the card of role $role" >&2; return 1; }
   if [ -n "$repo" ]; then name=$(basename -- "$repo"); else name=${url%/}; name=${name##*/}; name=${name%.git}; fi
   pf=$DA_CONF/profiles/$name.md
-  for s in core.md "$class.md" runtime-addenda.md; do
-    case $s in core.md) t=$CT_CORE;; runtime-addenda.md) t=$ADDENDA;; *) t=$CT_CLASS;; esac
-    ! grep -Eq -e "$TB_SCOPE_RE" -e '^DONE: ' <<<"$t" \
-      || { echo "qargi: the contract text $s has a line that starts SCOPE: or DONE:, which review check would read as the run's own" >&2; return 1; }
-  done
+  # the contract texts were checked for lines review check would read as the run's own SCOPE or DONE (taskblock_contract_check) before the run was made
   # a subshell, so a read that fails stops the block (exit) and no later output hides it; the contract is the text prepare read (CT_CORE, CT_CLASS, ADDENDA)
   (
     printf '%s\n%s' "$CT_CORE" "$CT_CLASS"
@@ -1617,6 +1624,7 @@ case $verb in
     CT_CORE=$(cat "$CT/core.md" && printf x) || die "could not read the contract's core $CT/core.md; nothing was made"
     CT_CLASS=$(cat "$CT/$CLASS.md" && printf x) || die "could not read the contract's part of the class $CLASS, $CT/$CLASS.md; nothing was made"
     CT_CORE=${CT_CORE%x} CT_CLASS=${CT_CLASS%x}
+    [ -z "$TASKF" ] || taskblock_contract_check "$CLASS"
     RUN=$(mktemp -d "$SCR/qargi.XXXXXX")
     mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract"
     # the contract of the run (CONTRACT below): the core, the part of the run's class, the runtime's addenda as one more file, and manifest.example.json
