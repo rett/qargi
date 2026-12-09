@@ -822,47 +822,47 @@ after_json=$(fcj build --project sessionxp); after_json_rc=$?
 git init -q "$T/repocp"
 git -C "$T/repocp" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m first
 jq -n --arg p "$T/repocp" '{schema:1,project:"cpyp",repo:{url:"https://github.com/example/cpyp",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/cpyp.json"
-$DA agent add cpm --project cpyp --roles build >/dev/null 2>&1 || no "user copies: add cpm"
-UH=$T/home/.claude; U=$UH/agents; M=$T/repocp/.claude/agents/cpm.md
+$DA agent add copymember --project cpyp --roles build >/dev/null 2>&1 || no "user copies: add copymember"
+UH=$T/home/.claude; U=$UH/agents; M=$T/repocp/.claude/agents/copymember.md
 lerr() { { $DA agent list "$@" >/dev/null; } 2>&1; }
 out=$(lerr --project cpyp); [ ! -e "$UH" ] && ! grep -q 'user-level' <<<"$out" && ok "user copies: none, none is said" || no "no user copy: $out"
-mkdir -p "$U"; cp "$M" "$U/cpm.md"
+mkdir -p "$U"; cp "$M" "$U/copymember.md"
 out=$(lerr --project cpyp)
-{ grep -q "^qargi: warning: the user-level agent file $U/cpm.md has the name of the member cpm and is equal to the member file $M of project cpyp" <<<"$out" \
-  && grep -q "back it up and refresh it from the member file (cp -p $U/cpm.md $U/cpm.md.bak && cp $M $U/cpm.md)" <<<"$out" \
-  && grep -q "or move it aside (mv $U/cpm.md $U/cpm.md.bak)" <<<"$out" && [ "$(grep -c 'user-level' <<<"$out")" = 1 ]; } \
+{ grep -q "^qargi: warning: the user-level agent file $U/copymember.md has the name of the member copymember and is equal to the member file $M of project cpyp" <<<"$out" \
+  && grep -q "back it up and refresh it from the member file (cp -p $U/copymember.md $U/copymember.md.bak && cp $M $U/copymember.md)" <<<"$out" \
+  && grep -q "or move it aside (mv $U/copymember.md $U/copymember.md.bak)" <<<"$out" && [ "$(grep -c 'user-level' <<<"$out")" = 1 ]; } \
   && ok "user copies: a copy equal to the member file is named, with the two ways out" || no "equal user copy: $out"
-printf '\nmodel: older\n' >> "$U/cpm.md"
+printf '\nmodel: older\n' >> "$U/copymember.md"
 out=$(lerr --project cpyp)
-grep -q "the user-level agent file $U/cpm.md has the name of the member cpm and differs from the member file $M of project cpyp" <<<"$out" \
+grep -q "the user-level agent file $U/copymember.md has the name of the member copymember and differs from the member file $M of project cpyp" <<<"$out" \
   && ok "user copies: one that differs says it differs" || no "differing user copy: $out"
-out=$($DA agent list --project cpyp 2>/dev/null); { grep -q "^cpyp  *cpm " <<<"$out" && ! grep -q 'user-level' <<<"$out" && [ "$(wc -l <<<"$out")" = 1 ]; } \
+out=$($DA agent list --project cpyp 2>/dev/null); { grep -q "^cpyp  *copymember " <<<"$out" && ! grep -q 'user-level' <<<"$out" && [ "$(wc -l <<<"$out")" = 1 ]; } \
   && ok "user copies: the table on standard output is as it was" || no "list stdout: $out"
-out=$(lerr --project pbase); ! grep -q 'cpm' <<<"$out" && ok "user copies: a listing of another project does not name it" || no "other project: $out"
-out=$(lerr); grep -q "user-level agent file $U/cpm.md" <<<"$out" && ok "user copies: a listing of every project names it" || no "every project: $out"
-cp "$M" "$T/cpm.mine"; printf 'mine\n' > "$U/other.md"
+out=$(lerr --project pbase); ! grep -q 'copymember' <<<"$out" && ok "user copies: a listing of another project does not name it" || no "other project: $out"
+out=$(lerr); grep -q "user-level agent file $U/copymember.md" <<<"$out" && ok "user copies: a listing of every project names it" || no "every project: $out"
+cp "$M" "$T/copymember.mine"; printf 'mine\n' > "$U/other.md"
 before=$(find "$UH" -type f -exec sha256sum {} + | sort)
 $DA agent list >/dev/null 2>&1; $DA agent list --project cpyp >/dev/null 2>&1; $DA doctor cpyp >/dev/null 2>&1
-[ "$(find "$UH" -type f -exec sha256sum {} + | sort)" = "$before" ] && [ ! -e "$U/cpm.md.bak" ] && cmp -s "$M" "$T/cpm.mine" && ok "user copies: list and doctor change nothing" || no "user copies were changed"
+[ "$(find "$UH" -type f -exec sha256sum {} + | sort)" = "$before" ] && [ ! -e "$U/copymember.md.bak" ] && cmp -s "$M" "$T/copymember.mine" && ok "user copies: list and doctor change nothing" || no "user copies were changed"
 out=$(lerr --project cpyp); ! grep -q 'other.md' <<<"$out" && ok "user copies: a user-level file of another name is not named" || no "other.md named: $out"
 out=$($DA doctor cpyp 2>&1 | grep -A4 'user-agents')
-{ grep -q "^warn  user-agents: 1 user-level agent file bears the name of a registered member" <<<"$out" && grep -q "[~]/.claude/agents/cpm.md (differs from the member file of project cpyp)" <<<"$out" \
-  && grep -q "fix: [~]/.claude/agents/cpm.md (nothing is run for you):" <<<"$out" && grep -q "move it aside: mv $U/cpm.md $U/cpm.md.bak" <<<"$out"; } \
+{ grep -q "^warn  user-agents: 1 user-level agent file bears the name of a registered member" <<<"$out" && grep -q "[~]/.claude/agents/copymember.md (differs from the member file of project cpyp)" <<<"$out" \
+  && grep -q "fix: [~]/.claude/agents/copymember.md (nothing is run for you):" <<<"$out" && grep -q "move it aside: mv $U/copymember.md $U/copymember.md.bak" <<<"$out"; } \
   && ok "user copies: doctor warns for a copy that differs, with the fix" || no "doctor differing: $out"
-cp "$M" "$U/cpm.md"
+cp "$M" "$U/copymember.md"
 $DA doctor cpyp 2>&1 | grep 'user-agents' | grep -q "equal to the member file now" && ok "user copies: doctor says a copy that is equal is equal" || no "doctor equal: $($DA doctor cpyp 2>&1 | grep user-agents)"
-rm -f "$U/cpm.md" "$U/other.md"
+rm -f "$U/copymember.md" "$U/other.md"
 $DA doctor cpyp 2>&1 | grep -q '^ok  user-agents: no user-level agent file bears the name of a registered member' && ok "user copies: doctor is ok with none" || no "doctor none: $($DA doctor cpyp 2>&1 | grep user-agents)"
 # a git worktree of the project has no .claude/agents: it is flagged, once, and nothing is made there
-git -C "$T/repocp" worktree add -q --detach "$T/wtcp" HEAD >/dev/null 2>&1 || no "worktrees: could not make the worktree"
+git -C "$T/repocp" worktree add -q --detach "$T/wtcopyproj" HEAD >/dev/null 2>&1 || no "worktrees: could not make the worktree"
 out=$(lerr --project cpyp)
-{ grep -q "^qargi: warning: project cpyp: the git worktree $T/wtcp has no .claude/agents, so a session of claude-code started there loads none of the project's members" <<<"$out" \
-  && grep -q "Nothing was changed: .*copy them there, or start the session in the checkout" <<<"$out" && [ ! -e "$T/wtcp/.claude" ] && [ "$(grep -c 'worktree' <<<"$out")" = 1 ]; } \
+{ grep -q "^qargi: warning: project cpyp: the git worktree $T/wtcopyproj has no .claude/agents, so a session of claude-code started there loads none of the project's members" <<<"$out" \
+  && grep -q "Nothing was changed: .*copy them there, or start the session in the checkout" <<<"$out" && [ ! -e "$T/wtcopyproj/.claude" ] && [ "$(grep -c 'worktree' <<<"$out")" = 1 ]; } \
   && ok "worktrees: a worktree with no agents is flagged and nothing is made in it" || no "bare worktree: $out"
-mkdir -p "$T/wtcp/.claude/agents"
+mkdir -p "$T/wtcopyproj/.claude/agents"
 out=$(lerr --project cpyp); ! grep -q 'worktree' <<<"$out" && ok "worktrees: one that has the agents directory is not flagged" || no "worktree with agents: $out"
-rmdir "$T/wtcp/.claude/agents" "$T/wtcp/.claude"
-out=$(lerr --project alpha); ! grep -q 'wtcp' <<<"$out" && ok "worktrees: another project's list does not name it" || no "other project worktree: $out"
-$DA agent remove cpm --project cpyp >/dev/null 2>&1; out=$(lerr --project cpyp); ! grep -q 'worktree' <<<"$out" && ok "worktrees: a project with no members has nothing to load, so none is flagged" || no "no members: $out"
+rmdir "$T/wtcopyproj/.claude/agents" "$T/wtcopyproj/.claude"
+out=$(lerr --project alpha); ! grep -q 'wtcopyproj' <<<"$out" && ok "worktrees: another project's list does not name it" || no "other project worktree: $out"
+$DA agent remove copymember --project cpyp >/dev/null 2>&1; out=$(lerr --project cpyp); ! grep -q 'worktree' <<<"$out" && ok "worktrees: a project with no members has nothing to load, so none is flagged" || no "no members: $out"
 rm -rf "$T"
 exit $fail
