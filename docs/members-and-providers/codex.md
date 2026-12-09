@@ -55,7 +55,7 @@ The run's `config.toml` in `CODEX_HOME` (`RUN/home/.codex/config.toml`) is the u
 - **`~/.agents/skills`**: not loaded: `HOME` is the run home too
 - **the run's `config.toml`**: the baseline below, and the MCP servers of the role's tool packs
 - **the clone's `.codex/` (its `config.toml` with MCP servers and settings, `rules`, hooks)**: not loaded: Codex loads a project's `.codex/` only for a trusted project, and a run clone is a fresh path that no configuration marks trusted (the run's file has no `projects` entry). Seen offline: with a trust entry in a scratch home the same repository's MCP server and settings load
-- **the clone's `AGENTS.md`**: loaded, as for any Codex session: the repository's own instructions keep working
+- **the clone's `AGENTS.md`**: loaded, as for any Codex session: the repository's own instructions keep working, but only up to the instruction budget ([below](#the-instruction-file-budget)): the tail of a longer file never reaches the member
 - **the clone's `.agents/skills`**: loaded (also untrusted): only what the repository commits
 - **execpolicy rules files**: none: `--ignore-rules` drops the user's and the project's
 - **a system-wide or administrator-managed Codex configuration**: not excluded: qargi cannot keep it out, and it applies to members as it applies to you
@@ -69,8 +69,20 @@ The baseline is `dispatch.run_config.baseline` of the definition; a run with no 
 - **`web_search`**: Value: `disabled`; Why: hosted search runs at the vendor, outside the shell sandbox
 - **`features.apps`, `plugins`, `remote_plugin`, `hooks`, `computer_use`, `browser_use`, `in_app_browser`, `image_generation`, `tool_suggest`, `skill_mcp_dependency_install`**: Value: `false`; Why: features that reach outside the shell sandbox, install things or run code Codex did not get from the member's commands (`codex features list` shows them off); `image_generation` is off in the baseline of every run and turned on only by the opt-in below
 - **`skills.bundled.enabled`**: Value: `false`; Why: the skills Codex ships (an installer, a creator, image generation) are no part of a member's task (the prompt input lists none, seen offline)
+- **`tools.experimental_request_user_input.enabled`**: Value: `false`; Why: `request_user_input` and its async forms ask the user a question, and nobody answers a member (with codex-cli 0.174.0 the prompt input loses the three tools, about 3 KB, seen offline)
 
-Each key is read by this CLI (a value of the wrong type is refused, naming the key). That every key holds in a real run, and that the hosted tools are gone from a real session, is not verified: the offline prompt input shows no hosted tool either way. The multi-agent tools (`spawn_agent` and its kin) stay listed: no supported switch removed them offline.
+Each key is read by this CLI (a value of the wrong type is refused, naming the key). That every key holds in a real run, and that the hosted tools are gone from a real session, is not verified: the offline prompt input shows no hosted tool either way. The multi-agent tools (`spawn_agent` and five more, with two developer messages that explain and then withdraw delegation, about 9.5 KB with codex-cli 0.174.0) stay listed. They come from the model catalog (the model's `multi_agent_version`), not from a feature: `features.multi_agent`, `multi_agent_v2` and `collaboration_modes` set to false leave them. Only a whole replacement catalog (`model_catalog_json`) whose models have no `multi_agent_version` removes them, and a model that file does not list then runs with no base instructions and no tools, so the baseline does not set it.
+
+## The instruction file budget
+
+Codex reads a project's `AGENTS.md` only up to `project_doc_max_bytes`, 32768 bytes unless the configuration sets it. The rest of a longer file is cut off, and Codex says nothing: the member works without the tail, which for a long `AGENTS.md` is often where the rules about gates and finishing are. An `AGENTS.override.md` in the same directory is read in place of `AGENTS.md`, and counts the same way. Seen offline with codex-cli 0.174.0 (`codex debug prompt-input` with a scratch `CODEX_HOME`, no sign-in): a 50000-byte `AGENTS.md` lost its last line, and kept it with `project_doc_max_bytes = 70000` in the `config.toml`; `--strict-config` knows the key and refuses a misspelt one and a text value.
+
+The definition declares it as `dispatch.instruction_budget` (`files`, `max_bytes`, `config_key`), and qargi acts on it in two places:
+
+- **the warning**: `qargi local prepare` measures the clone's instruction file (the first of `files` that exists in the clone's root) against the budget. When it is longer it prints one `qargi: warning:` line on standard error that names the file, its size and the budget, and writes the same line in the `NOTES` section of the task block, so the lead and the member both know that the tail is not read. Nothing raises the budget by itself: that is a decision of the project, because a larger file costs every run's context
+- **the answer**: `qargi project set PROJECT models.instruction_budget.codex BYTES` (a whole number from 1 to 262144) makes each run of `codex` write `project_doc_max_bytes = BYTES` at the root of its `config.toml`, and the warning then measures the file against that number. The answer binds the prepared request, so changing it after prepare means a run is refused until it is prepared again. A project without the answer gets the file it always had: the baseline alone, byte for byte, and Codex's own 32768. `--dry-run` prints `RUN_CONFIG_INSTRUCTION_BUDGET=project_doc_max_bytes=BYTES`, and `RUN/dispatch.json` records `run_config.instruction_budget`
+
+Instruction files in the directories below the root count against the same budget; qargi measures the root's file only, because a run's working directory is the clone's root.
 
 ## Image generation: an opt-in, off by default
 

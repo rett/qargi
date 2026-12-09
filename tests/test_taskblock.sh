@@ -37,6 +37,14 @@ golden taskblock-build.md "$RUN/task.md"
 grep -qx "TASK_FILE=$RUN/task.md" <<<"$PREP" && ok "prepare prints TASK_FILE=RUN/task.md, the path the lead hands the member" || no "no TASK_FILE line"
 grep -q "^BASE_SHA: $(git -C "$R" rev-parse main)$" "$RUN/task.md" && ok "the block names the base SHA" || no "base sha"
 grep -q '^SCOPE: lib/, docs/guide.md$' "$RUN/task.md" && ok "SCOPE is one line, the paths comma separated" || no "scope line: $(grep SCOPE: "$RUN/task.md")"
+# the stable part (the contract, the role and the profile, up to CARD:) is the same text for every run of the role, and names no path of a run, so a runtime
+# can cache it; the part of the run follows: the card, the paths, then TASK, and DONE ends the block
+G1=$RUN; stable() { sed '/^CARD:$/,$d' "$1/task.md"; }
+prep --slug gold2 --role build --task-file "$T/task.txt" --done 'make test' --scope docs/ || no "a second build run"
+{ [ "$(stable "$G1")" = "$(stable "$RUN")" ] && ! grep -qF -e "$G1" -e "$RUN" -e "$T" <<<"$(stable "$RUN")"; } && ok "the part before the card is the same for two runs and holds no path" || no "stable part differs: $(diff <(stable "$G1") <(stable "$RUN") | head)"
+order=$(grep -nE '^(CARD:|BASE: |RUN_DIR: |TASK:|DONE: )' "$RUN/task.md" | cut -d: -f2 | tr '\n' ' ')
+[ "$order" = "CARD BASE RUN_DIR TASK DONE " ] && [ "$(tail -n 1 "$RUN/task.md")" = 'DONE: make test' ] && ok "the card, the paths, TASK, then DONE as the last line" || no "order: $order / $(tail -n 1 "$RUN/task.md")"
+[ "$(grep -c "^CLONE: $RUN/clone\$" "$RUN/task.md")" = 1 ] && [ "$(grep -c "$RUN/clone" "$RUN/task.md")" = 1 ] && ok "the block names the clone once" || no "clone named $(grep -c "$RUN/clone" "$RUN/task.md") times"
 prep --slug goldrev --role review --task-file "$T/task.txt" --done 'bash tests/check.sh' || no "prepare of a review run with a task block failed"
 golden taskblock-review.md "$RUN/task.md"
 grep -q '^SCOPE: none$' "$RUN/task.md" && ok "without --scope the block says SCOPE: none" || no "scope none"
@@ -53,7 +61,7 @@ R2=$T/cxrepo; git init -q -b main "$R2" && mkdir -p "$R2/tests" && cp "$R/tests/
 jq -n --arg p "$R2" '{schema:1,project:"cxproj",repo:{url:"https://github.com/example/cxproj",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"codex",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/cxproj.json"
 cxprep() { local out; out=$("$T/tool/bin/qargi" local prepare --repo "$R2" --base main --scratch "$T" --task-file "$T/task.txt" --done 'bash tests/check.sh' "$@" 2>&1) || { echo "$out"; return 1; }
   RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); }
-cardof() { sed -n '/^CARD:$/,$p' "$1" | tail -n +2; }
+cardof() { awk 'f && /^$/ {exit} f {print} /^CARD:$/ {f=1}' "$1"; }   # the card is one block: the lines after CARD: up to the blank line
 if cxprep --slug cxrev --role review; then
   card=$(cardof "$RUN/task.md")
   [ "$card" = "$(python3 -I lib/rolecard.py run-card review "$RUN" codex cxproj)" ] && ok "a review run of codex carries the card of its runtime and class" || no "codex review card: $card"
@@ -103,6 +111,9 @@ refuse "a task file that is a link" "is a link" --slug r8 --task-file "$T/link.t
 refuse "a task file that is not there" "no such file" --slug r9 --task-file "$T/missing.txt" --done 'bash tests/check.sh'
 printf 'Do it.\nSCOPE: everything\n' > "$T/scoped.txt"
 refuse "a task file with its own SCOPE: line" "starts SCOPE:" --slug r10 --task-file "$T/scoped.txt" --done 'bash tests/check.sh'
+printf 'Do it.\n\000\n' > "$T/nul.txt"; yes 'Do it.' | head -c 1048577 > "$T/big.txt"
+refuse "a task file with a NUL byte" "holds a NUL byte" --slug r12 --task-file "$T/nul.txt" --done 'bash tests/check.sh'
+refuse "a task file over 1 MiB" "is over 1 MiB" --slug r13 --task-file "$T/big.txt" --done 'bash tests/check.sh'
 refuse_raw "prepare with no --repo and no --repo-url" "needs --repo DIR" --base main --scratch "$T" --slug n1
 refuse_raw "prepare with a --repo that is no git working tree" "must be a git working tree" --repo "$T" --base main --scratch "$T" --slug n2
 refuse_raw "prepare with a --repo-url that is not https" "must be an https URL" --repo-url http://example.invalid/x.git --base main --scratch "$T" --slug n3
@@ -216,5 +227,62 @@ grep -q 'RUN_DIR/task.md' skills/qargi-verify/SKILL.md && ok "qargi-verify compa
 # the DONE the qargi-flow skill gives the advisor is a command prepare accepts (it was a sentence, which prepare refuses)
 fd=$(sed -n "s/.*--done '\([^']*\)'.*/\1/p" skills/qargi-flow/SKILL.md | head -1)
 [ -n "$fd" ] && PATH=$PWD/bin:$PATH prep --slug flowdone --task-file "$T/task.txt" --done "$fd" >/dev/null 2>&1 && grep -qxF "DONE: $fd" "$RUN/task.md" && ok "the DONE of the advisor sign-off in qargi-flow ('$fd') is accepted by prepare" || no "the advisor DONE of qargi-flow ('$fd') is not a command prepare accepts"
+
+# --- the contract texts are read once, before anything is made: a core or a class part that cannot be read (a directory in its place: no read of it
+# succeeds, whoever runs the test) fails prepare, and no run directory is left and none is registered
+copy_tool "$PWD" "$T/tool"; QC=$T/tool/bin/qargi
+regsum() { sha256sum < "$T/s/local-runs.jsonl"; }
+for part in core.md write.md; do
+  mv "$T/tool/contract/$part" "$T/part.orig"; mkdir "$T/tool/contract/$part"
+  before=$(runs); reg=$(regsum)
+  out=$($QC local prepare --repo "$R" --base main --scratch "$T" --slug "ct-${part%.md}" --task-file "$T/task.txt" --done 'bash tests/check.sh' 2>&1); rc=$?
+  { [ "$rc" != 0 ] && grep -q "could not read the contract.s .*contract/$part; nothing was made" <<<"$out" && [ "$(runs)" = "$before" ] && [ "$(regsum)" = "$reg" ]; } \
+    && ok "contract/$part that cannot be read fails prepare, naming it, with no run directory left and none registered" || no "unreadable $part: rc=$rc runs $before/$(runs) $out"
+  rmdir "$T/tool/contract/$part"; mv "$T/part.orig" "$T/tool/contract/$part"
+done
+$QC local prepare --repo "$R" --base main --scratch "$T" --slug ct-ok --task-file "$T/task.txt" --done 'bash tests/check.sh' >/dev/null 2>&1 && ok "(and the copy of the tool prepares when they are back)" || no "copy of the tool: prepare failed"
+# a contract text the block would carry with a line of its own that starts DONE: or SCOPE: (the core, the class part, the runtime's addenda) is refused before
+# the run is made: no run directory, no line in the registry, so no open run is left to keep a feature from finishing
+for c in "contract/core.md:DONE: true" "contract/write.md:SCOPE: lib/" "lib/providers/claude-code/local-run.md:DONE: true"; do
+  f=$T/tool/${c%%:*}; cp "$f" "$T/text.orig"; printf '\n%s\n' "${c#*:}" >> "$f"
+  before=$(runs); reg=$(regsum)
+  out=$($QC local prepare --repo "$R" --base main --scratch "$T" --slug ct-line --task-file "$T/task.txt" --done 'bash tests/check.sh' 2>&1); rc=$?
+  { [ "$rc" != 0 ] && grep -q 'has a line that starts SCOPE: or DONE:.*nothing was made' <<<"$out" && [ "$(runs)" = "$before" ] && [ "$(regsum)" = "$reg" ]; } \
+    && ok "a '${c#*:}' line in ${c%%:*} is refused before the run is made: no run directory, the registry unchanged" || no "${c%%:*}: rc=$rc runs $before/$(runs) $out"
+  cp "$T/text.orig" "$f"
+done
+# the task file is read once, before anything is made: a read that fails (a file removed or unreadable after it was found, here a cat that fails
+# for it alone) fails prepare with no run directory left and the registry unchanged, so no open run is left behind
+mkdir -p "$T/fakebin"; realcat=$(type -P cat)
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = "$FAIL_READ" ] && { echo "cat: $a: Input/output error" >&2; exit 1; }; done\nexec %s "$@"\n' "$realcat" > "$T/fakebin/cat"
+chmod +x "$T/fakebin/cat"
+before=$(runs); reg=$(regsum)
+out=$(FAIL_READ=$T/task.txt PATH=$T/fakebin:$PATH $QC local prepare --repo "$R" --base main --scratch "$T" --slug tf-read --task-file "$T/task.txt" --done 'bash tests/check.sh' 2>&1); rc=$?
+{ [ "$rc" != 0 ] && grep -q "could not read the task file .*task.txt; nothing was made" <<<"$out" && [ "$(runs)" = "$before" ] && [ "$(regsum)" = "$reg" ]; } \
+  && ok "a task file whose read fails fails prepare, naming it, with no run directory left and the registry unchanged" || no "task file read: rc=$rc runs $before/$(runs) $out"
+# the bytes prepare checks are the bytes the block carries: the usual readers on PATH are wrapped so that the first one to read the task file (named
+# in its arguments) changes the file as soon as it has read it, emptied or with another text in it. Prepare then refuses with nothing made, or the
+# block's task is the text that was read and checked; never an empty task, nor one no check read
+mkdir -p "$T/chgbin"
+for c in cat grep head tail wc tr sed awk cut cp dd od; do
+  real=$(type -P "$c") || continue
+  printf '#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "$CHANGE_FILE" ] && [ ! -e "$CHANGE_FILE.changed" ]; then\n    %s "$@"; rc=$?\n    : > "$CHANGE_FILE.changed"; printf "%%s" "$CHANGE_TO" > "$CHANGE_FILE"; exit $rc\n  fi\ndone\nexec %s "$@"\n' "$real" "$real" > "$T/chgbin/$c"
+  chmod +x "$T/chgbin/$c"
+done
+want=$(printf 'TASK:\n'; cat "$T/task.txt"; printf '\nDONE: bash tests/check.sh')
+for to in '' $'Another task, which no check read.\n'; do
+  cp "$T/task.txt" "$T/task-chg.txt"; rm -f "$T/task-chg.txt.changed"
+  before=$(runs); reg=$(regsum)
+  out=$(CHANGE_FILE=$T/task-chg.txt CHANGE_TO=$to PATH=$T/chgbin:$PATH $Q local prepare --repo "$R" --base main --scratch "$T" --slug tf-change --task-file "$T/task-chg.txt" --done 'bash tests/check.sh' 2>&1); rc=$?
+  run=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); label=${to:+rewritten}; label=${label:-emptied}
+  if [ ! -e "$T/task-chg.txt.changed" ]; then no "task file $label after its first read: no wrapped reader read it, so nothing changed it (rc=$rc $out)"
+  elif [ "$rc" = 0 ]; then
+    [ -n "$run" ] && [ "$(sed -n '/^TASK:$/,$p' "$run/task.md")" = "$want" ] && ok "a task file $label after its first read: the block carries the text that was read and checked" \
+      || no "task file $label after its first read: the block carries another task: $(sed -n '/^TASK:$/,$p' "$run/task.md" 2>&1)"
+  else
+    [ "$(runs)" = "$before" ] && [ "$(regsum)" = "$reg" ] && ok "a task file $label after its first read: prepare refuses with no run directory and the registry unchanged" \
+      || no "task file $label after its first read: rc=$rc runs $before/$(runs) $out"
+  fi
+done
 
 exit $fail

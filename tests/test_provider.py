@@ -168,6 +168,7 @@ class Shipped(Tree):
         self.assertEqual(base["features"], dict.fromkeys(["apps", "plugins", "remote_plugin", "hooks", "computer_use", "browser_use", "in_app_browser",
                                                           "image_generation", "tool_suggest", "skill_mcp_dependency_install"], False))
         self.assertEqual(base["skills"], {"bundled": {"enabled": False}})                    # no bundled skill (an installer, a creator) in a member
+        self.assertEqual(base["tools"], {"experimental_request_user_input": {"enabled": False}})   # no tool that asks a question nobody answers
         self.assertNotIn("mcp_servers", base)                                                # the servers come from the tool packs alone
         self.assertNotIn("projects", base)                                                   # no trust entry: the clone's .codex/ is not loaded
         self.assertEqual(P.run_config_problems(d, cx["resources"]), [])
@@ -3837,6 +3838,94 @@ class HiddenPaths(unittest.TestCase):
         self.assertIn("\n  mkdir -p ~/.codex-members && chmod 700 ~/.codex-members && CODEX_HOME=~/.codex-members codex login", r.stderr)   # -p: the advice also fits a directory that exists (a link removed, a dangling link); chmod: mkdir -p -m sets no mode on one that exists
         self.assertNotIn("-m 700", r.stderr)
         self.assertNotIn(home, r.stderr)                                                          # the declared path only
+
+
+class InstructionBudget(unittest.TestCase):
+    """dispatch.instruction_budget: how many bytes of the checkout's instruction file a runtime reads, the key of the run's configuration file that sets it, the
+    warning for a file longer than that, and the project answer models.instruction_budget.RUNTIME that raises it."""
+
+    def codex(self, **ib):
+        d = copy.deepcopy(P.definition("codex", "local"))
+        if ib.get("_drop"):
+            d["dispatch"].pop("instruction_budget")
+        else:
+            d["dispatch"]["instruction_budget"].update({k: v for k, v in ib.items() if not k.startswith("_")})
+        return d
+
+    def test_codex_declares_the_budget_it_was_seen_to_have_and_passes_the_check(self):
+        spec = P.definition("codex", "local")["dispatch"]["instruction_budget"]
+        self.assertEqual({k: spec[k] for k in ("files", "max_bytes", "config_key")},
+                         {"files": ["AGENTS.override.md", "AGENTS.md"], "max_bytes": 32768, "config_key": "project_doc_max_bytes"})
+        self.assertEqual(fails(self.codex(), "codex"), [])
+        self.assertEqual(P.instruction_budget_problems(self.codex()["dispatch"]), [])
+        self.assertNotIn(spec["config_key"], P.definition("codex", "local")["dispatch"]["run_config"]["baseline"])   # the project's answer sets it, the baseline does not
+        self.assertEqual(fails(self.codex(_drop=True), "codex"), [])                          # a definition may declare none
+
+    def test_each_wrong_declaration_is_refused_by_the_schema_and_by_the_rules(self):
+        cases = (
+            ({"files": []}, "dispatch.instruction_budget.files"),
+            ({"files": ["a/b.md"]}, "dispatch.instruction_budget.files"),
+            ({"files": ["AGENTS.md", "AGENTS.md"]}, "dispatch.instruction_budget.files"),
+            ({"max_bytes": 0}, "dispatch.instruction_budget.max_bytes"),
+            ({"max_bytes": 262145}, "dispatch.instruction_budget.max_bytes"),
+            ({"max_bytes": "32768"}, "dispatch.instruction_budget.max_bytes"),
+            ({"max_bytes": True}, "dispatch.instruction_budget.max_bytes"),
+            ({"config_key": "a.b"}, "dispatch.instruction_budget.config_key"),
+            ({"config_key": ""}, "dispatch.instruction_budget.config_key"),
+            ({"bogus": 1}, "dispatch.instruction_budget.bogus: additional property is not allowed"),
+        )
+        for over, needle in cases:
+            with self.subTest(over=over):
+                d = self.codex(**over)
+                f = fails(d, "codex")
+                self.assertTrue(any(needle in m for m in f), f)
+                self.assertTrue(any(needle.split(":")[0] in m for m in P.instruction_budget_problems(d["dispatch"])))   # what a run asks too
+        d = self.codex()
+        del d["dispatch"]["instruction_budget"]["config_key"]
+        self.assertTrue(any("missing required property 'config_key'" in m for m in P.instruction_budget_problems(d["dispatch"])))
+        self.assertTrue(any("config_key" in m for m in fails(d, "codex")))
+
+    def test_the_key_must_have_a_file_to_go_in_and_must_not_be_the_baselines(self):
+        d = self.codex()
+        d["dispatch"]["run_config"]["baseline"]["project_doc_max_bytes"] = 1000
+        self.assertTrue(any("already set by dispatch.run_config.baseline" in m for m in fails(d, "codex")))
+        d = self.codex()
+        del d["dispatch"]["run_config"]
+        self.assertTrue(any("needs dispatch.run_config" in m for m in fails(d, "codex")))
+        d = self.codex()
+        d["dispatch"]["mode"] = "in-session"
+        self.assertTrue(any("only a runtime that qargi local run starts" in m for m in P.instruction_budget_problems(d["dispatch"])))
+
+    def test_the_answer_is_read_in_its_bounds_only(self):
+        ans = lambda v: {"models": {"instruction_budget": v}}                                # noqa: E731
+        self.assertEqual(P.instruction_budget_of(ans({"codex": 65536, "x": 262144, "y": 1})), {"codex": 65536, "x": 262144, "y": 1})
+        self.assertEqual(P.instruction_budget_of(ans({"codex": 262145, "a": 0, "b": -1, "c": True, "d": 1.5, "e": "9", "f": None})), {})
+        self.assertEqual([P.instruction_budget_of(x) for x in ({}, None, {"models": None}, ans(None), ans(5), ans([1]))], [{}] * 6)
+
+    def test_the_warning_names_the_file_its_size_and_the_budget_and_nothing_is_raised(self):
+        spec = P.definition("codex", "local")["dispatch"]["instruction_budget"]
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(P.instruction_warning("codex", spec, root))                      # no instruction file
+            path = os.path.join(root, "AGENTS.md")
+            for size, warned in ((100, False), (32768, False), (32769, True), (40000, True)):
+                with self.subTest(size=size):
+                    with open(path, "wb") as f:
+                        f.write(b"x" * size)
+                    line = P.instruction_warning("codex", spec, root)
+                    self.assertEqual(line is not None, warned, line)
+                    if warned:
+                        self.assertIn("AGENTS.md is %d bytes and the instruction budget of a member of codex is 32768 bytes (the default of codex)" % size, line)
+                        self.assertIn("the last %d bytes of it never reach the member" % (size - 32768), line)
+                        self.assertIn("raising the budget is the project's decision", line)
+            self.assertIsNone(P.instruction_warning("codex", spec, root, 65536))            # the project's answer is the budget when it has one
+            line = P.instruction_warning("codex", spec, root, 20000)
+            self.assertIn("is 20000 bytes (set by models.instruction_budget.codex): the last 20000 bytes", line)
+            with open(os.path.join(root, "AGENTS.override.md"), "wb") as f:                 # read in place of AGENTS.md: the one measured
+                f.write(b"y" * 10)
+            self.assertIsNone(P.instruction_warning("codex", spec, root))
+            os.unlink(os.path.join(root, "AGENTS.override.md"))
+            os.symlink(path, os.path.join(root, "AGENTS.override.md"))                      # a link is not a file of the clone's own and is not followed
+            self.assertIn("AGENTS.md is 40000 bytes", P.instruction_warning("codex", spec, root))
 
 
 class Attest(LibraryBase):

@@ -530,7 +530,7 @@ class Manifest(unittest.TestCase):
                  'lib/paths.py', 'lib/linker.py', 'lib/role.py', 'lib/agent.sh', 'lib/lib.sh',
                  'lib/model-defaults.json', 'lib/project_profile.py', 'lib/render.py', 'lib/procenv.py',
                  'roles/review/role.json', 'agents/member.body.md',
-                 'contract/contract.md', 'tests/prepared_request_cases.py',
+                 'contract/core.md', 'contract/write.md', 'tests/prepared_request_cases.py',
                  'tests/member_skills_fixture.py', 'tests/attempt_fixture.py',
                  'tests/hermetic.py', 'tests/hermetic.sh']
         with tempfile.TemporaryDirectory() as scratch:
@@ -569,7 +569,7 @@ class Manifest(unittest.TestCase):
                 "skills/qargi-flow/SKILL.md", "skills/qargi-flow/marshal.md",
                 "skills/example/data.txt", "skills/example/nested/reference.md",
                 "packs/skills/review-findings/SKILL.md", "packs/skills/example/nested/reference.md",
-                "contract/contract.md", "contract/output-format.md", "contract/nested/addendum.md",
+                "contract/core.md", "contract/write.md", "contract/read-only.md", "contract/nested/addendum.md",
                 "roles/build/ROLE.md", "agents/member.md", "agents/member.body.md",
                 "provision/templates/provider-notes.md", "lib/providers/codex/local-run.md",
                 "lib/providers/example/nested/addendum.md", "lib/providers/codex.json",
