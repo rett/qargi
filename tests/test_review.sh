@@ -104,7 +104,7 @@ for defect in cardinality body numbering manifest; do
   [ "$rc" = 1 ] && area_warning "$out" && grep -q "^FAIL .*$why" <<<"$out" && ok "an area warning retains the $defect hard failure" || no "wide $defect: rc=$rc $out"
 done
 mkdir -p "$T/wide-done"; cp -r "$T/coherent-code" "$T/wide-done/out"
-printf 'TASK: x\nDONE: bash tests/check.sh\n\nBASE: main\n' > "$T/wide-done/task.md"
+printf 'BASE: main\n\nTASK: x\n\nDONE: bash tests/check.sh\n' > "$T/wide-done/task.md"
 jq '.done.command = "true"' "$T/wide-done/out/manifest.json" > "$T/wide-done/m.json" && mv "$T/wide-done/m.json" "$T/wide-done/out/manifest.json"
 out=$($DA review check "$T/wide-done/out" 2>&1); rc=$?
 [ "$rc" = 1 ] && area_warning "$out" && grep -q "^FAIL .*not the DONE of the task block" <<<"$out" && ok "an area warning does not excuse a different DONE command" || no "wide DONE: rc=$rc $out"

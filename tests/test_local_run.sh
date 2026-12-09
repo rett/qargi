@@ -1264,7 +1264,7 @@ b=\$(awk '\$1 == "local" && \$2 == "refs/heads/main" {print \$3}' "\$r/refs.befo
 exec "$STUBX" "\${a[@]}"
 SH
 chmod 755 "$T/bin/codex"
-setprov codex; prep "$T/r" wx1; printf 'TASK: add CHANGED.txt holding ok\nDONE: grep -qx ok CHANGED.txt\n\nBASE: main\nSCOPE: CHANGED.txt\n' > "$RUN/task.md"
+setprov codex; prep "$T/r" wx1; printf 'BASE: main\nSCOPE: CHANGED.txt\n\nTASK: add CHANGED.txt holding ok\n\nDONE: grep -qx ok CHANGED.txt\n' > "$RUN/task.md"
 out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && [ -f "$OUT/patches/0001-Changed-the-file-the-task-asks-for.patch" ] && [ -f "$OUT/manifest.json" ] && [ -f "$OUT/report.md" ] \
   && [ "$(jq -c --arg g "$CLONE/.git" '.argv | index(["--add-dir", $g]) != null' "$RUN/dispatch.json")" = true ] \
