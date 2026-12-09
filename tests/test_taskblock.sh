@@ -111,6 +111,9 @@ refuse "a task file that is a link" "is a link" --slug r8 --task-file "$T/link.t
 refuse "a task file that is not there" "no such file" --slug r9 --task-file "$T/missing.txt" --done 'bash tests/check.sh'
 printf 'Do it.\nSCOPE: everything\n' > "$T/scoped.txt"
 refuse "a task file with its own SCOPE: line" "starts SCOPE:" --slug r10 --task-file "$T/scoped.txt" --done 'bash tests/check.sh'
+printf 'Do it.\n\000\n' > "$T/nul.txt"; yes 'Do it.' | head -c 1048577 > "$T/big.txt"
+refuse "a task file with a NUL byte" "holds a NUL byte" --slug r12 --task-file "$T/nul.txt" --done 'bash tests/check.sh'
+refuse "a task file over 1 MiB" "is over 1 MiB" --slug r13 --task-file "$T/big.txt" --done 'bash tests/check.sh'
 refuse_raw "prepare with no --repo and no --repo-url" "needs --repo DIR" --base main --scratch "$T" --slug n1
 refuse_raw "prepare with a --repo that is no git working tree" "must be a git working tree" --repo "$T" --base main --scratch "$T" --slug n2
 refuse_raw "prepare with a --repo-url that is not https" "must be an https URL" --repo-url http://example.invalid/x.git --base main --scratch "$T" --slug n3
@@ -248,14 +251,38 @@ for c in "contract/core.md:DONE: true" "contract/write.md:SCOPE: lib/" "lib/prov
     && ok "a '${c#*:}' line in ${c%%:*} is refused before the run is made: no run directory, the registry unchanged" || no "${c%%:*}: rc=$rc runs $before/$(runs) $out"
   cp "$T/text.orig" "$f"
 done
-# the task file is read once, with the contract texts, before anything is made: a read that fails after the checks (a file removed or unreadable
-# by then, here a cat that fails for it alone) fails prepare with no run directory left and the registry unchanged, so no open run is left behind
+# the task file is read once, before anything is made: a read that fails (a file removed or unreadable after it was found, here a cat that fails
+# for it alone) fails prepare with no run directory left and the registry unchanged, so no open run is left behind
 mkdir -p "$T/fakebin"; realcat=$(type -P cat)
 printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = "$FAIL_READ" ] && { echo "cat: $a: Input/output error" >&2; exit 1; }; done\nexec %s "$@"\n' "$realcat" > "$T/fakebin/cat"
 chmod +x "$T/fakebin/cat"
 before=$(runs); reg=$(regsum)
 out=$(FAIL_READ=$T/task.txt PATH=$T/fakebin:$PATH $QC local prepare --repo "$R" --base main --scratch "$T" --slug tf-read --task-file "$T/task.txt" --done 'bash tests/check.sh' 2>&1); rc=$?
 { [ "$rc" != 0 ] && grep -q "could not read the task file .*task.txt; nothing was made" <<<"$out" && [ "$(runs)" = "$before" ] && [ "$(regsum)" = "$reg" ]; } \
-  && ok "a task file whose read fails after the checks fails prepare, naming it, with no run directory left and the registry unchanged" || no "task file read: rc=$rc runs $before/$(runs) $out"
+  && ok "a task file whose read fails fails prepare, naming it, with no run directory left and the registry unchanged" || no "task file read: rc=$rc runs $before/$(runs) $out"
+# the bytes prepare checks are the bytes the block carries: the usual readers on PATH are wrapped so that the first one to read the task file (named
+# in its arguments) changes the file as soon as it has read it, emptied or with another text in it. Prepare then refuses with nothing made, or the
+# block's task is the text that was read and checked; never an empty task, nor one no check read
+mkdir -p "$T/chgbin"
+for c in cat grep head tail wc tr sed awk cut cp dd od; do
+  real=$(type -P "$c") || continue
+  printf '#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "$CHANGE_FILE" ] && [ ! -e "$CHANGE_FILE.changed" ]; then\n    %s "$@"; rc=$?\n    : > "$CHANGE_FILE.changed"; printf "%%s" "$CHANGE_TO" > "$CHANGE_FILE"; exit $rc\n  fi\ndone\nexec %s "$@"\n' "$real" "$real" > "$T/chgbin/$c"
+  chmod +x "$T/chgbin/$c"
+done
+want=$(printf 'TASK:\n'; cat "$T/task.txt"; printf '\nDONE: bash tests/check.sh')
+for to in '' $'Another task, which no check read.\n'; do
+  cp "$T/task.txt" "$T/task-chg.txt"; rm -f "$T/task-chg.txt.changed"
+  before=$(runs); reg=$(regsum)
+  out=$(CHANGE_FILE=$T/task-chg.txt CHANGE_TO=$to PATH=$T/chgbin:$PATH $Q local prepare --repo "$R" --base main --scratch "$T" --slug tf-change --task-file "$T/task-chg.txt" --done 'bash tests/check.sh' 2>&1); rc=$?
+  run=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); label=${to:+rewritten}; label=${label:-emptied}
+  if [ ! -e "$T/task-chg.txt.changed" ]; then no "task file $label after its first read: no wrapped reader read it, so nothing changed it (rc=$rc $out)"
+  elif [ "$rc" = 0 ]; then
+    [ -n "$run" ] && [ "$(sed -n '/^TASK:$/,$p' "$run/task.md")" = "$want" ] && ok "a task file $label after its first read: the block carries the text that was read and checked" \
+      || no "task file $label after its first read: the block carries another task: $(sed -n '/^TASK:$/,$p' "$run/task.md" 2>&1)"
+  else
+    [ "$(runs)" = "$before" ] && [ "$(regsum)" = "$reg" ] && ok "a task file $label after its first read: prepare refuses with no run directory and the registry unchanged" \
+      || no "task file $label after its first read: rc=$rc runs $before/$(runs) $out"
+  fi
+done
 
 exit $fail

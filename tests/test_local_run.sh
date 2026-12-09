@@ -166,8 +166,10 @@ out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { cat "$RUN/contract/core.md"; printf '\n'; cat "$T/tool/contract/read-only.md"; printf '\nROLE: build (class write)\n\n'; paths; printf '\nTASK:\nchange the thing\n\nDONE: true\n'; } > "$RUN/task.md"
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && recorded "$out" && given "$out"; } && ok "a block that carries the contract of another class gets the contract of the run's class" || no "other class: rc=$rc $out"
-# a second line of a path field with another value (a stale OUT: in the profile) makes the header ambiguous: the contract and the recorded paths are given
-for stale in "OUT: $T/elsewhere/out" "  OUT: $T/elsewhere/out" "OUT: $OUT"; do
+# a second line of a path field with another value (a stale OUT: in the profile) makes the header ambiguous: the contract and the recorded paths are given;
+# a line in Markdown is one too (emphasis or code around the label, a numbered, dashed or plus list, a heading)
+for stale in "OUT: $T/elsewhere/out" "  OUT: $T/elsewhere/out" "OUT: $OUT" "**OUT**: $T/elsewhere/out" "1. OUT: $T/elsewhere/out" \
+  "2) \`OUT\` = $T/elsewhere/out" "+ _OUT_: $T/elsewhere/out" "## OUT: $T/elsewhere/out"; do
   { contract; printf '\nROLE: build (class write)\n\nPROFILE:\n%s\n\n' "$stale"; paths; printf '\nTASK:\nchange the thing\n\nDONE: true\n'; } > "$RUN/task.md"
   out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
   { [ "$rc" = 0 ] && recorded "$out" && given "$out" && ! grep -qF "The paths are the block's" <<<"$out"; } \
