@@ -398,9 +398,10 @@ def block_paths(run, tmp):
     return ["RUN_DIR: " + run, "CLONE: " + os.path.join(run, "clone"), "OUT: " + os.path.join(run, "out"), "TMP: " + tmp, "GIT: " + os.path.join(run, "git")]
 
 
-# a line that states a path field of the run, read as a member could read it: after any indentation or Markdown marks (a list dash, a quote, emphasis, code),
-# with a colon or an equals sign after the label
-PATH_FIELD = re.compile(r"[\s>*_`-]*(?:RUN_DIR|CLONE|OUT|TMP|GIT)\s*[:=]")
+# a line that states a path field of the run, read as a member could read it: after any indentation or Markdown marks (a list marker: a dash, a star, a plus
+# or a number with a period or a parenthesis; a quote, a heading's hashes, emphasis or code), with emphasis or code closed after the label (**OUT**:, `OUT`:)
+# and a colon or an equals sign after it
+PATH_FIELD = re.compile(r"(?:[\s>*_`+#-]|\d{1,9}[.)])*(?:RUN_DIR|CLONE|OUT|TMP|GIT)[*_`]*\s*[:=]")
 
 
 def header_paths(head):
