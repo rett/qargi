@@ -209,6 +209,18 @@ out=$($DA review check "$T/rep" 2>&1); [ $? = 0 ] && echo "$out" | grep -q "repo
 printf '# Review\n\nlooks fine\n' > "$T/rep/review--report.md"
 $DA review check "$T/rep" >/dev/null 2>&1; [ $? = 1 ] && ok "a prefixed report without a Findings section is refused" || no "prefixed report without findings"
 rm -f "$T/rep/review--report.md" "$T/rep/review--manifest.json"
+# a report-only run reads the DONE of its task block like a run with patches: a block of the older layout is refused, a current one with the
+# lead's generated manifest (an empty done.command, which claims no check) passes
+mkdir -p "$T/repdone/out"; printf "$GOOD_REP" > "$T/repdone/out/report.md"
+printf '{"status":"DONE","done":{"command":"","exit_code":null,"output_tail":""},"commits":[],"artifacts":[{"path":"report.md","kind":"report"}]}\n' > "$T/repdone/out/manifest.json"
+printf 'ROLE: review (class read-only)\n\nABILITY:\nx\n\nTASK:\nx\n\nDONE: qargi review check ../out --lead\n\nBASE: main\nBASE_SHA: %s\nSCOPE: none\n\nCARD:\nx\n' "$BASE" > "$T/repdone/task.md"
+out=$($DA review check "$T/repdone/out" --lead 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '^FAIL .*task block .* does not end with its .DONE: . line.*older or hand-written layout.*re-prepare the run' <<<"$out" && ! grep -q '^OK report-only' <<<"$out" \
+  && ok "a report-only run on a task block of the older layout is refused with the cause" || no "report-only, older layout: rc=$rc $out"
+printf 'ROLE: review (class read-only)\n\nABILITY:\nx\n\nBASE: main\nBASE_SHA: %s\nSCOPE: none\n\nCARD:\nx\n\nTASK:\nx\n\nDONE: qargi review check ../out --lead\n' "$BASE" > "$T/repdone/task.md"
+out=$($DA review check "$T/repdone/out" --lead 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q '^OK report-only' <<<"$out" && ! grep -qE '^(FAIL|WARN)' <<<"$out" \
+  && ok "a report-only run on a current task block passes with the lead's manifest and its empty done.command" || no "report-only, current layout: rc=$rc $out"
 fi
 
 # --- the lead's state, the project app and the runs of it that every part below prepares (each part prepares its own runs)
