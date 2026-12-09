@@ -1393,7 +1393,7 @@ taskblock_contract_check() {
   for s in core.md "$1.md" runtime-addenda.md; do
     case $s in core.md) t=$CT_CORE;; runtime-addenda.md) t=${ADDENDA:-};; *) t=$CT_CLASS;; esac
     ! grep -Eq -e "$TB_SCOPE_RE" -e '^DONE: ' <<<"$t" \
-      || die "the contract text $s has a line that starts SCOPE: or DONE:, which review check would read as the run's own; nothing was made"
+      || fail "the contract text $s has a line that starts SCOPE: or DONE:, which review check would read as the run's own; nothing was made"
   done
 }
 
@@ -1621,8 +1621,8 @@ case $verb in
     # that cannot be read refuses the run here, and the run's copy and the task block are written from what was read, so no later read can fail unseen
     # (a trailing x keeps the final newlines of each text)
     CT=$(prompt_root)/contract
-    CT_CORE=$(cat "$CT/core.md" && printf x) || die "could not read the contract's core $CT/core.md; nothing was made"
-    CT_CLASS=$(cat "$CT/$CLASS.md" && printf x) || die "could not read the contract's part of the class $CLASS, $CT/$CLASS.md; nothing was made"
+    CT_CORE=$(cat "$CT/core.md" && printf x) || fail "could not read the contract's core $CT/core.md; nothing was made"
+    CT_CLASS=$(cat "$CT/$CLASS.md" && printf x) || fail "could not read the contract's part of the class $CLASS, $CT/$CLASS.md; nothing was made"
     CT_CORE=${CT_CORE%x} CT_CLASS=${CT_CLASS%x}
     [ -z "$TASKF" ] || taskblock_contract_check "$CLASS"
     RUN=$(mktemp -d "$SCR/qargi.XXXXXX")
@@ -1630,8 +1630,8 @@ case $verb in
     # the contract of the run (CONTRACT below): the core, the part of the run's class, the runtime's addenda as one more file, and manifest.example.json
     # that the write part points at; the task block carries the texts (taskblock_write), the directory keeps the run's copy of them
     { printf '%s' "$CT_CORE" > "$RUN/contract/core.md" && printf '%s' "$CT_CLASS" > "$RUN/contract/$CLASS.md" && cp "$CT/manifest.example.json" "$RUN/contract/"; } \
-      || die "could not write the contract of the run into $RUN/contract"
-    [ -z "$ADDENDA" ] || printf '%s\n' "$ADDENDA" > "$RUN/contract/runtime-addenda.md" || die "could not write the contract of the run into $RUN/contract"
+      || fail "could not write the contract of the run into $RUN/contract"
+    [ -z "$ADDENDA" ] || printf '%s\n' "$ADDENDA" > "$RUN/contract/runtime-addenda.md" || fail "could not write the contract of the run into $RUN/contract"
     # a private temporary directory for the run's test sandboxes (SHM above); `clean` removes it, so a run leaves nothing behind in /dev/shm and
     # parallel runs never touch each other's files
     # TMP is made, its identity read and its generation token written in one step (lib/attempts.py make_tmp): TMPEV is that evidence, and lifecycle
