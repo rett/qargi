@@ -139,23 +139,47 @@ def phrase(e):
                                                    " (not readable)" if e["state"] == "unreadable" else "")
 
 
-def how_to(c):
-    """The two ways out as commands the user runs (nothing is run for them): the member file is the project's, the copy is the user's."""
+def sources(c, project=None):
+    """[(project, file)]: the member files the copy C could be refreshed from, one per distinct file: the requested project's own when PROJECT is
+    given (never another project's), else every project's that holds the member."""
+    out = []
+    for e in c["entries"]:
+        if e["file"] and (not project or e["project"] == project) and e["file"] not in [f for _p, f in out]:
+            out.append((e["project"], e["file"]))
+    return out
+
+
+def how_to(c, project=None):
+    """The two ways out as commands the user runs (nothing is run for them): the member file is the project's, the copy is the user's. A listing
+    scoped to PROJECT refreshes from that project's file only; an unscoped one whose projects hold different files names no refresh command (see
+    sources())."""
     path = c["path"]
-    member = next((e["file"] for e in c["entries"] if e["file"]), "")
+    found = sources(c, project)
+    member = found[0][1] if len(found) == 1 else ""
     bak = path + ".bak"
     refresh = "cp -p %s %s && cp %s %s" % (shlex.quote(path), shlex.quote(bak), shlex.quote(member), shlex.quote(path)) if member else ""
     aside = "mv %s %s" % (shlex.quote(path), shlex.quote(bak))
     return refresh, aside
 
 
-def copy_line(c):
-    refresh, aside = how_to(c)
+def choices(c, project=None):
+    """The ambiguity text for a copy whose member files differ by project (and the listing is not scoped to one), else ''."""
+    found = sources(c, project)
+    if len(found) < 2:
+        return ""
+    return "; ".join("project %s has %s" % (clean(p, 80), clean(f, 200)) for p, f in found)
+
+
+def copy_line(c, project=None):
+    refresh, aside = how_to(c, project)
+    pick = choices(c, project)
     return ("qargi: warning: the user-level agent file %s has the name of the member %s and %s; a session of %s can load it where the project has no agents of its own "
             "(a git worktree of the project, for one), so it drifts from the member file unseen (an older model, an older guard matcher). Nothing was changed: %s"
             "or move it aside (%s)") % (
         clean(c["path"], 300), clean(c["name"], 80), "; ".join(phrase(e) for e in c["entries"]), clean(c["runtime"], 60),
-        "back it up and refresh it from the member file (%s), " % refresh if refresh else "", aside)
+        "back it up and refresh it from the member file (%s), " % refresh if refresh
+        else "the member files differ by project (%s), so no copy command is given: list one project (qargi agent list --project NAME) for its own, " % pick if pick else "",
+        aside)
 
 
 def worktrees_of(repo):
@@ -229,7 +253,7 @@ def lines(members_file, project=None):
     members = members_of(members_file)
     home = os.path.expanduser("~")
     scope = [m for m in members if not project or m[0] == project]
-    out = [copy_line(c) for c in copies(members, conf, home, project)]
+    out = [copy_line(c, project) for c in copies(members, conf, home, project)]
     out += [worktree_line(w) for w in bare_worktrees(scope, conf, project)]
     return out
 
