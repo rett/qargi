@@ -347,7 +347,13 @@ COMMANDS = {
                               "each followed by the command that fixes it: qargi agent refresh NAME --project P. Members are kept per project, so two projects can each have a worker. "
                               "It also keeps, for each project it lists, the time and each member's STALE or DRIFT in STATE/agent-states.json (mode 600; the reading of a project it did not list is kept, "
                               "a listing of every project replaces the file's projects; a write that fails is ignored and the listing is printed as before): the lead card's line "
-                              "'members STALE or DRIFT as of TIME' (qargi role card lead) is read from it, and without a stored reading there is no line."),
+                              "'members STALE or DRIFT as of TIME' (qargi role card lead) is read from it, and without a stored reading there is no line. "
+                              "Two warnings follow on standard error (never in the table), read only and from the runtime's definition: a user-level agent file that bears a member's name "
+                              "(the directory resources.agents.user_dir of its definition names), which qargi's old flat registry left behind and which the runtime may load in a session that has no "
+                              "project agents, so it drifts unseen; the line names the file, says whether it is equal to or differs from the member file of each project that holds the member, and gives "
+                              "the two ways out (back it up and refresh it from the member file, or move it aside; nothing is run for you); and a linked git worktree of a project whose "
+                              "agents directory (resources.agents.project_dir of the definition) is absent, which a session there does not load the members from. "
+                              "qargi doctor has the check user-agents for the first."),
             "rename": verb("Rename a member and its definition", [("OLD", "member"), ("NEW", "none")], [MEMBER_PROJECT_OPT],
                            desc="Within its project. The project is --project, else the one in effect, else the only project that has a member OLD; a name two or more projects hold, with none named or in effect, is refused (exit 2) and lists them."),
             "refresh": verb("Re-render a member from the member definition qargi ships now", [("NAME", "member")], [MEMBER_PROJECT_OPT],
@@ -1130,6 +1136,10 @@ COMMANDS = {
                  "verify-environment: whether the project declares verify.environment, as 'off' or as 'on' with the version of systemd-run (read with systemd-run --version; nothing is started); "
                  "it warns on a systemd-run that is missing or older than 254 while the declaration is on with the cpu part on (cpu_quota not null), on a declaration that differs from the one accepted for the project or is invalid, "
                  "and on the file of accepted declarations (verify-env.json in the state directory) when it cannot be read. "
+                 "user-agents: a user-level agent file of the runtime (the directory its definition's resources.agents.user_dir names) that bears the name of a registered member of "
+                 "any project, which qargi's old flat registry left behind: the runtime may load it in a session that has no project agents (a git worktree), so it drifts unseen. A warning names "
+                 "the file, says whether it differs from the member file of each project that holds the member (or is equal now), and gives the two ways out as commands: back it up and "
+                 "refresh it from the member file, or move it aside. Nothing is written or run. "
                  "tools: flock (the locks of the finishing verbs and the ref journal) and timeout (the bound on a question put to a remote) are on PATH; a missing one warns and names what it is for and "
                  "the package that has it (util-linux, coreutils; make bootstrap installs both). "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "

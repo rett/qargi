@@ -14,6 +14,23 @@ become. On `claude-code` a new member is available in the sessions started after
 member files has no `agent add`: a project on `codex` runs each task with `qargi local prepare` and `qargi local run`
 ([Codex as lead and as member](codex.md#a-complete-local-run)).
 
+## User-level copies and worktrees
+
+A member lives in its project (`qargi agent list` shows the file), and qargi writes nothing to the runtime's user-level agents directory
+(for Claude Code `~/.claude/agents`). A file there that bears a member's name was left by the old flat registry or put there by hand, and the
+runtime may load it in a session that has no project agents of its own, a git worktree of the project for one: such a copy can drift from the
+member file (an older model, an older guard matcher) without anyone seeing it. Two commands say so, read only and from the runtime's own
+definition (`resources.agents.user_dir`), never from a path fixed in qargi:
+
+- `qargi agent list` prints, on standard error after the table, a `qargi: warning:` line for each such file: the file, whether it is equal to or
+  differs from the member file of each project that holds the member, and the two ways out, which you run yourself: back it up and refresh it
+  from the member file (`cp -p FILE FILE.bak && cp MEMBERFILE FILE`), or move it aside (`mv FILE FILE.bak`). `qargi doctor` has the same as
+  its check `user-agents` (every project's members, with `fix:` lines).
+- `qargi agent list` also prints a warning for a linked git worktree of a project, when the runtime loads agents per project
+  (`resources.agents.project_dir`, for Claude Code `.claude/agents`) and the worktree has no such directory: a session started there loads none
+  of the project's members. It says what to do (link the agents inside the worktree with `qargi project link P --resource agents` for a runtime
+  that links its agents, else copy the member files there or start the session in the checkout) and changes nothing.
+
 ## The tools a member has
 
 For Claude Code a member may call `Bash`, `Read`, `Edit`, `Write`,
