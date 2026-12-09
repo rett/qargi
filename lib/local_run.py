@@ -25,7 +25,8 @@ made of comes from the definition's `dispatch` (schema 2, mode `command`); nothi
   dispatch.prompt      {via: stdin|file|arg, file: "prompt.md"}: stdin reads the prompt file, file passes its path ({prompt_file}), arg
                        passes the text ({prompt_arg}, at most 120000 bytes). The file is a plain name inside RUN/prompt/, a directory of
                        its own: it can never be a control file of the run (refs.before, class, dispatch.json ...). The prompt is the neutral member body (agents/member.body.md) and
-                       the task block, with what qargi recorded about the run (class, paths); the runtime has no agent files to carry it.
+                       the task block, with what qargi recorded about the run (class, paths), and the run's contract for its class before a block whose
+                       prepared header does not carry it (compose_prompt); the runtime has no agent files to carry it.
   dispatch.cwd         "{clone}" (default) or a directory inside it.
   dispatch.env_pass    names of environment variables handed on (secrets travel by name, never in argv); GIT_* and QARGI_* are refused,
                        and so is what would hand on the user's own home, search path, code loaders, ssh agent or forge credentials
@@ -396,16 +397,43 @@ def block_paths(run, tmp):
     return ["RUN_DIR: " + run, "CLONE: " + os.path.join(run, "clone"), "OUT: " + os.path.join(run, "out"), "TMP: " + tmp, "GIT: " + os.path.join(run, "git")]
 
 
+def block_header(task_text):
+    """The lines of a task block before its first line `TASK:`: the part prepare writes (the contract, ROLE, ABILITY, PROFILE, CARD, the base and the paths),
+    never the task's text. None for a block with no such line."""
+    lines = task_text.split("\n")
+    return lines[:lines.index("TASK:")] if "TASK:" in lines else None
+
+
+def run_contract(run, cls):
+    """The contract texts of the run as prepare copied them into RUN/contract: the core, the part of the class and, when the runtime has some, its addenda.
+    A run whose core or class part is missing, empty or unreadable is refused: no member starts without its contract."""
+    texts = []
+    for name, need in (("core.md", True), (cls + ".md", True), ("runtime-addenda.md", False)):
+        path = os.path.join(run, "contract", name)
+        text = read_run_file(path, MAX_TASK, "the contract text " + name).rstrip("\n")
+        if text.strip():
+            texts.append(text)
+        elif need:
+            fail("the contract text %s of the run is missing or empty, so the member would start without its contract; re-prepare the run" % path)
+    return texts
+
+
 def compose_prompt(doc, task_text, cls, run, tmp):
-    """The member body, the task block, and what qargi recorded for the run: the class, and the paths unless the block already states each of them in a
-    line of its own as qargi wrote them (the task block of prepare does, before TASK): the paths are said once, and a task text never stands for them."""
-    lines = set(task_text.split("\n"))
-    if all(l in lines for l in block_paths(run, tmp)):
+    """The member body, the task block, and what qargi recorded for the run. A block whose prepared header (block_header: before TASK, never the task's text)
+    carries the run's contract for its class and states each path in a line of its own as qargi wrote them (the task block of prepare does) is given
+    as it is, and the footer names the class only: the contract and the paths are said once. Any other block (one given with --task FILE, written by hand,
+    or quoting the paths in its task) gets the run's contract for its class before it and the recorded paths after it, so a task text never stands for them."""
+    contract = run_contract(run, cls)
+    head = block_header(task_text)
+    text = "\n".join(head) if head is not None else ""
+    if head is not None and all(l in head for l in block_paths(run, tmp)) and all(t in text for t in contract):
+        pre = ""
         rec = "CLASS=%s\nThe paths are the block's RUN_DIR, CLONE, OUT, TMP and GIT lines, before TASK." % cls
     else:
+        pre = "\n\n## Contract of this run (class %s)\n\n" % cls + "\n\n".join(contract)
         rec = "\n".join(["CLASS=" + cls, "RUN_DIR=" + run, "CLONE=" + os.path.join(run, "clone"), "OUT=" + os.path.join(run, "out"),
                          "TMP=" + tmp, "GIT=" + os.path.join(run, "git")])
-    return (member_body(doc) + "\n\n## Task block\n\n" + task_text.rstrip("\n") +
+    return (member_body(doc) + pre + "\n\n## Task block\n\n" + task_text.rstrip("\n") +
             "\n\n## Recorded by qargi for this run (these, not the task text, say the class and the paths)\n\n" + rec + "\n")
 
 
