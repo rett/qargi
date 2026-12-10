@@ -3,13 +3,16 @@
 
   parse_wire(bytes)        strict wire parsing (section 2.1): no byte order mark, valid UTF-8, no lone surrogate, no duplicate member
                            (compared after unescaping), ASCII member names, integers only (no fraction, no exponent, no -0) within
-                           +-(2^53-1), no NaN or Infinity; anything else raises WireError
+                           +-(2^53-1), no NaN or Infinity; anything else raises WireError. Bounded before anything is decoded: at most
+                           MAX_WIRE_BYTES bytes and MAX_NODES values (an upper bound counted on the raw bytes), so a large frame is
+                           refused before the decoder allocates its tree
   canonical(value)         canonical bytes (section 2.2): members sorted by name, no whitespace, shortest integers, only `"`, `\\` and the
                            controls escaped (lowercase \\u00XX), every other code point literal UTF-8 (U+007F, `/`, `<`, `>`, `&`, U+2028)
   record_digest(record)    sha256 over the canonical bytes without the top-level `signature` member (section 2.3)
   body_digest(body)        sha256 over the canonical bytes of the whole body, a member named `signature` included
   bytes_digest(data)       sha256 over raw bytes; every digest is written `sha256:` and 64 lowercase hex digits
-  ed25519_*                RFC 8032 Ed25519 in pure Python (the standard library has none); checked against RFC 8032 test 1
+  ed25519_*                RFC 8032 Ed25519 in pure Python (the standard library has none); checked against RFC 8032 test 1; a public
+                           key or an R point that is not canonically encoded or has small order is refused
   key_id(public)           the OpenSSH SHA256 fingerprint of an Ed25519 key, as `ssh-keygen -l` prints it
   sign_ed / verify_ed      the `sig-ed` signature object of a gate or broker record (section 3)
   owner_check(...)         the eight ordered checks of an owner record's SSHSIG against the pinned principal and fingerprint (section 3)
@@ -22,6 +25,8 @@ import json
 import os
 
 MAX_INT = 2**53 - 1
+MAX_WIRE_BYTES = 1 << 20        # the largest record or broker answer parse_wire takes unless the caller gives another bound
+MAX_NODES = 1 << 16             # the most JSON values (objects, lists, strings, numbers, literals) one parsed value may hold
 
 
 class WireError(ValueError):
@@ -30,12 +35,16 @@ class WireError(ValueError):
 
 # =============================================================================================== wire parsing and canonical bytes
 
-def check_value(value):
+def check_value(value, max_nodes=MAX_NODES):
     """Raise WireError unless VALUE holds only what the wire allows: null, booleans, integers within +-(2^53-1), strings that are valid
-    Unicode (no lone surrogate), lists, and objects whose member names are ASCII strings. Iterative, so deep nesting cannot exhaust the stack."""
-    stack = [value]
+    Unicode (no lone surrogate), lists, and objects whose member names are ASCII strings, and no more than MAX_NODES values (None: no
+    bound, for a value this process built). Iterative, so deep nesting cannot exhaust the stack."""
+    stack, nodes = [value], 0
     while stack:
         v = stack.pop()
+        nodes += 1
+        if max_nodes is not None and nodes > max_nodes:
+            raise WireError("the value holds more than %d values" % max_nodes)
         if v is None or isinstance(v, bool):
             continue
         if isinstance(v, str):
@@ -66,7 +75,7 @@ def canonical(value) -> bytes:
     """The canonical bytes of VALUE (section 2.2). Python's encoder with ensure_ascii off escapes exactly `"`, `\\` and the controls below
     U+0020 (\\b \\t \\n \\f \\r, the others as lowercase \\u00XX) and nothing else; member names are ASCII, so sorting them as strings is
     sorting them as bytes."""
-    check_value(value)
+    check_value(value, None)
     try:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (ValueError, RecursionError) as e:
@@ -92,10 +101,22 @@ def _refuse_number(token):
     raise WireError("the number %.20s is not allowed" % token)
 
 
-def parse_wire(data: bytes):
-    """Parse DATA under the strict rules of section 2.1, or raise WireError."""
+def wire_nodes(data: bytes) -> int:
+    """An upper bound on the number of JSON values DATA can hold, counted on the raw bytes without decoding them: every value but the
+    first follows a `,` or opens right after a `[` or `{`, so the values are at most 1 + the count of those three bytes (the ones inside
+    strings make the bound looser, never smaller)."""
+    return 1 + data.count(b",") + data.count(b"[") + data.count(b"{")
+
+
+def parse_wire(data: bytes, limit=MAX_WIRE_BYTES, max_nodes=MAX_NODES):
+    """Parse DATA under the strict rules of section 2.1, or raise WireError. DATA longer than LIMIT bytes, or able to hold more than
+    MAX_NODES values, is refused before it is decoded."""
     if not isinstance(data, (bytes, bytearray)):
         raise WireError("wire data must be bytes")
+    if len(data) > limit:
+        raise WireError("the bytes are longer than %d" % limit)
+    if wire_nodes(data) > max_nodes:
+        raise WireError("the bytes can hold more than %d values" % max_nodes)
     if bytes(data[:3]) == b"\xef\xbb\xbf":
         raise WireError("the bytes start with a byte order mark")
     try:
@@ -106,13 +127,13 @@ def parse_wire(data: bytes):
         raise
     except (ValueError, RecursionError) as e:
         raise WireError("the bytes are not strict JSON: %s" % type(e).__name__) from None
-    check_value(value)
+    check_value(value, max_nodes)
     return value
 
 
-def parse_record(data: bytes) -> dict:
+def parse_record(data: bytes, limit=MAX_WIRE_BYTES) -> dict:
     """A record off the wire: strict JSON whose top level is an object."""
-    value = parse_wire(data)
+    value = parse_wire(data, limit)
     if not isinstance(value, dict):
         raise WireError("a record is a JSON object")
     return value
@@ -140,14 +161,26 @@ def body_digest(body) -> str:
 
 # =============================================================================================== Ed25519 (RFC 8032 section 5.1)
 #
-# Pure Python on the standard library, which has no Ed25519. It is NOT constant time: Python's integers take time that depends on their
-# values, and so does every modular operation below. Signing with a secret scalar uses _mul_fixed, which runs the same sequence of point
-# operations for every scalar (a double and an add for each of 256 bits, the result picked by index), so the gross control flow does not
-# follow the key's bits; the arithmetic underneath still varies. That is acceptable for the gate key: it lives on the owner's machine in a
-# file only the owner can read, it signs a few requests per render, and nobody else runs code on that machine with timers fine enough to see
-# those variations who could not read the key file anyway; the broker sees only when a request arrives, after the network's jitter. What the
-# key can do is bounded too: it asks the broker for work inside an owner-signed envelope whose caps the broker meters. Verification handles
-# only public values and uses the faster _mul.
+# Pure Python on the standard library, which has no Ed25519, and no tool the project installs signs raw Ed25519 either: `ssh-keygen -Y
+# sign` and ssh-agent sign only the SSHSIG wrapping (section 3's owner records), never the raw canonical bytes a `sig-ed` record needs. So the
+# gate signs here, and that has a cost that is stated plainly:
+#
+# Signing is NOT constant time. Python's integers take time that depends on their values, and so does every modular operation below.
+# _mul_fixed runs the same sequence of point operations for every scalar (a double and an add for each of 256 bits, the result picked by
+# index), so the gross control flow does not follow the key's bits, but the arithmetic underneath still varies with the secret scalar and
+# the nonce. A process that can time the gate's signing finely enough may learn something about the key. Who can do that:
+#   - the owner's own account, which can read the key file anyway;
+#   - ANOTHER LOCAL ACCOUNT on the same machine: file permissions keep it from the key file, but not from timers, caches and scheduling it
+#     shares with the gate's process. This is the case the permissions do not cover. No attack is known to us against this code, and none
+#     was tried, but nothing here rules one out; a gate on a machine shared with accounts that are not trusted is outside what this
+#     implementation protects;
+#   - the broker, which sees only when a request arrives, after the network's jitter.
+# What the key can do is bounded: it asks the broker for work inside an owner-signed envelope whose caps the broker meters, and the owner
+# replaces it by signing an envelope for a new gate key.
+#
+# Verification handles only public values and uses the faster _mul. It refuses a public key or an R point that is not canonically encoded
+# (y >= p, or x = 0 with the sign bit set) or has small order (8 * P is the identity): with such a pinned key the group equation can hold
+# for a signature that proves no possession of a key. S must be below the group order.
 
 _P = 2**255 - 19
 _Q = 2**252 + 27742317777372353535851937790883648493
@@ -222,6 +255,7 @@ def _compress(p):
 
 
 def _decompress(s):
+    """The point S encodes, or None when S is not the canonical encoding of a point (y >= p, x = 0 with the sign bit set, no square root)."""
     if len(s) != 32:
         return None
     y = int.from_bytes(s, "little")
@@ -229,6 +263,22 @@ def _decompress(s):
     y &= (1 << 255) - 1
     x = _recover_x(y, sign)
     return None if x is None else (x, y, 1, x * y % _P)
+
+
+def _small_order(p):
+    """True when 8 * P is the identity: P is one of the eight points of the torsion subgroup."""
+    for _ in range(3):
+        p = _add(p, p)
+    return _equal(p, _IDENTITY)
+
+
+def ed25519_public_ok(public) -> bool:
+    """True when PUBLIC is 32 bytes that canonically encode a point of the curve that does not have small order: a key a signature can
+    prove possession of. Never raises."""
+    if not isinstance(public, (bytes, bytearray)) or len(public) != 32:
+        return False
+    a = _decompress(bytes(public))
+    return a is not None and not _small_order(a)
 
 
 def _expand(seed):
@@ -269,7 +319,7 @@ def ed25519_verify(public: bytes, message: bytes, signature: bytes) -> bool:
     if len(public) != 32 or len(signature) != 64:
         return False
     a, r = _decompress(bytes(public)), _decompress(bytes(signature[:32]))
-    if a is None or r is None:
+    if a is None or r is None or _small_order(a) or _small_order(r):
         return False
     s = int.from_bytes(signature[32:], "little")
     if s >= _Q:
