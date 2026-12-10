@@ -533,6 +533,13 @@ class QargiVectors(Tmp):
         pages = {1: {"answer": "history", "history": hist[:2], "next_sequence": 3},
                  3: {"answer": "history", "history": hist[2:], "next_sequence": None}}
         self.assertEqual(run(lambda frm: pages[frm]), ("ok", None, None, [1, 2, 3]))
+        # every page asked for must come whole: no next_sequence member is malformed, a continuation that fails leaves the gap open
+        self.assertEqual(run(lambda frm: {"answer": "history", "history": hist}), ("stop", "RECEIPT_MALFORMED", None, []))
+        self.assertEqual(run(lambda frm: {"answer": "history", "next_sequence": None}), ("stop", "RECEIPT_MALFORMED", None, []))
+        broken = {1: {"answer": "history", "history": hist[:2], "next_sequence": 3}, 3: {"answer": "error", "code": "STORE_STALE"}}
+        self.assertEqual(run(lambda frm: broken[frm]), ("stop", "RECEIPT_SEQUENCE_GAP", 3, [1]))
+        broken[3] = {"answer": "error", "code": "BROKER_DOWN"}
+        self.assertEqual(run(lambda frm: broken[frm]), ("pending", None, None, []))
 
     def test_the_held_chain_survives_a_restart(self):
         q01 = load("qargi/q01-duplicate-is-idempotent.json")["inputs"]
@@ -590,6 +597,56 @@ class Order(unittest.TestCase):
                                                                         "media_type": "image/png", "size": 1}])
         wrong = [{"attempt_id": "att-9", "slot": "intent-9-image-1", "body_b64": base64.b64encode(b"y").decode()}]
         self.assertEqual(self.code([stray], {1: self.r1}, wrong), ("INTENT_MISMATCH", 2))                     # 5 before 6
+
+    def test_a_held_receipt_read_again_is_compared_with_the_journal(self):
+        self.assertEqual(self.code([self.r1], {1: self.r1}), (None, None))
+        self.assertEqual(self.code([self.r1], {1: self.r1}, journal={}), ("INTENT_MISMATCH", 1))
+        changed = dict(self.journal, **{"att-1": dict(self.journal["att-1"], intent_id="intent-other")})
+        self.assertEqual(self.code([self.r1], {1: self.r1}, journal=changed), ("INTENT_MISMATCH", 1))
+
+    def test_a_pinned_sequence_must_have_its_digest(self):
+        for known, want in (({1: C.record_digest(self.r1)}, None), ({1: "sha256:" + "0" * 64}, "RECEIPT_FORK")):
+            v = G.verify_receipts(broker_public=PUBLIC["broker"], envelope=self.ref, journal=self.journal, held={}, stream=[self.r1],
+                                  known=known)
+            self.assertEqual(v["code"], want)
+
+    def test_steps_1_to_3_come_before_any_history_read(self):
+        """A live receipt beyond the head that fails its signature, its schema or its envelope gets that code, whatever the history
+        does; it never makes the gate read the history."""
+        link = C.record_digest(self.r1)
+        later = receipt(self.ref, 3, "sha256:" + "5" * 64, launch=self.l2)
+        failing = [(C.sign_ed(later, SEED["rogue"]), "RECEIPT_BAD_SIGNATURE"),
+                   (self.resign(later, units=None), "RECEIPT_MALFORMED"),
+                   (self.resign(later, envelope=self.other), "ENVELOPE_DIGEST_MISMATCH")]
+        calls = []
+
+        def unreachable(frm):
+            calls.append(frm)
+            raise G.BrokerUnreachable()
+
+        def malformed(frm):
+            calls.append(frm)
+            return "x"
+        for r, code in failing:
+            for history in (unreachable, malformed, lambda frm: {"answer": "error", "code": "BROKER_DOWN"}):
+                held = {1: self.r1}
+                v = G.verify_receipts(broker_public=PUBLIC["broker"], envelope=self.ref, journal=self.journal, held=held, stream=[r],
+                                      history=history)
+                self.assertEqual((v["verdict"], v["code"], v["at_sequence"], v["head"]), ("stop", code, 3, 1), code)
+        self.assertEqual(calls, [])
+        # a gap later in the delivery does not hide an earlier receipt that fails: the receipts before it are taken, then its code
+        r2 = receipt(self.ref, 2, link, launch=self.l2)
+        gap = receipt(self.ref, 5, "sha256:" + "6" * 64, launch=self.l2)
+        for history in (unreachable, malformed):
+            held = {}
+            v = G.verify_receipts(broker_public=PUBLIC["broker"], envelope=self.ref, journal=self.journal, held=held,
+                                  stream=[self.r1, C.sign_ed(r2, SEED["rogue"]), gap], history=history)
+            self.assertEqual((v["code"], v["at_sequence"], v["head"]), ("RECEIPT_BAD_SIGNATURE", 2, 1))
+        # receipts before the failing one that need the history still wait for it, and the failing one's code still stands
+        held = {}
+        v = G.verify_receipts(broker_public=PUBLIC["broker"], envelope=self.ref, journal=self.journal, held=held,
+                              stream=[gap, C.sign_ed(r2, SEED["rogue"])], history=unreachable)
+        self.assertEqual((v["code"], v["at_sequence"], v["head"]), ("RECEIPT_BAD_SIGNATURE", 2, None))
 
     def test_the_receipt_schema_of_section_4_7(self):
         ready = {"path": "usage.images", "unit": "image", "value": "1", "valid": True, "phase": "ready"}

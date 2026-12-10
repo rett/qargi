@@ -19,7 +19,8 @@ so the broker is any object with one call per gate request (Broker below; the te
                                   a launch body is a JSON object, and its digest is the body digest of its canonical bytes (owner decision Q4)
   Journal                         the intent journal of one envelope: append-only lines, each fsynced before the launch it records is sent,
                                   chained by digest; a line that does not parse, breaks the chain or is torn fails the whole journal closed
-  verify_receipts(...)            qargi's checks of section 12, in their order and with their codes, with history paging and the stop rule
+  verify_receipts(...)            qargi's checks of section 12, in their order for each receipt and with their codes, with history paging
+                                  and the stop rule
   HeldChain                       the receipts verified so far for one envelope, kept at STATE/render/envelopes/HEX/held.json, written
                                   whole to a temporary file, fsynced and renamed into place
   Gate                            the above for one envelope and one broker
@@ -31,6 +32,7 @@ import calendar
 import contextlib
 import errno
 import fcntl
+import hashlib
 import os
 import re
 import stat
@@ -608,6 +610,26 @@ def _write_all(fd, data):
         view = view[n:]
 
 
+_SIG_OK = set()                 # (public key, sha256 of a record's canonical bytes): signatures this process has verified
+
+
+def _signed_by(record, public):
+    """C.verify_ed, remembered: a record whose canonical bytes (signature included) were verified once by this process under PUBLIC is not
+    verified again. Never raises."""
+    try:
+        k = (bytes(public), hashlib.sha256(C.canonical(record)).digest())
+    except (C.WireError, TypeError):
+        return False
+    if k in _SIG_OK:
+        return True
+    if not C.verify_ed(record, public):
+        return False
+    if len(_SIG_OK) > 1 << 16:
+        _SIG_OK.clear()
+    _SIG_OK.add(k)
+    return True
+
+
 # =============================================================================================== the gate key
 
 KEY_NAME = "gate_ed25519"
@@ -801,6 +823,14 @@ def _journal_entry(launch):
             "envelope": launch["envelope"], "launch": launch}
 
 
+def _journal_mismatch(r, j):
+    """True when receipt R (one naming an attempt, past its schema) disagrees with the journal entry J of its attempt (or there is none):
+    the launch digest, the declared body digest, the intent and the pack hash (section 12, step 5)."""
+    return (not isinstance(j, dict) or r["request"]["launch_sha256"] != j.get("launch_sha256")
+            or r["request"]["declared_sha256"] != j.get("request_sha256") or r["intent_id"] != j.get("intent_id")
+            or r["packs"]["generator"]["sha256"] != j.get("generator_sha256"))
+
+
 class Journal:
     """The intent journal of one envelope (ENVDIR/journal.jsonl): one canonical JSON line per launch, appended and fsynced before the launch
     is first sent. A line is {"format", "seq", "prev", "entry"}: seq counts from 1, prev is the record digest of the line before (null for
@@ -884,10 +914,12 @@ class _Malformed(Exception):
 
 def _check_history_page(answer):
     """The receipts of a render-receipts/1 answer and its next_sequence, or _Malformed. Every entry must be an object with an integer
-    sequence before anything uses it for ordering or diagnostics (vector q14)."""
+    sequence before anything uses it for ordering or diagnostics (vector q14); next_sequence must be present, null or a positive integer."""
     if not isinstance(answer, dict) or answer.get("answer") != "history":
         raise _Malformed("not a history page")
-    entries, nxt = answer.get("history"), answer.get("next_sequence")
+    if "history" not in answer or "next_sequence" not in answer:
+        raise _Malformed("a history page without its receipts or its next_sequence")
+    entries, nxt = answer["history"], answer["next_sequence"]
     if not isinstance(entries, list) or len(entries) > HISTORY_PAGE:
         raise _Malformed("the page's receipts are not a list of at most %d" % HISTORY_PAGE)
     for h in entries:
@@ -904,12 +936,12 @@ def _is_int(v):
 
 def _needs_history(stream, held):
     """True when the delivery cannot be taken in order onto HELD: some receipt's sequence lies beyond the next one. The gate then catches
-    up (rule 2 of section 11) by reading the history before it takes any receipt of the delivery. Only integer sequences count here; a
-    receipt with any other sequence is refused as malformed when its turn comes."""
+    up (rule 2 of section 11) by reading the history before it takes any receipt of the delivery. STREAM holds only receipts that passed
+    steps 1 to 3, so every sequence here is one the broker signed."""
     top = max(held) if held else 0
     for r in stream:
-        s = r.get("sequence") if isinstance(r, dict) else None
-        if not _is_int(s) or s <= top:
+        s = r["sequence"]
+        if s <= top:
             continue
         if s != top + 1:
             return True
@@ -922,12 +954,15 @@ def _b64_length(size):
     return 4 * ((size + 2) // 3)
 
 
-def verify_receipts(*, broker_public, envelope, journal, held, stream, history=None, delivered=()):
+def verify_receipts(*, broker_public, envelope, journal, held, stream, history=None, delivered=(), known=None, want=None):
     """qargi's checks of section 12 over the receipts of one delivery (STREAM, in the order they came), for the envelope ENVELOPE ({"id",
     "sha256"}), the broker key BROKER_PUBLIC (32 bytes), the journal JOURNAL (attempt id -> {"launch_sha256", "request_sha256",
     "intent_id", "generator_sha256"}) and HELD (sequence -> receipt already verified; updated in place with each receipt verified).
     HISTORY is a callable from_sequence -> the broker's answer to render-receipts/1 (or raising BrokerUnreachable), or None when there is
-    no broker to ask. DELIVERED holds {"attempt_id", "slot", "body_b64"} of bytes the broker delivered.
+    no broker to ask. DELIVERED holds {"attempt_id", "slot", "body_b64"} of bytes the broker delivered. KNOWN (sequence -> receipt digest)
+    pins receipts the gate verified or saw before: a receipt at a pinned sequence must have that digest (RECEIPT_FORK). WANT is a sequence
+    the held chain must reach: when it is beyond the held head, the history is read even if the delivery has no gap, and a history that
+    does not reach it is RECEIPT_SEQUENCE_GAP.
 
     Each receipt is checked in this order, and the first failure decides the code:
       1 signature by the pinned broker key                    RECEIPT_BAD_SIGNATURE
@@ -936,67 +971,101 @@ def verify_receipts(*, broker_public, envelope, journal, held, stream, history=N
       4 sequence: a held sequence with the same digest is an idempotent read, with another digest RECEIPT_FORK; the next sequence must
         link to the previous receipt (RECEIPT_FORK); a later one is caught up from the history, every entry of every page going through
         these same steps (the overlap with held receipts and any suffix included); a gap the history cannot fill is RECEIPT_SEQUENCE_GAP
-      5 the journal: launch digest, declared body digest, intent and pack hash        INTENT_MISMATCH
+      5 the journal, for every receipt naming an attempt, a held one read again included: launch digest, declared body digest, intent
+        and pack hash                                                                 INTENT_MISMATCH
     then 6: each delivered body rehashes to the latest receipt's output for its slot  OUTPUT_MISMATCH; its base64 length is compared with
     the signed size before anything is decoded.
+
+    Steps 1 to 3 of a live receipt come before anything its sequence decides: the delivery is checked up to the first receipt that fails
+    them, and only the receipts before it can cause a history read. Those are taken (with the history they need) and the failing receipt's
+    code is the answer; a history that cannot be read or is malformed never takes the place of that code.
 
     Returns {"verdict", "code", "at_sequence", "head", "send_stop"}: verdict ok or stopped-by-broker (the state of the latest verified
     receipt, so an owner's reopening opens it again), stop (a check failed: send render-stop/1 with this code and at_sequence, which is
     the offending sequence only when it is a valid positive wire integer, else null), or pending (the history could not be read because
     the broker cannot be reached: nothing past the gap is taken, and no stop is sent). Never raises on what the broker sent."""
+    return _verify(broker_public=broker_public, envelope=envelope, journal=journal, held=held, stream=stream, history=history,
+                   delivered=delivered, known=known, want=want)[0]
+
+
+def _verify(*, broker_public, envelope, journal, held, stream, history, delivered, known, want):
+    """verify_receipts, and the pins {"sequence", "sha256"} of the live receipts that passed steps 1 to 3."""
+    known = known or {}
+    seen = []
+
+    def top():
+        return max(held) if held else 0
 
     def result(verdict, code=None, at=None):
-        return {"verdict": verdict, "code": code, "at_sequence": wire_sequence(at), "head": max(held) if held else None,
-                "send_stop": verdict == "stop"}
+        return ({"verdict": verdict, "code": code, "at_sequence": wire_sequence(at), "head": max(held) if held else None,
+                 "send_stop": verdict == "stop"}, seen)
 
-    def take(r):
-        try:
-            return _take(r)
-        except (SchemaError, C.WireError, KeyError, TypeError, AttributeError, ValueError):
-            return "RECEIPT_MALFORMED"
-
-    def _take(r):
+    def checked(r):
+        """Steps 1 to 3, with no I/O."""
         if not isinstance(r, dict):
             return "RECEIPT_MALFORMED"
-        C.check_value(r)                                                # a value off the wire rules has no canonical bytes to verify
-        if not C.verify_ed(r, broker_public):
-            return "RECEIPT_BAD_SIGNATURE"
-        validate_record(r, "render-receipt/1")
-        receipt_invariants(r)
+        try:
+            C.check_value(r)                                            # a value off the wire rules has no canonical bytes to verify
+            if not _signed_by(r, broker_public):
+                return "RECEIPT_BAD_SIGNATURE"
+            validate_record(r, "render-receipt/1")
+            receipt_invariants(r)
+        except (SchemaError, C.WireError, KeyError, TypeError, AttributeError, ValueError):
+            return "RECEIPT_MALFORMED"
         if r["envelope"] != envelope:
             return "ENVELOPE_DIGEST_MISMATCH"
-        s = r["sequence"]
+        return None
+
+    def take(r):
+        """Steps 1 to 5; None when R is held (taken now, or an idempotent read that agrees with the journal)."""
+        why = checked(r)
+        if why:
+            return why
+        s, digest = r["sequence"], C.record_digest(r)
         if s in held:
-            return None if C.record_digest(held[s]) == C.record_digest(r) else "RECEIPT_FORK"
-        if s != (max(held) + 1 if held else 1):
-            return "GAP"
-        if r["previous_sha256"] != (C.record_digest(held[s - 1]) if s > 1 else None):
-            return "RECEIPT_FORK"
-        if r["attempt_id"] is not None:
-            j = journal.get(r["attempt_id"])
-            if (not isinstance(j, dict) or r["request"]["launch_sha256"] != j.get("launch_sha256")
-                    or r["request"]["declared_sha256"] != j.get("request_sha256") or r["intent_id"] != j.get("intent_id")
-                    or r["packs"]["generator"]["sha256"] != j.get("generator_sha256")):
-                return "INTENT_MISMATCH"
+            if C.record_digest(held[s]) != digest:
+                return "RECEIPT_FORK"
+        else:
+            if s != top() + 1:
+                return "GAP"
+            if r["previous_sha256"] != (C.record_digest(held[s - 1]) if s > 1 else None):
+                return "RECEIPT_FORK"
+            if known.get(s, digest) != digest:
+                return "RECEIPT_FORK"
+        if r["attempt_id"] is not None and _journal_mismatch(r, journal.get(r["attempt_id"])):
+            return "INTENT_MISMATCH"
         held[s] = r
         return None
 
     if not isinstance(stream, list):
         return result("stop", "RECEIPT_MALFORMED")
+    bad = None
+    for i, r in enumerate(stream):
+        why = checked(r)
+        if why:
+            bad = (i, why, r.get("sequence") if isinstance(r, dict) else None)
+            break
+        seen.append({"sequence": r["sequence"], "sha256": C.record_digest(r)})
+    live = stream[:bad[0]] if bad else stream
+
+    def unless_bad(res):
+        return result("stop", bad[1], bad[2]) if bad else res
+
     pages = None
-    if _needs_history(stream, held):
+    if _needs_history(live, held) or (want is not None and want > top()):
         pages = []
         if history is not None:
-            frm = max(held) + 1 if held else 1
+            frm = top() + 1
             for _ in range(MAX_PAGES):
                 try:
                     answer = history(frm)
                 except BrokerUnreachable:
-                    return result("pending")
+                    return unless_bad(result("pending"))
                 if isinstance(answer, dict) and answer.get("answer") == "error":
                     if answer.get("code") == "BROKER_DOWN":
-                        return result("pending")
-                    break                                               # the broker serves no history: the gap stays a gap
+                        return unless_bad(result("pending"))
+                    pages = []                                          # no complete history: none of it is used, a gap stays a gap
+                    break
                 try:
                     entries, nxt = _check_history_page(answer)
                 except _Malformed:
@@ -1011,19 +1080,34 @@ def verify_receipts(*, broker_public, envelope, journal, held, stream, history=N
                 return result("stop", "RECEIPT_MALFORMED")              # more pages than an envelope can hold
         pages.sort(key=lambda h: h["sequence"])
     used = False
-    for r in stream:
+
+    def take_pages():
+        for h in pages or ():
+            why = take(h)
+            if why:
+                return result("stop", "RECEIPT_SEQUENCE_GAP" if why == "GAP" else why, h.get("sequence"))
+        return None
+
+    for r in live:
         why = take(r)
         if why == "GAP" and not used:
             used = True
-            for h in pages or ():
-                why2 = take(h)
-                if why2:
-                    return result("stop", "RECEIPT_SEQUENCE_GAP" if why2 == "GAP" else why2, h.get("sequence"))
+            stopped = take_pages()
+            if stopped:
+                return stopped
             why = take(r)
         if why == "GAP":
             return result("stop", "RECEIPT_SEQUENCE_GAP", r.get("sequence"))
         if why:
-            return result("stop", why, r.get("sequence") if isinstance(r, dict) else None)
+            return result("stop", why, r.get("sequence"))
+    if pages and not used:
+        stopped = take_pages()
+        if stopped:
+            return stopped
+    if bad:
+        return result("stop", bad[1], bad[2])
+    if want is not None and top() < want:
+        return result("stop", "RECEIPT_SEQUENCE_GAP", want)
     for d in delivered:
         try:
             text = d["body_b64"]
