@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.23] - 2026-12-10
+
 ### Added
 - The `codex` definition declares a second run option, `web_search`: off by default (the baseline keeps `web_search = "disabled"`), it sets `web_search = "live"`, the hosted search of Codex, for the read-only and write runs whose profile selects it, so an owner can give a read-only research profile web search. The owner enables it per project with `qargi provider enable PROJECT --runtime codex --option web_search` (a plan, a token and approval words that carry `hosted web search sends queries outside the sandbox`); the search sends model-chosen queries, which may carry words of the task and the repository, to the hosted tool, and the model may name pages that the vendor fetches from third-party hosts, so those words can reach those hosts too; fetched pages are untrusted input that can try to steer a member, a reviewer included, and whether the tool makes open-page calls at all is not verified. The `RUN_OPTIONS:` line of the task block tells the member to put no secret and no private name in a query or a page name and to treat what it returns as untrusted. The member's shell network stays denied. It is not verified in a live run.
 - A judge of a medium pack names the criteria it scores: `criteria` in `medium.json`, required, each a field name that its judge prompt names, so that a judge's answer is read against a fixed list. The validator refuses a judge without criteria and a judge prompt that never names one (`medium-invalid`, rules `schema` and `judge-rubric`). The rubric `age-fit-continuity` of the shipped storybook scores `age_fit` and `continuity`.
