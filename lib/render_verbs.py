@@ -226,9 +226,10 @@ def receipt_line(r):
                u["settled"], u["reserved"], r["delivery"] or "none", outs, r["envelope_state"]))
 
 
-def report_answer(answer, verb):
+def report_answer(answer, verb, attempt=None):
     """Print the checked answer of a launch, retransmission or status, and return the exit status: 0 when a receipt settled or the envelope
-    holds the answer the broker gives, 1 when the broker refused or answered an unsigned error, 75 when a catch-up waits on the broker."""
+    holds the answer the broker gives, 1 when the broker refused or answered an unsigned error, 75 when a catch-up waits on the broker or, for
+    a launch or retransmission (ATTEMPT is the attempt it sent), when no verified receipt of that attempt came back."""
     v = answer["verdict"]
     for r in answer["receipts"]:
         print(esc(receipt_line(r)))
@@ -245,6 +246,11 @@ def report_answer(answer, verb):
         say("render %s: the broker refused the attempt (%s): nothing was rendered" %
             (verb, ", ".join(r["code"] for r in answer["receipts"] if r["kind"] == "attempt" and r["status"] in ("refused", "unsupported"))))
         return EXIT_REFUSED
+    if attempt is not None and not any(r["attempt_id"] == attempt for r in answer["receipts"]):
+        print("no receipt of attempt %s came back: nothing says what the broker did with it (qargi render status ENVELOPE %s asks again; "
+              "qargi render retransmit sends the journaled launch again, byte for byte)" % (esc(attempt), esc(attempt)))
+        say("render %s: no verified receipt of the attempt %s came back: the launch is not known to have settled" % (verb, esc(attempt)))
+        return EXIT_PENDING
     return 0
 
 
@@ -610,7 +616,7 @@ def cmd_launch(args):
         print("the broker cannot be reached (%s): the launch is journaled and waits; send it again, byte for byte, with qargi render retransmit %s %s"
               % (esc(getattr(broker, "why_last", None) or "unreachable"), gate.envelope["id"], launch["attempt_id"]))
         return EXIT_PENDING
-    rc = report_answer(res["answer"], "launch")
+    rc = report_answer(res["answer"], "launch", launch["attempt_id"])
     if rc == 0:
         for r in res["answer"]["receipts"]:
             if r["attempt_id"] == launch["attempt_id"]:
@@ -666,7 +672,7 @@ def cmd_retransmit(args):
     if res["answer"] is None:
         print("the broker cannot be reached (%s): the launch waits; retransmit it later" % esc(getattr(broker, "why_last", None) or "unreachable"))
         return EXIT_PENDING
-    return report_answer(res["answer"], "retransmit")
+    return report_answer(res["answer"], "retransmit", words[1])
 
 
 def cmd_stop(args):
