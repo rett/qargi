@@ -2,7 +2,7 @@
 
 A [medium](media.md) says what is produced and how it is checked. A **generator pack** says what produces it: one media service (an image, speech, audio or text model behind an API) described as data. It holds what a lead and you need to know before anything is spent: where the service is called, which unit of its use is counted, what its list prices are, what its terms let you do with the output and what you may not send it.
 
-A generator is not a runtime. An image or voice model hosts no agent, so it has no tier and no effort, and it is not a runtime pack of the provider library. In this stage a generator is data and nothing more: no call is made, no credential is held and nothing is rendered or spent. The paid call is a render on the lead's side, with a cap in your approved plan, and it is a later stage.
+A generator is not a runtime. An image or voice model hosts no agent, so it has no tier and no effort, and it is not a runtime pack of the provider library. A generator is data and nothing more: qargi makes no call and holds no credential. The paid call is made by a render broker, which holds the provider's key and meters each call under an envelope you sign; qargi's gate builds the request from a medium's item, checks it against the generator's typed request fields and its derivation of units, and verifies what the broker returns ([Rendering through the broker](rendering.md)).
 
 - [The pack](#the-pack)
 - [generator.json](#generatorjson)
@@ -122,4 +122,4 @@ Each item a render makes records the terms it was made under, the date they were
 
 ## What comes later
 
-The render on the lead's side that reads a generator, the credential it names and the cap in your approved plan, with a ledger that reserves the worst case of each call and settles it after; the fake generator the render's tests use; the import, seal and link of a generator; the choice of a generator for each modality in the project's answers; and a medium's `generator_needs` matched against a generator. None of them changes the code chain, and none is in this stage.
+The transport to the render broker ([Rendering through the broker](rendering.md)), which holds the credential a generator names and the meter, once it is agreed; the import, seal and link of a generator; the choice of a generator for each modality in the project's answers; and a medium's `generator_needs` matched against a generator. None of them changes the code chain, and none is in this stage.

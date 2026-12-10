@@ -9,6 +9,7 @@ The skills and the one command behind them, the packs a session loads, how memor
 - [Media and medium packs](media.md): output beside code as data, the three states checked, judged and accepted, `qargi medium`
 - [The artifact store](artifacts.md): a medium's binary items by content on the lead's side, the text pointer in git, `qargi artifact`
 - [Generator packs](generators.md): a media service as data, its enforced unit, its estimated prices and its rights decision, `qargi generator`
+- [Rendering through the broker](rendering.md): the lead's render gate, the envelope you sign, the receipts it verifies and the outputs it fetches, `qargi render`
 - [Finding tools](finding-tools.md): `qargi discover`, [capabilities on demand](finding-tools.md#capabilities-on-demand), research, authoring through a member, keeping imported packs current
 
 ## Skills and command
