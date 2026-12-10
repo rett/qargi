@@ -4,19 +4,14 @@
  "goal": "Re-vendor render-broker rev 17 (TRANSPORT_REFUSED, D1 keep-by-digest, 18 new vectors) and pin its digest",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "d58d54383df2ace617bc21e9ee9b73f8",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-10T17:51:52Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-10T20:27:16Z",
- "finished_at": null,
+ "finished_at": "2026-12-10T20:27:36Z",
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 5,
- "updated_at": "2026-12-10T20:27:16Z",
+ "rev": 6,
+ "updated_at": "2026-12-10T20:27:36Z",
  "feature": "render-rev17",
  "project": "qargi"
 }
