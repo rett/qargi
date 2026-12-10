@@ -148,5 +148,5 @@
   },
   "side": "qargi-verifier",
   "title": "A receipt's launch digest differs from qargi's journal: stop INTENT_MISMATCH.",
-  "vector": "render-broker-vector/16"
+  "vector": "render-broker-vector/17"
 }

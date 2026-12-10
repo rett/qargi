@@ -11,5 +11,5 @@
   },
   "side": "qargi-gate",
   "title": "The broker cannot be reached: the render waits, no fallback key; the same signed launch is retransmitted later.",
-  "vector": "render-broker-vector/16"
+  "vector": "render-broker-vector/17"
 }

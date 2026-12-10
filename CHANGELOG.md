@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- The render gate follows the render broker draft revision 17 (overall digest `sha256:3ce7045fbb4abbcb7502b565e35da039dbf9d92440934eea8775c4584fe2d53c`): the vendored common and qargi vectors under `tests/fixtures/render-broker` are the revision 17 set, and the gate accepts the receipt code `TRANSPORT_REFUSED` (a `refused` attempt receipt for a submission the transport refused before any connection, its units released and its call consumed, as for a send-time refusal).
+
 ### Security
 - `qargi import` decides the gated project answers (`packs.member_skills`, `models.extensions`, `models.extra_runtimes`, `models.run_options`, `models.accept_no_barrier` and the lead's answers) again under the lock of each project's answers, just before it writes them, against the answers stored then. Before, they were decided only when the plan was made, so a `qargi packs member-skills PROJECT --disable` or `qargi provider disable` run while the import waited at its confirm prompt was undone: the import wrote the archive's older value back, with no note. Now, when the result differs from what the plan used, the import is refused (exit 1, nothing imported) with a message that names the project and the keys and says to run the import again.
 
