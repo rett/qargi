@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+- `qargi import` decides the gated project answers (`packs.member_skills`, `models.extensions`, `models.extra_runtimes`, `models.run_options`, `models.accept_no_barrier` and the lead's answers) again under the lock of each project's answers, just before it writes them, against the answers stored then. Before, they were decided only when the plan was made, so a `qargi packs member-skills PROJECT --disable` or `qargi provider disable` run while the import waited at its confirm prompt was undone: the import wrote the archive's older value back, with no note. Now, when the result differs from what the plan used, the import is refused (exit 1, nothing imported) with a message that names the project and the keys and says to run the import again.
+
 ## [0.3.23] - 2026-12-10
 
 ### Added
