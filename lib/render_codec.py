@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The codec of the render broker protocol (draft revision 16, formats.md sections 2 and 3), the part the gate needs and no more.
+"""The codec of the render broker protocol (draft revision 17, formats.md sections 2 and 3), the part the gate needs and no more.
 
   parse_wire(bytes)        strict wire parsing (section 2.1): no byte order mark, valid UTF-8, no lone surrogate, no duplicate member
                            (compared after unescaping), ASCII member names, integers only (no fraction, no exponent, no -0) within
