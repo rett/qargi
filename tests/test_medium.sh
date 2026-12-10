@@ -289,6 +289,27 @@ refused schema "an unknown field inside produce" "mj '.produce.extra = 1'"
 refused schema "an unknown field inside a judge" "mj '.evidence.judges[0].accept = true'"
 refused render-needs-generator "mode render without generator_needs" "mj '.produce.mode = \"render\"'"
 refused patch-has-generator "mode patch with generator_needs" "mj '.generator_needs = {modality: \"image\", unit: \"images\", constraints: {}}'"
+# a render section: how the lead renders one item of a spec (qargi render launch); GN is the generator_needs it goes with
+GN='.generator_needs = {modality: "image", unit: "images", constraints: {width: {min: 512, max: 2048}, height: {min: 512, max: 2048}}}'
+RQ='.render = {items: "pages", request: {prompt: {from: "pages[].narration_text"}, width: {const: 1024}, height: {const: 1024}, output_format: {const: "png"}}}'
+d=$T/rendersec/tale; mkdir -p "$T/rendersec"; cp -r "$FX/tale" "$d"
+jq "$GN | $RQ" "$FX/tale/medium.json" > "$d/medium.json"
+run "$DA" medium lint "$d"
+{ [ "$RC" = 0 ] && has '^medium lint: ok$'; } && ok "mode patch takes generator_needs with a render section that maps an allowed field and constants" || { no "render section (rc=$RC)"; shown; }
+refused render-needs-generator "a render section without generator_needs" "mj '$RQ'"
+refused render-egress "a render that sends a field egress does not allow" "mj '$GN | $RQ | .render.request.prompt.from = \"pages[].text\"'"
+refused render-egress "a render that sends a field above the allowed one" "mj '$GN | $RQ | .render.request.prompt.from = \"title\"'"
+refused render-request "a source that is both from and const" "mj '$GN | $RQ | .render.request.prompt.const = \"x\"'"
+refused render-request "a source that is neither from nor const" "mj '$GN | $RQ | .render.request.prompt = {}'"
+refused render-request "a request that maps no field" "mj '$GN | $RQ | .render.request = {}'"
+refused render-request "a request field that is no field name" "mj '$GN | $RQ | .render.request.Prompt = {const: 1}'"
+refused render-request "a const width outside generator_needs.constraints" "mj '$GN | $RQ | .render.request.width.const = 4096'"
+refused render-request "a const width that is text" "mj '$GN | $RQ | .render.request.width.const = \"wide\"'"
+refused render-request "items that are not an array of the spec" "mj '$GN | $RQ | .render.items = \"title\"'"
+refused render-request "a from path through an array other than the items" "mj '$GN | $RQ | .egress.allowed += [\"characters[].name\"] | .render.request.prompt.from = \"characters[].name\"'"
+refused spec-path "render items the spec does not have" "mj '$GN | $RQ | .render.items = \"chapters\"'"
+refused schema "a const that is neither an integer nor text" "mj '$GN | $RQ | .render.request.width.const = true'"
+refused schema "an unknown field in a source" "mj '$GN | $RQ | .render.request.prompt.join = \" \"'"
 refused judge-anchors "a judge without anchors" "rm -r rubrics/fit/anchors"
 refused judge-anchors "a judge with anchors of one verdict only" "rm rubrics/fit/anchors/bad.json"
 refused judge-anchors "an anchor the spec schema refuses" "jq '.item.extra = 1' rubrics/fit/anchors/bad.json > a.tmp && mv a.tmp rubrics/fit/anchors/bad.json"
@@ -415,9 +436,11 @@ run "$DA" medium lint "$SB"
 { [ "$RC" = 0 ] && has '^medium lint: ok$'; } && ok "the shipped storybook is a valid medium pack" || { no "storybook lint (rc=$RC)"; shown; }
 jq -e '.packs[] | select(.name=="storybook") | .kind=="medium" and .compatible_providers==["any"]' "$ROOT/packs/baseline.json" >/dev/null \
   && ok "packs/baseline.json lists storybook as a medium for any runtime" || no "baseline entry of storybook"
-jq -e '.produce.mode=="patch" and (has("generator_needs")|not) and .egress.allowed==["pages[].illustration_brief","pages[].narration_text"] and .egress.everything_else=="stays"
-  and .acceptance.by=="owner" and (.rights|has("terms_ref") and has("terms_date"))' "$SB/medium.json" >/dev/null \
-  && ok "storybook is mode patch, lets only the illustration briefs and the narration leave, is accepted by the owner and records terms and their date" || no "storybook declaration"
+jq -e '.produce.mode=="patch" and .egress.allowed==["pages[].illustration_brief","pages[].narration_text"] and .egress.everything_else=="stays"
+  and .acceptance.by=="owner" and (.rights|has("terms_ref") and has("terms_date"))
+  and .generator_needs.constraints=={width: {min: 512, max: 2048}, height: {min: 512, max: 2048}} and .render.items=="pages"
+  and .render.request.prompt=={from: "pages[].illustration_brief"} and .render.request.width.const==1024 and .render.request.height.const==1024' "$SB/medium.json" >/dev/null \
+  && ok "storybook is mode patch, lets only the illustration briefs and the narration leave, renders a page's illustration from its brief at 1024 by 1024 within its constraints, is accepted by the owner and records terms and their date" || no "storybook declaration"
 jq -e '.properties.names.const=="fictional" and (.required|index("names")) and (.["$defs"].page.required==["text","illustration_brief","narration_text"])
   and (.properties.audience.properties|has("age_band")) and (.["$defs"].character.required==["name","description"])' "$SB/spec.schema.json" >/dev/null \
   && ok "book.json has a title, an age band, pages of text, brief and narration, a character sheet, and fictional names only" || no "storybook spec schema"
@@ -434,7 +457,9 @@ QA=$ROOT/bin/qargi
 run "$QA" medium show storybook
 { [ "$RC" = 0 ] && has '^medium storybook 1\.0\.0: ' && has 'age-fit-continuity +scale 1 to 5, blocks below 3, anchors 2 pass and 2 block' \
   && has '^egress .*only pages\[\]\.illustration_brief, pages\[\]\.narration_text may leave the machine' && has '^rights: terms none, dated none; recorded per item: terms_ref, terms_date' \
-  && has '^  reading-level +report ' && noword; } && ok "medium show storybook shows its checks, its judge, egress and rights" || { no "show storybook (rc=$RC)"; shown; }
+  && has '^  reading-level +report ' && noword \
+  && has '^render \(qargi render launch, the lead.s\): one item of pages\[\] at a time; the request takes height = 1024; num_images = 1; output_format = "png"; prompt from pages\[\]\.illustration_brief; width = 1024$'; } \
+  && ok "medium show storybook shows its checks, its judge, egress, rights and how an illustration is rendered" || { no "show storybook (rc=$RC)"; shown; }
 BOOK=$FX/book-good.json
 # what a hosted judge receives of a book: the egress the owner sees in the pack review, and every field of a good book is in it
 { has '^egress to a judge: a judge, whose runtime sends its brief to a hosted model, may receive title, audience\.age_band, names, characters\[\]\.name, characters\[\]\.description, pages\[\]\.text, pages\[\]\.illustration_brief, pages\[\]\.narration_text; ' \

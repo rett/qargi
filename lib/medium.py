@@ -548,6 +548,72 @@ def check_params(c, spec_root):
     return out
 
 
+REQUEST_FIELD = re.compile(r"[a-z][a-z0-9_]{0,40}\Z")      # a field name of a generator's request (lib/generator.py FIELD_NAME)
+
+
+def under(path, allowed):
+    """True when the spec field PATH is one of ALLOWED or lies below one (pages[].brief is below pages, pages[] and pages[].brief)."""
+    return any(path == a or path.startswith(a + ".") or path.startswith(a + "[]") for a in allowed)
+
+
+def scalar_field(node):
+    """True when the spec schema node NODE holds a string or an integer and nothing else: its type, or an enum or a const of them."""
+    ts = node_types(node)
+    if ts:
+        return ts <= {"string", "integer"}
+    vals = node.get("enum") if isinstance(node.get("enum"), list) else [node["const"]] if "const" in node else None
+    return bool(vals) and all(isinstance(v, str) or (isinstance(v, int) and not isinstance(v, bool)) for v in vals)
+
+
+def render_findings(medium, spec_root):
+    """What the schema cannot say of a render section (the request a render builds from one item of a spec): the items are an array field of the
+    spec; request maps at least one field, each named as a generator names a request field, each either from a spec field or a const; a from path
+    lies within egress.allowed (render-egress), is a string or integer field of the spec, and goes through an array only as items[]; a const for a
+    field named in generator_needs.constraints is an integer within its bounds. SPEC_ROOT None (a spec schema that could not be read) skips the
+    checks against the spec."""
+    out = []
+    r = medium["render"]
+    items, req = r["items"], r["request"]
+    bounds = (medium.get("generator_needs") or {}).get("constraints") or {}
+    if "[]" in items:
+        out.append(finding("render-request", "medium.json", "render.items %s goes through an array: it names the array whose entries are the items, as a path of objects" % esc(items)))
+    elif spec_root is not None:
+        node = schema_at(spec_root, items)
+        if node is None:
+            out.append(finding("spec-path", "medium.json", "render.items names %s, which is not a field of spec.schema.json" % esc(items)))
+        elif "array" not in node_types(node):
+            out.append(finding("render-request", "medium.json", "render.items %s is not an array field of the spec" % esc(items)))
+    if not req:
+        out.append(finding("render-request", "medium.json", "render.request maps no field: a render sends at least one"))
+    for name in sorted(req):
+        src, where = req[name], "render.request.%s" % esc(name)
+        if not REQUEST_FIELD.match(name):
+            out.append(finding("render-request", "medium.json", "%s: a request field is named with lowercase letters, digits and underscores, starting with a letter" % where))
+        if ("from" in src) == ("const" in src):
+            out.append(finding("render-request", "medium.json", "%s: a source is either from (a spec field) or const (a value of the pack's own), one of the two" % where))
+            continue
+        if "const" in src:
+            v = src["const"]
+            if name in bounds and (not isinstance(v, int) or not bounds[name]["min"] <= v <= bounds[name]["max"]):
+                out.append(finding("render-request", "medium.json", "%s: the const %s is outside generator_needs.constraints.%s (%d to %d)"
+                                   % (where, shown(v), name, bounds[name]["min"], bounds[name]["max"])))
+            continue
+        p = src["from"]
+        if not under(p, medium["egress"]["allowed"]):
+            out.append(finding("render-egress", "medium.json", "%s: %s may not leave the machine (egress.allowed lists %s), and a render sends it to a generator"
+                               % (where, esc(p), ", ".join(esc(a) for a in medium["egress"]["allowed"]) or "nothing")))
+        if "[]" in p and (not p.startswith(items + "[].") or p.count("[]") != 1):
+            out.append(finding("render-request", "medium.json", "%s: %s goes through an array other than the items (%s[]), so it is not one value of an item"
+                               % (where, esc(p), esc(items))))
+        if spec_root is not None:
+            node = schema_at(spec_root, p)
+            if node is None:
+                out.append(finding("spec-path", "medium.json", "%s names %s, which is not a field of spec.schema.json" % (where, esc(p))))
+            elif not scalar_field(node):
+                out.append(finding("render-request", "medium.json", "%s: %s is not a string or integer field of the spec" % (where, esc(p))))
+    return out
+
+
 def lint(root, name=None):
     """(findings, pack): the validator. pack is {medium, spec_root, files} when medium.json and spec.schema.json could be read, else None."""
     out = []
@@ -616,8 +682,11 @@ def lint(root, name=None):
     mode = medium["produce"]["mode"]
     if mode == "render" and "generator_needs" not in medium:
         out.append(finding("render-needs-generator", "medium.json", "mode render needs generator_needs: what the trusted side's generator must offer"))
-    if mode == "patch" and "generator_needs" in medium:
-        out.append(finding("patch-has-generator", "medium.json", "mode patch produces text through the patch chain and names no generator; generator_needs goes with mode render"))
+    if mode == "patch" and "generator_needs" in medium and "render" not in medium:
+        out.append(finding("patch-has-generator", "medium.json", "mode patch produces text through the patch chain and names no generator; generator_needs goes with mode render, "
+                                                                 "or with a render section that says how the lead renders the items of the spec"))
+    if "render" in medium and "generator_needs" not in medium:
+        out.append(finding("render-needs-generator", "medium.json", "a render section needs generator_needs: what the trusted side's generator must offer"))
     for k, b in sorted(((medium.get("generator_needs") or {}).get("constraints") or {}).items()):     # the bounds qargi artifact check --medium reads
         if b["min"] > b["max"]:
             out.append(finding("schema", "medium.json", "generator_needs.constraints.%s: min %d is above max %d" % (k, b["min"], b["max"])))
@@ -648,6 +717,8 @@ def lint(root, name=None):
             for p in paths:
                 if schema_at(spec_root, p) is None:
                     out.append(finding("spec-path", "medium.json", "%s names %s, which is not a field of spec.schema.json" % (where, esc(p))))
+    if "render" in medium:
+        out += render_findings(medium, spec_root)
     # the checks
     names, runs = set(), set()
     for i, c in enumerate(medium["evidence"]["checks"]):
@@ -1123,6 +1194,11 @@ def cmd_show(args):
         if "generator_needs" in m:
             g = m["generator_needs"]
             print(esc("generator needs: modality %s, unit %s, constraints %s" % (g["modality"], g["unit"], json.dumps(g["constraints"], sort_keys=True))))
+        if "render" in m:
+            rq = m["render"]["request"]
+            print(esc("render (qargi render launch, the lead's): one item of %s[] at a time; the request takes %s" % (
+                m["render"]["items"], "; ".join("%s from %s" % (k, rq[k]["from"]) if "from" in rq[k] else "%s = %s" % (k, json.dumps(rq[k]["const"]))
+                                                for k in sorted(rq)))))
         ev = m["evidence"]
         print("checks, in order (state checked: every check that gates passed; a check marked report only reports):")
         print("  %-20s %-6s %s" % ("schema", "gate", "built in: the spec matches spec.schema.json (always first)"))
