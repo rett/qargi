@@ -704,7 +704,8 @@ def build_plan(archive, comps, projects, modes):
 
 
 GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.extra_runtimes", "models.run_options",   # what an agent may run on, a surface accepted with no read-only barrier, the extra runtimes of the local surface and the options of a runtime's definition the project enabled (their own verbs, a plan token and an approval)
-              "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section")   # the lead's answers, which a member's project set is refused
+              "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section",   # the lead's answers, which a member's project set is refused
+              "render")                 # render.owner (the key that signs the envelopes that authorize spend) and render.broker (the command the lead's gate runs): project set takes a plan token and the owner's words
 PROVIDER_KEYS = ("models.extensions", "models.accept_no_barrier", "models.extra_runtimes", "models.run_options")      # the ones above that only the provider verbs store
 
 
@@ -731,8 +732,8 @@ def _gated_narrower(new, old):
 
 def gate_answers(archive):
     """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.extra_runtimes and models.run_options
-    have verbs with a plan token and an approval (provider enable|disable|accept), the others are answers a member's project set is refused, and an archive is untrusted
-    data. Where the file would, the stored value stays (or the key is left out when none is stored). Returns the paths changed and the keys, for a note."""
+    have verbs with a plan token and an approval (provider enable|disable|accept), the others are answers a member's project set is refused (render, the owner's key and
+    the broker the lead's render gate trusts and runs, takes a plan token and the owner's words in project set too), and an archive is untrusted data. Where the file would, the stored value stays (or the key is left out when none is stored). Returns the paths changed and the keys, for a note."""
     changed = []
     for path in sorted(archive):
         m = re.fullmatch(r"config/projects/([^/]+)\.json", path)

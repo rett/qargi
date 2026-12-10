@@ -1355,11 +1355,14 @@ OPTION_PHRASE = re.compile(r"[a-z0-9]+( [a-z0-9]+)*\Z")
 OPTION_KEYS = ("set", "classes", "outside_sandbox", "spends", "writes", "phrase", "verified_on", "source", "note")
 OPTION_REQUIRED = ("set", "classes", "outside_sandbox", "spends", "writes", "phrase")
 OPTION_SPENDS = ("no", "yes", "unknown")
-OPTION_CLASSES = ("write",)        # a run option is for a write run only: a read-only run is held by its barrier, and an option opens a tool outside it
+OPTION_CLASSES = ("read-only", "write")   # the run classes an option may name; write is always among them, and read-only only for an option the owner may give a read-only run
+OPTION_OFF_TEXT = "disabled"       # a text setting of the baseline that an option may turn on, to another word (a mode such as live)
+OPTION_ON_TEXT = re.compile(r"[a-z][a-z0-9_-]{0,40}\Z")
 
 
 def _option_set_problems(where, node, base, trail, root_parts):
-    """The leaves of an option's `set`: each is a key the baseline already holds as false, set to true; nothing else."""
+    """The leaves of an option's `set`: each is a key the baseline already holds as false, set to true, or holds as the text disabled, set to another word
+    (a mode such as live); nothing else."""
     bad = []
     for k, v in node.items():
         here = trail + [k]
@@ -1380,14 +1383,18 @@ def _option_set_problems(where, node, base, trail, root_parts):
                 bad.append("%s: %s is an object where the baseline holds %s" % (where, shown, _show(base[k])))
             else:
                 bad += _option_set_problems(where, v, base[k], here, root_parts)
+        elif base[k] == OPTION_OFF_TEXT and isinstance(base[k], str):
+            if not (isinstance(v, str) and OPTION_ON_TEXT.match(v) and v != OPTION_OFF_TEXT):
+                bad.append("%s: %s is %s where the baseline holds %s: an option turns a setting the baseline holds as %s on with another word (lower-case letters, digits, _ and -)"
+                           % (where, shown, _show(v), _show(base[k]), OPTION_OFF_TEXT))
         elif base[k] is not False or v is not True:
-            bad.append("%s: %s is %s where the baseline holds %s: an option only turns on a setting the baseline holds false" % (where, shown, _show(v), _show(base[k])))
+            bad.append("%s: %s is %s where the baseline holds %s: an option only turns on a setting the baseline holds false (or %s)" % (where, shown, _show(v), _show(base[k]), OPTION_OFF_TEXT))
     return bad
 
 
 def _option_problems(opts, base, root):
     """The rules of dispatch.run_config.options a schema cannot state: named options, each an object of the keys OPTION_KEYS (the first six required), a `set`
-    that only flips settings of the baseline, the classes it may run for (write only), whether the tool it opens runs outside the sandbox and whether it may
+    that only flips settings of the baseline, the classes it may run for (write, and read-only too when it names it), whether the tool it opens runs outside the sandbox and whether it may
     spend, the words of the owner's approval (a phrase of lower-case words), and when it was verified (null: not yet) and from what."""
     if opts is None:
         return []
@@ -1414,8 +1421,9 @@ def _option_problems(opts, base, root):
                 bad += _option_set_problems(w + ".set", o["set"], base, [], root_parts)
         if "classes" in o:
             c = o["classes"]
-            if not (isinstance(c, list) and c and len(set(map(str, c))) == len(c) and all(x in OPTION_CLASSES for x in c)):
-                bad.append("%s.classes: %s is not a non-empty list of classes drawn from %s: an option is for a write run only" % (w, _show(c), ", ".join(OPTION_CLASSES)))
+            if not (isinstance(c, list) and c and len(set(map(str, c))) == len(c) and all(x in OPTION_CLASSES for x in c) and "write" in c):
+                bad.append("%s.classes: %s is not a list of distinct classes drawn from %s that holds write: an option is for write runs, and for read-only runs "
+                           "too only when it names read-only" % (w, _show(c), ", ".join(OPTION_CLASSES)))
         if "outside_sandbox" in o and type(o["outside_sandbox"]) is not bool:
             bad.append("%s.outside_sandbox: %s is not true or false" % (w, _show(o["outside_sandbox"])))
         if "spends" in o and o["spends"] not in OPTION_SPENDS:
@@ -3222,7 +3230,11 @@ def option_plan(project, name, option, verb, conf=None, root=None, library=None)
              "runtime: %s, enabled for the project (%s)" % (name, "its own" if name == primary else "an extra runtime"),
              "it adds to the run's %s, over the baseline of the definition (the settings it flips, in that file's format):" % where]
     lines += ["    " + ln for ln in added.splitlines()]
-    lines.append("for write runs only: %s; a read-only run never gets it" % ", ".join(o["classes"]))
+    if "read-only" in o["classes"]:
+        lines.append("for read-only and write runs: %s; a read-only run whose profile selects it gets it too, outside its read-only barrier, and its prepare "
+                     "writes an audit line (local:read-only-option) and puts the phrase in the run's task block" % ", ".join(o["classes"]))
+    else:
+        lines.append("for write runs only: %s; a read-only run never gets it" % ", ".join(o["classes"]))
     if o["outside_sandbox"]:
         lines.append("outside the sandbox: the tool this opens runs outside the sandbox of %s, so what the sandbox denies a member's shell (the network among it) does not hold it" % name)
     lines.append("spend: %s" % {"yes": "it spends on the members' sign-in", "unknown": "it may spend on the members' sign-in", "no": "it does not spend"}[o["spends"]]
@@ -3244,9 +3256,9 @@ def option_plan(project, name, option, verb, conf=None, root=None, library=None)
     except (OSError, ValueError):
         md = {"bases": {}, "profiles": {}}
     cand = sorted(p for p, pf in profiles.items() if isinstance(pf, dict) and _option_effective_runtime(pf, primary) == name
-                  and md["bases"].get(pf.get("base") or (md["profiles"].get(p) or {}).get("base"), {}).get("class") == "write")
-    lines.append("profiles that could select it now: %s; a profile of base worker selects it with profiles.NAME.options (qargi project set %s profiles.NAME.options '[\"%s\"]'), "
-                 "and only a run of that profile gets it" % (", ".join(cand) if cand else "none yet", project, option))
+                  and md["bases"].get(pf.get("base") or (md["profiles"].get(p) or {}).get("base"), {}).get("class") in o["classes"])
+    lines.append("profiles that could select it now: %s; a profile of base %s selects it with profiles.NAME.options (qargi project set %s profiles.NAME.options '[\"%s\"]'), "
+                 "and only a run of that profile gets it" % (", ".join(cand) if cand else "none yet", "worker or reviewer" if "read-only" in o["classes"] else "worker", project, option))
     lines.append("the owner's approval words must contain: \"%s\"" % o["phrase"])
     lines.append("the approval binds this declaration (digest %s, kept at models.run_options.declared.%s.%s): a definition that changes the option afterwards is refused when a run is prepared, until it is approved again"
                  % (digest[:16], name, option))

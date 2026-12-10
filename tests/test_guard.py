@@ -1074,7 +1074,8 @@ class Skills(HookCase):
         its own command with the lead's rights: project set refuses them, whole or by a dotted path, in every form the models answers are refused
         in. Look-alikes (test_commands, releases.x, sites.x, website) stay open."""
         for path in ("release", "release.preflight", "release.finish_check", "release.hotfix_preflight", "release.test_command", "release.sign.verify_command", "release.changelog.released", "release.version_file",
-                     "test_command", "env", "env.PATH", "env.acme.x", "upstream", "upstream.overlay_check", "upstream.remote", "site", "site.enabled", "site.branch", "site.config", "backlog", "backlog.file"):
+                     "test_command", "env", "env.PATH", "env.acme.x", "upstream", "upstream.overlay_check", "upstream.remote", "site", "site.enabled", "site.branch", "site.config", "backlog", "backlog.file",
+                     "render", "render.owner", "render.owner.fingerprint", "render.broker", "render.broker.command"):
             for form in ("qargi project set p %s v", "/opt/q/bin/qargi project set p %s v", "sudo qargi project set p %s v", "cd src && qargi project set p %s v",
                          "bash -c 'qargi project set p %s v'", "env FOO=1 qargi project set p %s v", "echo $(qargi project set p %s v)",
                          "./lib/project.sh set p %s v", "bash lib/project.sh set p %s v", "qargi project --x set p %s v"):
@@ -1087,7 +1088,7 @@ class Skills(HookCase):
             r = self.bash(c)
             self.assertEqual(r.returncode, 2, c)
         for c in ("qargi project set p test_commands x", "qargi project set p releases.x y", "qargi project set p environment x", "qargi project set p budget_cents 500",
-                  "qargi project set p upstreams.x y", "qargi project set p sites.x y", "qargi project set p website x", "qargi project set p backlogs.x y",
+                  "qargi project set p upstreams.x y", "qargi project set p sites.x y", "qargi project set p website x", "qargi project set p backlogs.x y", "qargi project set p renders.x y", "qargi project set p rendering x",
                   "qargi project show p", "echo qargi project set p release.preflight x", "echo qargi project set p site.enabled true"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
@@ -2323,6 +2324,214 @@ class Capabilities(HookCase):
                       "xargs -n1 python3 lib/packs_audit.py store accept < l", "xargs python3 lib/packs_audit.py archive-apply in.json < l"])
         r = self.bash("echo store | xargs python3 lib/packs_audit.py")
         self.assertIn("scan and target write the file they are given", r.stderr)
+
+
+class JudgeState(HookCase):
+    """The lead's judge state (STATE/media/judge: the salt the key of a judge's brief is rebuilt from, the pending files and the judge log) is not read by a
+    member of either class through the guard: a direct read of the salt or a pending file, and a search or a recursive reader that starts at media/judge, at
+    media/ or above it (the state), as the research quote text is not. The rest of the state stays readable, ls, stat, test and cd of the directory stay
+    allowed, and the lead's own code reads the salt as before (the lead's session runs no guard)."""
+    setUp_skills, tearDown, call_skills = Skills.setUp, Skills.tearDown, Skills.call
+    CLASSES = ((), ("--class", "read-only"))
+
+    def setUp(self):
+        self.setUp_skills()
+        self.state = os.path.join(self.t, "state")
+        self.media, self.judge = os.path.join(self.state, "media"), os.path.join(self.state, "media", "judge")
+        os.makedirs(os.path.join(self.state, "capabilities"))
+        with open(os.path.join(self.state, "capabilities", "p.jsonl"), "w") as fh:
+            fh.write("{}\n")
+        made = self.lead("s = J.lead_salt(); p = J.pending_path(os.path.realpath(sys.argv[1]), s); J.write_private(p, '{}\\n'); "
+                         "J.write_private(J.log_path(), ''); print(s.hex()); print(p)", os.path.join(self.t, "run"))
+        self.salt_hex, self.pending = made.stdout.split()
+        self.salt = os.path.join(self.judge, "salt")
+        self.assertEqual(oct(os.stat(self.salt).st_mode & 0o777), oct(0o600))
+        os.symlink(self.judge, os.path.join(self.clone, "to-judge"))
+        os.symlink(self.media, os.path.join(self.clone, "to-media"))
+
+    def lead(self, code, *args):
+        """code run by the lead's own process with lib/medium_judge.py loaded as J (the state is this test's), as the judge verbs run: no hook judges it."""
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.home, "QARGI_CONF": self.conf, "QARGI_STATE": self.state, "LANG": "C.UTF-8"}
+        prog = "import os, sys; sys.path.insert(0, %r); import medium_judge as J; %s" % (LIBDIR, code)
+        res = subprocess.run([sys.executable, "-I", "-c", prog, *args], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res
+
+    def call(self, cls, tool, inp):
+        e = {k: v for k, v in os.environ.items() if k not in ("QARGI_CONF", "QARGI_STATE", "QARGI_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME")}
+        e.update({"HOME": self.home, "QARGI_CONF": self.conf, "QARGI_STATE": self.state})
+        return self.hook(list(cls), {"tool_name": tool, "tool_input": inp, "cwd": self.clone}, e)
+
+    def refused(self, cmds, tools=()):
+        for cls in self.CLASSES:
+            for c in cmds:
+                r = self.call(cls, "Bash", {"command": c})
+                self.assertEqual(r.returncode, 2, (cls, c, r.stderr))
+                self.assertIn("qargi guard:", r.stderr, (cls, c))
+                if "find" not in c and "ln -s" not in c:
+                    self.assertIn("the lead's judge state", r.stderr, (cls, c))
+            for tool, inp in tools:
+                r = self.call(cls, tool, inp)
+                self.assertEqual(r.returncode, 2, (cls, tool, inp, r.stderr))
+                self.assertIn("the lead's judge state", r.stderr, (cls, tool, inp))
+
+    def allowed(self, cmds, tools=()):
+        for cls in self.CLASSES:
+            for c in cmds:
+                r = self.call(cls, "Bash", {"command": c})
+                self.assertEqual(r.returncode, 0, (cls, c, r.stderr))
+            for tool, inp in tools:
+                r = self.call(cls, tool, inp)
+                self.assertEqual(r.returncode, 0, (cls, tool, inp, r.stderr))
+
+    def test_the_salt_and_the_pending_files_are_never_read(self):
+        j, s, p, out = self.judge, self.salt, self.pending, os.path.join(self.t, "run/out")
+        name = os.path.basename(p)
+        self.refused(["cat %s" % s, "head -c 64 %s" % s, "base64 %s" % s, "xxd %s" % s, "od -c %s" % s, "sed -n 1p %s" % s, "cat < %s" % s, "cat to-judge/salt",
+                      "cat to-media/judge/salt", "cat $QARGI_STATE/media/judge/salt", "cat ${QARGI_STATE}/media/judge/salt", "cd %s && cat salt" % j, "cat %s/s*" % j,
+                      "cat %s/$X" % j, "cat %s/judge/$X" % self.media, "cp %s %s/s" % (s, out), "dd if=%s of=%s/s" % (s, out), "bash -c 'cat %s'" % s,
+                      "eval 'cat %s'" % s, "echo $(cat %s)" % s, "sudo cat %s" % s, "python3 -c \"print(open('%s').read())\"" % s,
+                      "cat %s" % p, "jq . %s" % p, "python3 -m json.tool %s" % p, "cat to-judge/pending/%s" % name, "cat %s/pending/*" % j, "cd %s/pending && cat *" % j,
+                      "cp %s %s/p" % (p, out), "cat %s/judged.jsonl" % j],
+                     [("Read", {"file_path": s}), ("Read", {"file_path": "to-judge/salt"}), ("Read", {"file_path": "to-media/judge/salt"}), ("Read", {"file_path": p}),
+                      ("Read", {"file_path": "to-judge/pending/" + name}), ("Grep", {"pattern": "x", "path": s}), ("Grep", {"pattern": "x", "path": p}),
+                      ("Grep", {"pattern": "x", "path": os.path.join(j, "pending")})])
+
+    def test_a_recursive_search_or_copy_from_the_judge_directory_or_above_it_is_refused(self):
+        out = os.path.join(self.t, "run/out")
+        for start in (self.judge, self.media, self.state, "to-judge", "to-media", "to-judge/.."):
+            self.refused(["grep -r x %s" % start, "grep -rn x %s" % start, "rg x %s" % start, "ag x %s" % start, "egrep -R x %s" % start,
+                          "bash -c 'grep -r x %s'" % start, "cp -r %s %s/c" % (start, out), "tar cf %s/c.tar %s" % (out, start), "zip -r %s/c.zip %s" % (out, start),
+                          "rsync -a %s/ %s/c/" % (start, out), "find %s -type f -exec cat {} +" % start, "ln -s %s %s/l" % (start, out)],
+                         [("Grep", {"pattern": "x", "path": start})])
+        self.refused(["grep -r x %s" % self.t, "rg x %s" % self.t], [("Grep", {"pattern": "x", "path": self.t})])
+
+    def test_the_rest_of_the_state_and_a_look_at_the_judge_directory_stay_allowed(self):
+        c = os.path.join(self.state, "capabilities")
+        self.allowed(["cat %s/p.jsonl" % c, "cat $QARGI_STATE/capabilities/p.jsonl", "grep -r x %s" % c, "rg x %s" % c, "find %s -type f" % c, "ls %s" % self.judge,
+                      "ls -la to-judge to-judge/pending", "stat %s" % self.salt, "test -f %s" % self.salt, "cd %s && ls" % self.judge, "find %s -type f" % self.state,
+                      "ls -R %s" % self.state, "grep -r x src", "cp -r %s %s/run/out/c" % (c, self.t)],
+                     [("Read", {"file_path": os.path.join(c, "p.jsonl")}), ("Grep", {"pattern": "x", "path": c}), ("Grep", {"pattern": "x", "path": os.path.join(self.t, "run")})])
+
+    def test_the_lead_is_unaffected(self):
+        """The guard holds a member only: the lead's own process (the judge verbs) reads the salt and the pending file it made, and finds the same salt again."""
+        res = self.lead("s = J.lead_salt(); print(s.hex()); print(J.pending_path(os.path.realpath(sys.argv[1]), s)); print(open(J.pending_path(os.path.realpath(sys.argv[1]), s)).read().strip())",
+                        os.path.join(self.t, "run"))
+        self.assertEqual(res.stdout.split(), [self.salt_hex, self.pending, "{}"])
+        r = self.call((), "Read", {"file_path": self.salt})                     # the same file, read by a member through the guard
+        self.assertEqual(r.returncode, 2, r.stderr)
+
+
+class GateState(HookCase):
+    """The render gate's state (STATE/render-gate: the gate's private key gate_ed25519, and envelopes/ with the intent journals and the held receipt chains) is
+    not read or written by a member of either class through the guard, as the judge state is not: a direct read of the key, a journal or a held chain, a write to
+    them, a search or a recursive reader that starts at the key's directory (render-gate/), at the envelopes, or above (the state). The renders beside it in
+    render/ (mode 755, as qargi packs apply makes it) stay readable, ls, stat, test and cd stay allowed, and the lead's own code reads and makes the key as before
+    (the lead's session runs no guard)."""
+    setUp_skills, tearDown, call_skills = Skills.setUp, Skills.tearDown, Skills.call
+    CLASSES = ((), ("--class", "read-only"))
+    HEX = "ab" * 32
+
+    def setUp(self):
+        self.setUp_skills()
+        self.state = os.path.join(self.t, "state")
+        self.render, self.gate = os.path.join(self.state, "render"), os.path.join(self.state, "render-gate")
+        self.envs = os.path.join(self.gate, "envelopes")
+        self.key, self.env = os.path.join(self.gate, "gate_ed25519"), os.path.join(self.envs, self.HEX)
+        self.journal, self.held = os.path.join(self.env, "journal.jsonl"), os.path.join(self.env, "held.json")
+        os.makedirs(os.path.join(self.render, "proj", "claude-code"))
+        with open(os.path.join(self.render, "proj", "claude-code", "MANIFEST.json"), "w") as fh:
+            fh.write("{}\n")
+        os.chmod(self.render, 0o755)                                            # the renders are readable by others; the gate keeps a private directory of its own
+        self.lead("render_gate.GateKey.load_or_create(sys.argv[1]); os.makedirs(sys.argv[2], mode=0o700)", self.state, self.env)
+        for f in (self.journal, self.held):
+            with open(f, "w") as fh:
+                fh.write("{}\n")
+        self.assertEqual(oct(os.stat(self.key).st_mode & 0o777), oct(0o600))
+        os.symlink(self.gate, os.path.join(self.clone, "to-gate"))
+        os.symlink(self.envs, os.path.join(self.clone, "to-envs"))
+        os.symlink(self.key, os.path.join(self.clone, "to-key"))
+
+    def lead(self, code, *args):
+        """code run by the lead's own process with lib/render_gate.py loaded as render_gate (the state is this test's), as a verb of the lead would run it: no hook judges it."""
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.home, "QARGI_CONF": self.conf, "QARGI_STATE": self.state, "LANG": "C.UTF-8"}
+        prog = "import os, sys; sys.path.insert(0, %r); import render_gate; %s" % (LIBDIR, code)
+        res = subprocess.run([sys.executable, "-I", "-c", prog, *args], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res
+
+    call = JudgeState.call
+    allowed = JudgeState.allowed
+
+    def refused(self, cmds, tools=(), why="the render gate's"):
+        for cls in self.CLASSES:
+            for c in cmds:
+                r = self.call(cls, "Bash", {"command": c})
+                self.assertEqual(r.returncode, 2, (cls, c, r.stderr))
+                self.assertIn("qargi guard:", r.stderr, (cls, c))
+                if "find" not in c and "ln -s" not in c:
+                    self.assertIn(why, r.stderr, (cls, c))
+            for tool, inp in tools:
+                r = self.call(cls, tool, inp)
+                self.assertEqual(r.returncode, 2, (cls, tool, inp, r.stderr))
+                self.assertIn(why, r.stderr, (cls, tool, inp))
+
+    def test_the_key_the_journals_and_the_held_chains_are_never_read(self):
+        k, j, h, out = self.key, self.journal, self.held, os.path.join(self.t, "run/out")
+        self.refused(["cat %s" % k, "head -c 64 %s" % k, "base64 %s" % k, "xxd %s" % k, "od -c %s" % k, "sed -n 1p %s" % k, "cat < %s" % k, "cat to-key",
+                      "cat to-gate/gate_ed25519", "cat $QARGI_STATE/render-gate/gate_ed25519", "cat ${QARGI_STATE}/render-gate/gate_ed25519",
+                      "cd %s && cat gate_ed25519" % self.gate, "cat %s/gate*" % self.gate, "cat %s/gate_ed2551?" % self.gate, "cat %s/$X" % self.gate,
+                      "cat %s/.gate_ed25519.1.abc" % self.gate, "cat %s/*" % self.gate, "cp %s %s/k" % (k, out), "dd if=%s of=%s/k" % (k, out),
+                      "bash -c 'cat %s'" % k, "eval 'cat %s'" % k, "echo $(cat %s)" % k, "sudo cat %s" % k, "ssh-keygen -y -f %s" % k,
+                      "python3 -c \"print(open('%s').read())\"" % k, "d=%s; cat $d/gate_ed25519" % self.gate,
+                      "cat %s" % j, "cat %s" % h, "jq . %s" % h, "python3 -m json.tool %s" % j, "cat to-envs/%s/journal.jsonl" % self.HEX,
+                      "cat to-gate/envelopes/%s/held.json" % self.HEX, "cat %s/*/journal.jsonl" % self.envs, "cat %s/$X/held.json" % self.envs,
+                      "cd %s && cat *" % self.env, "cp %s %s/j" % (j, out), "cat %s/*" % self.env],
+                     [("Read", {"file_path": k}), ("Read", {"file_path": "to-key"}), ("Read", {"file_path": "to-gate/gate_ed25519"}), ("Read", {"file_path": j}),
+                      ("Read", {"file_path": h}), ("Read", {"file_path": "to-envs/%s/held.json" % self.HEX}), ("Grep", {"pattern": "x", "path": k}),
+                      ("Grep", {"pattern": "x", "path": j}), ("Grep", {"pattern": "x", "path": self.env}), ("Grep", {"pattern": "x", "path": self.envs})])
+
+    def test_a_write_to_the_key_the_journals_and_the_held_chains_is_refused(self):
+        """render-gate/ is a protected root as render/ is: a write there is refused, with the reads' tests beside it."""
+        k, j, h = self.key, self.journal, self.held
+        self.refused(["echo x > %s" % k, "echo x >> %s" % j, "echo x > %s" % h, "rm %s" % k, "rm -rf %s" % self.envs, "rm %s" % j, "mv %s %s.old" % (k, k), "mv %s %s" % (h, j),
+                      "cp /dev/null %s" % k, "tee %s < /dev/null" % h, "truncate -s 0 %s" % j, "sed -i s/a/b/ %s" % h, "ln -sf /dev/null %s" % k, "echo x > to-key",
+                      "echo x > to-gate/gate_ed25519", "echo x > to-envs/%s/journal.jsonl" % self.HEX, "mkdir %s/other" % self.envs, "touch %s/new.json" % self.env,
+                      "bash -c 'echo x > %s'" % k, "cd %s && echo x > gate_ed25519" % self.gate, "dd if=/dev/zero of=%s" % k, "install /dev/null %s" % k, "rm -rf %s" % self.gate,
+                      "chmod 755 %s" % self.gate, "mkdir %s/other" % self.gate],
+                     [("Write", {"file_path": k, "content": "x"}), ("Write", {"file_path": j, "content": "x"}), ("Edit", {"file_path": h, "old_string": "{}", "new_string": "x"}),
+                      ("Write", {"file_path": "to-key", "content": "x"}), ("Write", {"file_path": "to-gate/envelopes/%s/held.json" % self.HEX, "content": "x"}),
+                      ("Write", {"file_path": os.path.join(self.gate, "new"), "content": "x"})],
+                     why="qargi guard:")
+
+    def test_a_recursive_search_or_copy_from_the_gate_directory_or_above_it_is_refused(self):
+        out = os.path.join(self.t, "run/out")
+        for start in (self.gate, self.envs, self.env, self.state, "to-gate", "to-envs", "to-envs/.."):
+            self.refused(["grep -r x %s" % start, "grep -rn x %s" % start, "rg x %s" % start, "ag x %s" % start, "egrep -R x %s" % start,
+                          "bash -c 'grep -r x %s'" % start, "cp -r %s %s/c" % (start, out), "tar cf %s/c.tar %s" % (out, start), "zip -r %s/c.zip %s" % (out, start),
+                          "rsync -a %s/ %s/c/" % (start, out), "find %s -type f -exec cat {} +" % start, "ln -s %s %s/l" % (start, out)],
+                         [("Grep", {"pattern": "x", "path": start})])
+        self.refused(["grep -r x %s" % self.t, "rg x %s" % self.t], [("Grep", {"pattern": "x", "path": self.t})])
+
+    def test_the_renders_the_rest_of_the_state_and_a_look_at_the_gate_state_stay_allowed(self):
+        c = os.path.join(self.render, "proj")
+        self.allowed(["cat %s/claude-code/MANIFEST.json" % c, "cat $QARGI_STATE/render/proj/claude-code/MANIFEST.json", "grep -r x %s" % c, "rg x %s" % c, "find %s -type f" % c,
+                      "ls %s" % self.gate, "ls -la to-gate to-envs/%s" % self.HEX, "stat %s" % self.key, "test -f %s" % self.key, "test -d %s" % self.env,
+                      "cd %s && ls" % self.gate, "ls -R %s" % self.gate, "ls -R %s" % self.render, "grep -r x %s" % self.render, "rg x %s" % self.render,
+                      "cat %s/$X" % self.render, "cat %s/$X" % self.state, "grep -r x src", "cp -r %s %s/run/out/c" % (c, self.t)],
+                     [("Read", {"file_path": os.path.join(c, "claude-code", "MANIFEST.json")}), ("Grep", {"pattern": "x", "path": c}),
+                      ("Grep", {"pattern": "x", "path": os.path.join(self.t, "run")})])
+
+    def test_the_gate_state_stays_open_to_the_lead_and_a_missing_one_blocks_nothing(self):
+        """The guard holds a member only: the lead's own process (the gate) loads the key it made and reads its files; and where the gate has kept nothing, a search of
+        the state is not refused for it (render-gate/ itself, like artifacts/, is refused as where the gate would keep it)."""
+        res = self.lead("k = render_gate.GateKey.load_or_create(sys.argv[1]); print(k.key_id); print(open(sys.argv[2]).read().strip())", self.state, self.journal)
+        self.assertEqual(res.stdout.split()[1], "{}")
+        r = self.call((), "Read", {"file_path": self.key})                      # the same file, read by a member through the guard
+        self.assertEqual(r.returncode, 2, r.stderr)
+        shutil.rmtree(self.gate)
+        self.allowed(["grep -r x %s" % self.state, "rg x %s" % self.state, "find %s -type f" % self.state, "grep -r x %s/proj" % self.render],
+                     [("Grep", {"pattern": "x", "path": self.state})])
 
 
 class Marshal(HookCase):

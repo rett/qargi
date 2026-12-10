@@ -1,0 +1,133 @@
+{
+  "registry": 2,
+  "kind": "qargi-medium-judge",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.23",
+  "stream": "stdout",
+  "verbs": ["medium judge-record RUN --json"],
+  "about": "One record of the judge log of the lead (STATE/media/judge/judged.jsonl), as `qargi medium judge-record RUN --json` appends it and prints it, alone on standard output (a refusal, medium-judge-answer, goes to standard error with no document and no record). A judge is advice: `judged` is pass or block when every anchor got its expected verdict, else uncalibrated, and the candidate's score then counts for nothing (`counts` false); a judge may block an item and never accepts one, so `accepted` is always false. The record pins the medium's approved content, the rubric (the hash of its directory, of its judge prompt and of its anchors), the spec's sha256, the judge's profile, runtime and family, the model asked for and the model the runtime reported (`unknown`: no runtime reports one yet), and the order of the items (the seed qargi shuffled them with). `independence` compares the judge's family with the producer's when the producer was named. A record is written once and never changed; a run is recorded once. A quote is text of the item, and a reader never parses a field marked x-text.",
+  "writes": {
+    "medium judge-record RUN --json": [{"target": "judge-log", "when": "the answer keeps the closed schema and the run is not in the log yet"}]
+  },
+  "forms": {"ignore": [], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "id", "time", "run", "project", "medium", "rubric", "spec", "judge", "producer", "independence", "order", "brief_sha256",
+                 "report_sha256", "anchors", "candidate", "counts", "judged", "accepted"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-medium-judge"},
+      "id": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "16 random hex digits."},
+      "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "When the answer was recorded, UTC."},
+      "run": {"type": "string", "x-text": true, "description": "The name of the judge's run directory (qargi.XXXXXX)."},
+      "project": {"type": ["string", "null"], "x-text": true, "description": "The stored project the judge's run was prepared from."},
+      "medium": {
+        "type": "object",
+        "required": ["name", "version", "content"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+          "version": {"type": "string"},
+          "content": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "The content hash of the approved pack the rubric, the prompt and the anchors were read from."}
+        }
+      },
+      "rubric": {
+        "type": "object",
+        "required": ["id", "sha256", "prompt_sha256", "anchors_sha256", "scale", "blocks_below", "criteria"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The hash of the rubric's directory in the approved pack: the sha256 of one line `path NUL sha256` per file, sorted by path."},
+          "prompt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The sha256 of judge-prompt.md."},
+          "anchors_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The hash of the anchors directory, as sha256 is of the rubric's."},
+          "scale": {"type": "array", "items": {"type": "integer"}, "x-ordered": true, "description": "The low and the high score."},
+          "blocks_below": {"type": "integer"},
+          "criteria": {"type": "array", "items": {"type": "string"}, "x-ordered": true}
+        }
+      },
+      "spec": {
+        "type": "object",
+        "required": ["path", "sha256", "bytes"],
+        "properties": {
+          "path": {"type": "string", "x-text": true, "description": "The spec file as the call of medium judge named it."},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the bytes the brief holds: the record binds to them."},
+          "bytes": {"type": "integer"}
+        }
+      },
+      "judge": {
+        "type": "object",
+        "required": ["profile", "runtime", "family", "model_requested", "model_reported"],
+        "properties": {
+          "profile": {"type": ["string", "null"], "x-text": true, "description": "The profile the run was prepared under."},
+          "runtime": {"type": ["string", "null"], "x-text": true, "description": "The runtime the run was prepared for; null when none is known."},
+          "family": {"type": ["string", "null"], "x-text": true, "description": "The family the runtime's descriptor gives; null when it gives none."},
+          "model_requested": {"type": ["string", "null"], "x-text": true, "description": "The model asked for at prepare; null when the run names none."},
+          "model_reported": {"type": "string", "x-text": true, "description": "The model the runtime reported; `unknown` when it reports none, which is so of every runtime today. Never the judge's own word."}
+        }
+      },
+      "producer": {
+        "type": ["object", "null"],
+        "required": ["runtime", "family"],
+        "properties": {
+          "runtime": {"type": "string", "x-text": true, "description": "The runtime that produced the spec, as --producer named it."},
+          "family": {"type": ["string", "null"], "x-text": true}
+        },
+        "description": "null when the call of medium judge did not name the producer."
+      },
+      "independence": {"enum": ["different-family", "same-family", "unknown"], "description": "The judge's family against the producer's; unknown when either is not known. Recorded, never a refusal."},
+      "order": {
+        "type": "object",
+        "required": ["seed", "ids"],
+        "properties": {
+          "seed": {"type": "integer", "description": "The seed of the shuffle that put the anchors and the candidate in the order of the brief."},
+          "ids": {"type": "array", "items": {"type": "string"}, "x-ordered": true, "description": "The neutral ids, in the order of the brief."}
+        }
+      },
+      "brief_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The sha256 of the brief the run was given."},
+      "report_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The sha256 of the bytes of the report the answer was read from; the report's text is not stored."},
+      "anchors": {
+        "type": "object",
+        "required": ["agreed", "total", "items"],
+        "properties": {
+          "agreed": {"type": "integer", "description": "How many anchors got their expected verdict."},
+          "total": {"type": "integer"},
+          "items": {"type": "array", "items": {"$ref": "#/$defs/anchor"}, "x-ordered": true}
+        }
+      },
+      "candidate": {
+        "type": "object",
+        "required": ["id", "scores", "score", "verdict", "evidence"],
+        "properties": {
+          "id": {"type": "string"},
+          "scores": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "One score per criterion."},
+          "score": {"type": "integer", "description": "The lowest of the scores."},
+          "verdict": {"enum": ["pass", "block"], "description": "The judge's verdict, which counts only when `counts` is true."},
+          "evidence": {"type": "array", "items": {"$ref": "#/$defs/quote"}, "x-ordered": true}
+        }
+      },
+      "counts": {"type": "boolean", "description": "True when every anchor got its expected verdict, so the candidate's verdict is the result."},
+      "judged": {"enum": ["pass", "block", "uncalibrated"], "description": "The result: the candidate's verdict when it counts, else uncalibrated (neither pass nor block)."},
+      "accepted": {"const": false, "description": "A judge never accepts an item; acceptance is the owner's decision."}
+    },
+    "$defs": {
+      "anchor": {
+        "type": "object",
+        "required": ["id", "file", "expect", "verdict"],
+        "properties": {
+          "id": {"type": "string"},
+          "file": {"type": "string", "x-text": true, "description": "The anchor's file in the rubric (anchors/NAME.json)."},
+          "expect": {"enum": ["pass", "block"]},
+          "verdict": {"enum": ["pass", "block"]}
+        }
+      },
+      "quote": {
+        "type": "object",
+        "required": ["criterion", "quote"],
+        "properties": {
+          "criterion": {"type": "string"},
+          "quote": {"type": "string", "x-text": true, "description": "Text of the item, as the judge copied it."}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.23", "change": "first draft"}]
+}

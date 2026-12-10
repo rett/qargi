@@ -362,6 +362,66 @@ for kv in 'models.extensions|["x"]|provider enable' 'models.extensions.0|"x"|pro
   { [ $rc = 2 ] && grep -q "qargi $want" <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   set refuses $k ($v) with exit 2 and points to qargi $want" || { echo "FAIL set $k $v (rc=$rc): $msg"; fail=1; }
 done
 $DA project set demo models.provider.local claude-code >/dev/null 2>&1 && [ "$(jq -r .models.provider.local $T/c/projects/demo.json)" = claude-code ] && echo "ok   set still takes models.provider.local" || { echo "FAIL set models.provider.local"; fail=1; }
+# render.owner (the key whose envelopes authorize spend) and render.broker (the broker's key and the program the lead's render gate runs): every change takes a plan
+# token and the owner's words; a set that leaves both as stored is plain, and a member run is refused
+ssh-keygen -q -t ed25519 -N '' -C owner -f "$T/rk-owner" && ssh-keygen -q -t ed25519 -N '' -C broker -f "$T/rk-broker" || { echo "FAIL (setup) ssh-keygen"; fail=1; }
+rown=$(jq -nc --arg f "$(ssh-keygen -lf "$T/rk-owner.pub" | awk '{print $2}')" '{principal: "owner@example.org", fingerprint: $f}')
+rbrk=$(jq -nc --arg k "$(cat "$T/rk-broker.pub")" '{key: $k, command: ["/usr/bin/true"]}')
+# the callers of set belong to the scratch fixture even when this test runs from an active member clone (as vset below: a member run is refused)
+rset() { local tool=$PWD/bin/qargi; (cd "$T" && "$tool" project set "$@"); }
+rtok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
+cp $T/c/projects/demo.json $T/before.json
+for kv in "render.owner|$rown" "render.broker|$rbrk" "render|{\"owner\":$rown}"; do
+  IFS='|' read -r k v <<<"$kv"
+  msg=$(rset demo "$k" "$v" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q 'render-answer-unapproved' <<<"$msg" && [ -n "$(rtok <<<"$msg")" ] && cmp -s $T/before.json $T/c/projects/demo.json; } \
+    && echo "ok   set $k with no token is refused (render-answer-unapproved) with a token, and changes nothing" || { echo "FAIL set $k unapproved (rc=$rc): $msg"; fail=1; }
+done
+t=$(rset demo render.owner "$rown" 2>/dev/null | rtok)
+msg=$(rset demo render.owner "$rown" --plan "$t" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'render-answer-unapproved' <<<"$msg" && grep -q 'does not cover this change' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } \
+  && echo "ok   set render.owner with the token and no owner's words is refused" || { echo "FAIL render.owner without words (rc=$rc): $msg"; fail=1; }
+msg=$(rset demo render.owner "$rown" --plan 000000000000 --approved "the owner agreed" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'render-answer-unapproved' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } \
+  && echo "ok   set render.owner with words and another token is refused" || { echo "FAIL render.owner other token (rc=$rc): $msg"; fail=1; }
+msg=$(QARGI_MEMBER_RUN=1 rset demo render.owner "$rown" --plan "$t" --approved "the owner agreed" 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -q 'not available in a member run' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } \
+  && echo "ok   set render.owner in a member run is refused (exit 2), token and words or not" || { echo "FAIL render.owner member run (rc=$rc): $msg"; fail=1; }
+msg=$(rset demo render.owner "$rown" --plan "$t" --approved "the owner agreed" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq -c .render.owner $T/c/projects/demo.json)" = "$(jq -c . <<<"$rown")" ] \
+    && tail -n 1 "$T/s/audit.log" | jq -e '.verb == "project:set" and .approved == "the owner agreed" and (.detail | startswith("demo render.owner"))' >/dev/null; } \
+  && echo "ok   set render.owner with its token and the owner's words stores it, and the audit line keeps the words" || { echo "FAIL render.owner approved (rc=$rc): $msg"; fail=1; }
+msg=$(rset demo render.owner "$rown" 2>&1) && echo "ok   setting render.owner to the value stored is plain" || { echo "FAIL render.owner same value: $msg"; fail=1; }
+cp $T/c/projects/demo.json $T/before.json
+msg=$(rset demo render.broker "$rbrk" --plan "$t" --approved "the owner agreed" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'render-answer-unapproved' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } \
+  && echo "ok   the token of render.owner does not cover render.broker" || { echo "FAIL render.broker with the owner's token (rc=$rc): $msg"; fail=1; }
+t=$(rtok <<<"$msg")
+rset demo render.broker "$rbrk" --plan "$t" --approved "the owner agreed" >/dev/null 2>&1 && [ "$(jq -c .render.broker.command $T/c/projects/demo.json)" = '["/usr/bin/true"]' ] \
+  && echo "ok   set render.broker with its own token and the owner's words stores it" || { echo "FAIL render.broker approved"; fail=1; }
+# init stores a whole answers file, so it is a route to the same two answers: a file that changes either (or has either when none is stored) is refused
+# with the code of set and nothing is stored; one that keeps them as stored is plain
+rinit() { local tool=$PWD/bin/qargi; (cd "$T" && "$tool" project init "$@"); }
+ssh-keygen -q -t ed25519 -N '' -C other -f "$T/rk-other" || { echo "FAIL (setup) ssh-keygen other"; fail=1; }
+roth=$(jq -nc --arg f "$(ssh-keygen -lf "$T/rk-other.pub" | awk '{print $2}')" '{principal: "other@example.org", fingerprint: $f}')
+cp $T/c/projects/demo.json $T/before.json
+for f in '.render.owner = $o' '.render.broker.command = ["/usr/bin/false"]' 'del(.render)'; do
+  jq --argjson o "$roth" "$f" $T/before.json > $T/r.json
+  msg=$(rinit demo --answers $T/r.json --force 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q 'render-answer-unapproved' <<<"$msg" && grep -qF 'qargi project set demo render.owner|render.broker VALUE' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } \
+    && echo "ok   init --force that changes the render answers ($f) is refused (render-answer-unapproved) and stores nothing" || { echo "FAIL init --force $f (rc=$rc): $msg"; fail=1; }
+done
+jq --argjson o "$rown" '.project = "rfresh" | del(.id) | .render = {owner: $o}' $T/before.json > $T/r.json
+msg=$(rinit rfresh --answers $T/r.json 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'render-answer-unapproved' <<<"$msg" && grep -q 'render.owner of rfresh' <<<"$msg" && [ ! -e $T/c/projects/rfresh.json ]; } \
+  && echo "ok   init of a new project whose answers carry a render answer is refused (render-answer-unapproved) and stores nothing" || { echo "FAIL fresh init with render (rc=$rc): $msg"; fail=1; }
+jq '.budget_cents = 321' $T/before.json > $T/r.json
+msg=$(rinit demo --answers $T/r.json --force 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq .budget_cents $T/c/projects/demo.json)" = 321 ] && [ "$(jq -S -c .render $T/c/projects/demo.json)" = "$(jq -S -c .render $T/before.json)" ]; } \
+  && echo "ok   init --force with the render answers as stored stores the rest" || { echo "FAIL init --force with render unchanged (rc=$rc): $msg"; fail=1; }
+cp $T/before.json $T/c/projects/demo.json
+msg=$(rset demo budget_cents 5 --plan "$t" --approved "the owner agreed" 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -q 'and to render.owner and render.broker' <<<"$msg"; } && echo "ok   --plan and --approved on another answer are a usage error" || { echo "FAIL budget_cents with --plan (rc=$rc): $msg"; fail=1; }
 # no environment variable opens project set to the gated keys: QARGI_GATED_STORE was one, honoured from any caller, and is gone
 cp $T/c/projects/demo.json $T/before.json
 for k in models.extensions models.accept_no_barrier.local; do

@@ -1,0 +1,275 @@
+{
+  "case": "q15-live-string-sequence",
+  "expected": {
+    "at_sequence": null,
+    "code": "RECEIPT_MALFORMED",
+    "head": 1,
+    "send_stop": true,
+    "verdict": "stop"
+  },
+  "inputs": {
+    "broker_key": {
+      "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+      "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+    },
+    "delivered": [],
+    "envelope": {
+      "id": "renv-test-0001",
+      "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+    },
+    "history": [],
+    "journal": {
+      "att-q0": {
+        "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+        "intent_id": "intent-q0",
+        "launch_sha256": "sha256:a544532de95bf2bb179334f77c3bf9d89d7e390bba349d9289cafd37c5c021b2",
+        "request_sha256": "sha256:d2399e1c78eb2074937875b9ec49a3a3014535fec42e63285690fdfa6a0ec0ba"
+      },
+      "att-q1": {
+        "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+        "intent_id": "intent-q1",
+        "launch_sha256": "sha256:d4f66871906bf8a30fb7dd16e42d4be6162a6b018402b0589833b852715809b3",
+        "request_sha256": "sha256:0f4cc18ed5749168bccd8a72d23cade7273631726f2a124948d0445a2db5104b"
+      }
+    },
+    "stream": [
+      {
+        "attempt_id": "att-q0",
+        "broker_version": "0.0.0-draft3",
+        "code": null,
+        "cost": {
+          "path": "cost",
+          "phase": "ready",
+          "unit": "credits",
+          "valid": true,
+          "value": "3"
+        },
+        "cumulative": {
+          "calls": 1,
+          "reserved_open": 0,
+          "settled": 1
+        },
+        "delivery": "complete",
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "envelope_state": "open",
+        "format": "render-receipt/1",
+        "intent_id": "intent-q0",
+        "key_label": "flux-prepaid-test",
+        "kind": "attempt",
+        "model": "flux-3.1-quality",
+        "output_slots": [
+          "intent-q0-image-1"
+        ],
+        "outputs": [
+          {
+            "media_type": "image/png",
+            "sha256": "sha256:d82104125b5da7f9ea69d45af092a31daf2cec2c3cd99247d3a84cabd9efccbb",
+            "size": 26,
+            "slot": "intent-q0-image-1"
+          }
+        ],
+        "owner_record_sha256": null,
+        "packs": {
+          "generator": {
+            "name": "flux-3-1",
+            "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+          },
+          "medium": {
+            "name": "illustration",
+            "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+            "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+          }
+        },
+        "previous_sha256": null,
+        "provider": {
+          "http_status": 200,
+          "job_ref": "sha256:42ae6500e41d577c05ae7f8737ed9887c7eae147316be8aeffe756c4981cc7b4"
+        },
+        "request": {
+          "declared_sha256": "sha256:d2399e1c78eb2074937875b9ec49a3a3014535fec42e63285690fdfa6a0ec0ba",
+          "launch_sha256": "sha256:a544532de95bf2bb179334f77c3bf9d89d7e390bba349d9289cafd37c5c021b2",
+          "sha256": "sha256:d2399e1c78eb2074937875b9ec49a3a3014535fec42e63285690fdfa6a0ec0ba"
+        },
+        "sequence": 1,
+        "signature": {
+          "alg": "ed25519",
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "value": "I+2Aq3brnFnxG5BjLAn2FQbTNX2SAoG7wB1/0i2Ua8j4b9+r9T8iC15FLlV81tusyrtK+v0VZ8RiVHwEhjz6Ag=="
+        },
+        "status": "settled",
+        "stop_detail": null,
+        "terms": {
+          "declared_on": "2026-12-08",
+          "plan_tier": "prepaid-credits",
+          "source": "owner-declared",
+          "url": "https://bfl.ai/legal/flux-api-service-terms"
+        },
+        "time": "2026-12-09T11:00:00Z",
+        "units": {
+          "declared": 1,
+          "derived": 1,
+          "overrun": 0,
+          "reserved": 0,
+          "settled": 1,
+          "unit": "image"
+        },
+        "usage": {
+          "readings": [
+            {
+              "path": "cost",
+              "phase": "submit",
+              "unit": "credits",
+              "valid": true,
+              "value": "3.0"
+            },
+            {
+              "path": "output_mp",
+              "phase": "submit",
+              "unit": "megapixels",
+              "valid": true,
+              "value": "1.05"
+            },
+            {
+              "path": "cost",
+              "phase": "ready",
+              "unit": "credits",
+              "valid": true,
+              "value": "3"
+            },
+            {
+              "path": "output_mp",
+              "phase": "ready",
+              "unit": "megapixels",
+              "valid": true,
+              "value": "1.05"
+            }
+          ],
+          "source": "provider-reported"
+        }
+      },
+      {
+        "attempt_id": "att-q1",
+        "broker_version": "0.0.0-draft3",
+        "code": null,
+        "cost": {
+          "path": "cost",
+          "phase": "ready",
+          "unit": "credits",
+          "valid": true,
+          "value": "3"
+        },
+        "cumulative": {
+          "calls": 2,
+          "reserved_open": 0,
+          "settled": 2
+        },
+        "delivery": "complete",
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "envelope_state": "open",
+        "format": "render-receipt/1",
+        "intent_id": "intent-q1",
+        "key_label": "flux-prepaid-test",
+        "kind": "attempt",
+        "model": "flux-3.1-quality",
+        "output_slots": [
+          "intent-q1-image-1"
+        ],
+        "outputs": [
+          {
+            "media_type": "image/png",
+            "sha256": "sha256:8f8d6eb699a602d658d7242ead60216b5120548aa3fcdfc94a7adc6509bea68e",
+            "size": 26,
+            "slot": "intent-q1-image-1"
+          }
+        ],
+        "owner_record_sha256": null,
+        "packs": {
+          "generator": {
+            "name": "flux-3-1",
+            "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+          },
+          "medium": {
+            "name": "illustration",
+            "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+            "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+          }
+        },
+        "previous_sha256": "sha256:87530275b1b6d39e108863caccae24a9aaec1c121297a4052965481675fd3800",
+        "provider": {
+          "http_status": 200,
+          "job_ref": "sha256:d5a80ee2b5b71287844737a2a15695d9ecc873b65e3047375f0df4018f699c01"
+        },
+        "request": {
+          "declared_sha256": "sha256:0f4cc18ed5749168bccd8a72d23cade7273631726f2a124948d0445a2db5104b",
+          "launch_sha256": "sha256:d4f66871906bf8a30fb7dd16e42d4be6162a6b018402b0589833b852715809b3",
+          "sha256": "sha256:0f4cc18ed5749168bccd8a72d23cade7273631726f2a124948d0445a2db5104b"
+        },
+        "sequence": "2",
+        "signature": {
+          "alg": "ed25519",
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "value": "AGeKlRApy8mEGTkFxIOBX//ozlyBiL9vUqW5JmZ7KwP6FHJi2EhD4xl9pfOJ1q85yBx+2updgRrnG5oWAo28Ag=="
+        },
+        "status": "settled",
+        "stop_detail": null,
+        "terms": {
+          "declared_on": "2026-12-08",
+          "plan_tier": "prepaid-credits",
+          "source": "owner-declared",
+          "url": "https://bfl.ai/legal/flux-api-service-terms"
+        },
+        "time": "2026-12-09T11:01:00Z",
+        "units": {
+          "declared": 1,
+          "derived": 1,
+          "overrun": 0,
+          "reserved": 0,
+          "settled": 1,
+          "unit": "image"
+        },
+        "usage": {
+          "readings": [
+            {
+              "path": "cost",
+              "phase": "submit",
+              "unit": "credits",
+              "valid": true,
+              "value": "3.0"
+            },
+            {
+              "path": "output_mp",
+              "phase": "submit",
+              "unit": "megapixels",
+              "valid": true,
+              "value": "1.05"
+            },
+            {
+              "path": "cost",
+              "phase": "ready",
+              "unit": "credits",
+              "valid": true,
+              "value": "3"
+            },
+            {
+              "path": "output_mp",
+              "phase": "ready",
+              "unit": "megapixels",
+              "valid": true,
+              "value": "1.05"
+            }
+          ],
+          "source": "provider-reported"
+        }
+      }
+    ]
+  },
+  "side": "qargi-verifier",
+  "title": "A correctly signed live receipt with a string sequence: RECEIPT_MALFORMED with at_sequence null, so the stop is transmissible.",
+  "vector": "render-broker-vector/16"
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "tale.json: a short tale in pages",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "pages", "characters"],
+  "properties": {
+    "title": {"type": "string", "minLength": 1, "maxLength": 80},
+    "pages": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"$ref": "#/$defs/page"}},
+    "characters": {"type": "array", "items": {"$ref": "#/$defs/character"}}
+  },
+  "$defs": {
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "narration_text"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 400},
+        "narration_text": {"type": "string", "minLength": 1, "maxLength": 400}
+      }
+    },
+    "character": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 40}}
+    }
+  }
+}

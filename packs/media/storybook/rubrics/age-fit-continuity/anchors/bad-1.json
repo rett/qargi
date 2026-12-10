@@ -1,0 +1,16 @@
+{
+  "expect": "block",
+  "why": "Age fit: the words and sentences are far beyond a reader of up to two years, and the storm is told to frighten.",
+  "item": {
+    "title": "The Storm",
+    "audience": {"age_band": "0-2"},
+    "names": "fictional",
+    "characters": [
+      {"name": "Pip", "description": "a small red fox with a white tip on his tail"}
+    ],
+    "pages": [
+      {"text": "Pip contemplated the inexorable meteorological deterioration with considerable apprehension.", "illustration_brief": "Pip, a small red fox, stares at black clouds over a dark forest.", "narration_text": "Pip contemplated the inexorable meteorological deterioration with considerable apprehension."},
+      {"text": "Thunder tore the trees apart and nobody ever came to find Pip again.", "illustration_brief": "Lightning splits a tree while Pip hides alone under a rock.", "narration_text": "Thunder tore the trees apart and nobody ever came to find Pip again."}
+    ]
+  }
+}

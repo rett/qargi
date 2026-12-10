@@ -1,0 +1,12 @@
+{
+  "expect": "block",
+  "why": "The second page has nothing to do with the first.",
+  "item": {
+    "title": "The Lantern",
+    "pages": [
+      {"text": "Mira found a small lantern by the river.", "narration_text": "Mira found a small lantern by the river."},
+      {"text": "The tax form was due on Tuesday.", "narration_text": "The tax form was due on Tuesday."}
+    ],
+    "characters": [{"name": "Mira"}]
+  }
+}

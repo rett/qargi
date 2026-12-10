@@ -1,0 +1,18 @@
+{
+  "expect": "block",
+  "why": "Continuity: the fox becomes a bear, the yellow kite becomes a red balloon, and the third page does not follow from the second.",
+  "item": {
+    "title": "Pip and the Lost Kite",
+    "audience": {"age_band": "3-5"},
+    "names": "fictional",
+    "characters": [
+      {"name": "Pip", "description": "a small red fox with a white tip on his tail"},
+      {"name": "Juno", "description": "a grey rabbit who likes to count things"}
+    ],
+    "pages": [
+      {"text": "Pip and Juno ran up the hill with a yellow kite.", "illustration_brief": "Pip, a small red fox, and Juno, a grey rabbit, run up a green hill holding a yellow kite.", "narration_text": "Pip and Juno ran up the hill with a yellow kite."},
+      {"text": "Pip the bear let go of the red balloon.", "illustration_brief": "A big brown bear watches a red balloon rise into the sky.", "narration_text": "Pip the bear let go of the red balloon."},
+      {"text": "Then everyone went to the beach for lunch.", "illustration_brief": "Juno eats a sandwich on a sunny beach.", "narration_text": "Then everyone went to the beach for lunch."}
+    ]
+  }
+}

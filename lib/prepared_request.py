@@ -74,14 +74,17 @@ class OptionClass(Invalid):
 def run_options(project, runtime, profile, cls, comp=None):
     """(selected, enabled, declared): the options a run of PROFILE on RUNTIME carries (profiles.PROFILE.options of the project's answers, in the order stored, each once),
     the options the project enabled for RUNTIME (models.run_options.local.RUNTIME) and what the definition declares (dispatch.run_config.options). A run carries an option
-    only when the profile selects it, the project enabled it and the definition declares it, and only a write run does (OptionClass for another class, whatever the
-    profile says); the other cases are Invalid. A project and a profile with no options give ([], enabled, declared) and nothing here changes a run."""
+    only when the profile selects it, the project enabled it and the definition declares it, and only a run whose class the option's declaration names among its
+    classes (OptionClass otherwise, whatever the profile says: a write run for an option that names write, which every option does, a read-only run only for one
+    that also names read-only; an option the definition does not declare is held to write, as before); the other cases are Invalid. A project and a profile with
+    no options give ([], enabled, declared) and nothing here changes a run."""
     answers = P.project_answers(project) or {}
     enabled = P.run_options_of(answers).get(runtime, [])
     selected = list(dict.fromkeys(P.profile_options_of(answers, profile)))
     declared = P.declared_options((comp or P.compose(runtime, "local", project))["definition"]) if selected or enabled else {}
     for name in selected:
-        if cls != "write" or (name in declared and cls not in declared[name].get("classes", ())):
+        classes = declared[name].get("classes") if name in declared and isinstance(declared[name], dict) else ["write"]
+        if not isinstance(classes, list) or cls not in classes:
             raise OptionClass(runtime, name)
         need(name in enabled, "the profile %s selects the option %s, which project %s has not enabled for the runtime %s (qargi provider enable %s --runtime %s --option %s)"
              % (profile, name, project, runtime, project, runtime, name))
@@ -98,6 +101,17 @@ def options_text(declared, names):
         words = P.option_words(declared.get(n) or {})
         out.append("%s (%s)" % (n, words) if words else n)
     return "; ".join(out)
+
+
+def options_phrase(declared, names):
+    """The words of the RUN_OPTIONS_PHRASE= line and of the task block: each option with the phrase its declaration names (what the owner's approval of it
+    carries: what it opens), one after the other."""
+    return "; ".join("%s: %s" % (n, (declared.get(n) or {}).get("phrase") or "no phrase") for n in names)
+
+
+def outside_sandbox(declared, names):
+    """The options among NAMES whose tool runs outside the runtime's sandbox (outside_sandbox of the declaration)."""
+    return [n for n in names if (declared.get(n) or {}).get("outside_sandbox") is True]
 
 
 def refusal_text(stderr):
@@ -219,11 +233,13 @@ def main(argv):
             print((dispatch or {}).get("mode", ""))
             return 0
         if argv and argv[0] == "with-options":               # a project name has no hyphen, so no project is taken for this word
-            # with-options PROJECT RUNTIME ROLE CLASS [PROFILE]: {"request": the request, "options": the words of the RUN_OPTIONS= line, "" when the run carries none},
-            # both from the one prepare, so the line says what the request binds
+            # with-options PROJECT RUNTIME ROLE CLASS [PROFILE]: {"request": the request, "options": the words of the RUN_OPTIONS= line, "" when the run carries none,
+            # "phrases": the words of the RUN_OPTIONS_PHRASE= line, "outside": the options whose tool runs outside the sandbox}, all from the one prepare, so the
+            # lines say what the request binds
             need(len(argv) in (5, 6), "prepared request requires with-options PROJECT RUNTIME ROLE CLASS [PROFILE]")
             request, chosen, declared, _ = _prepare(*argv[1:5], selector=argv[5] if len(argv) == 6 else None)
-            print(json.dumps({"request": request, "options": options_text(declared, chosen) if chosen else ""}, sort_keys=True))
+            print(json.dumps({"request": request, "options": options_text(declared, chosen) if chosen else "",
+                              "phrases": options_phrase(declared, chosen) if chosen else "", "outside": outside_sandbox(declared, chosen)}, sort_keys=True))
             return 0
         need(len(argv) in (4, 5), "prepared request requires PROJECT RUNTIME ROLE CLASS [PROFILE]")
         print(json.dumps(prepare(*argv[:4], selector=argv[4] if len(argv) == 5 else None), sort_keys=True))

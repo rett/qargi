@@ -192,6 +192,17 @@
           "verified_on": null,
           "source": "codex-cli 0.171.0, codex features list with a scratch CODEX_HOME (offline): image_generation is a stable feature that is on by default, which the baseline turns off; image_generation_animation is under development and off, and no video feature is listed; no run has had the feature on",
           "note": "the hosted image tool runs outside the Codex sandbox, so the shell's network denial does not hold it; it may spend on the members' sign-in and qargi does not measure that (a ChatGPT sign-in reports no money per run); images reach the clone only if the member saves them there, and where the tool itself writes, which events it emits and whether turn.completed usage counts it are not verified; a read-only run never gets it; the animation feature and video are not declared, so a project cannot enable them"
+        },
+        "web_search": {
+          "set": {"web_search": "live"},
+          "classes": ["read-only", "write"],
+          "outside_sandbox": true,
+          "spends": "unknown",
+          "writes": "nothing on the host; the hosted tool fetches pages, and the model may name pages that the vendor fetches from third-party hosts, so words of the task and of the repository can reach those hosts",
+          "phrase": "hosted web search sends queries outside the sandbox",
+          "verified_on": null,
+          "source": "codex-cli 0.174.0 with a scratch CODEX_HOME and HOME (offline, no sign-in): the web_search key of config.toml takes disabled, cached, indexed or live (another value is refused, naming those four), and codex --help says that live web search makes the native Responses web_search tool available to the model with no per-call approval; no run has had it live",
+          "note": "the hosted search runs at the vendor, outside the Codex sandbox, so the sandbox does not hold it: the model chooses the queries, which may carry words of the task and of the repository the member reads, and sends them to the hosted search; the model may also name pages that the vendor fetches from third-party hosts, so those words can reach those hosts too; what the search and the pages say comes back as input to the model, and a fetched page is untrusted input that can try to steer the member (a reviewer included); whether the tool makes open-page calls at all is not verified; the member's shell network stays denied (a write run's sandbox_workspace_write.network_access stays false, a read-only sandbox has none); it may spend on the members' sign-in and qargi does not measure that; which events it emits and whether turn.completed usage counts it are not verified; only live is declared (cached and indexed are not); a read-only run may get it, and its prepare then writes an audit line (local:read-only-option)"
         }
       }
     },

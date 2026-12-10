@@ -1,0 +1,233 @@
+{
+  "accept": [
+    {
+      "canonical_hex": "7b2261223a7b2263223a6e756c6c2c2264223a5b332c322c315d7d2c2262223a317d",
+      "canonical_utf8": "{\"a\":{\"c\":null,\"d\":[3,2,1]},\"b\":1}",
+      "name": "sorted-keys-whitespace",
+      "sha256": "sha256:99292fc65b1416433c73754bd2133c24f100c4da791e825377abb6756eeb69ae",
+      "wire_hex": "7b20226222203a2031202c0a20226122203a207b20226422203a205b332c20322c20315d2c20226322203a206e756c6c207d207d"
+    },
+    {
+      "canonical_hex": "7b2273223a2271756f7465205c22206261636b736c617368205c5c206e65776c696e65205c6e20746162205c74206374726c205c75303030312064656c207f227d",
+      "canonical_utf8": "{\"s\":\"quote \\\" backslash \\\\ newline \\n tab \\t ctrl \\u0001 del \"}",
+      "name": "escapes",
+      "sha256": "sha256:187bf50b1c52cf07ecbc0dcd59eceedbb63ee202fb7f7868eae1c4d57a11cc48",
+      "wire_hex": "7b2273223a2271756f7465205c22206261636b736c617368205c5c206e65776c696e65205c6e20746162205c74206374726c205c75303030312064656c207f227d"
+    },
+    {
+      "canonical_hex": "7b226b223a2261c3a9227d",
+      "canonical_utf8": "{\"k\":\"aé\"}",
+      "name": "escaped-letter-normalised",
+      "sha256": "sha256:fe6f8558d1ff83c5bef8747e8060d31a487efd86bdcc03b08f849be248801bb9",
+      "wire_hex": "7b226b223a225c75303036315c7530306539227d"
+    },
+    {
+      "canonical_hex": "7b2273223a22e280a8e280a9227d",
+      "canonical_utf8": "{\"s\":\"  \"}",
+      "name": "u2028-escaped-on-wire",
+      "sha256": "sha256:37291683554efe5b232ef434c7f2ed8b3f39ce37f4a2d8db100eb4224e48edcd",
+      "wire_hex": "7b2273223a225c75323032385c7532303239227d"
+    },
+    {
+      "canonical_hex": "7b2273223a22e280a8e280a9227d",
+      "canonical_utf8": "{\"s\":\"  \"}",
+      "name": "u2028-literal-on-wire",
+      "sha256": "sha256:37291683554efe5b232ef434c7f2ed8b3f39ce37f4a2d8db100eb4224e48edcd",
+      "wire_hex": "7b2273223a22e280a8e280a9227d"
+    },
+    {
+      "canonical_hex": "7b2273223a225c5c7532303238227d",
+      "canonical_utf8": "{\"s\":\"\\\\u2028\"}",
+      "name": "backslash-u-text",
+      "sha256": "sha256:3ea89c71ac741b3c786928fcaeb510ad01b23a502cf5f9d4add0c0607ce33290",
+      "wire_hex": "7b2273223a225c5c7532303238227d"
+    },
+    {
+      "canonical_hex": "7b2273223a223c6120687265663d2778273e263c2f613e227d",
+      "canonical_utf8": "{\"s\":\"<a href='x'>&</a>\"}",
+      "name": "html-not-escaped",
+      "sha256": "sha256:6f0be124da1680bfdb09c731154bb93d85c8713440eeb0c681e29cf2aac5d63e",
+      "wire_hex": "7b2273223a223c6120687265663d2778273e263c2f613e227d"
+    },
+    {
+      "canonical_hex": "7b2273223a22636166c3a920e29c9320f09f9880227d",
+      "canonical_utf8": "{\"s\":\"café ✓ 😀\"}",
+      "name": "non-ascii",
+      "sha256": "sha256:b0e4bc2098882dd084558de94324718335a3ed4ba1ea5c6ede89a0b0f376914f",
+      "wire_hex": "7b2273223a22636166c3a920e29c9320f09f9880227d"
+    },
+    {
+      "canonical_hex": "7b2266223a66616c73652c226d6178223a393030373139393235343734303939312c226d696e223a2d393030373139393235343734303939312c2274223a747275652c227a65726f223a307d",
+      "canonical_utf8": "{\"f\":false,\"max\":9007199254740991,\"min\":-9007199254740991,\"t\":true,\"zero\":0}",
+      "name": "integers",
+      "sha256": "sha256:f86976bd52e87730b1481269193ae9f800f3e1de1c1be56e16d19b74ecdcc5d6",
+      "wire_hex": "7b226d6178223a393030373139393235343734303939312c226d696e223a2d393030373139393235343734303939312c227a65726f223a302c2274223a747275652c2266223a66616c73657d"
+    }
+  ],
+  "preimages": [
+    {
+      "kind": "record",
+      "name": "record-digest",
+      "note": "digest of a signed record: canonical bytes without the top-level signature",
+      "preimage_hex": "7b22617474656d70745f6964223a226174742d707265222c226465636c61726564223a7b22756e6974223a22696d616765222c22776f7273745f636173655f756e697473223a317d2c22656e64706f696e74223a7b226f726967696e223a2268747470733a2f2f6170692e62666c2e6169222c2270617468223a222f76312f666c75782d332e312d7175616c697479227d2c22656e76656c6f7065223a7b226964223a2272656e762d746573742d30303031222c22736861323536223a227368613235363a39313137343530366463306335666262636365363535363030393831333731303635333139303165646536316161323936653762356463366238316234323364227d2c22666f726d6174223a2272656e6465722d6c61756e63682f31222c2267656e657261746f72223a7b226d6f64656c223a22666c75782d332e312d7175616c697479222c227061636b223a22666c75782d332d31222c227061636b5f736861323536223a227368613235363a39353661353963346335363334626266616538363633373936366461373837326639613837663730336138313332353633653538613337633065313231333236227d2c22696e74656e745f6964223a22696e74656e742d707265222c226973737565645f6174223a22323032362d31322d30395431303a30303a30305a222c226d656469756d223a7b226e616d65223a22696c6c757374726174696f6e222c22736861323536223a227368613235363a30386537363863373263313636306237346336646437383865313531613162386462653838616431333663646164393630393634353137626436616361303730222c22737065635f736861323536223a227368613235363a61643862393733316134316634646337323534633938653964323938386164343536656464383130383832336338666466656363393231616639383166323334227d2c226f7065726174696f6e223a7b226b696e64223a227375626d69742d706f6c6c2d66657463682f31222c2277616c6c5f636c6f636b5f7365636f6e6473223a3330307d2c226f75747075745f736c6f7473223a5b7b226d656469615f7479706573223a5b22696d6167652f706e67225d2c22736c6f74223a22696e74656e742d7072652d696d6167652d31227d5d2c227072696f725f72656365697074223a6e756c6c2c2272657175657374223a7b22626f6479223a7b22686569676874223a313032342c226e756d5f696d61676573223a312c226f75747075745f666f726d6174223a22706e67222c2270726f6d7074223a224120736d616c6c2066696374696f6e616c20666f782072656164696e6720756e646572206120747265652c207761746572636f6c6f7572222c227265666572656e63655f696d61676573223a5b7b22646174615f623634223a226956424f5277304b47677047515574464c564a4652693078222c226d656469615f74797065223a22696d6167652f706e67222c22736861323536223a227368613235363a37623132346664663739623065336533373266653335336134313336386265653264323835333166393663326238306537353464643931353738633863363531227d5d2c2273656564223a372c227769647468223a313032347d2c226d656469615f74797065223a226170706c69636174696f6e2f6a736f6e222c22736861323536223a227368613235363a32363239393663353236386436633761613737633061656166653966303731363036643931653538376336373332666161363236636433353735396133373730227d7d",
+      "sha256": "sha256:f893bcf91ff7444088d0e55f17ff0c86d6b3653ace7038af18162e835fe84469",
+      "value": {
+        "attempt_id": "att-pre",
+        "declared": {
+          "unit": "image",
+          "worst_case_units": 1
+        },
+        "endpoint": {
+          "origin": "https://api.bfl.ai",
+          "path": "/v1/flux-3.1-quality"
+        },
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "format": "render-launch/1",
+        "generator": {
+          "model": "flux-3.1-quality",
+          "pack": "flux-3-1",
+          "pack_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "intent_id": "intent-pre",
+        "issued_at": "2026-12-09T10:00:00Z",
+        "medium": {
+          "name": "illustration",
+          "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+          "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+        },
+        "operation": {
+          "kind": "submit-poll-fetch/1",
+          "wall_clock_seconds": 300
+        },
+        "output_slots": [
+          {
+            "media_types": [
+              "image/png"
+            ],
+            "slot": "intent-pre-image-1"
+          }
+        ],
+        "prior_receipt": null,
+        "request": {
+          "body": {
+            "height": 1024,
+            "num_images": 1,
+            "output_format": "png",
+            "prompt": "A small fictional fox reading under a tree, watercolour",
+            "reference_images": [
+              {
+                "data_b64": "iVBORw0KGgpGQUtFLVJFRi0x",
+                "media_type": "image/png",
+                "sha256": "sha256:7b124fdf79b0e3e372fe353a41368bee2d28531f96c2b80e754dd91578c8c651"
+              }
+            ],
+            "seed": 7,
+            "width": 1024
+          },
+          "media_type": "application/json",
+          "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+        },
+        "signature": {
+          "alg": "ed25519",
+          "key_id": "SHA256:L/rg8WyRSduK2/sVN3mg153dXDl1iMGb4up9BtPTL38",
+          "value": "HX0Saf6wY88hYW7/xCxFbWnJ80bgnxzVd67ndTjGdhG+gekGyx39jq30Bwcgs4uoCv8MtBdQmhwcsw/9jHlHCQ=="
+        }
+      }
+    },
+    {
+      "kind": "body",
+      "name": "body-digest",
+      "note": "request.sha256: canonical bytes of the whole body",
+      "preimage_hex": "7b22686569676874223a313032342c226e756d5f696d61676573223a312c226f75747075745f666f726d6174223a22706e67222c2270726f6d7074223a224120736d616c6c2066696374696f6e616c20666f782072656164696e6720756e646572206120747265652c207761746572636f6c6f7572222c227265666572656e63655f696d61676573223a5b7b22646174615f623634223a226956424f5277304b47677047515574464c564a4652693078222c226d656469615f74797065223a22696d6167652f706e67222c22736861323536223a227368613235363a37623132346664663739623065336533373266653335336134313336386265653264323835333166393663326238306537353464643931353738633863363531227d5d2c2273656564223a372c227769647468223a313032347d",
+      "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+      "value": {
+        "height": 1024,
+        "num_images": 1,
+        "output_format": "png",
+        "prompt": "A small fictional fox reading under a tree, watercolour",
+        "reference_images": [
+          {
+            "data_b64": "iVBORw0KGgpGQUtFLVJFRi0x",
+            "media_type": "image/png",
+            "sha256": "sha256:7b124fdf79b0e3e372fe353a41368bee2d28531f96c2b80e754dd91578c8c651"
+          }
+        ],
+        "seed": 7,
+        "width": 1024
+      }
+    },
+    {
+      "kind": "body",
+      "name": "body-digest-with-signature-member",
+      "note": "a body member named signature is hashed: body digests never remove members",
+      "preimage_hex": "7b2270726f6d7074223a2278222c227369676e6174757265223a2274686973206d656d6265722069732070617274206f66206120626f647920616e6420697320686173686564227d",
+      "sha256": "sha256:754752e091ecedc0faa41aabb6a8706933218cf978c641730a8f48defa27b91a",
+      "value": {
+        "prompt": "x",
+        "signature": "this member is part of a body and is hashed"
+      }
+    },
+    {
+      "kind": "bytes",
+      "name": "byte-digest",
+      "note": "outputs, references and evidence: the raw bytes",
+      "preimage_hex": "89504e470d0a1a0a46414b4520726177206279746573",
+      "sha256": "sha256:cb338fbfa4760ad79535fd0f686280737467e83c533d748a2b7263cd6ea4475e",
+      "value": null
+    }
+  ],
+  "reject": [
+    {
+      "name": "bom",
+      "wire_hex": "efbbbf7b2261223a317d"
+    },
+    {
+      "name": "invalid-utf8",
+      "wire_hex": "7b2261223a22ff227d"
+    },
+    {
+      "name": "minus-zero",
+      "wire_hex": "7b2261223a2d307d"
+    },
+    {
+      "name": "escaped-duplicate",
+      "wire_hex": "7b2261223a312c225c7530303631223a327d"
+    },
+    {
+      "name": "duplicate",
+      "wire_hex": "7b2261223a312c2261223a327d"
+    },
+    {
+      "name": "fraction",
+      "wire_hex": "7b2261223a312e357d"
+    },
+    {
+      "name": "one-point-zero",
+      "wire_hex": "7b2261223a312e307d"
+    },
+    {
+      "name": "exponent",
+      "wire_hex": "7b2261223a3165337d"
+    },
+    {
+      "name": "too-large",
+      "wire_hex": "7b2261223a393030373139393235343734303939327d"
+    },
+    {
+      "name": "non-ascii-key",
+      "wire_hex": "7b22636166c3a9223a317d"
+    },
+    {
+      "name": "lone-surrogate",
+      "wire_hex": "7b2261223a225c7564383030227d"
+    },
+    {
+      "name": "nan",
+      "wire_hex": "7b2261223a4e614e7d"
+    }
+  ],
+  "rule": "formats.md section 2"
+}

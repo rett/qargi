@@ -66,6 +66,24 @@
       "name": "skill-authoring",
       "propose": "a capability decided as author, a draft under .qargi-drafts/",
       "compatible_providers": ["any"]
+    },
+    {
+      "kind": "medium",
+      "name": "storybook",
+      "propose": "a picture book's text and production spec (book.json)",
+      "compatible_providers": ["any"]
+    },
+    {
+      "kind": "generator",
+      "name": "flux-3-1",
+      "propose": "an image service described as data: FLUX 3.1 Quality, priced per image",
+      "compatible_providers": ["any"]
+    },
+    {
+      "kind": "generator",
+      "name": "gpt-image-2-6-flare",
+      "propose": "an image service described as data: GPT-Image-2.6 Flare, priced per token",
+      "compatible_providers": ["any"]
     }
   ]
 }

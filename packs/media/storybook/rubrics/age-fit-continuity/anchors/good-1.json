@@ -1,0 +1,18 @@
+{
+  "expect": "pass",
+  "why": "Short, plain sentences for a reader of three to five, and the fox, the rabbit and the kite stay the same from page to page.",
+  "item": {
+    "title": "Pip and the Lost Kite",
+    "audience": {"age_band": "3-5"},
+    "names": "fictional",
+    "characters": [
+      {"name": "Pip", "description": "a small red fox with a white tip on his tail"},
+      {"name": "Juno", "description": "a grey rabbit who likes to count things"}
+    ],
+    "pages": [
+      {"text": "Pip and Juno ran up the hill with a yellow kite.", "illustration_brief": "Pip, a small red fox, and Juno, a grey rabbit, run up a green hill holding a yellow kite.", "narration_text": "Pip and Juno ran up the hill with a yellow kite."},
+      {"text": "The wind took the kite away. Pip looked up and sighed.", "illustration_brief": "The yellow kite floats away over the trees while Pip looks up.", "narration_text": "The wind took the kite away. Pip looked up and sighed."},
+      {"text": "Juno counted the trees. One, two, three! The kite was in the third tree.", "illustration_brief": "Juno points at the third tree, where the yellow kite hangs in the branches.", "narration_text": "Juno counted the trees: one, two, three! The kite was in the third tree."}
+    ]
+  }
+}

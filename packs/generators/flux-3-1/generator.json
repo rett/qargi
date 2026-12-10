@@ -1,0 +1,195 @@
+{
+  "schema": 2,
+  "name": "flux-3-1",
+  "version": "1.0.0",
+  "description": "FLUX 3.1 Quality, the hosted image model of Black Forest Labs, at about 1 megapixel, priced per image; conditional for illustrations until the rights of each reference are cleared.",
+  "modality": "image",
+  "rules": "generator-rules/1",
+  "service": {
+    "vendor": "Black Forest Labs",
+    "hosts": ["api.bfl.ai"],
+    "download_hosts": [],
+    "regions": ["global"],
+    "notes": [
+      "US and EU endpoints exist beside the global one (regional endpoints and expiry, integration guidelines); their hostnames were not verified, so none is listed: add each after a real call shows it.",
+      "A result is fetched from the address the answer returns, within 10 minutes; the host of that address was not verified and is not listed (download_hosts is empty), so it is added after a real call shows it; until then a result cannot be fetched through the broker.",
+      "The broker rules (the request fields, the body and response paths, the status values, the credit rate, the zero-charge rule and the transport paths) are the stand-ins of the render broker's fixture, with its bounds narrowed to this pack's price: one image of about 1 megapixel. They are unverified until an owner-signed qualification record establishes them; the pack carries no qualification state."
+    ]
+  },
+  "models": [
+    {
+      "id": "flux-3.1-quality",
+      "verified_on": null,
+      "source": {"url": "https://bfl.ai/blog/flux-3-1/", "accessed": "2026-12-08"},
+      "note": "The id is the tier name as the price page and the model page give it, not an endpoint id read from the vendor's API schema; replace it when a real call answers with the id of the endpoint."
+    }
+  ],
+  "units": {
+    "enforced": "image",
+    "max_per_request": 1,
+    "derivation": {"kind": "per-image-tier/1", "count_field": "num_images", "width_field": "width", "height_field": "height", "tier_pixels": 1048576},
+    "worst_case": {
+      "formula": "per_image",
+      "images_per_request": 1,
+      "note": "One image of about 1 megapixel per request, at the Quality tier. A larger resolution tier costs more and is not covered by this pack's price."
+    }
+  },
+  "price_table": {
+    "currency": "USD",
+    "as_of": "2026-12-08",
+    "source": {"url": "https://bfl.ai/pricing", "accessed": "2026-12-08"},
+    "estimate_only": true,
+    "list_prices": [
+      {"name": "per_image", "amount": "0.030", "applies_to": "FLUX 3.1 Quality at 1 megapixel, reference images included; the Fast tier lists at 0.015"}
+    ],
+    "promotions": [
+      {
+        "description": "The price page displayed a 50 percent promotion through 17 December 2026. The estimate uses the list price and never the promotion.",
+        "ends": "2026-12-17",
+        "source": {"url": "https://bfl.ai/pricing", "accessed": "2026-12-08"}
+      }
+    ]
+  },
+  "request": {
+    "kind": "json-object/1",
+    "fields": {
+      "prompt": {"type": "string", "required": true, "params": {"min_length": 1, "max_length": 2000}},
+      "width": {"type": "integer", "required": true, "params": {"minimum": 256, "maximum": 1024, "multiple_of": 16}},
+      "height": {"type": "integer", "required": true, "params": {"minimum": 256, "maximum": 1024, "multiple_of": 16}},
+      "num_images": {"type": "integer", "required": true, "params": {"minimum": 1, "maximum": 1}},
+      "output_format": {"type": "enum", "required": true, "params": {"values": ["jpeg", "png"]}},
+      "seed": {"type": "integer", "required": false, "params": {"minimum": 0, "maximum": 4294967295}},
+      "reference_images": {
+        "type": "references",
+        "required": false,
+        "params": {"max_items": 10, "max_item_bytes": 10485760, "media_types": {"image/jpeg": "ffd8ff", "image/png": "89504e470d0a1a0a"}}
+      }
+    },
+    "format_field": "output_format",
+    "reference_fields": ["reference_images"]
+  },
+  "usage": {
+    "kind": "fields-at-phase/1",
+    "fields": [
+      {"role": "cost", "path": "cost", "unit": "credits", "authoritative_phase": "ready"},
+      {"role": "output-megapixels", "path": "output_mp", "unit": "megapixels", "authoritative_phase": "ready"}
+    ],
+    "credits_per_unit": 3,
+    "output_mp_decimals": 2,
+    "output_mp_pixels": 1000000
+  },
+  "operation": {
+    "kind": "submit-poll-fetch/1",
+    "job_id_path": "id",
+    "polling_url_path": "polling_url",
+    "status_path": "status",
+    "result_urls_path": "result.samples",
+    "pending": ["Pending"],
+    "ready": "Ready",
+    "job_id_encoding": "rfc3986-query-value/1",
+    "failed_billing": "unknown"
+  },
+  "zero_charge": {
+    "kind": "status-and-field/1",
+    "rules": [{"status": 402, "body_path": "detail", "equals": "Insufficient credits"}]
+  },
+  "transport": {
+    "submit": {"method": "POST", "path": "/v1/flux-3.1-quality", "auth_header": "x-key", "client_retries": 0, "redirects": "refuse"},
+    "poll": {"method": "GET", "path": "/v1/get_result", "query_name": "id", "auth_header": "x-key", "client_retries": 0, "redirects": "refuse"},
+    "fetch": {"method": "GET", "auth_header": null, "client_retries": 0, "redirects": "refuse"}
+  },
+  "usage_report": {
+    "fields": [
+      {"path": "cost", "reports": "cost", "unit": "credits", "nullable": true},
+      {"path": "input_mp", "reports": "usage", "unit": "megapixels", "nullable": true},
+      {"path": "output_mp", "reports": "usage", "unit": "megapixels", "nullable": true}
+    ],
+    "reports_money": false,
+    "source": {"url": "https://api.bfl.ai/openapi.json", "accessed": "2026-12-08"}
+  },
+  "limits": {
+    "concurrency": 24,
+    "rate": {
+      "per_minute": null,
+      "note": "Most endpoints allow 24 concurrent requests; no per-minute rate was read. At a zero prepaid balance the service answers 402 and stops, unless automatic top-up is on."
+    },
+    "max_references": 10,
+    "output_formats": ["jpeg", "png"],
+    "media_types": {"jpeg": "image/jpeg", "png": "image/png"},
+    "max_mp_tier": 1,
+    "max_output_bytes": 20000000,
+    "max_size": {
+      "megapixels": 1,
+      "note": "The largest size this pack's price covers (the 1K tier); larger tiers exist and cost more, so a render under this pack does not ask for them."
+    },
+    "result_lifetime_seconds": 600,
+    "sources": [
+      {"url": "https://docs.bfl.ai/api_integration/integration_guidelines", "accessed": "2026-12-08"},
+      {"url": "https://help.bfl.ai/articles/5259400552-what-happens-when-i-run-out-of-credits", "accessed": "2026-12-08"}
+    ]
+  },
+  "credential": {"credential_ref": "bfl", "kind": "api-key"},
+  "provenance": {
+    "c2pa_expected": true,
+    "watermark": "invisible-pixel",
+    "note": "Hosted API images are signed with C2PA content credentials and marked with an invisible pixel watermark. The terms prohibit removing or altering the credentials; check what survives layout and export to EPUB, PDF or print.",
+    "sources": [
+      {"url": "https://help.bfl.ai/articles/3705384267-c2pa-in-flux-generated-images", "accessed": "2026-12-08"},
+      {"url": "https://help.bfl.ai/articles/6576210647-invisible-watermarking-in-flux-outputs", "accessed": "2026-12-08"}
+    ]
+  },
+  "terms": {
+    "commercial_use": {
+      "allowed": "yes",
+      "summary": "The developer owns the output as between the parties and may use it commercially: covers, interior pages, retail listings and advertisements. The terms prohibit presenting output as human-generated.",
+      "sources": [
+        {"url": "https://bfl.ai/legal/developer-terms-of-service", "accessed": "2026-12-08"},
+        {"url": "https://bfl.ai/legal/flux-api-service-terms", "accessed": "2026-12-08"}
+      ]
+    },
+    "training_licence": {
+      "inputs": "licensed",
+      "outputs": "licensed",
+      "summary": "The direct API terms give the vendor a perpetual, irrevocable, worldwide, royalty-free, sublicensable licence over both the reference and the result, for operating, improving and developing the service, expressly including training.",
+      "sources": [
+        {"url": "https://bfl.ai/legal/developer-terms-of-service", "accessed": "2026-12-08"},
+        {"url": "https://bfl.ai/legal/flux-api-service-terms", "accessed": "2026-12-08"}
+      ]
+    },
+    "opt_out": {
+      "available": "unverified",
+      "procedure": "A training objection can be sent in writing to the vendor's privacy contact, subject Training Opt Out, with the account details (see the privacy policy). It was not verified that an objection rescinds the contractual grant, reaches training already done or covers all nonpersonal artwork.",
+      "sources": [{"url": "https://bfl.ai/legal/privacy-policy", "accessed": "2026-12-08"}]
+    },
+    "children_content": {
+      "summary": "Original fictional child characters are usable within the usage policy, which prohibits sexual, violent, obscene or otherwise harmful depictions of minors. The non-EU developer terms (section 6(k)) prohibit uploading images, videos or personal data relating to real people under 18; a parent's permission is no exception. The account holder must have legal capacity to contract. An EU-established developer records the separate EU terms.",
+      "sources": [
+        {"url": "https://bfl.ai/legal/developer-terms-of-service", "accessed": "2026-12-08"},
+        {"url": "https://bfl.ai/legal/usage-policy", "accessed": "2026-12-08"},
+        {"url": "https://bfl.ai/legal/eu-developer-terms-of-service", "accessed": "2026-12-08"}
+      ]
+    },
+    "required_disclosure": {
+      "required": "no",
+      "summary": "No mandatory byline was found. The terms prohibit presenting output as human-generated and removing or altering content credentials. A store or a territory can still require its own disclosure for an edition.",
+      "sources": [{"url": "https://bfl.ai/legal/developer-terms-of-service", "accessed": "2026-12-08"}]
+    }
+  },
+  "rights_decision": {
+    "decision": "conditional",
+    "conditions": [
+      "The licence of every reference image covers its upload to the service and the vendor's training licence over it, checked before the upload: an illustrator's permission to print a character sheet can be insufficient.",
+      "No upload is, or relates to, a real person under 18; the characters are fictional.",
+      "Written terms are obtained before a sheet is uploaded whose licence depends on a training opt-out, which was not verified to reach the contractual grant.",
+      "The content credentials are preserved, the export path (EPUB, PDF, print) is checked for what survives, and the output is never presented as human-made.",
+      "The account holder has legal capacity to contract, and an EU-established developer records the vendor's EU terms.",
+      "The disclosure a store or a territory requires is made for each edition."
+    ],
+    "decided_on": "2026-12-08"
+  },
+  "record_per_item": ["terms_urls", "terms_accessed", "plan_tier", "region", "model_id", "account_training_setting", "reference_hashes", "request_sha256", "response_sha256", "usage_report"],
+  "egress": {
+    "receives": ["prompt", "reference_images", "style_reference", "size", "output_format"],
+    "everything_else": "stays"
+  }
+}

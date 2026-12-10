@@ -161,10 +161,23 @@ full | par | 1500 | 382 | bash tests/test_signin_copy.sh | lib/local*.sh lib/loc
 full | par | 300 | 37 | bash tests/test_taskblock.sh | lib/local.sh lib/done_words.py lib/review_check.py roles/*/ROLE.md tests/golden/taskblock-*.md
 fast | par | 300 | 2 | bash tests/test_cred.sh | lib/cred.sh
 full | par | 480 | 107 | bash tests/test_packs.sh | lib/packs.sh
-full | par | 300 | 79 | bash tests/test_packs_seed.sh | lib/packs*.sh lib/packs*.py packs/baseline.json packs/skills/*/SKILL.md
+full | par | 300 | 79 | bash tests/test_packs_seed.sh | lib/packs*.sh lib/packs*.py packs/baseline.json packs/skills/*/SKILL.md packs/media/* packs/generators/*
+# Generator packs (a media service as data): the two shipped generators, 66 refusals of the validator (one qargi start each), the seed plan, the read verbs and the guard; measured 99s to 123s alone on a loaded member host (not the reference machine); budget ceil(123 * 1.10) = 136s.
+full | par | 400 | 136 | bash tests/test_generator.sh | lib/generator.py lib/generator-schema.json lib/medium.py lib/packs.sh lib/packs_check.py lib/packs_txn.py lib/guard.py lib/commands.py lib/refusals.json bin/qargi packs/baseline.json packs/generators/* tests/fixtures/media/generator-rules/* tests/test_generator.sh
+# The medium test verifies each judge's run whose answer judge-record reads (a verified run's output does not change, so an answer is a run of its own)
+# and applies each medium task's series at verify: measured 133 to 160s alone on a loaded member host (91s before); budget ceil(145 * 1.1) = 160s, timeout 3 times.
+full | par | 480 | 160 | bash tests/test_medium.sh | lib/medium.py lib/medium_judge.py lib/medium-schema.json lib/packs.sh lib/packs_check.py lib/packs_txn.py lib/guard.py lib/commands.py lib/refusals.json lib/kinds/qargi-medium-check.json lib/kinds/qargi-medium-judge.json lib/history.py lib/local.sh lib/review_check.py bin/qargi packs/baseline.json packs/media/* tests/fixtures/media/* lib/medium_task.py lib/attempts.py lib/packs_manifest.py
 full | par | 300 | 36 | bash tests/test_packs_update.sh | lib/packs*.sh lib/packs*.py lib/refusals.json
 fast | par | 300 | 21 | bash tests/test_packs_manifest.sh | lib/packs.sh lib/packs_manifest.py lib/packs_check.py lib/kinds/qargi-pack-manifest.json lib/commands.py
 fast | par | 300 | 6 | bash tests/test_registry_entry.sh | lib/packs.sh lib/packs_txn.py lib/research.py lib/research_fetch.py lib/discover.py lib/tool_lint.py lib/refusals.json
+# The artifact store (lib/artifact.py, qargi artifact): 100 checks measured 42s alone in a member run on a loaded host (not the reference machine); budget ceil(42 * 1.1) = 47s.
+full | par | 300 | 47 | bash tests/test_artifact.sh | lib/artifact.py lib/kinds/qargi-artifact-*.json lib/medium.py lib/medium-schema.json lib/guard.py lib/commands.py lib/packs_manifest.py lib/history.py bin/qargi tests/fixtures/media/tale/*
+# The gate side of the render broker protocol (lib/render_codec.py, lib/render_gate.py) against the vendored vectors of the draft: 106 tests in pure-Python
+# Ed25519 measured 10 to 14s alone in a member run on a loaded host (not the reference machine); budget ceil(14 * 1.1) = 16s.
+full | par | 300 | 16 | python3 tests/test_render_gate.py | lib/render_codec.py lib/render_gate.py lib/packs_manifest.py lib/paths.py tests/fixtures/render-broker/*
+# The render gate through its broker command (lib/render_adapter.py) and the verbs of qargi render (lib/render_verbs.py) with the fake broker of
+# tests/fixtures/render-broker-fake: 41 tests measured 37s alone in a member run on a loaded host (not the reference machine); budget ceil(37 * 1.1) = 41s.
+full | par | 300 | 41 | python3 tests/test_render_cmd.py | lib/render_adapter.py lib/render_verbs.py lib/render_codec.py lib/render_gate.py lib/project.sh lib/artifact.py lib/medium.py lib/generator.py lib/guard.py lib/commands.py lib/kinds/qargi-render-production.json bin/qargi packs/media/storybook/* packs/generators/flux-3-1/* tests/fixtures/render-broker-fake/* tests/fixtures/render-broker/* tests/fixtures/media/book-good.json
 full | par | 300 | 40 | bash tests/test_run_draft.sh | lib/packs*.sh lib/packs*.py lib/tool_lint.py lib/attempts.py lib/review.sh lib/local.sh lib/skill_meta.py lib/refusals.json
 full | par | 300 | 3 | python3 tests/test_skill_frontmatter.py | packs/skills/*/SKILL.md skills/*/SKILL.md lib/skill_meta.py packs/skill-rules.json
 fast | par | 300 | 4 | python3 tests/test_skill_meta.py | lib/skill_meta.py packs/skill-rules.json packs/skills/*/SKILL.md skills/*/SKILL.md tests/fixtures/skill-meta/* tests/test_skill_meta.py

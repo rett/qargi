@@ -2,6 +2,20 @@
  "manifest": 1,
  "kinds": [
   {
+   "kind": "qargi-artifact-check",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "071f3a2667e3a13909a519e595b2e47b337c5135038c105dc9e0d5bd98a8e9ac",
+   "frozen": {}
+  },
+  {
+   "kind": "qargi-artifact-pointer",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "a5626fff8a2c75f044c6804f497968a3b648c5ab8ece5b093ac0455b0c078497",
+   "frozen": {}
+  },
+  {
    "kind": "qargi-capability",
    "status": "draft",
    "schema": 1,
@@ -113,10 +127,24 @@
    }
   },
   {
+   "kind": "qargi-medium-check",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "1478427195ee6f9f0d951aa0d2e2a263eb564a177b50dd7a28446b1b49477ffc",
+   "frozen": {}
+  },
+  {
+   "kind": "qargi-medium-judge",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "2bdf638b9533e873d2937e784284a9fc5f0fd81afcc10cff8acb194b8a52f792",
+   "frozen": {}
+  },
+  {
    "kind": "qargi-pack-manifest",
    "status": "draft",
    "schema": 1,
-   "sha256": "ab1f4dee8a097c4e30ded6a86f872dd148141faff76f0e3cf09897fb07d7fbd5",
+   "sha256": "a57cdae7eb938f8b08c6ee2af2a923165fa8849a034eb319872bc306bf7be375",
    "frozen": {}
   },
   {
@@ -134,6 +162,13 @@
    "frozen": {
     "1": "bd9da9108b9f1f424d69b83ee007d9714c947327539686b293c35014c657781e"
    }
+  },
+  {
+   "kind": "qargi-render-production",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "2d603e7ac82fab858565431580b7e908a3319a6fa560b77ca7a81abf50e2ad4c",
+   "frozen": {}
   },
   {
    "kind": "qargi-research-report",

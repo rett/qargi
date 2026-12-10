@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prompt text is one paragraph per line. The texts a member or the lead loads (contract/*.md, roles/*/*.md, agents/*.md,
-packs/skills/*/*.md, skills/*/*.md, provision/templates/*.md, lib/providers/*/*.md) are hard-wrapped nowhere: a paragraph, a
+packs/skills/*/*.md, skills/*/*.md, provision/templates/*.md, lib/providers/*/*.md, and the rubrics and judge prompts of
+packs/media/*/rubrics/) are hard-wrapped nowhere: a paragraph, a
 list item, is ONE physical line, so a viewer narrower than the text wraps it whole instead of showing ragged fragments. Outside front matter and fenced code, a line fails when the line before
 it is non-blank prose or a list item and the line itself is not blank, a heading, a list item, a table row, a quote or a fence;
 a line with trailing spaces fails too. The lint is unit-tested on fixtures, then run over the directories.
@@ -11,7 +12,7 @@ import glob, os, re, sys, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The texts under the rule, as globs relative to the repository root.
 GLOBS = ["contract/*.md", "roles/*/*.md", "agents/*.md", "packs/skills/*/*.md", "skills/*/*.md", "provision/templates/*.md",
-         "lib/providers/*/*.md"]
+         "lib/providers/*/*.md", "packs/media/*/rubrics/*/*.md"]
 
 FENCE = re.compile(r"^\s*(```+|~~~+)")
 HEADING = re.compile(r"^\s{0,3}#{1,6}(\s|$)")
