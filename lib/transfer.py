@@ -899,17 +899,23 @@ def build_plan(archive, comps, projects, modes):
 
 GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.extra_runtimes", "models.run_options",   # what an agent may run on, a surface accepted with no read-only barrier, the extra runtimes of the local surface and the options of a runtime's definition the project enabled (their own verbs, a plan token and an approval)
               "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section",   # the lead's answers, which a member's project set is refused
-              "render")                 # render.owner (the key that signs the envelopes that authorize spend) and render.broker (the command the lead's gate runs): project set takes a plan token and the owner's words
+              "render",                 # render.owner (the key that signs the envelopes that authorize spend) and render.broker (the command the lead's gate runs): project set takes a plan token and the owner's words
+              "packs.member_skills")    # whether members get the role's skill snapshots: only qargi packs member-skills stores it (lib/gated_answers.py, a plan token and an approval)
 PROVIDER_KEYS = ("models.extensions", "models.accept_no_barrier", "models.extra_runtimes", "models.run_options")      # the ones above that only the provider verbs store
+OWN_VERB_KEYS = {"packs.member_skills": "qargi packs member-skills PROJECT --enable|--disable"}   # the others with a verb of their own, by the verb that stores them
+# Not held, from the answers the lead's guard keeps from a member (lib/guard.py EXECUTED_ANSWERS): verify.environment is gated by its approved declaration,
+# which lies in the state (lib/suite_env.py approved, STATE/verify-env.json) and never travels, so an imported one that differs is refused by every verify
+# (lib/gitflow.sh suite_env_check, verify-env-change-unapproved); test_command, gates, release, env, upstream and site are the project's own setup, which
+# the lead's project set stores with no plan token and no approval (lib/project.sh set), so an archive brings no approval with them that it could fake.
 
 
 def _gated_narrower(new, old):
     """True when the imported value only keeps or drops entries of the stored one (none stored: an empty value only). An empty list or object
-    counts as absent. An object keeps its keys with their stored value, except that a list in it (models.extra_runtimes.local) may lose entries too, and so may
+    counts as absent, and so does false (packs.member_skills off, as lib/project.sh reads an absent one). An object keeps its keys with their stored value, except that a list in it (models.extra_runtimes.local) may lose entries too, and so may
     a list in an object of objects (models.run_options.local.RUNTIME); an object of plain values (a record) is kept whole or not at all.
     (lib/project.sh gated_keys_changed asks for the stored list as it is there.)"""
-    new = None if new in (None, [], {}) else new
-    old = None if old in (None, [], {}) else old
+    new = None if new is False or new in (None, [], {}) else new
+    old = None if old is False or old in (None, [], {}) else old
     if new is None:
         return True
     if old is None:
@@ -926,7 +932,7 @@ def _gated_narrower(new, old):
 
 def gate_answers(archive):
     """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.extra_runtimes and models.run_options
-    have verbs with a plan token and an approval (provider enable|disable|accept), the others are answers a member's project set is refused (render, the owner's key and
+    have verbs with a plan token and an approval (provider enable|disable|accept), and so has packs.member_skills (packs member-skills), the others are answers a member's project set is refused (render, the owner's key and
     the broker the lead's render gate trusts and runs, takes a plan token and the owner's words in project set too), and an archive is untrusted data. Where the file would, the stored value stays (or the key is left out when none is stored). Returns the paths changed and the keys, for a note."""
     changed = []
     for path in sorted(archive):
@@ -1152,9 +1158,11 @@ def cmd_import(args):
               "qargi packs seed, which approves the content qargi ships" % (len(seed_only), seed_only[0][:80]), file=sys.stderr)
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS]
-        lead = [k for k in keys if k not in PROVIDER_KEYS]
+        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS]
         if theirs:
             print("note: %s would add or change %s, which only qargi provider enable|disable|accept store (a plan token and an approval); the stored value stays, none is added" % (path, ", ".join(theirs)), file=sys.stderr)
+        for k in (k for k in keys if k in OWN_VERB_KEYS):
+            print("note: %s would add or change %s, which only %s stores (a plan token and an approval); the stored value stays, none is added" % (path, k, OWN_VERB_KEYS[k]), file=sys.stderr)
         if lead:
             print("note: %s would add or change %s, which are the lead's own answers (a member may not set them); the stored value stays, none is added" % (path, ", ".join(lead)), file=sys.stderr)
     out = tty()[1] or sys.stdout
@@ -1291,7 +1299,7 @@ def cmd_import(args):
               "are not accepted here until you review and accept each with: qargi skill accept PROJECT NAME [--user] (it prints the review and a "
               "plan token; then --plan TOKEN --approved WORDS)" % unaccepted)
     if "config" in comps:
-        print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.extra_runtimes and models.run_options; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
+        print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.extra_runtimes, models.run_options, packs.member_skills and the other answers the notes named; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
     return 0
 
 

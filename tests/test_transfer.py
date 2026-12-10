@@ -482,6 +482,41 @@ class Import(Env):
         self.assertEqual(got["ci"], {"not_gates": ["publish"]})
         self.assertEqual(got["backlog"], {"archive": "mine"})
 
+    def test_the_archive_cannot_turn_member_skills_on(self):
+        # packs.member_skills is stored only by qargi packs member-skills (lib/gated_answers.py, a plan token and an approval); project set refuses it
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        doc = jd(src)
+        doc["packs"] = {"none": True, "member_skills": True}
+        self.write(src, json.dumps(doc))
+        a = self.export()
+        t, conf, state, fake = self.target()
+        stored = os.path.join(conf, "projects", "alpha.json")
+        # a machine that stores none, or stores it off: it stays as stored, the rest of the answers (packs.none too) comes in, and a note names the verb
+        for own in (None, False):
+            base = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
+            if own is not None:
+                base["packs"] = {"member_skills": own}
+            self.write(stored, json.dumps(base))
+            r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            got = jd(stored)
+            self.assertEqual(got["packs"], {"none": True} if own is None else {"none": True, "member_skills": False}, own)
+            self.assertIn("would add or change packs.member_skills, which only qargi packs member-skills PROJECT --enable|--disable stores", r.stderr)
+            self.assertEqual(got["repo"], {"path": "/x/alpha"})
+        # a machine that stores it on: the same value needs no note
+        self.write(stored, json.dumps({"project": "alpha", "packs": {"member_skills": True}}))
+        r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("would add or change", r.stderr)
+        self.assertIs(jd(stored)["packs"]["member_skills"], True)
+        # turning it off only narrows: an archive that holds it off comes in as it is, with no note
+        doc["packs"] = {"member_skills": False}
+        self.write(src, json.dumps(doc))
+        r = self.run_import(self.export("b.tar.gz"), ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("would add or change", r.stderr)
+        self.assertIs(jd(stored)["packs"]["member_skills"], False)
+
     def test_the_archive_cannot_set_the_render_answers(self):
         # render.owner is the key whose envelopes authorize spend and render.broker the command the lead's render gate runs: an archive never adds or changes them
         keys = jd(os.path.join(ROOT, "tests", "fixtures", "render-broker", "vectors", "common", "keys.json"))
