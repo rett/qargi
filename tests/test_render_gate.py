@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lib/render_codec.py and lib/render_gate.py: the gate side of the render broker protocol against the shared vectors of draft revision 16
+"""lib/render_codec.py and lib/render_gate.py: the gate side of the render broker protocol against the shared vectors of draft revision 17
 (tests/fixtures/render-broker: the common vectors and the qargi vectors q01-q15, pinned by their manifest lines), and the gate's own state.
 
   the vendored set        its files are exactly the manifest's lines, and the README names the revision and the manifest digest
@@ -41,8 +41,8 @@ import packs_manifest  # noqa: E402
 
 FIX = os.path.join(HERE, "fixtures", "render-broker")
 VEC = os.path.join(FIX, "vectors")
-REVISION = "draft revision 16"
-OVERALL = "sha256:2e93aaece8fca946b822e9b58b37b7c834a9df938ea85e251573f19add79fed3"
+REVISION = "draft revision 17"
+OVERALL = "sha256:3ce7045fbb4abbcb7502b565e35da039dbf9d92440934eea8775c4584fe2d53c"
 SSH_KEYGEN = shutil.which("ssh-keygen")
 
 
@@ -619,6 +619,18 @@ class Order(unittest.TestCase):
                                                                         "media_type": "image/png", "size": 1}])
         wrong = [{"attempt_id": "att-9", "slot": "intent-9-image-1", "body_b64": base64.b64encode(b"y").decode()}]
         self.assertEqual(self.code([stray], {1: self.r1}, wrong), ("INTENT_MISMATCH", 2))                     # 5 before 6
+
+    def test_a_transport_refusal_is_a_refused_attempt_receipt(self):
+        """TRANSPORT_REFUSED (section 6.2): a submission the transport refused before any connection is a `refused` attempt receipt with its
+        units released, like the send-time refusal of a deferred admission, and the possibly-sent shape (provider with a null job and status,
+        usage derived); the gate takes it as it takes any refusal, and one that keeps its reservation is malformed."""
+        self.assertIn("TRANSPORT_REFUSED", G.SECTION_10_CODES)
+        refused = self.resign(self.r1, status="refused", code="TRANSPORT_REFUSED", provider={"job_ref": None, "http_status": None},
+                              units={"unit": "image", "declared": 1, "derived": 1, "reserved": 0, "settled": 0, "overrun": 0},
+                              delivery=None, outputs=[])
+        self.assertEqual(self.code([refused]), (None, None))
+        kept = self.resign(refused, units=dict(refused["units"], reserved=1))
+        self.assertEqual(self.code([kept]), ("RECEIPT_MALFORMED", 1))
 
     def test_a_held_receipt_read_again_is_compared_with_the_journal(self):
         self.assertEqual(self.code([self.r1], {1: self.r1}), (None, None))

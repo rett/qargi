@@ -629,5 +629,5 @@
   },
   "side": "qargi-verifier",
   "title": "Receipts 1 and 3 arrive; the history page holds 1, 2 and a different 3: stop RECEIPT_FORK at 3.",
-  "vector": "render-broker-vector/16"
+  "vector": "render-broker-vector/17"
 }
