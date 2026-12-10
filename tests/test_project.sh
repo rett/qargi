@@ -368,7 +368,7 @@ ssh-keygen -q -t ed25519 -N '' -C owner -f "$T/rk-owner" && ssh-keygen -q -t ed2
 rown=$(jq -nc --arg f "$(ssh-keygen -lf "$T/rk-owner.pub" | awk '{print $2}')" '{principal: "owner@example.org", fingerprint: $f}')
 rbrk=$(jq -nc --arg k "$(cat "$T/rk-broker.pub")" '{key: $k, command: ["/usr/bin/true"]}')
 # the callers of set belong to the scratch fixture even when this test runs from an active member clone (as vset below: a member run is refused)
-rset() { (cd "$T" && $DA project set "$@"); }
+rset() { local tool=$PWD/bin/qargi; (cd "$T" && "$tool" project set "$@"); }
 rtok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
 cp $T/c/projects/demo.json $T/before.json
 for kv in "render.owner|$rown" "render.broker|$rbrk" "render|{\"owner\":$rown}"; do
