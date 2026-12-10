@@ -1043,6 +1043,77 @@ class RoundTrip(Env):
                 self.assertIn("config/packs/skills/odd-skill/.pack.json is not one JSON object", r.stderr)
             self.assertFalse(os.path.exists(os.path.join(conf, "packs")), bad)
 
+    @staticmethod
+    def acceptance(sha, path="/x/alpha/.claude/skills/s", words="the owner read it"):
+        """A record of accepted.json as lib/packs_audit.py store writes it."""
+        return {"sha256": sha, "path": path, "approved": words, "at": "2026-12-01T00:00:00Z", "resource": "skills", "provider": "claude-code"}
+
+    def acceptance_of(self, conf, scope, name):
+        """lib/packs_audit.py acceptance: the stored acceptance of NAME (user, or project alpha) in the library of CONF; (exit status, output)."""
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "packs_audit.py"), "acceptance", os.path.join(conf, "packs", "accepted.json"), scope, "alpha", name],
+                           capture_output=True, text=True, env=dict(self.env, QARGI_CONF=conf), cwd=self.t)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_an_imported_skill_acceptance_counts_only_when_this_machine_holds_it(self):
+        """accepted.json holds the owner's acceptances of skills qargi does not manage (qargi skill accept, a plan token and the owner's words),
+        each bound to a content hash. One in an archive was made elsewhere: import keeps only the ones this machine holds already (the same table,
+        key, resource, provider and hash), writes this machine's record for them, and counts the rest in a note."""
+        own = self.acceptance("1" * 64, path="/here/own", words="accepted on this machine")
+        carried = {"user": {"foreign-skill": self.acceptance("a" * 64), "own-skill": dict(own, path="/there/own", approved="words from elsewhere")},
+                   "projects": {"alpha": {"proj-skill": self.acceptance("c" * 64), "moved-skill": self.acceptance("d" * 64)}}}
+        self.write(os.path.join(self.conf, "packs/accepted.json"), json.dumps(carried))
+        arc = os.path.join(self.t, "acc.tar.gz")
+        self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
+        mine = {"user": {"own-skill": own}, "projects": {"alpha": {"moved-skill": self.acceptance("e" * 64)}}}
+        for mode in ("merge", "overwrite", "replace"):
+            t, conf, state, fake = self.new_target()
+            self.write(os.path.join(conf, "packs/accepted.json"), json.dumps(mine))
+            r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", mode, "--dry-run"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("note: 3 acceptance(s) of skills in config/packs/accepted.json were not made on this machine", r.stderr, mode)
+            r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", mode], answers=["y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            got = jd(os.path.join(conf, "packs/accepted.json"))
+            if mode == "merge":                 # the stored file differs: merge keeps it as it is
+                self.assertEqual(got, mine)
+                self.assertNotIn("skill acceptance(s) of the archive were left out", r.stdout)
+                continue
+            self.assertEqual(got, {"user": {"own-skill": own}, "projects": {}}, mode)     # this machine's own record, not the archive's
+            self.assertIn("3 skill acceptance(s) of the archive were left out", r.stdout, mode)
+            self.assertEqual(self.acceptance_of(conf, "user", "own-skill")[0], 0, mode)
+            for scope, name in (("user", "foreign-skill"), ("project", "proj-skill"), ("project", "moved-skill")):
+                rc, out = self.acceptance_of(conf, scope, name)
+                self.assertEqual(rc, 1, (mode, name, out))
+                self.assertIn("is not accepted", out)
+        # a machine that holds none: every acceptance is withheld, whatever the mode
+        t, conf, state, fake = self.new_target()
+        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "merge"], answers=["y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("note: 4 acceptance(s) of skills", r.stderr)
+        self.assertIn("4 skill acceptance(s) of the archive were left out", r.stdout)
+        self.assertEqual(jd(os.path.join(conf, "packs/accepted.json")), {"user": {}, "projects": {}})
+        # a copy of this machine's own acceptances comes back as it is, with no note
+        before = rd(os.path.join(self.conf, "packs/accepted.json"))
+        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("acceptance", r.stderr + r.stdout)
+        self.assertEqual(rd(os.path.join(self.conf, "packs/accepted.json")), before)
+
+    def test_an_accepted_json_the_import_cannot_read_refuses_the_archive(self):
+        """accepted.json that is not one JSON object holding a user and a projects object refuses the archive, with nothing written: the import
+        could not tell which acceptances it carries."""
+        arc = os.path.join(self.t, "r.tar.gz")
+        self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
+        for bad in (b'{"user": {}} {"user": {"s": {"sha256": "0"}}}', b'["user"]', b'{"user": [], "projects": {}}', b'{"projects": "alpha"}'):
+            old = self.with_files(arc, {"config/packs/accepted.json": bad})
+            t, conf, state, fake = self.new_target()
+            for extra, answers in ((["--dry-run"], None), ([], ["y"])):
+                r = self.qargi(["import", old, "--only", "config", "--project", "alpha", "--mode", "overwrite"] + extra, answers=answers, env=t)
+                self.assertEqual(r.returncode, 1, (bad, r.stderr + r.stdout))
+                self.assertIn("config/packs/accepted.json", r.stderr)
+                self.assertIn("refusing the archive, nothing was written", r.stderr)
+            self.assertFalse(os.path.exists(os.path.join(conf, "packs")), bad)
+
     def provider_step(self, args, env=None):
         """qargi provider ARGS: the plan, then its token with the owner's words. Returns the output of the apply."""
         r = self.qargi(["provider"] + args, env=env)
