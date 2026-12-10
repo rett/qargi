@@ -629,5 +629,5 @@
   },
   "side": "qargi-verifier",
   "title": "Receipts 1 and 3 arrive; a correctly signed history entry has a string sequence: RECEIPT_MALFORMED, never an exception.",
-  "vector": "render-broker-vector/16"
+  "vector": "render-broker-vector/17"
 }
