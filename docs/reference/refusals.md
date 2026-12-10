@@ -119,6 +119,7 @@ compares them with that page.
 | [`project-remove-cloud`](#project-remove-cloud) | project-remove | 2 | live | A project bound to a cloud workspace is not removed |
 | [`project-remove-instances`](#project-remove-instances) | project-remove | 2 | live | A project with registered instances is not removed |
 | [`project-remove-unreadable`](#project-remove-unreadable) | project-remove | 2 | live | A project is not removed while something that could hold it back cannot be read |
+| [`render-answer-unapproved`](#render-answer-unapproved) | project-rule | 1 | live | A change of render.owner or render.broker takes a plan token and the owner's words |
 | [`project-id-change`](#project-id-change) | project-rule | 1 | live | The id of a project is made once by qargi and no verb changes it |
 | [`project-id-taken`](#project-id-taken) | project-rule | 1 | live | No two projects of one machine hold the same id |
 | [`runtime-unusable`](#runtime-unusable) | project-rule | 1 | live | An extra runtime is sealed, local, started by a command, and not the project's own |
@@ -913,6 +914,16 @@ compares them with that page.
 - Next, for a lead: fix it, one item at a time: {fix}; then run project remove again
 
 ## Class project-rule
+
+### render-answer-unapproved
+
+- Rule: A change of render.owner or render.broker takes a plan token and the owner's words.
+- Why: render.owner is the key whose envelopes authorize spend, and render.broker the key every receipt is signed by and the program the lead's render gate runs: a change of either decides who may spend and what runs.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of render.owner or render.broker has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words
+- Printed at 3 sites; the catalogue lists them.
 
 ### project-id-change
 

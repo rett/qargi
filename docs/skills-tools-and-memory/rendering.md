@@ -28,7 +28,7 @@ The broker derives the units of each request from its body, meters them and enfo
 
 ## The answers
 
-Two answers of the project configure the gate (`qargi project set PROJECT render.owner VALUE`; `qargi project validate` checks their form). Both decide what the lead's gate trusts and runs, so a member's guard refuses setting them, as it refuses the other answers the lead runs.
+Two answers of the project configure the gate (`qargi project validate` checks their form). Both decide what the lead's gate trusts and runs: `render.owner` decides whose envelopes authorize spend, and `render.broker` which program the gate runs. So a change of either takes a plan token and your words: `qargi project set PROJECT render.owner VALUE` changes nothing and prints the token (`render-answer-unapproved`, exit 1), and the same command with `--plan TOKEN --approved "your words"` stores it, with your words in the audit line. A set that leaves both as stored needs no token. A member's guard refuses setting them, as it refuses the other answers the lead runs, and the verb refuses a member's run (exit 2). An answers archive (`qargi import`) never adds or changes them: the stored answers stay.
 
 | Answer | Value |
 |---|---|
