@@ -554,7 +554,7 @@ class QargiVectors(Tmp):
     def test_the_held_chain_survives_a_restart(self):
         q01 = load("qargi/q01-duplicate-is-idempotent.json")["inputs"]
         q02 = load("qargi/q02-fork.json")["inputs"]
-        with G._Dir(os.path.join(self.state, "render")) as d:
+        with G._Dir(os.path.join(self.state, "render-gate")) as d:
             chain = G.HeldChain(d, q01["envelope"], PUBLIC["broker"])
             with self.assertRaises(G.GateError) as e:            # a missing held chain is a loss, never an empty one
                 chain.load()
@@ -826,7 +826,7 @@ class Envelope(Tmp):
 
 class KeyFile(Tmp):
     def path(self):
-        return os.path.join(self.state, "render", G.KEY_NAME)
+        return os.path.join(self.state, "render-gate", G.KEY_NAME)
 
     def refused(self, code):
         with self.assertRaises(G.GateError) as e:
@@ -911,7 +911,7 @@ class KeyFile(Tmp):
         os.unlink(os.path.join(self.tmp, "second-name"))
         G.GateKey.load_or_create(self.state)
 
-    def test_a_link_above_the_render_directory_is_refused(self):
+    def test_a_link_above_the_gate_directory_is_refused(self):
         real = os.path.join(self.tmp, "real")
         os.mkdir(real, 0o700)
         os.symlink(real, os.path.join(self.tmp, "via"))
@@ -958,11 +958,30 @@ class KeyFile(Tmp):
             gate.close()
         finally:
             G.os.fsync = real
-        render = os.path.join(self.state, "render")
+        render = os.path.join(self.state, "render-gate")
         for parent in (self.tmp, self.state, render, os.path.join(render, "envelopes")):
             self.assertIn(os.path.realpath(parent), calls)
 
-    def test_an_unsafe_render_directory_is_refused(self):
+    def test_the_renders_of_the_runtimes_beside_the_gate_are_left_alone(self):
+        """STATE/render holds the renders a runtime loads, made readable to others (mode 755) by qargi packs apply: the gate keeps its state in a
+        directory of its own and works beside them, and changes nothing there."""
+        render = os.path.join(self.state, "render")
+        os.makedirs(os.path.join(render, "acme", "claude-code"))
+        with open(os.path.join(render, "acme", "claude-code", "MANIFEST.json"), "w") as f:
+            f.write("{}\n")
+        for d in (self.state, render, os.path.join(render, "acme"), os.path.join(render, "acme", "claude-code")):
+            os.chmod(d, 0o755)
+        key = G.GateKey.load_or_create(self.state)
+        gate = G.Gate(key, dict(ENVELOPE, gate_key=key.envelope_member()), BROKER_KEY, G.Broker(), self.state)
+        gate.close()
+        self.assertEqual(G.GateKey.load_or_create(self.state).key_id, key.key_id)
+        self.assertEqual(os.path.dirname(self.path()), G.gate_dir(self.state))
+        self.assertEqual(stat.S_IMODE(os.stat(G.gate_dir(self.state)).st_mode), 0o700)
+        self.assertEqual(os.listdir(render), ["acme"])
+        self.assertEqual(stat.S_IMODE(os.stat(render).st_mode), 0o755)
+        self.assertEqual(os.listdir(os.path.join(render, "acme", "claude-code")), ["MANIFEST.json"])
+
+    def test_an_unsafe_gate_directory_is_refused(self):
         G.GateKey.load_or_create(self.state)
         d = os.path.dirname(self.path())
         os.chmod(d, 0o755)

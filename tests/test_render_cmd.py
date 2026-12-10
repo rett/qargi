@@ -381,7 +381,7 @@ class Verbs(unittest.TestCase):
         return self.qargi("launch", self.envelope["id"], "--medium", medium, "--spec", BOOK, "--item", str(item), "--generator", generator, *extra)
 
     def journal(self):
-        p = os.path.join(self.state, "render", "envelopes", C.record_digest(self.envelope)[7:], G.JOURNAL_NAME)
+        p = os.path.join(self.state, "render-gate", "envelopes", C.record_digest(self.envelope)[7:], G.JOURNAL_NAME)
         if not os.path.exists(p):
             return []                                                           # the journal is made with its first line
         with open(p) as f:
@@ -401,11 +401,41 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.stdout.splitlines()[0], self.key.public_line())
         self.assertIn("key id: %s" % self.key.key_id, r.stdout)
         self.assertNotIn("PRIVATE", r.stdout + r.stderr)
-        self.assertEqual(stat_mode(os.path.join(self.state, "render", G.KEY_NAME)), 0o600)
+        self.assertEqual(stat_mode(os.path.join(self.state, "render-gate", G.KEY_NAME)), 0o600)
+
+    def test_the_gate_works_beside_the_renders_of_the_runtimes(self):
+        """A host that has renders (STATE/render, mode 755, as qargi packs apply makes it) and no gate state yet: the gate makes its own private
+        directory, STATE/render-gate, and leaves the renders as they are."""
+        state = os.path.join(self.tmp, "state2")
+        live = os.path.join(state, "render", "acme", "claude-code")
+        os.makedirs(live)
+        with open(os.path.join(live, "MANIFEST.json"), "w") as f:
+            f.write("{}\n")
+        for d in (state, os.path.join(state, "render"), os.path.dirname(live), live):
+            os.chmod(d, 0o755)
+        env = dict(self.env, QARGI_STATE=state)
+        r = self.qargi("key", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        key = G.GateKey.load_or_create(state)
+        self.assertEqual(r.stdout.splitlines()[0], key.public_line())
+        self.assertEqual(stat_mode(os.path.join(state, "render-gate")), 0o700)
+        self.assertEqual(stat_mode(os.path.join(state, "render-gate", G.KEY_NAME)), 0o600)
+        rec = envelope_for(key, generator=dict(ENVELOPE["generator"], pack_sha256=self.flux))
+        path = os.path.join(self.tmp, "envelope-state2.json")
+        with open(path, "w") as f:
+            json.dump(rec, f)
+        r = self.qargi("envelope", "add", path, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.qargi("envelope", "list", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(C.record_digest(rec)[7:19], r.stdout)
+        self.assertEqual(os.listdir(os.path.join(state, "render")), ["acme"])
+        self.assertEqual(os.listdir(live), ["MANIFEST.json"])
+        self.assertEqual(stat_mode(os.path.join(state, "render")), 0o755)
 
     def test_envelope_add_list_show(self):
         hexd = C.record_digest(self.envelope)[7:]
-        kept = os.path.join(self.state, "render", "envelopes", hexd, "envelope.json")
+        kept = os.path.join(self.state, "render-gate", "envelopes", hexd, "envelope.json")
         with open(kept, "rb") as f:
             self.assertEqual(f.read(), C.canonical(self.envelope))
         r = self.run_ok("envelope", "list")
@@ -440,7 +470,7 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("OWNER_PRINCIPAL", r.stderr)
         self.answers({"owner": OWNER, "broker": broker_answer(self.fake.command())})
-        self.assertEqual(len(os.listdir(os.path.join(self.state, "render", "envelopes"))), 1)
+        self.assertEqual(len(os.listdir(os.path.join(self.state, "render-gate", "envelopes"))), 1)
 
     def test_a_project_without_the_answers_is_told_what_to_set(self):
         self.answers(None)
@@ -717,7 +747,7 @@ class Verbs(unittest.TestCase):
         for c in ("qargi render key", "qargi render launch renv-test-0001 --medium storybook --spec b.json --item 1 --generator flux-3-1",
                   "qargi render fetch renv-test-0001 att-1 s --to images", "qargi render stop renv-test-0001", "qargi render envelope add e.json",
                   "python3 lib/render_verbs.py status renv-test-0001", "python3 /opt/q/lib/render_adapter.py", "qargi project set acme render.broker.command x",
-                  "cat %s" % os.path.join(self.state, "render", G.KEY_NAME)):
+                  "cat %s" % os.path.join(self.state, "render-gate", G.KEY_NAME)):
             r = subprocess.run([QARGI, "__guard"], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": c}, "cwd": "/"}), capture_output=True,
                                text=True, env=self.env)
             self.assertNotEqual(r.returncode, 0, c)

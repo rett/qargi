@@ -111,10 +111,9 @@ The refusal of a pack that breaks a rule is `medium-invalid`, with the rule: `sc
 |---|---|
 | `STATE/media/judge` | the judge salt, the pending files and the judge log ([Judges](#judges)) |
 | `STATE/artifacts` | the objects of the artifact store and their index ([The artifact store](artifacts.md)) |
-| `STATE/render/gate_ed25519` | the render gate's private key ([Rendering through the broker](rendering.md)) |
-| `STATE/render/envelopes` | the envelopes kept, their intent journals and their held receipts ([Rendering through the broker](rendering.md#the-state-and-the-guard)) |
+| `STATE/render-gate` | the render gate's private key `gate_ed25519`, and in `envelopes/` the envelopes kept, their intent journals and their held receipts ([Rendering through the broker](rendering.md#the-state-and-the-guard)) |
 
-The rest of `STATE/render` holds the renders a runtime loads, which a member may not write either. The guard reads commands, not files, so it is best effort: a program that opens a file itself is not seen, and a runtime without the hook confines writes, not reads.
+`STATE/render` beside it holds the renders a runtime loads, which a member may read but not write. The guard reads commands, not files, so it is best effort: a program that opens a file itself is not seen, and a runtime without the hook confines writes, not reads.
 
 ## Judges
 

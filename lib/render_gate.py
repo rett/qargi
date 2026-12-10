@@ -3,11 +3,11 @@
 requests it sends, the intent journal it keeps and the receipts it verifies. A library: no verb reaches it yet, and no transport is chosen,
 so the broker is any object with one call per gate request (Broker below; the tests use a fake).
 
-  GateKey.load_or_create(state)   the gate's Ed25519 key, made on first use at STATE/render/gate_ed25519 (openssh-key-v1, unencrypted,
+  GateKey.load_or_create(state)   the gate's Ed25519 key, made on first use at STATE/render-gate/gate_ed25519 (openssh-key-v1, unencrypted,
                                   mode 0600 in a directory of mode 0700); a key file that is a link, has a second name, is not a regular
                                   file, not the user's, or open to the group or others is refused and never read. public_line() and key_id
                                   are printable; the private part is never printed, returned or put in an exception
-  the state tree                  STATE/render is reached from / one component at a time, each opened relative to its parent without
+  the state tree                  STATE/render-gate is reached from / one component at a time, each opened relative to its parent without
                                   following a link (a link only root can have made is followed), each ancestor the user's or root's and
                                   not writable by the group or others (a root-owned sticky directory such as /tmp excepted); a directory
                                   made on the way is fsynced in its parent
@@ -24,7 +24,7 @@ so the broker is any object with one call per gate request (Broker below; the te
                                   disagreement fails the whole journal closed
   verify_receipts(...)            qargi's checks of section 12, in their order for each receipt and with their codes, with history paging
                                   and the stop rule
-  HeldChain                       the receipts verified so far for one envelope, kept at STATE/render/envelopes/HEX/held.json, written
+  HeldChain                       the receipts verified so far for one envelope, kept at STATE/render-gate/envelopes/HEX/held.json, written
                                   whole to a temporary file, fsynced and renamed into place; every receipt's signature checked on reading
   Gate                            the above for one envelope and one broker. Every request and its reply pass under one lock; no receipt
                                   or byte reaches the caller before the checks of section 12 pass, and a failure records the stop, sends
@@ -401,14 +401,19 @@ def _as_record(data):
     return data
 
 
-# =============================================================================================== the render directory and its files
+# ========================================================================================== the gate's directory and its files
 
-def render_dir(state=None):
-    """STATE/render, STATE being the state directory qargi uses (lib/paths.py) unless one is given."""
+GATE_DIR_NAME = "render-gate"               # a directory of its own: STATE/render holds the renders a runtime loads (lib/packs_render.py, mode 755)
+
+
+def gate_dir(state=None):
+    """STATE/render-gate, the gate's private directory (its key, the envelopes, their journals and held chains), STATE being the state
+    directory qargi uses (lib/paths.py) unless one is given. Not STATE/render: the renders there are made readable to others, and the gate
+    refuses a directory that is (STATE_UNSAFE)."""
     if state is None:
         import paths
         state = paths.state()
-    return os.path.join(state, "render")
+    return os.path.join(state, GATE_DIR_NAME)
 
 
 def _check_private(st, what, code=STATE_UNSAFE):
@@ -419,7 +424,7 @@ def _check_private(st, what, code=STATE_UNSAFE):
 
 
 def _check_ancestor(st, what):
-    """A directory above the render directory: the user's or root's, and writable by nobody else, unless it is root's and sticky (as /tmp
+    """A directory above the gate's directory: the user's or root's, and writable by nobody else, unless it is root's and sticky (as /tmp
     is), where others may add names but cannot rename or remove ours."""
     if not stat.S_ISDIR(st.st_mode):
         raise GateError(STATE_UNSAFE, "%s is not a directory" % what)
@@ -684,12 +689,12 @@ class GateKey:
 
     @classmethod
     def load_or_create(cls, state=None):
-        """The key at STATE/render/gate_ed25519, made on first use. The render directory is reached as _open_dir_path says. A file that is
+        """The key at STATE/render-gate/gate_ed25519, made on first use. The gate's directory is reached as _open_dir_path says. A file that is
         a link, has a second name, is not a regular file, not the user's, or open to the group or others is refused (GATE_KEY_UNSAFE)
         before it is read; one that does not hold one unencrypted Ed25519 key is refused (GATE_KEY_INVALID). Reading and making the key
-        hold the render directory's lock, so two processes that start at once get the same key and neither sees the second name the key
+        hold the gate directory's lock, so two processes that start at once get the same key and neither sees the second name the key
         file has for a moment while it is made."""
-        with _Dir(render_dir(state)) as d, d.lock():
+        with _Dir(gate_dir(state)) as d, d.lock():
             data = d.read(KEY_NAME, code=GATE_KEY_UNSAFE, limit=4096, too_large=GATE_KEY_INVALID)
             if data is None:
                 data = cls._create(d)
@@ -1398,7 +1403,7 @@ def _remove_dir(parent, name):
 
 
 class Gate:
-    """The gate for one owner-signed envelope and one broker. Its state lives in STATE/render/envelopes/HEX (HEX the envelope's record
+    """The gate for one owner-signed envelope and one broker. Its state lives in STATE/render-gate/envelopes/HEX (HEX the envelope's record
     digest): the journal, its commitment and the held chain. The directory is made whole (the empty commitment and the empty held chain
     written and fsynced in a temporary directory, renamed into place, the parent fsynced), so a directory that exists has both files.
 
@@ -1423,7 +1428,7 @@ class Gate:
         self.key, self.envelope, self.broker = key, envelope, broker
         self.ref = envelope_ref(envelope)
         self.broker_public = public
-        with _Dir(render_dir(state)) as root, root.sub("envelopes") as envelopes:
+        with _Dir(gate_dir(state)) as root, root.sub("envelopes") as envelopes:
             self.dir = self._envelope_dir(envelopes, self.ref["sha256"][len("sha256:"):])
         self.journal = Journal(self.dir, self.ref, key.public)
         self.held = HeldChain(self.dir, self.ref, public)

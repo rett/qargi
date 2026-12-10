@@ -41,11 +41,11 @@ The verbs take the project from `--project NAME`, else from `QARGI_PROJECT`, els
 
 ## The gate key and the envelope
 
-`qargi render key` prints the gate's public key line, its key id (`SHA256:...`) and the `gate_key` member an envelope names it with. The key is made on first use at `STATE/render/gate_ed25519`: unencrypted OpenSSH format, mode 600, in a directory of mode 700 reached from `/` without following a link. A key file that is a link, has a second name, is not a regular file or is open to others is refused and never read; the private part is never printed. If the key is lost or replaced, an envelope that named the old one no longer verifies: you sign a new envelope for the new key.
+`qargi render key` prints the gate's public key line, its key id (`SHA256:...`) and the `gate_key` member an envelope names it with. The key is made on first use at `STATE/render-gate/gate_ed25519`: unencrypted OpenSSH format, mode 600, in a directory of mode 700 reached from `/` without following a link. The gate's directory is its own, not `STATE/render`: that one holds the renders a runtime loads, which `qargi packs apply` makes readable to others, and the gate refuses a directory others can read (`STATE_UNSAFE`). A key file that is a link, has a second name, is not a regular file or is open to others is refused and never read; the private part is never printed. If the key is lost or replaced, an envelope that named the old one no longer verifies: you sign a new envelope for the new key.
 
 You write and sign the envelope (`ssh-keygen -Y sign -n render-envelope` over its canonical bytes without `signature`, the SSHSIG in its `signature` member), then give it to the gate:
 
-- `qargi render envelope add FILE` reads the file (at most 1 MiB, by descriptor) and verifies it: the wire rules and the closed schema (`MALFORMED`), your signature, in the protocol's order (`OWNER_SIGNATURE`, `OWNER_NAMESPACE`, `OWNER_PRINCIPAL`, `OWNER_KEY`), that it names this gate's key (`GATE_KEY_MISMATCH`) and the pinned broker key (`BROKER_MISMATCH`). A verified envelope is kept in canonical form at `STATE/render/envelopes/HEX/envelope.json`, `HEX` its record digest, beside its empty journal and held chain. Adding the same envelope again changes nothing.
+- `qargi render envelope add FILE` reads the file (at most 1 MiB, by descriptor) and verifies it: the wire rules and the closed schema (`MALFORMED`), your signature, in the protocol's order (`OWNER_SIGNATURE`, `OWNER_NAMESPACE`, `OWNER_PRINCIPAL`, `OWNER_KEY`), that it names this gate's key (`GATE_KEY_MISMATCH`) and the pinned broker key (`BROKER_MISMATCH`). A verified envelope is kept in canonical form at `STATE/render-gate/envelopes/HEX/envelope.json`, `HEX` its record digest, beside its empty journal and held chain. Adding the same envelope again changes nothing.
 - `qargi render envelope list` shows each envelope kept: its id, its digest, the generator, the model, the unit, when it expires and its state.
 - `qargi render envelope show ENVELOPE` shows its terms (caps, bounds, hosts, validity window, credential, the price estimate, which is never a cap), its state (the head of the verified receipts, whether the envelope is stopped, a stop of the gate the broker has not acknowledged, a catch-up) and every attempt its journal holds, with the latest verified receipt of each.
 
@@ -113,12 +113,12 @@ Renders wait; there is no fallback key and no local broker. A launch whose broke
 
 | Path | What it holds |
 |---|---|
-| `STATE/render/gate_ed25519` | the gate's private key (mode 600) |
-| `STATE/render/envelopes/HEX/envelope.json` | a kept envelope, in canonical form |
-| `STATE/render/envelopes/HEX/journal.jsonl`, `journal.head` | the envelope's intent journal: each launch before it is first sent, each stop the gate raised, their acknowledgements, the heads it verified and the gaps it knows of, chained by digest and committed by count |
-| `STATE/render/envelopes/HEX/held.json` | the receipts verified so far, each signature checked again on reading |
+| `STATE/render-gate/gate_ed25519` | the gate's private key (mode 600) |
+| `STATE/render-gate/envelopes/HEX/envelope.json` | a kept envelope, in canonical form |
+| `STATE/render-gate/envelopes/HEX/journal.jsonl`, `journal.head` | the envelope's intent journal: each launch before it is first sent, each stop the gate raised, their acknowledgements, the heads it verified and the gaps it knows of, chained by digest and committed by count |
+| `STATE/render-gate/envelopes/HEX/held.json` | the receipts verified so far, each signature checked again on reading |
 
-Any of these that cannot be read exactly as expected refuses the envelope (`STATE_CORRUPT`, `JOURNAL_CORRUPT`, `STATE_UNSAFE`): the gate neither sends nor verifies. Every verb of `qargi render` is the lead's: a member's guard refuses them, and `lib/render_verbs.py` and `lib/render_adapter.py` run by name, and the verbs refuse a member's run themselves (exit 2). The guard seals `STATE/render/gate_ed25519` and `STATE/render/envelopes` against a member's reads and writes ([Media and medium packs](media.md#the-verbs)).
+Any of these that cannot be read exactly as expected refuses the envelope (`STATE_CORRUPT`, `JOURNAL_CORRUPT`, `STATE_UNSAFE`): the gate neither sends nor verifies. Every verb of `qargi render` is the lead's: a member's guard refuses them, and `lib/render_verbs.py` and `lib/render_adapter.py` run by name, and the verbs refuse a member's run themselves (exit 2). The guard seals `STATE/render-gate` against a member's reads and writes ([Media and medium packs](media.md#the-verbs)).
 
 ## Exit statuses
 

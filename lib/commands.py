@@ -2813,7 +2813,7 @@ COMMANDS["render"] = {
              "stop, and the verb exits 4. The broker is the command render.broker.command, run once per request (no shell, a fixed environment, the "
              "signed request on standard input, the answer on standard output, bounded in bytes); a command that fails, runs past "
              "render.broker.timeout_seconds or writes too much is the broker unreachable: the work waits (exit 75), and qargi render retransmit sends the "
-             "journaled launch again, byte for byte. The gate's state is STATE/render/gate_ed25519 (its private key) and STATE/render/envelopes (each "
+             "journaled launch again, byte for byte. The gate's state is STATE/render-gate/gate_ed25519 (its private key) and STATE/render-gate/envelopes (each "
              "envelope kept, its intent journal and its verified receipts), which a member's guard seals. Every verb is the lead's: a member's guard refuses "
              "them and the verbs refuse a member's run themselves (exit 2). ENVELOPE is an envelope's id or a prefix of at least 8 hex digits of its digest. "
              "Exit 0 done, 1 refused (nothing sent, or the broker refused it), 2 usage or a member's run, 4 an owner alert, 70 a document that breaks its "
@@ -2822,7 +2822,7 @@ COMMANDS["render"] = {
     "scripts": ["render_verbs.py", "render_adapter.py"],
     "verbs": {
         "key": verb("Print the gate's public key and key id, which the owner names in an envelope (made on first use; the lead's)", [],
-                    desc=("The gate's Ed25519 key is made on first use at STATE/render/gate_ed25519 (unencrypted OpenSSH format, mode 600 in a directory of "
+                    desc=("The gate's Ed25519 key is made on first use at STATE/render-gate/gate_ed25519 (unencrypted OpenSSH format, mode 600 in a directory of "
                           "mode 700; a key file that is a link, has a second name or is open to others is refused). The verb prints the public line, the key "
                           "id (SHA256:...) and the gate_key member an envelope names it with. The private part is never printed."),
                     examples=["qargi render key"]),
@@ -2831,7 +2831,7 @@ COMMANDS["render"] = {
                          desc=("add FILE reads a render-envelope/1 (at most 1 MiB, by descriptor) and verifies it: the wire rules and the closed schema "
                                "(MALFORMED), the owner's SSHSIG in the namespace render-envelope against render.owner (OWNER_SIGNATURE, OWNER_NAMESPACE, "
                                "OWNER_PRINCIPAL, OWNER_KEY), this gate's key (GATE_KEY_MISMATCH) and the broker key of render.broker (BROKER_MISMATCH). A "
-                               "verified envelope is kept in canonical form at STATE/render/envelopes/HEX/envelope.json beside its empty journal and held chain "
+                               "verified envelope is kept in canonical form at STATE/render-gate/envelopes/HEX/envelope.json beside its empty journal and held chain "
                                "(an audit line render-envelope-add). list shows each kept envelope, verified again, with its generator, expiry and state; "
                                "show ENVELOPE its terms (caps, bounds, hosts, window, credential, estimate), its state (the head, whether the envelope is "
                                "stopped, a stop of the gate not yet acknowledged, a catch-up) and each attempt its journal holds with its latest verified "

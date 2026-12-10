@@ -5,7 +5,7 @@ each intent before its first launch and audits every receipt; the broker holds t
 
   render_verbs.py key                                   the gate's public key line and key id: what the owner names in an envelope (gate_key)
   render_verbs.py envelope add FILE [--project P]       verify an owner-signed render-envelope/1 against render.owner, this gate's key and the
-                                                        broker key of render.broker, and keep it (STATE/render/envelopes/HEX/envelope.json)
+                                                        broker key of render.broker, and keep it (STATE/render-gate/envelopes/HEX/envelope.json)
   render_verbs.py envelope list [--project P]           the envelopes kept, each verified again, with its state
   render_verbs.py envelope show ENVELOPE [--project P]  one envelope: its terms, its state and the attempts its journal holds
   render_verbs.py launch ENVELOPE --medium NAME --spec FILE --item N --generator PACK [--project P]
@@ -138,8 +138,8 @@ def setup(project, need_broker=True):
 # ---------------------------------------------------------------------------------------------------------------------------- the envelopes kept
 
 def envelopes_dir(create):
-    """The open directory STATE/render/envelopes, or None when it is not there and CREATE is not set."""
-    with G._Dir(G.render_dir()) as root:
+    """The open directory STATE/render-gate/envelopes, or None when it is not there and CREATE is not set."""
+    with G._Dir(G.gate_dir()) as root:
         try:
             return root.sub("envelopes", create=create)
         except FileNotFoundError:

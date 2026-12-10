@@ -69,7 +69,8 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     the home: for Claude Code ~/.claude/skills and ~/.claude/agents; project_dir, found in any path outside the run's clone, a project's
     installed ones: .claude/skills and .claude/agents), ~/.claude/plugins, and the installed copy of the tool (the tool_root in install.json:
     the skills there are linked from ~/.claude/skills), and the render/ directory of the state (the renders a runtime loads
-    its skills, tools and members from: what `packs apply --target RUNTIME` makes), the providers/ directory of the state, its capabilities/, research/ and packs/
+    its skills, tools and members from: what `packs apply --target RUNTIME` makes), its render-gate/ directory (the render gate's key, envelopes, intent
+    journals and held receipts: Render gate state below), the providers/ directory of the state, its capabilities/, research/ and packs/
     directories (the lead's records of capability needs, research and the pack origins' last check; the library's transaction directory .txn and its lock .lock
     are in the pack library, protected with it), its backups/checkout/ directory (where an archive of a checkout's unmanaged files moves them, with its
     record), its plans/ directory (the record of each plan a verb printed a token for), the memory tiers (<root>/memory and
@@ -106,7 +107,7 @@ protected from a member's writes and reads (Artifact store below).
 Generator: `qargi generator list|show|lint` only read (GENERATOR_READ) and stay allowed; any other generator verb, and one added later, is refused (it would change
 a generator pack of the library, which is protected with the rest of it, or it spends).
 Render: every verb of `qargi render` is refused, and lib/render_verbs.py and lib/render_adapter.py by name: the render gate signs with the lead's gate key, writes
-the lead's intent journal and held receipts (STATE/render, sealed: Gated and GateKeyed below) and runs the broker command of the project's answers.
+the lead's intent journal and held receipts (STATE/render-gate, sealed: Gated and GateKeyed below) and runs the broker command of the project's answers.
 Release: `qargi release publish` (it creates the GitHub release of a tag), `qargi release sign` (it signs the release files with the
 lead's key), `qargi release site` (it commits the built documentation site on the lead's site branch), `qargi release assets` (it runs the
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
@@ -236,11 +237,13 @@ Artifact store: the lead's artifact store (STATE/artifacts: the objects of a med
   above it while the store is there (the state, the home directory). Unlike research/ and media/, the directory above it is the state itself, so a word with a
   variable after the state (STATE/$X) is not refused for it. ls, stat and test of it, and cd into it, stay allowed. A member checks a pointer with qargi artifact
   check, which reads no store in a member's run; the lead runs the check against the store (docs/skills-tools-and-memory/artifacts.md).
-Render gate state: the render gate (lib/render_gate.py) keeps its private key (STATE/render/gate_ed25519), the intent journals and the held receipt chains
-  (STATE/render/envelopes) in the render/ directory of the state, which a write is refused for as for any render. A read of that file, of anything below
-  that directory, or of the temporary file the key is made through, is refused as a read below media/judge is, with its own reason (Gated): the same words, links,
-  variables, recursive readers and searches, among them a search that starts at render/ or at a directory above it while the gate's state is there (the state,
-  the home directory). The renders in the rest of render/ stay readable, and ls, stat and test of the gate's state, and cd into it, stay allowed.
+Render gate state: the render gate (lib/render_gate.py) keeps its private key (STATE/render-gate/gate_ed25519), the envelopes, the intent journals and the
+  held receipt chains (STATE/render-gate/envelopes) in a private directory of its own, render-gate/ of the state (not render/, which holds the renders a
+  runtime loads), which a write is refused for as a write into the history is. A read of the key (or of the temporary file it is made through) or of anything
+  else below render-gate/ is refused as a read below media/judge is, with its own reason (GateKeyed for the key, Gated for the rest): the same words, links,
+  variables, recursive readers and searches, among them a search that starts at render-gate/ or at a directory above it while the gate's state is there (the
+  state, the home directory). Unlike media/, the directory above it is the state itself, so a word with a variable after the state (STATE/$X) is not refused
+  for it. The renders in render/ stay readable, and ls, stat and test of the gate's state, and cd into render-gate/ (not below it), stay allowed.
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
@@ -4066,7 +4069,8 @@ def _protected_roots():
     installed = P.installed_tool_root()
     if installed:
         roots.add(installed)
-    roots.update(render_roots(P, home))                        # the renders, and the render gate's key, journals and held chains (lib/render_gate.py); a read of the gate's state is refused too (Gated)
+    roots.update(render_roots(P, home))                        # the renders a runtime loads
+    roots.update(gate_state_roots(P, home))                    # the render gate's key, envelopes, journals and held chains (lib/render_gate.py); a read below it is refused too (Gated)
     roots.update(providers_state_roots(P, home))
     roots.update(feature_roots(P, home))
     roots.update(state_sub("campaigns", P, home))
@@ -4124,6 +4128,12 @@ def render_roots(P=None, home=None):
     """The render/ directory of the state: where the renders of every runtime go (state/render/<project>/<runtime>: skills, tools and members as a runtime loads
     them)."""
     return state_sub("render", P, home)
+
+
+def gate_state_roots(P=None, home=None):
+    """The render-gate/ directory of the state: the render gate's private key, the envelopes, their intent journals and held receipt chains
+    (lib/render_gate.py). Written by the lead's qargi render alone; a read below it is refused too (Gated, GateKeyed)."""
+    return state_sub("render-gate", P, home)
 
 
 def providers_state_roots(P=None, home=None):
@@ -4293,6 +4303,10 @@ def refusal_text(what, dest, root):
                          "a member does not change it, propose the change in your report" % (what, dest, root))
     if root in memory_roots():
         return MemoryReason("%s on %s would change %s, a memory tier; %s" % (what, dest, root, MEMORY_NOTE))
+    if root in gate_state_roots():
+        return OwnReason("%s on %s would change %s, the render gate's state (render-gate of the state: its private key, the envelopes, their intent journals "
+                         "and held receipts); a member never reads or writes what the gate signs and verifies with: report in your task output what you need, "
+                         "and the lead runs the gate" % (what, dest, root))
     if root in render_roots():
         return ("%s on %s would change %s, the render of a project's skills, tools and members that a runtime loads; it is managed by "
                 "qargi and changed only by the lead" % (what, dest, root))
@@ -4402,15 +4416,17 @@ class Stored(Sealed):
 
 
 class Gated(Sealed):
-    """A word that reads the render gate's state (STATE/render/envelopes: the intent journals and the held receipt chains of each envelope)."""
-    WHAT = ("would read the render gate's state (render/envelopes of the state: the intent journals and the held receipt chains), or names a path there the guard "
-            "cannot read to the end; a member never reads or writes what the gate signs and verifies with: report in your task output what you need, and the lead "
-            "runs the gate")
+    """A word that reads the render gate's state (STATE/render-gate: the envelopes, the intent journals and the held receipt chains of each envelope;
+    the key has a reason of its own, GateKeyed)."""
+    WHAT = ("would read the render gate's state (render-gate of the state: the envelopes, the intent journals and the held receipt chains), or names a path there "
+            "the guard cannot read to the end; a member never reads or writes what the gate signs and verifies with: report in your task output what you need, "
+            "and the lead runs the gate")
+    PARENT = False                     # the directory above it is the state itself: STATE/$X is no word that reads the gate's state
 
 
 class GateKeyed(Gated):
-    """A word that reads the render gate's private key (STATE/render/gate_ed25519), a file of the render/ directory that also holds the renders of the runtimes."""
-    WHAT = ("would read the render gate's private key (render/gate_ed25519 of the state), or names a path there the guard cannot read to the end; "
+    """A word that reads the render gate's private key (STATE/render-gate/gate_ed25519)."""
+    WHAT = ("would read the render gate's private key (render-gate/gate_ed25519 of the state), or names a path there the guard cannot read to the end; "
             "a member never reads or writes what the gate signs and verifies with: report in your task output what you need, and the lead runs the gate")
     FILE = True
 
@@ -4419,8 +4435,8 @@ def sealed_dirs():
     """The sealed directories of the state (real paths), each with the class of its reason, the quote text first: research/quotes (the files --quotes writes),
     research/reports (each report keeps its bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), Quoted; and
     media/judge (the judge salt, mode 600, the pending files, each with the nonce and the commitment of a judge's brief, and the judge log), Judged; and
-    artifacts (the objects of the artifact store and their index), Stored; and the render gate's state: the file render/gate_ed25519 (its private key, GateKeyed)
-    and the directory render/envelopes (the intent journals and the held receipt chains, Gated), not the rest of render/, which holds the renders a runtime loads.
+    artifacts (the objects of the artifact store and their index), Stored; and the render gate's state: the file render-gate/gate_ed25519 (its private key,
+    GateKeyed, first, so that its reason is the key's) and the directory render-gate (the envelopes, the intent journals and the held receipt chains, Gated).
     Found like the other state directories (once per call)."""
     if not _SEALED:
         found = {}
@@ -4430,9 +4446,9 @@ def sealed_dirs():
             found.setdefault(q, Judged)
         for q in state_sub("artifacts"):
             found.setdefault(q, Stored)
-        for q in state_sub("render"):
-            found.setdefault(os.path.join(q, "envelopes"), Gated)
+        for q in state_sub("render-gate"):
             found.setdefault(os.path.join(q, "gate_ed25519"), GateKeyed)
+            found.setdefault(q, Gated)
         _SEALED.append(found)
     return _SEALED[0]
 
@@ -4451,7 +4467,7 @@ def holds_sealed(full):
 
 def below_sealed(full):
     """The reason class when a search that walks down from the real path full reaches a sealed directory from where it starts: the directory itself, a directory
-    below one, or the directory right above it (research/, media/, render/; not the state above artifacts/: Stored.PARENT), else None. A search that starts higher (the
+    below one, or the directory right above it (research/, media/; not the state above artifacts/ and render-gate/: PARENT), else None. A search that starts higher (the
     state, the home directory) reaches them too, unlike a search above the key's directory: the recursive checks ask holds_sealed for that."""
     return next((k for q, k in sealed_dirs().items() if inside(full, q) or (k.PARENT and full == os.path.dirname(q))), None)
 
@@ -7472,10 +7488,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return OwnReason("qargi artifact %s is the lead's: it writes or reads the lead's artifact store (STATE/artifacts), which a member never reads (qargi artifact check "
                          "of a pointer in your clone is allowed, but not through xargs); report the file in your task output and the lead imports it" % (verb or "(no verb)"))
     if area == "render":
-        # every verb of the render gate is the lead's: it signs with the lead's gate key, writes the lead's intent journal and held receipts (STATE/render),
+        # every verb of the render gate is the lead's: it signs with the lead's gate key, writes the lead's intent journal and held receipts (STATE/render-gate),
         # runs the broker command of the project's answers and spends under the owner's envelope; a verb added later is too
         return OwnReason("qargi render %s is the lead's: the render gate signs with the lead's gate key, keeps the lead's intent journal and receipts "
-                         "(STATE/render) and spends under the owner's envelope; report in your task output what should be rendered" % (verb or "(no verb)"))
+                         "(STATE/render-gate) and spends under the owner's envelope; report in your task output what should be rendered" % (verb or "(no verb)"))
     if area == "generator" and (via_xargs or verb not in GENERATOR_READ):
         # list, show and lint read a generator pack and change nothing; every other verb, and one added later, is the lead's (through xargs the verb comes from the input)
         return ("qargi generator %s changes a generator pack in the library or spends, and is not available to an agent (qargi generator list, show and lint only read and "
