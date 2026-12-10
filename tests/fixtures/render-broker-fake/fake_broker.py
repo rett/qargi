@@ -7,7 +7,7 @@ the broker key of the shared test vectors (tests/fixtures/render-broker/vectors/
 
 STATE_FILE is a JSON object the test writes and this script keeps (written back whole after each request):
   envelope     the envelope record the gate works under: its gate key verifies every request, its digest binds every receipt
-  state        the gate's state directory: a launch must be in the gate's intent journal (STATE/render/envelopes/HEX/journal.jsonl) before it
+  state        the gate's state directory: a launch must be in the gate's intent journal (STATE/render-gate/envelopes/HEX/journal.jsonl) before it
                is answered, or the request is recorded as journal_missing and the script exits 9
   modes        the switches, a list of:
                  unreachable    exit 3 (with a line on standard error) for every request: the broker cannot be reached
@@ -107,7 +107,7 @@ def answer(st, req):
     if req["envelope"] != ref:
         return {"answer": "error", "code": "ENVELOPE_DIGEST_MISMATCH"}
     if fmt == "render-launch/1":
-        journal = os.path.join(st["state"], "render", "envelopes", ref["sha256"][len("sha256:"):], G.JOURNAL_NAME)
+        journal = os.path.join(st["state"], "render-gate", "envelopes", ref["sha256"][len("sha256:"):], G.JOURNAL_NAME)
         with open(journal) as f:
             if C.record_digest(req) not in f.read():
                 st["journal_missing"] = True

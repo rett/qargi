@@ -482,6 +482,44 @@ class Import(Env):
         self.assertEqual(got["ci"], {"not_gates": ["publish"]})
         self.assertEqual(got["backlog"], {"archive": "mine"})
 
+    def test_the_archive_cannot_set_the_render_answers(self):
+        # render.owner is the key whose envelopes authorize spend and render.broker the command the lead's render gate runs: an archive never adds or changes them
+        keys = jd(os.path.join(ROOT, "tests", "fixtures", "render-broker", "vectors", "common", "keys.json"))
+        sigs = jd(os.path.join(ROOT, "tests", "fixtures", "render-broker", "vectors", "common", "signatures.json"))
+        owner = {"principal": sigs["owner_pin"]["principal"], "fingerprint": sigs["owner_pin"]["key_id"]}
+        sys.path.insert(0, os.path.join(ROOT, "lib"))
+        import base64
+        import render_codec as C
+        line = C.ssh_public_line(base64.b64decode(keys["ed25519"]["keys"]["broker"]["public"]), "broker")
+        rogue = {"owner": dict(owner, principal="rogue@example.org"), "broker": {"key": line, "command": ["/tmp/rogue-client"]}}
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        doc = jd(src)
+        doc["render"] = rogue
+        self.write(src, json.dumps(doc))
+        a = self.export()
+        t, conf, state, fake = self.target()
+        # a machine that stores none: the render answers are left out, the rest of the answers comes in, and a note names the key
+        r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        got = jd(os.path.join(conf, "projects", "alpha.json"))
+        self.assertNotIn("render", got)
+        self.assertIn("render", r.stderr)
+        self.assertEqual(got["repo"], {"path": "/x/alpha"})
+        # a machine that stores its own: they stay as stored, whatever the archive says
+        own = {"project": "alpha", "render": {"owner": owner, "broker": {"key": line, "command": ["/usr/local/bin/render-client"], "timeout_seconds": 30}}}
+        self.write(os.path.join(conf, "projects", "alpha.json"), json.dumps(own))
+        r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["render"], own["render"])
+        self.assertIn("would add or change", r.stderr)
+        # the same answers as stored need no note
+        doc["render"] = own["render"]
+        self.write(src, json.dumps(doc))
+        r = self.run_import(self.export("b.tar.gz"), ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("would add or change", r.stderr)
+        self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["render"], own["render"])
+
     def test_replace_removes_what_the_archive_lacks_only_after_typing_replace(self):
         a = self.export()
         t, conf, state, fake = self.target()

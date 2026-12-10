@@ -5,7 +5,7 @@ each intent before its first launch and audits every receipt; the broker holds t
 
   render_verbs.py key                                   the gate's public key line and key id: what the owner names in an envelope (gate_key)
   render_verbs.py envelope add FILE [--project P]       verify an owner-signed render-envelope/1 against render.owner, this gate's key and the
-                                                        broker key of render.broker, and keep it (STATE/render/envelopes/HEX/envelope.json)
+                                                        broker key of render.broker, and keep it (STATE/render-gate/envelopes/HEX/envelope.json)
   render_verbs.py envelope list [--project P]           the envelopes kept, each verified again, with its state
   render_verbs.py envelope show ENVELOPE [--project P]  one envelope: its terms, its state and the attempts its journal holds
   render_verbs.py launch ENVELOPE --medium NAME --spec FILE --item N --generator PACK [--project P]
@@ -138,8 +138,8 @@ def setup(project, need_broker=True):
 # ---------------------------------------------------------------------------------------------------------------------------- the envelopes kept
 
 def envelopes_dir(create):
-    """The open directory STATE/render/envelopes, or None when it is not there and CREATE is not set."""
-    with G._Dir(G.render_dir()) as root:
+    """The open directory STATE/render-gate/envelopes, or None when it is not there and CREATE is not set."""
+    with G._Dir(G.gate_dir()) as root:
         try:
             return root.sub("envelopes", create=create)
         except FileNotFoundError:
@@ -459,6 +459,9 @@ def plan_launch(env, m, mdigest, g, gdigest, body, spec_raw, item):
     mtype = lim["media_types"].get(fmt)
     if mtype not in EXT:
         raise Refused("BOUND_FORMAT", "the format %s has no media type the gate takes (image/png, image/jpeg)" % fmt)
+    if mtype not in m["produce"].get("output_media_types", []):
+        raise Refused("MEDIUM_MEDIA_TYPE", "the generator %s makes the format %s as %s, which the medium %s does not render (produce.output_media_types: %s)"
+                      % (g["name"], fmt, mtype, m["name"], ", ".join(m["produce"].get("output_media_types", [])) or "none"))
     spec_sha = C.bytes_digest(spec_raw)
     medium = {"name": m["name"], "sha256": mdigest, "spec_sha256": spec_sha}
     intent = "intent-" + hashlib.sha256("\n".join([m["name"], mdigest, spec_sha, str(item), g["name"], gdigest, gen["model"]]).encode()).hexdigest()[:24]

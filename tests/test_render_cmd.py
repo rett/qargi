@@ -381,7 +381,7 @@ class Verbs(unittest.TestCase):
         return self.qargi("launch", self.envelope["id"], "--medium", medium, "--spec", BOOK, "--item", str(item), "--generator", generator, *extra)
 
     def journal(self):
-        p = os.path.join(self.state, "render", "envelopes", C.record_digest(self.envelope)[7:], G.JOURNAL_NAME)
+        p = os.path.join(self.state, "render-gate", "envelopes", C.record_digest(self.envelope)[7:], G.JOURNAL_NAME)
         if not os.path.exists(p):
             return []                                                           # the journal is made with its first line
         with open(p) as f:
@@ -401,11 +401,41 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.stdout.splitlines()[0], self.key.public_line())
         self.assertIn("key id: %s" % self.key.key_id, r.stdout)
         self.assertNotIn("PRIVATE", r.stdout + r.stderr)
-        self.assertEqual(stat_mode(os.path.join(self.state, "render", G.KEY_NAME)), 0o600)
+        self.assertEqual(stat_mode(os.path.join(self.state, "render-gate", G.KEY_NAME)), 0o600)
+
+    def test_the_gate_works_beside_the_renders_of_the_runtimes(self):
+        """A host that has renders (STATE/render, mode 755, as qargi packs apply makes it) and no gate state yet: the gate makes its own private
+        directory, STATE/render-gate, and leaves the renders as they are."""
+        state = os.path.join(self.tmp, "state2")
+        live = os.path.join(state, "render", "acme", "claude-code")
+        os.makedirs(live)
+        with open(os.path.join(live, "MANIFEST.json"), "w") as f:
+            f.write("{}\n")
+        for d in (state, os.path.join(state, "render"), os.path.dirname(live), live):
+            os.chmod(d, 0o755)
+        env = dict(self.env, QARGI_STATE=state)
+        r = self.qargi("key", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        key = G.GateKey.load_or_create(state)
+        self.assertEqual(r.stdout.splitlines()[0], key.public_line())
+        self.assertEqual(stat_mode(os.path.join(state, "render-gate")), 0o700)
+        self.assertEqual(stat_mode(os.path.join(state, "render-gate", G.KEY_NAME)), 0o600)
+        rec = envelope_for(key, generator=dict(ENVELOPE["generator"], pack_sha256=self.flux))
+        path = os.path.join(self.tmp, "envelope-state2.json")
+        with open(path, "w") as f:
+            json.dump(rec, f)
+        r = self.qargi("envelope", "add", path, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.qargi("envelope", "list", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(C.record_digest(rec)[7:19], r.stdout)
+        self.assertEqual(os.listdir(os.path.join(state, "render")), ["acme"])
+        self.assertEqual(os.listdir(live), ["MANIFEST.json"])
+        self.assertEqual(stat_mode(os.path.join(state, "render")), 0o755)
 
     def test_envelope_add_list_show(self):
         hexd = C.record_digest(self.envelope)[7:]
-        kept = os.path.join(self.state, "render", "envelopes", hexd, "envelope.json")
+        kept = os.path.join(self.state, "render-gate", "envelopes", hexd, "envelope.json")
         with open(kept, "rb") as f:
             self.assertEqual(f.read(), C.canonical(self.envelope))
         r = self.run_ok("envelope", "list")
@@ -440,7 +470,7 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("OWNER_PRINCIPAL", r.stderr)
         self.answers({"owner": OWNER, "broker": broker_answer(self.fake.command())})
-        self.assertEqual(len(os.listdir(os.path.join(self.state, "render", "envelopes"))), 1)
+        self.assertEqual(len(os.listdir(os.path.join(self.state, "render-gate", "envelopes"))), 1)
 
     def test_a_project_without_the_answers_is_told_what_to_set(self):
         self.answers(None)
@@ -504,6 +534,12 @@ class Verbs(unittest.TestCase):
         chk = subprocess.run([QARGI, "artifact", "check", ptr_path], capture_output=True, text=True, env=self.env, cwd=self.repo)
         self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
         self.assertIn("format       pass  1024x1024", chk.stdout)
+        # and against the medium it was rendered for: storybook's spec is JSON, and it renders PNG and JPEG images (produce.output_media_types)
+        chk = subprocess.run([QARGI, "artifact", "check", ptr_path, "--medium", "storybook"], capture_output=True, text=True, env=self.env, cwd=self.repo)
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+        self.assertRegex(chk.stdout, r"(?m)^media-type +pass")
+        self.assertRegex(chk.stdout, r"(?m)^dimensions +pass")
+        self.assertRegex(chk.stdout, r"(?m)^state: checked")
         # the same fetch again writes the same bytes; another file in the way is never written over
         r = self.run_ok("fetch", "renv-test-0001", att, slot, "--to", out)
         self.assertIn("(present)", r.stdout)
@@ -667,6 +703,7 @@ class Verbs(unittest.TestCase):
         def no_render(m):
             del m["render"]
             del m["generator_needs"]
+            del m["produce"]["output_media_types"]
         self.library_medium("sb-none", no_render)
         self.refused("RENDER_REQUEST", medium="sb-none")
 
@@ -675,7 +712,9 @@ class Verbs(unittest.TestCase):
                  "sb-odd": (lambda m: m["render"]["request"].update(width={"const": 1000}), "BODY_INVALID", "in multiples of 16"),
                  "sb-webp": (lambda m: m["render"]["request"].update(output_format={"const": "webp"}), "BODY_INVALID", "output_format is one of jpeg, png"),
                  "sb-extra": (lambda m: m["render"]["request"].update(style={"const": 3}), "BODY_FIELD_NOT_ALLOWED", "not a request field of the generator"),
-                 "sb-short": (lambda m: m["render"]["request"].pop("num_images"), "BODY_INVALID", "requires num_images")}
+                 "sb-short": (lambda m: m["render"]["request"].pop("num_images"), "BODY_INVALID", "requires num_images"),
+                 "sb-jpeg": (lambda m: m["produce"].update(output_media_types=["image/jpeg"]), "MEDIUM_MEDIA_TYPE",
+                             "makes the format png as image/png, which the medium sb-jpeg does not render (produce.output_media_types: image/jpeg)")}
         for name, (edit, code, text) in cases.items():
             with self.subTest(name=name):
                 self.library_medium(name, edit)
@@ -717,7 +756,7 @@ class Verbs(unittest.TestCase):
         for c in ("qargi render key", "qargi render launch renv-test-0001 --medium storybook --spec b.json --item 1 --generator flux-3-1",
                   "qargi render fetch renv-test-0001 att-1 s --to images", "qargi render stop renv-test-0001", "qargi render envelope add e.json",
                   "python3 lib/render_verbs.py status renv-test-0001", "python3 /opt/q/lib/render_adapter.py", "qargi project set acme render.broker.command x",
-                  "cat %s" % os.path.join(self.state, "render", G.KEY_NAME)):
+                  "cat %s" % os.path.join(self.state, "render-gate", G.KEY_NAME)):
             r = subprocess.run([QARGI, "__guard"], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": c}, "cwd": "/"}), capture_output=True,
                                text=True, env=self.env)
             self.assertNotEqual(r.returncode, 0, c)

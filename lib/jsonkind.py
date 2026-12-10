@@ -87,7 +87,7 @@ WRITE_TARGETS = {
     "research-cache": "$QARGI_STATE/research/cache/ (the typed values of each page fetched) and the request log $QARGI_STATE/research/fetch.log, mode 600 in directories of mode 700",
     "judge-log": "one line appended to $QARGI_STATE/media/judge/judged.jsonl, the lead's judge log (mode 600, in directories of mode 700)",
     "artifact-store": "an object of the artifact store $QARGI_STATE/artifacts (mode 400, linked into place, never over a file) and one line appended to its index, index.jsonl",
-    "render-gate": "the render gate's state: its key $QARGI_STATE/render/gate_ed25519 (made on first use, mode 600) and, under $QARGI_STATE/render/envelopes, an envelope's directory, its intent journal and its held receipts (mode 600, in directories of mode 700)",
+    "render-gate": "the render gate's state: its key $QARGI_STATE/render-gate/gate_ed25519 (made on first use, mode 600) and, under $QARGI_STATE/render-gate/envelopes, an envelope's directory, its intent journal and its held receipts (mode 600, in directories of mode 700)",
     "render-files": "the pointer DIR/SLOT.EXT.pointer.json and the production record DIR/SLOT.EXT.production.json of a fetched output, never written over another file",
 }
 

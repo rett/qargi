@@ -245,7 +245,8 @@ COMMANDS = {
                               "roles.ROLE.tools is the list of the tools a role needs beyond its apt packages, each {kind, name, ...}: kind go (name a package path, version a tag: go install NAME@VERSION), "
                               "kind binary (name the file name, version, url of the file itself, sha256 of it: downloaded to ~/.local/bin and kept only when the hash matches) and kind submodule "
                               "(name as in .gitmodules, path: checked out in each member clone by qargi local prepare). env plan lists them, env apply installs them and env check reports one that is "
-                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, render.*, git.* and review.*. render.owner ({principal, fingerprint}: the owner's pinned SSH key, which every render envelope is signed by) and render.broker ({key, command, timeout_seconds}: the broker's ssh-ed25519 public key line, the argv of the command that reaches it and its timeout, 1 to 3600 seconds, 120 when absent) are what the lead's render gate trusts and runs; project validate checks their form. "
+                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, render.*, git.* and review.*. render.owner ({principal, fingerprint}: the owner's pinned SSH key, which every render envelope is signed by) and render.broker ({key, command, timeout_seconds}: the broker's ssh-ed25519 public key line, the argv of the command that reaches it and its timeout, 1 to 3600 seconds, 120 when absent) are what the lead's render gate trusts and runs; project validate checks their form, and a set that changes either (render, render.owner, render.broker or a key below them) "
+                              "is refused with a plan token (render-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2). "
                               "backlog.file is the markdown file of the project's backlog (qargi backlog); a path outside the repository is fine. "
                               "git.author ('Name <email>') is the author qargi review apply gives the commits it applies, and review.keep_author true keeps the member's author instead; "
                               "review.scrub (a command line or a list of words) is run by qargi review check (and by qargi review apply, unless a passing check recorded the same series) on the applied series with the range in QARGI_SCRUB_BASE and QARGI_SCRUB_TIP, and review.trailer_policy reject fails a commit with a "
@@ -259,7 +260,7 @@ COMMANDS = {
                               "The path id is refused (project-id-change, exit 1, nothing changed): the project's id is made once by qargi (qargi project id NAME) and no verb changes it. "
                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them), so a set and a project id made at the same moment both stand. "
                               "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the set waits for the lock. "
-                              + VERIFY_ENV_ANSWER + " --plan and --approved apply to this answer only (verify, verify.environment or a key below it); any other path refuses them (exit 2)."),
+                              + VERIFY_ENV_ANSWER + " --plan and --approved apply to this answer (verify, verify.environment or a key below it) and to render.owner and render.broker only; any other path refuses them (exit 2)."),
                         examples=["qargi project set acme roles.write.effort high", "qargi project set acme packs.none true", "qargi project set acme git.author 'Example Author <author@example.com>'",
                                   "qargi project set acme roles.test.tools '[{\"kind\":\"go\",\"name\":\"acme.test/ci\",\"version\":\"v1.2.0\"}]'"]),
             "unset": verb("Remove one answer", [("NAME", "project"), ("PATH", "key")], [PLAN, APPROVED],
@@ -2313,8 +2314,9 @@ COMMANDS = {
                  "names what is left out. Memory "
                  "notes go to the stores named in the project's answers. An archive's project answers never add or change models.extensions, "
                  "models.extra_runtimes, models.run_options or models.accept_no_barrier (they take a plan token and an approval: qargi provider enable, disable, accept), nor the lead's answers ci.not_gates, "
-                 "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too); an archive may keep or drop "
-                 "entries of such a list but not add or change one: the stored value stays, "
+                 "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too), nor render (render.owner, the key "
+                 "that signs the envelopes that authorize spend, and render.broker, the program the lead's render gate runs: project set takes a plan token and the owner's words for them); "
+                 "an archive may keep or drop entries of such a list but not add or change one: the stored value stays, "
                  "or the key is left out, and a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
                  "(project-id-change, exit 1, nothing imported), a file without one takes the stored id, and where no id is stored the archive's id is kept unless another stored project holds it (project-id-taken, exit 1). "
                  "The last check of the ids and the writes run under one lock of the machine's imports, so two imports at once cannot store one id under two names. "
@@ -2727,7 +2729,7 @@ COMMANDS["artifact"] = {
                        examples=["qargi artifact import out/page-1.png --media-type image/png --from-run qargi.Ab12Cd"]),
         "check": verb("Check a pointer file: its form and name, and in the lead's session the object in the store, its size and its format (read only)",
                       [("POINTER_FILE", "file")],
-                      [opt("--medium", "also check the pointer's media type against the medium's media_types and the image's width and height against the "
+                      [opt("--medium", "also check the pointer's media type against the media types the medium renders (produce.output_media_types) and the image's width and height against the "
                                        "bounds of the medium's generator_needs.constraints (the medium must be approved, as for qargi medium check)", "NAME"),
                        opt("--json", "print one document of kind qargi-artifact-check (qargi help json qargi-artifact-check) and nothing else on standard output; the exit status is the same")],
                       desc=("The pointer file is read by descriptor as import reads a file (at most 64 KiB) and checked in order: pointer (the form of kind "
@@ -2813,7 +2815,7 @@ COMMANDS["render"] = {
              "stop, and the verb exits 4. The broker is the command render.broker.command, run once per request (no shell, a fixed environment, the "
              "signed request on standard input, the answer on standard output, bounded in bytes); a command that fails, runs past "
              "render.broker.timeout_seconds or writes too much is the broker unreachable: the work waits (exit 75), and qargi render retransmit sends the "
-             "journaled launch again, byte for byte. The gate's state is STATE/render/gate_ed25519 (its private key) and STATE/render/envelopes (each "
+             "journaled launch again, byte for byte. The gate's state is STATE/render-gate/gate_ed25519 (its private key) and STATE/render-gate/envelopes (each "
              "envelope kept, its intent journal and its verified receipts), which a member's guard seals. Every verb is the lead's: a member's guard refuses "
              "them and the verbs refuse a member's run themselves (exit 2). ENVELOPE is an envelope's id or a prefix of at least 8 hex digits of its digest. "
              "Exit 0 done, 1 refused (nothing sent, or the broker refused it), 2 usage or a member's run, 4 an owner alert, 70 a document that breaks its "
@@ -2822,7 +2824,7 @@ COMMANDS["render"] = {
     "scripts": ["render_verbs.py", "render_adapter.py"],
     "verbs": {
         "key": verb("Print the gate's public key and key id, which the owner names in an envelope (made on first use; the lead's)", [],
-                    desc=("The gate's Ed25519 key is made on first use at STATE/render/gate_ed25519 (unencrypted OpenSSH format, mode 600 in a directory of "
+                    desc=("The gate's Ed25519 key is made on first use at STATE/render-gate/gate_ed25519 (unencrypted OpenSSH format, mode 600 in a directory of "
                           "mode 700; a key file that is a link, has a second name or is open to others is refused). The verb prints the public line, the key "
                           "id (SHA256:...) and the gate_key member an envelope names it with. The private part is never printed."),
                     examples=["qargi render key"]),
@@ -2831,7 +2833,7 @@ COMMANDS["render"] = {
                          desc=("add FILE reads a render-envelope/1 (at most 1 MiB, by descriptor) and verifies it: the wire rules and the closed schema "
                                "(MALFORMED), the owner's SSHSIG in the namespace render-envelope against render.owner (OWNER_SIGNATURE, OWNER_NAMESPACE, "
                                "OWNER_PRINCIPAL, OWNER_KEY), this gate's key (GATE_KEY_MISMATCH) and the broker key of render.broker (BROKER_MISMATCH). A "
-                               "verified envelope is kept in canonical form at STATE/render/envelopes/HEX/envelope.json beside its empty journal and held chain "
+                               "verified envelope is kept in canonical form at STATE/render-gate/envelopes/HEX/envelope.json beside its empty journal and held chain "
                                "(an audit line render-envelope-add). list shows each kept envelope, verified again, with its generator, expiry and state; "
                                "show ENVELOPE its terms (caps, bounds, hosts, window, credential, estimate), its state (the head, whether the envelope is "
                                "stopped, a stop of the gate not yet acknowledged, a catch-up) and each attempt its journal holds with its latest verified "
@@ -2850,7 +2852,7 @@ COMMANDS["render"] = {
                              "digest (PACK_MISMATCH), the model (MODEL_NOT_ALLOWED), the operation, the endpoint (an https origin that is a submit and a poll "
                              "host of the envelope and a host of the pack, the pack's submit path: HOST_NOT_ALLOWED), the bounds (BOUND_IMAGES, BOUND_SIZE, "
                              "BOUND_REFERENCES, BOUND_FORMAT), the unit, the per-call cap (CAP_PER_CALL) and the window (ENVELOPE_EXPIRED), and the medium's "
-                             "generator_needs (MEDIUM_BOUNDS). The declared units are the worst case the pack's derivation gives (per-image-tier/1: each "
+                             "generator_needs (MEDIUM_BOUNDS) and the media types it renders (MEDIUM_MEDIA_TYPE: the type the generator gives the format is one of produce.output_media_types). The declared units are the worst case the pack's derivation gives (per-image-tier/1: each "
                              "image counts ceil(width x height / tier pixels)). The launch binds the medium {name, its skill-manifest/1 digest, the spec's "
                              "sha256}; its intent is the same for the same item of the same spec under the same medium and generator, its attempt is new. "
                              "It is signed, journaled (fsynced and committed) and only then sent; each receipt of the answer is verified before anything is "

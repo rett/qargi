@@ -23,7 +23,10 @@
 #                                         started under, lib/suite_env.py) is compared with the one last approved, kept in the state
 #                                         (verify-env.json): a first declaration or a lower cpu_quota is plain, every other change loosens it
 #                                         and is refused with a plan token (verify-env-change-unapproved) unless --plan TOKEN --approved WORDS
-#                                         is given; init, new and attach store no file whose declaration differs from the approved one
+#                                         is given; init, new and attach store no file whose declaration differs from the approved one.
+#                                         render.owner and render.broker (the key every render envelope is signed by, and the broker's key and
+#                                         the command the gate runs) take a plan token and the owner's words for every change
+#                                         (render-answer-unapproved), and are refused in a member run
 #   project.sh unset NAME PATH [--plan T --approved W]   remove one answer: the same refusals as set (the marshal backend, the answers
 #                                         that take a plan token; the options are for verify.environment only), refused in a member run, "was: OLD" and an audit line; an answer the project needs is
 #                                         refused by validate and nothing changes. A null stored for an optional answer (git.author, gates,
@@ -942,6 +945,28 @@ verify_env_gate() {
   echo "plan token: $tok   (apply with: qargi project $verb $1 $2$([ "$verb" = set ] && echo ' VALUE') --plan $tok --approved \"<the owner's words>\")"
   return 1
 }
+# render_answer_gate NAME PATH NEWFILE: for project set of render, render.owner, render.broker or a key below them, after validate. render.owner is the key
+# every render envelope must be signed by, so it decides whose envelopes authorize spend, and render.broker is the key every receipt must be signed by and the
+# command the lead's gate runs: any change of either is refused with a plan token (render-answer-unapproved) unless --plan names it ($PLAN_ARG) and the owner's
+# words are given ($APPROVED); a set that leaves both as stored is plain. The token covers the project, the path and both answers before and after. Returns 1
+# after printing the refusal
+render_answer_gate() {
+  local q old new tok
+  q='{owner: (try .render.owner catch null), broker: (try .render.broker catch null)}'
+  old=$(jq -S -c "$q" "$PROJ_DIR/$1.json") && new=$(jq -S -c "$q" "$3") \
+    || { echo "qargi: the render answers of $1 could not be read; nothing changed" >&2; return 1; }
+  [ "$old" != "$new" ] || return 0
+  tok=$(printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$(printf '%s' "$old" | sha256sum | cut -c1-64)" "$(printf '%s' "$new" | sha256sum | cut -c1-64)" \
+        | plan_token --basis "project:name path:name old-answers:sha new-answers:sha" --verb "project set" --target "$1:$2")
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then   # an empty token is no plan: it never equals an empty --plan
+    return 0
+  fi
+  echo "qargi: render-answer-unapproved: $2 would change render.owner or render.broker of $1 (the key that signs the envelopes that authorize spend, or the broker's key and the command the lead's gate runs); it takes a plan token and the owner's words; nothing changed" >&2
+  if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this value)" >&2; fi
+  # the token is the last line of standard output, a line of its own, as for verify.environment; the refusal stays on standard error
+  echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
+  return 1
+}
 verify_env_record() { # NAME PATH VERB: after the answers are stored, the approved declaration follows them, and a loosening is audited with the owner's words
   [ "$VENV_WRITE" = 0 ] || venv_py approved set "$1" "$VENV_NEW" --by "$3" --state "$DA_STATE" >/dev/null \
     || die "$1: the answers are stored, but the approved declaration could not be recorded; the next verify refuses until it is: qargi project set $1 verify.environment JSON"
@@ -1305,12 +1330,13 @@ PY
     n=${1:-}; path=${2:-}; val=${3:-}; PLAN_ARG='' APPROVED=''
     [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project set" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
     [ -n "$path" ] && [ -n "$val" ] || usage_die "set needs NAME PATH VALUE (for example: set $n budget_cents 2500)"
-    # --plan and --approved: the token and the owner's words for a change of verify.environment that loosens it (below); no other answer takes them
+    # --plan and --approved: the token and the owner's words for a change of verify.environment that loosens it, and for a change of render.owner or
+    # render.broker (below); no other answer takes them
     shift 3
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    case $path in verify|verify.*) ;; *) [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words); $path takes neither";; esac
+    case $path in verify|verify.*|render|render.*) ;; *) [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words) and to render.owner and render.broker (every change of them does); $path takes neither";; esac
     printf '%s' "$path" | grep -Eq '^[a-z_][a-z0-9_.-]*$' || die "PATH: dotted keys such as roles.write.effort"
     case $path in *..*|*.) usage_die "PATH $path has an empty segment (two dots in a row, or a dot at the end): dotted keys such as roles.write.effort; nothing changed";; esac
     # the id of the project is made once by qargi and no verb changes it
@@ -1336,6 +1362,15 @@ PY
         *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes how the lead's whole-suite runs are started" >&2; exit 2;;
       esac
       verify_env_lock;; esac
+    # render.owner decides whose envelopes authorize spend and render.broker which program the lead's gate runs: a member run never changes them (the plan
+    # token is printed to whoever asks, so the owner's words are the barrier, and an agent's words are no one's approval); as for verify above, fail closed
+    case $path in render|render.*)
+      mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
+      case $mrc in
+        3) ;;
+        0) echo "qargi: project set of $path is not available in a member run: it changes the key the lead's render gate trusts or the program it runs; propose the value in your report" >&2; exit 2;;
+        *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes the key the lead's render gate trusts or the program it runs" >&2; exit 2;;
+      esac;; esac
     # the answers that decide what an agent may run on (extensions) and which surface may go without a read-only barrier (accept_no_barrier) are
     # changed with a plan token and an approval, by their own verbs; this verb has neither, so it refuses them (also as keys of a whole models
     # object), for every caller and always. Those verbs store them through lib/gated_answers.py, which this verb never calls and nothing a
@@ -1375,6 +1410,7 @@ PY
       | setpath($p | split("."); $v)' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
     out=$(validate "$ANS_TMP") || { echo "$out" >&2; die "that would make the project invalid; nothing changed"; }
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
+    case $path in render|render.*) render_answer_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" set;; esac
     audit_log "project:set" "$n $path (was: ${was:0:200})"

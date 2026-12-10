@@ -727,9 +727,11 @@ def cmd_check(args):
         if ptr is None:
             rows.append(row("media-type", "not-run", ["not run: the pointer file is not a pointer"], "the pointer"))
         else:
-            ok = ptr["media_type"] in medium["media_types"]
-            rows.append(row("media-type", "pass" if ok else "fail",
-                            [] if ok else ["the medium %s produces %s, not %s" % (medium["name"], ", ".join(medium["media_types"]), ptr["media_type"])], "$.media_type"))
+            out_types = medium["produce"].get("output_media_types") or []      # the types of what the medium renders, not media_types (the spec's)
+            ok = ptr["media_type"] in out_types
+            why = ("the medium %s renders %s, not %s" % (medium["name"], ", ".join(out_types), ptr["media_type"]) if out_types else
+                   "the medium %s renders no binary items: it names no produce.output_media_types" % medium["name"])
+            rows.append(row("media-type", "pass" if ok else "fail", [] if ok else [why], "$.media_type"))
         bounds = (medium.get("generator_needs") or {}).get("constraints") or {}
         if bounds:
             if width is None:

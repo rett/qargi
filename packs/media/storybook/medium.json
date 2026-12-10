@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "A picture book for young children, as text: its pages, the brief of each illustration, the narration of each page and the sheet of its characters, all invented; the illustration of a page is rendered from its brief.",
   "media_types": ["application/json"],
-  "produce": {"mode": "patch", "modality": "text", "requires_skills": [], "roles": ["write"], "spec": "book.json"},
+  "produce": {"mode": "patch", "modality": "text", "requires_skills": [], "roles": ["write"], "spec": "book.json", "output_media_types": ["image/png", "image/jpeg"]},
   "generator_needs": {"modality": "image", "unit": "images", "constraints": {"width": {"min": 512, "max": 2048}, "height": {"min": 512, "max": 2048}}},
   "render": {
     "items": "pages",
