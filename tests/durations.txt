@@ -46,6 +46,7 @@
 39 python3 tests/test_tierplan.py
 71 bash tests/test_packs_seed.sh
 123 bash tests/test_generator.sh
+6 python3 tests/test_render_gate.py
 110 bash tests/test_medium.sh
 32 bash tests/test_packs_update.sh
 8 python3 tests/test_packs_check.py
