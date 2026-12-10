@@ -2802,7 +2802,7 @@ COMMANDS["generator"] = {
 
 RENDER_PROJECT = opt("--project", "the stored project whose render answers (render.owner, render.broker) the verb reads; without it QARGI_PROJECT, else the project whose repository holds the current directory", "NAME", "project")
 COMMANDS["render"] = {
-    "summary": "The lead's render gate: send a medium's item to the render broker, verify what returns",
+    "summary": "The lead's render gate: send a medium's item to the broker, verify what returns",
     "desc": ("The lead's side of the render broker protocol (draft revision 16). The owner signs a render envelope (render-envelope/1: the generator pack, "
              "the model, the unit, caps, bounds, hosts and a validity window) with the SSH key the project pins as render.owner, naming this gate's key (qargi "
              "render key) and the broker's key (render.broker.key). The broker holds the provider's key and the one meter; qargi decides the work, signs "
@@ -2878,7 +2878,7 @@ COMMANDS["render"] = {
                             "the medium with the spec's sha256), and SLOT.EXT.pointer.json, the pointer (kind qargi-artifact-pointer) whose path is the "
                             "item's place relative to the repository that holds DIR and whose production_record_sha256 is the record's sha256. Commit both: "
                             "the image stays in the store. An audit line render-fetch records it."),
-                      examples=["qargi render fetch renv-0001 att-0123456789abcdef intent-0123456789abcdef01234567-image-1 --to images"]),
+                      examples=["qargi render fetch renv-0001 att-0123456789abcdef SLOT --to images"]),
         "retransmit": verb("Send a journaled launch again, byte for byte, after the broker could not be reached (the lead's)",
                            [("ENVELOPE", "none"), ("ATTEMPT", "none")], [RENDER_PROJECT],
                            desc=("The launch is the exact signed record the journal holds (ATTEMPT_UNKNOWN when it holds none), refused while the gate has a "
