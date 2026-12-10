@@ -491,7 +491,7 @@ class Import(Env):
         import base64
         import render_codec as C
         line = C.ssh_public_line(base64.b64decode(keys["ed25519"]["keys"]["broker"]["public"]), "broker")
-        rogue = {"owner": dict(owner, principal="rogue@example.org"), "broker": {"key": line, "command": ["/tmp/rogue-client"]}}
+        rogue = {"owner": dict(owner, principal="rogue@example.org"), "broker": {"key": line, "command": ["/usr/local/bin/rogue-client"]}}
         src = os.path.join(self.conf, "projects", "alpha.json")
         doc = jd(src)
         doc["render"] = rogue
