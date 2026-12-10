@@ -2338,6 +2338,9 @@ COMMANDS = {
                  "or the key is left out, and a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
                  "(project-id-change, exit 1, nothing imported), a file without one takes the stored id, and where no id is stored the archive's id is kept unless another stored project holds it (project-id-taken, exit 1). "
                  "The last check of the ids and the writes run under one lock of the machine's imports, so two imports at once cannot store one id under two names. "
+                 "The answers an archive may not add or change are decided again under the lock of each project's answers, just before the write, against the answers stored then: when the result "
+                 "differs from the plan's (qargi packs member-skills or provider enable, disable or accept ran meanwhile), the import is refused "
+                 "(exit 1, nothing imported), naming the project and the keys; run it again to see the new plan. "
                  "It asks at a terminal; --dry-run shows the plan without one."),
         "scripts": ["transfer.py"],
         "usage": [("FILE", "file")],

@@ -827,6 +827,47 @@ class ProjectId(Env):
         self.assertNotIn("id", got, "the id the project had before it was removed is not written back")
         self.assertEqual(got["repo"], {"path": "/x/alpha"}, "the archive's answers came in")
 
+    def test_a_gated_answer_changed_after_the_plan_refuses_the_import(self):
+        # the plan was made while this machine stored the gated answer as the archive holds it (nothing to hold back); packs member-skills alpha --disable,
+        # or provider disable, stores it off while the apply waits for the lock of the answers: the gate runs again under the lock, and since what it would
+        # write is no longer what the plan used, the import is refused with nothing written. Run again, it plans with the stored value and holds the key
+        for key, on, off in (("packs.member_skills", True, False), ("models.extensions", ["ext-a"], [])):
+            outer, inner = key.split(".")
+            src = os.path.join(self.conf, "projects", "alpha.json")
+            doc = jd(src)
+            doc[outer] = {inner: on}
+            self.write(src, json.dumps(doc))
+            a = self.export(key + ".tar.gz")
+            t, conf = self.machine(stored=ID_A)
+            path = os.path.join(conf, "projects", "alpha.json")
+            mine = jd(path)
+            mine[outer] = {inner: on}
+            self.write(path, json.dumps(mine))
+            lock = os.path.join(conf, "projects", ".alpha.lock")
+            held = self.hold(lock)
+            procs = []
+            try:
+                procs = [self.start_import(a, t, "alpha", key)]
+                self.assertTrue(hermetic.wait_lock_waiters(lock, 1, procs), "the import waits for the lock of the answers")
+                mine[outer] = {inner: off}
+                self.write(path, json.dumps(mine))       # the verb of the key, under the lock the test holds
+            finally:
+                os.close(held)
+            out, err = procs[0].communicate(timeout=60)
+            self.assertEqual(procs[0].returncode, 1, key + out + err)
+            self.assertIn("alpha", err)
+            self.assertIn(key, err)
+            self.assertIn("run the import again", err)
+            self.assertEqual(jd(path), mine, key + ": nothing was written")
+            self.assertFalse(os.path.isdir(os.path.join(t["QARGI_STATE"], "backups")), key + ": the apply did not start")
+            # run again: the plan sees the stored value, the gate holds the key and the rest of the answers comes in
+            r = self.run_import(a, t)
+            self.assertEqual(r.returncode, 0, key + r.stdout + r.stderr)
+            self.assertIn("would add or change " + key, r.stderr)
+            got = jd(path)
+            self.assertEqual(got[outer], {inner: off}, key)
+            self.assertEqual(got["repo"], {"path": "/x/alpha"}, key)
+
     def test_the_lock_of_the_imports_never_travels_in_an_export(self):
         for n in (".import-ids.lock", ".alpha.lock", ".beta.lock"):
             self.write(os.path.join(self.conf, "projects", n), "")
