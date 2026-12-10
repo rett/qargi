@@ -1074,7 +1074,8 @@ class Skills(HookCase):
         its own command with the lead's rights: project set refuses them, whole or by a dotted path, in every form the models answers are refused
         in. Look-alikes (test_commands, releases.x, sites.x, website) stay open."""
         for path in ("release", "release.preflight", "release.finish_check", "release.hotfix_preflight", "release.test_command", "release.sign.verify_command", "release.changelog.released", "release.version_file",
-                     "test_command", "env", "env.PATH", "env.acme.x", "upstream", "upstream.overlay_check", "upstream.remote", "site", "site.enabled", "site.branch", "site.config", "backlog", "backlog.file"):
+                     "test_command", "env", "env.PATH", "env.acme.x", "upstream", "upstream.overlay_check", "upstream.remote", "site", "site.enabled", "site.branch", "site.config", "backlog", "backlog.file",
+                     "render", "render.owner", "render.owner.fingerprint", "render.broker", "render.broker.command"):
             for form in ("qargi project set p %s v", "/opt/q/bin/qargi project set p %s v", "sudo qargi project set p %s v", "cd src && qargi project set p %s v",
                          "bash -c 'qargi project set p %s v'", "env FOO=1 qargi project set p %s v", "echo $(qargi project set p %s v)",
                          "./lib/project.sh set p %s v", "bash lib/project.sh set p %s v", "qargi project --x set p %s v"):
@@ -1087,7 +1088,7 @@ class Skills(HookCase):
             r = self.bash(c)
             self.assertEqual(r.returncode, 2, c)
         for c in ("qargi project set p test_commands x", "qargi project set p releases.x y", "qargi project set p environment x", "qargi project set p budget_cents 500",
-                  "qargi project set p upstreams.x y", "qargi project set p sites.x y", "qargi project set p website x", "qargi project set p backlogs.x y",
+                  "qargi project set p upstreams.x y", "qargi project set p sites.x y", "qargi project set p website x", "qargi project set p backlogs.x y", "qargi project set p renders.x y", "qargi project set p rendering x",
                   "qargi project show p", "echo qargi project set p release.preflight x", "echo qargi project set p site.enabled true"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))

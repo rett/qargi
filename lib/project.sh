@@ -705,6 +705,8 @@ if vf is not None:
             bad.extend("verify-env-invalid: verify.environment: %s" % p for p in suite_env.problems(vf["environment"]))
 import release_sign   # the signing, assets and notes answers of a release (lib/release_sign.py)
 bad.extend(release_sign.problems(c.get("release")))
+import render_adapter   # the render answers: render.owner, the owner's pinned key, and render.broker, the broker's key and command (lib/render_adapter.py)
+bad.extend(render_adapter.problems(c.get("render")))
 import release_site   # the documentation site of a release: site.enabled, site.branch, site.config (lib/release_site.py)
 bad.extend(release_site.problems(c))
 print("\n".join(bad) if bad else "ok")
