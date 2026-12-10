@@ -26,7 +26,9 @@
 #                                         is given; init, new and attach store no file whose declaration differs from the approved one.
 #                                         render.owner and render.broker (the key every render envelope is signed by, and the broker's key and
 #                                         the command the gate runs) take a plan token and the owner's words for every change
-#                                         (render-answer-unapproved), and are refused in a member run
+#                                         (render-answer-unapproved), and are refused in a member run; init, new and attach store no
+#                                         file whose render.owner or render.broker differs from the stored one (none stored: a file that has
+#                                         either), with the same code and nothing stored
 #   project.sh unset NAME PATH [--plan T --approved W]   remove one answer: the same refusals as set (the marshal backend, the answers
 #                                         that take a plan token; the options are for verify.environment only), refused in a member run, "was: OLD" and an audit line; an answer the project needs is
 #                                         refused by validate and nothing changes. A null stored for an optional answer (git.author, gates,
@@ -847,6 +849,23 @@ gated_refuse() { # NEWFILE [STOREDFILE]: says so and returns 1 when the file wou
   local bad; bad=$(gated_keys_changed "$@" | paste -sd, | sed 's/,/, /g')
   [ -z "$bad" ] || { echo "qargi: the answers would add or change $bad, which no project verb stores: they change what an agent may run on or accept a surface with no read-only barrier, so they take a plan token and an approval (qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME, and for a run option of a runtime qargi provider enable PROJECT --runtime NAME --option OPT; qargi provider accept NAME --surface S --no-barrier); leave them as they are stored, or out of the file; nothing stored" >&2; return 1; }
 }
+# render_refuse NEWFILE [STOREDFILE]: the check of render.owner and render.broker on the routes that store a whole answers file (init, new, attach, beside
+# gated_refuse). They decide whose envelopes authorize spend and which program the lead's gate runs, so only project set changes them, with a plan token and the
+# owner's words (render_answer_gate); a whole file must hold them exactly as stored (none stored, or no STOREDFILE: both compare as null, so a file that has
+# either is refused). Read as render_answer_gate reads them (a render that is not an object holds neither). Says so and returns 1 when either differs
+render_refuse() {
+  local bad n
+  [ -f "${2:-}" ] || set -- "$1" /dev/null
+  bad=$(jq -rn --slurpfile n "$1" --slurpfile s "$2" '
+    def r($x; $k): try $x.render[$k] catch null;
+    $n[0] as $a | $s[0] as $b | ["owner", "broker"][] | select(r($a; .) != r($b; .)) | "render." + .') \
+    || { echo "qargi: the render answers could not be compared with the stored ones; nothing stored" >&2; return 1; }
+  [ -n "$bad" ] || return 0
+  bad=$(paste -sd, <<<"$bad" | sed 's/,/ and /')
+  n=$(jq -r '.project // "NAME"' "$1" 2>/dev/null) || n=NAME
+  echo "qargi: render-answer-unapproved: the answers would change $bad of $n (the key that signs the envelopes that authorize spend, or the broker's key and the command the lead's gate runs), which no whole answers file stores: leave them in the file as they are stored (out of it when none is stored), and change them with qargi project set $n render.owner|render.broker VALUE, which takes a plan token and the owner's words; nothing stored" >&2
+  return 1
+}
 
 # verify.environment (the declaration a whole-suite run is started under, lib/suite_env.py) is changed by the routes that write the answers, and
 # the declaration qargi last accepted is kept apart from the answers, in the state (suite_env.py approved: STATE/verify-env.json), so that an edit
@@ -1026,6 +1045,7 @@ PY
     answers_lock "$n"      # from the read of the stored answers to the write
     [ ! -e "$PROJ_DIR/$n.json" ] || [ -n "$force" ] || die "project $n is already initialised (--force to replace)"
     gated_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
+    render_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     id_decide "$n" "$ans" "$PROJ_DIR/$n.json"
     verify_env_refuse "$ans" "$n" || exit 1
     ans_stage
@@ -1104,6 +1124,7 @@ PY
       ans_input; f=$ANS_INPUT; jq --arg u "$url" --arg d "$dep" --arg g "$gv" '.answers | .repo.url = $u | if $d == "" then . else .deployment = $d end | (($g | fromjson?) // []) as $gs | if ($gs | length) > 0 then .gates = $gs else . end' <<<"$det" > "$f"
       out=$(validate "$f") || { echo "$out" >&2; rm -f "$f"; die "the project was created but its answers are not valid; nothing stored (qargi project attach $dir --url URL)"; }
       gated_refuse "$f" || { rm -f "$f"; exit 1; }
+      render_refuse "$f" || { rm -f "$f"; exit 1; }   # the detected answers hold no render; a file that did would be refused
       answers_lock "$n"     # nothing is stored under the name: a project made meanwhile under it is looked for again, and the id is made under the lock
       [ ! -e "$PROJ_DIR/$n.json" ] || { rm -f "$f"; fail "project $n is already initialised (qargi project show $n); nothing stored"; }
       id_decide "$n" "$f" "$PROJ_DIR/$n.json" || { rm -f "$f"; exit 1; }
@@ -1225,6 +1246,7 @@ PY
     ans_input; f=$ANS_INPUT; jq . <<<"$ans" > "$f"
     out=$(validate "$f") || { echo "$out" >&2; rm -f "$f"; die "the answers are not valid; nothing stored"; }
     gated_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }
+    render_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }   # detection holds no render and --force keeps the stored one; checked all the same
     id_decide "$n" "$f" "$sf" || { rm -f "$f"; exit 1; }
     verify_env_refuse "$f" "$n" || { rm -f "$f"; exit 1; }
     mkdir -p "$PROJ_DIR" && chmod 700 "$PROJ_DIR" || { rm -f "$f"; fail "could not make $PROJ_DIR; nothing stored"; }
