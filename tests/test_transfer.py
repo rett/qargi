@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi export / import: offline, with a fake ant, real gpg in a throwaway home and scripted terminal answers."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import fcntl, hashlib, io, json, os, shutil, stat, subprocess, sys, tarfile, tempfile, unittest
+import fcntl, hashlib, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -907,8 +907,9 @@ class RoundTrip(Env):
         self.assertEqual(os.stat(script).st_mode & 0o777, 0o700)
 
     def test_an_imported_pack_origin_is_marked_restored_and_contacted_by_nothing(self):
-        """A pack record that comes back through import keeps its origin as written, marked restored (spec 3.1): update refuses it with
-        origin-unconfirmed and outdated calls it restored, before anything is fetched; the same archive again is no change."""
+        """A pack record that comes back through import keeps its origin as written, marked restored (spec 3.1), and loses its approval; the same
+        archive again is no change. Approved here (seal), update refuses it with origin-unconfirmed and outdated calls it restored, before
+        anything is fetched."""
         skill = os.path.join(self.conf, "packs/skills/example-skill")
         self.write(os.path.join(skill, "SKILL.md"), "---\nname: example-skill\ndescription: Use when testing an archive.\n---\n\n# example skill\n")
         origin = {"type": "git", "url": "https://forge.example/acme/skills.git", "ref": "main", "ref_kind": "branch", "commit": "c" * 40,
@@ -926,17 +927,121 @@ class RoundTrip(Env):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         got = jd(os.path.join(conf, "packs/skills/example-skill/.pack.json"))
         self.assertEqual(got["origin"], dict(origin, restored=True))
-        self.assertEqual({k: v for k, v in got.items() if k != "origin"}, {k: v for k, v in doc.items() if k != "origin"})
+        self.assertEqual({k: v for k, v in got.items() if k != "origin"}, {k: v for k, v in doc.items() if k not in ("origin", "sha256")})
         self.assertIn("marked restored", r.stdout)
+        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite", "--dry-run"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("change config/packs/skills/example-skill/.pack.json", r.stdout)
+        self.seal("skill", "example-skill", t)
         r = self.qargi(["packs", "outdated"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertRegex(r.stdout, r"(?m)^restored skill example-skill: restored from an archive.*--set-origin URL --ref REF")
         r = self.qargi(["skill", "update", "example-skill"], env=t)
         self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
         self.assertIn("[origin-unconfirmed] skill update: the origin of pack example-skill is restored", r.stderr + r.stdout)
-        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite", "--dry-run"], env=t)
+
+    def seal(self, kind, name, env):
+        """KIND seal NAME on the machine of ENV: the plan, then its token with the owner's words. Returns the output of the apply."""
+        r = self.qargi([kind, "seal", name], env=env)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertNotIn("change config/packs/skills/example-skill/.pack.json", r.stdout)
+        token = re.search(r"plan token: ([0-9a-f]{12})", r.stdout).group(1)
+        r = self.qargi([kind, "seal", name, "--plan", token, "--approved", "the owner reviewed it on this machine"], env=env)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        return r
+
+    def snapshot(self, kind, name, conf, state):
+        """The verified generation provisioning, packs load and the cloud render deliver a pack from (lib/packs_txn.py snapshot)."""
+        return subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "packs_txn.py"), "snapshot", kind, name, "--packs", os.path.join(conf, "packs"),
+                               "--state", state, "--conf", conf, "--verb", "packs render"], capture_output=True, text=True, env=dict(self.env, QARGI_CONF=conf, QARGI_STATE=state),
+                              cwd=self.t)
+
+    def approved_pack(self, conf, kind, name):
+        """A skill (a directory) or a tool (a file) in the library of CONF with a record that approves its content; returns the record."""
+        if kind == "skill":
+            p = os.path.join(conf, "packs/skills", name)
+            self.write(os.path.join(p, "SKILL.md"), "---\nname: %s\ndescription: Use when testing what an import approves.\n---\n\n# %s\n" % (name, name))
+            rec_file = os.path.join(p, ".pack.json")
+        else:
+            p = os.path.join(conf, "packs/tools", name + ".json")
+            self.write(p, json.dumps({"name": name, "url": "https://example.net/mcp", "vault_ids": [], "tools": {"read_item": "always_ask"}}))
+            rec_file = os.path.join(conf, "packs/tools", name + ".pack.json")
+        rec = {"kind": kind, "compatible_providers": ["any"], "exec": []}
+        self.write(rec_file, json.dumps(rec))
+        h = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py"), "hash", p], capture_output=True, text=True, env=self.env)
+        self.assertEqual(h.returncode, 0, h.stderr)
+        rec["sha256"] = h.stdout.strip()
+        self.write(rec_file, json.dumps(rec))
+        return rec
+
+    def test_an_imported_skill_or_tool_is_unapproved_until_the_owner_seals_it_here(self):
+        """The approval a skill or tool record carries in an archive was made elsewhere: import takes it out, so check and provisioning refuse the
+        pack (library-unapproved) on the target until a seal there, with its plan token and the owner's words, approves the content again."""
+        for kind, name in (("skill", "carried-skill"), ("tool", "carried-tool")):
+            self.approved_pack(self.conf, kind, name)
+            s = self.snapshot(kind, name, self.conf, self.state)
+            self.assertEqual(s.returncode, 0, s.stderr + s.stdout)
+            r = self.qargi([kind, "link", name, "--scope", "project", "--project", "alpha"])     # the links travel with the library
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        arc = os.path.join(self.t, "a.tar.gz")
+        self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
+        self.assertIn('"sha256"', self.members(arc)["config/packs/skills/carried-skill/.pack.json"].decode())
+        for mode in ("merge", "overwrite", "replace"):
+            t, conf, state, fake = self.new_target()
+            r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", mode, "--dry-run"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("carry an approval this machine did not make", r.stderr, mode)
+            r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", mode], answers=["y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("2 pack(s) came without their approval", r.stdout, mode)
+            self.assertNotIn("sha256", jd(os.path.join(conf, "packs/skills/carried-skill/.pack.json")), mode)
+            self.assertNotIn("sha256", jd(os.path.join(conf, "packs/tools/carried-tool.pack.json")), mode)
+            for kind, name in (("skill", "carried-skill"), ("tool", "carried-tool")):
+                s = self.snapshot(kind, name, conf, state)
+                self.assertNotEqual(s.returncode, 0, (mode, kind))
+                self.assertIn("library-unapproved", s.stderr + s.stdout, (mode, kind))
+        for kind, name in (("skill", "carried-skill"), ("tool", "carried-tool")):
+            r = self.qargi([kind, "check", "alpha", "build"], env=t)
+            self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+            self.assertIn("FAIL %s:%s: [library-unapproved] no approval is recorded" % (kind, name), r.stdout)
+            r = self.qargi([kind, "link", name, "--scope", "user"], env=t)
+            self.assertNotEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("library-unapproved", r.stderr + r.stdout)
+            self.seal(kind, name, t)
+            r = self.qargi([kind, "check", "alpha", "build"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("ok   %s:%s" % (kind, name), r.stdout)
+            s = self.snapshot(kind, name, conf, state)
+            self.assertEqual(s.returncode, 0, s.stderr + s.stdout)
+
+    def test_an_approval_this_machine_holds_for_the_same_content_is_kept(self):
+        """Restoring a copy of this machine's own library: a record whose approval is the one the stored record of the pack carries keeps it (the
+        content it covers was approved here), and one whose approval differs from the stored one loses it."""
+        rec = self.approved_pack(self.conf, "skill", "own-skill")
+        other = self.approved_pack(self.conf, "skill", "edited-skill")
+        arc = os.path.join(self.t, "own.tar.gz")
+        self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
+        recfile = os.path.join(self.conf, "packs/skills/edited-skill/.pack.json")
+        self.write(recfile, json.dumps(dict(other, sha256="0" * 16)))     # the stored approval of edited-skill is another one now
+        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(jd(os.path.join(self.conf, "packs/skills/own-skill/.pack.json"))["sha256"], rec["sha256"])
+        self.assertEqual(self.snapshot("skill", "own-skill", self.conf, self.state).returncode, 0)
+        self.assertNotIn("sha256", jd(recfile))
+        self.assertIn("1 pack(s) came without their approval", r.stdout)
+
+    def test_a_pack_record_that_is_not_one_json_object_refuses_the_archive(self):
+        """The library reads a record that python's parser refuses with jq (lib/packs_check.py approved_from), so a record the import cannot read
+        could carry an approval past it: such an archive is refused whole, and nothing is written."""
+        arc = os.path.join(self.t, "r.tar.gz")
+        self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
+        for bad in (b'{"kind": "skill", "sha256": "0123456789abcdef"} {}', b'["not", "an", "object"]', b'\xff{}'):
+            old = self.with_files(arc, {"config/packs/skills/odd-skill/SKILL.md": b"# odd\n", "config/packs/skills/odd-skill/.pack.json": bad})
+            t, conf, state, fake = self.new_target()
+            for extra, answers in ((["--dry-run"], None), ([], ["y"])):
+                r = self.qargi(["import", old, "--only", "config", "--project", "alpha", "--mode", "overwrite"] + extra, answers=answers, env=t)
+                self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+                self.assertIn("config/packs/skills/odd-skill/.pack.json is not one JSON object", r.stderr)
+            self.assertFalse(os.path.exists(os.path.join(conf, "packs")), bad)
 
     def test_an_export_after_an_interrupted_import_restores_no_intent_and_only_marked_records(self):
         """An import killed after its intent and its staged generation were written (lib/packs_txn.py, point staged) leaves .txn/ with an unmarked
