@@ -1106,6 +1106,50 @@ class RoundTrip(Env):
         self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
         self.assertIn("not valid for its folder", r.stderr)
 
+    def files_under(self, base):
+        """{relative path: bytes} of every file under BASE (nothing when it does not exist)."""
+        out = {}
+        for dp, _, fs in os.walk(base):
+            for f in fs:
+                with open(os.path.join(dp, f), "rb") as fh:
+                    out[os.path.relpath(os.path.join(dp, f), base)] = fh.read()
+        return out
+
+    def test_a_pack_name_another_kind_holds_refuses_the_import_and_stores_nothing(self):
+        """A pack name is unique across skills, tools, media and generators (lib/packs_txn.py taken). An archive whose skill or tool has the name of
+        a pack of another kind in the target library, or that holds one name under two kinds itself, is refused in every mode, the dry run too,
+        naming the clash, and nothing is stored: no file of the configuration or the state, no backup, no audit line."""
+        arc = os.path.join(self.t, "n.tar.gz")
+        self.assertEqual(self.qargi(["export", "--only", "config,state", "--no-encrypt", "--out", arc]).returncode, 0)
+        cases = [  # (what the target holds, the archive to import, the clash named)
+            ("packs/tools/example-skill.json", arc, "the archive's skill example-skill and the tool example-skill of this library"),
+            ("packs/media/example-skill/medium.json", arc, "the archive's skill example-skill and the medium example-skill of this library"),
+            ("packs/generators/example-tool/generator.json", arc, "the archive's tool example-tool and the generator example-tool of this library"),
+            ("packs/skills/example-tool/SKILL.md", arc, "the archive's tool example-tool and the skill example-tool of this library"),
+            (None, self.with_files(arc, {"config/packs/skills/twice/SKILL.md": b"# twice\n", "config/packs/tools/twice.json": b'{"name": "twice"}'}),
+             "the archive's skill twice and its tool twice"),
+        ]
+        for held, archive, clash in cases:
+            for mode in ("merge", "overwrite", "replace"):
+                t, conf, state, fake = self.new_target()
+                if held:
+                    self.write(os.path.join(conf, held), "{}")
+                before = (self.files_under(conf), self.files_under(state))
+                r = self.qargi(["import", archive, "--only", "config,state", "--project", "alpha", "--mode", mode, "--dry-run"], env=t)
+                self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+                self.assertIn(clash, r.stderr, (held, mode))
+                r = self.qargi(["import", archive, "--only", "config,state", "--project", "alpha", "--mode", mode], answers=["replace", "y"], env=t)
+                self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+                self.assertIn("a pack name is unique across skills, tools, media and generators", r.stderr, (held, mode))
+                self.assertIn(clash, r.stderr, (held, mode))
+                self.assertIn("Nothing was imported", r.stderr, (held, mode))
+                self.assertEqual((self.files_under(conf), self.files_under(state)), before, (held, mode))
+        # without the clash the same archive imports (the part left out with --only is not looked at)
+        t, conf, state, fake = self.new_target()
+        self.write(os.path.join(conf, "packs/tools/example-skill.json"), "{}")
+        r = self.qargi(["import", arc, "--only", "state", "--project", "alpha", "--mode", "merge"], answers=["y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
     def test_an_export_after_an_interrupted_import_restores_no_intent_and_only_marked_records(self):
         """An import killed after its intent and its staged generation were written (lib/packs_txn.py, point staged) leaves .txn/ with an unmarked
         staged record. The export reads the library under its lock, so that transaction is completed first and only published generations go

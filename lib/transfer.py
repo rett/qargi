@@ -741,6 +741,58 @@ def withhold_approvals(archive):
     return out, withheld
 
 
+NAMED_KINDS = {"skills": "skill", "tools": "tool", "media": "medium", "generators": "generator"}   # the library's folders whose names share one namespace
+
+
+def library_item(sub, name):
+    """The path in this machine's library of the pack NAME of the folder SUB (lib/packs_check.py item_path): a tool is NAME.json, the others a directory."""
+    return os.path.join(CONF, "packs", sub, name + ".json" if sub == "tools" else name)
+
+
+def archive_pack_names(archive):
+    """{(folder, name)} of the skills and tools the archive's config part holds: config/packs/skills/NAME/... and config/packs/tools/NAME.json or
+    NAME.pack.json (a record alone names its pack too)."""
+    names = set()
+    for k in archive:
+        parts = k.split("/")
+        if len(parts) < 4 or parts[:2] != ["config", "packs"]:
+            continue
+        if parts[2] == "skills":
+            names.add(("skills", parts[3]))
+        elif parts[2] == "tools" and len(parts) == 4:
+            for suf in (".pack.json", ".json"):
+                if parts[3].endswith(suf) and len(parts[3]) > len(suf):
+                    names.add(("tools", parts[3][:-len(suf)]))
+                    break
+    return names
+
+
+def name_clashes(archive):
+    """The clashes of the archive's skill and tool names with the other kinds (lib/packs_txn.py taken: a name is unique across skills, tools,
+    media and generators): ["the archive's skill X and the tool X of this library", ...]. A name the archive holds under two kinds clashes too."""
+    held = archive_pack_names(archive)
+    out = []
+    for sub, name in sorted(held):
+        for other in NAMED_KINDS:
+            if other == sub:
+                continue
+            if (other, name) in held:
+                if sub < other:
+                    out.append("the archive's %s %s and its %s %s" % (NAMED_KINDS[sub], name, NAMED_KINDS[other], name))
+            elif os.path.lexists(library_item(other, name)):
+                out.append("the archive's %s %s and the %s %s of this library" % (NAMED_KINDS[sub], name, NAMED_KINDS[other], name))
+    return out
+
+
+def refuse_clashes(archive):
+    """Stops the import, before anything is written, when the archive would put a skill or a tool in the library under a name another kind holds."""
+    clashes = name_clashes(archive)
+    if clashes:
+        die("a pack name is unique across skills, tools, media and generators, and this archive would break that: %s%s. Nothing was imported; "
+            "remove or rename one of each pair first (qargi skill|tool remove NAME), or leave the config part out with --only"
+            % ("; ".join(clashes[:5]), "; and %d more" % (len(clashes) - 5) if len(clashes) > 5 else ""))
+
+
 PROVIDER_RECORD = re.compile(r"config/packs/providers/[^/]+/\.pack\.json\Z")
 SEAL_FIELDS = ("sealed", "sha256", "approved", "executables")   # what `qargi provider seal` writes into the record of a provider, catalog or extension pack
 
@@ -1076,6 +1128,8 @@ def cmd_import(args):
     ids, refused = check_ids(archive, comps, projects)
     if refused:
         return refuse_id(refused)
+    if "config" in comps:   # a skill or tool name another kind holds stops the import (looked at again under the library lock)
+        refuse_clashes(archive)
     # the plan is shown for the archive with the stored ids, its pack origins marked restored and the approvals of its packs taken out; `archive`
     # stays as it was read, for the check under the locks
     planned, marked = mark_restored(archive)
@@ -1150,6 +1204,7 @@ def cmd_import(args):
         if any(p.startswith("config/packs/") and a in ("add", "change", "delete") for p, a, c in plan):
             os.makedirs(os.path.join(CONF, "packs"), exist_ok=True)
             locks.enter_context(library_locked(os.path.join(CONF, "packs"), True))
+            refuse_clashes(archive)
         applied, withheld = withhold_approvals(mark_restored(archive)[0])
         applied.update(ids)
         done, bdir = apply_plan(plan, applied, projects)
