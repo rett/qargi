@@ -129,7 +129,7 @@ Any of these that cannot be read exactly as expected refuses the envelope (`STAT
 | 2 | a usage error, or a member's run |
 | 4 | an owner alert: a check of the gate failed |
 | 70 | a document that breaks its registry file (nothing is written) |
-| 75 | the broker cannot be reached, or a catch-up waits on it: the work waits |
+| 75 | the broker cannot be reached, a catch-up waits on it, or a launch or retransmission was answered with no verified receipt of its attempt (a `{}`, or receipts of other attempts only): the work waits, and `qargi render status` or `retransmit` asks again |
 
 ## What comes later
 

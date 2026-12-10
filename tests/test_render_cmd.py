@@ -576,9 +576,26 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("ATTEMPT_UNKNOWN", r.stderr)
 
+    def test_an_answer_without_a_receipt_of_the_attempt_is_not_done(self):
+        empty = os.path.join(self.tmp, "empty_broker.py")
+        with open(empty, "w") as f:
+            f.write("import sys\nsys.stdin.buffer.read()\nsys.stdout.write('{}')\n")          # a JSON object with no receipts, for every request
+        self.answers({"owner": OWNER, "broker": broker_answer([sys.executable, "-I", empty], 30)})
+        r = self.launch()
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        att = self.attempt_of(r.stdout)
+        self.assertIn("no receipt of attempt %s came back" % att, r.stdout)
+        self.assertIn("no verified receipt of the attempt %s came back" % att, r.stderr)
+        self.assertNotIn("next: qargi render fetch", r.stdout)
+        self.assertEqual([l["entry"]["attempt_id"] for l in self.journal() if l["kind"] == "launch"], [att])      # journaled, so it can be sent again
+        r = self.qargi("retransmit", self.envelope["id"], att)
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertIn("no receipt of attempt %s came back" % att, r.stdout)
+
     def test_a_gap_is_filled_from_the_history(self):
         self.fake.set(modes=["gap"])
-        self.run_ok("launch", self.envelope["id"], "--medium", "storybook", "--spec", BOOK, "--item", "1", "--generator", "flux-3-1")
+        r = self.launch()
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)                 # the answer left the attempt's receipt out: not a success
         self.fake.set(modes=[])
         r = self.launch(item=2)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
