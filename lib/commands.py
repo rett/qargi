@@ -2729,7 +2729,7 @@ COMMANDS["artifact"] = {
                        examples=["qargi artifact import out/page-1.png --media-type image/png --from-run qargi.Ab12Cd"]),
         "check": verb("Check a pointer file: its form and name, and in the lead's session the object in the store, its size and its format (read only)",
                       [("POINTER_FILE", "file")],
-                      [opt("--medium", "also check the pointer's media type against the medium's media_types and the image's width and height against the "
+                      [opt("--medium", "also check the pointer's media type against the media types the medium renders (produce.output_media_types) and the image's width and height against the "
                                        "bounds of the medium's generator_needs.constraints (the medium must be approved, as for qargi medium check)", "NAME"),
                        opt("--json", "print one document of kind qargi-artifact-check (qargi help json qargi-artifact-check) and nothing else on standard output; the exit status is the same")],
                       desc=("The pointer file is read by descriptor as import reads a file (at most 64 KiB) and checked in order: pointer (the form of kind "
@@ -2852,7 +2852,7 @@ COMMANDS["render"] = {
                              "digest (PACK_MISMATCH), the model (MODEL_NOT_ALLOWED), the operation, the endpoint (an https origin that is a submit and a poll "
                              "host of the envelope and a host of the pack, the pack's submit path: HOST_NOT_ALLOWED), the bounds (BOUND_IMAGES, BOUND_SIZE, "
                              "BOUND_REFERENCES, BOUND_FORMAT), the unit, the per-call cap (CAP_PER_CALL) and the window (ENVELOPE_EXPIRED), and the medium's "
-                             "generator_needs (MEDIUM_BOUNDS). The declared units are the worst case the pack's derivation gives (per-image-tier/1: each "
+                             "generator_needs (MEDIUM_BOUNDS) and the media types it renders (MEDIUM_MEDIA_TYPE: the type the generator gives the format is one of produce.output_media_types). The declared units are the worst case the pack's derivation gives (per-image-tier/1: each "
                              "image counts ceil(width x height / tier pixels)). The launch binds the medium {name, its skill-manifest/1 digest, the spec's "
                              "sha256}; its intent is the same for the same item of the same spec under the same medium and generator, its attempt is new. "
                              "It is signed, journaled (fsynced and committed) and only then sent; each receipt of the answer is verified before anything is "

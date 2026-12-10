@@ -687,6 +687,13 @@ def lint(root, name=None):
                                                                  "or with a render section that says how the lead renders the items of the spec"))
     if "render" in medium and "generator_needs" not in medium:
         out.append(finding("render-needs-generator", "medium.json", "a render section needs generator_needs: what the trusted side's generator must offer"))
+    renders = "render" in medium or mode == "render"          # media_types is the spec's; what a medium renders is named apart, and only by one that renders
+    if renders and "output_media_types" not in medium["produce"]:
+        out.append(finding("render-output-types", "medium.json", "a medium that renders (a render section, or mode render) names the media types of what it renders in "
+                                                                 "produce.output_media_types (image/png); media_types is the spec's"))
+    if not renders and "output_media_types" in medium["produce"]:
+        out.append(finding("render-output-types", "medium.json", "produce.output_media_types are the media types of the items a medium renders: they go with a render "
+                                                                 "section or mode render"))
     for k, b in sorted(((medium.get("generator_needs") or {}).get("constraints") or {}).items()):     # the bounds qargi artifact check --medium reads
         if b["min"] > b["max"]:
             out.append(finding("schema", "medium.json", "generator_needs.constraints.%s: min %d is above max %d" % (k, b["min"], b["max"])))
@@ -1191,6 +1198,8 @@ def cmd_show(args):
         print("produce: mode %s, modality %s, spec %s, roles %s; requires skills: %s" % (pr["mode"], pr["modality"], pr["spec"], ", ".join(pr["roles"]),
                                                                                            ", ".join(pr["requires_skills"]) or "none"))
         print("media types: %s" % ", ".join(m["media_types"]))
+        if "output_media_types" in pr:
+            print("rendered media types: %s" % ", ".join(pr["output_media_types"]))
         if "generator_needs" in m:
             g = m["generator_needs"]
             print(esc("generator needs: modality %s, unit %s, constraints %s" % (g["modality"], g["unit"], json.dumps(g["constraints"], sort_keys=True))))

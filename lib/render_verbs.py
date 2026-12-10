@@ -459,6 +459,9 @@ def plan_launch(env, m, mdigest, g, gdigest, body, spec_raw, item):
     mtype = lim["media_types"].get(fmt)
     if mtype not in EXT:
         raise Refused("BOUND_FORMAT", "the format %s has no media type the gate takes (image/png, image/jpeg)" % fmt)
+    if mtype not in m["produce"].get("output_media_types", []):
+        raise Refused("MEDIUM_MEDIA_TYPE", "the generator %s makes the format %s as %s, which the medium %s does not render (produce.output_media_types: %s)"
+                      % (g["name"], fmt, mtype, m["name"], ", ".join(m["produce"].get("output_media_types", [])) or "none"))
     spec_sha = C.bytes_digest(spec_raw)
     medium = {"name": m["name"], "sha256": mdigest, "spec_sha256": spec_sha}
     intent = "intent-" + hashlib.sha256("\n".join([m["name"], mdigest, spec_sha, str(item), g["name"], gdigest, gen["model"]]).encode()).hexdigest()[:24]

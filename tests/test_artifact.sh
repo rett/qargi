@@ -226,7 +226,7 @@ run "$DA" artifact check "$T/linked.pointer.json"
 rm -rf "$T/tool/packs"; mkdir -p "$T/tool/packs/media"; cp "$ROOT/packs/skill-rules.json" "$T/tool/packs/"
 pic() { # NAME CONSTRAINTS: a render medium of PNG images with these bounds, from the fixture medium tale
   cp -r "$FX/tale" "$T/tool/packs/media/$1"
-  jq --arg n "$1" --argjson c "$2" '.name = $n | .media_types = ["image/png"] | .produce.mode = "render" | .produce.modality = "image"
+  jq --arg n "$1" --argjson c "$2" '.name = $n | .produce.output_media_types = ["image/png"] | .produce.mode = "render" | .produce.modality = "image"
     | .generator_needs = {modality: "image", unit: "images", constraints: $c}' "$FX/tale/medium.json" > "$T/tool/packs/media/$1/medium.json"
 }
 pic pic-narrow '{"width": {"min": 1, "max": 2}, "height": {"min": 1, "max": 100}}'
@@ -242,8 +242,8 @@ run "$DA" artifact check "$P" --medium pic-narrow --json
   and (.checks[] | select(.name == "dimensions") | .result == "fail" and (.findings[0].text | test("width 3 is outside 1 to 2")))' <<<"$OUT" >/dev/null; } \
   && ok "--medium: an image wider than the medium's bound fails dimensions and is not checked" || { no "medium narrow (rc=$RC)"; shown; }
 run "$DA" artifact check "$R/images/good.jpg.pointer.json" --medium pic-free
-{ [ "$RC" = 1 ] && has '^media-type +fail' && has 'produces image/png, not image/jpeg' && ! has '^dimensions '; } \
-  && ok "--medium: a media type the medium does not produce fails; a medium with no bounds has no dimensions check" || { no "medium type (rc=$RC)"; shown; }
+{ [ "$RC" = 1 ] && has '^media-type +fail' && has 'renders image/png, not image/jpeg' && ! has '^dimensions '; } \
+  && ok "--medium: a media type the medium does not render fails; a medium with no bounds has no dimensions check" || { no "medium type (rc=$RC)"; shown; }
 run "$DA" artifact check "$P" --medium nosuch
 { [ "$RC" = 1 ] && has 'no medium nosuch'; } && ok "--medium of an unknown medium exits 1" || { no "unknown medium (rc=$RC)"; shown; }
 chmod u+w "$QARGI_CONF/packs/media/pic-wide/medium.json"; jq '.description = "changed"' "$QARGI_CONF/packs/media/pic-wide/medium.json" > "$T/m.json"

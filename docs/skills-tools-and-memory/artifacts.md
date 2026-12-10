@@ -67,7 +67,7 @@ The pointer file is the item's path with `.pointer.json` added: the pointer of `
 | `store` | the store has an object of that SHA-256, a regular file of one name, and its bytes hash to it |
 | `size` | the object's size is the pointer's |
 | `format` | the bytes parse as the media type, and the width and height are reported |
-| `media-type` | with `--medium`: the medium's `media_types` include the pointer's |
+| `media-type` | with `--medium`: the media types the medium renders (`produce.output_media_types`) include the pointer's; a medium that renders nothing fails it |
 | `dimensions` | with `--medium`, when the medium declares bounds: the width and height are within them |
 
 The formats are read with Python's standard library alone:

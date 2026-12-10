@@ -534,6 +534,12 @@ class Verbs(unittest.TestCase):
         chk = subprocess.run([QARGI, "artifact", "check", ptr_path], capture_output=True, text=True, env=self.env, cwd=self.repo)
         self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
         self.assertIn("format       pass  1024x1024", chk.stdout)
+        # and against the medium it was rendered for: storybook's spec is JSON, and it renders PNG and JPEG images (produce.output_media_types)
+        chk = subprocess.run([QARGI, "artifact", "check", ptr_path, "--medium", "storybook"], capture_output=True, text=True, env=self.env, cwd=self.repo)
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+        self.assertRegex(chk.stdout, r"(?m)^media-type +pass")
+        self.assertRegex(chk.stdout, r"(?m)^dimensions +pass")
+        self.assertRegex(chk.stdout, r"(?m)^state: checked")
         # the same fetch again writes the same bytes; another file in the way is never written over
         r = self.run_ok("fetch", "renv-test-0001", att, slot, "--to", out)
         self.assertIn("(present)", r.stdout)
@@ -697,6 +703,7 @@ class Verbs(unittest.TestCase):
         def no_render(m):
             del m["render"]
             del m["generator_needs"]
+            del m["produce"]["output_media_types"]
         self.library_medium("sb-none", no_render)
         self.refused("RENDER_REQUEST", medium="sb-none")
 
@@ -705,7 +712,9 @@ class Verbs(unittest.TestCase):
                  "sb-odd": (lambda m: m["render"]["request"].update(width={"const": 1000}), "BODY_INVALID", "in multiples of 16"),
                  "sb-webp": (lambda m: m["render"]["request"].update(output_format={"const": "webp"}), "BODY_INVALID", "output_format is one of jpeg, png"),
                  "sb-extra": (lambda m: m["render"]["request"].update(style={"const": 3}), "BODY_FIELD_NOT_ALLOWED", "not a request field of the generator"),
-                 "sb-short": (lambda m: m["render"]["request"].pop("num_images"), "BODY_INVALID", "requires num_images")}
+                 "sb-short": (lambda m: m["render"]["request"].pop("num_images"), "BODY_INVALID", "requires num_images"),
+                 "sb-jpeg": (lambda m: m["produce"].update(output_media_types=["image/jpeg"]), "MEDIUM_MEDIA_TYPE",
+                             "makes the format png as image/png, which the medium sb-jpeg does not render (produce.output_media_types: image/jpeg)")}
         for name, (edit, code, text) in cases.items():
             with self.subTest(name=name):
                 self.library_medium(name, edit)

@@ -11,7 +11,7 @@
     "name": {"$ref": "#/$defs/name"},
     "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
     "description": {"type": "string", "minLength": 1, "maxLength": 400},
-    "media_types": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z]+/[a-z0-9][a-z0-9.+-]{0,60}$"}},
+    "media_types": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/media_type"}, "description": "The media types of the spec a member writes (application/json): the text that goes through the patch chain. The types of the items a medium renders are produce.output_media_types."},
     "produce": {"$ref": "#/$defs/produce"},
     "generator_needs": {"$ref": "#/$defs/generator_needs"},
     "render": {"$ref": "#/$defs/render"},
@@ -25,6 +25,7 @@
     "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,40}$"},
     "path": {"type": "string", "pattern": "^[a-z_][a-z0-9_]*(\\[\\])?(\\.[a-z_][a-z0-9_]*(\\[\\])?)*$", "description": "A field of the spec: names joined by dots, [] after a name for each item of its array (pages[].text)."},
     "date": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "media_type": {"type": "string", "pattern": "^[a-z]+/[a-z0-9][a-z0-9.+-]{0,60}$"},
     "bounds": {"type": "object", "additionalProperties": false, "required": ["min", "max"], "properties": {"min": {"type": "integer", "minimum": 1, "maximum": 65535}, "max": {"type": "integer", "minimum": 1, "maximum": 65535}}, "description": "A dimension in pixels from min to max, both included; min is at most max."},
     "produce": {
       "type": "object",
@@ -35,7 +36,8 @@
         "modality": {"enum": ["text", "image", "audio"]},
         "requires_skills": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
         "roles": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["build", "write", "review", "test"]}},
-        "spec": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,60}\\.json$", "description": "The file name of the production spec a member writes (book.json)."}
+        "spec": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,60}\\.json$", "description": "The file name of the production spec a member writes (book.json)."},
+        "output_media_types": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/media_type"}, "description": "The media types of the items the medium renders (image/png, image/jpeg): required with a render section or mode render and refused without one (render-output-types). qargi artifact check --medium checks a pointer's media type against them, and qargi render launch refuses a request whose output the generator's limits.media_types maps to a type not listed (MEDIUM_MEDIA_TYPE)."}
       }
     },
     "generator_needs": {
