@@ -62,6 +62,9 @@ The targets are a closed vocabulary (`WRITE_TARGETS` of `lib/jsonkind.py`):
 | `noticed-events` | a disposition line appended to $QARGI_STATE/events.jsonl, the events of the noticed notes |
 | `research-cache` | $QARGI_STATE/research/cache/ (the typed values of each page fetched) and the request log $QARGI_STATE/research/fetch.log, mode 600 in directories of mode 700 |
 | `judge-log` | one line appended to $QARGI_STATE/media/judge/judged.jsonl, the lead's judge log (mode 600, in directories of mode 700) |
+| `artifact-store` | an object of the artifact store $QARGI_STATE/artifacts (mode 400, linked into place, never over a file) and one line appended to its index, index.jsonl |
+| `render-gate` | the render gate's state: its key $QARGI_STATE/render/gate_ed25519 (made on first use, mode 600) and, under $QARGI_STATE/render/envelopes, an envelope's directory, its intent journal and its held receipts (mode 600, in directories of mode 700) |
+| `render-files` | the pointer DIR/SLOT.EXT.pointer.json and the production record DIR/SLOT.EXT.production.json of a fetched output, never written over another file |
 
 The forms of every kind, pinned and draft, with what each may write (`qargi help json KIND` prints the same with the `when` of each target):
 
@@ -117,6 +120,7 @@ The forms of every kind, pinned and draft, with what each may write (`qargi help
 | `qargi-medium-judge` | `medium judge-record RUN --json` | `judge-log` |
 | `qargi-artifact-pointer` | `artifact check POINTER_FILE` | nothing |
 | `qargi-artifact-check` | `artifact check POINTER_FILE --json` | nothing |
+| `qargi-render-production` | `render fetch ENVELOPE ATTEMPT SLOT --to DIR` | `audit-log`, `artifact-store`, `render-gate`, `render-files` |
 
 `qargi-setup` is on every form whose script loads `lib/lib.sh` without `DA_NOSETUP`, or runs the project load of the flow without `QARGI_DRY=1`: that is every form above but the `--no-write` ones, which set both, the refusal line, and the verbs that run natively in Python (`flow plan check`, `history`). A marshal handoff reads the shared records like a dry run does, from the cache this machine holds: it makes no lock file, no observation cache and no acceptance marks, so on a machine whose cache no `marshal status` has touched it leaves nothing behind but what the setup makes. That includes the packs library, which the render check of the packs in the note (`qargi packs check`) makes when it is missing, as any packs verb does.
 
@@ -197,6 +201,7 @@ The draft is not pinned: it has no fixtures, and its integer may be raised witho
 | `qargi-medium-judge` | 1 | `medium judge-record RUN --json` | standard output |
 | `qargi-artifact-pointer` | 1 | `artifact check POINTER_FILE` reads it; nothing prints it | none (read, never printed) |
 | `qargi-artifact-check` | 1 | `artifact check POINTER_FILE [--medium NAME] --json` | standard output |
+| `qargi-render-production` | 1 | `render fetch ENVELOPE ATTEMPT SLOT --to DIR` writes it beside a pointer; nothing prints it | none (written, never printed) |
 
 Six draft kinds of 0.3.21 are printed by the verbs of the table above: `qargi-capability` and `qargi-capability-list` (the capabilities of a project, `capability show` and `list`), `qargi-research-report` (the signals of research on one candidate, with no text a source wrote, `discover research ID --json` from the stored report), `qargi-packs-outdated` (`packs outdated`, offline from the last online check), `qargi-skill-check` (`skill lint DIR --json`, the check of a skill's front matter alone on standard output) and `qargi-checkout-inventory` (`packs check PROJECT --json`, what the runtimes read in a checkout). A verb that describes `--json` for itself in `lib/commands.py` prints its own document; the others of the research and pack verbs take the flag as any verb does and give the wrapper's object. Like every draft they have no fixtures until they are pinned.
 
@@ -229,6 +234,10 @@ The verb only reads. No file content, no credential and no path outside the libr
 ### An artifact pointer and its check
 
 A pointer (draft kind `qargi-artifact-pointer`, schema 1, since 0.3.23) is a file in the project's repository, never printed: `path` (where the item belongs, relative to the repository root), `sha256`, `size`, `media_type` (`image/png`, `image/jpeg` or `image/webp`), `production_record_sha256` (or null) and `derived_from` (digests). `qargi artifact check POINTER_FILE [--medium NAME] --json` prints the draft kind `qargi-artifact-check` (schema 1, since 0.3.23): `pointer` (`path` as the call named it, `sha256` and `bytes` of the pointer file read), `item` (the pointer's fields, or null when the file is not a pointer), `medium` (`name`, `version`, `content`, or null), `reads_store` (false in a member's run), `checks` (`pointer`, `name`, `store`, `size`, `format`, then `media-type` and `dimensions` with a medium; each `pass`, `fail` or `not-run` with its findings), `width` and `height` (from the bytes, or null), `checked`, and `judged` and `accepted`, false in this schema. The verb writes nothing. See [The artifact store](../skills-tools-and-memory/artifacts.md).
+
+### A production record
+
+`qargi render fetch ENVELOPE ATTEMPT SLOT --to DIR` writes the draft kind `qargi-render-production` (schema 1, since 0.3.23) into DIR as SLOT.EXT.production.json, beside the pointer of the output it fetched, and never prints it: `envelope` (`id` and `sha256`, the envelope the owner signed), `attempt_id`, `intent_id` and `launch_sha256` (the signed launch the gate journaled before it was sent), `receipt` (`sequence` and `sha256` of the broker's receipt that publishes the slot), `slot`, `output` (`sha256`, `size` and `media_type`, as that receipt signs them), `generator` (`pack`, `pack_sha256`, `model`) and `medium` (`name`, `sha256`, `spec_sha256`). Every field comes from what the gate verified, and the record holds no time and no path, so the same output fetched again gives the same bytes. The pointer's `production_record_sha256` is the SHA-256 of the record's bytes ([Rendering through the broker](../skills-tools-and-memory/rendering.md#fetching-an-output)).
 
 ## The refusal codes of the three verbs
 

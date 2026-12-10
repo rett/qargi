@@ -148,7 +148,7 @@ HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master a
 
 GROUPS = [
     ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
-    ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "supervise"]),
+    ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
     ("Lead and credentials", ["lead", "credential", "hook"]),
@@ -245,7 +245,7 @@ COMMANDS = {
                               "roles.ROLE.tools is the list of the tools a role needs beyond its apt packages, each {kind, name, ...}: kind go (name a package path, version a tag: go install NAME@VERSION), "
                               "kind binary (name the file name, version, url of the file itself, sha256 of it: downloaded to ~/.local/bin and kept only when the hash matches) and kind submodule "
                               "(name as in .gitmodules, path: checked out in each member clone by qargi local prepare). env plan lists them, env apply installs them and env check reports one that is "
-                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, git.* and review.*. "
+                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, render.*, git.* and review.*. render.owner ({principal, fingerprint}: the owner's pinned SSH key, which every render envelope is signed by) and render.broker ({key, command, timeout_seconds}: the broker's ssh-ed25519 public key line, the argv of the command that reaches it and its timeout, 1 to 3600 seconds, 120 when absent) are what the lead's render gate trusts and runs; project validate checks their form. "
                               "backlog.file is the markdown file of the project's backlog (qargi backlog); a path outside the repository is fine. "
                               "git.author ('Name <email>') is the author qargi review apply gives the commits it applies, and review.keep_author true keeps the member's author instead; "
                               "review.scrub (a command line or a list of words) is run by qargi review check (and by qargi review apply, unless a passing check recorded the same series) on the applied series with the range in QARGI_SCRUB_BASE and QARGI_SCRUB_TIP, and review.trailer_policy reject fails a commit with a "
@@ -2797,6 +2797,103 @@ COMMANDS["generator"] = {
                            "prints FAIL FILE [RULE] text per finding, then generator lint: ok or fail, and the refusal generator-invalid for the first finding (exit 1). "
                            "It reads the one directory and changes nothing."),
                      examples=["qargi generator lint DIR"]),
+    },
+}
+
+RENDER_PROJECT = opt("--project", "the stored project whose render answers (render.owner, render.broker) the verb reads; without it QARGI_PROJECT, else the project whose repository holds the current directory", "NAME", "project")
+COMMANDS["render"] = {
+    "summary": "The lead's render gate: send a medium's item to the broker, verify what returns",
+    "desc": ("The lead's side of the render broker protocol (draft revision 16). The owner signs a render envelope (render-envelope/1: the generator pack, "
+             "the model, the unit, caps, bounds, hosts and a validity window) with the SSH key the project pins as render.owner, naming this gate's key (qargi "
+             "render key) and the broker's key (render.broker.key). The broker holds the provider's key and the one meter; qargi decides the work, signs "
+             "each launch with its gate key, journals each intent before its first launch, and audits every receipt the broker signs: its signature, its "
+             "schema, the envelope, the sequence (a gap is caught up from the broker's history, a fork stops), the journal, and output bytes against "
+             "their signed digest. A check that fails is an owner alert: the gate journals and sends a render-stop/1, prints an alert block on standard "
+             "error, writes the line render-alert to the audit log, refuses every further launch under the envelope until the broker acknowledges the "
+             "stop, and the verb exits 4. The broker is the command render.broker.command, run once per request (no shell, a fixed environment, the "
+             "signed request on standard input, the answer on standard output, bounded in bytes); a command that fails, runs past "
+             "render.broker.timeout_seconds or writes too much is the broker unreachable: the work waits (exit 75), and qargi render retransmit sends the "
+             "journaled launch again, byte for byte. The gate's state is STATE/render/gate_ed25519 (its private key) and STATE/render/envelopes (each "
+             "envelope kept, its intent journal and its verified receipts), which a member's guard seals. Every verb is the lead's: a member's guard refuses "
+             "them and the verbs refuse a member's run themselves (exit 2). ENVELOPE is an envelope's id or a prefix of at least 8 hex digits of its digest. "
+             "Exit 0 done, 1 refused (nothing sent, or the broker refused it), 2 usage or a member's run, 4 an owner alert, 70 a document that breaks its "
+             "registry file, 75 the broker cannot be reached. No real call is made yet: the transport to the broker is not agreed, and the tests drive "
+             "a fake broker. The page is docs/skills-tools-and-memory/rendering.md."),
+    "scripts": ["render_verbs.py", "render_adapter.py"],
+    "verbs": {
+        "key": verb("Print the gate's public key and key id, which the owner names in an envelope (made on first use; the lead's)", [],
+                    desc=("The gate's Ed25519 key is made on first use at STATE/render/gate_ed25519 (unencrypted OpenSSH format, mode 600 in a directory of "
+                          "mode 700; a key file that is a link, has a second name or is open to others is refused). The verb prints the public line, the key "
+                          "id (SHA256:...) and the gate_key member an envelope names it with. The private part is never printed."),
+                    examples=["qargi render key"]),
+        "envelope": verb("Keep an owner-signed envelope after verifying it, list the envelopes kept, or show one with its state (the lead's)",
+                         [("ACTION", ("add", "list", "show")), ("FILE|ENVELOPE", "file", True)], [RENDER_PROJECT],
+                         desc=("add FILE reads a render-envelope/1 (at most 1 MiB, by descriptor) and verifies it: the wire rules and the closed schema "
+                               "(MALFORMED), the owner's SSHSIG in the namespace render-envelope against render.owner (OWNER_SIGNATURE, OWNER_NAMESPACE, "
+                               "OWNER_PRINCIPAL, OWNER_KEY), this gate's key (GATE_KEY_MISMATCH) and the broker key of render.broker (BROKER_MISMATCH). A "
+                               "verified envelope is kept in canonical form at STATE/render/envelopes/HEX/envelope.json beside its empty journal and held chain "
+                               "(an audit line render-envelope-add). list shows each kept envelope, verified again, with its generator, expiry and state; "
+                               "show ENVELOPE its terms (caps, bounds, hosts, window, credential, estimate), its state (the head, whether the envelope is "
+                               "stopped, a stop of the gate not yet acknowledged, a catch-up) and each attempt its journal holds with its latest verified "
+                               "receipt. Every use of a kept envelope verifies it again against the current answers."),
+                         examples=["qargi render envelope add envelope.json", "qargi render envelope list", "qargi render envelope show renv-0001"]),
+        "launch": verb("Render one item of a spec: build its request through the medium, check it, sign, journal and send it, and verify the receipts (the lead's)",
+                       [("ENVELOPE", "none")],
+                       [opt("--medium", "the medium whose render section maps the item to the request (an approved medium of the library)", "NAME"),
+                        opt("--spec", "the spec file (read once by descriptor, no link in its path); it must pass the medium's schema and every built-in check that gates", "FILE", "file"),
+                        opt("--item", "the item of the spec to render, counted from 1 (the entry of the medium's render.items: page N of a storybook)", "N"),
+                        opt("--generator", "the generator pack the envelope names (an approved pack of the library, with the broker rules generator-rules/1)", "PACK"),
+                        RENDER_PROJECT],
+                       desc=("The request body is built from the item through the medium's render.request (a spec field within egress.allowed, or a const) and "
+                             "checked against the generator's typed request fields (closed: BODY_FIELD_NOT_ALLOWED, BODY_INVALID), then against the envelope "
+                             "as the broker would, in its order, so that no launch the broker refuses with a stop is sent: the pack and its skill-manifest/1 "
+                             "digest (PACK_MISMATCH), the model (MODEL_NOT_ALLOWED), the operation, the endpoint (an https origin that is a submit and a poll "
+                             "host of the envelope and a host of the pack, the pack's submit path: HOST_NOT_ALLOWED), the bounds (BOUND_IMAGES, BOUND_SIZE, "
+                             "BOUND_REFERENCES, BOUND_FORMAT), the unit, the per-call cap (CAP_PER_CALL) and the window (ENVELOPE_EXPIRED), and the medium's "
+                             "generator_needs (MEDIUM_BOUNDS). The declared units are the worst case the pack's derivation gives (per-image-tier/1: each "
+                             "image counts ceil(width x height / tier pixels)). The launch binds the medium {name, its skill-manifest/1 digest, the spec's "
+                             "sha256}; its intent is the same for the same item of the same spec under the same medium and generator, its attempt is new. "
+                             "It is signed, journaled (fsynced and committed) and only then sent; each receipt of the answer is verified before anything is "
+                             "printed, and the next line names the fetch of each output. A refusal here sends nothing (exit 1); a broker that cannot be "
+                             "reached leaves the launch journaled (exit 75: qargi render retransmit sends it again); a signed refusal of the broker (a cap "
+                             "reached) exits 1; a failed check is an owner alert (exit 4). An audit line render-launch records each launch."),
+                       examples=["qargi render launch renv-0001 --medium storybook --spec book.json --item 1 --generator flux-3-1"]),
+        "status": verb("Ask the broker for an attempt's receipts and verify them, or show the gate's own state of an envelope (the lead's)",
+                       [("ENVELOPE", "none"), ("ATTEMPT", "none", True)], [RENDER_PROJECT],
+                       desc=("With ATTEMPT it sends render-status/1 from the held head and prints the verified receipts (a later one is caught up from the "
+                             "history; a fork is an owner alert). Without it, it prints the gate's state of the envelope (its head, whether it is stopped, a "
+                             "stop of the gate not yet acknowledged, a catch-up) and, when a catch-up is pending, reads the broker's history to fill it. "
+                             "Exit 0, 1 for an unsigned error of the broker, 4 an owner alert, 75 when the broker cannot be reached or a catch-up waits."),
+                       examples=["qargi render status renv-0001", "qargi render status renv-0001 att-0123456789abcdef"]),
+        "fetch": verb("Fetch an output, released only once its bytes match the signed receipt, into the artifact store, and write its pointer (the lead's)",
+                      [("ENVELOPE", "none"), ("ATTEMPT", "none"), ("SLOT", "none")],
+                      [opt("--to", "the directory the pointer and the production record are written into (an existing directory, not a link)", "DIR", "dir"),
+                       RENDER_PROJECT],
+                      desc=("Asks for SLOT of ATTEMPT only when a verified receipt publishes it (else OUTPUT_UNKNOWN), and the gate releases the bytes only "
+                            "when their base64 has the length the signed size gives and they hash to the signed digest (else OUTPUT_MISMATCH, an owner "
+                            "alert). The bytes are then imported into the artifact store as qargi artifact import does (they must parse as their media type), "
+                            "and two files are written into DIR, never over another file (one that holds the same bytes is left as it is): "
+                            "SLOT.EXT.production.json, the production record (kind qargi-render-production: the envelope, the attempt, its intent, the launch "
+                            "digest, the receipt's sequence and digest, the slot, the output's sha256, size and media type, the generator pack and model and "
+                            "the medium with the spec's sha256), and SLOT.EXT.pointer.json, the pointer (kind qargi-artifact-pointer) whose path is the "
+                            "item's place relative to the repository that holds DIR and whose production_record_sha256 is the record's sha256. Commit both: "
+                            "the image stays in the store. An audit line render-fetch records it."),
+                      examples=["qargi render fetch renv-0001 att-0123456789abcdef SLOT --to images"]),
+        "retransmit": verb("Send a journaled launch again, byte for byte, after the broker could not be reached (the lead's)",
+                           [("ENVELOPE", "none"), ("ATTEMPT", "none")], [RENDER_PROJECT],
+                           desc=("The launch is the exact signed record the journal holds (ATTEMPT_UNKNOWN when it holds none), refused while the gate has a "
+                                 "stop the broker has not acknowledged (LAUNCH_REFUSED), a catch-up pending (CATCH_UP_REQUIRED) or the envelope stopped "
+                                 "(ENVELOPE_STOPPED). The broker answers a launch it has seen with its stored receipt. Exit as for launch."),
+                           examples=["qargi render retransmit renv-0001 att-0123456789abcdef"]),
+        "stop": verb("Stop an envelope: send the gate's stops the broker has not acknowledged, or raise one (the lead's)",
+                     [("ENVELOPE", "none")], [RENDER_PROJECT],
+                     desc=("When the gate holds a stop it raised that the broker has not acknowledged (after an owner alert whose stop could not be delivered), "
+                           "it sends each again, the exact record it journaled. Otherwise, unless the latest verified receipt has the envelope stopped already, "
+                           "it raises a stop of its own, render-stop/1 with the code OWNER_REQUESTED at the held head, journals it (no launch is sent under "
+                           "the envelope from then on) and sends it; the broker answers with a stop receipt QARGI_STOP, which the gate verifies. Only the "
+                           "owner lifts a stop, with a reconciliation the broker takes. Exit 0 when the broker acknowledged every stop, 1 when one is not "
+                           "acknowledged yet, 75 when it cannot be reached, 4 an owner alert. An audit line render-stop records a stop raised."),
+                     examples=["qargi render stop renv-0001"]),
     },
 }
 

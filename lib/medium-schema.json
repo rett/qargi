@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "qargi-medium-1",
   "title": "medium.json: the declaration of a qargi medium pack, schema 1",
-  "description": "A medium pack says how one kind of output beside code is produced, which evidence it needs and how the owner sees it. It is a directory in the pack library (QARGI_CONF/packs/media/NAME/), approved by content hash like a skill. lib/medium.py validates medium.json against this schema with a stdlib subset of JSON Schema (type, enum, const, pattern, required, properties, additionalProperties, items, minItems, maxItems, uniqueItems, minLength, maxLength, minimum, maximum and a local $ref) and then checks what a schema cannot say: no key anywhere looks like a credential, a cap or an acceptance the pack gives itself; mode render needs generator_needs and mode patch has none; every check names a known built-in or an executable under checks/, and every executable is a declared check; every judge has a rubric with a rubric, a judge prompt and anchors of both verdicts that the spec schema accepts; every path of the egress, review and check parameters names a field of the spec schema. Unknown fields are refused at every level.",
+  "description": "A medium pack says how one kind of output beside code is produced, which evidence it needs and how the owner sees it. It is a directory in the pack library (QARGI_CONF/packs/media/NAME/), approved by content hash like a skill. lib/medium.py validates medium.json against this schema with a stdlib subset of JSON Schema (type, enum, const, pattern, required, properties, additionalProperties, items, minItems, maxItems, uniqueItems, minLength, maxLength, minimum, maximum and a local $ref) and then checks what a schema cannot say: no key anywhere looks like a credential, a cap or an acceptance the pack gives itself; mode render needs generator_needs, and so does a render section, which says how the lead renders the items of a spec (mode patch has generator_needs only with one); every check names a known built-in or an executable under checks/, and every executable is a declared check; every judge has a rubric with a rubric, a judge prompt and anchors of both verdicts that the spec schema accepts; every path of the egress, review and check parameters names a field of the spec schema. Unknown fields are refused at every level.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "name", "version", "description", "media_types", "produce", "evidence", "review", "acceptance", "egress", "rights"],
@@ -14,6 +14,7 @@
     "media_types": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z]+/[a-z0-9][a-z0-9.+-]{0,60}$"}},
     "produce": {"$ref": "#/$defs/produce"},
     "generator_needs": {"$ref": "#/$defs/generator_needs"},
+    "render": {"$ref": "#/$defs/render"},
     "evidence": {"$ref": "#/$defs/evidence"},
     "review": {"$ref": "#/$defs/review"},
     "acceptance": {"$ref": "#/$defs/acceptance"},
@@ -45,6 +46,25 @@
         "modality": {"enum": ["text", "image", "audio"]},
         "unit": {"enum": ["calls", "images", "characters", "seconds"]},
         "constraints": {"type": "object", "properties": {"width": {"$ref": "#/$defs/bounds"}, "height": {"$ref": "#/$defs/bounds"}}, "additionalProperties": false, "description": "Closed: the constraints defined so far are the bounds of an image's width and height in pixels, which qargi artifact check --medium checks against the bytes; any other field is refused, and a constraint is named here before a pack may declare it."}
+      }
+    },
+    "render": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items", "request"],
+      "description": "How qargi render launch builds a generator's request body from one item of a spec: the lead renders the items of a spec that went through the patch chain as text. Needs generator_needs. The validator also checks what a schema cannot say: request names at least one field, each a field name of the generator's request; each source is either from or const; a from path is a string or integer field of the spec within egress.allowed (render-egress), and a path through an array goes through items[] and no other array; a const for a field named in generator_needs.constraints lies within its bounds (render-request).",
+      "properties": {
+        "items": {"$ref": "#/$defs/path", "description": "The array of the spec whose entries are the items a render takes one at a time (qargi render launch --item N takes entry N, counted from 1): pages."},
+        "request": {"type": "object", "additionalProperties": {"$ref": "#/$defs/request_source"}, "description": "A generator request field (prompt, width) mapped to where its value comes from."}
+      }
+    },
+    "request_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One of: from, a spec field path (pages[].illustration_brief: the field of the item for a path through items[]); const, a value of the pack's own for an integer or enum field of the generator (1024, png). A string from the spec reaches a generator only through from, under the egress rule.",
+      "properties": {
+        "from": {"$ref": "#/$defs/path"},
+        "const": {"type": ["integer", "string"], "minLength": 1, "maxLength": 64, "minimum": -9007199254740991, "maximum": 9007199254740991}
       }
     },
     "check": {

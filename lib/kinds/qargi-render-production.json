@@ -1,0 +1,80 @@
+{
+  "registry": 2,
+  "kind": "qargi-render-production",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.23",
+  "stream": "none",
+  "verbs": ["render fetch ENVELOPE ATTEMPT SLOT --to DIR"],
+  "about": "The production record of one output the render gate fetched: how the item was made, written by `qargi render fetch` beside its pointer as DIR/SLOT.EXT.production.json (never printed, never written over another file), and named by the pointer's `production_record_sha256`, the SHA-256 of the record's bytes. Every field comes from what the gate verified: the envelope the owner signed, the attempt and its intent and launch digest from the gate's intent journal, the broker's receipt that publishes the slot (its sequence and record digest), the output as that receipt signs it, and the generator and the medium the signed launch binds. The record holds no time and no path, so fetching the same output again writes the same bytes.",
+  "writes": {
+    "render fetch ENVELOPE ATTEMPT SLOT --to DIR": [
+      {"target": "audit-log", "when": "an output is fetched (render-fetch), or a check of the gate fails (render-alert)"},
+      {"target": "artifact-store", "when": "the gate released the bytes and they parse as their media type"},
+      {"target": "render-gate", "when": "the gate is made or its key is made on first use, a receipt of the answer is verified, or a check fails and its stop is journaled"},
+      {"target": "render-files", "when": "the output is stored and DIR holds neither file, or holds each with these bytes"}
+    ]
+  },
+  "forms": {"ignore": ["--project"], "precedence": ["--to"]},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "envelope", "attempt_id", "intent_id", "launch_sha256", "receipt", "slot", "output", "generator", "medium"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-render-production"},
+      "envelope": {
+        "type": "object",
+        "required": ["id", "sha256"],
+        "description": "The owner-signed envelope the output was made under: its id and its record digest.",
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+          "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+        }
+      },
+      "attempt_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "description": "The attempt of the launch, as the gate's journal holds it."},
+      "intent_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "description": "The render intent: the same for the same item of the same spec under the same medium and generator."},
+      "launch_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "The record digest of the signed render-launch/1 the gate journaled before it was sent."},
+      "receipt": {
+        "type": "object",
+        "required": ["sequence", "sha256"],
+        "description": "The broker's latest verified receipt of the attempt, which publishes the slot: its sequence in the envelope's chain and its record digest.",
+        "properties": {
+          "sequence": {"type": "integer"},
+          "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+        }
+      },
+      "slot": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "description": "The output slot of the launch."},
+      "output": {
+        "type": "object",
+        "required": ["sha256", "size", "media_type"],
+        "description": "The output as the receipt signs it: its SHA-256 (the name of its object in the artifact store), its size in bytes and its media type.",
+        "properties": {
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "size": {"type": "integer"},
+          "media_type": {"enum": ["image/png", "image/jpeg"]}
+        }
+      },
+      "generator": {
+        "type": "object",
+        "required": ["pack", "pack_sha256", "model"],
+        "description": "The generator pack the launch named, its skill-manifest/1 digest, and the model.",
+        "properties": {
+          "pack": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+          "pack_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+          "model": {"type": "string", "x-text": true}
+        }
+      },
+      "medium": {
+        "type": "object",
+        "required": ["name", "sha256", "spec_sha256"],
+        "description": "The medium the launch bound: its name, the skill-manifest/1 digest of the pack, and the SHA-256 of the spec the item was taken from.",
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+          "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+          "spec_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.23", "change": "first draft"}]
+}

@@ -105,6 +105,8 @@ run's own clone); import, show and list, and any verb added later, are refused: 
 protected from a member's writes and reads (Artifact store below).
 Generator: `qargi generator list|show|lint` only read (GENERATOR_READ) and stay allowed; any other generator verb, and one added later, is refused (it would change
 a generator pack of the library, which is protected with the rest of it, or it spends).
+Render: every verb of `qargi render` is refused, and lib/render_verbs.py and lib/render_adapter.py by name: the render gate signs with the lead's gate key, writes
+the lead's intent journal and held receipts (STATE/render, sealed: Gated and GateKeyed below) and runs the broker command of the project's answers.
 Release: `qargi release publish` (it creates the GitHub release of a tag), `qargi release sign` (it signs the release files with the
 lead's key), `qargi release site` (it commits the built documentation site on the lead's site branch), `qargi release assets` (it runs the
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
@@ -382,7 +384,7 @@ HANDOFF_SUBST = re.compile(r"(?:marshal(?:\.sh)?[\"']*\s+[\"']*handoff|marshal_h
 PROJECT_SET_SUBST = re.compile(r"project(?:\.sh)?[\"']*\s+[\"']*set[\"']*\s")   # `project set ... $(...)`: the substitution may produce a models path, and splitting it off hides that
 AUDIT_SUBST = re.compile(r"packs_audit\.py[\"']*")   # `packs_audit.py ... $(...)`: the substitution may produce `store`, and splitting it off hides that
 UNREADABLE = "$`{}*?[]"                                     # in a word: a variable, a substitution, a brace or a glob builds it, so the guard cannot read what it is
-EXECUTED_ANSWERS = ("release", "test_command", "gates", "env", "upstream", "site", "backlog", "ci", "methodology_accepted", "verify")   # the answers the lead later runs, passes to a process, fetches from or builds from (release site), or decides with (ci.not_gates takes a CI job out of the gate comparison, methodology_accepted a deviation out of the open ones, verify.environment is the environment the lead's whole-suite runs start under and a loosening of it takes the owner's words): a member may not set them (project set)
+EXECUTED_ANSWERS = ("release", "test_command", "gates", "env", "upstream", "site", "backlog", "ci", "methodology_accepted", "verify", "render")   # the answers the lead later runs, passes to a process, fetches from or builds from (release site), or decides with (ci.not_gates takes a CI job out of the gate comparison, methodology_accepted a deviation out of the open ones, verify.environment is the environment the lead's whole-suite runs start under and a loosening of it takes the owner's words, render the owner's pinned key the render gate trusts and the broker's key and command it runs): a member may not set them (project set)
 PROFILE_RUNTIME_PATH = re.compile(r"profiles|profiles\.[^.]+|profiles\.[^.]+\.runtime(?:\..*)?")   # profiles.<name>.runtime: which runtime a profile's member runs on (it selects among the runtimes the owner approved); a whole profile, or all of them, holds it
 ROLE_TOOLS_PATH = re.compile(r"roles|roles\.[^.]+|roles\.[^.]+\.tools(?:\..*)?")   # roles.<role>.tools: what env apply installs and local prepare checks out; a whole role, or all of them, holds it
 IDENTITY_ANSWERS = ("git", "review")   # git.author (the author review apply gives the applied commits) and review.keep_author (keep the member's instead): the lead's, a member may not set them (project set)
@@ -527,6 +529,9 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
 OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "medium.py", "generator.py")   # names a project may use too: only the file of the tool is the script (own_script)
 # artifact.py is qargi artifact (import, show and list are the lead's, read as AREA VERB); a project may have a file of that name too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
+# render_verbs.py is qargi render (every verb the lead's, read as AREA VERB); render_adapter.py is the broker command it runs, refused by name like
+# the other helpers behind a refused verb
+SCRIPTS = SCRIPTS + ("render_verbs.py", "render_adapter.py")
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
@@ -7342,6 +7347,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["artifact"] + words
     if name == "generator.py":                           # qargi generator VERB runs lib/generator.py VERB: list, show and lint read
         words = ["generator"] + words
+    if name == "render_verbs.py":                        # qargi render VERB runs lib/render_verbs.py VERB: every verb is the lead's
+        words = ["render"] + words
+    if name == "render_adapter.py":                      # the broker command of the render gate: any use of it is the lead's
+        words = ["render", "adapter"]
     if name == "upgrade.sh":
         words = ["upgrade"] + words
     if name == "marshal.sh":
@@ -7462,6 +7471,11 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # check reads a pointer and, in a member's run, no store; import, show, list and any verb added later write or read the lead's store (through xargs the verb comes from the input)
         return OwnReason("qargi artifact %s is the lead's: it writes or reads the lead's artifact store (STATE/artifacts), which a member never reads (qargi artifact check "
                          "of a pointer in your clone is allowed, but not through xargs); report the file in your task output and the lead imports it" % (verb or "(no verb)"))
+    if area == "render":
+        # every verb of the render gate is the lead's: it signs with the lead's gate key, writes the lead's intent journal and held receipts (STATE/render),
+        # runs the broker command of the project's answers and spends under the owner's envelope; a verb added later is too
+        return OwnReason("qargi render %s is the lead's: the render gate signs with the lead's gate key, keeps the lead's intent journal and receipts "
+                         "(STATE/render) and spends under the owner's envelope; report in your task output what should be rendered" % (verb or "(no verb)"))
     if area == "generator" and (via_xargs or verb not in GENERATOR_READ):
         # list, show and lint read a generator pack and change nothing; every other verb, and one added later, is the lead's (through xargs the verb comes from the input)
         return ("qargi generator %s changes a generator pack in the library or spends, and is not available to an agent (qargi generator list, show and lint only read and "
@@ -7499,7 +7513,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         if path == "models" or path.startswith("models."):
             return "qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent (qargi provider enable and qargi provider accept have a plan token)" % path
         if path in EXECUTED_ANSWERS or path.startswith(tuple(a + "." for a in EXECUTED_ANSWERS)):
-            return "qargi project set of %s changes a command or an environment the lead later runs, the remote it fetches from or the site it builds (the release answers, test_command, gates, env, upstream, verify.environment, the site answers qargi release site builds from) or the file that qargi backlog done rewrites (backlog.file) and is not available to an agent: propose the value in your report" % path
+            return "qargi project set of %s changes a command or an environment the lead later runs, the remote it fetches from or the site it builds (the release answers, test_command, gates, env, upstream, verify.environment, the site answers qargi release site builds from, the render answers: the owner key the render gate trusts and the broker command it runs) or the file that qargi backlog done rewrites (backlog.file) and is not available to an agent: propose the value in your report" % path
         if path == "runs" or path.startswith("runs."):
             return "qargi project set of %s declares which refs verify and clean accept as created by a runtime (runs.owned_refs), a way round the ref check of a run, and is not available to an agent: propose the pattern in your report" % path
         if path == "packs" or path.startswith("packs."):

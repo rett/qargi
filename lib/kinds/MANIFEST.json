@@ -164,6 +164,13 @@
    }
   },
   {
+   "kind": "qargi-render-production",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "2d603e7ac82fab858565431580b7e908a3319a6fa560b77ca7a81abf50e2ad4c",
+   "frozen": {}
+  },
+  {
    "kind": "qargi-research-report",
    "status": "draft",
    "schema": 1,
