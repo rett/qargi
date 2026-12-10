@@ -105,6 +105,8 @@ run's own clone); import, show and list, and any verb added later, are refused: 
 protected from a member's writes and reads (Artifact store below).
 Generator: `qargi generator list|show|lint` only read (GENERATOR_READ) and stay allowed; any other generator verb, and one added later, is refused (it would change
 a generator pack of the library, which is protected with the rest of it, or it spends).
+Render: every verb of `qargi render` is refused, and lib/render_verbs.py and lib/render_adapter.py by name: the render gate signs with the lead's gate key, writes
+the lead's intent journal and held receipts (STATE/render, sealed: Gated and GateKeyed below) and runs the broker command of the project's answers.
 Release: `qargi release publish` (it creates the GitHub release of a tag), `qargi release sign` (it signs the release files with the
 lead's key), `qargi release site` (it commits the built documentation site on the lead's site branch), `qargi release assets` (it runs the
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
@@ -527,6 +529,9 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
 OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "medium.py", "generator.py")   # names a project may use too: only the file of the tool is the script (own_script)
 # artifact.py is qargi artifact (import, show and list are the lead's, read as AREA VERB); a project may have a file of that name too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
+# render_verbs.py is qargi render (every verb the lead's, read as AREA VERB); render_adapter.py is the broker command it runs, refused by name like
+# the other helpers behind a refused verb
+SCRIPTS = SCRIPTS + ("render_verbs.py", "render_adapter.py")
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
@@ -7342,6 +7347,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["artifact"] + words
     if name == "generator.py":                           # qargi generator VERB runs lib/generator.py VERB: list, show and lint read
         words = ["generator"] + words
+    if name == "render_verbs.py":                        # qargi render VERB runs lib/render_verbs.py VERB: every verb is the lead's
+        words = ["render"] + words
+    if name == "render_adapter.py":                      # the broker command of the render gate: any use of it is the lead's
+        words = ["render", "adapter"]
     if name == "upgrade.sh":
         words = ["upgrade"] + words
     if name == "marshal.sh":
@@ -7462,6 +7471,11 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # check reads a pointer and, in a member's run, no store; import, show, list and any verb added later write or read the lead's store (through xargs the verb comes from the input)
         return OwnReason("qargi artifact %s is the lead's: it writes or reads the lead's artifact store (STATE/artifacts), which a member never reads (qargi artifact check "
                          "of a pointer in your clone is allowed, but not through xargs); report the file in your task output and the lead imports it" % (verb or "(no verb)"))
+    if area == "render":
+        # every verb of the render gate is the lead's: it signs with the lead's gate key, writes the lead's intent journal and held receipts (STATE/render),
+        # runs the broker command of the project's answers and spends under the owner's envelope; a verb added later is too
+        return OwnReason("qargi render %s is the lead's: the render gate signs with the lead's gate key, keeps the lead's intent journal and receipts "
+                         "(STATE/render) and spends under the owner's envelope; report in your task output what should be rendered" % (verb or "(no verb)"))
     if area == "generator" and (via_xargs or verb not in GENERATOR_READ):
         # list, show and lint read a generator pack and change nothing; every other verb, and one added later, is the lead's (through xargs the verb comes from the input)
         return ("qargi generator %s changes a generator pack in the library or spends, and is not available to an agent (qargi generator list, show and lint only read and "

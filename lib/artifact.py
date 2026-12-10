@@ -516,8 +516,38 @@ def take(args, flags, switches=()):
     return words, vals, on
 
 
+def keep(data, mtype, run=None, prod=None):
+    """Import the bytes DATA of media type MTYPE into the store, as `import` does once it has read a file (and as `qargi render fetch` does with the
+    bytes the render gate checked): they must parse as MTYPE (Bad otherwise) within its bound, then, under the index's lock, a damaged index takes
+    nothing (Damaged), the object is kept (put_object) and one row is appended to the index, fsynced. Returns (new or present, the sha256, width,
+    height); OSError when the store refuses them."""
+    import fcntl
+    import history as H
+    if mtype not in LIMITS or len(data) > LIMITS[mtype]:
+        raise Bad("it is not a media type the store keeps, or is larger than its bound")
+    width, height = PARSERS[mtype](data)
+    digest = hashlib.sha256(data).hexdigest()       # the bytes parsed are the bytes kept: one buffer, hashed and written
+    root = open_store(True)
+    try:
+        fd = os.open(INDEX, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=root)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            os.fchmod(fd, 0o600)
+            parse_index(H.read_all(fd))             # a damaged index gets nothing, and no object is stored beside it
+            stored = put_object(root, digest, data)
+            row = {"schema": 1, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "sha256": digest, "size": len(data), "media_type": mtype,
+                   "width": width, "height": height, "run": run, "production_record_sha256": prod, "stored": stored}
+            H.write_all(fd, json.dumps(row, sort_keys=True, separators=(",", ":")).encode("ascii") + b"\n")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(root)
+    return stored, digest, width, height
+
+
 def cmd_import(args):
-    usage = "usage: qargi artifact import FILE --media-type T [--from-run RUN] [--production-record SHA256]"
+    usage ="usage: qargi artifact import FILE --media-type T [--from-run RUN] [--production-record SHA256]"
     words, vals, _ = take(args, ("--media-type", "--from-run", "--production-record"))
     if len(words) != 1 or "--media-type" not in vals:
         raise Usage(usage)
@@ -541,37 +571,16 @@ def cmd_import(args):
         say("artifact import: %s cannot be imported (%s); nothing was stored" % (src, e.strerror or e))
         return 1
     try:
-        width, height = PARSERS[mtype](data)
+        stored, digest, width, height = keep(data, mtype, run, prod)
     except Bad as e:
         say("artifact import: %s does not parse as %s (%s); nothing was stored" % (src, mtype, e))
         return 1
-    digest = hashlib.sha256(data).hexdigest()       # the bytes read are the bytes kept: one buffer, hashed and written
-    import fcntl
-    import history as H
-    root = None
-    try:
-        root = open_store(True)
-        fd = os.open(INDEX, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=root)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            os.fchmod(fd, 0o600)
-            parse_index(H.read_all(fd))             # a damaged index gets nothing, and no object is stored beside it
-            stored = put_object(root, digest, data)
-            row = {"schema": 1, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "sha256": digest, "size": len(data), "media_type": mtype,
-                   "width": width, "height": height, "run": run, "production_record_sha256": prod, "stored": stored}
-            H.write_all(fd, json.dumps(row, sort_keys=True, separators=(",", ":")).encode("ascii") + b"\n")
-            os.fsync(fd)
-        finally:
-            os.close(fd)
     except Damaged as e:
         say("artifact import: the index of the store (%s) is damaged at %s; nothing was stored" % (os.path.join(store_dir(), INDEX), e.text()))
         return 1
     except OSError as e:
         say("artifact import: the store %s: %s" % (store_dir(), e.strerror or e))
         return 1
-    finally:
-        if root is not None:
-            os.close(root)
     print("%s sha256 %s (%d bytes, %s %dx%d)" % ("stored" if stored == "new" else "present", digest, len(data), mtype, width, height))
     print("pointer: {\"schema\": 1, \"kind\": \"%s\", \"path\": PATH, \"sha256\": \"%s\", \"size\": %d, \"media_type\": \"%s\", "
           "\"production_record_sha256\": %s, \"derived_from\": []} in PATH%s" % (POINTER_KIND, digest, len(data), mtype, json.dumps(prod), POINTER_SUFFIX))
