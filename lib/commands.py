@@ -2294,7 +2294,8 @@ COMMANDS = {
                  "archive). It asks what to include and for an optional password; with one, the whole archive is encrypted by gpg (AES-256) and "
                  "the password never goes into a command line. It only reads, with one exception: the skill and tool library is read under its lock, and like every "
                  "verb that takes that lock the export first completes or rolls back the transaction a stopped verb left, so the archive holds one published "
-                 "generation of each pack and never the library's lock, its .txn/ journal or a record's temporary file."),
+                 "generation of each pack and never the library's lock, its .txn/ journal or a record's temporary file. The library's medium and generator "
+                 "packs are left out, with a note: a medium or a generator enters a library only through qargi packs seed."),
         "scripts": ["transfer.py"],
         "usage": [],
         "opts": [opt("--project", "only these projects, comma separated (default: ask, or all)", "NAMES", "project"),
@@ -2313,7 +2314,8 @@ COMMANDS = {
                  "untrusted data: names and checksums are verified. Definitions are restored as files only (rebuild with provision). The origin of a pack record it brings is kept as written "
                  "and marked restored: qargi skill|tool update and packs outdated --online contact it only once --set-origin confirms one. The pack library is "
                  "written under its lock, and its transaction (the lock, the intents and staged records of .txn/, a record's temporary file) is never restored: a note "
-                 "names what is left out. Memory "
+                 "names what is left out. Nor is a medium or generator pack (packs/media/, packs/generators/) restored, changed or removed, "
+                 "whatever its record approves: a note names what is left out, and qargi packs seed brings in the ones qargi ships. Memory "
                  "notes go to the stores named in the project's answers. An archive's project answers never add or change models.extensions, "
                  "models.extra_runtimes, models.run_options or models.accept_no_barrier (they take a plan token and an approval: qargi provider enable, disable, accept), nor the lead's answers ci.not_gates, "
                  "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too), nor render (render.owner, the key "

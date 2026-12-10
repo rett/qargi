@@ -988,6 +988,106 @@ class RoundTrip(Env):
             r = self.qargi(["packs", "outdated"], env=t)   # takes the library lock: a recovery would publish here
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
+    def approve(self, conf, sub, name, kind):
+        """The shipped pack packs/SUB/NAME in the library of CONF, with a record that approves its content."""
+        d = os.path.join(conf, "packs", sub, name)
+        shutil.copytree(os.path.join(ROOT, "packs", sub, name), d)
+        rec = {"kind": kind, "compatible_providers": ["any"]}
+        self.write(os.path.join(d, ".pack.json"), json.dumps(rec))
+        h = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py"), "hash", d], capture_output=True, text=True, env=self.env)
+        self.assertEqual(h.returncode, 0, h.stderr)
+        rec["sha256"] = h.stdout.strip()
+        self.write(os.path.join(d, ".pack.json"), json.dumps(rec))
+
+    def approval(self, kind, name, env=None):
+        """(exit status, the approval line of KIND show NAME or None, stderr)."""
+        r = self.qargi([kind, "show", name], env=env)
+        lines = [ln for ln in r.stdout.splitlines() if ln.startswith("approval:")]
+        return r.returncode, lines[0].split(" (")[0] if lines else None, r.stderr
+
+    def with_files(self, arc, extra):
+        """The archive ARC rewritten with the files EXTRA {name: bytes} added, as an export made before media were left out would hold them."""
+        files = self.members(arc)
+        manifest = json.loads(files.pop("manifest.json"))
+        files.update(extra)
+        for k, v in extra.items():
+            manifest["files"][k] = {"sha256": hashlib.sha256(v).hexdigest(), "size": len(v), "project": None, "mode": "0600"}
+        manifest["components"]["config"] = sum(1 for k in files if k.startswith("config/"))
+        out = os.path.join(self.t, "carried.tar.gz")
+        with tarfile.open(out, "w:gz") as tf:
+            for name, data in [("manifest.json", json.dumps(manifest).encode())] + sorted(files.items()):
+                ti = tarfile.TarInfo(name); ti.size = len(data); ti.mode = 0o600; tf.addfile(ti, io.BytesIO(data))
+        return out
+
+    def library_files(self, conf, sub):
+        """{archive path: bytes} of every file under CONF/packs/SUB."""
+        base, out = os.path.join(conf, "packs"), {}
+        for dp, _, fs in os.walk(os.path.join(base, sub)):
+            for f in fs:
+                with open(os.path.join(dp, f), "rb") as fh:
+                    out["config/packs/" + os.path.relpath(os.path.join(dp, f), base)] = fh.read()
+        return out
+
+    def new_target(self):
+        for d in ("c2", "s2", "fake2"):
+            shutil.rmtree(os.path.join(self.t, d), ignore_errors=True)
+        return self.fresh_target()
+
+    def test_an_approved_medium_or_generator_never_travels_in_an_archive(self):
+        """A medium or a generator enters a library only through packs seed (media.md, generators.md). The export leaves the library's media and
+        generators out with a note; an archive that still carries them, with records that approve them, restores neither in any mode, and
+        replace neither changes nor removes the target's own: no medium or generator the archive approved is approved in the target library."""
+        for kind, sub, name in (("medium", "media", "storybook"), ("generator", "generators", "flux-3-1")):
+            self.approve(self.conf, sub, name, kind)
+            self.assertEqual(self.approval(kind, name)[:2], (0, "approval: approved"), kind)
+        arc = os.path.join(self.t, "media.tar.gz")
+        r = self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("2 medium and generator pack(s) of the library (media/storybook, generators/flux-3-1) are left out of the archive", r.stderr)
+        names = self.members(arc)
+        self.assertEqual([n for n in names if n.startswith(("config/packs/media", "config/packs/generators"))], [], sorted(names))
+        self.assertIn("config/packs/skills/example-skill/.pack.json", names)
+        # an archive that carries them anyway, approved: an export made before they were left out, or one made by hand
+        carried = dict(self.library_files(self.conf, "media"), **self.library_files(self.conf, "generators"))
+        self.assertIn("config/packs/media/storybook/.pack.json", carried)
+        self.assertIn("config/packs/generators/flux-3-1/.pack.json", carried)
+        old = self.with_files(arc, carried)
+        for mode in ("merge", "overwrite", "replace"):
+            t, conf, state, fake = self.new_target()
+            self.write(os.path.join(conf, "packs/skills/local-only/SKILL.md"), "# a skill of the target alone\n")   # replace removes it
+            r = self.qargi(["import", old, "--only", "config", "--project", "alpha", "--mode", mode, "--dry-run"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertNotIn("config/packs/media", r.stdout, mode)
+            self.assertNotIn("config/packs/generators", r.stdout, mode)
+            r = self.qargi(["import", old, "--only", "config", "--project", "alpha", "--mode", mode], answers=["replace", "y"] if mode == "replace" else ["y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("note: %d file(s) of medium and generator packs" % len(carried), r.stderr, mode)
+            self.assertIn("only through qargi packs seed", r.stderr, mode)
+            self.assertTrue(os.path.isfile(os.path.join(conf, "packs/skills/example-skill/.pack.json")), mode)
+            self.assertEqual(os.path.exists(os.path.join(conf, "packs/skills/local-only/SKILL.md")), mode != "replace", mode)
+            self.assertFalse(os.path.exists(os.path.join(conf, "packs", "media")), mode)
+            self.assertFalse(os.path.exists(os.path.join(conf, "packs", "generators")), mode)
+            for kind, name in (("medium", "storybook"), ("generator", "flux-3-1")):
+                rc, line, err = self.approval(kind, name, env=t)
+                self.assertEqual((rc, line), (1, None), (mode, kind))
+                self.assertIn("no %s %s in the library" % (kind, name), err, (mode, kind))
+        # the target's own generator (seeded there) stays as it is: an archive's other copy, approved, neither changes nor removes it, even with replace
+        t, conf, state, fake = self.new_target()
+        self.approve(conf, "generators", "flux-3-1", "generator")
+        self.write(os.path.join(conf, "packs/skills/local-only/SKILL.md"), "# a skill of the target alone\n")
+        before = self.library_files(conf, "generators")
+        other = dict(carried)
+        other["config/packs/generators/flux-3-1/generator.json"] = carried["config/packs/generators/flux-3-1/generator.json"].replace(b"FLUX", b"FLUKS")
+        self.assertNotEqual(other["config/packs/generators/flux-3-1/generator.json"], carried["config/packs/generators/flux-3-1/generator.json"])
+        old = self.with_files(arc, other)
+        r = self.qargi(["import", old, "--only", "config", "--project", "alpha", "--mode", "replace"], answers=["replace", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("remove 1", r.stdout)
+        self.assertFalse(os.path.exists(os.path.join(conf, "packs/skills/local-only/SKILL.md")))
+        self.assertEqual(self.library_files(conf, "generators"), before)
+        self.assertFalse(os.path.exists(os.path.join(conf, "packs", "media")))
+        self.assertEqual(self.approval("generator", "flux-3-1", env=t)[:2], (0, "approval: approved"))
+
 
 class Hostile(Env):
     def archive(self, entries, manifest_files=None, fmt=1):

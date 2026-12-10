@@ -292,6 +292,17 @@ def pack_internal(rel):
     return rel == ".lock" or parts[0] == ".txn" or bool(PACK_TMP.search(parts[-1]))
 
 
+SEED_ONLY = ("media", "generators")
+
+
+def pack_seed_only(rel):
+    """True for a path of the pack library (relative to CONF/packs) under media/ or generators/. A medium or a generator enters a library only
+    through the seed of the shipped packs (docs/skills-tools-and-memory/media.md and generators.md), which approves the content qargi ships. None
+    of them is exported, restored or removed by an import: an archive's .pack.json would bring one in already approved, and a medium decides which
+    spec fields leave the machine (render.request, egress.allowed)."""
+    return rel.replace(os.sep, "/").split("/")[0] in SEED_ONLY
+
+
 @contextlib.contextmanager
 def library_locked(pk, lock):
     """With lock, the pack library at pk held under its lock (lib/packs_txn.py Library.lock: the exclusive CONF/packs/.lock, then the transaction a
@@ -317,7 +328,8 @@ def library_locked(pk, lock):
 
 def gather_local(comp, projects, lock=False):
     """{archive path: (bytes, project or None)} of the local items of a component for the given projects. lock (the export): the pack library is read
-    under its lock. Its transaction internals (pack_internal) are never gathered."""
+    under its lock. Its transaction internals (pack_internal) and its media and generators (pack_seed_only) are never gathered; the export notes
+    the media and generators it left out."""
     out, warn = {}, []
     if comp == "config":
         for p in projects:
@@ -335,16 +347,24 @@ def gather_local(comp, projects, lock=False):
                 out["config/profiles/" + f] = (read(os.path.join(pdir, f)), owner)
         pk = os.path.join(CONF, "packs")
         with library_locked(pk, lock):
+            seed_only = []   # the media and generators of the library, named in a note
+            for d in SEED_ONLY:
+                sub = os.path.join(pk, d)
+                if os.path.isdir(sub) and not os.path.islink(sub):
+                    seed_only += ["%s/%s" % (d, n) for n in sorted(os.listdir(sub))]
             for dp, ds, fs in os.walk(pk):
-                ds[:] = [d for d in ds if not pack_internal(os.path.relpath(os.path.join(dp, d), pk))]
+                ds[:] = [d for d in ds if not pack_internal(os.path.relpath(os.path.join(dp, d), pk)) and not pack_seed_only(os.path.relpath(os.path.join(dp, d), pk))]
                 for f in sorted(fs):
                     full = os.path.join(dp, f)
-                    if pack_internal(os.path.relpath(full, pk)):
+                    if pack_internal(os.path.relpath(full, pk)) or pack_seed_only(os.path.relpath(full, pk)):
                         continue
                     if os.path.isfile(full) and not os.path.islink(full):
                         out["config/packs/" + os.path.relpath(full, pk)] = (read(full), None, bool(os.stat(full).st_mode & 0o100))
                     elif os.path.islink(full):
                         warn.append("%s is a symbolic link: left out of the archive" % full)
+            if seed_only:
+                warn.append("%d medium and generator pack(s) of the library (%s) are left out of the archive: a medium or a generator enters a "
+                            "library only through qargi packs seed" % (len(seed_only), ", ".join(seed_only[:5]) + (", ..." if len(seed_only) > 5 else "")))
     elif comp == "definitions":
         inst = jload(os.path.join(CONF, "instances.json"), {})
         for name, v in sorted(inst.items()):
@@ -950,6 +970,12 @@ def cmd_import(args):
     if internal:
         print("note: %d file(s) of the pack library's transaction (its lock, .txn/ and staged records, such as %s) are left out: only published packs are restored"
               % (len(internal), internal[0][:80]), file=sys.stderr)
+    seed_only = sorted(k for k in archive if k.startswith("config/packs/") and pack_seed_only(k[len("config/packs/"):]))
+    for k in seed_only:   # a medium or a generator enters the library only through packs seed: an archive's record would bring it in approved
+        del archive[k]
+    if seed_only:
+        print("note: %d file(s) of medium and generator packs (such as %s) are left out: a medium or a generator enters the library only through "
+              "qargi packs seed, which approves the content qargi ships" % (len(seed_only), seed_only[0][:80]), file=sys.stderr)
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS]
         lead = [k for k in keys if k not in PROVIDER_KEYS]

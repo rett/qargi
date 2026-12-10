@@ -116,7 +116,7 @@ active profile is used.
 
 `qargi export` writes one archive of what you select, and `qargi import` restores it, on this machine or another:
 
-- **config**: project answers, the instance registry, profiles, the skill and tool library.
+- **config**: project answers, the instance registry, profiles, the skill and tool library. The library's medium and generator packs are not in it: a medium or a generator enters a library only through `qargi packs seed`, so export leaves them out with a note, and import never restores, changes or removes one, whatever the archive's record of it approves (an older archive that holds them gets a note naming what was left out). Run `qargi packs seed` on the new machine for the ones qargi ships.
 - **definitions**: the cloud agents, deployments and environment as they are now, read from the cloud with secret values removed. Import restores them as files; rebuild with `qargi provision`.
 - **memories**: every note of the memory and reference stores. Import writes them to the stores named in the project's answers.
 - **state**: the session tracker and the audit log (the audit log is only ever appended to).
