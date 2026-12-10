@@ -230,7 +230,7 @@ def _equal(p, q):
 def _recover_x(y, sign):
     if y >= _P:
         return None
-    x2 = (y * y - 1) * _inv(_D * y * y + 1)
+    x2 = (y * y - 1) * _inv(_D * y * y + 1) % _P
     if x2 == 0:
         return None if sign else 0
     x = pow(x2, (_P + 3) // 8, _P)
