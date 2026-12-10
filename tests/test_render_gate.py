@@ -833,6 +833,64 @@ class KeyFile(Tmp):
             msg = self.refused(G.GATE_KEY_INVALID)
             self.assertNotIn(body[:40], msg)
 
+    def test_a_key_with_a_second_name_is_refused(self):
+        G.GateKey.load_or_create(self.state)
+        os.link(self.path(), os.path.join(self.tmp, "second-name"))
+        self.assertIn("names", self.refused(G.GATE_KEY_UNSAFE))
+        os.unlink(os.path.join(self.tmp, "second-name"))
+        G.GateKey.load_or_create(self.state)
+
+    def test_a_link_above_the_render_directory_is_refused(self):
+        real = os.path.join(self.tmp, "real")
+        os.mkdir(real, 0o700)
+        os.symlink(real, os.path.join(self.tmp, "via"))
+        for state in (os.path.join(self.tmp, "via", "state"), os.path.join(self.tmp, "via")):
+            with self.assertRaises(G.GateError) as e:
+                G.GateKey.load_or_create(state)
+            self.assertEqual(e.exception.code, G.STATE_UNSAFE)
+        self.assertEqual(os.listdir(real), [])
+
+    def test_an_ancestor_others_may_write_is_refused(self):
+        os.makedirs(self.state, mode=0o700)
+        for d, mode in ((self.state, 0o770), (self.state, 0o702), (self.tmp, 0o777)):
+            os.chmod(d, mode)
+            self.refused(G.STATE_UNSAFE)
+            os.chmod(d, 0o755)
+        G.GateKey.load_or_create(self.state)
+        self.assertEqual(stat.S_IMODE(os.stat(self.state).st_mode), 0o755)
+
+    def test_a_dotdot_component_is_refused(self):
+        with self.assertRaises(G.GateError) as e:
+            G.GateKey.load_or_create(os.path.join(self.tmp, "x", "..", "state"))
+        self.assertEqual(e.exception.code, G.STATE_UNSAFE)
+
+    def test_a_relative_state_path(self):
+        cwd = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            key = G.GateKey.load_or_create("state")
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(G.GateKey.load_or_create(self.state).key_id, key.key_id)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "no /proc")
+    def test_new_directories_are_synced_in_their_parents(self):
+        calls, real = [], os.fsync
+
+        def spy(fd):
+            calls.append(os.readlink("/proc/self/fd/%d" % fd))
+            return real(fd)
+        G.os.fsync = spy
+        try:
+            key = G.GateKey.load_or_create(self.state)
+            gate = G.Gate(key, dict(ENVELOPE, gate_key=key.envelope_member()), BROKER_KEY, G.Broker(), self.state)
+            gate.close()
+        finally:
+            G.os.fsync = real
+        render = os.path.join(self.state, "render")
+        for parent in (self.tmp, self.state, render, os.path.join(render, "envelopes")):
+            self.assertIn(os.path.realpath(parent), calls)
+
     def test_an_unsafe_render_directory_is_refused(self):
         G.GateKey.load_or_create(self.state)
         d = os.path.dirname(self.path())
@@ -1105,6 +1163,13 @@ class JournalFile(Tmp):
         lines = self.read().split(b"\n")
         self.corrupt(b"\n".join([lines[0], lines[2], b""]))
 
+    def test_a_journal_with_a_second_name(self):
+        os.link(self.path, os.path.join(self.tmp, "second-name"))
+        for fn in (self.g.journal.entries, lambda: self.g.journal.record(self.launches[0])):
+            with self.assertRaises(G.GateError) as e:
+                fn()
+            self.assertEqual(e.exception.code, G.STATE_UNSAFE)
+
     def test_lines_reordered(self):
         lines = self.read().split(b"\n")
         self.corrupt(b"\n".join([lines[1], lines[0], lines[2], b""]))
@@ -1179,7 +1244,7 @@ class HeldFile(Tmp):
 
     def test_written_whole(self):
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
-        self.assertEqual(sorted(os.listdir(self.g.dir.path)), [G.HELD_NAME, G.JOURNAL_NAME, "lock"])
+        self.assertEqual(sorted(os.listdir(self.g.dir.path)), [G.HELD_NAME, G.JOURNAL_NAME])
         self.assertEqual(C.parse_record(self.data)["receipts"], self.broker.ledger)
 
     def test_truncated(self):

@@ -4,9 +4,13 @@ requests it sends, the intent journal it keeps and the receipts it verifies. A l
 so the broker is any object with one call per gate request (Broker below; the tests use a fake).
 
   GateKey.load_or_create(state)   the gate's Ed25519 key, made on first use at STATE/render/gate_ed25519 (openssh-key-v1, unencrypted,
-                                  mode 0600 in a directory of mode 0700); a key file that is a link, not a regular file, not the user's,
-                                  or open to the group or others is refused and never read. public_line() and key_id are printable; the
-                                  private part is never printed, returned or put in an exception
+                                  mode 0600 in a directory of mode 0700); a key file that is a link, has a second name, is not a regular
+                                  file, not the user's, or open to the group or others is refused and never read. public_line() and key_id
+                                  are printable; the private part is never printed, returned or put in an exception
+  the state tree                  STATE/render is reached from / one component at a time, each opened relative to its parent without
+                                  following a link (a link only root can have made is followed), each ancestor the user's or root's and
+                                  not writable by the group or others (a root-owned sticky directory such as /tmp excepted); a directory
+                                  made on the way is fsynced in its parent
   verify_envelope(...)            an owner-signed render-envelope/1: strict wire parsing, the closed schema (MALFORMED), the owner SSHSIG
                                   against the pinned principal and fingerprint (render_codec.owner_check), the envelope naming this gate
                                   key (GATE_KEY_MISMATCH) and, when pinned, the broker key (BROKER_MISMATCH)
@@ -30,6 +34,7 @@ import fcntl
 import os
 import re
 import stat
+import threading
 import time
 
 import render_codec as C
@@ -50,8 +55,9 @@ class GateError(Exception):
 
 
 # the gate's own codes (never sent to the broker)
-STATE_UNSAFE = "STATE_UNSAFE"                 # the render directory or a file in it is a link, not ours, or open to others
-GATE_KEY_UNSAFE = "GATE_KEY_UNSAFE"           # the key file is a link, not a regular file, or readable by the group or others
+STATE_UNSAFE = "STATE_UNSAFE"                 # a directory on the state path or a file in it is a link, not ours, open to others, or has
+                                              # a second name
+GATE_KEY_UNSAFE = "GATE_KEY_UNSAFE"           # the key file is a link, has a second name, is not a regular file, or is open to others
 GATE_KEY_INVALID = "GATE_KEY_INVALID"         # the key file does not hold one unencrypted Ed25519 key
 JOURNAL_CORRUPT = "JOURNAL_CORRUPT"           # a journal line does not parse, breaks the chain or is torn
 JOURNAL_CONFLICT = "JOURNAL_CONFLICT"         # an attempt already journaled with another launch
@@ -387,27 +393,101 @@ def _check_private(st, what, code=STATE_UNSAFE):
         raise GateError(code, "%s is open to the group or others (mode %o)" % (what, stat.S_IMODE(st.st_mode)))
 
 
-class _Dir:
-    """An open directory of the render tree: made with mode 0700 when missing, opened without following a link, and refused when it is a
-    link, not a directory, not the user's, or open to the group or others. Every file in it is opened relative to it."""
+def _check_ancestor(st, what):
+    """A directory above the render directory: the user's or root's, and writable by nobody else, unless it is root's and sticky (as /tmp
+    is), where others may add names but cannot rename or remove ours."""
+    if not stat.S_ISDIR(st.st_mode):
+        raise GateError(STATE_UNSAFE, "%s is not a directory" % what)
+    if st.st_uid not in (0, os.geteuid()):
+        raise GateError(STATE_UNSAFE, "%s belongs to another user" % what)
+    if st.st_mode & 0o022 and not (st.st_uid == 0 and st.st_mode & stat.S_ISVTX):
+        raise GateError(STATE_UNSAFE, "%s is writable by the group or others (mode %o)" % (what, stat.S_IMODE(st.st_mode)))
 
-    def __init__(self, path, parent_fd=None, name=None):
+
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_MAX_LINKS = 16
+
+
+def _open_dir_path(path, create):
+    """The descriptor of directory PATH, opened from / one component at a time, each relative to the descriptor of its parent and without
+    following a link: every directory passed through is checked with _check_ancestor before a name is looked up in it, so no component can
+    be swapped for a link or another tree between the check and the use. A component that is a link is refused unless root owns it (a
+    system link such as /home on some distributions; only root could have made it in a directory that passed the check). A missing
+    component is made with mode 0700 when CREATE is set, and its parent fsynced. A path with a `..` component is refused. The last
+    directory is returned unchecked: the caller checks it."""
+    if not isinstance(path, str) or not path or "\0" in path:
+        raise GateError(STATE_UNSAFE, "the state path is not a path")
+    if not os.path.isabs(path):
+        path = os.path.join(os.getcwd(), path)
+    todo = [p for p in path.split("/") if p not in ("", ".")]
+    if ".." in todo:
+        raise GateError(STATE_UNSAFE, "%s holds a .. component" % path)
+    fd, where, links = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC), "/", 0
+    try:
+        while todo:
+            name = todo.pop(0)
+            _check_ancestor(os.fstat(fd), where)
+            try:
+                nfd = os.open(name, _DIR_FLAGS, dir_fd=fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(name, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+                os.fsync(fd)
+                todo.insert(0, name)
+                continue
+            except OSError as e:
+                if e.errno not in (errno.ELOOP, errno.ENOTDIR):
+                    raise
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if not stat.S_ISLNK(st.st_mode) or st.st_uid != 0 or links >= _MAX_LINKS:
+                    raise GateError(STATE_UNSAFE, "%s is a link or not a directory" % os.path.join(where, name)) from None
+                links += 1
+                target = os.readlink(name, dir_fd=fd)
+                parts = [p for p in target.split("/") if p not in ("", ".")]
+                if ".." in parts:
+                    raise GateError(STATE_UNSAFE, "%s links through .." % os.path.join(where, name)) from None
+                todo[:0] = parts
+                if target.startswith("/"):
+                    os.close(fd)
+                    fd, where = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC), "/"
+                continue
+            os.close(fd)
+            fd, where = nfd, os.path.join(where, name)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+class _Dir:
+    """An open private directory of the render tree: made with mode 0700 when missing (and fsynced in its parent), opened without
+    following a link, and refused when it is a link, not a directory, not the user's, or open to the group or others. _Dir(PATH) reaches
+    PATH through _open_dir_path; sub(NAME) opens a child relative to this one. Every file in it is opened relative to it. lock() is an
+    exclusive lock on the directory itself, held by one thread of one process at a time and re-entrant within it."""
+
+    def __init__(self, path, parent_fd=None, name=None, create=True):
         self.path = path
+        self._mutex, self._depth, self._lock_fd = threading.RLock(), 0, None
         if parent_fd is None:
-            os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
-            where, base = None, path
+            fd = _open_dir_path(path, create)
         else:
-            where, base = parent_fd, name
-        try:
-            os.mkdir(base, 0o700, dir_fd=where)
-        except FileExistsError:
-            pass
-        try:
-            self.fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=where)
-        except OSError as e:
-            if e.errno in (errno.ELOOP, errno.ENOTDIR):
-                raise GateError(STATE_UNSAFE, "%s is a link or not a directory" % path) from None
-            raise
+            if create:
+                try:
+                    os.mkdir(name, 0o700, dir_fd=parent_fd)
+                    os.fsync(parent_fd)
+                except FileExistsError:
+                    pass
+            try:
+                fd = os.open(name, _DIR_FLAGS, dir_fd=parent_fd)
+            except OSError as e:
+                if e.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise GateError(STATE_UNSAFE, "%s is a link or not a directory" % path) from None
+                raise
+        self.fd = fd
         try:
             st = os.fstat(self.fd)
             if not stat.S_ISDIR(st.st_mode):
@@ -417,8 +497,8 @@ class _Dir:
             os.close(self.fd)
             raise
 
-    def sub(self, name):
-        return _Dir(os.path.join(self.path, name), self.fd, name)
+    def sub(self, name, create=True):
+        return _Dir(os.path.join(self.path, name), self.fd, name, create)
 
     def close(self):
         if self.fd is not None:
@@ -433,7 +513,8 @@ class _Dir:
 
     def open_file(self, name, flags, mode=0o600, code=STATE_UNSAFE):
         """Open NAME in this directory without following a link and without blocking on a pipe; refuse anything but a regular file of the
-        user's that the group and others cannot reach. Returns the descriptor, or None when it does not exist and O_CREAT is not given."""
+        user's with one name that the group and others cannot reach. Returns the descriptor, or None when it does not exist and O_CREAT
+        is not given."""
         try:
             fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=self.fd)
         except FileNotFoundError:
@@ -449,6 +530,8 @@ class _Dir:
             if not stat.S_ISREG(st.st_mode):
                 raise GateError(code, "%s is not a regular file" % os.path.join(self.path, name))
             _check_private(st, os.path.join(self.path, name), code)
+            if st.st_nlink != 1:
+                raise GateError(code, "%s has %d names" % (os.path.join(self.path, name), st.st_nlink))
         except BaseException:
             os.close(fd)
             raise
@@ -485,13 +568,25 @@ class _Dir:
 
     @contextlib.contextmanager
     def lock(self):
-        """An exclusive lock on this directory's `lock` file for the time of the block."""
-        fd = self.open_file("lock", os.O_RDWR | os.O_CREAT)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
-        finally:
-            os.close(fd)
+        """An exclusive lock on this directory for the time of the block: flock on a description of its own of the directory, so another
+        process (or another _Dir of the same directory) waits; re-entrant for the thread that holds it."""
+        with self._mutex:
+            if self._depth == 0:
+                fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=self.fd)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                except BaseException:
+                    os.close(fd)
+                    raise
+                self._lock_fd = fd
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
+                if self._depth == 0:
+                    fd, self._lock_fd = self._lock_fd, None
+                    os.close(fd)
 
 
 def _read_all(fd, limit=None, code=STATE_CORRUPT):
@@ -544,11 +639,12 @@ class GateKey:
 
     @classmethod
     def load_or_create(cls, state=None):
-        """The key at STATE/render/gate_ed25519, made on first use. A file that is a link, not a regular file, not the user's, or open to
-        the group or others is refused (GATE_KEY_UNSAFE) before it is read; one that does not hold one unencrypted Ed25519 key is refused
-        (GATE_KEY_INVALID). Two processes that make it at once get the same key: each writes its own file and links it to the name, and the
-        one that finds the name taken reads the other's."""
-        with _Dir(render_dir(state)) as d:
+        """The key at STATE/render/gate_ed25519, made on first use. The render directory is reached as _open_dir_path says. A file that is
+        a link, has a second name, is not a regular file, not the user's, or open to the group or others is refused (GATE_KEY_UNSAFE)
+        before it is read; one that does not hold one unencrypted Ed25519 key is refused (GATE_KEY_INVALID). Reading and making the key
+        hold the render directory's lock, so two processes that start at once get the same key and neither sees the second name the key
+        file has for a moment while it is made."""
+        with _Dir(render_dir(state)) as d, d.lock():
             data = d.read(KEY_NAME, code=GATE_KEY_UNSAFE, limit=4096, too_large=GATE_KEY_INVALID)
             if data is None:
                 data = cls._create(d)
@@ -560,6 +656,8 @@ class GateKey:
 
     @staticmethod
     def _create(d):
+        """Under D's lock: a new key written to a temporary file, fsynced, linked to its name (never over another file), the temporary name
+        removed and the directory fsynced; then read back through the checks."""
         data = C.openssh_private_key(os.urandom(32), KEY_COMMENT).encode("ascii")
         tmp = ".%s.%d.%s" % (KEY_NAME, os.getpid(), os.urandom(6).hex())
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=d.fd)
@@ -570,18 +668,15 @@ class GateKey:
                 os.fsync(fd)
             finally:
                 os.close(fd)
-            try:
+            with contextlib.suppress(FileExistsError):
                 os.link(tmp, KEY_NAME, src_dir_fd=d.fd, dst_dir_fd=d.fd, follow_symlinks=False)
-            except FileExistsError:
-                data = None
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(tmp, dir_fd=d.fd)
         os.fsync(d.fd)
+        data = d.read(KEY_NAME, code=GATE_KEY_UNSAFE, limit=4096, too_large=GATE_KEY_INVALID)
         if data is None:
-            data = d.read(KEY_NAME, code=GATE_KEY_UNSAFE, limit=4096, too_large=GATE_KEY_INVALID)
-            if data is None:
-                raise GateError(GATE_KEY_INVALID, "the key file vanished while it was made")
+            raise GateError(GATE_KEY_INVALID, "the key file vanished while it was made")
         return data
 
     def public_line(self):
