@@ -399,6 +399,27 @@ msg=$(rset demo render.broker "$rbrk" --plan "$t" --approved "the owner agreed" 
 t=$(rtok <<<"$msg")
 rset demo render.broker "$rbrk" --plan "$t" --approved "the owner agreed" >/dev/null 2>&1 && [ "$(jq -c .render.broker.command $T/c/projects/demo.json)" = '["/usr/bin/true"]' ] \
   && echo "ok   set render.broker with its own token and the owner's words stores it" || { echo "FAIL render.broker approved"; fail=1; }
+# init stores a whole answers file, so it is a route to the same two answers: a file that changes either (or has either when none is stored) is refused
+# with the code of set and nothing is stored; one that keeps them as stored is plain
+rinit() { local tool=$PWD/bin/qargi; (cd "$T" && "$tool" project init "$@"); }
+ssh-keygen -q -t ed25519 -N '' -C other -f "$T/rk-other" || { echo "FAIL (setup) ssh-keygen other"; fail=1; }
+roth=$(jq -nc --arg f "$(ssh-keygen -lf "$T/rk-other.pub" | awk '{print $2}')" '{principal: "other@example.org", fingerprint: $f}')
+cp $T/c/projects/demo.json $T/before.json
+for f in '.render.owner = $o' '.render.broker.command = ["/usr/bin/false"]' 'del(.render)'; do
+  jq --argjson o "$roth" "$f" $T/before.json > $T/r.json
+  msg=$(rinit demo --answers $T/r.json --force 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q 'render-answer-unapproved' <<<"$msg" && grep -qF 'qargi project set demo render.owner|render.broker VALUE' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } \
+    && echo "ok   init --force that changes the render answers ($f) is refused (render-answer-unapproved) and stores nothing" || { echo "FAIL init --force $f (rc=$rc): $msg"; fail=1; }
+done
+jq --argjson o "$rown" '.project = "rfresh" | del(.id) | .render = {owner: $o}' $T/before.json > $T/r.json
+msg=$(rinit rfresh --answers $T/r.json 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'render-answer-unapproved' <<<"$msg" && grep -q 'render.owner of rfresh' <<<"$msg" && [ ! -e $T/c/projects/rfresh.json ]; } \
+  && echo "ok   init of a new project whose answers carry a render answer is refused (render-answer-unapproved) and stores nothing" || { echo "FAIL fresh init with render (rc=$rc): $msg"; fail=1; }
+jq '.budget_cents = 321' $T/before.json > $T/r.json
+msg=$(rinit demo --answers $T/r.json --force 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq .budget_cents $T/c/projects/demo.json)" = 321 ] && [ "$(jq -S -c .render $T/c/projects/demo.json)" = "$(jq -S -c .render $T/before.json)" ]; } \
+  && echo "ok   init --force with the render answers as stored stores the rest" || { echo "FAIL init --force with render unchanged (rc=$rc): $msg"; fail=1; }
+cp $T/before.json $T/c/projects/demo.json
 msg=$(rset demo budget_cents 5 --plan "$t" --approved "the owner agreed" 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'and to render.owner and render.broker' <<<"$msg"; } && echo "ok   --plan and --approved on another answer are a usage error" || { echo "FAIL budget_cents with --plan (rc=$rc): $msg"; fail=1; }
 # no environment variable opens project set to the gated keys: QARGI_GATED_STORE was one, honoured from any caller, and is gone
