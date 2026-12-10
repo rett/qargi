@@ -968,6 +968,44 @@ def gate_answers(archive):
     return changed
 
 
+ANSWERS_PATH = re.compile(r"config/projects/([^/]+)\.json")
+_ABSENT = object()
+
+
+def _gated_values(data):
+    """The value of each key of GATED_KEYS in the project answers DATA (bytes) as canonical JSON text (so true and 1 differ), None where the key
+    is not there; {} when DATA is not one JSON object."""
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    values = {}
+    for key in GATED_KEYS:
+        node = doc
+        for n in key.split("."):
+            node = node.get(n, _ABSENT) if isinstance(node, dict) else _ABSENT
+        values[key] = None if node is _ABSENT else json.dumps(node, sort_keys=True)
+    return values
+
+
+def regate_moved(raw, planned, paths):
+    """gate_answers again, on the archive's own project answers RAW ({path: item}), against the answers stored now: for each of PATHS whose gated
+    keys would now be written otherwise than in PLANNED (the archive as the plan gated it), the path and those keys, [(path, [key])]. Run under the
+    locks of the answers, before anything is written: a verb with a plan token and an approval that stored a gated answer after the plan was shown
+    (packs member-skills, provider enable|disable|accept) is not undone by an import confirmed against the older value."""
+    regated = {p: raw[p] for p in paths if p in raw}
+    gate_answers(regated)
+    moved = []
+    for p in sorted(regated):
+        now, then = _gated_values(regated[p][0]), _gated_values(planned[p][0])
+        keys = [k for k in GATED_KEYS if now.get(k) != then.get(k)]
+        if keys:
+            moved.append((p, keys))
+    return moved
+
+
 ID_RE = re.compile(r"[0-9a-f]{32}")
 
 
@@ -1156,6 +1194,7 @@ def cmd_import(args):
     if seed_only:
         print("note: %d file(s) of medium and generator packs (such as %s) are left out: a medium or a generator enters the library only through "
               "qargi packs seed, which approves the content qargi ships" % (len(seed_only), seed_only[0][:80]), file=sys.stderr)
+    raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}   # the archive's own project answers, gated again under the locks
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS]
         lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS]
@@ -1265,6 +1304,12 @@ def cmd_import(args):
         ids, refused = check_ids(archive, comps, projects)
         if refused:
             return refuse_id(refused)
+        # the gated answers were decided against the answers stored when the plan was made; a verb of theirs (packs member-skills, provider
+        # enable|disable|accept) may have stored another value since, so they are decided again against the answers stored now, under their locks
+        moved = regate_moved(raw_answers, archive, [p for p, a, c in plan if c == "config" and a in ("add", "change") and ANSWERS_PATH.fullmatch(p)])
+        if moved:
+            die("the stored answers changed since the plan was shown: %s; nothing was imported: run the import again to see the plan with the stored values"
+                % "; ".join("project %s: %s" % (ANSWERS_PATH.fullmatch(p).group(1), ", ".join(keys)) for p, keys in moved))
         # every pack record written is marked restored and has its approval taken out before it is written (mark_restored, withhold_approvals),
         # and the library is written under its lock, after the transaction a stopped verb of this machine left is completed or rolled back: a reader
         # or a recovery never meets a record of the archive unmarked, and the approval kept is the one the library holds under that lock. The
