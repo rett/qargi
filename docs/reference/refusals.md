@@ -95,6 +95,15 @@ compares them with that page.
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
 | [`skill-meta-invalid`](#skill-meta-invalid) | packs | 1 | live | The front matter of a skill is the portable subset that the one strict reader reads |
+| [`medium-invalid`](#medium-invalid) | packs | 1 | live | A medium pack is the format its one validator reads, and nothing more |
+| [`generator-invalid`](#generator-invalid) | packs | 1 | live | A generator pack is the format its one validator reads, and nothing more |
+| [`medium-unapproved`](#medium-unapproved) | packs | 1 | live | A medium's checks run only from content its approval covers |
+| [`medium-member-exec`](#medium-member-exec) | packs | 1 | live | A member's run checks no medium that declares an executable check |
+| [`medium-judge-answer`](#medium-judge-answer) | packs | 1 | live | A judge's answer is one JSON document of the closed schema, quoting only its items |
+| [`medium-egress`](#medium-egress) | packs | 1 | live | A judge receives only the fields the medium lets reach a hosted judge |
+| [`medium-unknown`](#medium-unknown) | packs | 1 | live | A task names a medium that is in the lead's library |
+| [`medium-role`](#medium-role) | packs | 1 | live | A medium is produced only by the roles its pack names |
+| [`medium-mode`](#medium-mode) | packs | 1 | live | A task takes a medium only by a mode this build has |
 | [`tool-unlisted-unattended`](#tool-unlisted-unattended) | packs | 1 | live | A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto |
 | [`plan-missing`](#plan-missing) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-stale`](#plan-stale) | plan | 1 | live | A token covers the plan the person saw |
@@ -110,6 +119,7 @@ compares them with that page.
 | [`project-remove-cloud`](#project-remove-cloud) | project-remove | 2 | live | A project bound to a cloud workspace is not removed |
 | [`project-remove-instances`](#project-remove-instances) | project-remove | 2 | live | A project with registered instances is not removed |
 | [`project-remove-unreadable`](#project-remove-unreadable) | project-remove | 2 | live | A project is not removed while something that could hold it back cannot be read |
+| [`render-answer-unapproved`](#render-answer-unapproved) | project-rule | 1 | live | A change of render.owner or render.broker takes a plan token and the owner's words |
 | [`project-id-change`](#project-id-change) | project-rule | 1 | live | The id of a project is made once by qargi and no verb changes it |
 | [`project-id-taken`](#project-id-taken) | project-rule | 1 | live | No two projects of one machine hold the same id |
 | [`runtime-unusable`](#runtime-unusable) | project-rule | 1 | live | An extra runtime is sealed, local, started by a command, and not the project's own |
@@ -668,6 +678,96 @@ compares them with that page.
 - Next, for a lead: fix the front matter (quote a value that holds ': ' or that a full reader would type), check it with qargi skill lint DIR --name {name}, then seal the pack
 - Printed at 1 site; the catalogue lists them.
 
+### medium-invalid
+
+- Rule: A medium pack is the format its one validator reads, and nothing more.
+- Why: a field the validator does not know is a promise nobody checks; a pack that names a credential, sets its own cap or accepts its own output would take a decision that is the owner's, and a judge without anchors gives scores nobody has proved.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `file` (path), `rule` (label).
+- Message: `{verb}: the medium pack {name} breaks {rule} in {file}`
+- Next, for a lead: read the findings with qargi medium lint DIR --name {name} (or qargi medium show {name}), fix the pack where it is made, then seed or seal it again
+- Printed at 1 site; the catalogue lists them.
+
+### generator-invalid
+
+- Rule: A generator pack is the format its one validator reads, and nothing more.
+- Why: a field the validator does not know is a promise nobody checks; a pack that holds a credential, sets its own cap or accepts its own output would take a decision that is the owner's or the lead's, and a price or a rights decision that its sources do not support would be believed.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `file` (path), `rule` (label).
+- Message: `{verb}: the generator pack {name} breaks {rule} in {file}`
+- Next, for a lead: read the findings with qargi generator lint DIR --name {name} (or qargi generator show {name}), fix the pack where it is made, then seed it again
+- Printed at 1 site; the catalogue lists them.
+
+### medium-unapproved
+
+- Rule: A medium's checks run only from content its approval covers.
+- Why: a check is code or data the owner approved by its content hash; content that moved since, or that was never approved, runs nothing, as a drifted skill reaches no agent.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `approval` (enum:unapproved,drift).
+- Message: `{verb}: the medium pack {name} is {approval}: its content is not the content its record approves; nothing was run`
+- Next, for a lead: see what changed with qargi medium show {name}; a shipped medium comes back with qargi packs seed (a plan, then the owner's go-ahead)
+- Printed at 1 site; the catalogue lists them.
+
+### medium-member-exec
+
+- Rule: A member's run checks no medium that declares an executable check.
+- Why: a member's run reads the library of a configuration the member can choose and fill, so the record that approves a pack there vouches for itself; an executable check is code, and only the lead's own library may say which code is approved.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb}: the medium pack {name} declares an executable check, and a member's run checks no such medium; nothing was run`
+- Next, for a lead: a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library
+- Printed at 1 site; the catalogue lists them.
+
+### medium-judge-answer
+
+- Rule: A judge's answer is one JSON document of the closed schema, quoting only its items.
+- Why: a judge is advice, and only an answer qargi can read whole counts: free text is never a verdict, a field outside the schema is a promise nobody checks, and a quote that is not in its item is evidence the judge made up.
+- Exit 1, live.
+- Fields: `verb` (verb), `run` (name), `rule` (label).
+- Message: `{verb}: the judge's answer in run {run} breaks {rule}; nothing was recorded`
+- Next, for a lead: read the line above the refusal for what broke the rule; prepare the judge again with qargi medium judge (a new run) rather than edit the answer
+- Printed at 1 site; the catalogue lists them.
+
+### medium-egress
+
+- Rule: A judge receives only the fields the medium lets reach a hosted judge.
+- Why: a judge's brief holds the whole candidate, and the runtime a judge runs on sends it to a hosted model; the medium's egress declaration is what the owner approved to leave the machine, so a field outside egress.judge is never sent, and a field cut out silently would be judged on a text nobody wrote.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `field` (path).
+- Message: `{verb}: the candidate holds {field}, a field the medium {name} does not let reach a hosted judge (egress.judge); nothing was prepared`
+- Next, for a lead: keep the field out of the spec, or add it to egress.judge in the medium pack, which needs the owner's approval of the new content (qargi medium show {name} lists what a judge may receive)
+- Printed at 1 site; the catalogue lists them.
+
+### medium-unknown
+
+- Rule: A task names a medium that is in the lead's library.
+- Why: a task block that names a medium nobody approved would hand a member a spec format and checks the lead cannot run; the medium is read from the lead's own library, by its name, before anything is made.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb}: no medium {name} in the library; nothing was made`
+- Next, for a lead: see the media of the library with qargi medium list; a shipped medium comes with qargi packs seed (a plan, then the owner's go-ahead)
+- Printed at 1 site; the catalogue lists them.
+
+### medium-role
+
+- Rule: A medium is produced only by the roles its pack names.
+- Why: a medium's pack says which roles produce it (produce.roles), as the skills the role needs and the checks that follow are made for them; a task of another role would hand a member a spec it was not built for.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `role` (label), `roles` (label-list).
+- Message: `{verb}: the medium {name} is produced by the roles {roles}, not by {role}; nothing was made`
+- Next, for a lead: prepare the task with one of those roles (--role), or with another medium; qargi medium show {name} lists what it produces
+- Printed at 1 site; the catalogue lists them.
+
+### medium-mode
+
+- Rule: A task takes a medium only by a mode this build has.
+- Why: mode patch (the spec as text, through the unchanged chain) is built; mode render, a render on the lead's side with a meter and a cap, is a later stage, and a task block cannot promise what no verb does yet.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `mode` (label).
+- Message: `{verb}: the medium {name} is made by mode {mode}, which is not built yet (only mode patch is); nothing was made`
+- Next, for a lead: use a medium of mode patch (qargi medium list shows each medium's mode); a render comes in a later stage
+- Printed at 1 site; the catalogue lists them.
+
 ### tool-unlisted-unattended
 
 - Rule: A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto.
@@ -815,6 +915,16 @@ compares them with that page.
 
 ## Class project-rule
 
+### render-answer-unapproved
+
+- Rule: A change of render.owner or render.broker takes a plan token and the owner's words.
+- Why: render.owner is the key whose envelopes authorize spend, and render.broker the key every receipt is signed by and the program the lead's render gate runs: a change of either decides who may spend and what runs.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of render.owner or render.broker has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words
+- Printed at 3 sites; the catalogue lists them.
+
 ### project-id-change
 
 - Rule: The id of a project is made once by qargi and no verb changes it.
@@ -865,7 +975,7 @@ compares them with that page.
 ### runtime-option-class
 
 - Rule: A run option is for the run classes its definition names.
-- Why: an option of a runtime opens a tool outside the member's sandbox, which the read-only barrier of a runtime does not hold, so a read-only run never gets one whatever its profile says.
+- Why: an option of a runtime opens a tool outside the member's sandbox, which the read-only barrier of a runtime does not hold, so a read-only run gets only an option whose declaration names read-only among its classes, whatever its profile says.
 - Exit 1, live.
 - Fields: `name` (label), `option` (name).
 - Message: `the option {option} of the runtime {name} is for write runs, and this run is read-only`

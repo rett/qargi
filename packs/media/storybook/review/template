@@ -1,0 +1,10 @@
+Book: {{title}}
+For ages: {{audience.age_band}}
+
+Characters:
+{{characters[].name}}: {{characters[].description}}
+
+Each page:
+Text: {{pages[].text}}
+Illustration: {{pages[].illustration_brief}}
+Narration: {{pages[].narration_text}}

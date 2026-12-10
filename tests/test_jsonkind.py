@@ -19,6 +19,9 @@ CAPABILITY_KINDS = ("qargi-capability", "qargi-capability-list", "qargi-research
                     "qargi-checkout-inventory")      # drafts of 0.3.21, registered ahead of the verbs that print them; fixtures come with a pin
 VERB_KINDS = ("qargi-discover-search", "qargi-discover-entry", "qargi-discover-recommend", "qargi-capability-transition", "qargi-capability-brief",
               "qargi-pack-manifest")      # drafts of 0.3.22: the --json of discover search|show|recommend, of the capability verbs and of packs manifest
+MEDIA_KINDS = ("qargi-medium-check", "qargi-medium-judge")      # drafts of the media feature: the --json of medium check and the record of medium judge-record
+ARTIFACT_KINDS = ("qargi-artifact-pointer", "qargi-artifact-check")      # drafts of the media feature: the pointer artifact check reads and its --json
+RENDER_KINDS = ("qargi-render-production",)      # a draft of the media feature: the production record render fetch writes beside a pointer
 MAX_NEST = J.MAX_DEPTH
 RULE_NAMES = list(J.RULES)
 DOC_RULES = RULE_NAMES[:RULE_NAMES.index("registry-not-object")]
@@ -117,8 +120,9 @@ VERB_DOCS = {
     "qargi-pack-manifest": lambda: {
         "schema": 1, "kind": "qargi-pack-manifest", "scope": "role", "project": "acme", "role": "build",
         "packs": [{"name": "style", "pack_kind": "skill", "compatible_providers": ["any"], "content_hash": "0123456789abcdef", "content_sha256": "a" * 64,
-                   "files": [{"path": "SKILL.md", "sha256": "b" * 64, "exec": False, "size": 12, "refused": None},
-                             {"path": "link.md", "sha256": None, "exec": False, "size": None, "refused": "symlink"}],
+                   "manifest_sha256": None, "manifest_rule": "skill-manifest/1",
+                   "files": [{"path": "SKILL.md", "sha256": "b" * 64, "exec": False, "owner_exec": False, "size": 12, "refused": None},
+                             {"path": "link.md", "sha256": None, "exec": False, "owner_exec": False, "size": None, "refused": "symlink"}],
                    "origin": {"type": "git", "url": "https://forge.example/a/b.git", "ref": "main", "commit": None, "path": None, "id": None, "version": None,
                               "restored": False},
                    "approval": "drift", "drift": True, "exec_bound": True}]},
@@ -550,7 +554,7 @@ class RegistryFormat(Tmp):
         self.assertEqual(list(r["writes"].values()), ["emitter"])
         self.assertEqual(J.WRITE_TARGETS and list(J.WRITE_TARGETS), ["marshal-record", "refs-cache", "observation-cache", "acceptance-marks", "audit-log", "named-file",
                                                                        "handoff-stamp", "qargi-setup", "temp-file", "capability-record", "noticed-events",
-                                                                       "research-cache"])
+                                                                       "research-cache", "judge-log", "artifact-store", "render-gate", "render-files"])
 
     def test_every_form_of_every_file_has_an_entry_and_nothing_else_has(self):
         for kind in J.kind_names():
@@ -707,11 +711,29 @@ class RegistryFormat(Tmp):
             self.assertTrue(J.RULES[r].strip(), r)
 
     def test_the_four_first_kinds_are_pinned_at_the_first_release_and_named_after_their_files(self):
-        self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS))
+        self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS + MEDIA_KINDS + ARTIFACT_KINDS + RENDER_KINDS))
         for kind in FIRST_KINDS:
             r = registry(kind)
             schema = {"qargi-marshal-status": 4, "qargi-marshal-check": 4, "qargi-handoff": 2}.get(kind, 1)      # 0.3.10: the required `integrity`; 0.3.11: the lead is {id, instance, since}; 0.3.12: observed_at, snapshot, fetched_at, project_id
             self.assertEqual((r["registry"], r["schema"], r["status"], r["since"]), (2, schema, "pinned", "0.3.9"), kind)
+
+    def test_the_production_record_is_a_draft_that_is_never_printed_and_a_record_of_it_is_valid(self):
+        r = registry("qargi-render-production")
+        self.assertEqual((r["registry"], r["schema"], r["status"], r["since"], r["stream"]), (2, 1, "draft", "0.3.23", "none"))
+        self.assertEqual([w["target"] for w in r["writes"]["render fetch ENVELOPE ATTEMPT SLOT --to DIR"]],
+                         ["audit-log", "artifact-store", "render-gate", "render-files"])
+        d = "sha256:" + "a" * 64
+        doc = {"schema": 1, "kind": "qargi-render-production", "envelope": {"id": "renv-0001", "sha256": d}, "attempt_id": "att-0123", "intent_id": "intent-0123",
+               "launch_sha256": d, "receipt": {"sequence": 3, "sha256": d}, "slot": "intent-0123-image-1",
+               "output": {"sha256": "b" * 64, "size": 1234, "media_type": "image/png"}, "generator": {"pack": "flux-3-1", "pack_sha256": d, "model": "flux-3.1-quality"},
+               "medium": {"name": "storybook", "sha256": d, "spec_sha256": d}}
+        path = os.path.join(KINDS, "qargi-render-production.json")
+        self.assertEqual(J.validate(path, dump(doc)), [])
+        for key in ("receipt", "medium", "launch_sha256"):
+            broken = dict(doc)
+            del broken[key]
+            self.assertTrue(J.validate(path, dump(broken)), key)
+        self.assertTrue(J.validate(path, dump(dict(doc, output=dict(doc["output"], media_type="image/webp")))))
 
     def test_the_run_plan_kinds_are_drafts_of_the_release_that_adds_them(self):
         for kind in DRAFT_KINDS:
@@ -783,7 +805,7 @@ class CommandLine(Tmp):
     def test_check_of_the_directory(self):
         rc, out, err = run("check")
         self.assertEqual((rc, err), (0, ""), err)
-        self.assertTrue(out.startswith("ok: %d registry files" % len(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS)), out)
+        self.assertTrue(out.startswith("ok: %d registry files" % len(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS + MEDIA_KINDS + ARTIFACT_KINDS + RENDER_KINDS)), out)
 
     def test_check_file_and_stdin(self):
         p = os.path.join(KINDS, "qargi-handoff.json")

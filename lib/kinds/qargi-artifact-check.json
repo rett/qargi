@@ -1,0 +1,81 @@
+{
+  "registry": 2,
+  "kind": "qargi-artifact-check",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.23",
+  "stream": "stdout",
+  "verbs": ["artifact check POINTER_FILE --json"],
+  "about": "The checks of one artifact pointer, as `qargi artifact check POINTER_FILE [--medium NAME] --json` prints them, alone on standard output (a pointer file that cannot be read, a medium that is refused and a member's pointer outside its run's clone go to standard error with no document). `checks` holds pointer, name, store, size and format in that order, then media-type and dimensions when a medium is given (dimensions only when the medium declares bounds). `checked` is true when every check passed in the lead's session; in a member's run `reads_store` is false, the checks of the bytes are not-run and `checked` is false. `judged` and `accepted` are separate states and are false in this schema. A finding's `text` is qargi's sentence and is never parsed.",
+  "writes": {
+    "artifact check POINTER_FILE --json": []
+  },
+  "forms": {"ignore": ["--medium"], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "pointer", "item", "medium", "reads_store", "checks", "width", "height", "checked", "judged", "accepted"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-artifact-check"},
+      "pointer": {
+        "type": "object",
+        "required": ["path", "sha256", "bytes"],
+        "properties": {
+          "path": {"type": "string", "x-text": true, "description": "The pointer file as the call named it."},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the pointer file's bytes: the result binds to them."},
+          "bytes": {"type": "integer"}
+        }
+      },
+      "item": {
+        "type": ["object", "null"],
+        "required": ["path", "sha256", "size", "media_type", "production_record_sha256", "derived_from"],
+        "properties": {
+          "path": {"type": "string", "x-text": true},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "size": {"type": "integer"},
+          "media_type": {"enum": ["image/png", "image/jpeg", "image/webp"]},
+          "production_record_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+          "derived_from": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "x-ordered": true}
+        },
+        "description": "The fields of the pointer (kind qargi-artifact-pointer); null when the file is not a valid pointer."
+      },
+      "medium": {
+        "type": ["object", "null"],
+        "required": ["name", "version", "content"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+          "version": {"type": "string"},
+          "content": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "The content hash of the approved medium the bounds were read from."}
+        },
+        "description": "The medium given with --medium, or null."
+      },
+      "reads_store": {"type": "boolean", "description": "False in a member's run, which never reads the lead's store: only the pointer's form and name are checked there."},
+      "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}, "x-ordered": true},
+      "width": {"type": ["integer", "null"], "description": "The width in pixels the format check read from the bytes; null when it did not pass."},
+      "height": {"type": ["integer", "null"], "description": "The height in pixels the format check read from the bytes; null when it did not pass."},
+      "checked": {"type": "boolean", "description": "True when every check passed in the lead's session."},
+      "judged": {"const": false, "description": "No judge decides an artifact in this schema."},
+      "accepted": {"const": false, "description": "Acceptance is the owner's decision; no verb records one in this schema."}
+    },
+    "$defs": {
+      "check": {
+        "type": "object",
+        "required": ["name", "result", "findings"],
+        "properties": {
+          "name": {"enum": ["pointer", "name", "store", "size", "format", "media-type", "dimensions"]},
+          "result": {"enum": ["pass", "fail", "not-run"]},
+          "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}, "x-ordered": true}
+        }
+      },
+      "finding": {
+        "type": "object",
+        "required": ["where", "text"],
+        "properties": {
+          "where": {"type": "string", "x-text": true, "description": "The field of the pointer ($.size), the pointer file or the store."},
+          "text": {"type": "string", "x-text": true}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.23", "change": "first draft"}]
+}

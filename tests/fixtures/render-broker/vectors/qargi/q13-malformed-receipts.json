@@ -1,0 +1,2123 @@
+{
+  "case": "q13-malformed-receipts",
+  "cases": [
+    {
+      "expected": {
+        "at_sequence": 2,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "OWNER_RECONCILED",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 0,
+              "settled": 1
+            },
+            "delivery": "none",
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "reconcile",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": "sha256:195644b098066e0dd81dad779707309821ecac30a313dee383a7e99b7f732106",
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": "sha256:d9bca37ea8cb7a3d3d66a4abef151f11d67b08be8c1dbde121ff62f25e19f7b8",
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 2,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "CudPs0QaNOjcp3rT5h2ZwSGUHaN4VmFFVKaG/+ORGmHi4Z3u345ntQszh2SCBGUboUHMyUjZ9jJj/htfE66DDQ=="
+            },
+            "status": "settled",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:06:00Z",
+            "units": null,
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "reconcile-units-null"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": "complete",
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "FjyeuV5uGrV719TVHnMIDeMtQv7zIdhLHY47rD9/wMMDnysiwPlwRs+s7C4MoDpreVV1zMn48/voCOSiGCgpCg=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "uncertain-timeout-with-delivery"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": null,
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "1afywvyFMK/GLs2VAoWrcqosPmQOcEEUAhPKB0SsQewwHB8kDIv6JMilpKhBtG45hfB9dqM+ZnKFQQQJoZvMBw=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "attempt-request-null"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": null,
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "1ns7O7SEOnD6TKQwpW16LggnKHeiY4syqKwufeq+z08N9Hz/gjJeZvlwekQgookK8T/O8+zSNDTUNP83DmduCg=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "attempt-packs-null"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "aoh7yh9GDroCs3akTsxX3Hi7OJwqFojPi7raqRoAi7rtrPOrBgoxTRH0TxJaQCHBFpacGxGH4norTnF52mVaCQ=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": "1",
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "units-reserved-string"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "pwmVcYvAIjNxNgYt93oB7EC8KSxZ7SYKGgqBUi81SLCWOvK5RweVudQsc2MmzEpfp+SE6Mbjsz8Q+5GGiNrVAA=="
+            },
+            "status": "bogus",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "status-unknown"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "51uGrq1SWHQ2gagBJgCUVLYe6Y22SkwizvcOseZ0WYk+XGhuny/ZeMWydfJ5xvHg0RPC+GFXndwYhSYLFHrHCQ=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "cumulative-missing"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": {},
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "xqOHg1ktHQ8Q66JnW5gNE8y2of25G+KZvXSkLtL0ipZ/DTdANzIiccJt+IFPK892+/KlI8XB9F2XRl76LJmnDw=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "outputs-not-list"
+    },
+    {
+      "expected": {
+        "at_sequence": null,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 0,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "ygRYd1hI2TPQJIsqVvohdaO637348x8WYIsOhNGQ6RX5NKghXCwVoZg5uHr4qn/ZDVv3QFx5ZeiZpSSEDR/JBg=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "sequence-zero"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "extra": 1,
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "Bcbc1xvlnOoJZNupgX1E1QAQ2nI0pWbLUHxSVMkonbnNuVXFjpWOCoCJoIwLfGHYIufOh7Es5PUkR6qmhnc+DA=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "extra-member"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "h4H+c8XG6qc7+Bt2CL9zpLYGuRDv1Ag6IreucX2dP9UJLdW7c8CIp9Hv6COqou76fZbc9Atdr1BBpGUyD1q2DA=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": null
+          }
+        ]
+      },
+      "name": "usage-null"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "QAF4pWcOnavKj/1UYk9Wrj81c+oDYQHYqyXFY145ZxV6kUgFoA3JHY4+Dc3B2q0tCSrR8Z5P7Jb+XeSP2J1TBg=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "reading-missing-valid"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "YJtx32/HIGVBy6Qq1hVS5FpYX0uUg9tSVfJnjvWs99nlFGm92X8JFxYVsLT8PQOmvfWhrHN3OghsUMHjIyzsBQ=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 0,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "uncertain-reserved-zero"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "jQuzQFMMksPJ5nvzB6qNqq4drgSIhoPywlYYNqLKfXdL/ig+GGv+/gUHhS/KOPN4JQDkoahzTjYGkrnIaz3JBA=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": -1,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "units-overrun-negative"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "Ho91bn08Si1o1hGMISajD0Rjd9yclV0kcK9I9lAuo92U7J/Od6w58m4CAMza919A772+C5wJxG1xnJESFs+NAA=="
+            },
+            "status": "uncertain",
+            "stop_detail": {
+              "at_sequence": null,
+              "by": "broker",
+              "code": "X_Y_Z",
+              "conflict": null,
+              "evidence_sha256": null
+            },
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "stop-detail-on-attempt"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "PROVIDER_TIMEOUT",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": [],
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "dEt1Yy0affqdfaR/+xDX9RIqpeX91tHvrTLrRHC91LT0Q5dz6SGlYn+oN/qMeH+LE8lyh4SyojvQQuCWWE1MDg=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "provider-wrong-type"
+    },
+    {
+      "expected": {
+        "at_sequence": 1,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": "att-qm1",
+            "broker_version": "0.0.0-draft3",
+            "code": "OWNER_RELEASED",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 1,
+              "settled": 0
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "open",
+            "format": "render-receipt/1",
+            "intent_id": "intent-qm1",
+            "key_label": "flux-prepaid-test",
+            "kind": "attempt",
+            "model": "flux-3.1-quality",
+            "output_slots": [
+              "intent-qm1-image-1"
+            ],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": {
+              "generator": {
+                "name": "flux-3-1",
+                "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+              },
+              "medium": {
+                "name": "illustration",
+                "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+                "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+              }
+            },
+            "previous_sha256": null,
+            "provider": {
+              "http_status": 200,
+              "job_ref": "sha256:2c8f6ef3c1fb28869ffe223aa70bb598001dc574c87bc8637b175f83ef147bd6"
+            },
+            "request": {
+              "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+              "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+              "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+            },
+            "sequence": 1,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "9F+ahUA8qGC46Wt8MnUk3sdVTNMcQk6kygwkrTHt4ELUe8jwCx652JItqxMdAjAaFgemrARn9pQnWxI5KUVnBA=="
+            },
+            "status": "uncertain",
+            "stop_detail": null,
+            "terms": {
+              "declared_on": "2026-12-08",
+              "plan_tier": "prepaid-credits",
+              "source": "owner-declared",
+              "url": "https://bfl.ai/legal/flux-api-service-terms"
+            },
+            "time": "2026-12-09T10:00:00Z",
+            "units": {
+              "declared": 1,
+              "derived": 1,
+              "overrun": 0,
+              "reserved": 1,
+              "settled": 0,
+              "unit": "image"
+            },
+            "usage": {
+              "readings": [
+                {
+                  "path": "cost",
+                  "phase": "submit",
+                  "unit": "credits",
+                  "valid": true,
+                  "value": "3.0"
+                },
+                {
+                  "path": "output_mp",
+                  "phase": "submit",
+                  "unit": "megapixels",
+                  "valid": true,
+                  "value": "1.05"
+                }
+              ],
+              "source": "derived"
+            }
+          }
+        ]
+      },
+      "name": "uncertain-with-owner-released"
+    },
+    {
+      "expected": {
+        "at_sequence": 3,
+        "code": "RECEIPT_MALFORMED",
+        "head": null,
+        "send_stop": true,
+        "verdict": "stop"
+      },
+      "inputs": {
+        "broker_key": {
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8="
+        },
+        "delivered": [],
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "history": [],
+        "journal": {
+          "att-qm1": {
+            "generator_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326",
+            "intent_id": "intent-qm1",
+            "launch_sha256": "sha256:1dafd3c267693e3598fbf91df435080837d55a1d19ef7b20dc49fe8680da9b3c",
+            "request_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+          }
+        },
+        "stream": [
+          {
+            "attempt_id": null,
+            "broker_version": "0.0.0-draft3",
+            "code": "OWNER_REOPENED",
+            "cost": null,
+            "cumulative": {
+              "calls": 1,
+              "reserved_open": 0,
+              "settled": 1
+            },
+            "delivery": null,
+            "envelope": {
+              "id": "renv-test-0001",
+              "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+            },
+            "envelope_state": "stopped",
+            "format": "render-receipt/1",
+            "intent_id": null,
+            "key_label": null,
+            "kind": "stop",
+            "model": null,
+            "output_slots": [],
+            "outputs": [],
+            "owner_record_sha256": null,
+            "packs": null,
+            "previous_sha256": "sha256:e907841bbb236c9e3a368bc7aa9b52257f2abefced2a51633a0f1ffc4081b820",
+            "provider": null,
+            "request": null,
+            "sequence": 3,
+            "signature": {
+              "alg": "ed25519",
+              "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+              "value": "eFVP8mm//uGpos9ZDFwuFpwRIzeIImolVbxdTGdMPGy1B+IQRPb2ERAZl+1q064Roj0qEW9fBAkHDGO+GVXTDQ=="
+            },
+            "status": null,
+            "stop_detail": {
+              "at_sequence": null,
+              "by": "qargi",
+              "code": "OUTPUT_MISMATCH",
+              "conflict": null,
+              "evidence_sha256": null
+            },
+            "terms": null,
+            "time": "2026-12-09T10:07:00Z",
+            "units": null,
+            "usage": {
+              "readings": [],
+              "source": "none"
+            }
+          }
+        ]
+      },
+      "name": "stop-with-owner-code"
+    }
+  ],
+  "side": "qargi-verifier-set",
+  "title": "Correctly signed receipts that break the schema or an invariant: each is RECEIPT_MALFORMED.",
+  "vector": "render-broker-vector/16"
+}

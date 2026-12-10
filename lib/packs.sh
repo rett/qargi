@@ -636,26 +636,33 @@ if [ "$KIND" = packs ]; then
         fi
       fi;;
     seed)
-      # The baseline packs shipped in packs/ (manifest packs/baseline.json, one directory per skill under packs/skills/).
+      # The baseline packs shipped in packs/ (manifest packs/baseline.json, one directory per skill under packs/skills/, per medium under packs/media/ and
+      # per generator under packs/generators/, which the library keeps in skills/, media/ and generators/).
       # A pack is stored with source "qargi-baseline VERSION" and the hash it shipped with ("shipped"), so a later run can tell
       # a copy nobody edited (replaced when a newer version ships) from one the user edited (never overwritten).
       # Links are never touched. --install only adds what is missing, needs no token and never updates.
       ROOT=$(dirname "$(dirname "$(readlink -f "$0")")"); SHIP=$ROOT/packs
       [ -f "$SHIP/baseline.json" ] || die "no baseline packs shipped at $SHIP"
       jq -e '.schema == 1 and (.packs | type == "array")' "$SHIP/baseline.json" >/dev/null 2>&1 || die "$SHIP/baseline.json is not a baseline manifest"
+      # a name is unique across skills, tools, media and generators: two entries of one name would each plan an add against the same empty library, and
+      # the apply would install the first before the second failed, so a manifest that names a pack twice is refused before any plan
+      dup=$(jq -r '[.packs[].name] | group_by(.) | map(select(length > 1) | .[0]) | first // empty' "$SHIP/baseline.json")
+      [ -z "$dup" ] || fail "$SHIP/baseline.json names the pack $dup more than once: a name is unique across skills, tools, media and generators; nothing was planned"
       SRC="qargi-baseline $(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)"
       # an apply (and --install) plans under the library lock, so what it stores is what it planned
       [ -z "$APPROVED$INSTALL" ] || lib_lock
-      ST=() PL=() NOTE='' CMP=()   # ST: "name|status|hs|old" in manifest order; PL: add/update plan lines; CMP: the declaration of each, in the same order
+      ST=() PL=() NOTE='' CMP=()   # ST: "kind|name|status|hs|old" in manifest order; PL: add/update plan lines; CMP: the declaration of each, in the same order
       cmp_of() { local x; for x in "${CMP[@]}"; do [ "${x%% *}" != "$1" ] || { jq -r 'join(",")' <<<"${x#* }"; return; }; done; }
+      sub_of() { case $1 in medium) echo media;; generator) echo generators;; *) echo skills;; esac; }   # the directory of a shipped kind, in packs/ and in the library
       while IFS=$'\t' read -r k n c; do
-        [ "$k" = skill ] || die "the baseline manifest names a $k pack ($n); only skills are shipped"
+        case $k in skill) top=SKILL.md;; medium) top=medium.json;; generator) top=generator.json;; *) die "the baseline manifest names a $k pack ($n); only skills, media and generators are shipped";; esac
         valid_slug "$n" || die "the baseline manifest names '$n', not a pack name"
         { c=$(jq -cS 'if type == "array" then unique else . end' <<<"$c" 2>/dev/null) && python3 -I "$COMPATPY" valid "$c" >/dev/null; } || die "the baseline manifest gives the pack $n no valid compatible_providers (a list of runtime or family names, or [\"any\"])"
-        D=$SHIP/skills/$n; [ -f "$D/SKILL.md" ] || die "the shipped pack $n is missing at $D"
-        review skill "$D" "$c" >/dev/null 2>&1 || die "the shipped pack $n fails its review (qargi skill show cannot reach it; run it through review by hand)"
-        hs=$(python3 -I "$TXNPY" hash "$D" --compat "$c") || exit 1; P=$PACKS/skills/$n; old=''; CMP+=("$n $c")
-        if [ -e "$PACKS/tools/$n.json" ]; then
+        D=$SHIP/$(sub_of "$k")/$n; [ -f "$D/$top" ] || die "the shipped pack $n is missing at $D"
+        review "$k" "$D" "$c" >/dev/null 2>&1 || die "the shipped pack $n fails its review (qargi skill show cannot reach it; run it through review by hand)"
+        hs=$(python3 -I "$TXNPY" hash "$D" --compat "$c") || exit 1; P=$PACKS/$(sub_of "$k")/$n; old=''; CMP+=("$n $c")
+        other=''; for x in skills media generators; do [ "$x" = "$(sub_of "$k")" ] || [ ! -e "$PACKS/$x/$n" ] || other=1; done   # a pack of another kind with the name
+        if [ -e "$PACKS/tools/$n.json" ] || [ -n "$other" ]; then
           st=belongs
         elif [ ! -e "$P" ]; then st=add
         else
@@ -668,36 +675,36 @@ if [ "$KIND" = packs ]; then
             *) st=belongs;;
           esac
         fi
-        ST+=("$n|$st|$hs|$old")
+        ST+=("$k|$n|$st|$hs|$old")
       done < <(jq -r '.packs[] | [.kind, .name, (.compatible_providers | tojson)] | @tsv' "$SHIP/baseline.json")
       for e in "${ST[@]}"; do
-        IFS='|' read -r n st hs old <<<"$e"
+        IFS='|' read -r k n st hs old <<<"$e"
         case $st in
-          add) PL+=("$(printf '%-8s skill %s (content %s)  compatible_providers %s' add "$n" "$hs" "$(cmp_of "$n")")");;
+          add) PL+=("$(printf '%-8s %s %s (content %s)  compatible_providers %s' add "$k" "$n" "$hs" "$(cmp_of "$n")")");;
           update)
-            lk=$(jq -r --arg k "skill:$n" '[.links[] | select(.pack==$k) | .scope + (if .project then ":"+.project else "" end) + (if .role then "/"+.role else "" end)] | join(", ")' "$LINKS")
-            PL+=("$(printf '%-8s skill %s (content %s -> %s; links: %s)  compatible_providers %s' update "$n" "$old" "$hs" "${lk:-none}" "$(cmp_of "$n")")");;
+            lk=$(jq -r --arg k "$k:$n" '[.links[] | select(.pack==$k) | .scope + (if .project then ":"+.project else "" end) + (if .role then "/"+.role else "" end)] | join(", ")' "$LINKS")
+            PL+=("$(printf '%-8s %s %s (content %s -> %s; links: %s)  compatible_providers %s' update "$k" "$n" "$old" "$hs" "${lk:-none}" "$(cmp_of "$n")")");;
         esac
         # lines shown whatever the mode: what stays as it is
         case $st in
-          current) [ -n "$INSTALL" ] || printf '%-8s skill %s\n' current "$n";;
-          edited) [ -n "$INSTALL" ] || printf '%-8s skill %s: edited in your library (content %s; shipped %s)\n' kept "$n" "$old" "$hs"; NOTE=1;;
-          belongs) [ -n "$INSTALL" ] || printf '%-8s skill %s: the name belongs to a pack you created or imported\n' kept "$n"; NOTE=1;;
+          current) [ -n "$INSTALL" ] || printf '%-8s %s %s\n' current "$k" "$n";;
+          edited) [ -n "$INSTALL" ] || printf '%-8s %s %s: edited in your library (content %s; shipped %s)\n' kept "$k" "$n" "$old" "$hs"; NOTE=1;;
+          belongs) [ -n "$INSTALL" ] || printf '%-8s %s %s: the name belongs to a pack you created or imported\n' kept "$k" "$n"; NOTE=1;;
         esac
       done
-      seed_one() { # name hs why: the shipped pack published as a new generation of the library (lib/packs_txn.py seed-one, which writes the audit line
-        # packs-seed WHY NAME), under the library lock the verb holds since it planned
-        local n=$1 hs=$2 x
-        python3 -I "$TXNPY" seed-one "$n" "$SHIP/skills/$n" --held --compat "$(for x in "${CMP[@]}"; do [ "${x%% *}" != "$n" ] || echo "${x#* }"; done)" \
-          --source "$SRC" --version "$(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)" --hash "$hs" --detail "$3" --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" || exit $?
+      seed_one() { # kind name hs why: the shipped pack published as a new generation of the library (lib/packs_txn.py seed-one, which writes the audit
+        # line packs-seed WHY NAME), under the library lock the verb holds since it planned
+        local k=$1 n=$2 hs=$3 x
+        python3 -I "$TXNPY" seed-one "$n" "$SHIP/$(sub_of "$k")/$n" --kind "$k" --held --compat "$(for x in "${CMP[@]}"; do [ "${x%% *}" != "$n" ] || echo "${x#* }"; done)" \
+          --source "$SRC" --version "$(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)" --hash "$hs" --detail "$4" --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" || exit $?
       }
       if [ -n "$INSTALL" ]; then
         names=''
         for e in "${ST[@]}"; do
-          IFS='|' read -r n st hs old <<<"$e"
+          IFS='|' read -r k n st hs old <<<"$e"
           [ "$st" = add ] || continue
-          printf '%-8s skill %s (content %s)\n' add "$n" "$hs"; seed_one "$n" "$hs" install; names="$names $n"
-          echo "seeded skill $n (content $hs)"
+          printf '%-8s %s %s (content %s)\n' add "$k" "$n" "$hs"; seed_one "$k" "$n" "$hs" install; names="$names $n"
+          echo "seeded $k $n (content $hs)"
         done
         for e in "${ST[@]}"; do
           case $e in *"|update|"*) NOTE=1;; esac
@@ -713,13 +720,13 @@ if [ "$KIND" = packs ]; then
       need_token "$tok"
       reached=''
       for e in "${ST[@]}"; do
-        IFS='|' read -r n st hs old <<<"$e"
+        IFS='|' read -r k n st hs old <<<"$e"
         case $st in add|update) ;; *) continue;; esac
         if [ "$st" = update ]; then
-          reached="$reached $(jq -r --arg k "skill:$n" --arg all "$(ls "$DA_CONF/projects" 2>/dev/null | sed -n 's/\.json$//p' | paste -sd' ')" \
+          reached="$reached $(jq -r --arg k "$k:$n" --arg all "$(ls "$DA_CONF/projects" 2>/dev/null | sed -n 's/\.json$//p' | paste -sd' ')" \
             '.links[] | select(.pack==$k) | if .scope=="project" or .scope=="project-role" then .project else ($all | split(" ")[]) end' "$LINKS" | paste -sd' ')"
         fi
-        seed_one "$n" "$hs" "$tok"; echo "seeded skill $n (content $hs)"
+        seed_one "$k" "$n" "$hs" "$tok"; echo "seeded $k $n (content $hs)"
       done
       for prj in $(printf '%s\n' $reached | sort -u); do
         rt=$(pymod provider layout "$(pymod provider of "$prj" --conf "$DA_CONF" --surface local 2>/dev/null)" render_target 2>/dev/null) && echo "next: qargi packs apply --target $rt $prj"

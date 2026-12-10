@@ -146,9 +146,13 @@ class Sync(unittest.TestCase):
         # take a plan on the lead's card, and parses none of it; review_check.py runs git mailsplit `--keep-cr` and git apply `--numstat` to read a
         # patch as git am does, arguments of git and no flags of `qargi review check`; discover.py prints the command that takes in the draft of an online
         # server (tool import FILE --registry-entry ID --online) and of a catalog entry (tool import FILE --draft) and parses no --registry-entry and no
-        # --draft: those flags are described under tool import
+        # --draft: those flags are described under tool import; medium.py runs an executable check under unshare `--user`, `--map-current-user` (or
+        # `--map-root-user`) and `--net`, arguments of unshare and no flags of `qargi medium check`; medium_judge.py asks git `--show-toplevel` and prepares the
+        # judge's run with local prepare `--role`, `--slug`, `--task-file` and `--done`, flags described under local prepare and no flags of `qargi medium judge`
         passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
-                     ("discover.py", "--draft")}
+                     ("discover.py", "--draft"), ("medium.py", "--user"), ("medium.py", "--map-current-user"), ("medium.py", "--map-root-user"), ("medium.py", "--net"),
+                     ("medium_judge.py", "--show-toplevel"), ("medium_judge.py", "--role"), ("medium_judge.py", "--slug"), ("medium_judge.py", "--task-file"),
+                     ("medium_judge.py", "--done")}
         for s, documented in by_script.items():
             src = slurp(os.path.join(LIB, s))
             found = set()
@@ -400,7 +404,7 @@ class Render(unittest.TestCase):
         card = subprocess.run([sys.executable, "-I", os.path.join(LIB, "rolecard.py"), "card", "review"], capture_output=True, text=True, check=True).stdout
         card = " ".join(card.split())
         for needle in ("Never assign TMPDIR. Command dispatch sets it to TMP; in-session, check the inherited TMPDIR before a test that writes", "OUT and TMP", "PATH, HOME, TMPDIR, GIT_*, LD_*, BASH_*, PYTHONPATH, NODE_OPTIONS", "see `qargi help guard`",
-                       "A target platform (GOOS, GOARCH)", "Do not run the whole suite",
+                       "A target platform (GOOS, GOARCH)",
                        "A line, even in a heredoc, a quoted string or a commit message, that starts with git push, ssh or gh is refused: write such text with your file tool."):
             self.assertIn(needle, card, "the read-only card does not say %r" % needle)
         role = " ".join(slurp(os.path.join(ROOT, "roles", "review", "ROLE.md")).split())

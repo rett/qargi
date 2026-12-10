@@ -73,6 +73,21 @@
         {"verbs": ["feature verify", "feature finish", "release start", "release verify", "release finish"], "text": "qargi: verify-env-change-unapproved: the accepted declarations of verify.environment cannot be read: FOUND"}
       ]
     },
+    "render-answer-unapproved": {
+      "rule": "A change of render.owner or render.broker takes a plan token and the owner's words",
+      "why": "render.owner is the key whose envelopes authorize spend, and render.broker the key every receipt is signed by and the program the lead's render gate runs: a change of either decides who may spend and what runs",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the change of render.owner or render.broker has no plan token and owner's words that cover it",
+      "next": {"lead": "show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words", "host": "show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words"},
+      "sites": [
+        {"verbs": ["project set"], "text": "qargi: render-answer-unapproved: PATH would change render.owner or render.broker of PROJECT (the key that signs the envelopes that authorize spend, or the broker's key and the command the lead's gate runs); it takes a plan token and the owner's words; nothing changed"},
+        {"verbs": ["project set"], "text": "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this value)"},
+        {"verbs": ["project set"], "text": "plan token: TOKEN   (apply with: qargi project set NAME PATH VALUE --plan TOKEN --approved \"<the owner's words>\")"}
+      ]
+    },
     "verify-env-cpu-no-systemd-run": {
       "rule": "With the cpu part on, the suite runs in a scope made by systemd-run",
       "why": "the cpu quota is applied by a transient scope; without systemd-run there is none to apply",
@@ -508,7 +523,7 @@
     },
     "runtime-option-class": {
       "rule": "A run option is for the run classes its definition names",
-      "why": "an option of a runtime opens a tool outside the member's sandbox, which the read-only barrier of a runtime does not hold, so a read-only run never gets one whatever its profile says",
+      "why": "an option of a runtime opens a tool outside the member's sandbox, which the read-only barrier of a runtime does not hold, so a read-only run gets only an option whose declaration names read-only among its classes, whatever its profile says",
       "class": "project-rule",
       "exit": 1,
       "status": "live",
@@ -1447,6 +1462,123 @@
       "next": {"lead": "fix the front matter (quote a value that holds ': ' or that a full reader would type), check it with qargi skill lint DIR --name {name}, then seal the pack", "host": "fix the front matter (quote a value that holds ': ' or that a full reader would type), check it with qargi skill lint DIR --name {name}, then seal the pack"},
       "sites": [
         {"verbs": ["skill lint", "skill import", "skill update", "skill seal", "packs check", "packs link"], "text": "qargi: refused [skill-meta-invalid] VERB: the front matter of skill NAME breaks RULE at FILE line LINE"}
+      ]
+    },
+    "medium-invalid": {
+      "rule": "A medium pack is the format its one validator reads, and nothing more",
+      "why": "a field the validator does not know is a promise nobody checks; a pack that names a credential, sets its own cap or accepts its own output would take a decision that is the owner's, and a judge without anchors gives scores nobody has proved",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "file": "path", "rule": "label"},
+      "message": "{verb}: the medium pack {name} breaks {rule} in {file}",
+      "next": {"lead": "read the findings with qargi medium lint DIR --name {name} (or qargi medium show {name}), fix the pack where it is made, then seed or seal it again", "host": "read the findings with qargi medium lint DIR --name {name} (or qargi medium show {name}), fix the pack where it is made, then seed or seal it again"},
+      "sites": [
+        {"verbs": ["medium lint", "medium check", "medium judge"], "text": "qargi: refused [medium-invalid] VERB: the medium pack NAME breaks RULE in FILE"}
+      ]
+    },
+    "generator-invalid": {
+      "rule": "A generator pack is the format its one validator reads, and nothing more",
+      "why": "a field the validator does not know is a promise nobody checks; a pack that holds a credential, sets its own cap or accepts its own output would take a decision that is the owner's or the lead's, and a price or a rights decision that its sources do not support would be believed",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "file": "path", "rule": "label"},
+      "message": "{verb}: the generator pack {name} breaks {rule} in {file}",
+      "next": {"lead": "read the findings with qargi generator lint DIR --name {name} (or qargi generator show {name}), fix the pack where it is made, then seed it again", "host": "read the findings with qargi generator lint DIR --name {name} (or qargi generator show {name}), fix the pack where it is made, then seed it again"},
+      "sites": [
+        {"verbs": ["generator lint"], "text": "qargi: refused [generator-invalid] VERB: the generator pack NAME breaks RULE in FILE"}
+      ]
+    },
+    "medium-unapproved": {
+      "rule": "A medium's checks run only from content its approval covers",
+      "why": "a check is code or data the owner approved by its content hash; content that moved since, or that was never approved, runs nothing, as a drifted skill reaches no agent",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "approval": "enum:unapproved,drift"},
+      "message": "{verb}: the medium pack {name} is {approval}: its content is not the content its record approves; nothing was run",
+      "next": {"lead": "see what changed with qargi medium show {name}; a shipped medium comes back with qargi packs seed (a plan, then the owner's go-ahead)", "host": "see what changed with qargi medium show {name}; a shipped medium comes back with qargi packs seed (a plan, then the owner's go-ahead)"},
+      "sites": [
+        {"verbs": ["medium check", "medium judge", "local prepare"], "text": "qargi: refused [medium-unapproved] VERB: the medium pack NAME is APPROVAL: its content is not the content its record approves; nothing was run"}
+      ]
+    },
+    "medium-member-exec": {
+      "rule": "A member's run checks no medium that declares an executable check",
+      "why": "a member's run reads the library of a configuration the member can choose and fill, so the record that approves a pack there vouches for itself; an executable check is code, and only the lead's own library may say which code is approved",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name"},
+      "message": "{verb}: the medium pack {name} declares an executable check, and a member's run checks no such medium; nothing was run",
+      "next": {"lead": "a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library", "host": "a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library"},
+      "sites": [
+        {"verbs": ["medium check"], "text": "qargi: refused [medium-member-exec] VERB: the medium pack NAME declares an executable check, and a member's run checks no such medium; nothing was run"}
+      ]
+    },
+    "medium-judge-answer": {
+      "rule": "A judge's answer is one JSON document of the closed schema, quoting only its items",
+      "why": "a judge is advice, and only an answer qargi can read whole counts: free text is never a verdict, a field outside the schema is a promise nobody checks, and a quote that is not in its item is evidence the judge made up",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "run": "name", "rule": "label"},
+      "message": "{verb}: the judge's answer in run {run} breaks {rule}; nothing was recorded",
+      "next": {"lead": "read the line above the refusal for what broke the rule; prepare the judge again with qargi medium judge (a new run) rather than edit the answer", "host": "read the line above the refusal for what broke the rule; prepare the judge again with qargi medium judge (a new run) rather than edit the answer"},
+      "sites": [
+        {"verbs": ["medium judge-record"], "text": "qargi: refused [medium-judge-answer] VERB: the judge's answer in run RUN breaks RULE; nothing was recorded"}
+      ]
+    },
+    "medium-egress": {
+      "rule": "A judge receives only the fields the medium lets reach a hosted judge",
+      "why": "a judge's brief holds the whole candidate, and the runtime a judge runs on sends it to a hosted model; the medium's egress declaration is what the owner approved to leave the machine, so a field outside egress.judge is never sent, and a field cut out silently would be judged on a text nobody wrote",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "field": "path"},
+      "message": "{verb}: the candidate holds {field}, a field the medium {name} does not let reach a hosted judge (egress.judge); nothing was prepared",
+      "next": {"lead": "keep the field out of the spec, or add it to egress.judge in the medium pack, which needs the owner's approval of the new content (qargi medium show {name} lists what a judge may receive)", "host": "keep the field out of the spec, or add it to egress.judge in the medium pack, which needs the owner's approval of the new content (qargi medium show {name} lists what a judge may receive)"},
+      "sites": [
+        {"verbs": ["medium judge"], "text": "qargi: refused [medium-egress] VERB: the candidate holds FIELD, a field the medium NAME does not let reach a hosted judge (egress.judge); nothing was prepared"}
+      ]
+    },
+    "medium-unknown": {
+      "rule": "A task names a medium that is in the lead's library",
+      "why": "a task block that names a medium nobody approved would hand a member a spec format and checks the lead cannot run; the medium is read from the lead's own library, by its name, before anything is made",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name"},
+      "message": "{verb}: no medium {name} in the library; nothing was made",
+      "next": {"lead": "see the media of the library with qargi medium list; a shipped medium comes with qargi packs seed (a plan, then the owner's go-ahead)", "host": "see the media of the library with qargi medium list; a shipped medium comes with qargi packs seed (a plan, then the owner's go-ahead)"},
+      "sites": [
+        {"verbs": ["local prepare"], "text": "qargi: refused [medium-unknown] VERB: no medium NAME in the library; nothing was made"}
+      ]
+    },
+    "medium-role": {
+      "rule": "A medium is produced only by the roles its pack names",
+      "why": "a medium's pack says which roles produce it (produce.roles), as the skills the role needs and the checks that follow are made for them; a task of another role would hand a member a spec it was not built for",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "role": "label", "roles": "label-list"},
+      "message": "{verb}: the medium {name} is produced by the roles {roles}, not by {role}; nothing was made",
+      "next": {"lead": "prepare the task with one of those roles (--role), or with another medium; qargi medium show {name} lists what it produces", "host": "prepare the task with one of those roles (--role), or with another medium; qargi medium show {name} lists what it produces"},
+      "sites": [
+        {"verbs": ["local prepare"], "text": "qargi: refused [medium-role] VERB: the medium NAME is produced by the roles ROLES, not by ROLE; nothing was made"}
+      ]
+    },
+    "medium-mode": {
+      "rule": "A task takes a medium only by a mode this build has",
+      "why": "mode patch (the spec as text, through the unchanged chain) is built; mode render, a render on the lead's side with a meter and a cap, is a later stage, and a task block cannot promise what no verb does yet",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "mode": "label"},
+      "message": "{verb}: the medium {name} is made by mode {mode}, which is not built yet (only mode patch is); nothing was made",
+      "next": {"lead": "use a medium of mode patch (qargi medium list shows each medium's mode); a render comes in a later stage", "host": "use a medium of mode patch (qargi medium list shows each medium's mode); a render comes in a later stage"},
+      "sites": [
+        {"verbs": ["local prepare"], "text": "qargi: refused [medium-mode] VERB: the medium NAME is made by mode MODE, which is not built yet (only mode patch is); nothing was made"}
       ]
     },
     "tool-unlisted-unattended": {

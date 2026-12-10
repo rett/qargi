@@ -23,7 +23,12 @@
 #                                         started under, lib/suite_env.py) is compared with the one last approved, kept in the state
 #                                         (verify-env.json): a first declaration or a lower cpu_quota is plain, every other change loosens it
 #                                         and is refused with a plan token (verify-env-change-unapproved) unless --plan TOKEN --approved WORDS
-#                                         is given; init, new and attach store no file whose declaration differs from the approved one
+#                                         is given; init, new and attach store no file whose declaration differs from the approved one.
+#                                         render.owner and render.broker (the key every render envelope is signed by, and the broker's key and
+#                                         the command the gate runs) take a plan token and the owner's words for every change
+#                                         (render-answer-unapproved), and are refused in a member run; init, new and attach store no
+#                                         file whose render.owner or render.broker differs from the stored one (none stored: a file that has
+#                                         either), with the same code and nothing stored
 #   project.sh unset NAME PATH [--plan T --approved W]   remove one answer: the same refusals as set (the marshal backend, the answers
 #                                         that take a plan token; the options are for verify.environment only), refused in a member run, "was: OLD" and an audit line; an answer the project needs is
 #                                         refused by validate and nothing changes. A null stored for an optional answer (git.author, gates,
@@ -295,6 +300,25 @@ if _ro is not None:
                 if _ol and _rn not in _en_o:
                     bad.append("%s: %s is not enabled for this project, so it has no options (its own runtime or one of models.extra_runtimes.local)" % (_p, _rn))
                 _ro_local[_rn] = [x for x in _ol]
+# models.instruction_budget.RUNTIME: the bytes of the checkout's instruction file a member of the runtime reads (dispatch.instruction_budget of its definition),
+# which a run writes into its configuration file; a whole number from 1 to provider.INSTRUCTION_BUDGET_MAX, for the project's own runtime or an extra one.
+# Whether the definition declares a budget changes outside the answers (a run says so in its notes), so it is not checked here
+_ib = _m.get("instruction_budget") if isinstance(_m, dict) else None
+if _ib is not None:
+    if not isinstance(_ib, dict):
+        bad.append("models.instruction_budget: an object like {RUNTIME: bytes} (set one with: qargi project set PROJECT models.instruction_budget.RUNTIME BYTES)")
+    else:
+        try: _own_b = provider.resolve_project(c, "local")[0]
+        except provider.ProviderError: _own_b = None
+        _en_b = ([_own_b] if _own_b else []) + [x for x in provider.extra_runtimes_of(c) if x != _own_b]
+        for _rn, _bv in _ib.items():
+            _p = "models.instruction_budget.%s" % _rn
+            if not (isinstance(_rn, str) and provider.NAME_RE.match(_rn)):
+                bad.append("%s: a runtime name" % _p); continue
+            if not (type(_bv) is int and 1 <= _bv <= provider.INSTRUCTION_BUDGET_MAX):
+                bad.append("%s: a whole number of bytes from 1 to %d, the bytes of the instruction file a member of %s reads" % (_p, provider.INSTRUCTION_BUDGET_MAX, _rn))
+            elif _rn not in _en_b:
+                bad.append("%s: %s is not enabled for this project (its own runtime, models.provider.local, or one of models.extra_runtimes.local)" % (_p, _rn))
 seen = set(); Ds = [d for d in Ds if not ((d["provider"], d["surface"]) in seen or seen.add((d["provider"], d["surface"])))]
 if Ds:
     _pats = [re.compile(d["model_pattern"]) for d in Ds]
@@ -559,7 +583,8 @@ if prof is not None:
                 bad.append("%s.effort: %s is not an effort level of the runtime %s" % (p, pf["effort"], pf["runtime"]))
         if "purpose" in pf: need(isinstance(pf["purpose"], str) and len(pf["purpose"]) <= 300, "%s.purpose: a string of at most 300 characters" % p)
         # a profile selects among the options the project enabled for the runtime the profile runs on (models.run_options.local.RUNTIME, set by qargi provider
-        # enable PROJECT --runtime NAME --option OPT): a plain list, never a way to enable one. A profile of the reviewer base is a read-only run, which never gets one
+        # enable PROJECT --runtime NAME --option OPT): a plain list, never a way to enable one. A profile of the reviewer base is a read-only run, which gets only an
+        # option whose declaration names read-only among its classes (dispatch.run_config.options.OPT.classes; a definition that cannot be read names none)
         if "options" in pf:
             ol = pf["options"]
             rt_o = pf["runtime"] if isinstance(pf.get("runtime"), str) else _own_local
@@ -567,7 +592,12 @@ if prof is not None:
                 bad.append("%s.options: a list of distinct option names the project enabled for the runtime of the profile (qargi provider enable PROJECT --runtime NAME --option OPT)" % p)
             elif ol:
                 if b and md["bases"].get(b, {}).get("class") == "read-only":
-                    bad.append("%s.options: the profile is on the base %s, a read-only run, which never gets a run option" % (p, b))
+                    try: _decl_o = provider.declared_options(provider.definition(rt_o, "local")) if rt_o else {}
+                    except (provider.ProviderError, OSError, ValueError): _decl_o = {}
+                    for x in ol:
+                        _cl = (_decl_o.get(x) or {}).get("classes") if isinstance(_decl_o.get(x), dict) else None
+                        if not (isinstance(_cl, list) and "read-only" in _cl):
+                            bad.append("%s.options: the profile is on the base %s, a read-only run, which never gets a run option whose declaration names no read-only class (%s)" % (p, b, x))
                 for x in ol:
                     if x not in _ro_local.get(rt_o, []):
                         bad.append("%s.options: %s is not enabled for the runtime %s of this project (qargi provider enable PROJECT --runtime %s --option %s)" % (p, x, rt_o or "of the project", rt_o or "NAME", x))
@@ -680,6 +710,8 @@ if vf is not None:
             bad.extend("verify-env-invalid: verify.environment: %s" % p for p in suite_env.problems(vf["environment"]))
 import release_sign   # the signing, assets and notes answers of a release (lib/release_sign.py)
 bad.extend(release_sign.problems(c.get("release")))
+import render_adapter   # the render answers: render.owner, the owner's pinned key, and render.broker, the broker's key and command (lib/render_adapter.py)
+bad.extend(render_adapter.problems(c.get("render")))
 import release_site   # the documentation site of a release: site.enabled, site.branch, site.config (lib/release_site.py)
 bad.extend(release_site.problems(c))
 print("\n".join(bad) if bad else "ok")
@@ -817,6 +849,23 @@ gated_refuse() { # NEWFILE [STOREDFILE]: says so and returns 1 when the file wou
   local bad; bad=$(gated_keys_changed "$@" | paste -sd, | sed 's/,/, /g')
   [ -z "$bad" ] || { echo "qargi: the answers would add or change $bad, which no project verb stores: they change what an agent may run on or accept a surface with no read-only barrier, so they take a plan token and an approval (qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME, and for a run option of a runtime qargi provider enable PROJECT --runtime NAME --option OPT; qargi provider accept NAME --surface S --no-barrier); leave them as they are stored, or out of the file; nothing stored" >&2; return 1; }
 }
+# render_refuse NEWFILE [STOREDFILE]: the check of render.owner and render.broker on the routes that store a whole answers file (init, new, attach, beside
+# gated_refuse). They decide whose envelopes authorize spend and which program the lead's gate runs, so only project set changes them, with a plan token and the
+# owner's words (render_answer_gate); a whole file must hold them exactly as stored (none stored, or no STOREDFILE: both compare as null, so a file that has
+# either is refused). Read as render_answer_gate reads them (a render that is not an object holds neither). Says so and returns 1 when either differs
+render_refuse() {
+  local bad n
+  [ -f "${2:-}" ] || set -- "$1" /dev/null
+  bad=$(jq -rn --slurpfile n "$1" --slurpfile s "$2" '
+    def r($x; $k): try $x.render[$k] catch null;
+    $n[0] as $a | $s[0] as $b | ["owner", "broker"][] | select(r($a; .) != r($b; .)) | "render." + .') \
+    || { echo "qargi: the render answers could not be compared with the stored ones; nothing stored" >&2; return 1; }
+  [ -n "$bad" ] || return 0
+  bad=$(paste -sd, <<<"$bad" | sed 's/,/ and /')
+  n=$(jq -r '.project // "NAME"' "$1" 2>/dev/null) || n=NAME
+  echo "qargi: render-answer-unapproved: the answers would change $bad of $n (the key that signs the envelopes that authorize spend, or the broker's key and the command the lead's gate runs), which no whole answers file stores: leave them in the file as they are stored (out of it when none is stored), and change them with qargi project set $n render.owner|render.broker VALUE, which takes a plan token and the owner's words; nothing stored" >&2
+  return 1
+}
 
 # verify.environment (the declaration a whole-suite run is started under, lib/suite_env.py) is changed by the routes that write the answers, and
 # the declaration qargi last accepted is kept apart from the answers, in the state (suite_env.py approved: STATE/verify-env.json), so that an edit
@@ -915,6 +964,28 @@ verify_env_gate() {
   echo "plan token: $tok   (apply with: qargi project $verb $1 $2$([ "$verb" = set ] && echo ' VALUE') --plan $tok --approved \"<the owner's words>\")"
   return 1
 }
+# render_answer_gate NAME PATH NEWFILE: for project set of render, render.owner, render.broker or a key below them, after validate. render.owner is the key
+# every render envelope must be signed by, so it decides whose envelopes authorize spend, and render.broker is the key every receipt must be signed by and the
+# command the lead's gate runs: any change of either is refused with a plan token (render-answer-unapproved) unless --plan names it ($PLAN_ARG) and the owner's
+# words are given ($APPROVED); a set that leaves both as stored is plain. The token covers the project, the path and both answers before and after. Returns 1
+# after printing the refusal
+render_answer_gate() {
+  local q old new tok
+  q='{owner: (try .render.owner catch null), broker: (try .render.broker catch null)}'
+  old=$(jq -S -c "$q" "$PROJ_DIR/$1.json") && new=$(jq -S -c "$q" "$3") \
+    || { echo "qargi: the render answers of $1 could not be read; nothing changed" >&2; return 1; }
+  [ "$old" != "$new" ] || return 0
+  tok=$(printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$(printf '%s' "$old" | sha256sum | cut -c1-64)" "$(printf '%s' "$new" | sha256sum | cut -c1-64)" \
+        | plan_token --basis "project:name path:name old-answers:sha new-answers:sha" --verb "project set" --target "$1:$2")
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then   # an empty token is no plan: it never equals an empty --plan
+    return 0
+  fi
+  echo "qargi: render-answer-unapproved: $2 would change render.owner or render.broker of $1 (the key that signs the envelopes that authorize spend, or the broker's key and the command the lead's gate runs); it takes a plan token and the owner's words; nothing changed" >&2
+  if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this value)" >&2; fi
+  # the token is the last line of standard output, a line of its own, as for verify.environment; the refusal stays on standard error
+  echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
+  return 1
+}
 verify_env_record() { # NAME PATH VERB: after the answers are stored, the approved declaration follows them, and a loosening is audited with the owner's words
   [ "$VENV_WRITE" = 0 ] || venv_py approved set "$1" "$VENV_NEW" --by "$3" --state "$DA_STATE" >/dev/null \
     || die "$1: the answers are stored, but the approved declaration could not be recorded; the next verify refuses until it is: qargi project set $1 verify.environment JSON"
@@ -974,6 +1045,7 @@ PY
     answers_lock "$n"      # from the read of the stored answers to the write
     [ ! -e "$PROJ_DIR/$n.json" ] || [ -n "$force" ] || die "project $n is already initialised (--force to replace)"
     gated_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
+    render_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     id_decide "$n" "$ans" "$PROJ_DIR/$n.json"
     verify_env_refuse "$ans" "$n" || exit 1
     ans_stage
@@ -1052,6 +1124,7 @@ PY
       ans_input; f=$ANS_INPUT; jq --arg u "$url" --arg d "$dep" --arg g "$gv" '.answers | .repo.url = $u | if $d == "" then . else .deployment = $d end | (($g | fromjson?) // []) as $gs | if ($gs | length) > 0 then .gates = $gs else . end' <<<"$det" > "$f"
       out=$(validate "$f") || { echo "$out" >&2; rm -f "$f"; die "the project was created but its answers are not valid; nothing stored (qargi project attach $dir --url URL)"; }
       gated_refuse "$f" || { rm -f "$f"; exit 1; }
+      render_refuse "$f" || { rm -f "$f"; exit 1; }   # the detected answers hold no render; a file that did would be refused
       answers_lock "$n"     # nothing is stored under the name: a project made meanwhile under it is looked for again, and the id is made under the lock
       [ ! -e "$PROJ_DIR/$n.json" ] || { rm -f "$f"; fail "project $n is already initialised (qargi project show $n); nothing stored"; }
       id_decide "$n" "$f" "$PROJ_DIR/$n.json" || { rm -f "$f"; exit 1; }
@@ -1173,6 +1246,7 @@ PY
     ans_input; f=$ANS_INPUT; jq . <<<"$ans" > "$f"
     out=$(validate "$f") || { echo "$out" >&2; rm -f "$f"; die "the answers are not valid; nothing stored"; }
     gated_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }
+    render_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }   # detection holds no render and --force keeps the stored one; checked all the same
     id_decide "$n" "$f" "$sf" || { rm -f "$f"; exit 1; }
     verify_env_refuse "$f" "$n" || { rm -f "$f"; exit 1; }
     mkdir -p "$PROJ_DIR" && chmod 700 "$PROJ_DIR" || { rm -f "$f"; fail "could not make $PROJ_DIR; nothing stored"; }
@@ -1278,12 +1352,13 @@ PY
     n=${1:-}; path=${2:-}; val=${3:-}; PLAN_ARG='' APPROVED=''
     [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project set" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
     [ -n "$path" ] && [ -n "$val" ] || usage_die "set needs NAME PATH VALUE (for example: set $n budget_cents 2500)"
-    # --plan and --approved: the token and the owner's words for a change of verify.environment that loosens it (below); no other answer takes them
+    # --plan and --approved: the token and the owner's words for a change of verify.environment that loosens it, and for a change of render.owner or
+    # render.broker (below); no other answer takes them
     shift 3
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    case $path in verify|verify.*) ;; *) [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words); $path takes neither";; esac
+    case $path in verify|verify.*|render|render.*) ;; *) [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words) and to render.owner and render.broker (every change of them does); $path takes neither";; esac
     printf '%s' "$path" | grep -Eq '^[a-z_][a-z0-9_.-]*$' || die "PATH: dotted keys such as roles.write.effort"
     case $path in *..*|*.) usage_die "PATH $path has an empty segment (two dots in a row, or a dot at the end): dotted keys such as roles.write.effort; nothing changed";; esac
     # the id of the project is made once by qargi and no verb changes it
@@ -1309,6 +1384,15 @@ PY
         *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes how the lead's whole-suite runs are started" >&2; exit 2;;
       esac
       verify_env_lock;; esac
+    # render.owner decides whose envelopes authorize spend and render.broker which program the lead's gate runs: a member run never changes them (the plan
+    # token is printed to whoever asks, so the owner's words are the barrier, and an agent's words are no one's approval); as for verify above, fail closed
+    case $path in render|render.*)
+      mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
+      case $mrc in
+        3) ;;
+        0) echo "qargi: project set of $path is not available in a member run: it changes the key the lead's render gate trusts or the program it runs; propose the value in your report" >&2; exit 2;;
+        *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes the key the lead's render gate trusts or the program it runs" >&2; exit 2;;
+      esac;; esac
     # the answers that decide what an agent may run on (extensions) and which surface may go without a read-only barrier (accept_no_barrier) are
     # changed with a plan token and an approval, by their own verbs; this verb has neither, so it refuses them (also as keys of a whole models
     # object), for every caller and always. Those verbs store them through lib/gated_answers.py, which this verb never calls and nothing a
@@ -1348,6 +1432,7 @@ PY
       | setpath($p | split("."); $v)' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
     out=$(validate "$ANS_TMP") || { echo "$out" >&2; die "that would make the project invalid; nothing changed"; }
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
+    case $path in render|render.*) render_answer_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" set;; esac
     audit_log "project:set" "$n $path (was: ${was:0:200})"

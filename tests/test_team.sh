@@ -170,7 +170,7 @@ $DA team check "$T/chk2" >/dev/null 2>&1 && ok "a team member that returned no c
 $DA review check "$T/chk2/build" >/dev/null 2>&1 && no "a single run with DONE and no commits passed" || ok "a single run that claims DONE with no commits still fails"
 
 # the team check takes no widening of SCOPE from its caller's environment: QARGI_SCOPE_WIDENED is the lead's registry record that review.sh sets, never an inherited value
-rm -rf "$T/chk3" "$T/tw"; mkdir -p "$T/chk3/build/patches" "$T/chk3/lead"; printf 'TASK: x\nSCOPE: internal/\n' > "$T/chk3/task.md"
+rm -rf "$T/chk3" "$T/tw"; mkdir -p "$T/chk3/build/patches" "$T/chk3/lead"; printf 'TASK: x\nSCOPE: internal/\n\nDONE: true\n' > "$T/chk3/task.md"
 git init -q "$T/tw"; git -C "$T/tw" config user.name t; git -C "$T/tw" config user.email t@example.net; git -C "$T/tw" commit -q --allow-empty -m base
 mkdir -p "$T/tw/docs"; echo a > "$T/tw/docs/x.md"; git -C "$T/tw" add -A; git -C "$T/tw" commit -q -m "docs: add x" -m "A page outside the SCOPE of the task block."
 git -C "$T/tw" format-patch -q -o "$T/chk3/build/patches" HEAD~1..HEAD

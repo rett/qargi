@@ -29,6 +29,7 @@ fast | par | 300 | 38 | bash tests/test_runtime_enable.sh | lib/provider*.sh lib
 fast | par | 300 | 19 | bash tests/test_runtime_resolve.sh | lib/agent.sh lib/prepared_request.py lib/refusals.json tests/prepared_request_cases.py tests/fixtures/runtime-no-extras/*
 # Run options of a command runtime (dispatch.run_config.options): the gate, the profile key, validate, prepare, the run file and drift (the shell test), and the request without options against a golden of the head before them (the python one). Measured 65s and 43s on a loaded machine; budgets +10%.
 full | par | 600 | 150 | bash tests/test_run_options.sh | lib/provider*.sh lib/provider*.py lib/providers/* lib/gated_answers.py lib/project.sh lib/agent.sh lib/local.sh lib/local_run.py lib/prepared_request.py lib/refusals.json lib/commands.py tests/fakeprov.sh tests/dummy_signin.py
+full | par | 300 | 40 | bash tests/test_instruction_budget.sh | lib/provider*.sh lib/provider*.py lib/providers/* lib/project.sh lib/local.sh lib/local_run.py lib/prepared_request.py lib/commands.py tests/fakeprov.sh tests/dummy_signin.py
 full | par | 300 | 48 | python3 tests/test_run_options.py | lib/prepared_request.py lib/local_run.py lib/local.sh lib/provider.py lib/providers/* lib/agent.sh tests/prepared_request_cases.py tests/golden/run-options-request.json
 fast | par | 1100 | 250 | bash tests/test_runtime_run.sh | lib/local.sh lib/review.sh lib/attempts.py lib/local_run.py lib/member_skills.py lib/refusals.json tests/fakeprov.sh tests/fixtures/runtime-no-extras/* tests/dummy_signin.py
 fast | par | 300 | 20 | bash tests/conformance.sh claude-code
@@ -62,7 +63,7 @@ full | par | 300 | 58 | bash tests/test_session_profiles.sh | lib/session*.sh
 fast | par | 300 | 4 | python3 tests/test_report.py | lib/report.py
 fast | par | 300 | 4 | python3 tests/test_noticed.py | lib/noticed.py
 full | par | 300 | 29 | python3 tests/test_env.py | lib/env.py lib/env_check.py lib/procenv.py
-fast | par | 300 | 26 | python3 tests/test_doctor.py | lib/doctor.py lib/orphans.sh lib/local.sh Makefile AGENTS.md lib/install_record.py
+fast | par | 300 | 26 | python3 tests/test_doctor.py | lib/doctor.py lib/orphans.sh lib/local.sh Makefile AGENTS.md lib/install_record.py lib/agent_copies.py
 full | par | 300 | 43 | python3 tests/test_env_apply.py | lib/env*.py lib/procenv.py
 fast | par | 300 | 3 | python3 tests/test_tools.py | lib/tools.py lib/procenv.py
 fast | par | 300 | 2 | python3 tests/test_procenv.py | lib/procenv.py lib/env_check.py lib/env_apply.py lib/local_run.py lib/tools.py lib/discover.py lib/supervise.py
@@ -81,7 +82,7 @@ fast | serial | 300 | 15 | python3 tests/test_guard.py Guard FailsClosed HookPro
 # Checkpoint2 8a7a675: agent alone timed out at 678s without assertion failures (137 steps passed);
 # its agent code/test match 408b8ae's passing lead DONE (440.82s). Serial scheduling mitigates
 # contention with a longer serial tail; this establishes neither a root cause nor a performance guarantee.
-full | serial | 900 | 235 | bash tests/test_agent.sh | lib/agent.sh lib/packs_mcp.py
+full | serial | 900 | 235 | bash tests/test_agent.sh | lib/agent.sh lib/packs_mcp.py lib/agent_copies.py
 full | par | 300 | 74 | bash tests/test_agent_cloud.sh | lib/agent*.sh
 full | par | 300 | 38 | bash tests/test_valued_opts.sh
 fast | par | 300 | 14 | bash tests/test_role.sh | lib/role.py roles/*/ROLE.md
@@ -160,10 +161,23 @@ full | par | 1500 | 382 | bash tests/test_signin_copy.sh | lib/local*.sh lib/loc
 full | par | 300 | 37 | bash tests/test_taskblock.sh | lib/local.sh lib/done_words.py lib/review_check.py roles/*/ROLE.md tests/golden/taskblock-*.md
 fast | par | 300 | 2 | bash tests/test_cred.sh | lib/cred.sh
 full | par | 480 | 107 | bash tests/test_packs.sh | lib/packs.sh
-full | par | 300 | 79 | bash tests/test_packs_seed.sh | lib/packs*.sh lib/packs*.py packs/baseline.json packs/skills/*/SKILL.md
+full | par | 300 | 79 | bash tests/test_packs_seed.sh | lib/packs*.sh lib/packs*.py packs/baseline.json packs/skills/*/SKILL.md packs/media/* packs/generators/*
+# Generator packs (a media service as data): the two shipped generators, 66 refusals of the validator (one qargi start each), the seed plan, the read verbs and the guard; measured 99s to 123s alone on a loaded member host (not the reference machine); budget ceil(123 * 1.10) = 136s.
+full | par | 400 | 136 | bash tests/test_generator.sh | lib/generator.py lib/generator-schema.json lib/medium.py lib/packs.sh lib/packs_check.py lib/packs_txn.py lib/guard.py lib/commands.py lib/refusals.json bin/qargi packs/baseline.json packs/generators/* tests/fixtures/media/generator-rules/* tests/test_generator.sh
+# The medium test verifies each judge's run whose answer judge-record reads (a verified run's output does not change, so an answer is a run of its own)
+# and applies each medium task's series at verify: measured 133 to 160s alone on a loaded member host (91s before); budget ceil(145 * 1.1) = 160s, timeout 3 times.
+full | par | 480 | 160 | bash tests/test_medium.sh | lib/medium.py lib/medium_judge.py lib/medium-schema.json lib/packs.sh lib/packs_check.py lib/packs_txn.py lib/guard.py lib/commands.py lib/refusals.json lib/kinds/qargi-medium-check.json lib/kinds/qargi-medium-judge.json lib/history.py lib/local.sh lib/review_check.py bin/qargi packs/baseline.json packs/media/* tests/fixtures/media/* lib/medium_task.py lib/attempts.py lib/packs_manifest.py
 full | par | 300 | 36 | bash tests/test_packs_update.sh | lib/packs*.sh lib/packs*.py lib/refusals.json
 fast | par | 300 | 21 | bash tests/test_packs_manifest.sh | lib/packs.sh lib/packs_manifest.py lib/packs_check.py lib/kinds/qargi-pack-manifest.json lib/commands.py
 fast | par | 300 | 6 | bash tests/test_registry_entry.sh | lib/packs.sh lib/packs_txn.py lib/research.py lib/research_fetch.py lib/discover.py lib/tool_lint.py lib/refusals.json
+# The artifact store (lib/artifact.py, qargi artifact): 100 checks measured 42s alone in a member run on a loaded host (not the reference machine); budget ceil(42 * 1.1) = 47s.
+full | par | 300 | 47 | bash tests/test_artifact.sh | lib/artifact.py lib/kinds/qargi-artifact-*.json lib/medium.py lib/medium-schema.json lib/guard.py lib/commands.py lib/packs_manifest.py lib/history.py bin/qargi tests/fixtures/media/tale/*
+# The gate side of the render broker protocol (lib/render_codec.py, lib/render_gate.py) against the vendored vectors of the draft: 106 tests in pure-Python
+# Ed25519 measured 10 to 14s alone in a member run on a loaded host (not the reference machine); budget ceil(14 * 1.1) = 16s.
+full | par | 300 | 16 | python3 tests/test_render_gate.py | lib/render_codec.py lib/render_gate.py lib/packs_manifest.py lib/paths.py tests/fixtures/render-broker/*
+# The render gate through its broker command (lib/render_adapter.py) and the verbs of qargi render (lib/render_verbs.py) with the fake broker of
+# tests/fixtures/render-broker-fake: 41 tests measured 37s alone in a member run on a loaded host (not the reference machine); budget ceil(37 * 1.1) = 41s.
+full | par | 300 | 41 | python3 tests/test_render_cmd.py | lib/render_adapter.py lib/render_verbs.py lib/render_codec.py lib/render_gate.py lib/project.sh lib/artifact.py lib/medium.py lib/generator.py lib/guard.py lib/commands.py lib/kinds/qargi-render-production.json bin/qargi packs/media/storybook/* packs/generators/flux-3-1/* tests/fixtures/render-broker-fake/* tests/fixtures/render-broker/* tests/fixtures/media/book-good.json
 full | par | 300 | 40 | bash tests/test_run_draft.sh | lib/packs*.sh lib/packs*.py lib/tool_lint.py lib/attempts.py lib/review.sh lib/local.sh lib/skill_meta.py lib/refusals.json
 full | par | 300 | 3 | python3 tests/test_skill_frontmatter.py | packs/skills/*/SKILL.md skills/*/SKILL.md lib/skill_meta.py packs/skill-rules.json
 fast | par | 300 | 4 | python3 tests/test_skill_meta.py | lib/skill_meta.py packs/skill-rules.json packs/skills/*/SKILL.md skills/*/SKILL.md tests/fixtures/skill-meta/* tests/test_skill_meta.py
@@ -189,10 +203,10 @@ full | par | 612 | 108 | bash tests/test_packs_claude_hostile.sh | lib/packs*.sh
 # step, made of about 150 starts of qargi local prepare, review apply and review check; each part makes its own scratch, state, repositories and runs. Measured alone on this
 # host, one part at a time with a scratch HOME, while another member ran long tests (load average 4 to 7): apply 144 s, author 124 s, scrub 186 s, project 164 s. Timeouts
 # three times the measures; the budgets share the 226 s the step had, in proportion to the measures.
-full | par | 432 | 53 | bash tests/test_review.sh apply | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
-full | par | 372 | 46 | bash tests/test_review.sh author | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
-full | par | 558 | 68 | bash tests/test_review.sh scrub | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
-full | par | 492 | 60 | bash tests/test_review.sh project | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
+full | par | 432 | 53 | bash tests/test_review.sh apply | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
+full | par | 372 | 46 | bash tests/test_review.sh author | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
+full | par | 558 | 68 | bash tests/test_review.sh scrub | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
+full | par | 492 | 60 | bash tests/test_review.sh project | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
 full | par | 306 | 61 | bash tests/test_marshal.sh | lib/marshal.sh
 full | par | 300 | 32 | bash tests/test_marshal_flow.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 20 | bash tests/test_marshal_lease.sh | lib/marshal*.sh lib/marshal*.py lib/review.sh lib/local.sh lib/feature.sh
@@ -244,12 +258,14 @@ fast | par | 300 | 5 | python3 tests/test_usage_exit.py | lib/*.sh tests/test_us
 # The linter runs as four steps beside each other; together they lint the files the one step did (lib/*.sh lib/conformance/*.sh bin/qargi install.sh
 # tests/*.sh), each file once: tests/test_[!a-q]*.sh takes every test_ file the two before do not, tests/[!t]*.sh the helpers (a tests/t*.sh that is no
 # test_ file is linted by none: tests/test_ci.py checks the union, and the runner fails a word that names no file). The one step took about
-# 340 s in a whole run on a loaded host and was stopped at its 300 s limit. Measured alone on this host through the runner at -j 1 (one shellcheck at a time),
-# load average 2 to 6: 75 s, 87 s, 91 s, 84 s. Timeouts about twice the measures; the budgets and durations share the 82 s and 74 s of the one step in proportion.
-full | par | 150 | 18 | shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh
-full | par | 180 | 21 | shellcheck -x -S warning tests/test_[a-l]*.sh
-full | par | 190 | 22 | shellcheck -x -S warning tests/test_[m-q]*.sh
-full | par | 170 | 21 | shellcheck -x -S warning tests/test_[!a-q]*.sh tests/[!t]*.sh
+# 340 s in a whole run on a loaded host and was stopped at its 300 s limit. On 2026-12-04 this host's shellcheck package was rebuilt (0.11.0-160 to 0.11.0-169,
+# with an upgrade of its regex library) and every run became slower: measured alone on an idle host, one shellcheck at a time (load average about 2), the four
+# steps take 75 s, 93 s, 109 s and 99 s (376 s together), and in a whole parallel run they were stopped at their former limits of 150 to 190 s. Timeouts about
+# three times the measures, for a loaded parallel run; the budgets the measures. The durations file keeps the seconds of the CI run, which uses shellcheck 0.9.0.
+full | par | 230 | 75 | shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh
+full | par | 280 | 93 | shellcheck -x -S warning tests/test_[a-l]*.sh
+full | par | 330 | 109 | shellcheck -x -S warning tests/test_[m-q]*.sh
+full | par | 300 | 99 | shellcheck -x -S warning tests/test_[!a-q]*.sh tests/[!t]*.sh
 fast | par | 300 | 19 | bash tests/test_json_plans.sh | bin/qargi lib/jsonplan.py lib/help.py lib/commands.py
 fast | par | 300 | 1 | python3 tests/test_gates.py | lib/gates.py
 full | par | 300 | 64 | bash tests/test_gates.sh | lib/gates.py lib/gitflow.sh lib/feature.sh lib/release.sh lib/project.sh

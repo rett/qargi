@@ -159,6 +159,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import unicodedata
 from datetime import datetime
@@ -1354,11 +1355,14 @@ OPTION_PHRASE = re.compile(r"[a-z0-9]+( [a-z0-9]+)*\Z")
 OPTION_KEYS = ("set", "classes", "outside_sandbox", "spends", "writes", "phrase", "verified_on", "source", "note")
 OPTION_REQUIRED = ("set", "classes", "outside_sandbox", "spends", "writes", "phrase")
 OPTION_SPENDS = ("no", "yes", "unknown")
-OPTION_CLASSES = ("write",)        # a run option is for a write run only: a read-only run is held by its barrier, and an option opens a tool outside it
+OPTION_CLASSES = ("read-only", "write")   # the run classes an option may name; write is always among them, and read-only only for an option the owner may give a read-only run
+OPTION_OFF_TEXT = "disabled"       # a text setting of the baseline that an option may turn on, to another word (a mode such as live)
+OPTION_ON_TEXT = re.compile(r"[a-z][a-z0-9_-]{0,40}\Z")
 
 
 def _option_set_problems(where, node, base, trail, root_parts):
-    """The leaves of an option's `set`: each is a key the baseline already holds as false, set to true; nothing else."""
+    """The leaves of an option's `set`: each is a key the baseline already holds as false, set to true, or holds as the text disabled, set to another word
+    (a mode such as live); nothing else."""
     bad = []
     for k, v in node.items():
         here = trail + [k]
@@ -1379,14 +1383,18 @@ def _option_set_problems(where, node, base, trail, root_parts):
                 bad.append("%s: %s is an object where the baseline holds %s" % (where, shown, _show(base[k])))
             else:
                 bad += _option_set_problems(where, v, base[k], here, root_parts)
+        elif base[k] == OPTION_OFF_TEXT and isinstance(base[k], str):
+            if not (isinstance(v, str) and OPTION_ON_TEXT.match(v) and v != OPTION_OFF_TEXT):
+                bad.append("%s: %s is %s where the baseline holds %s: an option turns a setting the baseline holds as %s on with another word (lower-case letters, digits, _ and -)"
+                           % (where, shown, _show(v), _show(base[k]), OPTION_OFF_TEXT))
         elif base[k] is not False or v is not True:
-            bad.append("%s: %s is %s where the baseline holds %s: an option only turns on a setting the baseline holds false" % (where, shown, _show(v), _show(base[k])))
+            bad.append("%s: %s is %s where the baseline holds %s: an option only turns on a setting the baseline holds false (or %s)" % (where, shown, _show(v), _show(base[k]), OPTION_OFF_TEXT))
     return bad
 
 
 def _option_problems(opts, base, root):
     """The rules of dispatch.run_config.options a schema cannot state: named options, each an object of the keys OPTION_KEYS (the first six required), a `set`
-    that only flips settings of the baseline, the classes it may run for (write only), whether the tool it opens runs outside the sandbox and whether it may
+    that only flips settings of the baseline, the classes it may run for (write, and read-only too when it names it), whether the tool it opens runs outside the sandbox and whether it may
     spend, the words of the owner's approval (a phrase of lower-case words), and when it was verified (null: not yet) and from what."""
     if opts is None:
         return []
@@ -1413,8 +1421,9 @@ def _option_problems(opts, base, root):
                 bad += _option_set_problems(w + ".set", o["set"], base, [], root_parts)
         if "classes" in o:
             c = o["classes"]
-            if not (isinstance(c, list) and c and len(set(map(str, c))) == len(c) and all(x in OPTION_CLASSES for x in c)):
-                bad.append("%s.classes: %s is not a non-empty list of classes drawn from %s: an option is for a write run only" % (w, _show(c), ", ".join(OPTION_CLASSES)))
+            if not (isinstance(c, list) and c and len(set(map(str, c))) == len(c) and all(x in OPTION_CLASSES for x in c) and "write" in c):
+                bad.append("%s.classes: %s is not a list of distinct classes drawn from %s that holds write: an option is for write runs, and for read-only runs "
+                           "too only when it names read-only" % (w, _show(c), ", ".join(OPTION_CLASSES)))
         if "outside_sandbox" in o and type(o["outside_sandbox"]) is not bool:
             bad.append("%s.outside_sandbox: %s is not true or false" % (w, _show(o["outside_sandbox"])))
         if "spends" in o and o["spends"] not in OPTION_SPENDS:
@@ -1507,6 +1516,114 @@ def output_usage_problems(out, shape=False):
         bad.append("dispatch.output.usage: the usage is read from JSON lines, so dispatch.output.format must be jsonl, not %s" % _show(out.get("format")))
     bad += ["dispatch.output.usage: missing required property '%s' (the counts to add up)" % k for k in ("tokens", "fields") if k not in us]
     return bad
+
+
+# ---- the instruction-file budget of a runtime (dispatch.instruction_budget) -------------------------------------------------------------
+# A runtime reads a project's instruction file only up to a byte budget of its own: the tail of a longer file never reaches the member, and nothing says so.
+# A definition declares the file names, the default budget and the key of the run's configuration file that moves it; the prepare of a run warns when the
+# clone's file is longer, and the project answer models.instruction_budget.RUNTIME (bytes) writes the key into the run's file. Raising it is the project's
+# decision, so nothing raises it by itself.
+INSTRUCTION_BUDGET_KEYS = ("files", "max_bytes", "config_key", "note")
+INSTRUCTION_BUDGET_MAX = 262144          # the largest value models.instruction_budget.RUNTIME takes (bytes)
+INSTRUCTION_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+
+
+def instruction_budget_problems(disp, shape=True):
+    """The findings of a dispatch's instruction_budget: file names (plain, distinct), a default budget in bytes (a whole number from 1 to INSTRUCTION_BUDGET_MAX),
+    the key of the run's configuration file that sets it (a key at the root that the baseline does not already set), a runtime that qargi local run starts and
+    that has such a file (dispatch.run_config). shape: also the keys and types the schema states."""
+    ib = disp.get("instruction_budget") if isinstance(disp, dict) else None
+    if ib is None:
+        return []
+    if not isinstance(ib, dict):
+        return ["dispatch.instruction_budget: %s is not an object {files, max_bytes, config_key}" % _show(ib)] if shape else []
+    bad = []
+    files, mb, key = ib.get("files"), ib.get("max_bytes"), ib.get("config_key")
+    if shape:
+        bad += ["dispatch.instruction_budget.%s: additional property is not allowed" % k for k in ib if k not in INSTRUCTION_BUDGET_KEYS]
+        for k in ("files", "max_bytes", "config_key"):
+            if k not in ib:
+                bad.append("dispatch.instruction_budget: missing required property '%s'" % k)
+        if "note" in ib and not (isinstance(ib["note"], str) and ib["note"].strip()):
+            bad.append("dispatch.instruction_budget.note: %s is not a text" % _show(ib["note"]))
+    if "files" in ib:
+        if not isinstance(files, list) or not files:
+            bad.append("dispatch.instruction_budget.files: %s is not a non-empty list of file names" % _show(files))
+        else:
+            for f in files:
+                if not isinstance(f, str) or not HOME_LINK_NAME.match(f):
+                    bad.append("dispatch.instruction_budget.files: %s is not a plain file name (letters, digits, . _ and -, no /)" % _show(f))
+            if len({f for f in files if isinstance(f, str)}) != len(files):
+                bad.append("dispatch.instruction_budget.files: a file name is listed twice")
+    if "max_bytes" in ib and not (type(mb) is int and 1 <= mb <= INSTRUCTION_BUDGET_MAX):
+        bad.append("dispatch.instruction_budget.max_bytes: %s is not a whole number of bytes from 1 to %d" % (_show(mb), INSTRUCTION_BUDGET_MAX))
+    if "config_key" in ib and not (isinstance(key, str) and INSTRUCTION_KEY.match(key)):
+        bad.append("dispatch.instruction_budget.config_key: %s is not a configuration key (letters, digits and _, starting with a letter or _)" % _show(key))
+    if disp.get("mode") != "command":
+        bad.append("dispatch.instruction_budget: only a runtime that qargi local run starts (dispatch.mode command) has a run's configuration file to set it in")
+    rc = disp.get("run_config")
+    if not isinstance(rc, dict) or not rc.get("file"):
+        bad.append("dispatch.instruction_budget: needs dispatch.run_config, the file of the run that config_key is written to")
+    elif isinstance(key, str) and isinstance(rc.get("baseline"), dict) and key in rc["baseline"]:
+        bad.append("dispatch.instruction_budget.config_key: %s is already set by dispatch.run_config.baseline; the project answer sets it, so the baseline must not" % _show(key))
+    return bad
+
+
+def instruction_budget_of(answers):
+    """{runtime: bytes} of models.instruction_budget of the answers: the budget the project chose for each runtime's instruction file (qargi project set PROJECT
+    models.instruction_budget.RUNTIME BYTES). {} when the answer is absent or not an object; a value that is not a whole number from 1 to INSTRUCTION_BUDGET_MAX is
+    left out (the validation of the answers refuses it)."""
+    models = answers.get("models") if isinstance(answers, dict) else None
+    ib = models.get("instruction_budget") if isinstance(models, dict) else None
+    return {k: v for k, v in ib.items() if isinstance(k, str) and type(v) is int and 1 <= v <= INSTRUCTION_BUDGET_MAX} if isinstance(ib, dict) else {}
+
+
+def instruction_file(spec, root):
+    """(name, size): the first of the declared file names that is a regular file in the directory ROOT (a runtime reads the first it finds there in place of the
+    others) and its size in bytes; None when there is none. A link is not followed."""
+    for name in spec["files"]:
+        try:
+            st = os.lstat(os.path.join(root, name))
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            return name, st.st_size
+    return None
+
+
+def instruction_warning(runtime, spec, root, answer=None):
+    """The one-line warning when the instruction file in ROOT is longer than the budget a member of RUNTIME reads, else None. The budget is the project's answer
+    (answer, bytes) when it has one, else the definition's default; the line names the file, its size and the budget, and says what is lost."""
+    found = instruction_file(spec, root)
+    budget = answer if answer is not None else spec["max_bytes"]
+    if found is None or found[1] <= budget:
+        return None
+    name, size = found
+    source = "set by models.instruction_budget.%s" % runtime if answer is not None else "the default of %s" % runtime
+    return ("%s is %d bytes and the instruction budget of a member of %s is %d bytes (%s): the last %d bytes of it never reach the member "
+            "(raising the budget is the project's decision: qargi project set PROJECT models.instruction_budget.%s BYTES, at most %d)"
+            % (name, size, runtime, budget, source, size - budget, runtime, INSTRUCTION_BUDGET_MAX))
+
+
+def cmd_instruction_check(args):
+    """instruction-check NAME SURFACE CLONE [--project P]: print the warning line (instruction_warning) when the instruction file in CLONE is longer than the budget
+    of the runtime, as the project composes it and as its answers set it, and nothing when it is not, or the runtime declares no budget; exit 0 either way. The
+    prepare of a run asks it once the clone is made."""
+    project = None
+    if len(args) == 5 and args[3] == "--project":
+        project, args = args[4], args[:3]
+    if len(args) != 3 or args[1] not in SURFACES:
+        print("usage: qargi provider instruction-check NAME local|cloud CLONE [--project P]", file=sys.stderr)
+        return 2
+    name, surface, clone = args
+    disp = compose(name, surface, project)["definition"].get("dispatch")
+    spec = disp.get("instruction_budget") if isinstance(disp, dict) else None
+    if not isinstance(spec, dict) or instruction_budget_problems(disp):
+        return 0
+    line = instruction_warning(name, spec, clone, instruction_budget_of(project_answers(project) or {}).get(name))
+    if line:
+        print(line)
+    return 0
 
 
 # ---- the places a runtime's sandbox hides from its member (dispatch.hidden_paths) --------------------------------------------------------
@@ -1757,6 +1874,7 @@ def validate2(d, name=None):
         out += [("fail", m) for m in output_usage_problems(disp.get("output"))]
         out += [("fail", m) for m in run_config_problems(disp, d.get("resources"), shape=False)]
         out += [("fail", m) for m in hidden_paths_problems(disp, shape=False)]
+        out += [("fail", m) for m in instruction_budget_problems(disp, shape=False)]
         out += [("fail", m) for m in _reads_problems(disp)]
     notes = d.get("notes")
     if d.get("surface") == "local" and isinstance(disp, dict) and disp.get("mode") == "in-session" and not (isinstance(notes, dict) and "spawn" in notes):
@@ -3112,7 +3230,11 @@ def option_plan(project, name, option, verb, conf=None, root=None, library=None)
              "runtime: %s, enabled for the project (%s)" % (name, "its own" if name == primary else "an extra runtime"),
              "it adds to the run's %s, over the baseline of the definition (the settings it flips, in that file's format):" % where]
     lines += ["    " + ln for ln in added.splitlines()]
-    lines.append("for write runs only: %s; a read-only run never gets it" % ", ".join(o["classes"]))
+    if "read-only" in o["classes"]:
+        lines.append("for read-only and write runs: %s; a read-only run whose profile selects it gets it too, outside its read-only barrier, and its prepare "
+                     "writes an audit line (local:read-only-option) and puts the phrase in the run's task block" % ", ".join(o["classes"]))
+    else:
+        lines.append("for write runs only: %s; a read-only run never gets it" % ", ".join(o["classes"]))
     if o["outside_sandbox"]:
         lines.append("outside the sandbox: the tool this opens runs outside the sandbox of %s, so what the sandbox denies a member's shell (the network among it) does not hold it" % name)
     lines.append("spend: %s" % {"yes": "it spends on the members' sign-in", "unknown": "it may spend on the members' sign-in", "no": "it does not spend"}[o["spends"]]
@@ -3134,9 +3256,9 @@ def option_plan(project, name, option, verb, conf=None, root=None, library=None)
     except (OSError, ValueError):
         md = {"bases": {}, "profiles": {}}
     cand = sorted(p for p, pf in profiles.items() if isinstance(pf, dict) and _option_effective_runtime(pf, primary) == name
-                  and md["bases"].get(pf.get("base") or (md["profiles"].get(p) or {}).get("base"), {}).get("class") == "write")
-    lines.append("profiles that could select it now: %s; a profile of base worker selects it with profiles.NAME.options (qargi project set %s profiles.NAME.options '[\"%s\"]'), "
-                 "and only a run of that profile gets it" % (", ".join(cand) if cand else "none yet", project, option))
+                  and md["bases"].get(pf.get("base") or (md["profiles"].get(p) or {}).get("base"), {}).get("class") in o["classes"])
+    lines.append("profiles that could select it now: %s; a profile of base %s selects it with profiles.NAME.options (qargi project set %s profiles.NAME.options '[\"%s\"]'), "
+                 "and only a run of that profile gets it" % (", ".join(cand) if cand else "none yet", "worker or reviewer" if "read-only" in o["classes"] else "worker", project, option))
     lines.append("the owner's approval words must contain: \"%s\"" % o["phrase"])
     lines.append("the approval binds this declaration (digest %s, kept at models.run_options.declared.%s.%s): a definition that changes the option afterwards is refused when a run is prepared, until it is approved again"
                  % (digest[:16], name, option))
@@ -3959,6 +4081,8 @@ def main(argv):
             return cmd_hidden_paths(rest)
         if verb == "hides":
             return cmd_hides(rest)
+        if verb == "instruction-check":
+            return cmd_instruction_check(rest)
         if verb == "notes":
             return cmd_notes(rest)
         if verb == "option-info":

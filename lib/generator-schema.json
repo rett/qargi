@@ -1,0 +1,379 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qargi-generator-2",
+  "title": "generator.json: the declaration of a qargi generator pack, schema 2",
+  "description": "A generator pack describes one media service as data: what it produces, where it is called, which unit of its use is counted, what its list prices are (an estimate, never a charge or a cap), what its answer reports, what it lets you do with the output and what it takes from what you send. It is a directory in the pack library (QARGI_CONF/packs/generators/NAME/), approved by content hash like a skill, and it holds generator.json and nothing else. A generator is not a runtime: it hosts no agent, so it has no tier and no effort. lib/generator.py validates generator.json against this schema with the stdlib subset of JSON Schema that lib/medium.py reads (type, enum, const, pattern, required, properties, additionalProperties, items, minItems, maxItems, uniqueItems, minLength, maxLength, minimum, maximum and a local $ref) and then checks what a schema cannot say: no key anywhere names a credential (the one reference by name, credential.credential_ref, excepted), a cap or an acceptance, no value looks like a secret, no text holds a control or invisible character, the enforced unit and the worst-case formula agree with the modality and the price table, and the rights decision agrees with the terms. Unknown fields are refused at every level. A pack that carries the broker rules (rules: generator-rules/1) is held to them as well: the typed request fields with their closed parameter sets, the units derivation, the usage roles, the operation, the zero-charge rule, the transport and the bounds, and a rule, a kind or a parameter this version does not read is refused with PACK_UNSUPPORTED. A generator can never set a cap and never accept an output: both are the owner's and the lead's.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "name", "version", "description", "modality", "service", "models", "units", "price_table", "usage_report", "limits", "credential", "provenance", "terms", "rights_decision", "record_per_item", "egress"],
+  "properties": {
+    "schema": {"const": 2, "description": "Schema 1 is retired: a pack at schema 1 is refused, and moves to schema 2 (which adds the broker rules generator-rules/1)."},
+    "rules": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}/[0-9]{1,4}$", "description": "The version of the broker pack rules this pack is written for. The only version read is generator-rules/1. Absent when the pack carries no broker rules (the rule fields request, usage, operation, zero_charge, transport, units.derivation, units.max_per_request, service.download_hosts, limits.media_types, limits.max_mp_tier and limits.max_output_bytes are then absent too): such a pack describes a service and cannot be rendered through the broker. An unknown version is refused with PACK_UNSUPPORTED. A pack carries no qualification state: only an owner-signed qualification record establishes the facts."},
+    "name": {"$ref": "#/$defs/name"},
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "description": {"type": "string", "minLength": 1, "maxLength": 400},
+    "modality": {"enum": ["image", "speech", "audio", "text"]},
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vendor", "hosts", "regions"],
+      "properties": {
+        "vendor": {"type": "string", "minLength": 1, "maxLength": 80},
+        "hosts": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"$ref": "#/$defs/hostname"}, "description": "The API base hosts, each an exact lowercase hostname: no scheme, port, path, wildcard or address. The render calls these hosts and no other."},
+        "download_hosts": {"type": "array", "maxItems": 8, "uniqueItems": true, "items": {"$ref": "#/$defs/hostname"}, "description": "Broker rules: the exact hosts a result is fetched from, which the answer names by address and the pack cannot know. An empty list says none was verified: a result cannot be fetched through the broker until one is listed."},
+        "regions": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,20}$"}},
+        "notes": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/text"}}
+      }
+    },
+    "models": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "verified_on", "source"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$"},
+          "verified_on": {"$ref": "#/$defs/date_or_null", "description": "The date a real call answered with this model id; null until then. A null date says the id is a name read from the vendor's pages."},
+          "source": {"$ref": "#/$defs/source"},
+          "note": {"$ref": "#/$defs/text"}
+        }
+      }
+    },
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enforced", "worst_case"],
+      "properties": {
+        "enforced": {"enum": ["image", "character", "second", "token"], "description": "The unit the lead's meter counts and a cap is written in. Cents are an estimate from price_table, never what is enforced."},
+        "max_per_request": {"$ref": "#/$defs/wire_int_pos", "description": "Broker rules: the most units one request can derive to; the count field's maximum is at most this."},
+        "derivation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "count_field", "width_field", "height_field", "tier_pixels"],
+          "description": "Broker rules: how the broker derives the units from the body. per-image-tier/1 counts, for each image, ceil(width x height / tier_pixels), in checked integer arithmetic.",
+          "properties": {
+            "kind": {"$ref": "#/$defs/kind"},
+            "count_field": {"$ref": "#/$defs/field_name", "description": "The request field that holds the number of images: a required integer field whose minimum is at least 1."},
+            "width_field": {"$ref": "#/$defs/field_name"},
+            "height_field": {"$ref": "#/$defs/field_name"},
+            "tier_pixels": {"$ref": "#/$defs/wire_int_pos"}
+          }
+        },
+        "worst_case": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["formula"],
+          "properties": {
+            "formula": {"enum": ["per_image", "per_character", "per_second", "per_million_tokens"], "description": "How the worst case of one request is computed from its parameters, before the call: per_image is images_per_request times the per_image price; per_character is characters_per_request times the per_character price; per_second is seconds_per_request times the per_second price; per_million_tokens is the input tokens counted before the call, priced at the input prices, plus max_output_tokens priced at the output price."},
+            "images_per_request": {"type": "integer", "minimum": 1, "maximum": 1000},
+            "characters_per_request": {"type": "integer", "minimum": 1, "maximum": 1000000},
+            "seconds_per_request": {"type": "integer", "minimum": 1, "maximum": 86400},
+            "max_output_tokens": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "The ceiling of output tokens the worst case assumes for one request; the render refuses a request whose parameters could exceed it."},
+            "input_tokens": {"enum": ["counted-before-call"]},
+            "note": {"$ref": "#/$defs/text"}
+          }
+        }
+      }
+    },
+    "price_table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["currency", "as_of", "source", "estimate_only", "list_prices"],
+      "properties": {
+        "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+        "as_of": {"$ref": "#/$defs/date", "description": "The date the list prices were read."},
+        "source": {"$ref": "#/$defs/source"},
+        "estimate_only": {"const": true, "description": "A price table is an estimate: a list price read on a date, which the vendor can change. It never sets a cap and never says what a call cost."},
+        "list_prices": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "amount"],
+            "properties": {
+              "name": {"enum": ["per_image", "per_character", "per_second", "per_million_input_tokens", "per_million_text_input_tokens", "per_million_image_input_tokens", "per_million_cached_text_input_tokens", "per_million_cached_image_input_tokens", "per_million_output_tokens", "per_million_image_output_tokens"]},
+              "amount": {"type": "string", "pattern": "^[0-9]{1,6}(\\.[0-9]{1,6})?$", "description": "A decimal number in the currency, as text, so that no price is a binary fraction."},
+              "applies_to": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "promotions": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["description", "ends", "source"],
+            "properties": {"description": {"$ref": "#/$defs/text"}, "ends": {"$ref": "#/$defs/date"}, "source": {"$ref": "#/$defs/source"}}
+          },
+          "description": "A promotion changes the price for a while. The estimate uses the list price and never the promotion."
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "fields", "format_field", "reference_fields"],
+      "description": "Broker rules: the body of a request. json-object/1 is a JSON object whose fields are typed string, integer, enum or references, each with its own closed parameter set; a field the pack does not list cannot be sent.",
+      "properties": {
+        "kind": {"$ref": "#/$defs/kind"},
+        "fields": {"type": "object", "additionalProperties": {"$ref": "#/$defs/request_field"}, "description": "The body fields by name. A string field takes min_length and max_length; an integer field minimum, maximum and optionally multiple_of; an enum field values; a references field max_items, max_item_bytes and media_types (a media type mapped to 1 to 16 bytes of hex magic). A parameter outside the set, or a missing one, is PACK_UNSUPPORTED."},
+        "format_field": {"$ref": "#/$defs/field_name", "description": "The required enum field that names the output format; its values lie within limits.output_formats."},
+        "reference_fields": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/field_name"}, "description": "The references fields, each once: together they bound the number of references a request carries."}
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "fields", "credits_per_unit", "output_mp_decimals", "output_mp_pixels"],
+      "description": "Broker rules: what the ready answer reports. fields-at-phase/1 reads each field at its authoritative phase, with the roles cost (credits) and output-megapixels (megapixels). The settled units are the derived figure unless a valid cost, divided by credits_per_unit, implies more; output_mp must equal round_half_up(images x width x height / output_mp_pixels, output_mp_decimals).",
+      "properties": {
+        "kind": {"$ref": "#/$defs/kind"},
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["role", "path", "unit", "authoritative_phase"],
+            "properties": {
+              "role": {"$ref": "#/$defs/name"},
+              "path": {"$ref": "#/$defs/path"},
+              "unit": {"$ref": "#/$defs/name"},
+              "authoritative_phase": {"$ref": "#/$defs/name"}
+            }
+          }
+        },
+        "credits_per_unit": {"$ref": "#/$defs/wire_int_pos"},
+        "output_mp_decimals": {"type": "integer", "minimum": 0, "maximum": 12},
+        "output_mp_pixels": {"$ref": "#/$defs/wire_int_pos"}
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "job_id_path", "polling_url_path", "status_path", "result_urls_path", "pending", "ready", "job_id_encoding", "failed_billing"],
+      "description": "Broker rules: submit, poll and fetch form one operation and it is never resubmitted. The answer to a submit names the job and the address to poll; the answer to a poll names a status, and a ready answer the addresses of the results.",
+      "properties": {
+        "kind": {"$ref": "#/$defs/kind"},
+        "job_id_path": {"$ref": "#/$defs/path"},
+        "polling_url_path": {"$ref": "#/$defs/path"},
+        "status_path": {"$ref": "#/$defs/path"},
+        "result_urls_path": {"$ref": "#/$defs/path"},
+        "pending": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/state"}, "description": "The status values that mean the job is still running."},
+        "ready": {"$ref": "#/$defs/state", "description": "The status value that means the results can be fetched; it is not among the pending values."},
+        "job_id_encoding": {"$ref": "#/$defs/kind", "description": "How the job id goes into the poll address: rfc3986-query-value/1 only."},
+        "failed_billing": {"$ref": "#/$defs/name", "description": "What a failed job says about billing: unknown only (the reservation is kept until the owner reconciles)."}
+      }
+    },
+    "zero_charge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "rules"],
+      "description": "Broker rules: how a refusal is known to have cost nothing. status-and-field/1 reads an HTTP status and a field of the body; any other refusal is billing-unknown. The pack states what the service is read to say, and only an owner-signed qualification record establishes that it does.",
+      "properties": {
+        "kind": {"$ref": "#/$defs/kind"},
+        "rules": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "body_path", "equals"],
+            "properties": {
+              "status": {"type": "integer", "minimum": 100, "maximum": 599},
+              "body_path": {"$ref": "#/$defs/path"},
+              "equals": {"type": "string", "minLength": 1, "maxLength": 200}
+            }
+          }
+        }
+      }
+    },
+    "transport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["submit", "poll", "fetch"],
+      "description": "Broker rules: POST to submit, GET to poll and fetch, no redirect followed, no retry by the client, and no authentication on fetch (a result address is not the service's API host). The header that carries the credential is named, never its value.",
+      "properties": {"submit": {"$ref": "#/$defs/transport_step"}, "poll": {"$ref": "#/$defs/transport_step"}, "fetch": {"$ref": "#/$defs/transport_step"}}
+    },
+    "usage_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fields", "reports_money", "source"],
+      "properties": {
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "reports", "unit", "nullable"],
+            "properties": {
+              "path": {"type": "string", "pattern": "^[a-z_][a-z0-9_]*(\\.[a-z_][a-z0-9_]*)*$", "description": "A field of the service's answer, names joined by dots."},
+              "reports": {"enum": ["usage", "cost"]},
+              "unit": {"enum": ["credits", "tokens", "megapixels", "images", "characters", "seconds", "currency"]},
+              "nullable": {"type": "boolean", "description": "The field may be null or absent in an answer, so a lead never relies on it alone."}
+            }
+          }
+        },
+        "reports_money": {"type": "boolean", "description": "Whether any answer reports money. When false the lead's cents stay an estimate from the price table."},
+        "source": {"$ref": "#/$defs/source"}
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["concurrency", "rate", "max_references", "output_formats", "max_size", "sources"],
+      "properties": {
+        "concurrency": {"type": ["integer", "null"], "minimum": 1, "maximum": 100000},
+        "rate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["per_minute", "note"],
+          "properties": {"per_minute": {"type": ["integer", "null"], "minimum": 1, "maximum": 100000000}, "note": {"$ref": "#/$defs/text"}}
+        },
+        "max_references": {"type": ["integer", "null"], "minimum": 0, "maximum": 1000},
+        "output_formats": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"enum": ["png", "jpeg", "webp", "wav", "mp3", "flac", "ogg", "pcm", "text", "json"]}},
+        "max_size": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["megapixels", "note"],
+          "properties": {"megapixels": {"type": ["number", "null"], "minimum": 0}, "note": {"$ref": "#/$defs/text"}}
+        },
+        "result_lifetime_seconds": {"type": ["integer", "null"], "minimum": 1, "maximum": 31536000, "description": "How long a result can be fetched from the address the service returns."},
+        "max_mp_tier": {"$ref": "#/$defs/wire_int_pos", "description": "Broker rules: the largest per-image tier (ceil(width x height / tier_pixels)) a request may ask for."},
+        "max_output_bytes": {"$ref": "#/$defs/wire_int_pos", "description": "Broker rules: the most bytes one output may have; the broker budgets images x this against the envelope."},
+        "media_types": {"type": "object", "additionalProperties": {"$ref": "#/$defs/media_type"}, "description": "Broker rules: the media type of each output format, by the format's name."},
+        "sources": {"$ref": "#/$defs/sources"}
+      }
+    },
+    "credential": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["credential_ref", "kind"],
+      "properties": {
+        "credential_ref": {"$ref": "#/$defs/name", "description": "The name the trusted side resolves to a credential, and nothing else: a pack never holds a credential, so a value that looks like a secret is refused."},
+        "kind": {"$ref": "#/$defs/name", "description": "The kind of credential the service takes. The broker rules read api-key only: any other kind is refused with PACK_UNSUPPORTED in a pack that carries rules."}
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["c2pa_expected", "watermark", "sources"],
+      "properties": {
+        "c2pa_expected": {"type": "boolean", "description": "Whether the service's output is expected to carry embedded content credentials (C2PA). It is an expectation to check, not an assertion."},
+        "watermark": {"enum": ["none", "invisible-pixel", "synthid", "other"]},
+        "note": {"$ref": "#/$defs/text"},
+        "sources": {"$ref": "#/$defs/sources"}
+      }
+    },
+    "terms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commercial_use", "training_licence", "opt_out", "children_content", "required_disclosure"],
+      "properties": {
+        "commercial_use": {
+          "type": "object", "additionalProperties": false, "required": ["allowed", "summary", "sources"],
+          "properties": {"allowed": {"enum": ["yes", "conditional", "no"]}, "summary": {"$ref": "#/$defs/text"}, "sources": {"$ref": "#/$defs/sources"}}
+        },
+        "training_licence": {
+          "type": "object", "additionalProperties": false, "required": ["inputs", "outputs", "summary", "sources"],
+          "properties": {
+            "inputs": {"enum": ["none", "opt-in", "licensed", "default-with-opt-out", "unverified"], "description": "What the vendor may do with what you send: none, only with your opt-in, a perpetual licence that includes training, training by default unless you opt out, or not verified."},
+            "outputs": {"enum": ["none", "opt-in", "licensed", "default-with-opt-out", "unverified"]},
+            "summary": {"$ref": "#/$defs/text"},
+            "sources": {"$ref": "#/$defs/sources"}
+          }
+        },
+        "opt_out": {
+          "type": "object", "additionalProperties": false, "required": ["available", "procedure", "sources"],
+          "properties": {"available": {"enum": ["yes", "no", "unverified"]}, "procedure": {"$ref": "#/$defs/text"}, "sources": {"$ref": "#/$defs/sources"}}
+        },
+        "children_content": {
+          "type": "object", "additionalProperties": false, "required": ["summary", "sources"],
+          "properties": {"summary": {"$ref": "#/$defs/text"}, "sources": {"$ref": "#/$defs/sources"}}
+        },
+        "required_disclosure": {
+          "type": "object", "additionalProperties": false, "required": ["required", "summary", "sources"],
+          "properties": {"required": {"enum": ["yes", "no", "conditional"]}, "summary": {"$ref": "#/$defs/text"}, "sources": {"$ref": "#/$defs/sources"}}
+        }
+      }
+    },
+    "rights_decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision", "conditions", "decided_on"],
+      "properties": {
+        "decision": {"enum": ["go", "conditional", "no-go"]},
+        "conditions": {"type": "array", "maxItems": 12, "items": {"$ref": "#/$defs/text"}, "description": "What must hold for the decision: required for conditional and no-go, and for go the duties that come with it."},
+        "decided_on": {"$ref": "#/$defs/date"}
+      }
+    },
+    "record_per_item": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"enum": ["terms_urls", "terms_accessed", "plan_tier", "region", "model_id", "account_training_setting", "reference_hashes", "request_sha256", "response_sha256", "usage_report"]},
+      "description": "What the render records for each item it makes: books may be published or sold, so each item records the terms it was made under and the plan tier of the account."
+    },
+    "egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["receives", "everything_else"],
+      "properties": {
+        "receives": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"enum": ["prompt", "reference_images", "style_reference", "seed", "size", "output_format", "text", "voice_id"]}, "description": "The parts of a request the service receives. A part is fed from a spec field that the medium's egress.allowed lists, and a part that is not listed here is never sent."},
+        "everything_else": {"const": "stays"}
+      }
+    }
+  },
+  "$defs": {
+    "kind": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}(/[0-9]{1,4})?$", "description": "The name of a rule kind or an encoding, with its version (per-image-tier/1) or a plain name (api-key). Which names are read is the validator's: an unknown one is PACK_UNSUPPORTED."},
+    "field_name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,40}$"},
+    "path": {"type": "string", "pattern": "^[a-z_][a-z0-9_]*(\\.[a-z_][a-z0-9_]*)*$", "maxLength": 120, "description": "A field of the service's answer, names joined by dots."},
+    "state": {"type": "string", "minLength": 1, "maxLength": 40},
+    "media_type": {"type": "string", "pattern": "^[a-z]+/[a-z0-9][a-z0-9.+-]{0,60}$"},
+    "wire_int_pos": {"type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "A positive integer within 2^53-1, the largest the wire format carries."},
+    "request_field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "required", "params"],
+      "properties": {
+        "type": {"$ref": "#/$defs/name", "description": "string, integer, enum or references; another type is PACK_UNSUPPORTED."},
+        "required": {"type": "boolean"},
+        "params": {"type": "object", "description": "The closed parameter set of the type, checked by the validator: a parameter outside it, a missing one or one of the wrong kind is PACK_UNSUPPORTED."}
+      }
+    },
+    "transport_step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "auth_header", "client_retries", "redirects"],
+      "properties": {
+        "method": {"enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
+        "path": {"type": "string", "pattern": "^/[A-Za-z0-9._~/-]{0,100}$", "description": "The path at the service's API host: submit and poll only."},
+        "query_name": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,40}$", "description": "The query parameter that carries the job id: poll only."},
+        "auth_header": {"type": ["string", "null"], "pattern": "^[a-z][a-z0-9-]{0,40}$", "description": "The name of the header that carries the credential, null for no authentication. The value is never in a pack."},
+        "client_retries": {"type": "integer", "minimum": 0, "maximum": 10},
+        "redirects": {"enum": ["refuse", "follow"]}
+      }
+    },
+    "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,40}$"},
+    "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "date_or_null": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "hostname": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z][a-z0-9-]{0,61}[a-z0-9]$", "maxLength": 253},
+    "url": {"type": "string", "pattern": "^https://[a-z0-9][a-z0-9.-]*[a-z0-9](/[^\\s?#@]*)?$", "maxLength": 300, "description": "An https address with no user, query or fragment: a source is a page to read, never a place that carries a key."},
+    "text": {"type": "string", "minLength": 1, "maxLength": 600},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "accessed"],
+      "properties": {"url": {"$ref": "#/$defs/url"}, "accessed": {"$ref": "#/$defs/date", "description": "The date the page was read."}}
+    },
+    "sources": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/source"}}
+  }
+}

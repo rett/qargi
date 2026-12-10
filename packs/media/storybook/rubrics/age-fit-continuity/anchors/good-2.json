@@ -1,0 +1,19 @@
+{
+  "expect": "pass",
+  "why": "Longer sentences that a reader of six to eight can follow, and the otter, the heron and the boat stay as the sheet describes them on every page.",
+  "item": {
+    "title": "The Moon Boat",
+    "audience": {"age_band": "6-8"},
+    "names": "fictional",
+    "characters": [
+      {"name": "Odo", "description": "a young brown otter in a blue scarf"},
+      {"name": "Tamsin", "description": "an old white heron who knows the river well"}
+    ],
+    "pages": [
+      {"text": "Every night Odo watched the moon float on the river like a silver boat.", "illustration_brief": "Odo, a young brown otter in a blue scarf, sits on a rock and looks at the moon shining on the dark river.", "narration_text": "Every night Odo watched the moon float on the river like a silver boat."},
+      {"text": "One night he asked Tamsin if he could row out and climb aboard.", "illustration_brief": "Odo talks to Tamsin, an old white heron standing in the reeds.", "narration_text": "One night he asked Tamsin if he could row out and climb aboard."},
+      {"text": "Tamsin smiled and showed him how the moon moved whenever the water moved.", "illustration_brief": "Tamsin dips her beak in the water and the moon's reflection breaks into ripples.", "narration_text": "Tamsin smiled and showed him how the moon moved whenever the water moved."},
+      {"text": "So Odo did not row out. He stayed on his rock and said goodnight to his silver boat.", "illustration_brief": "Odo, still in his blue scarf, waves at the moon's reflection from his rock.", "narration_text": "So Odo did not row out. He stayed on his rock and said goodnight to his silver boat."}
+    ]
+  }
+}

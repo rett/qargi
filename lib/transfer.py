@@ -292,6 +292,17 @@ def pack_internal(rel):
     return rel == ".lock" or parts[0] == ".txn" or bool(PACK_TMP.search(parts[-1]))
 
 
+SEED_ONLY = ("media", "generators")
+
+
+def pack_seed_only(rel):
+    """True for a path of the pack library (relative to CONF/packs) under media/ or generators/. A medium or a generator enters a library only
+    through the seed of the shipped packs (docs/skills-tools-and-memory/media.md and generators.md), which approves the content qargi ships. None
+    of them is exported, restored or removed by an import: an archive's .pack.json would bring one in already approved, and a medium decides which
+    spec fields leave the machine (render.request, egress.allowed)."""
+    return rel.replace(os.sep, "/").split("/")[0] in SEED_ONLY
+
+
 @contextlib.contextmanager
 def library_locked(pk, lock):
     """With lock, the pack library at pk held under its lock (lib/packs_txn.py Library.lock: the exclusive CONF/packs/.lock, then the transaction a
@@ -317,7 +328,8 @@ def library_locked(pk, lock):
 
 def gather_local(comp, projects, lock=False):
     """{archive path: (bytes, project or None)} of the local items of a component for the given projects. lock (the export): the pack library is read
-    under its lock. Its transaction internals (pack_internal) are never gathered."""
+    under its lock. Its transaction internals (pack_internal) and its media and generators (pack_seed_only) are never gathered; the export notes
+    the media and generators it left out."""
     out, warn = {}, []
     if comp == "config":
         for p in projects:
@@ -335,16 +347,24 @@ def gather_local(comp, projects, lock=False):
                 out["config/profiles/" + f] = (read(os.path.join(pdir, f)), owner)
         pk = os.path.join(CONF, "packs")
         with library_locked(pk, lock):
+            seed_only = []   # the media and generators of the library, named in a note
+            for d in SEED_ONLY:
+                sub = os.path.join(pk, d)
+                if os.path.isdir(sub) and not os.path.islink(sub):
+                    seed_only += ["%s/%s" % (d, n) for n in sorted(os.listdir(sub))]
             for dp, ds, fs in os.walk(pk):
-                ds[:] = [d for d in ds if not pack_internal(os.path.relpath(os.path.join(dp, d), pk))]
+                ds[:] = [d for d in ds if not pack_internal(os.path.relpath(os.path.join(dp, d), pk)) and not pack_seed_only(os.path.relpath(os.path.join(dp, d), pk))]
                 for f in sorted(fs):
                     full = os.path.join(dp, f)
-                    if pack_internal(os.path.relpath(full, pk)):
+                    if pack_internal(os.path.relpath(full, pk)) or pack_seed_only(os.path.relpath(full, pk)):
                         continue
                     if os.path.isfile(full) and not os.path.islink(full):
                         out["config/packs/" + os.path.relpath(full, pk)] = (read(full), None, bool(os.stat(full).st_mode & 0o100))
                     elif os.path.islink(full):
                         warn.append("%s is a symbolic link: left out of the archive" % full)
+            if seed_only:
+                warn.append("%d medium and generator pack(s) of the library (%s) are left out of the archive: a medium or a generator enters a "
+                            "library only through qargi packs seed" % (len(seed_only), ", ".join(seed_only[:5]) + (", ..." if len(seed_only) > 5 else "")))
     elif comp == "definitions":
         inst = jload(os.path.join(CONF, "instances.json"), {})
         for name, v in sorted(inst.items()):
@@ -677,6 +697,180 @@ def mark_restored(archive):
     return out, marked
 
 
+def record_doc(path, data):
+    """The pack record PATH of the archive (its bytes DATA) as a dict. A record that is not one JSON object refuses the archive before anything
+    is written: the library reads a record with a second parser where the first fails (lib/packs_check.py approved_from asks jq), so a record this
+    reader cannot see into could still hold an approval the library would take."""
+    try:
+        d = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        d = None
+    if not isinstance(d, dict):
+        die("%s is not one JSON object: a pack record the import cannot read could carry an approval; refusing the archive, nothing was written" % path[:120])
+    return d
+
+
+def withhold_approvals(archive):
+    """The archive with the approval taken out of every skill and tool record in it (the record's sha256, which `check`, provisioning, packs load
+    and the cloud render compare with the content), the rest kept as written. An approval in an archive was made on another machine, or by whoever
+    wrote the archive: an imported pack is unapproved here (library-unapproved) until the owner reviews it and approves it on this machine with
+    `qargi skill|tool seal NAME` (a plan token and the owner's words). The one approval kept is the one this machine holds already: the stored record
+    of the same pack carries the same sha256, so the content it covers is content approved here. A provider pack's record loses its seal the same
+    way (unseal_provider). Returns (archive, the record paths whose approval or seal was withheld)."""
+    out, withheld = dict(archive), []
+    for k, v in archive.items():
+        if PROVIDER_RECORD.match(k):
+            d, changed, seal = unseal_provider(k, v[0])
+            if changed:
+                out[k] = ((json.dumps(d, indent=2) + "\n").encode(),) + tuple(v[1:])
+            if seal:
+                withheld.append(k)
+            continue
+        if not PACK_RECORD.match(k):
+            continue
+        d = record_doc(k, v[0])
+        if "sha256" not in d:
+            continue
+        stored = jload(os.path.join(CONF, k[len("config/"):]), None)
+        mine = stored.get("sha256") if isinstance(stored, dict) else None
+        if isinstance(mine, str) and mine and d["sha256"] == mine:
+            continue
+        del d["sha256"]
+        withheld.append(k)
+        out[k] = ((json.dumps(d, indent=2) + "\n").encode(),) + tuple(v[1:])
+    return out, withheld
+
+
+NAMED_KINDS = {"skills": "skill", "tools": "tool", "media": "medium", "generators": "generator"}   # the library's folders whose names share one namespace
+
+
+def library_item(sub, name):
+    """The path in this machine's library of the pack NAME of the folder SUB (lib/packs_check.py item_path): a tool is NAME.json, the others a directory."""
+    return os.path.join(CONF, "packs", sub, name + ".json" if sub == "tools" else name)
+
+
+def archive_pack_names(archive):
+    """{(folder, name)} of the skills and tools the archive's config part holds: config/packs/skills/NAME/... and config/packs/tools/NAME.json or
+    NAME.pack.json (a record alone names its pack too)."""
+    names = set()
+    for k in archive:
+        parts = k.split("/")
+        if len(parts) < 4 or parts[:2] != ["config", "packs"]:
+            continue
+        if parts[2] == "skills":
+            names.add(("skills", parts[3]))
+        elif parts[2] == "tools" and len(parts) == 4:
+            for suf in (".pack.json", ".json"):
+                if parts[3].endswith(suf) and len(parts[3]) > len(suf):
+                    names.add(("tools", parts[3][:-len(suf)]))
+                    break
+    return names
+
+
+def name_clashes(archive):
+    """The clashes of the archive's skill and tool names with the other kinds (lib/packs_txn.py taken: a name is unique across skills, tools,
+    media and generators): ["the archive's skill X and the tool X of this library", ...]. A name the archive holds under two kinds clashes too."""
+    held = archive_pack_names(archive)
+    out = []
+    for sub, name in sorted(held):
+        for other in NAMED_KINDS:
+            if other == sub:
+                continue
+            if (other, name) in held:
+                if sub < other:
+                    out.append("the archive's %s %s and its %s %s" % (NAMED_KINDS[sub], name, NAMED_KINDS[other], name))
+            elif os.path.lexists(library_item(other, name)):
+                out.append("the archive's %s %s and the %s %s of this library" % (NAMED_KINDS[sub], name, NAMED_KINDS[other], name))
+    return out
+
+
+def refuse_clashes(archive):
+    """Stops the import, before anything is written, when the archive would put a skill or a tool in the library under a name another kind holds."""
+    clashes = name_clashes(archive)
+    if clashes:
+        die("a pack name is unique across skills, tools, media and generators, and this archive would break that: %s%s. Nothing was imported; "
+            "remove or rename one of each pair first (qargi skill|tool remove NAME), or leave the config part out with --only"
+            % ("; ".join(clashes[:5]), "; and %d more" % (len(clashes) - 5) if len(clashes) > 5 else ""))
+
+
+PROVIDER_RECORD = re.compile(r"config/packs/providers/[^/]+/\.pack\.json\Z")
+SEAL_FIELDS = ("sealed", "sha256", "approved", "executables")   # what `qargi provider seal` writes into the record of a provider, catalog or extension pack
+
+
+def unseal_provider(path, data):
+    """(record, changed, withheld) for the record PATH of a provider pack (a runtime, a catalog or an extension under packs/providers/NAME/) in the archive.
+    Its seal (SEAL_FIELDS: sealed, the content hash, the approval's words and the hashes of its executables) was made elsewhere: lib/provider.py
+    uses a library pack only while seal_state calls it sealed, runs its executables only from a sealed copy, and binds every verification record to
+    the sealed hash, so an imported seal would put the pack in use on arrival wherever a project names it. The record comes in unsealed (sealed
+    false, as `provider new` leaves one), and the pack is Drift (not used) until `qargi provider seal NAME` with its plan token and the owner's words.
+    The one seal kept is the one this machine holds already for the same content: the stored record is sealed with the same sha256, and its seal
+    fields, not the archive's, are kept."""
+    d = record_doc(path, data)
+    stored = jload(os.path.join(CONF, path[len("config/"):]), None)
+    new = {k: v for k, v in d.items() if k not in SEAL_FIELDS}
+    sealed = d.get("sealed") is not False and isinstance(d.get("sha256"), str)     # sealed as lib/provider.py seal_state reads a record
+    if (sealed and isinstance(stored, dict) and stored.get("sealed") is not False and isinstance(stored.get("sha256"), str)
+            and stored["sha256"] == d["sha256"]):
+        new.update({k: stored[k] for k in SEAL_FIELDS if k in stored})
+        return new, new != d, False
+    new["sealed"] = False
+    return new, new != d, sealed
+
+
+ACCEPTED = "config/packs/accepted.json"   # the owner's acceptances of skills qargi does not manage (lib/packs_audit.py store, `qargi skill accept`)
+
+
+def withhold_acceptances(archive):
+    """The archive with every acceptance of its accepted.json withheld that this machine does not hold already. An acceptance (`qargi skill accept
+    PROJECT NAME`, a plan token and the owner's words) makes a skill a session loads, which qargi does not manage, count as the owner's
+    (lib/packs_audit.py: accepted, never a finding) for the content hash it records; one in an archive was made on another machine, or by whoever
+    wrote the archive. The one kept is the one this machine holds: the stored accepted.json has a record in the same table (user, or the same
+    project) under the same key, for the same resource and provider, with the same sha256; the stored record, not the archive's, is written. The
+    file is rewritten only when something is withheld or differs from the stored record; it is refused, before anything is written, when it is not
+    one JSON object whose user and projects are objects (record_doc). Returns (archive, the number of acceptances withheld)."""
+    if ACCEPTED not in archive:
+        return archive, 0
+    v = archive[ACCEPTED]
+    d = record_doc(ACCEPTED, v[0])
+    if not isinstance(d.get("user", {}), dict) or not isinstance(d.get("projects", {}), dict):
+        die("%s does not hold a user object and a projects object: an acceptance the import cannot read could still count; refusing the archive, "
+            "nothing was written" % ACCEPTED)
+    stored = jload(os.path.join(CONF, ACCEPTED[len("config/"):]), None)
+    stored = stored if isinstance(stored, dict) else {}
+
+    def held(table):
+        return table if isinstance(table, dict) else {}
+
+    def keep(theirs, mine):
+        """(the records kept, the number withheld) of one table of the archive, against the same table of the stored file."""
+        if not isinstance(theirs, dict):
+            return {}, 1
+        out, n = {}, 0
+        for k, r in theirs.items():
+            m = mine.get(k)
+            if (isinstance(r, dict) and isinstance(m, dict) and isinstance(r.get("sha256"), str) and r["sha256"] and m.get("sha256") == r["sha256"]
+                    and m.get("resource") == r.get("resource") and m.get("provider") == r.get("provider")):
+                out[k] = m
+            else:
+                n += 1
+        return out, n
+
+    new = {}
+    new["user"], withheld = keep(d.get("user", {}), held(stored.get("user")))
+    new["projects"] = {}
+    for p, table in d.get("projects", {}).items():
+        kept, n = keep(table, held(held(stored.get("projects")).get(p)))
+        withheld += n
+        if kept:
+            new["projects"][p] = kept
+    if (not withheld and set(d) <= {"user", "projects"} and new["user"] == d.get("user", {})
+            and all(new["projects"].get(p, {}) == t for p, t in d.get("projects", {}).items())):
+        return archive, 0
+    out = dict(archive)
+    out[ACCEPTED] = (jdump(new),) + tuple(v[1:])
+    return out, withheld
+
+
 def build_plan(archive, comps, projects, modes):
     """[(path, action, comp)] with action add|change|same|delete|append."""
     plan = []
@@ -704,17 +898,24 @@ def build_plan(archive, comps, projects, modes):
 
 
 GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.extra_runtimes", "models.run_options",   # what an agent may run on, a surface accepted with no read-only barrier, the extra runtimes of the local surface and the options of a runtime's definition the project enabled (their own verbs, a plan token and an approval)
-              "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section")   # the lead's answers, which a member's project set is refused
+              "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section",   # the lead's answers, which a member's project set is refused
+              "render",                 # render.owner (the key that signs the envelopes that authorize spend) and render.broker (the command the lead's gate runs): project set takes a plan token and the owner's words
+              "packs.member_skills")    # whether members get the role's skill snapshots: only qargi packs member-skills stores it (lib/gated_answers.py, a plan token and an approval)
 PROVIDER_KEYS = ("models.extensions", "models.accept_no_barrier", "models.extra_runtimes", "models.run_options")      # the ones above that only the provider verbs store
+OWN_VERB_KEYS = {"packs.member_skills": "qargi packs member-skills PROJECT --enable|--disable"}   # the others with a verb of their own, by the verb that stores them
+# Not held, from the answers the lead's guard keeps from a member (lib/guard.py EXECUTED_ANSWERS): verify.environment is gated by its approved declaration,
+# which lies in the state (lib/suite_env.py approved, STATE/verify-env.json) and never travels, so an imported one that differs is refused by every verify
+# (lib/gitflow.sh suite_env_check, verify-env-change-unapproved); test_command, gates, release, env, upstream and site are the project's own setup, which
+# the lead's project set stores with no plan token and no approval (lib/project.sh set), so an archive brings no approval with them that it could fake.
 
 
 def _gated_narrower(new, old):
     """True when the imported value only keeps or drops entries of the stored one (none stored: an empty value only). An empty list or object
-    counts as absent. An object keeps its keys with their stored value, except that a list in it (models.extra_runtimes.local) may lose entries too, and so may
+    counts as absent, and so does false (packs.member_skills off, as lib/project.sh reads an absent one). An object keeps its keys with their stored value, except that a list in it (models.extra_runtimes.local) may lose entries too, and so may
     a list in an object of objects (models.run_options.local.RUNTIME); an object of plain values (a record) is kept whole or not at all.
     (lib/project.sh gated_keys_changed asks for the stored list as it is there.)"""
-    new = None if new in (None, [], {}) else new
-    old = None if old in (None, [], {}) else old
+    new = None if new is False or new in (None, [], {}) else new
+    old = None if old is False or old in (None, [], {}) else old
     if new is None:
         return True
     if old is None:
@@ -731,8 +932,8 @@ def _gated_narrower(new, old):
 
 def gate_answers(archive):
     """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.extra_runtimes and models.run_options
-    have verbs with a plan token and an approval (provider enable|disable|accept), the others are answers a member's project set is refused, and an archive is untrusted
-    data. Where the file would, the stored value stays (or the key is left out when none is stored). Returns the paths changed and the keys, for a note."""
+    have verbs with a plan token and an approval (provider enable|disable|accept), and so has packs.member_skills (packs member-skills), the others are answers a member's project set is refused (render, the owner's key and
+    the broker the lead's render gate trusts and runs, takes a plan token and the owner's words in project set too), and an archive is untrusted data. Where the file would, the stored value stays (or the key is left out when none is stored). Returns the paths changed and the keys, for a note."""
     changed = []
     for path in sorted(archive):
         m = re.fullmatch(r"config/projects/([^/]+)\.json", path)
@@ -949,11 +1150,19 @@ def cmd_import(args):
     if internal:
         print("note: %d file(s) of the pack library's transaction (its lock, .txn/ and staged records, such as %s) are left out: only published packs are restored"
               % (len(internal), internal[0][:80]), file=sys.stderr)
+    seed_only = sorted(k for k in archive if k.startswith("config/packs/") and pack_seed_only(k[len("config/packs/"):]))
+    for k in seed_only:   # a medium or a generator enters the library only through packs seed: an archive's record would bring it in approved
+        del archive[k]
+    if seed_only:
+        print("note: %d file(s) of medium and generator packs (such as %s) are left out: a medium or a generator enters the library only through "
+              "qargi packs seed, which approves the content qargi ships" % (len(seed_only), seed_only[0][:80]), file=sys.stderr)
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS]
-        lead = [k for k in keys if k not in PROVIDER_KEYS]
+        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS]
         if theirs:
             print("note: %s would add or change %s, which only qargi provider enable|disable|accept store (a plan token and an approval); the stored value stays, none is added" % (path, ", ".join(theirs)), file=sys.stderr)
+        for k in (k for k in keys if k in OWN_VERB_KEYS):
+            print("note: %s would add or change %s, which only %s stores (a plan token and an approval); the stored value stays, none is added" % (path, k, OWN_VERB_KEYS[k]), file=sys.stderr)
         if lead:
             print("note: %s would add or change %s, which are the lead's own answers (a member may not set them); the stored value stays, none is added" % (path, ", ".join(lead)), file=sys.stderr)
     out = tty()[1] or sys.stdout
@@ -981,10 +1190,28 @@ def cmd_import(args):
     ids, refused = check_ids(archive, comps, projects)
     if refused:
         return refuse_id(refused)
-    # the plan is shown for the archive with the stored ids and its pack origins marked restored; `archive` stays as it was read, for the check
-    # under the locks
+    if "config" in comps:   # a skill or tool name another kind holds stops the import (looked at again under the library lock)
+        refuse_clashes(archive)
+    # the plan is shown for the archive with the stored ids, its pack origins marked restored and the approvals of its packs and the acceptances
+    # this machine does not hold taken out; `archive` stays as it was read, for the check under the locks
     planned, marked = mark_restored(archive)
+    planned, withheld = withhold_approvals(planned)
+    planned, unaccepted = withhold_acceptances(planned)
     planned.update(ids)
+    packs_w = [k for k in withheld if not PROVIDER_RECORD.match(k)]
+    providers_w = [k for k in withheld if PROVIDER_RECORD.match(k)]
+    if packs_w and "config" in comps:
+        print("note: %d skill and tool record(s) of the archive carry an approval this machine did not make (such as %s): they are imported "
+              "without it, and check, provisioning and packs load refuse those packs (library-unapproved) until you review and approve each "
+              "here: qargi skill|tool seal NAME" % (len(packs_w), packs_w[0][:80]), file=sys.stderr)
+    if providers_w and "config" in comps:
+        print("note: %d provider pack record(s) of the archive carry a seal this machine did not make (such as %s): they are imported unsealed, "
+              "and no project uses those packs, runs their executables or counts their verification until you review and seal each here: "
+              "qargi provider seal NAME" % (len(providers_w), providers_w[0][:80]), file=sys.stderr)
+    if unaccepted and "config" in comps:
+        print("note: %d acceptance(s) of skills in %s were not made on this machine (only one this machine holds already, for the same content, "
+              "is kept): they are imported without them, and those skills are not accepted here (unmanaged) until you review and accept each: "
+              "qargi skill accept PROJECT NAME [--user]" % (unaccepted, ACCEPTED), file=sys.stderr)
     modes = {}
     for c in comps:
         if mode_arg:
@@ -1038,13 +1265,17 @@ def cmd_import(args):
         ids, refused = check_ids(archive, comps, projects)
         if refused:
             return refuse_id(refused)
-        applied = mark_restored(archive)[0]
-        applied.update(ids)
-        # every pack record written is marked restored before it is written (mark_restored), and the library is written under its lock, after the
-        # transaction a stopped verb of this machine left is completed or rolled back: a reader or a recovery never meets a record of the archive unmarked
+        # every pack record written is marked restored and has its approval taken out before it is written (mark_restored, withhold_approvals),
+        # and the library is written under its lock, after the transaction a stopped verb of this machine left is completed or rolled back: a reader
+        # or a recovery never meets a record of the archive unmarked, and the approval kept is the one the library holds under that lock. The
+        # acceptances of accepted.json are compared with the stored ones again here too (withhold_acceptances)
         if any(p.startswith("config/packs/") and a in ("add", "change", "delete") for p, a, c in plan):
             os.makedirs(os.path.join(CONF, "packs"), exist_ok=True)
             locks.enter_context(library_locked(os.path.join(CONF, "packs"), True))
+            refuse_clashes(archive)
+        applied, withheld = withhold_approvals(mark_restored(archive)[0])
+        applied, unaccepted = withhold_acceptances(applied)
+        applied.update(ids)
         done, bdir = apply_plan(plan, applied, projects)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))
@@ -1054,8 +1285,21 @@ def cmd_import(args):
     if restored:
         print("The origins of %d pack(s) were marked restored: update and outdated --online contact none of them until the owner confirms "
               "one with: qargi skill|tool update NAME --set-origin URL --ref REF" % len(restored))
+    unapproved = [p for p, a, c in plan if a in ("add", "change") and p in withheld and not PROVIDER_RECORD.match(p)]
+    if unapproved:
+        print("%d pack(s) came without their approval: check, provisioning and packs load refuse them (library-unapproved) until you review and "
+              "approve each here with: qargi skill|tool seal NAME (it prints the review and a plan token; then --plan TOKEN --approved WORDS)" % len(unapproved))
+    unsealed = [p for p, a, c in plan if a in ("add", "change") and p in withheld and PROVIDER_RECORD.match(p)]
+    if unsealed:
+        print("%d provider pack(s) came unsealed: they are not used, their executables not run and their verification not counted until you review "
+              "and seal each here with: qargi provider seal NAME (it prints the review and a plan token; then --plan TOKEN --approved WORDS), and "
+              "qargi provider check NAME records what it verifies here" % len(unsealed))
+    if unaccepted and any(p == ACCEPTED and a in ("add", "change") for p, a, c in plan):
+        print("%d skill acceptance(s) of the archive were left out (one this machine held already, for the same content, was kept): those skills "
+              "are not accepted here until you review and accept each with: qargi skill accept PROJECT NAME [--user] (it prints the review and a "
+              "plan token; then --plan TOKEN --approved WORDS)" % unaccepted)
     if "config" in comps:
-        print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.extra_runtimes and models.run_options; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
+        print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.extra_runtimes, models.run_options, packs.member_skills and the other answers the notes named; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
     return 0
 
 

@@ -69,7 +69,8 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     the home: for Claude Code ~/.claude/skills and ~/.claude/agents; project_dir, found in any path outside the run's clone, a project's
     installed ones: .claude/skills and .claude/agents), ~/.claude/plugins, and the installed copy of the tool (the tool_root in install.json:
     the skills there are linked from ~/.claude/skills), and the render/ directory of the state (the renders a runtime loads
-    its skills, tools and members from: what `packs apply --target RUNTIME` makes), the providers/ directory of the state, its capabilities/, research/ and packs/
+    its skills, tools and members from: what `packs apply --target RUNTIME` makes), its render-gate/ directory (the render gate's key, envelopes, intent
+    journals and held receipts: Render gate state below), the providers/ directory of the state, its capabilities/, research/ and packs/
     directories (the lead's records of capability needs, research and the pack origins' last check; the library's transaction directory .txn and its lock .lock
     are in the pack library, protected with it), its backups/checkout/ directory (where an archive of a checkout's unmanaged files moves them, with its
     record), its plans/ directory (the record of each plan a verb printed a token for), the memory tiers (<root>/memory and
@@ -97,6 +98,16 @@ read-only role run there) is refused to a member, found like the skill verbs, an
 definitions (new, import, seal, remove, rename, enable, disable, attest, and any verb added later: only the ones in
 PROVIDER_READ, list, show, effective, require-barrier, skills-dirs, of, layout, require-skills, launch, addenda, notes, model, runtimes and reads-warning, stay allowed;
 check records what it verified and may run a pack's code, and adapter-run runs the adapter, so both are refused with their own reasons).
+Medium: `qargi medium list|show|check|lint` only read (MEDIUM_READ) and stay allowed; any other medium verb, and one added later, is refused (it would change
+a medium pack of the library, which is protected with the rest of it, or it is a judge's: judge prepares a run, judge-record writes the lead's judge log and
+judged reads it, STATE/media, which is protected as the history is; a read of STATE/media/judge is refused too: Judge state below).
+Artifact: `qargi artifact check` only reads a pointer (ARTIFACT_READ) and stays allowed (lib/artifact.py reads no store in a member's run, and only a pointer of the
+run's own clone); import, show and list, and any verb added later, are refused: they write or read the lead's artifact store, STATE/artifacts, which is
+protected from a member's writes and reads (Artifact store below).
+Generator: `qargi generator list|show|lint` only read (GENERATOR_READ) and stay allowed; any other generator verb, and one added later, is refused (it would change
+a generator pack of the library, which is protected with the rest of it, or it spends).
+Render: every verb of `qargi render` is refused, and lib/render_verbs.py and lib/render_adapter.py by name: the render gate signs with the lead's gate key, writes
+the lead's intent journal and held receipts (STATE/render-gate, sealed: Gated and GateKeyed below) and runs the broker command of the project's answers.
 Release: `qargi release publish` (it creates the GitHub release of a tag), `qargi release sign` (it signs the release files with the
 lead's key), `qargi release site` (it commits the built documentation site on the lead's site branch), `qargi release assets` (it runs the
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
@@ -214,6 +225,25 @@ Research quotes: a member is never handed research quote text, and lib/research.
   (the state, the home directory: unlike a search above the key's directory, it walks into them), and a word with a variable or a substitution after one of
   them or research/. ls, stat and test of them, and cd into them, stay allowed, and so does research/fetch.log, which holds no quote. The guard holds a member
   only: the lead's own session is not guarded here. The limits of the key's reading hold here too.
+Judge state: the lead's judge salt (STATE/media/judge/salt, mode 600), the pending files of the judges at work (STATE/media/judge/pending/) and the judge log beside
+  them are what the key of a judge's brief is rebuilt from, so lib/medium_judge.py writes the key nowhere while a judge works. A read below media/judge is refused
+  as a read below research/quotes is, with its own reason: the same words, links, variables, recursive readers and searches, among them a search that starts at
+  media/judge, at media/ above it or at any directory above that (the state, the home directory). ls, stat and test of it, and cd into it, stay allowed. This holds
+  a member on a runtime whose hook runs the guard; a member of a runtime without the hook (a Codex member) is held by its sandbox, which confines its writes, not
+  its reads (docs/skills-tools-and-memory/media.md).
+Artifact store: the lead's artifact store (STATE/artifacts: the objects of a medium's binary items and the index of their imports) is written by qargi artifact
+  import alone and read by the lead: a write into it is refused as a write into the history is, and a read below it is refused as a read below media/judge is,
+  with its own reason (Stored), the same words, links, variables, recursive readers and searches, among them a search that starts at artifacts/ or at a directory
+  above it while the store is there (the state, the home directory). Unlike research/ and media/, the directory above it is the state itself, so a word with a
+  variable after the state (STATE/$X) is not refused for it. ls, stat and test of it, and cd into it, stay allowed. A member checks a pointer with qargi artifact
+  check, which reads no store in a member's run; the lead runs the check against the store (docs/skills-tools-and-memory/artifacts.md).
+Render gate state: the render gate (lib/render_gate.py) keeps its private key (STATE/render-gate/gate_ed25519), the envelopes, the intent journals and the
+  held receipt chains (STATE/render-gate/envelopes) in a private directory of its own, render-gate/ of the state (not render/, which holds the renders a
+  runtime loads), which a write is refused for as a write into the history is. A read of the key (or of the temporary file it is made through) or of anything
+  else below render-gate/ is refused as a read below media/judge is, with its own reason (GateKeyed for the key, Gated for the rest): the same words, links,
+  variables, recursive readers and searches, among them a search that starts at render-gate/ or at a directory above it while the gate's state is there (the
+  state, the home directory). Unlike media/, the directory above it is the state itself, so a word with a variable after the state (STATE/$X) is not refused
+  for it. The renders in render/ stay readable, and ls, stat and test of the gate's state, and cd into render-gate/ (not below it), stay allowed.
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
@@ -357,7 +387,7 @@ HANDOFF_SUBST = re.compile(r"(?:marshal(?:\.sh)?[\"']*\s+[\"']*handoff|marshal_h
 PROJECT_SET_SUBST = re.compile(r"project(?:\.sh)?[\"']*\s+[\"']*set[\"']*\s")   # `project set ... $(...)`: the substitution may produce a models path, and splitting it off hides that
 AUDIT_SUBST = re.compile(r"packs_audit\.py[\"']*")   # `packs_audit.py ... $(...)`: the substitution may produce `store`, and splitting it off hides that
 UNREADABLE = "$`{}*?[]"                                     # in a word: a variable, a substitution, a brace or a glob builds it, so the guard cannot read what it is
-EXECUTED_ANSWERS = ("release", "test_command", "gates", "env", "upstream", "site", "backlog", "ci", "methodology_accepted", "verify")   # the answers the lead later runs, passes to a process, fetches from or builds from (release site), or decides with (ci.not_gates takes a CI job out of the gate comparison, methodology_accepted a deviation out of the open ones, verify.environment is the environment the lead's whole-suite runs start under and a loosening of it takes the owner's words): a member may not set them (project set)
+EXECUTED_ANSWERS = ("release", "test_command", "gates", "env", "upstream", "site", "backlog", "ci", "methodology_accepted", "verify", "render")   # the answers the lead later runs, passes to a process, fetches from or builds from (release site), or decides with (ci.not_gates takes a CI job out of the gate comparison, methodology_accepted a deviation out of the open ones, verify.environment is the environment the lead's whole-suite runs start under and a loosening of it takes the owner's words, render the owner's pinned key the render gate trusts and the broker's key and command it runs): a member may not set them (project set)
 PROFILE_RUNTIME_PATH = re.compile(r"profiles|profiles\.[^.]+|profiles\.[^.]+\.runtime(?:\..*)?")   # profiles.<name>.runtime: which runtime a profile's member runs on (it selects among the runtimes the owner approved); a whole profile, or all of them, holds it
 ROLE_TOOLS_PATH = re.compile(r"roles|roles\.[^.]+|roles\.[^.]+\.tools(?:\..*)?")   # roles.<role>.tools: what env apply installs and local prepare checks out; a whole role, or all of them, holds it
 IDENTITY_ANSWERS = ("git", "review")   # git.author (the author review apply gives the applied commits) and review.keep_author (keep the member's instead): the lead's, a member may not set them (project set)
@@ -488,7 +518,8 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
            "memory.sh", "tierwrite.sh", "tierplan.py", "memplan.py", "packs_link.py", "project_link.py", "gated_answers.py", "project.sh", "packs_audit.py", "marshal_handoff.py", "linker.py", "render.py", "local_run.py", "local.sh", "release.sh", "release_sign.py",
            "agent.sh", "team.sh", "env.py", "env_apply.py", "branch.sh", "changelog.sh", "changelog_numbers.py", "upstream.sh", "backlog.sh", "backlog.py", "campaign.py", "ref.sh", "jsonplan.py",
            "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "review.sh", "transfer.py",
-           "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py", "refusal.py")
+           "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py", "refusal.py",
+           "medium.py", "generator.py")
 # the command and the scripts behind the refused verbs (packs_link.py is packs link|unlink, packs_audit.py store is skill accept|unaccept,
 # capability.py is qargi capability, research.py and research_fetch.py are research, packs_origin.py, packs_txn.py and packs_run_draft.py
 # are the acquisition, the library transaction and the draft import behind skill|tool import|update|seal, checkout_exclude.py writes the
@@ -497,8 +528,13 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
 # marshal_handoff.py is marshal handoff: the shell verbs call them, and a member could call them directly with a hand-made inputs file;
 # linker.py, the link engine packs_link.py calls, is packs link, render.py renders member definitions and runs the command a definition names,
 # and install_record.py is the install engine install.sh runs: its uninstall and apply remove and relink what the install records list; review.sh is
-# qargi review and transfer.py is qargi export and import, read as AREA VERB)
-OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py")   # names a project may use too: only the file of the tool is the script (own_script)
+# qargi review, transfer.py is qargi export and import and medium.py is qargi medium (its judge verbs are the lead's), read as AREA VERB)
+OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "medium.py", "generator.py")   # names a project may use too: only the file of the tool is the script (own_script)
+# artifact.py is qargi artifact (import, show and list are the lead's, read as AREA VERB); a project may have a file of that name too
+SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
+# render_verbs.py is qargi render (every verb the lead's, read as AREA VERB); render_adapter.py is the broker command it runs, refused by name like
+# the other helpers behind a refused verb
+SCRIPTS = SCRIPTS + ("render_verbs.py", "render_adapter.py")
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
@@ -566,10 +602,14 @@ ROOT_SCRIPTS = ("install.sh",)                                       # of those,
 MEMORY_VERBS = ("init", "move", "split", "merge", "copy")                          # qargi memory verbs that change a memory tier
 MEMORY_READ = ("tiers", "check", "get", "lint")
 PROVIDER_READ = ("", "list", "show", "effective", "require-barrier", "skills-dirs", "of", "layout", "require-skills", "launch", "addenda", "notes", "model", "runtimes", "reads-warning")   # the provider verbs that only read; the rest, and any verb added later, change the definitions or run code (check, adapter-run)
-BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review", "capability"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
+BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review", "capability", "medium", "generator"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
 ORIGIN_VERBS = ("update", "set-origin")                       # the skill|tool verbs that change a library pack from its origin (update, update --set-origin), refused beside SKILL_VERBS
+GENERATOR_READ = ("", "list", "show", "lint")                 # the generator verbs that only read (lib/generator.py); any verb added later (import, seal, link, render) changes the library or spends
+MEDIUM_READ = ("", "list", "show", "check", "lint")           # the medium verbs that only read (lib/medium.py); any verb added later (import, seal, link) changes the pack library
 CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
-ONLINE = "--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
+ARTIFACT_READ = ("", "check")                                 # the artifact verb open to a member (lib/artifact.py reads no store in a member's run); import, show, list and any verb added later are the lead's
+BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact"}
+ONLINE ="--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
 ENV_LEAD = ("plan", "apply")                                   # the verbs of qargi env that run a project's commands (lib/env_apply.py)
@@ -4029,10 +4069,13 @@ def _protected_roots():
     installed = P.installed_tool_root()
     if installed:
         roots.add(installed)
-    roots.update(render_roots(P, home))
+    roots.update(render_roots(P, home))                        # the renders a runtime loads
+    roots.update(gate_state_roots(P, home))                    # the render gate's key, envelopes, journals and held chains (lib/render_gate.py); a read below it is refused too (Gated)
     roots.update(providers_state_roots(P, home))
     roots.update(feature_roots(P, home))
     roots.update(state_sub("campaigns", P, home))
+    roots.update(state_sub("media", P, home))                  # the judge salt, the pending files and the judge log (lib/medium_judge.py); a read of media/judge is refused too (Judged)
+    roots.update(state_sub("artifacts", P, home))              # the artifact store (lib/artifact.py): its objects and its index; a read below it is refused too (Stored)
     roots.update(switch_roots(P, home))
     roots.update(lead_state_roots(P, home))
     roots.update(saved_runs_roots(P, home))
@@ -4085,6 +4128,12 @@ def render_roots(P=None, home=None):
     """The render/ directory of the state: where the renders of every runtime go (state/render/<project>/<runtime>: skills, tools and members as a runtime loads
     them)."""
     return state_sub("render", P, home)
+
+
+def gate_state_roots(P=None, home=None):
+    """The render-gate/ directory of the state: the render gate's private key, the envelopes, their intent journals and held receipt chains
+    (lib/render_gate.py). Written by the lead's qargi render alone; a read below it is refused too (Gated, GateKeyed)."""
+    return state_sub("render-gate", P, home)
 
 
 def providers_state_roots(P=None, home=None):
@@ -4254,6 +4303,10 @@ def refusal_text(what, dest, root):
                          "a member does not change it, propose the change in your report" % (what, dest, root))
     if root in memory_roots():
         return MemoryReason("%s on %s would change %s, a memory tier; %s" % (what, dest, root, MEMORY_NOTE))
+    if root in gate_state_roots():
+        return OwnReason("%s on %s would change %s, the render gate's state (render-gate of the state: its private key, the envelopes, their intent journals "
+                         "and held receipts); a member never reads or writes what the gate signs and verifies with: report in your task output what you need, "
+                         "and the lead runs the gate" % (what, dest, root))
     if root in render_roots():
         return ("%s on %s would change %s, the render of a project's skills, tools and members that a runtime loads; it is managed by "
                 "qargi and changed only by the lead" % (what, dest, root))
@@ -4292,7 +4345,7 @@ def below_key_dir(full):
 def near_key(real, linked=False):
     """keep of glob_walk for the key checks: every plain entry of a credentials directory or of a directory above one (one of them can be the key, the directory
     that holds it or one above it), none elsewhere (a plain entry there is no key and holds none; a link there is followed)."""
-    return True if any(inside(d, real) for d in key_dirs()) or near_quote(real) else None
+    return True if any(inside(d, real) for d in key_dirs()) or near_sealed(real) else None
 
 
 def has_key_file(d):
@@ -4302,52 +4355,126 @@ def has_key_file(d):
         return False
 
 
-# --- the research quote text: a member is never handed it, so a read below STATE/research/quotes, reports or cache (lib/research.py keeps quote text in all
-# three) is refused as a read of the key is
+# --- what a member is never handed: the research quote text (lib/research.py keeps it in STATE/research/quotes, reports and cache) and the lead's judge state
+# (lib/medium_judge.py keeps the judge salt, the pending files the key of a judge's brief is rebuilt from, and the judge log in STATE/media/judge). A read below
+# any of these sealed directories is refused as a read of the key is, each with a reason of its own; so is a read below the lead's artifact store (STATE/artifacts,
+# lib/artifact.py), which a member never reads
 
-_QUOTE_DIRS = []
-
-
-class Quoted(str):
-    """What key_named gives back for a word that reads the research quote text (STATE/research/quotes, reports or cache) and not the signing key: the word, marked for
-    its own reason."""
+_SEALED = []
 
 
-def quote_dirs():
-    """The directories of the state that hold research quote text (real paths): research/quotes (the files --quotes writes), research/reports (each report keeps its
-    bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), found like the other state directories (once per call)."""
-    if not _QUOTE_DIRS:
-        _QUOTE_DIRS.append(set().union(*(state_sub(os.path.join("research", d)) for d in ("quotes", "reports", "cache"))))
-    return _QUOTE_DIRS[0]
+class Sealed(str):
+    """What key_named gives back for a word that reads a sealed directory of the state and not the signing key: the word, marked for the reason of that directory
+    (WHAT, the end of the sentence after the program and the word). PARENT: a search, or a word with a variable, that starts at the directory right above it
+    reaches it (below_sealed); false where that directory is the state itself. FILE: the entry is one file (the gate's key), not a directory: the file itself is
+    what is sealed (and the temporary file beside it that its making writes), not what is below it."""
+    WHAT = ""
+    PARENT = True
+    FILE = False
+
+    @classmethod
+    def under(cls, full, q):
+        """True when the real path full is what the sealed entry q seals: a path below the directory q (q itself holds no text), or the file q (and a
+        temporary file of its making, .NAME.PID.RANDOM beside it)."""
+        if not cls.FILE:
+            return full != q and inside(full, q)
+        return full == q or (os.path.dirname(full) == os.path.dirname(q) and os.path.basename(full).startswith("." + os.path.basename(q) + "."))
+
+    @classmethod
+    def there(cls, q):
+        """True when the sealed entry q is there: the directory, or the file."""
+        return os.path.exists(q) if cls.FILE else os.path.isdir(q)
+
+    @classmethod
+    def named(cls, text, q):
+        """True when the text of a program (python -c "open('...')") names a path of the sealed entry q: below the directory, or the file."""
+        return (q in text) if cls.FILE else (q + os.sep in text)
+
+    def refusal(self, prog, tool=None):
+        return OwnReason("%s on %s %s" % (tool or prog or "a redirection", self, self.WHAT))
 
 
-def is_quote(full):
-    """True when the real path full lies below a directory that holds quote text (the directory itself is no quote: ls and cd stay allowed)."""
-    return any(full != q and inside(full, q) for q in quote_dirs())
+class Quoted(Sealed):
+    """A word that reads the research quote text (STATE/research/quotes, reports or cache)."""
+    WHAT = ("would read research quote text (research/quotes, reports or cache of the state), or names a path there the guard cannot read to the end; "
+            "a member is never handed quote text: report in your task output what you need from the research, and the lead gives you its signals and counts")
 
 
-def holds_quote(full):
-    """True when the real path full is a directory that holds quote text and is there, or a directory above one: a recursive reader named on it carries the quotes
-    along."""
-    return any(inside(q, full) and os.path.isdir(q) for q in quote_dirs())
+class Judged(Sealed):
+    """A word that reads the lead's judge state (STATE/media/judge: the judge salt, the pending files and the judge log)."""
+    WHAT = ("would read the lead's judge state (media/judge of the state: the judge salt, the pending files and the judge log), or names a path there the guard "
+            "cannot read to the end; a member never reads what the key of a judge's brief is rebuilt from: report in your task output what you need, and the lead "
+            "runs the judge's verbs")
 
 
-def below_quote(full):
-    """True when a search that walks down from the real path full reaches quote text from where it starts: a directory that holds it, a directory below one, or
-    research/ above them. A search that starts higher (the state, the home directory) reaches them too, unlike a search above the key's directory: the recursive
-    checks ask holds_quote for that."""
-    return any(inside(full, q) or full == os.path.dirname(q) for q in quote_dirs())
+class Stored(Sealed):
+    """A word that reads the lead's artifact store (STATE/artifacts: its objects and the index of their imports)."""
+    WHAT = ("would read the lead's artifact store (artifacts of the state: the objects and their index), or names a path there the guard cannot read to the end; "
+            "a member never reads the store: check a pointer with qargi artifact check, which reads no store in a member's run, report the file in your task "
+            "output, and the lead imports it and checks it against the store")
+    PARENT = False                     # the directory above it is the state itself: STATE/$X is no word that reads the store
 
 
-def near_quote(real):
-    """near_key for the quotes: every plain entry of a directory that holds quote text, of a directory below one or of a directory above one."""
-    return any(inside(real, q) or inside(q, real) for q in quote_dirs())
+class Gated(Sealed):
+    """A word that reads the render gate's state (STATE/render-gate: the envelopes, the intent journals and the held receipt chains of each envelope;
+    the key has a reason of its own, GateKeyed)."""
+    WHAT = ("would read the render gate's state (render-gate of the state: the envelopes, the intent journals and the held receipt chains), or names a path there "
+            "the guard cannot read to the end; a member never reads or writes what the gate signs and verifies with: report in your task output what you need, "
+            "and the lead runs the gate")
+    PARENT = False                     # the directory above it is the state itself: STATE/$X is no word that reads the gate's state
 
 
-def quote_refusal_text(prog, word, tool=None):
-    return OwnReason("%s on %s would read research quote text (research/quotes, reports or cache of the state), or names a path there the guard cannot read to the end; "
-                     "a member is never handed quote text: report in your task output what you need from the research, and the lead gives you its signals and counts"
-                     % (tool or prog or "a redirection", word))
+class GateKeyed(Gated):
+    """A word that reads the render gate's private key (STATE/render-gate/gate_ed25519)."""
+    WHAT = ("would read the render gate's private key (render-gate/gate_ed25519 of the state), or names a path there the guard cannot read to the end; "
+            "a member never reads or writes what the gate signs and verifies with: report in your task output what you need, and the lead runs the gate")
+    FILE = True
+
+
+def sealed_dirs():
+    """The sealed directories of the state (real paths), each with the class of its reason, the quote text first: research/quotes (the files --quotes writes),
+    research/reports (each report keeps its bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), Quoted; and
+    media/judge (the judge salt, mode 600, the pending files, each with the nonce and the commitment of a judge's brief, and the judge log), Judged; and
+    artifacts (the objects of the artifact store and their index), Stored; and the render gate's state: the file render-gate/gate_ed25519 (its private key,
+    GateKeyed, first, so that its reason is the key's) and the directory render-gate (the envelopes, the intent journals and the held receipt chains, Gated).
+    Found like the other state directories (once per call)."""
+    if not _SEALED:
+        found = {}
+        for d in ("quotes", "reports", "cache"):
+            found.update(dict.fromkeys(state_sub(os.path.join("research", d)), Quoted))
+        for q in state_sub(os.path.join("media", "judge")):
+            found.setdefault(q, Judged)
+        for q in state_sub("artifacts"):
+            found.setdefault(q, Stored)
+        for q in state_sub("render-gate"):
+            found.setdefault(os.path.join(q, "gate_ed25519"), GateKeyed)
+            found.setdefault(q, Gated)
+        _SEALED.append(found)
+    return _SEALED[0]
+
+
+def is_sealed(full):
+    """The reason class (Quoted, Judged, Stored, Gated) when the real path full lies below a sealed directory or is a sealed file, else None (the directory itself
+    holds no text: ls and cd stay allowed)."""
+    return next((k for q, k in sealed_dirs().items() if k.under(full, q)), None)
+
+
+def holds_sealed(full):
+    """The reason class when the real path full is a sealed directory or file that is there, or a directory above one (a recursive reader named on it carries what it
+    holds along), else None."""
+    return next((k for q, k in sealed_dirs().items() if inside(q, full) and k.there(q)), None)
+
+
+def below_sealed(full):
+    """The reason class when a search that walks down from the real path full reaches a sealed directory from where it starts: the directory itself, a directory
+    below one, or the directory right above it (research/, media/; not the state above artifacts/ and render-gate/: PARENT), else None. A search that starts higher (the
+    state, the home directory) reaches them too, unlike a search above the key's directory: the recursive checks ask holds_sealed for that."""
+    return next((k for q, k in sealed_dirs().items() if inside(full, q) or (k.PARENT and full == os.path.dirname(q))), None)
+
+
+def near_sealed(real):
+    """near_key for the sealed directories: every plain entry of one, of a directory below one or of a directory above one."""
+    return any(inside(real, q) or inside(q, real) for q in sealed_dirs())
 
 
 def glob_walk(pattern, here=None, keep=None, missing=False):
@@ -4805,8 +4932,9 @@ def key_named(word, here, recursive, assigned=None):
                         dirs = [resolve(here, name(head) + "/" if head or b.startswith("/") else ".")]
                     if any(below_key_dir(x) for x in dirs):
                         return shown
-                    if any(below_quote(x) for x in dirs):
-                        return Quoted(shown)                  # QUOTES/$X, research/$X: the name it builds could be a quote
+                    kind = next(filter(None, map(below_sealed, dirs)), None)
+                    if kind:
+                        return kind(shown)                    # QUOTES/$X, research/$X, media/judge/$X: the name it builds could be a quote or the judge salt
             b = extglob_as_glob(b)
             if "${" in b:
                 base = os.path.basename(TRIMMED.sub("x", b))      # ${f%%:*}, ${f%/*}, ${f##*/}: the * and the / belong to the pattern, not to the path
@@ -4816,14 +4944,16 @@ def key_named(word, here, recursive, assigned=None):
             for name, pattern in views:
                 if any(d + os.sep + KEY_PREFIX in name(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
                     return shown
-                if any(q + os.sep in name(plain) for q in quote_dirs()):
-                    return Quoted(shown)
+                kind = next((k for q, k in sealed_dirs().items() if k.named(name(plain), q)), None)
+                if kind:
+                    return kind(shown)
                 paths = [real for _, real in glob_walk(pattern(b), here, near_key)] if has_glob(b) else []      # every link it matches, and the plain entries near the key
                 for full in [resolve(here, name(b))] + paths:
                     if is_key(full) or (recursive == "tree" and holds_key(full)) or (recursive == "below" and below_key_dir(full)):
                         return shown
-                    if is_quote(full) or (recursive in ("tree", "below") and holds_quote(full)) or (recursive == "below" and below_quote(full)):
-                        return Quoted(shown)
+                    kind = is_sealed(full) or (recursive in ("tree", "below") and holds_sealed(full)) or (recursive == "below" and below_sealed(full))
+                    if kind:
+                        return kind(shown)
     return None
 
 
@@ -4896,8 +5026,8 @@ def key_read(toks, i, here, assigned=None):
         if k in skip:
             continue
         named = key_named(t, here, mode, assigned)
-        if isinstance(named, Quoted):
-            return quote_refusal_text(prog, named)
+        if isinstance(named, Sealed):
+            return named.refusal(prog)
         if named:
             return key_unsure_text(prog, named) if UNREAD.search(named) or unresolved_directory(named) else key_refusal_text(prog, named)
     return None
@@ -4986,8 +5116,9 @@ def skill_refusal(call):
         return many_names(call.name, fp, os.path.join(call.cwd, os.path.expanduser(fp))) if fp else None     # a second name of a file is that file (hard_linked)
     if call.kind in ("read", "search"):                  # the read tools: the signing key, alone or in a directory the search reaches
         full = resolve(call.cwd, fp) if fp else ""
-        if full and (is_quote(full) or (call.kind == "search" and (below_quote(full) or holds_quote(full)))):
-            return quote_refusal_text(call.name, fp)
+        kind = full and (is_sealed(full) or (call.kind == "search" and (below_sealed(full) or holds_sealed(full))))
+        if kind:
+            return kind(fp).refusal(call.name)
         return key_refusal_text(call.name, fp) if full and (is_key(full) or (call.kind == "search" and below_key_dir(full))) else None
     if call.kind != "shell":
         return None
@@ -5027,8 +5158,9 @@ def separator_path_refusal(command, here):
             return refusal_text("a command", w, root)
         if is_key(full) or below_key_dir(full):
             return key_refusal_text("", w, "a command")
-        if is_quote(full) or below_quote(full):
-            return quote_refusal_text("", w, "a command")
+        kind = is_sealed(full) or below_sealed(full)
+        if kind:
+            return kind(w).refusal("", "a command")
     return None
 
 
@@ -7225,6 +7357,16 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["discover"] + words
     if name == "cloud.py":
         words = ["cloud"] + words
+    if name == "medium.py":                              # qargi medium VERB runs lib/medium.py VERB: list, show, check and lint read; the judge's verbs are the lead's
+        words = ["medium"] + words
+    if name == "artifact.py":                            # qargi artifact VERB runs lib/artifact.py VERB: check reads a pointer; import, show and list are the lead's
+        words = ["artifact"] + words
+    if name == "generator.py":                           # qargi generator VERB runs lib/generator.py VERB: list, show and lint read
+        words = ["generator"] + words
+    if name == "render_verbs.py":                        # qargi render VERB runs lib/render_verbs.py VERB: every verb is the lead's
+        words = ["render"] + words
+    if name == "render_adapter.py":                      # the broker command of the render gate: any use of it is the lead's
+        words = ["render", "adapter"]
     if name == "upgrade.sh":
         words = ["upgrade"] + words
     if name == "marshal.sh":
@@ -7334,6 +7476,26 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # verb, or --online, comes from the standard input
         return OwnReason("qargi capability %s records or decides a capability need in the lead's records (STATE/capabilities) and is the lead's to run (qargi capability "
                          "list and show only read and are allowed, but not through xargs); state the need in your task output" % (verb or "(no verb)"))
+    if area == "medium" and (via_xargs or verb not in MEDIUM_READ):
+        # list, show, check and lint read a medium pack and change nothing; every other verb, and one added later, is the lead's (through xargs the verb comes from the input)
+        if verb in ("judge", "judge-record", "judged") and not via_xargs:
+            return OwnReason("qargi medium %s is the lead's (a judge's run is prepared, recorded and read by the lead, in the lead's state, STATE/media, so that the producer of "
+                             "a spec never sees or shapes its judge); report the spec file in your task output" % verb)
+        return ("qargi medium %s changes a medium pack in the library and is not available to an agent (qargi medium list, show, check and lint only read and are allowed, "
+                "but not through xargs)" % (verb or "(no verb)"))
+    if area == "artifact" and (via_xargs or verb not in ARTIFACT_READ):
+        # check reads a pointer and, in a member's run, no store; import, show, list and any verb added later write or read the lead's store (through xargs the verb comes from the input)
+        return OwnReason("qargi artifact %s is the lead's: it writes or reads the lead's artifact store (STATE/artifacts), which a member never reads (qargi artifact check "
+                         "of a pointer in your clone is allowed, but not through xargs); report the file in your task output and the lead imports it" % (verb or "(no verb)"))
+    if area == "render":
+        # every verb of the render gate is the lead's: it signs with the lead's gate key, writes the lead's intent journal and held receipts (STATE/render-gate),
+        # runs the broker command of the project's answers and spends under the owner's envelope; a verb added later is too
+        return OwnReason("qargi render %s is the lead's: the render gate signs with the lead's gate key, keeps the lead's intent journal and receipts "
+                         "(STATE/render-gate) and spends under the owner's envelope; report in your task output what should be rendered" % (verb or "(no verb)"))
+    if area == "generator" and (via_xargs or verb not in GENERATOR_READ):
+        # list, show and lint read a generator pack and change nothing; every other verb, and one added later, is the lead's (through xargs the verb comes from the input)
+        return ("qargi generator %s changes a generator pack in the library or spends, and is not available to an agent (qargi generator list, show and lint only read and "
+                "are allowed, but not through xargs)" % (verb or "(no verb)"))
     if (area, verb) in ONLINE_OPEN and (via_xargs or any(any(c in t for c in UNREADABLE) for t in argv)):
         return OwnReason("qargi %s %s with a word the guard cannot read (a variable, a substitution, a brace or a glob, or the input of xargs) could be given %s, which reaches "
                          "outside hosts and is the lead's to do; write the words out" % (area, verb, ONLINE))
@@ -7367,7 +7529,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         if path == "models" or path.startswith("models."):
             return "qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent (qargi provider enable and qargi provider accept have a plan token)" % path
         if path in EXECUTED_ANSWERS or path.startswith(tuple(a + "." for a in EXECUTED_ANSWERS)):
-            return "qargi project set of %s changes a command or an environment the lead later runs, the remote it fetches from or the site it builds (the release answers, test_command, gates, env, upstream, verify.environment, the site answers qargi release site builds from) or the file that qargi backlog done rewrites (backlog.file) and is not available to an agent: propose the value in your report" % path
+            return "qargi project set of %s changes a command or an environment the lead later runs, the remote it fetches from or the site it builds (the release answers, test_command, gates, env, upstream, verify.environment, the site answers qargi release site builds from, the render answers: the owner key the render gate trusts and the broker command it runs) or the file that qargi backlog done rewrites (backlog.file) and is not available to an agent: propose the value in your report" % path
         if path == "runs" or path.startswith("runs."):
             return "qargi project set of %s declares which refs verify and clean accept as created by a runtime (runs.owned_refs), a way round the ref check of a run, and is not available to an agent: propose the pattern in your report" % path
         if path == "packs" or path.startswith("packs."):
@@ -8109,7 +8271,7 @@ def clear_caches():
     _BRACE_WORK[0] = 0
     _HOLD[0] = HOLD_DIRS
     _QUOTED_LEAD[0] = False
-    for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _QUOTE_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
+    for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _SEALED, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
         cache.clear()
     for f in (line_assignments, real_dir, resolve, run_like, in_a_clone, run_dir, protected, key_named, ability_of, run_class, brace_expand, run_tmps, tmp_run, pass_writes,
               command_program, program_effects):

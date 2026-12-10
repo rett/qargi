@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "tale",
+  "version": "0.1.0",
+  "description": "A test medium: a short tale in pages, with every built-in check and one judge.",
+  "media_types": ["application/json"],
+  "produce": {"mode": "patch", "modality": "text", "requires_skills": [], "roles": ["write"], "spec": "tale.json"},
+  "evidence": {
+    "hashes": "sha256",
+    "checks": [
+      {"name": "page-count", "builtin": "count", "params": {"path": "pages", "min": 2, "max": 4}},
+      {"name": "page-words", "builtin": "words", "params": {"path": "pages[].text", "min": 3, "max": 20}},
+      {"name": "narration", "builtin": "derived-text", "params": {"items": "pages", "field": "narration_text", "from": "text", "rule": "normalized"}},
+      {"name": "reading-level", "builtin": "reading-level", "params": {"path": "pages[].text", "formula": "flesch-kincaid-grade"}},
+      {"name": "names", "builtin": "names-consistent", "params": {"names": "characters[].name", "texts": ["pages[].text"]}},
+      {"name": "plain-text", "builtin": "plain-text", "params": {"allow_newline": false}}
+    ],
+    "provenance": {"embedded": "none", "sidecar": "none", "signature": "off"},
+    "previews": [],
+    "judges": [{"rubric": "fit", "criteria": ["fit"], "scale": [1, 5], "anchors_pass_rate": 100, "independence": "different-family-or-recorded", "blocks_below": 3}]
+  },
+  "review": {"fields": ["title", "pages[].text"], "decisions": ["accept", "reject", "redo"], "template": "review/template"},
+  "acceptance": {"by": "owner", "grain": "set", "requires": ["checked"]},
+  "egress": {"allowed": ["pages[].narration_text"], "judge": ["title", "pages[].text", "pages[].narration_text", "characters[].name"], "everything_else": "stays"},
+  "rights": {"terms_ref": null, "terms_date": null, "record": ["terms_ref", "terms_date"], "consent_required_for": []}
+}

@@ -74,14 +74,17 @@ class OptionClass(Invalid):
 def run_options(project, runtime, profile, cls, comp=None):
     """(selected, enabled, declared): the options a run of PROFILE on RUNTIME carries (profiles.PROFILE.options of the project's answers, in the order stored, each once),
     the options the project enabled for RUNTIME (models.run_options.local.RUNTIME) and what the definition declares (dispatch.run_config.options). A run carries an option
-    only when the profile selects it, the project enabled it and the definition declares it, and only a write run does (OptionClass for another class, whatever the
-    profile says); the other cases are Invalid. A project and a profile with no options give ([], enabled, declared) and nothing here changes a run."""
+    only when the profile selects it, the project enabled it and the definition declares it, and only a run whose class the option's declaration names among its
+    classes (OptionClass otherwise, whatever the profile says: a write run for an option that names write, which every option does, a read-only run only for one
+    that also names read-only; an option the definition does not declare is held to write, as before); the other cases are Invalid. A project and a profile with
+    no options give ([], enabled, declared) and nothing here changes a run."""
     answers = P.project_answers(project) or {}
     enabled = P.run_options_of(answers).get(runtime, [])
     selected = list(dict.fromkeys(P.profile_options_of(answers, profile)))
     declared = P.declared_options((comp or P.compose(runtime, "local", project))["definition"]) if selected or enabled else {}
     for name in selected:
-        if cls != "write" or (name in declared and cls not in declared[name].get("classes", ())):
+        classes = declared[name].get("classes") if name in declared and isinstance(declared[name], dict) else ["write"]
+        if not isinstance(classes, list) or cls not in classes:
             raise OptionClass(runtime, name)
         need(name in enabled, "the profile %s selects the option %s, which project %s has not enabled for the runtime %s (qargi provider enable %s --runtime %s --option %s)"
              % (profile, name, project, runtime, project, runtime, name))
@@ -100,6 +103,17 @@ def options_text(declared, names):
     return "; ".join(out)
 
 
+def options_phrase(declared, names):
+    """The words of the RUN_OPTIONS_PHRASE= line and of the task block: each option with the phrase its declaration names (what the owner's approval of it
+    carries: what it opens), one after the other."""
+    return "; ".join("%s: %s" % (n, (declared.get(n) or {}).get("phrase") or "no phrase") for n in names)
+
+
+def outside_sandbox(declared, names):
+    """The options among NAMES whose tool runs outside the runtime's sandbox (outside_sandbox of the declaration)."""
+    return [n for n in names if (declared.get(n) or {}).get("outside_sandbox") is True]
+
+
 def refusal_text(stderr):
     """The standard error of a refused verb without its contract line (the line a lead reads by machine, which says nothing here)."""
     return "\n".join(l for l in stderr.strip().splitlines() if not l.startswith("qargi-refusal/1 "))
@@ -111,8 +125,9 @@ def prepare(project, runtime, role, cls, selector=None):
 
 
 def _prepare(project, runtime, role, cls, selector=None):
-    """(request, chosen, declared): resolve and bind before prepare creates RUN/TMP/clone artifacts; chosen and declared are the run options the digests of the
-    request were made from (run_options), so whoever acts on them acts on what the request binds and not on a second read of the answers.
+    """(request, chosen, declared, budget): resolve and bind before prepare creates RUN/TMP/clone artifacts; chosen and declared are the run options the digests of the
+    request were made from (run_options), and budget the project's instruction-file budget for the runtime (models.instruction_budget.RUNTIME, None without
+    one) its policy digest was made from, so whoever acts on them acts on what the request binds and not on a second read of the answers.
 
     The profile is resolved in RUNTIME, which agent for is told when the project has extra runtimes or RUNTIME is not its own: the option beats the
     runtime a profile names. The request of the project's own runtime is the one it was without extras: the answer of agent for is digested without
@@ -149,6 +164,9 @@ def _prepare(project, runtime, role, cls, selector=None):
     chosen, enabled, declared = run_options(project, runtime, selection["profile"], cls, comp)
     if chosen or enabled:
         policy["run_options"] = {"enabled": enabled, "selected": chosen}
+    budget = P.instruction_budget_of(P.project_answers(project) or {}).get(runtime)
+    if budget is not None:                          # the project's instruction-file budget (models.instruction_budget.RUNTIME) binds only when set, as the options do
+        policy["instruction_budget"] = budget
     profiles = (P.project_answers(project) or {}).get("profiles")
     selected_input = {"present": isinstance(profiles, dict) and selection["profile"] in profiles,
                       "value": profiles.get(selection["profile"]) if isinstance(profiles, dict) else None}
@@ -157,21 +175,22 @@ def _prepare(project, runtime, role, cls, selector=None):
     request["binding"] = dict(runtime=P.definition_hash(runtime), catalog=digest(models),
                               composition=digest(comp), selection=digest([{k: v for k, v in selection.items() if k != "runtime"}, selected_input, defaults]),
                               policy=digest(policy))
-    return validate(request), chosen, declared
+    return validate(request), chosen, declared, budget
 
 
 def current(request, project, runtime, cls):
-    """Fail closed on drift; never bless changed inputs or update private state. Returns (chosen, declared), the run options the fresh prepare computed and the
-    request was held equal to (run_options): the run's configuration file is planned from these and from no second read of the answers."""
+    """Fail closed on drift; never bless changed inputs or update private state. Returns (chosen, declared, budget): the run options the fresh prepare computed
+    and the request was held equal to (run_options), and the instruction-file budget its policy digest was held equal with (None without one): the run's
+    configuration file is planned from these and from no second read of the answers."""
     validate(request)
     need((project, runtime, cls) == (request["project"], request["runtime"], request["class"]),
          "prepared command request project/runtime/class drift" + GUIDANCE)
     try:
-        fresh, chosen, declared = _prepare(project, runtime, request["role"], cls, request["selector"])
+        fresh, chosen, declared, budget = _prepare(project, runtime, request["role"], cls, request["selector"])
     except (Invalid, P.ProviderError, subprocess.SubprocessError, OSError) as e:
         raise Invalid("prepared command request cannot be resolved: %s%s" % (e, GUIDANCE)) from e
     need(fresh == request, "prepared command request runtime/mode/catalog/profile/policy drift" + GUIDANCE)
-    return chosen, declared
+    return chosen, declared, budget
 
 
 def values(request, model, effort):
@@ -214,11 +233,13 @@ def main(argv):
             print((dispatch or {}).get("mode", ""))
             return 0
         if argv and argv[0] == "with-options":               # a project name has no hyphen, so no project is taken for this word
-            # with-options PROJECT RUNTIME ROLE CLASS [PROFILE]: {"request": the request, "options": the words of the RUN_OPTIONS= line, "" when the run carries none},
-            # both from the one prepare, so the line says what the request binds
+            # with-options PROJECT RUNTIME ROLE CLASS [PROFILE]: {"request": the request, "options": the words of the RUN_OPTIONS= line, "" when the run carries none,
+            # "phrases": the words of the RUN_OPTIONS_PHRASE= line, "outside": the options whose tool runs outside the sandbox}, all from the one prepare, so the
+            # lines say what the request binds
             need(len(argv) in (5, 6), "prepared request requires with-options PROJECT RUNTIME ROLE CLASS [PROFILE]")
-            request, chosen, declared = _prepare(*argv[1:5], selector=argv[5] if len(argv) == 6 else None)
-            print(json.dumps({"request": request, "options": options_text(declared, chosen) if chosen else ""}, sort_keys=True))
+            request, chosen, declared, _ = _prepare(*argv[1:5], selector=argv[5] if len(argv) == 6 else None)
+            print(json.dumps({"request": request, "options": options_text(declared, chosen) if chosen else "",
+                              "phrases": options_phrase(declared, chosen) if chosen else "", "outside": outside_sandbox(declared, chosen)}, sort_keys=True))
             return 0
         need(len(argv) in (4, 5), "prepared request requires PROJECT RUNTIME ROLE CLASS [PROFILE]")
         print(json.dumps(prepare(*argv[:4], selector=argv[4] if len(argv) == 5 else None), sort_keys=True))

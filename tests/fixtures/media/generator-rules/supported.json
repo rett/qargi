@@ -1,0 +1,192 @@
+{
+  "credential": {
+    "credential_ref": "bfl",
+    "kind": "api-key"
+  },
+  "fixture_note": "TEST FIXTURE, not the generator pack. Limits are widened to 4 images and tier 4 so the vectors can test bounds (the draft pack says 1 image of about 1 megapixel). Body fields, paths, response paths, status values, the credit rate, the zero-charge rule and every host under .invalid are stand-ins until an owner-signed qualification record verifies them.",
+  "limits": {
+    "concurrency": 24,
+    "max_mp_tier": 4,
+    "max_output_bytes": 20000000,
+    "max_references": 10,
+    "media_types": {
+      "jpeg": "image/jpeg",
+      "png": "image/png"
+    },
+    "output_formats": [
+      "jpeg",
+      "png"
+    ],
+    "result_lifetime_seconds": 600
+  },
+  "modality": "image",
+  "models": [
+    {
+      "id": "flux-3.1-quality"
+    }
+  ],
+  "name": "flux-3-1",
+  "operation": {
+    "failed_billing": "unknown",
+    "job_id_encoding": "rfc3986-query-value/1",
+    "job_id_path": "id",
+    "kind": "submit-poll-fetch/1",
+    "pending": [
+      "Pending"
+    ],
+    "polling_url_path": "polling_url",
+    "ready": "Ready",
+    "result_urls_path": "result.samples",
+    "status_path": "status"
+  },
+  "request": {
+    "fields": {
+      "height": {
+        "params": {
+          "maximum": 2048,
+          "minimum": 256,
+          "multiple_of": 16
+        },
+        "required": true,
+        "type": "integer"
+      },
+      "num_images": {
+        "params": {
+          "maximum": 4,
+          "minimum": 1
+        },
+        "required": true,
+        "type": "integer"
+      },
+      "output_format": {
+        "params": {
+          "values": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "required": true,
+        "type": "enum"
+      },
+      "prompt": {
+        "params": {
+          "max_length": 2000,
+          "min_length": 1
+        },
+        "required": true,
+        "type": "string"
+      },
+      "reference_images": {
+        "params": {
+          "max_item_bytes": 10485760,
+          "max_items": 10,
+          "media_types": {
+            "image/jpeg": "ffd8ff",
+            "image/png": "89504e470d0a1a0a"
+          }
+        },
+        "required": false,
+        "type": "references"
+      },
+      "seed": {
+        "params": {
+          "maximum": 4294967295,
+          "minimum": 0
+        },
+        "required": false,
+        "type": "integer"
+      },
+      "width": {
+        "params": {
+          "maximum": 2048,
+          "minimum": 256,
+          "multiple_of": 16
+        },
+        "required": true,
+        "type": "integer"
+      }
+    },
+    "format_field": "output_format",
+    "kind": "json-object/1",
+    "reference_fields": [
+      "reference_images"
+    ]
+  },
+  "rules": "generator-rules/1",
+  "service": {
+    "download_hosts": [
+      "download-1.test.invalid",
+      "download-2.test.invalid"
+    ],
+    "hosts": [
+      "api-eu.test.invalid",
+      "api.bfl.ai"
+    ],
+    "vendor": "Black Forest Labs"
+  },
+  "transport": {
+    "fetch": {
+      "auth_header": null,
+      "client_retries": 0,
+      "method": "GET",
+      "redirects": "refuse"
+    },
+    "poll": {
+      "auth_header": "x-key",
+      "client_retries": 0,
+      "method": "GET",
+      "path": "/v1/get_result",
+      "query_name": "id",
+      "redirects": "refuse"
+    },
+    "submit": {
+      "auth_header": "x-key",
+      "client_retries": 0,
+      "method": "POST",
+      "path": "/v1/flux-3.1-quality",
+      "redirects": "refuse"
+    }
+  },
+  "units": {
+    "derivation": {
+      "count_field": "num_images",
+      "height_field": "height",
+      "kind": "per-image-tier/1",
+      "tier_pixels": 1048576,
+      "width_field": "width"
+    },
+    "enforced": "image",
+    "max_per_request": 4
+  },
+  "usage": {
+    "credits_per_unit": 3,
+    "fields": [
+      {
+        "authoritative_phase": "ready",
+        "path": "cost",
+        "role": "cost",
+        "unit": "credits"
+      },
+      {
+        "authoritative_phase": "ready",
+        "path": "output_mp",
+        "role": "output-megapixels",
+        "unit": "megapixels"
+      }
+    ],
+    "kind": "fields-at-phase/1",
+    "output_mp_decimals": 2,
+    "output_mp_pixels": 1000000
+  },
+  "version": "0.0.0-fixture",
+  "zero_charge": {
+    "kind": "status-and-field/1",
+    "rules": [
+      {
+        "body_path": "detail",
+        "equals": "Insufficient credits",
+        "status": 402
+      }
+    ]
+  }
+}

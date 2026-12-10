@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "name": "tale-exec",
+  "version": "0.1.0",
+  "description": "A test medium whose one check is an executable of its checks directory.",
+  "media_types": ["application/json"],
+  "produce": {"mode": "patch", "modality": "text", "requires_skills": [], "roles": ["write"], "spec": "tale.json"},
+  "evidence": {
+    "hashes": "sha256",
+    "checks": [
+      {"name": "title-offline", "run": "checks/title-offline", "about": "the spec names a title, and the check sees no network interface but the loopback"}
+    ],
+    "provenance": {"embedded": "none", "sidecar": "none", "signature": "off"},
+    "previews": [],
+    "judges": []
+  },
+  "review": {"fields": ["title"], "decisions": ["accept", "reject"], "template": "review/template"},
+  "acceptance": {"by": "owner", "grain": "single", "requires": ["checked"]},
+  "egress": {"allowed": [], "everything_else": "stays"},
+  "rights": {"terms_ref": null, "terms_date": null, "record": [], "consent_required_for": []}
+}

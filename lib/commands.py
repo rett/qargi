@@ -147,9 +147,9 @@ TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no G
 HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master and the open release branch (or develop)")
 
 GROUPS = [
-    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "discover", "capability"]),
-    ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "supervise"]),
-    ("Review and apply", ["review", "team"]),
+    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
+    ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
+    ("Review and apply", ["review", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
     ("Lead and credentials", ["lead", "credential", "hook"]),
     ("Export and import", ["export", "import"]),
@@ -173,6 +173,8 @@ COMMANDS = {
                          desc=("A project stored for the first time gets an id, 32 lower-case hex characters that qargi makes and keeps in the answers as id (qargi project id NAME prints it). "
                                "A file that carries an id is refused (project-id-change, exit 1, nothing stored) when no id is stored for the project: only qargi makes one, so answers printed by project show cannot start a second project with the id of the first. "
                                "With --force the stored id stays: a file without id takes it, a file with another is refused (project-id-change); answers stored without an id stay without until qargi project id NAME makes it. "
+                               "render.owner and render.broker (the key the render envelopes are signed by, and the broker's key and the command the lead's render gate runs) must be in the file as they are stored (out of it when none is stored): "
+                               "a file that changes either is refused (render-answer-unapproved, exit 1, nothing stored); change them with qargi project set NAME render.owner|render.broker VALUE, which takes a plan token and the owner's words. "
                                "The stored answers are read and written back under a lock (a file .NAME.lock beside them)."),
                          examples=["qargi project template acme > acme.json", "qargi project init acme --answers acme.json"]),
             "new": verb("Start a new project: its directory, a git repository on the methodology's branches and generic files", [("NAME", "none")],
@@ -237,6 +239,7 @@ COMMANDS = {
                        examples=["qargi project id acme"]),
             "set": verb("Change one answer", [("NAME", "project"), ("PATH", "key"), ("VALUE", "value")], [PLAN, APPROVED],
                         desc=("PATH is dotted (budget_cents, roles.write.effort, lead.push), with no empty segment (a..b and a. are refused, naming the path); VALUE is JSON or a plain string. packs.member_skills uses qargi packs member-skills PROJECT --enable|--disable and refuses direct set/unset or whole packs-object replacement. models.extensions, models.extra_runtimes, models.run_options and models.accept_no_barrier are refused here: they change only through qargi provider enable|disable (an extension, a runtime with --runtime, or an option of a runtime with --runtime NAME --option OPT) and qargi provider accept. "
+                              "models.instruction_budget.RUNTIME (a whole number of bytes from 1 to 262144) is a plain set: how many bytes of the checkout's instruction file a member of the runtime reads (dispatch.instruction_budget of its definition: codex reads AGENTS.md only up to project_doc_max_bytes, 32768 bytes by default, and never sees the rest of a longer file); a run of that runtime writes it into its configuration file, and a project with no such answer gets the runtime's own budget. project validate refuses a value that is not in the bound and a runtime the project has not enabled. "
                               "profiles.NAME.options (a list of the options of the profile's runtime that the project enabled with qargi provider enable PROJECT --runtime NAME --option OPT) is a plain set that only selects among them; project validate refuses one that is not enabled and one on a profile of the reviewer base. "
                               "profiles.NAME.runtime (the runtime a profile's members run on: the project's own, or one enabled with qargi provider enable PROJECT --runtime NAME) is a plain set, with a hyphen allowed in the profile's name (profiles.codex-build.runtime), and a member's guard refuses it as it does roles.NAME.tools. "
                               "Setting models.provider.local (or models.provider) to a runtime that does not confine reads prints a warning line: members on NAME can read the real ~/.codex ... reads are not confined; it asks for no phrase. "
@@ -244,7 +247,8 @@ COMMANDS = {
                               "roles.ROLE.tools is the list of the tools a role needs beyond its apt packages, each {kind, name, ...}: kind go (name a package path, version a tag: go install NAME@VERSION), "
                               "kind binary (name the file name, version, url of the file itself, sha256 of it: downloaded to ~/.local/bin and kept only when the hash matches) and kind submodule "
                               "(name as in .gitmodules, path: checked out in each member clone by qargi local prepare). env plan lists them, env apply installs them and env check reports one that is "
-                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, git.* and review.*. "
+                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, render.*, git.* and review.*. render.owner ({principal, fingerprint}: the owner's pinned SSH key, which every render envelope is signed by) and render.broker ({key, command, timeout_seconds}: the broker's ssh-ed25519 public key line, the argv of the command that reaches it and its timeout, 1 to 3600 seconds, 120 when absent) are what the lead's render gate trusts and runs; project validate checks their form, and a set that changes either (render, render.owner, render.broker or a key below them) "
+                              "is refused with a plan token (render-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2). "
                               "backlog.file is the markdown file of the project's backlog (qargi backlog); a path outside the repository is fine. "
                               "git.author ('Name <email>') is the author qargi review apply gives the commits it applies, and review.keep_author true keeps the member's author instead; "
                               "review.scrub (a command line or a list of words) is run by qargi review check (and by qargi review apply, unless a passing check recorded the same series) on the applied series with the range in QARGI_SCRUB_BASE and QARGI_SCRUB_TIP, and review.trailer_policy reject fails a commit with a "
@@ -258,7 +262,7 @@ COMMANDS = {
                               "The path id is refused (project-id-change, exit 1, nothing changed): the project's id is made once by qargi (qargi project id NAME) and no verb changes it. "
                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them), so a set and a project id made at the same moment both stand. "
                               "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the set waits for the lock. "
-                              + VERIFY_ENV_ANSWER + " --plan and --approved apply to this answer only (verify, verify.environment or a key below it); any other path refuses them (exit 2)."),
+                              + VERIFY_ENV_ANSWER + " --plan and --approved apply to this answer (verify, verify.environment or a key below it) and to render.owner and render.broker only; any other path refuses them (exit 2)."),
                         examples=["qargi project set acme roles.write.effort high", "qargi project set acme packs.none true", "qargi project set acme git.author 'Example Author <author@example.com>'",
                                   "qargi project set acme roles.test.tools '[{\"kind\":\"go\",\"name\":\"acme.test/ci\",\"version\":\"v1.2.0\"}]'"]),
             "unset": verb("Remove one answer", [("NAME", "project"), ("PATH", "key")], [PLAN, APPROVED],
@@ -346,7 +350,13 @@ COMMANDS = {
                               "each followed by the command that fixes it: qargi agent refresh NAME --project P. Members are kept per project, so two projects can each have a worker. "
                               "It also keeps, for each project it lists, the time and each member's STALE or DRIFT in STATE/agent-states.json (mode 600; the reading of a project it did not list is kept, "
                               "a listing of every project replaces the file's projects; a write that fails is ignored and the listing is printed as before): the lead card's line "
-                              "'members STALE or DRIFT as of TIME' (qargi role card lead) is read from it, and without a stored reading there is no line."),
+                              "'members STALE or DRIFT as of TIME' (qargi role card lead) is read from it, and without a stored reading there is no line. "
+                              "Two warnings follow on standard error (never in the table), read only and from the runtime's definition: a user-level agent file that bears a member's name "
+                              "(the directory resources.agents.user_dir of its definition names), which qargi's old flat registry left behind and which the runtime may load in a session that has no "
+                              "project agents, so it drifts unseen; the line names the file, says whether it is equal to or differs from the member file of each project that holds the member, and gives "
+                              "the two ways out (back it up and refresh it from the member file, or move it aside; nothing is run for you); and a linked git worktree of a project whose "
+                              "agents directory (resources.agents.project_dir of the definition) is absent, which a session there does not load the members from. "
+                              "qargi doctor has the check user-agents for the first."),
             "rename": verb("Rename a member and its definition", [("OLD", "member"), ("NEW", "none")], [MEMBER_PROJECT_OPT],
                            desc="Within its project. The project is --project, else the one in effect, else the only project that has a member OLD; a name two or more projects hold, with none named or in effect, is refused (exit 2) and lists them."),
             "refresh": verb("Re-render a member from the member definition qargi ships now", [("NAME", "member")], [MEMBER_PROJECT_OPT],
@@ -402,7 +412,7 @@ COMMANDS = {
                           opt("--json", "one object: role, class, card, words, chars, project, run and members_stale")],
                          desc=("Read only, and open to a member: nothing is written and no remote is asked. The card is generated from the role's class, the guard's tables, the command description and the catalogue "
                                "of refusals, and names no runtime. A role of class write gets a short card (work in CLONE, patches and the report in OUT; refused: push, the lead's verbs and directories; a plan you compute "
-                               "goes in the report with its token, never applied; report a refusal's code; run the checks that cover your change, the whole suite is the lead's). A role of class read-only gets the paths "
+                               "goes in the report with its token, never applied; report a refusal's code; the contract in the task block says which checks a member runs). A role of class read-only gets the paths "
                                "it may write (OUT and TMP), how to write its report, how to test patches in a copy, and what is refused. The lead's card lists the gated verbs by area, the verbs only a terminal runs, "
                                "that a token dies when what it hashed changes (qargi release fix VERSION --record and the dry run before asking), whose words --approved is, and the line 'members STALE or DRIFT as of TIME', "
                                "read from STATE/agent-states.json, which qargi agent list writes (no stored reading, no line); a line that names a rule whose code is not live in the catalogue is left out. "
@@ -1129,6 +1139,10 @@ COMMANDS = {
                  "verify-environment: whether the project declares verify.environment, as 'off' or as 'on' with the version of systemd-run (read with systemd-run --version; nothing is started); "
                  "it warns on a systemd-run that is missing or older than 254 while the declaration is on with the cpu part on (cpu_quota not null), on a declaration that differs from the one accepted for the project or is invalid, "
                  "and on the file of accepted declarations (verify-env.json in the state directory) when it cannot be read. "
+                 "user-agents: a user-level agent file of the runtime (the directory its definition's resources.agents.user_dir names) that bears the name of a registered member of "
+                 "any project, which qargi's old flat registry left behind: the runtime may load it in a session that has no project agents (a git worktree), so it drifts unseen. A warning names "
+                 "the file, says whether it differs from the member file of each project that holds the member (or is equal now), and gives the two ways out as commands: back it up and "
+                 "refresh it from the member file, or move it aside. Nothing is written or run. "
                  "tools: flock (the locks of the finishing verbs and the ref journal) and timeout (the bound on a question put to a remote) are on PATH; a missing one warns and names what it is for and "
                  "the package that has it (util-linux, coreutils; make bootstrap installs both). "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "
@@ -1357,8 +1371,11 @@ COMMANDS = {
                               opt("--json", "print the manifest as one document of kind qargi-pack-manifest")],
                              desc=("The pack-manifest record, for a person or a program that has to know exactly what a pack holds before it trusts it or delivers it elsewhere. Without arguments, or with --all, it covers every pack of the library; "
                                    "with PROJECT ROLE it covers the packs the role gets (the ones qargi skill|tool effective print). For each pack it prints the name, the kind (skill or tool), compatible_providers, the content hash that approval stores (16 hex digits), "
-                                   "content_sha256, the files, the origin the record names (null for none) and the approval as qargi skill|tool check reports it: approved, drift (the content is not the approved content) or unapproved (no approval recorded), or unverified when the content hash cannot be computed from what was read. "
-                                   "content_sha256 is the SHA-256 of the lines `<exec bit> <sha256 of the file> <path>`, one for each regular file, sorted by the bytes of its path, each ended by a newline: the exec bit is 1 when the file's mode has an execute bit and 0 when it has none, "
+                                   "manifest_sha256 (with manifest_rule), content_sha256, the files, the origin the record names (null for none) and the approval as qargi skill|tool check reports it: approved, drift (the content is not the approved content) or unapproved (no approval recorded), or unverified when the content hash cannot be computed from what was read. "
+                                   "manifest_sha256 is the SHA-256 of the manifest of the shared rule skill-manifest/1 (manifest_rule): the lines `path TAB sha256 TAB exec LF`, one for each file, sorted by the bytes of its path, "
+                                   "exec being 1 when the owner's execute bit of the file's mode is set and 0 when it is not; a path is printable ASCII (0x20 to 0x7e) without a double quote, backslash, <, > or &, relative, with no empty, . or .. part, at most 32 parts, "
+                                   "and no two names (a path, or a directory name above it) differ only by ASCII case, and none is both a file and a directory. A file that breaks that is refused (non-ascii, bad-char, bad-path, too-deep, file-dir-conflict, case-collision), an empty pack is refused (empty-pack), and a pack with any refused entry, of any reason, has manifest_sha256 null. "
+                                   "content_sha256, superseded by manifest_sha256 and kept unchanged for one release, is the SHA-256 of the lines `<exec bit> <sha256 of the file> <path>`, one for each regular file, sorted by the bytes of its path, each ended by a newline: the exec bit is 1 when the file's mode has an execute bit and 0 when it has none, "
                                    "the path is relative to the pack and its top-level .pack.json (the record) is left out; for a tool pack its one file is its JSON file. Each file has its path, SHA-256, exec bit and size. "
                                    "Each pack is read once, as bytes, through directory descriptors, and the files, content_sha256 and the approval come from that one reading (a file that changes while it is read is refused as changed); nothing is followed: a symbolic link and a file that is no regular file are listed as refused entries (with the reason) and no line of the hash, so a pack with a refused file is not described whole by its hash. "
                                    "A file or the record with a second name (a hard link) is refused and not read, and an empty directory is listed as refused (empty-dir): a supervisor rejects a pack that has any refused entry. "
@@ -1598,7 +1615,7 @@ COMMANDS = {
                                  "for the profiles of the project that select it (profiles.NAME.options): a run of such a profile gets the run's configuration file with the option's settings over the baseline, and nothing else changed; every other run gets the baseline alone. "
                                  "The plan prints the settings the option adds to the run's file, in that file's format; that the tool it opens runs outside the sandbox, may spend, and that qargi does not measure that; where it may write; the reads warning of the runtime; "
                                  "whether the option is verified (verified_on of the definition: null is not yet); the profiles that could select it; and the phrase of the option, which the owner's approval words must contain (as words, letter case and runs of blanks ignored), "
-                                 "else the refusal runtime-option-unacknowledged and the token stays good. It is for write runs only, and a read-only run whose profile selects one is refused at prepare (runtime-option-class). Applied it writes models.run_options.local.NAME, the digest of the option's declaration as the plan showed it (models.run_options.declared.NAME.OPT: a run of a profile that selects the option is refused at prepare when the definition has changed it since, until the owner disables and enables it again) and one audit line (provider:enable-option). "
+                                 "else the refusal runtime-option-unacknowledged and the token stays good. It is for the run classes its declaration names, which the plan prints (classes: write always, read-only only when named): a read-only run whose profile selects an option for write runs only is refused at prepare (runtime-option-class), and a read-only run that gets one whose tool runs outside the sandbox leaves an audit line (local:read-only-option). Applied it writes models.run_options.local.NAME, the digest of the option's declaration as the plan showed it (models.run_options.declared.NAME.OPT: a run of a profile that selects the option is refused at prepare when the definition has changed it since, until the owner disables and enables it again) and one audit line (provider:enable-option). "
                                  "A lead's verb: the guard refuses it to a member. The project's own runtime, one already enabled and a name that is not a runtime are refused; nothing is changed.")),
             "disable": verb("Stop a project using a library extension pack, one extra local runtime (--runtime), or one run option of a runtime (--runtime --option)", [("PROJECT", "project"), ("EXTENSION", "none", True)], [RUNTIME_GATE, OPTION_GATE, ASKED_WORDS, PLAN, APPROVED],
                             desc=("With --runtime NAME it takes NAME out of models.extra_runtimes.local, with a plan and a token as for enable and no phrase to say. It is refused, with no token, while a profile names the runtime "
@@ -1711,7 +1728,7 @@ COMMANDS = {
                               "New prepared runs use private attempt authority. Dispatch, verify, apply, close and clean share one lifecycle lock and refuse active or unknown members, including discard. Applied, closed or cleaned runs cannot be retried. Dry-run and preflight refusal preserve previous output; setup or spawn failure after the attempt commit leaves it unverified and retains earlier saved evidence. Opted-in member snapshots validate content and selection drift read-only, print MEMBER_SKILLS_DIR and names/approval hashes on dry-run, and publish private staged bytes after lifecycle begin into dispatch.home.skills_dir. Foreign/replaced destinations or missing ownership refuse; cleanup requires recorded group quiescence and validates staged identity before deletion. Interrupted cleanup resumes through native --again; dry-run only inspects. Save/verify prove frozen evidence independently of current configuration/review. "
                               "Retry epochs precede ref collection. Lead-written report manifests use the private prepared base commit. TERM, HUP and INT before begin leave a not-started attempt; uncatchable death without a recorded child remains unknown and refuses recovery. Only a kernel report that the recorded process group is absent proves it gone. An addressable group with no live member in a process listing, including unreaped zombies, remains busy or unknown; inaccessible evidence remains unknown. "
                               "Only for a runtime whose dispatch mode is command; a runtime that works inside the session (dispatch mode in-session) is refused: dispatch it as its notes say (qargi provider notes spawn). "
-                              "A run whose profile selects options gets the run's configuration file with their settings over the baseline (--dry-run prints RUN_CONFIG_OPTIONS=, the settings each applies; RUN_CONFIG_BASELINE= stays the definition's baseline), RUN/dispatch.json records run_config.options (names only) and the run prints RUN_OPTIONS=; the options bind the prepared request, so one enabled, selected or edited after prepare is refused with re-prepare guidance. "
+                              "A project answer models.instruction_budget.RUNTIME adds the instruction-file budget to the run's configuration file at the key the definition names (--dry-run prints RUN_CONFIG_INSTRUCTION_BUDGET=KEY=BYTES, RUN/dispatch.json records run_config.instruction_budget), and binds the prepared request when set, so changing it after prepare is refused with re-prepare guidance; a project with none gets the file it always had. A run whose profile selects options gets the run's configuration file with their settings over the baseline (--dry-run prints RUN_CONFIG_OPTIONS=, the settings each applies; RUN_CONFIG_BASELINE= stays the definition's baseline), RUN/dispatch.json records run_config.options (names only) and the run prints RUN_OPTIONS=; the options bind the prepared request, so one enabled, selected or edited after prepare is refused with re-prepare guidance. "
                               "The command is built from the definition without a shell, runs in a scrubbed environment (only the names the pack's env_pass lists, which the review shows), and its output goes to OUT/transcript. "
                               "A read-only run needs the barrier the definition declares (or your acceptance). A library pack's executable runs only from its sealed copy. "
                               "The runtime may refuse a run whose paths its sandbox hides from the member (dispatch.hidden_paths, /dev for codex): a clone, contract, git wrapper, OUT or TMP there that the run's class does not show refuses it before it starts (exit 2), naming the path and the fix. "
@@ -1730,19 +1747,22 @@ COMMANDS = {
                              opt("--runtime", "the local runtime this run is prepared for: the project's own or one it enabled (provider enable --runtime); default the runtime the profile names (profiles.NAME.runtime), else the project's own. A runtime not enabled is refused (runtime-not-enabled)", "NAME"),
                              opt("--task-file", "the file with the task: prepare then writes the whole task block to RUN/task.md for every runtime (refused when the file is empty, not a regular file, a link, over 1 MiB, or has a line that starts SCOPE:); needs --done", "FILE", "file"),
                              opt("--done", "the check that says the task is done, as one command line (with --task-file). Refused when it is empty, has several lines or bash -n cannot parse it, and when the word that starts any of its simple commands (at the start of the line and after ; & && || | ( or $(, past NAME=value words and redirections) is not an executable on PATH, a shell builtin or keyword, or a script, so prose that only contains an operator (coverage > 80%) is refused (a first word with a slash is a file of BASE, a file under a --scope path that the task may create, or an absolute one; with --repo-url a relative path is taken as given; a later word with a slash is not looked up, since a cd may precede it). Only command words are checked, never the arguments", "COMMAND"),
-                             opt("--scope", "a path the task may change, relative, with no space, comma or .. in it (repeat for several; a directory, a file or a glob); written as the SCOPE: line, which qargi review check applies as the limit. Without it the line says none (with --task-file)", "PATH")],
+                             opt("--scope", "a path the task may change, relative, with no space, comma or .. in it (repeat for several; a directory, a file or a glob); written as the SCOPE: line, which qargi review check applies as the limit. Without it the line says none (with --task-file)", "PATH"),
+                             opt("--medium", "the medium of the task (qargi medium list): the task block gets a MEDIUM section, and verify checks the spec the member returns; needs --task-file. Refused when the medium is unknown, unapproved or drifted, the role is not one it names, or its mode is render", "NAME")],
                             desc=("The run is prepared for one runtime: --runtime, else the runtime the profile names, else the project's own, and that runtime is used where the project's own was: the contract addenda, the mode, the prepared request, the read-only barrier (the barrier of an extra runtime is its own: runtime-barrier-missing for one that has none, whatever the project accepted for its own runtime) and the hidden-paths check. "
                                   "A project with extra runtimes (models.extra_runtimes.local not empty) sees more: RUNTIME=NAME for every run, the project's own too; RUNTIME_OVERRIDE=profile P names R, resolved in NAME: MODEL EFFORT when --runtime differs from the runtime the profile names (also profile P names no runtime (OWN) when it names none and --runtime picks an extra one; nothing when --runtime equals the profile's runtime, or is the project's own for a profile that names none); "
                                   "and MEMBER_SKILLS=none (not delivered to an extra runtime) for a run on an extra runtime, which freezes no managed member skills. Its registry line carries runtime, model_confirmed (display only: whether the runtime's model override is verified) and model; a project without extra runtimes sees no new word, key or digest. "
                                   "Under a coordinator label (QARGI_ACTOR, qargi help coordinator) the base must be feature/ followed by the label's feature, and the run's registry line records the label (actor) and the feature (feature); a run prepared without a label has neither field. "
                                   "Command runtimes resolve the role's explicit or implicit profile before RUN, TMP or the clone is made, without member registration. The logical worker/reviewer base, requested model and effort, class and runtime are retained in lead-owned private lifecycle authority, bound to runtime/mode/catalog/profile/policy inputs. RUN/request.json and RUN/profile mirror that request for inspection; they cannot authorize selection or accept drift. MEMBER names the logical base, MODEL the requested id or alias, and EFFORT the requested level, including when the runtime has no native effort control. "
-                                  "A run whose profile selects an option the project enabled for the runtime (profiles.NAME.options, qargi provider enable --runtime NAME --option OPT) prints RUN_OPTIONS=NAME (what it opens: hosted, outside the sandbox, may spend); a project and a profile with none print nothing new and bind nothing new. A read-only run whose profile selects an option is refused (runtime-option-class) before anything is made; a selection the project did not enable, or the definition does not declare, is refused (exit 2). "
-                                  "Managed member snapshots default off; the owner gate packs member-skills freezes canonical role-specific skills in private lifecycle authority, including empty selections. Exact prepared-request hashes stay unchanged, so a changed shipped home declaration requires re-prepare. With --task-file, prepare writes RUN/task.md, the task block, for every runtime, and prints TASK_FILE=RUN/task.md; the lead hands the member that path unchanged. Its sections, in this order: "
-                                  "ROLE (with the class), ABILITY (the role's text), TASK (the file), DONE, PROFILE (the text of the repository's profile, ~/.qargi/config/profiles/<repository>.md, when there is one), "
-                                  "BASE, BASE_SHA, SCOPE (one line, the paths comma separated, or none), RUN_DIR, CLONE, OUT, TMP, GIT, CONTRACT, then SUBMODULES and MEMORY when there are any. "
+                                  "A run whose profile selects an option the project enabled for the runtime (profiles.NAME.options, qargi provider enable --runtime NAME --option OPT) prints RUN_OPTIONS=NAME (what it opens: hosted, outside the sandbox, may spend) and RUN_OPTIONS_PHRASE=NAME: PHRASE (the phrase the owner approved it with); a project and a profile with none print nothing new and bind nothing new. A read-only run whose profile selects an option for write runs only (its declaration's classes do not name read-only) is refused (runtime-option-class) before anything is made, and a read-only run that gets an option whose tool runs outside the sandbox leaves one audit line (local:read-only-option); a selection the project did not enable, or the definition does not declare, is refused (exit 2). "
+                                  "Managed member snapshots default off; the owner gate packs member-skills freezes canonical role-specific skills in private lifecycle authority, including empty selections. Exact prepared-request hashes stay unchanged, so a changed shipped home declaration requires re-prepare. With --task-file, prepare writes RUN/task.md, the task block, for every runtime, and prints TASK_FILE=RUN/task.md; the lead hands the member that path unchanged. Its sections, in this order, the text that is the same for every run of the role first and holding no path of the run, so that a runtime can cache it: "
+                                  "the member contract (its core, the part of the run's class and the runtime's contract addenda, the texts the run's contract directory holds), ROLE (with the class), ABILITY (the role's text), PROFILE (the text of the repository's profile, ~/.qargi/config/profiles/<repository>.md, when there is one); "
+                                  "then the part of the run: CARD, BASE, BASE_SHA, SCOPE (one line, the paths comma separated, or none), RUN_DIR, CLONE, OUT, TMP, GIT, CONTRACT, SUBMODULES, RUN_OPTIONS (each run option with its phrase), MEDIUM (a --medium run's section), NOTES and MEMORY (the tiers that exist) when there are any, TASK (the file), and DONE as the last line. "
+                                  "When the clone's instruction file (dispatch.instruction_budget.files of the run's runtime: AGENTS.override.md or AGENTS.md for codex) is longer than the bytes the runtime reads, prepare prints one qargi: warning line on standard error naming the file, its size and the budget, "
+                                  "and the NOTES section of the task block carries the same line, so the lead and the member know its tail is never read; prepare never raises the budget (models.instruction_budget.RUNTIME, set by the project, does, and a run then writes it into the runtime's configuration file). "
                                   "Every input is checked before anything is made, and a refusal makes no run. Without the flag no task.md is written and nothing else changes.\n"
                                   "Prints KEY=value lines: RUN, ROLE, CLASS, PROFILE (the resolved command profile; in-session, the role's own unless --profile), MEMBER, MODEL and EFFORT (for a command request or explicit --profile), CLONE, OUT, TMP, GIT, "
-                                  "BASE_SHA, CONTRACT (the run's own copy of the member contract, with the contract addenda of the project's local runtime as runtime-addenda.md) and, when the role declares "
+                                  "BASE_SHA, CONTRACT (the run's own copy of the member contract: core.md, the part of the run's class, write.md or read-only.md, manifest.example.json and the contract addenda of the run's local runtime as runtime-addenda.md) and, when the role declares "
                                   "submodules (roles.ROLE.tools, kind submodule) and the clone got them, SUBMODULES=path,... Each declared submodule is checked out in the clone from the lead's copy of its objects "
                                   "(the checkout at REPO/PATH, else the modules directory), offline: a mirror with no remote under RUN/sub and git submodule update from it, push URL disabled. A commit "
                                   "the lead's copy lacks, a submodule not initialised there, or a run made with --repo-url, is a note on stderr; nothing is fetched. "
@@ -1762,7 +1782,14 @@ COMMANDS = {
                                   "The temporary parent is resolved once before directory creation: QARGI_RUN_TMP accepts aliases, relative paths and ..; TMP in the display, task, registry and private ownership record is the canonical path. Cleanup uses that recorded path even if an alias is later repointed. "
                                   "TMP's identity (its device and inode and those of its parent) is read, and its generation token written, in the step that makes it, before the repository is cloned; "
                                   "when the directory at TMP is another one by the time the run is recorded, prepare refuses it [prepare-tmp-replaced] (exit 1): nothing is registered, "
-                                  "the run directory is removed (but for a replaced RUN/tmp) and the directory at TMP is left as it is.")),
+                                  "the run directory is removed (but for a replaced RUN/tmp) and the directory at TMP is left as it is.\n"
+                                  "--medium NAME (with --task-file) makes the task one of a medium pack, an added attribute: the code path of the run is the same. Before anything is made the medium is read from the lead's library, "
+                                  "bound to its approval: an unknown medium is refused (medium-unknown), one that is not approved or whose content moved from its approval (medium-unapproved), a role that is not among the medium's produce.roles "
+                                  "(medium-role), and a medium of mode render (medium-mode, not built yet: only mode patch is). The task block then holds a MEDIUM section before the CARD: the name, version and content hash, the spec path "
+                                  "(the member writes the spec as text in its clone at that path and reports it), the place of a copy of spec.schema.json in the run (RUN/medium/spec.schema.json), the mechanical checks that will run and which "
+                                  "gate, the egress rule, the words of the states (checked, judged, accepted: the word a code check earns is not used) and the skills the medium requires, with a warning for one the role is not linked to "
+                                  "(the delivery of skills is not changed). prepare prints MEDIUM=NAME VERSION CONTENT_HASH, and the registry line records the name and the content hash (medium, medium_content). "
+                                  "Without --medium nothing of this is written.")),
             "verify": verb("Compare observed repository refs with the run's current authoritative snapshot", [("RUN_DIR", "dir", True)],
                            [opt("--saved", "verify the lead's saved copy of a passed run whose directory is gone (ID: the name of the run directory, qargi.XXXXXX)", "ID"),
                             opt("--mine", "a coordinator's own runs: verify every open run whose recorded label is this session's QARGI_ACTOR, each as local verify RUN would; one line per run, the worst exit status; takes no RUN"),
@@ -1798,7 +1825,13 @@ COMMANDS = {
                                  "your fast-forwards of develop and master and of agent|feature|release|hotfix/* branches, and new branches there. Other observed, non-exempt ref differences fail. "
                                  "For --repo runs, snapshots cover local refs and available origin heads/tags, excluding refs/qargi/. --repo-url observes only the URL's heads/tags. When the remote is unavailable at both observations, verification may pass while remote refs remain unobserved. A change in availability fails the comparison. Transient activity and other destinations require separate evidence. "
                                  "Run it on every run before merging any of them. "
-                                 "A passing verify saves OUT in <state>/runs/<run id>/ bound to the prepared identity, attempt and generation. Repeated live or --saved verification reuses that copy and advances the private ref snapshot; identical observations consume no history. --saved and review apply --from-saved require the current verified generation. Earlier copies and historical verifications are each bounded to 32 per attempt; a failed save requires re-verification from the run. Legacy inspection warns about its writable snapshots; missing new-schema authority fails closed.")),
+                                 "A passing verify saves OUT in <state>/runs/<run id>/ bound to the prepared identity, attempt and generation. Repeated live or --saved verification reuses that copy and advances the private ref snapshot; identical observations consume no history. --saved and review apply --from-saved require the current verified generation. Earlier copies and historical verifications are each bounded to 32 per attempt; a failed save requires re-verification from the run. Legacy inspection warns about its writable snapshots; missing new-schema authority fails closed.\n"
+                                 "A run prepared with --medium is also checked as a medium run: before anything is saved, the checks of qargi medium check NAME run on the spec as the returned series holds it "
+                                 "(the patches of OUT, copied once and applied on the run's base commit as review apply applies them, in a throw-away clone of the registry's repository; never the clone's work tree), "
+                                 "bound to the content hash the run was prepared with, and the output follows the refs lines with a line medium series: sha256 DIGEST of N patch(es) and one line, medium check: NAME: "
+                                 "checked or not checked. A spec that is not checked (a failing gate, a series without the spec or with one that is no regular file, a work tree whose spec differs from the series', "
+                                 "a medium whose content moved since prepare) fails the verify (exit 1) as a failing gate does, and records nothing; so does a saved output whose patches are not the series checked. "
+                                 "A run without --medium, and --saved, run no medium check.")),
             "close": verb("Close a verified run whose patches you applied by hand (git am): it is no longer open", [("RUN_DIR", "dir")],
                           [opt("--applied-by-am", "the way the run was taken in: you applied its patches by hand with git am (the only way close knows; required)")],
                           desc=("Marks the run in the lead's registry (closed: the time, closed_by: applied-by-am), never in the run directory, which a member can write; the files are kept. "
@@ -1942,7 +1975,7 @@ COMMANDS = {
                                 "A patch, or a touched_paths entry of the manifest, outside SCOPE fails: SCOPE is the SCOPE line of RUN/task.md (beside OUT) when it records one, else the manifest's scope[]. "
                                 "A patch file is read as git am reads it, its body decoded (base64, quoted-printable) before its paths are read; a file that is not a mail in mbox format (git format-patch output; an StGit series, for example, names other files), a patch whose file names cannot be read and a path with a `..` component fail. "
                                 "In the lead's check of a run of its registry the paths qargi review widen added count as inside SCOPE, and each such record is printed (scope widened by WHO at WHEN: added PATHS; why: TEXT); a path inside SCOPE only through such a path fails when it lies in a location the guard protects (a project's installed skills or agent definitions). "
-                                "A manifest whose done.command is not the DONE line of RUN/task.md (the check the lead set) fails, with both commands named; a manifest with no done.command warns. "
+                                "A manifest whose done.command is not the DONE line that ends RUN/task.md (the check the lead set) fails, with both commands named; a manifest with no done.command warns (one of a report-only run does not: the lead's manifest of a review claims no check); a task block that does not end with its DONE line (an older or hand-written layout) fails with that cause, for a report-only run too: re-prepare the run. "
                                 "Commits dated within two minutes of each other (made in one batch at the end) warn: explain the warning in the report. "
                                 "Prints OK, WARN or FAIL lines and a summary; exit 1 when any line is FAIL (warnings alone exit 0). "
                                 "When the run is in the lead's registry and the project declared a take-in scrub, a series that passes is then scrubbed: the answer review.scrub (a command line or a list of words) "
@@ -2261,7 +2294,8 @@ COMMANDS = {
                  "archive). It asks what to include and for an optional password; with one, the whole archive is encrypted by gpg (AES-256) and "
                  "the password never goes into a command line. It only reads, with one exception: the skill and tool library is read under its lock, and like every "
                  "verb that takes that lock the export first completes or rolls back the transaction a stopped verb left, so the archive holds one published "
-                 "generation of each pack and never the library's lock, its .txn/ journal or a record's temporary file."),
+                 "generation of each pack and never the library's lock, its .txn/ journal or a record's temporary file. The library's medium and generator "
+                 "packs are left out, with a note: a medium or a generator enters a library only through qargi packs seed."),
         "scripts": ["transfer.py"],
         "usage": [],
         "opts": [opt("--project", "only these projects, comma separated (default: ask, or all)", "NAMES", "project"),
@@ -2278,13 +2312,29 @@ COMMANDS = {
                  "(also replace what differs) or replace (make it match the archive, removing the rest). It then prints the plan and writes "
                  "nothing until you confirm; replaced and removed items are saved under the state directory first. The archive is treated as "
                  "untrusted data: names and checksums are verified. Definitions are restored as files only (rebuild with provision). The origin of a pack record it brings is kept as written "
-                 "and marked restored: qargi skill|tool update and packs outdated --online contact it only once --set-origin confirms one. The pack library is "
+                 "and marked restored: qargi skill|tool update and packs outdated --online contact it only once --set-origin confirms one. A skill or tool record never brings "
+                 "its approval (its sha256): import takes it out, unless the stored record of the same pack carries the same one, and a note says how many records carried one; "
+                 "until the owner approves the pack on this machine with qargi skill|tool seal NAME (a plan token and the owner's words), check reports it "
+                 "(library-unapproved), link and update refuse it, and provisioning, packs apply and packs load deliver nothing from it. A skill or tool record "
+                 "that is not one JSON object refuses the archive, nothing written. A provider pack (packs/providers/NAME) comes in unsealed the same way (sealed false, "
+                 "its content hash, approval words and executable hashes taken out, unless the stored record of the pack is sealed with the same hash, whose seal is kept): "
+                 "no project uses it, its executables are not run and no verification counts for it until qargi provider seal NAME; verification records never travel "
+                 "(the state part holds the session tracker and the audit log only). A pack name is unique across skills, tools, media and generators: an archive "
+                 "that would add a skill or tool under a name a pack of another kind holds here, or that holds one name under two kinds, is refused in every mode, "
+                 "the dry run too, naming each clash (exit 1, nothing imported), and the check runs again under the library's lock before anything is written. "
+                 "The owner's acceptances of skills qargi does not manage (packs/accepted.json, qargi skill accept) come in only where this machine holds the same "
+                 "one already (the same scope, name, resource, runtime and content hash; this machine's record is written): every other acceptance is left out, "
+                 "a note counts them, and those skills are not accepted here until qargi skill accept PROJECT NAME (a plan token and the owner's words); an "
+                 "accepted.json that is not one JSON object with a user and a projects object refuses the archive, nothing written. The pack library is "
                  "written under its lock, and its transaction (the lock, the intents and staged records of .txn/, a record's temporary file) is never restored: a note "
-                 "names what is left out. Memory "
+                 "names what is left out. Nor is a medium or generator pack (packs/media/, packs/generators/) restored, changed or removed, "
+                 "whatever its record approves: a note names what is left out, and qargi packs seed brings in the ones qargi ships. Memory "
                  "notes go to the stores named in the project's answers. An archive's project answers never add or change models.extensions, "
-                 "models.extra_runtimes, models.run_options or models.accept_no_barrier (they take a plan token and an approval: qargi provider enable, disable, accept), nor the lead's answers ci.not_gates, "
-                 "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too); an archive may keep or drop "
-                 "entries of such a list but not add or change one: the stored value stays, "
+                 "models.extra_runtimes, models.run_options or models.accept_no_barrier (they take a plan token and an approval: qargi provider enable, disable, accept), nor "
+                 "packs.member_skills (only qargi packs member-skills stores it, with a plan token and an approval; an archive may hold it off), nor the lead's answers ci.not_gates, "
+                 "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too), nor render (render.owner, the key "
+                 "that signs the envelopes that authorize spend, and render.broker, the program the lead's render gate runs: project set takes a plan token and the owner's words for them); "
+                 "an archive may keep or drop entries of such a list but not add or change one: the stored value stays, "
                  "or the key is left out, and a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
                  "(project-id-change, exit 1, nothing imported), a file without one takes the stored id, and where no id is stored the archive's id is kept unless another stored project holds it (project-id-taken, exit 1). "
                  "The last check of the ids and the writes run under one lock of the machine's imports, so two imports at once cannot store one id under two names. "
@@ -2568,6 +2618,305 @@ TOOL_VERBS["lint"] = verb("Review one tool pack file; with --draft also the rule
     examples=["qargi tool lint .qargi-drafts/tools/NAME.tool.json --draft"])
 COMMANDS["tool"]["verbs"] = TOOL_VERBS
 
+MEDIUM_STATES = ("An item of a medium reaches three states, which are never merged: checked (a mechanical check ran and its exit status decided), judged (a pinned judge "
+                 "scored it against a pinned rubric; a judge may block an item, never accept it) and accepted (your own decision). A check decides checked, a "
+                 "judge's record (medium judge, then judge-record) says judged, and no verb records an acceptance yet. The word a lead's re-run of a code check "
+                 "earns is not used for a medium.")
+COMMANDS["medium"] = {
+    "summary": "The medium packs: output beside code, its spec, its mechanical checks and its judges",
+    "desc": ("A medium pack describes one kind of output beside code as data: how it is produced "
+             "(mode patch: the text goes through the patch chain unchanged), the shape of the production spec a member writes (spec.schema.json), the checks "
+             "that decide it mechanically, the judges and their rubrics with anchors, how you review it, that acceptance is yours, "
+             "what may leave the machine (egress) and its rights fields. A medium is a directory in the pack library (packs/media/NAME), approved by content "
+             "hash like a skill; it comes in through qargi packs seed (import, seal and link of a medium are a later stage). A pack never holds a credential, "
+             "never sets its own cap and never accepts its own output: the validator refuses a key that looks like any of them. " + MEDIUM_STATES + " "
+             "list, show, check and lint read and change nothing, so a member and a coordinator may run them; judge, judge-record and judged are the lead's, "
+             "and a member's guard refuses them and any other medium verb. "
+             "The format is docs/skills-tools-and-memory/media.md."),
+    "scripts": ["medium.py", "medium_judge.py"],
+    "verbs": {
+        "list": verb("List the medium packs of the library: name, version, mode, approval and description (read only)", [],
+                     desc=("One line per medium of QARGI_CONF/packs/media. The approval is approved, drift (the content is not the approved content) or unapproved. "
+                           "A pack that breaks a rule of the format shows its approval and its count of findings (invalid) and none of its fields, as one may be "
+                           "a value the secret scan flags: qargi medium show NAME prints the findings.")),
+        "show": verb("Show one medium pack: what it produces, its checks, judges, review, acceptance, egress, rights and approval (read only)", [("NAME", "none")],
+                     desc=("Each check is shown with whether it gates or only reports (a reading level reports unless the pack declares bounds and gate). The judges "
+                           "are shown with their scale, the score below which an item is blocked, the count of anchors of each verdict and the criteria a judge scores. "
+                           "When the pack breaks a rule of the format its approval and each finding, as an invalid line, are printed, none of its fields (a "
+                           "declaration that is not the format is never formatted, and a field may be a value the secret scan flags), and the exit status is 1.")),
+        "check": verb("Check a spec file against a medium: its schema, then the medium's mechanical checks (read only)", [("NAME", "none"), ("SPEC_FILE", "file")],
+                      [opt("--json", "print one document of kind qargi-medium-check (qargi help json qargi-medium-check) and nothing else on standard output; the exit status is the same")],
+                      desc=("The spec file is read once, by descriptor, each part of its path opened without following a link: a symbolic link anywhere in "
+                            "the path, a file with a second name, anything but a regular file and a file over 1 MiB are refused (exit 1). "
+                            "The pack is read the same way, bounded, and copied into a private temporary directory; the copy must match the pack's approval (its content hash, the executable "
+                            "files included), else the refusal medium-unapproved and nothing runs; a pack that breaks a rule of the format is the refusal medium-invalid. "
+                            "In a member's run a medium that declares an executable check is the refusal medium-member-exec, whatever configuration the run names: "
+                            "the member can choose and fill that library, so its approval vouches for itself; the lead checks the spec from its own session. "
+                            "Then the spec is checked against the medium's spec.schema.json (the check schema, always first) and, when it matches, each check "
+                            "medium.json declares, in order: a built-in one (count, words, derived-text, reading-level, names-consistent, plain-text, with its parameters "
+                            "from medium.json) or an executable of the pack's checks/ directory that the approval names. An executable check is not run in this "
+                            "stage (not-run, with the reason), so the spec of a medium with one is not checked: no network is not enough, as it would still read "
+                            "and write the host's files and sockets with your permissions, and no runner here gives it only the approved inputs, a scratch of its "
+                            "own and nothing else of the host. A check that gates passes or fails; one that does not reports. "
+                            "The last line says checked when every check that gates passed, else not checked, then judged: no and accepted: no. Exit 0 when the "
+                            "spec is checked, 1 when it is not or the pack is refused, 2 on a usage error. It writes nothing but its temporary directory, which it removes. "
+                            + MEDIUM_STATES),
+                      examples=["qargi medium check storybook book.json", "qargi medium check storybook book.json --json"]),
+        "lint": verb("Check one medium pack directory against the format (read only)", [("DIR", "dir")],
+                     [opt("--name", "the pack name the directory is meant to have (default: its base name); medium.json's name must equal it", "NAME")],
+                     desc=("The one validator of the format: medium.json against lib/medium-schema.json (unknown fields are refused at every level), no key that "
+                           "names a credential, a cap or an acceptance the pack gives itself, mode render with generator_needs and mode patch without, spec.schema.json "
+                           "in the schema subset the validator reads, each check built in with valid parameters or an executable under checks/, every executable a "
+                           "declared check, each judge with a rubric, a judge prompt and anchors of both verdicts the spec schema accepts, a plain-text review template, "
+                           "and no control, bidi or invisible formatting character in any text (by Unicode category). It prints FAIL FILE [RULE] text per finding, then medium lint: ok or fail, and the "
+                           "refusal medium-invalid for the first finding (exit 1). It reads the one directory and changes nothing."),
+                     examples=["qargi medium lint DIR"]),
+        "judge": verb("Prepare a judge: a read-only review run that scores a spec against one rubric of the medium (the lead's)", [("NAME", "none"), ("SPEC_FILE", "file")],
+                      [opt("--rubric", "the rubric the judge scores against (a judge of medium.json)", "ID"),
+                       opt("--scratch", "where to put the run, as for qargi local prepare", "DIR", "dir"),
+                       opt("--profile", "the profile to dispatch the judge under (default the review role's own)", "NAME"),
+                       opt("--repo", "the stored project's repository the run is prepared from (default: the work tree of the current directory)", "DIR", "dir"),
+                       opt("--base", "the branch the run's clone is cut from (default: the project's roles.review.base, else its first long-lived branch)", "BRANCH"),
+                       opt("--producer", "the runtime that produced the spec, when known: the record says whether the judge is of the same family", "RUNTIME")],
+                      desc=("The spec is read as medium check reads it and must pass the schema step (a spec the schema refuses is never judged). The rubric, its "
+                            "judge prompt and its anchors are read from a private copy of the approved pack (medium-unapproved, medium-invalid as for check). The "
+                            "brief holds the rubric, the prompt, the anchors and the candidate, shuffled under neutral ids (item-1, item-2 ...), "
+                            "without labels, and the closed answer schema: per item its id, a score per criterion, the verdict pass or block and quotes from the "
+                            "item. It holds nothing of how the spec was made. The run is prepared through qargi local prepare, role review (read-only), DONE "
+                            "qargi review check ../out, with the brief as its task. The key of the brief (which id is an anchor) is not written while the judge "
+                            "works: the order comes from a seed that is an HMAC of a nonce under the lead's salt (STATE/media/judge/salt, mode 600), and the "
+                            "pending file (STATE/media/judge/pending, named by an HMAC of the run's path) keeps the pins, the nonce, the candidate's text and a "
+                            "commitment to the key; judge-record rebuilds the key and records only when it matches. A process of the lead's user can still read "
+                            "the salt and the pack's anchors: see media.md. It prints RUN, the pins, how to start the run and then qargi local verify RUN "
+                            "(the report counts only once verify saved it) and qargi medium judge-record RUN. A judge is advice: it may block an item and never accepts one. A member's run is refused (exit 2)."),
+                      examples=["qargi medium judge storybook book.json --rubric age-fit-continuity --scratch ~/.cache/qargi-runs"]),
+        "judge-record": verb("Record a judge's answer: validate it against the closed schema and append it to the lead's judge log (the lead's)", [("RUN", "dir")],
+                             [opt("--json", "print the record, one document of kind qargi-medium-judge (qargi help json qargi-medium-judge), and nothing else on standard output")],
+                             desc=("RUN must be the run medium judge prepared for the brief (its lifecycle identity, prepared request and registry line as judge "
+                                   "pinned them), a read-only review of the pinned profile that a qargi local verify passed; the report is the one that verify "
+                                   "saved of the run's output, never a file at RUN/out/report.md, and anything else records nothing. It takes the report's one "
+                                   "fenced block marked json. The answer is refused (medium-judge-answer, exit 1, nothing "
+                                   "recorded) when there is no such block, or any other fenced block (of backticks or tildes, of any length), when it is not one "
+                                   "strict JSON document, when it has a field outside the "
+                                   "schema or misses one, when an item of the brief is missing or answered twice, when a score is off the scale, when a verdict does "
+                                   "not follow from the lowest score, when a criterion scored below the top has no quote, or when a quote is not text of its item: "
+                                   "the item's own characters after Unicode NFC alone (no space collapsed or trimmed), at least 8 of them unless it is a "
+                                   "whole text of the item. "
+                                   "Free text is never shown as a verdict. Every anchor must get its expected verdict for the candidate's verdict to count: then the "
+                                   "result is judged pass or judged block, else uncalibrated (neither). One record is appended to STATE/media/judge/judged.jsonl "
+                                   "(O_APPEND under an flock, fsynced, never rewritten), and a run is recorded once. The record pins the profile, runtime, family, the "
+                                   "model asked for and the model reported (unknown: no runtime reports one), the rubric's hash, the judge prompt's hash, the spec's "
+                                   "sha256 and the seed, and says different-family, same-family or unknown against the producer. The last line is the state: "
+                                   "judged: pass|block|uncalibrated (anchors N/M) rubric R@HASH model X. A member's run is refused (exit 2)."),
+                             examples=["qargi medium judge-record RUN", "qargi medium judge-record RUN --json"]),
+        "judged": verb("List the judge records of a medium, of one spec when SPEC_SHA is given (the lead's; reads only)", [("NAME", "none"), ("SPEC_SHA", "none", True)],
+                       desc=("One line per record of the lead's judge log, oldest first: when, the rubric and its hash, the spec's sha256, judged pass, block or "
+                             "uncalibrated, the anchors that got their verdict, the model asked for, the independence and the run. SPEC_SHA is a hex prefix of a "
+                             "spec's sha256 (4 to 64 digits). It writes nothing, and a member's run is refused (exit 2). Each line of the log is read against the registry file of its kind and the "
+                             "rules of a record; a log with any other line is damaged: it is reported (exit 1, the line and why) and nothing is listed."),
+                       examples=["qargi medium judged storybook", "qargi medium judged storybook 3f2a9c"]),
+    },
+}
+
+# The artifact store (lib/artifact.py): the bytes of a medium's binary items on the lead's side, a text pointer in git for each
+COMMANDS["artifact"] = {
+    "summary": "The lead's store of a medium's binary items, and the check of a pointer to one",
+    "desc": ("A binary item of a medium (an image in this stage) never goes into git or into a patch. A small text pointer does, at PATH.pointer.json "
+             "(kind qargi-artifact-pointer: the item's path, sha256, size, media type, the production record's sha256 or null, and the digests it was derived "
+             "from), and goes through the patch chain unchanged; the bytes live in the lead's store, STATE/artifacts (mode 700), as "
+             "sha256/AB/REST (mode 400), found by their sha256, so an item you keep outlives the run it came from and its cleanup. import, show and list are "
+             "the lead's; check is open to a member, which checks there only the form of a pointer of its own clone and never reads the store: the lead runs "
+             "qargi artifact check on the pointer, at verify or after review apply. The words are checked and not checked: an item of the store is not "
+             "judged and not accepted by any verb here. No verb deletes an object (retention is a later stage). The page is "
+             "docs/skills-tools-and-memory/artifacts.md."),
+    "scripts": ["artifact.py"],
+    "verbs": {
+        "import": verb("Import a file into the artifact store by its content, and record the import in the index (the lead's)", [("FILE", "file")],
+                       [opt("--media-type", "what the bytes are: image/png, image/jpeg or image/webp (each with a size bound of 32 MiB); the bytes must parse as it", "T"),
+                        opt("--from-run", "the run the file came from, recorded in the index (a run id, or its directory, of which the name is kept)", "RUN"),
+                        opt("--production-record", "the sha256 of the record of how the item was made, recorded in the index", "SHA256")],
+                       desc=("FILE is read once by descriptor: no symbolic link anywhere in its path, a regular file of one name (a link, a FIFO, a device and a "
+                             "file with a second name are refused before a byte is read), at most the bound of its media type, and the descriptor must still be "
+                             "the entry lstat judged and unchanged by the read. The bytes read are parsed as the media type (the checks of qargi artifact check), "
+                             "hashed and kept: written to a temporary file in the store, fsynced, mode 400, and linked into place in one step, which never "
+                             "replaces a file. An object already there is read again and must hash to its name (stored: present); it is never written over. "
+                             "Each import, a present one too, appends one line to STATE/artifacts/index.jsonl (time, sha256, size, media type, width, height, "
+                             "run, production record, new or present) by one write under an flock, O_APPEND, fsynced; a damaged index gets nothing and no "
+                             "object is stored. It prints stored or present with the sha256, then the fields of the pointer to commit. Exit 0, 1 when the "
+                             "file or the store refuses it, 2 on a usage error or in a member's run."),
+                       examples=["qargi artifact import out/page-1.png --media-type image/png --from-run qargi.Ab12Cd"]),
+        "check": verb("Check a pointer file: its form and name, and in the lead's session the object in the store, its size and its format (read only)",
+                      [("POINTER_FILE", "file")],
+                      [opt("--medium", "also check the pointer's media type against the media types the medium renders (produce.output_media_types) and the image's width and height against the "
+                                       "bounds of the medium's generator_needs.constraints (the medium must be approved, as for qargi medium check)", "NAME"),
+                       opt("--json", "print one document of kind qargi-artifact-check (qargi help json qargi-artifact-check) and nothing else on standard output; the exit status is the same")],
+                      desc=("The pointer file is read by descriptor as import reads a file (at most 64 KiB) and checked in order: pointer (the form of kind "
+                            "qargi-artifact-pointer, exactly its fields, a size within its media type's bound), name (the file is the item's path with "
+                            ".pointer.json added), store (the object of that sha256 is in STATE/artifacts and hashes to it), size, and format (the bytes parse "
+                            "as the media type with the standard library: PNG signature, IHDR first with valid fields and every chunk's CRC, IDAT, IEND last; "
+                            "JPEG SOI, the segments, one SOF with its width and height, the scan, EOI last; WebP RIFF and its size, WEBP, chunks that fill the "
+                            "file, VP8, VP8L or VP8X with its dimensions). The width and height are reported. The last line says checked when every check passed, "
+                            "else not checked, then judged: no and accepted: no. In a member's run the store is never read: the pointer must be a file of the "
+                            "run's own clone (else exit 2), store, size and format are not-run, the state is not checked, and the exit status is 0 when the "
+                            "pointer's form and name pass; the lead runs the check on the pointer itself. Exit 0 when checked, 1 when not, 2 on a usage error."),
+                      examples=["qargi artifact check images/page-1.png.pointer.json", "qargi artifact check images/page-1.png.pointer.json --medium storybook --json"]),
+        "show": verb("Show one object of the artifact store: its size, media type, dimensions, whether it still hashes to its name, and its imports (the lead's; reads only)",
+                     [("DIGEST", "none")],
+                     desc=("DIGEST is the object's full sha256. The object is read by descriptor and hashed again; the index lines that name it are listed, oldest "
+                           "first. Exit 0 when the object is there and hashes to its name, 1 when it is missing, changed or unknown, 2 on a usage error or in a "
+                           "member's run. It writes nothing."),
+                     examples=["qargi artifact show DIGEST"]),
+        "list": verb("List the objects of the artifact store, by the index (the lead's; reads only)", [],
+                     desc=("One line per object, in the order of its first import: sha256, size, media type, width x height, the time of the first import, the "
+                           "number of imports, the run, and MISSING when the object is gone from the store. A damaged index is reported (exit 1, the line and "
+                           "why) and nothing is listed. It writes nothing; a member's run is refused (exit 2)."),
+                     examples=["qargi artifact list"]),
+    },
+}
+
+COMMANDS["generator"] = {
+    "summary": "The generator packs: a media service as data, its units, prices and rights",
+    "desc": ("A generator pack describes one media service (an image, speech, audio or text model behind an API) as data: the hosts it is called at, its models "
+             "(each with the date a real call answered with it, null until then, and a source), the unit of its use that the lead's meter counts (image, character, "
+             "second or token) and how the worst case of a request is computed from its parameters, its list prices (an estimate as of a date, never a cap and never "
+             "what a call cost), which fields of its answer report usage or cost, its limits, the credential it needs (a reference by name, never a value), what "
+             "provenance its output carries, its terms (commercial use, training licence, opt-out, children's content, required disclosure, each with its address and "
+             "the date it was read), the rights decision made from them (go, conditional or no-go, with its conditions), what is recorded for each item and which "
+             "parts of a request the service receives. It is not a runtime: a media model hosts no agent, so it has no tier and no effort. A generator is a directory "
+             "in the pack library (packs/generators/NAME), approved by content hash like a skill; it comes in through qargi packs seed (import, seal and link of a "
+             "generator are a later stage). A pack never holds a credential, never sets a cap and never accepts an output: the validator refuses a key that looks "
+             "like any of them, and a value that looks like a secret. Nothing here makes a call or spends: the paid call, its cap and the acceptance of its output "
+             "are later stages, and the lead's and yours. list, show and lint read and change nothing, so a member and a coordinator may run them; a member's guard "
+             "refuses any other generator verb. A pack is at schema 2; schema 1 is retired and refused. It may state the broker rules generator-rules/1 (optional: "
+             "the typed request fields, the units derivation and the usage roles the render broker prices and bounds a request from); a pack without them is valid "
+             "and cannot be rendered through the broker. The format is docs/skills-tools-and-memory/generators.md."),
+    "scripts": ["generator.py"],
+    "verbs": {
+        "list": verb("List the generator packs of the library: name, version, modality, unit, rights decision, approval and description (read only)", [],
+                     desc=("One line per generator of QARGI_CONF/packs/generators. The approval is approved, drift (the content is not the approved content) or "
+                           "unapproved. A pack that breaks a rule of the format shows its approval and its count of findings (invalid) and none of its fields, as one "
+                           "may be a value the secret scan flags: qargi generator show NAME prints the findings.")),
+        "show": verb("Show one generator pack: service, models, unit, price table (an estimate), usage report, limits, terms, rights decision and approval (read only)", [("NAME", "none")],
+                     desc=("The price table is printed as an estimate as of its date, with its source: a list price read on that date, which the vendor can change, "
+                           "never a cap and never what a call cost; a promotion is shown with its end date and is not in the estimate. The rights decision is printed "
+                           "with its conditions, and each term with its address and the date it was read. A model that no real call has answered with is shown as "
+                           "not verified. When the pack breaks a rule of the format its approval and each finding, as an invalid line, are printed, none of its "
+                           "fields, and the exit status is 1. After the units line a broker block is printed: the broker rules generator-rules/1 the pack states "
+                           "(request fields, units, usage, limits), with a note that the pack carries no qualification state, or that it states none and cannot be rendered "
+                           "through the broker.")),
+        "lint": verb("Check one generator pack directory against the format (read only)", [("DIR", "dir")],
+                     [opt("--name", "the pack name the directory is meant to have (default: its base name); generator.json's name must equal it", "NAME")],
+                     desc=("The one validator of the format: generator.json against lib/generator-schema.json (unknown fields are refused at every level), no key that "
+                           "names a credential (credential.credential_ref, a name, excepted), a cap or an acceptance, no value that looks like a secret, hosts as exact "
+                           "hostnames, every source with its address and the date it was read, the enforced unit and the worst-case formula agreeing with the "
+                           "modality and the price table, a rights decision that agrees with the terms and names its conditions, what is recorded per item (the plan "
+                           "tier and the date the terms were read among it), and no control, bidi or invisible formatting character in any text (by Unicode category). "
+                           "The schema is 2: a pack at schema 1 is refused with the way to move it. The broker rules generator-rules/1 are optional: a rules version, rule "
+                           "kind, field type or parameter the broker cannot run is refused (PACK_UNSUPPORTED in the finding), and a pack without rules passes with the note "
+                           "\"no broker rules: cannot be rendered through the broker\", printed before the verdict. It "
+                           "prints FAIL FILE [RULE] text per finding, then generator lint: ok or fail, and the refusal generator-invalid for the first finding (exit 1). "
+                           "It reads the one directory and changes nothing."),
+                     examples=["qargi generator lint DIR"]),
+    },
+}
+
+RENDER_PROJECT = opt("--project", "the stored project whose render answers (render.owner, render.broker) the verb reads; without it QARGI_PROJECT, else the project whose repository holds the current directory", "NAME", "project")
+COMMANDS["render"] = {
+    "summary": "The lead's render gate: send a medium's item to the broker, verify what returns",
+    "desc": ("The lead's side of the render broker protocol (draft revision 16). The owner signs a render envelope (render-envelope/1: the generator pack, "
+             "the model, the unit, caps, bounds, hosts and a validity window) with the SSH key the project pins as render.owner, naming this gate's key (qargi "
+             "render key) and the broker's key (render.broker.key). The broker holds the provider's key and the one meter; qargi decides the work, signs "
+             "each launch with its gate key, journals each intent before its first launch, and audits every receipt the broker signs: its signature, its "
+             "schema, the envelope, the sequence (a gap is caught up from the broker's history, a fork stops), the journal, and output bytes against "
+             "their signed digest. A check that fails is an owner alert: the gate journals and sends a render-stop/1, prints an alert block on standard "
+             "error, writes the line render-alert to the audit log, refuses every further launch under the envelope until the broker acknowledges the "
+             "stop, and the verb exits 4. The broker is the command render.broker.command, run once per request (no shell, a fixed environment, the "
+             "signed request on standard input, the answer on standard output, bounded in bytes); a command that fails, runs past "
+             "render.broker.timeout_seconds or writes too much is the broker unreachable: the work waits (exit 75), and qargi render retransmit sends the "
+             "journaled launch again, byte for byte. The gate's state is STATE/render-gate/gate_ed25519 (its private key) and STATE/render-gate/envelopes (each "
+             "envelope kept, its intent journal and its verified receipts), which a member's guard seals. Every verb is the lead's: a member's guard refuses "
+             "them and the verbs refuse a member's run themselves (exit 2). ENVELOPE is an envelope's id or a prefix of at least 8 hex digits of its digest. "
+             "Exit 0 done, 1 refused (nothing sent, or the broker refused it), 2 usage or a member's run, 4 an owner alert, 70 a document that breaks its "
+             "registry file, 75 the broker cannot be reached. No real call is made yet: the transport to the broker is not agreed, and the tests drive "
+             "a fake broker. The page is docs/skills-tools-and-memory/rendering.md."),
+    "scripts": ["render_verbs.py", "render_adapter.py"],
+    "verbs": {
+        "key": verb("Print the gate's public key and key id, which the owner names in an envelope (made on first use; the lead's)", [],
+                    desc=("The gate's Ed25519 key is made on first use at STATE/render-gate/gate_ed25519 (unencrypted OpenSSH format, mode 600 in a directory of "
+                          "mode 700; a key file that is a link, has a second name or is open to others is refused). The verb prints the public line, the key "
+                          "id (SHA256:...) and the gate_key member an envelope names it with. The private part is never printed."),
+                    examples=["qargi render key"]),
+        "envelope": verb("Keep an owner-signed envelope after verifying it, list the envelopes kept, or show one with its state (the lead's)",
+                         [("ACTION", ("add", "list", "show")), ("FILE|ENVELOPE", "file", True)], [RENDER_PROJECT],
+                         desc=("add FILE reads a render-envelope/1 (at most 1 MiB, by descriptor) and verifies it: the wire rules and the closed schema "
+                               "(MALFORMED), the owner's SSHSIG in the namespace render-envelope against render.owner (OWNER_SIGNATURE, OWNER_NAMESPACE, "
+                               "OWNER_PRINCIPAL, OWNER_KEY), this gate's key (GATE_KEY_MISMATCH) and the broker key of render.broker (BROKER_MISMATCH). A "
+                               "verified envelope is kept in canonical form at STATE/render-gate/envelopes/HEX/envelope.json beside its empty journal and held chain "
+                               "(an audit line render-envelope-add). list shows each kept envelope, verified again, with its generator, expiry and state; "
+                               "show ENVELOPE its terms (caps, bounds, hosts, window, credential, estimate), its state (the head, whether the envelope is "
+                               "stopped, a stop of the gate not yet acknowledged, a catch-up) and each attempt its journal holds with its latest verified "
+                               "receipt. Every use of a kept envelope verifies it again against the current answers."),
+                         examples=["qargi render envelope add envelope.json", "qargi render envelope list", "qargi render envelope show renv-0001"]),
+        "launch": verb("Render one item of a spec: build its request through the medium, check it, sign, journal and send it, and verify the receipts (the lead's)",
+                       [("ENVELOPE", "none")],
+                       [opt("--medium", "the medium whose render section maps the item to the request (an approved medium of the library)", "NAME"),
+                        opt("--spec", "the spec file (read once by descriptor, no link in its path); it must pass the medium's schema and every built-in check that gates", "FILE", "file"),
+                        opt("--item", "the item of the spec to render, counted from 1 (the entry of the medium's render.items: page N of a storybook)", "N"),
+                        opt("--generator", "the generator pack the envelope names (an approved pack of the library, with the broker rules generator-rules/1)", "PACK"),
+                        RENDER_PROJECT],
+                       desc=("The request body is built from the item through the medium's render.request (a spec field within egress.allowed, or a const) and "
+                             "checked against the generator's typed request fields (closed: BODY_FIELD_NOT_ALLOWED, BODY_INVALID), then against the envelope "
+                             "as the broker would, in its order, so that no launch the broker refuses with a stop is sent: the pack and its skill-manifest/1 "
+                             "digest (PACK_MISMATCH), the model (MODEL_NOT_ALLOWED), the operation, the endpoint (an https origin that is a submit and a poll "
+                             "host of the envelope and a host of the pack, the pack's submit path: HOST_NOT_ALLOWED), the bounds (BOUND_IMAGES, BOUND_SIZE, "
+                             "BOUND_REFERENCES, BOUND_FORMAT), the unit, the per-call cap (CAP_PER_CALL) and the window (ENVELOPE_EXPIRED), and the medium's "
+                             "generator_needs (MEDIUM_BOUNDS) and the media types it renders (MEDIUM_MEDIA_TYPE: the type the generator gives the format is one of produce.output_media_types). The declared units are the worst case the pack's derivation gives (per-image-tier/1: each "
+                             "image counts ceil(width x height / tier pixels)). The launch binds the medium {name, its skill-manifest/1 digest, the spec's "
+                             "sha256}; its intent is the same for the same item of the same spec under the same medium and generator, its attempt is new. "
+                             "It is signed, journaled (fsynced and committed) and only then sent; each receipt of the answer is verified before anything is "
+                             "printed, and the next line names the fetch of each output. A refusal here sends nothing (exit 1); a broker that cannot be "
+                             "reached leaves the launch journaled (exit 75: qargi render retransmit sends it again); a signed refusal of the broker (a cap "
+                             "reached) exits 1; a failed check is an owner alert (exit 4). An audit line render-launch records each launch."),
+                       examples=["qargi render launch renv-0001 --medium storybook --spec book.json --item 1 --generator flux-3-1"]),
+        "status": verb("Ask the broker for an attempt's receipts and verify them, or show the gate's own state of an envelope (the lead's)",
+                       [("ENVELOPE", "none"), ("ATTEMPT", "none", True)], [RENDER_PROJECT],
+                       desc=("With ATTEMPT it sends render-status/1 from the held head and prints the verified receipts (a later one is caught up from the "
+                             "history; a fork is an owner alert). Without it, it prints the gate's state of the envelope (its head, whether it is stopped, a "
+                             "stop of the gate not yet acknowledged, a catch-up) and, when a catch-up is pending, reads the broker's history to fill it. "
+                             "Exit 0, 1 for an unsigned error of the broker, 4 an owner alert, 75 when the broker cannot be reached or a catch-up waits."),
+                       examples=["qargi render status renv-0001", "qargi render status renv-0001 att-0123456789abcdef"]),
+        "fetch": verb("Fetch an output, released only once its bytes match the signed receipt, into the artifact store, and write its pointer (the lead's)",
+                      [("ENVELOPE", "none"), ("ATTEMPT", "none"), ("SLOT", "none")],
+                      [opt("--to", "the directory the pointer and the production record are written into (an existing directory, not a link)", "DIR", "dir"),
+                       RENDER_PROJECT],
+                      desc=("Asks for SLOT of ATTEMPT only when a verified receipt publishes it (else OUTPUT_UNKNOWN), and the gate releases the bytes only "
+                            "when their base64 has the length the signed size gives and they hash to the signed digest (else OUTPUT_MISMATCH, an owner "
+                            "alert). The bytes are then imported into the artifact store as qargi artifact import does (they must parse as their media type), "
+                            "and two files are written into DIR, never over another file (one that holds the same bytes is left as it is): "
+                            "SLOT.EXT.production.json, the production record (kind qargi-render-production: the envelope, the attempt, its intent, the launch "
+                            "digest, the receipt's sequence and digest, the slot, the output's sha256, size and media type, the generator pack and model and "
+                            "the medium with the spec's sha256), and SLOT.EXT.pointer.json, the pointer (kind qargi-artifact-pointer) whose path is the "
+                            "item's place relative to the repository that holds DIR and whose production_record_sha256 is the record's sha256. Commit both: "
+                            "the image stays in the store. An audit line render-fetch records it."),
+                      examples=["qargi render fetch renv-0001 att-0123456789abcdef SLOT --to images"]),
+        "retransmit": verb("Send a journaled launch again, byte for byte, after the broker could not be reached (the lead's)",
+                           [("ENVELOPE", "none"), ("ATTEMPT", "none")], [RENDER_PROJECT],
+                           desc=("The launch is the exact signed record the journal holds (ATTEMPT_UNKNOWN when it holds none), refused while the gate has a "
+                                 "stop the broker has not acknowledged (LAUNCH_REFUSED), a catch-up pending (CATCH_UP_REQUIRED) or the envelope stopped "
+                                 "(ENVELOPE_STOPPED). The broker answers a launch it has seen with its stored receipt. Exit as for launch."),
+                           examples=["qargi render retransmit renv-0001 att-0123456789abcdef"]),
+        "stop": verb("Stop an envelope: send the gate's stops the broker has not acknowledged, or raise one (the lead's)",
+                     [("ENVELOPE", "none")], [RENDER_PROJECT],
+                     desc=("When the gate holds a stop it raised that the broker has not acknowledged (after an owner alert whose stop could not be delivered), "
+                           "it sends each again, the exact record it journaled. Otherwise, unless the latest verified receipt has the envelope stopped already, "
+                           "it raises a stop of its own, render-stop/1 with the code OWNER_REQUESTED at the held head, journals it (no launch is sent under "
+                           "the envelope from then on) and sends it; the broker answers with a stop receipt QARGI_STOP, which the gate verifies. Only the "
+                           "owner lifts a stop, with a reconciliation the broker takes. Exit 0 when the broker acknowledged every stop, 1 when one is not "
+                           "acknowledged yet, 75 when it cannot be reached, 4 an owner alert. An audit line render-stop records a stop raised."),
+                     examples=["qargi render stop renv-0001"]),
+    },
+}
+
 # The coordinator label (QARGI_ACTOR): a session that carries a valid one is of coordinator class. It may run the verbs listed here and no other: a
 # verb that is not listed is the lead's, and so is every verb added later until it is listed (tests/test_gates.py, ActorVerbTable, checks that each name here is a
 # verb, and lists what is allowed). The label is attribution, not an identity: it grants nothing, it only narrows (lib/help.py actor_gate decides, once, in
@@ -2583,8 +2932,10 @@ for _area, _names, _words in (
     ("project", "", "template show list validate profile"), ("agent", "", "list models for"), ("role", "", "list show prompt card check"),
     ("feature", "", "list"), ("marshal", "", "status check handoff"), ("upstream", "", "status review"), ("campaign", "", "show check log"),
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
-    ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"),
+    ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"), ("medium", "", "list show check lint"),
     ("capability", "", "list show"),
+    ("artifact", "", "check"),
+    ("generator", "", "list show lint"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
     ("cloud", "", "list show check"), ("provider", "", "list show check addenda notes model"), ("noticed", "", "list"),
     ("team", "", "brief check contract"), ("memory", "", "lint get tiers check"), ("canon", "", "check plan audit"),

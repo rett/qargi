@@ -80,9 +80,9 @@ for pr in "" nocloud nosuchproj; do
   out=$(bash -c ". '$PWD/lib/lib.sh'; agent_prompt build $pr" 2>/dev/null)
   grep -qF "# Output files" <<<"$out" && ! grep -qF "# In a cloud run" <<<"$out" && ok "project '${pr:-none}': the contract without the cloud-only part" || no "project '${pr:-none}': $(grep -c 'cloud run' <<<"$out")"
 done
-grep -q "RUN_DIR" contract/contract.md contract/output-format.md && no "the contract names RUN_DIR" || ok "the contract and the output format do not name RUN_DIR as a place"
+grep -q "RUN_DIR" contract/*.md && no "the contract names RUN_DIR" || ok "the contract's core and class parts do not name RUN_DIR as a place"
 # a member still learns where the run is when it must run `qargi local report`: from OUT (the run directory is OUT's parent), not from a name only a local task block has
-grep -qF 'qargi local report RUN --from NAME` (RUN: OUT'"'"'s parent)' contract/contract.md && ok "the contract names the run by OUT's parent for qargi local report" || no "the contract does not say which directory qargi local report takes"
+grep -qF 'qargi local report RUN --from NAME` (RUN: OUT'"'"'s parent)' contract/read-only.md && ok "the contract names the run by OUT's parent for qargi local report" || no "the contract does not say which directory qargi local report takes"
 # an old registry entry (no prompt hash) and a local one
 jq -n '{"alpha-build":{location:"cloud",deployment_id:"depl_B",environment_id:"env_1",agent:{id:"agent_B",version_pinned:1,model:"claude-sonnet-5-5",effort:"high"}},
         "alpha-local":{location:"local",local:{agent_file:"/nonexistent/a.md",sha256:"x",model:"m",effort:null}}}' > "$T/c/instances.json"
@@ -160,4 +160,13 @@ grep -q "PROMPT: unknown" <<<"$out" && ok "the prompt state with an unreadable a
 st=$(bash -c ". '$T/copy/lib/lib.sh'; prompt_stamp build alpha" 2>/dev/null); rc=$?
 [ $rc != 0 ] && [ -z "$st" ] && ok "prompt_stamp prints nothing and fails when the prompt cannot be rendered" || no "stamp: rc=$rc '$st'"
 chmod 644 "$T/copy/lib/providers/claude-platform/cloud-run.md"
+
+# a core that cannot be read (a directory in its place: no read of it succeeds, whoever runs the test) fails the contract, though the class part after it
+# reads well: no later read hides it, so no prompt and no stamp is made without the core
+mv "$T/copy/contract/core.md" "$T/core.orig"; mkdir "$T/copy/contract/core.md"
+bash -c ". '$T/copy/lib/lib.sh'; cloud_contract write alpha" >/dev/null 2>&1 && no "cloud_contract succeeded without the core" || ok "cloud_contract fails when core.md cannot be read and the class part can"
+bash -c ". '$T/copy/lib/lib.sh'; agent_prompt build alpha" >/dev/null 2>&1 && no "a cloud agent's prompt was made without the core" || ok "and so does the prompt of a cloud agent"
+st=$(bash -c ". '$T/copy/lib/lib.sh'; prompt_stamp build alpha" 2>/dev/null); rc=$?
+[ $rc != 0 ] && [ -z "$st" ] && ok "and no stamp is made without the core" || no "stamp without the core: rc=$rc '$st'"
+rmdir "$T/copy/contract/core.md"; mv "$T/core.orig" "$T/copy/contract/core.md"
 rm -rf "$T"; exit $fail

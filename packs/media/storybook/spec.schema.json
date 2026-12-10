@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "book.json: the text and production spec of a picture book",
+  "description": "A member writes book.json and it goes through the patch chain as text. Every name in it is invented (names: fictional): a book that names a real person is not this medium, because its text would leave the machine under an egress rule only the owner can give.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "audience", "names", "characters", "pages"],
+  "properties": {
+    "title": {"type": "string", "minLength": 1, "maxLength": 80},
+    "audience": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["age_band"],
+      "properties": {
+        "age_band": {"enum": ["0-2", "3-5", "6-8", "9-12"], "description": "The age of the reader, in years."}
+      }
+    },
+    "names": {"const": "fictional", "description": "Every name of the book, of a character or of anything else, is invented."},
+    "characters": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/character"}},
+    "pages": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/page"}}
+  },
+  "$defs": {
+    "character": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 40},
+        "description": {"type": "string", "minLength": 1, "maxLength": 300, "description": "What the character looks like and is like, the same on every page."}
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "illustration_brief", "narration_text"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 600, "description": "The words printed on the page."},
+        "illustration_brief": {"type": "string", "minLength": 1, "maxLength": 600, "description": "What the illustration of the page shows; it may leave the machine in a later stage."},
+        "narration_text": {"type": "string", "minLength": 1, "maxLength": 600, "description": "What the narrator reads for the page: the words of the text; it may leave the machine in a later stage."}
+      }
+    }
+  }
+}

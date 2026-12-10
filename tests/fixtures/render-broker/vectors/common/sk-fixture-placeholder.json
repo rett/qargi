@@ -1,0 +1,14 @@
+{
+  "capture": "at an attended sitting, from a test-only credential; no key handle and no personal identifiers",
+  "conformance_claim": "only after both verifiers pass the same positive and negative cases",
+  "key_type": "sk-ssh-ed25519@openssh.com",
+  "status": "placeholder",
+  "to_record": [
+    "public key line",
+    "fingerprint",
+    "exact message bytes (hex)",
+    "SSHSIG signature",
+    "namespace",
+    "flags and counter policy (user presence, verification)"
+  ]
+}

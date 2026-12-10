@@ -198,6 +198,106 @@ class Guard(Base):
         self.assertIn("are current", c["detail"])
 
 
+class UserAgents(Base):
+    """A user-level agent file that bears a member's name (lib/agent_copies.py): the directory is the one the runtime's definition names (for claude-code
+    ~/.claude/agents), below the scratch HOME of the test."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.environ["HOME"]
+        self.udir = os.path.join(self.home, ".claude", "agents")
+        self.mfile = os.path.join(self.t, "repo", ".claude", "agents", "worker.md")
+        os.makedirs(os.path.dirname(self.mfile))
+        with open(self.mfile, "w") as f:
+            f.write("---\nname: worker\nmodel: new\n---\n")
+        self.project()
+        self.conf = os.environ["QARGI_CONF"]
+        with open(os.path.join(self.conf, "agents.json"), "w") as f:
+            json.dump({"schema": 2, "projects": {"app": {"worker": {"roles": ["build"], "file": self.mfile, "provider": "claude-code",
+                                                                    "render": {"path": "worker.md"}}}}}, f)
+
+    def tearDown(self):
+        shutil.rmtree(os.path.join(self.home, ".claude"), ignore_errors=True)
+        p = os.path.join(self.conf, "agents.json")
+        if os.path.exists(p):
+            os.remove(p)
+        super().tearDown()
+
+    def user_file(self, text, name="worker.md"):
+        os.makedirs(self.udir, exist_ok=True)
+        with open(os.path.join(self.udir, name), "w") as f:
+            f.write(text)
+        return os.path.join(self.udir, name)
+
+    def check(self, *args):
+        rc, out, err = self.doctor(*args)
+        self.assertEqual(rc, 0, out + err)
+        return self.lines(out)["user-agents"]
+
+    def test_no_file_is_ok(self):
+        status, text = self.check("app")
+        self.assertEqual(status, "ok", text)
+        self.assertIn("no user-level agent file bears the name of a registered member", text)
+
+    def test_no_member_recorded_is_ok_and_says_so(self):
+        os.remove(os.path.join(self.conf, "agents.json"))
+        self.user_file("x")
+        status, text = self.check("app")
+        self.assertEqual(status, "ok", text)
+        self.assertIn("no member is recorded on this host", text)
+
+    def test_a_file_of_another_name_is_not_a_copy(self):
+        self.user_file("x", "mine.md")
+        self.assertEqual(self.check("app")[0], "ok")
+
+    def test_a_copy_that_differs_warns_and_names_the_ways_out(self):
+        path = self.user_file("---\nname: worker\nmodel: old\n---\n")
+        status, text = self.check("app")
+        self.assertEqual(status, "warn", text)
+        self.assertIn("1 user-level agent file bears the name of a registered member", text)
+        self.assertIn("~/.claude/agents/worker.md (differs from the member file of project app)", text)      # the home as ~, the commands in full
+        self.assertIn("fix: ~/.claude/agents/worker.md (nothing is run for you):", text)
+        self.assertIn("back it up and refresh it from the member file: cp -p %s %s.bak && cp %s %s" % (path, path, self.mfile, path), text)
+        self.assertIn("or move it aside: mv %s %s.bak" % (path, path), text)
+
+    def test_a_copy_equal_to_the_member_file_still_warns_and_says_it_is_equal(self):
+        self.user_file(open(self.mfile).read())
+        status, text = self.check("app")
+        self.assertEqual(status, "warn", text)
+        self.assertIn("equal to the member file now", text)
+
+    def test_a_member_file_that_is_gone_cannot_be_compared(self):
+        self.user_file("x")
+        os.remove(self.mfile)
+        status, text = self.check("app")
+        self.assertEqual(status, "warn", text)
+        self.assertIn("cannot be compared with the member file", text)
+
+    def test_the_checks_do_not_need_a_project(self):
+        self.user_file("x")
+        self.assertEqual(self.check()[0], "warn")
+
+    def test_json_lists_each_file_with_what_it_was_compared_to(self):
+        path = self.user_file("x")
+        rc, out, err = self.doctor("app", "--json")
+        self.assertEqual(rc, 0, out + err)
+        c = next(c for c in json.loads(out)["checks"] if c["name"] == "user-agents")
+        self.assertEqual(c["files"], [{"path": path, "member": "worker", "runtime": "claude-code",
+                                       "against": [{"project": "app", "file": self.mfile, "state": "differs"}]}])
+
+    def test_it_writes_nothing(self):
+        self.user_file("x")
+        before = snapshot(self.home, self.conf)
+        self.doctor("app")
+        self.doctor("app", "--json")
+        self.assertEqual(snapshot(self.home, self.conf), before)
+        self.assertFalse(os.path.exists(os.path.join(self.udir, "worker.md.bak")))
+
+    def test_help_names_it(self):
+        r = subprocess.run([BIN, "doctor", "--help"], capture_output=True, text=True, env=self.env)
+        self.assertIn("user-agents", " ".join(r.stdout.split()))
+
+
 class Shm(Base):
     def test_an_empty_parent_is_ok(self):
         rc, out, _ = self.doctor()
@@ -856,7 +956,7 @@ class Command(Base):
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
         rc, out, err = self.doctor()
         self.assertEqual(rc, 0, err)
-        for name in ("remove-ipc", "guard", "shm", "tools", "install", "window-source", "project-env"):
+        for name in ("remove-ipc", "guard", "user-agents", "shm", "tools", "install", "window-source", "project-env"):
             self.assertIn(name, self.lines(out))
         for line in out.splitlines():
             if not line.startswith("    "):
@@ -871,7 +971,7 @@ class Command(Base):
         rc, out, _ = self.doctor("--json", "--strict", FAKE_IPC="true")
         doc = json.loads(out)
         self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1, True))
-        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "shm", "tools", "install", "window-source", "verify-environment", "project-env"])
+        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "install", "window-source", "verify-environment", "project-env"])
         ipc = doc["checks"][0]
         self.assertEqual(ipc["status"], "warn")
         self.assertTrue(any("RemoveIPC=no" in line for line in ipc["fix"]))
