@@ -391,6 +391,14 @@ class Points(Tmp):
             self.assertFalse(C.ed25519_verify(p, b"", self.IDENTITY + bytes(32)), h)
         self.assertFalse(C.ed25519_public_ok(b"\x01" * 31))
 
+    def test_x_zero_with_the_sign_bit_is_refused_by_the_decode_itself(self):
+        """RFC 8032 5.1.3: y = p - 1 gives x = 0, and the sign bit 1 then has no decoding. The decode refuses it, not only the small-order check."""
+        p = (1 << 255) - 19
+        self.assertIsNone(C._decompress(int.to_bytes((p - 1) | (1 << 255), 32, "little")))
+        self.assertIsNone(C._recover_x(p - 1, 1))
+        self.assertEqual(C._recover_x(p - 1, 0), 0)
+        self.assertIsNotNone(C._decompress(int.to_bytes(p - 1, 32, "little")))
+
     def test_an_owner_signature_by_a_small_order_key(self):
         ns = b"render-envelope"
         env = C.unsigned(ENVELOPE)
