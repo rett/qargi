@@ -715,9 +715,17 @@ def withhold_approvals(archive):
     and the cloud render compare with the content), the rest kept as written. An approval in an archive was made on another machine, or by whoever
     wrote the archive: an imported pack is unapproved here (library-unapproved) until the owner reviews it and approves it on this machine with
     `qargi skill|tool seal NAME` (a plan token and the owner's words). The one approval kept is the one this machine holds already: the stored record
-    of the same pack carries the same sha256, so the content it covers is content approved here. Returns (archive, the record paths withheld)."""
+    of the same pack carries the same sha256, so the content it covers is content approved here. A provider pack's record loses its seal the same
+    way (unseal_provider). Returns (archive, the record paths whose approval or seal was withheld)."""
     out, withheld = dict(archive), []
     for k, v in archive.items():
+        if PROVIDER_RECORD.match(k):
+            d, changed, seal = unseal_provider(k, v[0])
+            if changed:
+                out[k] = ((json.dumps(d, indent=2) + "\n").encode(),) + tuple(v[1:])
+            if seal:
+                withheld.append(k)
+            continue
         if not PACK_RECORD.match(k):
             continue
         d = record_doc(k, v[0])
@@ -731,6 +739,30 @@ def withhold_approvals(archive):
         withheld.append(k)
         out[k] = ((json.dumps(d, indent=2) + "\n").encode(),) + tuple(v[1:])
     return out, withheld
+
+
+PROVIDER_RECORD = re.compile(r"config/packs/providers/[^/]+/\.pack\.json\Z")
+SEAL_FIELDS = ("sealed", "sha256", "approved", "executables")   # what `qargi provider seal` writes into the record of a provider, catalog or extension pack
+
+
+def unseal_provider(path, data):
+    """(record, changed, withheld) for the record PATH of a provider pack (a runtime, a catalog or an extension under packs/providers/NAME/) in the archive.
+    Its seal (SEAL_FIELDS: sealed, the content hash, the approval's words and the hashes of its executables) was made elsewhere: lib/provider.py
+    uses a library pack only while seal_state calls it sealed, runs its executables only from a sealed copy, and binds every verification record to
+    the sealed hash, so an imported seal would put the pack in use on arrival wherever a project names it. The record comes in unsealed (sealed
+    false, as `provider new` leaves one), and the pack is Drift (not used) until `qargi provider seal NAME` with its plan token and the owner's words.
+    The one seal kept is the one this machine holds already for the same content: the stored record is sealed with the same sha256, and its seal
+    fields, not the archive's, are kept."""
+    d = record_doc(path, data)
+    stored = jload(os.path.join(CONF, path[len("config/"):]), None)
+    new = {k: v for k, v in d.items() if k not in SEAL_FIELDS}
+    sealed = d.get("sealed") is not False and isinstance(d.get("sha256"), str)     # sealed as lib/provider.py seal_state reads a record
+    if (sealed and isinstance(stored, dict) and stored.get("sealed") is not False and isinstance(stored.get("sha256"), str)
+            and stored["sha256"] == d["sha256"]):
+        new.update({k: stored[k] for k in SEAL_FIELDS if k in stored})
+        return new, new != d, False
+    new["sealed"] = False
+    return new, new != d, sealed
 
 
 def build_plan(archive, comps, projects, modes):
@@ -1049,10 +1081,16 @@ def cmd_import(args):
     planned, marked = mark_restored(archive)
     planned, withheld = withhold_approvals(planned)
     planned.update(ids)
-    if withheld and "config" in comps:
+    packs_w = [k for k in withheld if not PROVIDER_RECORD.match(k)]
+    providers_w = [k for k in withheld if PROVIDER_RECORD.match(k)]
+    if packs_w and "config" in comps:
         print("note: %d skill and tool record(s) of the archive carry an approval this machine did not make (such as %s): they are imported "
               "without it, and check, provisioning and packs load refuse those packs (library-unapproved) until you review and approve each "
-              "here: qargi skill|tool seal NAME" % (len(withheld), withheld[0][:80]), file=sys.stderr)
+              "here: qargi skill|tool seal NAME" % (len(packs_w), packs_w[0][:80]), file=sys.stderr)
+    if providers_w and "config" in comps:
+        print("note: %d provider pack record(s) of the archive carry a seal this machine did not make (such as %s): they are imported unsealed, "
+              "and no project uses those packs, runs their executables or counts their verification until you review and seal each here: "
+              "qargi provider seal NAME" % (len(providers_w), providers_w[0][:80]), file=sys.stderr)
     modes = {}
     for c in comps:
         if mode_arg:
@@ -1123,10 +1161,15 @@ def cmd_import(args):
     if restored:
         print("The origins of %d pack(s) were marked restored: update and outdated --online contact none of them until the owner confirms "
               "one with: qargi skill|tool update NAME --set-origin URL --ref REF" % len(restored))
-    unapproved = [p for p, a, c in plan if a in ("add", "change") and p in withheld]
+    unapproved = [p for p, a, c in plan if a in ("add", "change") and p in withheld and not PROVIDER_RECORD.match(p)]
     if unapproved:
         print("%d pack(s) came without their approval: check, provisioning and packs load refuse them (library-unapproved) until you review and "
               "approve each here with: qargi skill|tool seal NAME (it prints the review and a plan token; then --plan TOKEN --approved WORDS)" % len(unapproved))
+    unsealed = [p for p, a, c in plan if a in ("add", "change") and p in withheld and PROVIDER_RECORD.match(p)]
+    if unsealed:
+        print("%d provider pack(s) came unsealed: they are not used, their executables not run and their verification not counted until you review "
+              "and seal each here with: qargi provider seal NAME (it prints the review and a plan token; then --plan TOKEN --approved WORDS), and "
+              "qargi provider check NAME records what it verifies here" % len(unsealed))
     if "config" in comps:
         print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.extra_runtimes and models.run_options; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
     return 0

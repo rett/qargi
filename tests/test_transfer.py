@@ -1043,6 +1043,69 @@ class RoundTrip(Env):
                 self.assertIn("config/packs/skills/odd-skill/.pack.json is not one JSON object", r.stderr)
             self.assertFalse(os.path.exists(os.path.join(conf, "packs")), bad)
 
+    def provider_step(self, args, env=None):
+        """qargi provider ARGS: the plan, then its token with the owner's words. Returns the output of the apply."""
+        r = self.qargi(["provider"] + args, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        token = re.search(r"plan token: ([0-9a-f]{12})", r.stdout).group(1)
+        r = self.qargi(["provider"] + args + ["--plan", token, "--approved", "the owner reviewed it on this machine"], env=env)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        return r
+
+    def test_an_imported_provider_pack_is_never_sealed_or_verified_until_approved_here(self):
+        """A provider pack (packs/providers/NAME) travels in the config part with its record. The seal in that record (sealed, sha256, the approval's
+        words, the hashes of its executables) was made elsewhere, and lib/provider.py uses a library pack, runs its executables and counts its
+        verification only while it is sealed: import writes the record unsealed, so the pack is not used until `provider seal` with its plan token
+        and the owner's words. Its verification records (STATE/providers/NAME/verified.json) never travel: the state part holds the sessions and
+        the audit log only, and the reader refuses any other file there. (Its enablement for a project, models.extensions, is an answer the archive
+        cannot add: test_the_archive_cannot_add_or_change_the_gated_answers.)"""
+        self.provider_step(["new", "carriedrt", "--from", "minimal"])
+        self.provider_step(["seal", "carriedrt"])
+        r = self.qargi(["provider", "show", "carriedrt"])
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        # a verification record of the source (what provider check or attest write), bound to the pack as it is sealed there
+        self.write(os.path.join(self.state, "providers", "carriedrt", "verified.json"), json.dumps({"skills": {"hash": "0" * 64, "by": "attest", "at": "2026-12-01T00:00:00Z", "note": "x"}}))
+        arc = os.path.join(self.t, "p.tar.gz")
+        self.assertEqual(self.qargi(["export", "--only", "config,state", "--no-encrypt", "--out", arc]).returncode, 0)
+        names = self.members(arc)
+        rec = json.loads(names["config/packs/providers/carriedrt/.pack.json"])
+        self.assertIs(rec["sealed"], True)
+        self.assertIn("sha256", rec)
+        self.assertEqual([n for n in names if n.startswith("state/") and "providers" in n], [], sorted(names))
+        for mode in ("merge", "overwrite", "replace"):
+            t, conf, state, fake = self.new_target()
+            r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", mode, "--dry-run"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("1 provider pack record(s) of the archive carry a seal this machine did not make", r.stderr, mode)
+            r = self.qargi(["import", arc, "--only", "config,state", "--project", "alpha", "--mode", mode], answers=["y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("1 provider pack(s) came unsealed", r.stdout, mode)
+            got = jd(os.path.join(conf, "packs/providers/carriedrt/.pack.json"))
+            self.assertIs(got["sealed"], False, mode)
+            self.assertEqual([k for k in ("sha256", "approved", "executables") if k in got], [], mode)
+            self.assertEqual({k: v for k, v in got.items() if k != "sealed"}, {k: v for k, v in rec.items() if k not in ("sealed", "sha256", "approved", "executables")}, mode)
+            self.assertEqual(rd(os.path.join(conf, "packs/providers/carriedrt/definition.json")), rd(os.path.join(self.conf, "packs/providers/carriedrt/definition.json")), mode)
+            r = self.qargi(["provider", "show", "carriedrt"], env=t)
+            self.assertNotEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("is not sealed", r.stderr + r.stdout, mode)
+            self.assertFalse(os.path.exists(os.path.join(state, "providers")), mode)
+        self.provider_step(["seal", "carriedrt"], env=t)
+        r = self.qargi(["provider", "show", "carriedrt"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        # a seal this machine made for the same content is kept, with its own words: restoring a copy of the library seals nothing new
+        mine = jd(os.path.join(conf, "packs/providers/carriedrt/.pack.json"))
+        self.assertEqual(mine["sha256"], rec["sha256"])
+        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite"], answers=["y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("carry a seal", r.stderr)
+        self.assertEqual({k: v for k, v in jd(os.path.join(conf, "packs/providers/carriedrt/.pack.json")).items() if k in ("sealed", "sha256", "approved", "executables")},
+                         {k: v for k, v in mine.items() if k in ("sealed", "sha256", "approved", "executables")})
+        # a verification record in an archive is refused before anything is read
+        old = self.with_files(arc, {"state/providers/carriedrt/verified.json": b'{"skills": {"hash": "0", "by": "attest"}}'})
+        r = self.qargi(["import", old, "--dry-run"], env=t)
+        self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+        self.assertIn("not valid for its folder", r.stderr)
+
     def test_an_export_after_an_interrupted_import_restores_no_intent_and_only_marked_records(self):
         """An import killed after its intent and its staged generation were written (lib/packs_txn.py, point staged) leaves .txn/ with an unmarked
         staged record. The export reads the library under its lock, so that transaction is completed first and only published generations go
