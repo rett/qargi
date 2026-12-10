@@ -591,6 +591,24 @@ class Order(unittest.TestCase):
         wrong = [{"attempt_id": "att-9", "slot": "intent-9-image-1", "body_b64": base64.b64encode(b"y").decode()}]
         self.assertEqual(self.code([stray], {1: self.r1}, wrong), ("INTENT_MISMATCH", 2))                     # 5 before 6
 
+    def test_the_receipt_schema_of_section_4_7(self):
+        ready = {"path": "usage.images", "unit": "image", "value": "1", "valid": True, "phase": "ready"}
+        submit = dict(ready, phase="submit")
+        good = [dict(code="FETCH_FAILED"), dict(usage={"source": "provider-reported", "readings": [ready]}),
+                dict(usage={"source": "derived", "readings": [submit, dict(submit, value="1.2e1", valid=False)]}),
+                dict(usage={"source": "provider-reported", "readings": [ready]}, cost=dict(ready, value="0.04"))]
+        bad = [dict(code="NOT_A_CODE"), dict(code="RECEIPT_MALFORMED"),
+               dict(usage={"source": "provider-reported", "readings": []}),
+               dict(usage={"source": "provider-reported", "readings": [submit]}),
+               dict(usage={"source": "derived", "readings": [ready]}),
+               dict(usage={"source": "derived", "readings": [dict(submit, value="1.2e1")]}),
+               dict(usage={"source": "derived", "readings": [dict(submit, value='"12"')]}),
+               dict(usage={"source": "provider-reported", "readings": [ready]}, cost=dict(ready, value="1.0000000001"))]
+        for kw in good:
+            self.assertEqual(self.code([self.resign(self.r1, **kw)]), (None, None), kw)
+        for kw in bad:
+            self.assertEqual(self.code([self.resign(self.r1, **kw)]), ("RECEIPT_MALFORMED", 1), kw)
+
     def test_each_journal_field(self):
         for field, value in (("launch_sha256", "sha256:" + "1" * 64), ("request_sha256", "sha256:" + "2" * 64),
                              ("intent_id", "intent-other"), ("generator_sha256", "sha256:" + "3" * 64)):

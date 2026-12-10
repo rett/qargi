@@ -58,6 +58,24 @@ JOURNAL_CONFLICT = "JOURNAL_CONFLICT"         # an attempt already journaled wit
 STATE_CORRUPT = "STATE_CORRUPT"               # the held chain does not parse or does not link
 LAUNCH_REFUSED = "LAUNCH_REFUSED"             # the gate will not launch (a stop it raised is not yet acknowledged)
 
+# section 10: the codes a receipt may carry
+SECTION_10_CODES = frozenset("""
+    MALFORMED ENVELOPE_UNKNOWN BAD_SIGNATURE CLOCK_ROLLBACK QUARANTINED STALE_OPERATION RELEASE_PENDING RETIRED OUTPUT_DAMAGED
+    ATTEMPT_UNKNOWN OUTPUT_UNKNOWN RATE_LIMITED RECEIPT_LIMIT BROKER_DOWN JOB_REF_MISMATCH TRIAL_RECOVERY_UNQUALIFIED
+    ENVELOPE_DIGEST_MISMATCH STORE_STALE SUCCESSOR_UNVERIFIABLE SUCCESSOR_CONFLICT SUCCESSOR_NOT_FROZEN SUCCESSOR_MISMATCH
+    SUCCESSOR_EXCEEDS_REMAINING OWNER_SIGNATURE OWNER_NAMESPACE OWNER_PRINCIPAL OWNER_KEY BROKER_MISMATCH GATE_KEY_MISMATCH PREPAID_POLICY
+    CREDENTIAL_LABEL_UNKNOWN CREDENTIAL_KIND CREDENTIAL_POLICY PACK_NOT_INSTALLED PACK_UNSUPPORTED PACK_NOT_QUALIFIED
+    QUALIFICATION_EXCEEDS_PACK TRIAL_CAP ENVELOPE_EXCEEDS_PACK ENVELOPE_LIFETIME RECONCILE_STALE RECONCILE_NOT_OPEN RECONCILE_OUT_OF_RANGE
+    RELEASE_NOT_QUARANTINED RELEASE_STALE RELEASE_COUNTERS_MISMATCH ATTEMPT_REPLAY ALREADY_SETTLED SUPERSEDED ATTEMPT_IN_FLIGHT
+    REGISTRATION_CONFLICT ATTEMPT_CONFLICT RECEIPT_FORK LEDGER_BINDING_MISMATCH QARGI_STOP RECEIPT_CAP_REACHED RECEIPT_SEQUENCE_GAP
+    PACK_MISMATCH MODEL_NOT_ALLOWED OPERATION_MISMATCH REQUEST_DIGEST_MISMATCH HOST_NOT_ALLOWED BODY_FIELD_NOT_ALLOWED BODY_INVALID
+    BOUND_IMAGES BOUND_SIZE BOUND_REFERENCES BOUND_FORMAT OUTPUT_SLOTS_MISMATCH UNIT_MISMATCH CAP_PER_CALL DECLARED_BELOW_DERIVED
+    ENVELOPE_STOPPED STALE_REQUEST ENVELOPE_EXPIRED INTENT_OPEN INTENT_CLOSED CAP_CALLS CAP_AGGREGATE OUTPUT_BUDGET QUALIFICATION_MISSING
+    PROVIDER_NO_CREDIT PROVIDER_REJECTED PROVIDER_NO_ANSWER PROVIDER_REJECTED_BILLING_UNKNOWN PROVIDER_TIMEOUT POLL_FAILED
+    PROVIDER_FAILED_BILLING_UNKNOWN RESTART_OUTCOME_UNKNOWN RESTART_AFTER_ACCEPT REDIRECT_REFUSED POLL_URL_MISMATCH JOB_MISMATCH
+    PROVIDER_MALFORMED USAGE_UNREADABLE DOWNLOAD_HOST_NOT_ALLOWED OUTPUT_COUNT_MISMATCH OUTPUT_TYPE_MISMATCH OUTPUT_TOO_LARGE
+    USAGE_DISAGREEMENT FETCH_FAILED RESULT_EXPIRED FETCH_INTERRUPTED OWNER_RECONCILED OWNER_REOPENED OWNER_RELEASED""".split())
+
 
 class BrokerUnreachable(Exception):
     """Raised by a Broker when the broker cannot be reached. The render waits; there is no fallback (formats.md section 11, rule 3)."""
@@ -186,7 +204,7 @@ SCHEMAS["render-receipt/1"] = ("obj", {
                                   "medium": ("obj", {"name": ID, "sha256": DIG, "spec_sha256": DIG})})),
     "model": ("null_or", ("str", 1, 80)), "output_slots": ("list", ID, 0, 16),
     "status": ("null_or", ("enum", ["settled", "uncertain", "refused", "unsupported"])),
-    "code": ("null_or", CODE),
+    "code": ("null_or", ("enum", SECTION_10_CODES)),
     "stop_detail": ("null_or", ("obj", {
         "by": ("enum", ["broker", "qargi", "owner"]), "code": CODE, "at_sequence": ("null_or", POS),
         "evidence_sha256": ("null_or", DIG),
@@ -284,12 +302,18 @@ OWNER_CODES = {"OWNER_RECONCILED", "OWNER_REOPENED", "OWNER_RELEASED"}
 
 
 def receipt_invariants(r):
-    """The rules by kind and status of section 4.7, on a receipt that passed its schema. Raises SchemaError, never another exception."""
+    """The rules by kind and status of section 4.7, on a receipt that passed its schema (whose code is one of section 10), with the
+    reading rules: a reading marked valid holds a decimal string, and the usage source is provider-reported exactly when a ready-phase
+    reading is recorded. Raises SchemaError, never another exception."""
     def need(cond, msg):
         if not cond:
             raise SchemaError("receipt invariant: %s" % msg)
 
     k, st, u = r["kind"], r["status"], r["units"]
+    for reading in r["usage"]["readings"] + ([r["cost"]] if r["cost"] is not None else []):
+        need(not reading["valid"] or RE_DEC.fullmatch(reading["value"]) is not None, "a valid reading off the decimal grammar")
+    ready = any(reading["phase"] == "ready" for reading in r["usage"]["readings"])
+    need(ready == (r["usage"]["source"] == "provider-reported"), "usage source provider-reported if and only if a ready-phase reading")
     attempt_fields = ("attempt_id", "intent_id", "request", "packs", "model")
     if k in ("stop", "release"):
         need(all(r[f] is None for f in attempt_fields + ("status", "units", "provider", "cost", "delivery")), "%s carries attempt fields" % k)
