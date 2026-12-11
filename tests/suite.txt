@@ -315,3 +315,7 @@ fast | par | 300 | 7 | python3 tests/test_run_plan.py | bin/qargi lib/run_plan.p
 fast | par | 300 | 6 | python3 tests/test_history.py | bin/qargi lib/history.py lib/jsonkind.py lib/paths.py lib/commands.py lib/help.py lib/kinds/qargi-history*.json docs/reference/history.md tests/test_history.py
 # The queue of the whole-suite runs (lib/suite_queue.py, qargi suite): 27 tests measured 11s alone on the development host (not the reference machine) (a poll of 0.02s between helper processes; no fixed sleep); budget +10%.
 fast | par | 300 | 13 | python3 tests/test_suite_queue.py | bin/qargi lib/suite_queue.py lib/suite_queue.sh lib/suite.sh lib/lane.py lib/jsonkind.py lib/commands.py lib/help.py lib/guard.py lib/kinds/qargi-suite-queue.json docs/reference/suite-queue.md tests/test_suite_queue.py
+# review check fails a manifest that reports its own red check as DONE (lib/review_check.py, contract/write.md): a small test of the checker; budget 3s.
+fast | par | 300 | 3 | python3 tests/test_review_check_red.py | lib/review_check.py contract/write.md
+# feature merge and finish held to the exact tree that passed (--expect-tree, finish-tree-unverified): builds feature repositories; budget 60s.
+full | par | 400 | 60 | bash tests/test_expect_tree.sh | lib/feature.sh lib/gitflow.sh lib/commands.py

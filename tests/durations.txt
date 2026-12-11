@@ -221,3 +221,5 @@
 3 python3 tests/test_completions.py
 37 bash tests/test_packs_manifest.sh
 70 bash tests/test_instruction_budget.sh
+3 python3 tests/test_review_check_red.py
+60 bash tests/test_expect_tree.sh
