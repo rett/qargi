@@ -491,6 +491,16 @@
       "message": "{verb}: the verified feature head {head} of {branch} has a replace ref; this run moved nothing",
       "next": {"lead": "find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again", "host": "find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again"}
     },
+    "verify-tree-unknown": {
+      "rule": "feature verify runs the suite and records a result only on a checkout whose tree it established",
+      "why": "a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would let feature finish merge a tree the suite never ran on",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "cause": "enum:checkout-changed,status-failed,tree-unread"},
+      "message": "{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded",
+      "next": {"lead": "remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was", "host": "remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was"}
+    },
     "suite-queue-busy": {
       "rule": "A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out",
       "why": "two whole-suite runs of one user never overlap on a host, so a run waits for the slot of the one before it; a bound (--queue-wait SECONDS) lets a script or a supervisor stop waiting instead of holding its own verb for hours, and the refusal names the run that holds the slot so the wait is explained",

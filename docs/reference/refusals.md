@@ -74,6 +74,7 @@ compares them with that page.
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
 | [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
 | [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
+| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify runs the suite and records a result only on a checkout whose tree it established |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
@@ -467,6 +468,15 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `head` (sha).
 - Message: `{verb}: the verified feature head {head} of {branch} has a replace ref; this run moved nothing`
 - Next, for a lead: find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again
+
+### verify-tree-unknown
+
+- Rule: feature verify runs the suite and records a result only on a checkout whose tree it established.
+- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would let feature finish merge a tree the suite never ran on.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `cause` (enum:checkout-changed,status-failed,tree-unread).
+- Message: `{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded`
+- Next, for a lead: remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was
 
 ## Class guard
 
