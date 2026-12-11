@@ -32,7 +32,8 @@
 # TMPDIR unset that place is /tmp, shared with every other process on the host).
 # Output: one block per step, printed when it ends (so in completion order, never interleaved), then a summary. The log of a
 # failed step is kept in a directory the block names. `FAILED: <command>` marks a failed step and the last line is
-# `total: Ns (passed|FAILED)`; the exit status is 1 on any failure and 2 on a usage error.
+# `total: Ns (passed|FAILED)`; the exit status is 1 on any failure, and on a selection of no step (`no step selected`: an --only that
+# matches nothing, a shard that holds no step; --plan only prints and is exempt), and 2 on a usage error or a failed `git diff` of --changed-from.
 set -u
 # hermetic: nothing of the caller's cloud binding or qargi setup reaches the tests, and HOME is a fresh directory
 # (each test also scrubs itself, see tests/hermetic.sh and tests/hermetic.py)
@@ -155,7 +156,9 @@ changed=()
 load_changed() {
   if [ -n "$changed_from" ]; then
     git rev-parse -q --verify "$changed_from^{commit}" >/dev/null || usage_die "--changed-from: no such revision: $changed_from"
-    mapfile -t changed < <(git diff --name-only "$changed_from...HEAD" 2>/dev/null)
+    local diff_out
+    diff_out=$(git diff --name-only "$changed_from...HEAD" 2>&1) || { printf 'tests/run.sh: --changed-from: git diff %s...HEAD failed: %s\n' "$changed_from" "$diff_out" >&2; exit 2; }
+    [ -z "$diff_out" ] || mapfile -t changed <<<"$diff_out"
   elif [ -n "$changed_files" ]; then
     mapfile -t changed < "$changed_files"
   fi
@@ -366,6 +369,10 @@ if [ ${#bad[@]} -gt 0 ]; then
   echo "== inventory ($manifest, tests/test_*)"
   printf '%s\n' "${bad[@]}"
   echo "FAILED: inventory"; rc=1; failed+=("inventory")
+fi
+if [ ${#sel[@]} -eq 0 ]; then   # a run that checked nothing is no pass (--plan, which only prints, is exempt)
+  echo "tests/run.sh: no step selected (tier $tier, only ${only:-none}, shard ${shard:-none}): nothing was checked"
+  echo "FAILED: no step selected"; rc=1; failed+=("no step selected")
 fi
 
 running=()
