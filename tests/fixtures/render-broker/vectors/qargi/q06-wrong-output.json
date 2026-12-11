@@ -154,5 +154,5 @@
   },
   "side": "qargi-verifier",
   "title": "The delivered bytes do not hash to the receipt's output digest: stop OUTPUT_MISMATCH.",
-  "vector": "render-broker-vector/17"
+  "vector": "render-broker-vector/18"
 }

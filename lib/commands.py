@@ -2826,7 +2826,7 @@ COMMANDS["generator"] = {
 RENDER_PROJECT = opt("--project", "the stored project whose render answers (render.owner, render.broker) the verb reads; without it QARGI_PROJECT, else the project whose repository holds the current directory", "NAME", "project")
 COMMANDS["render"] = {
     "summary": "The lead's render gate: send a medium's item to the broker, verify what returns",
-    "desc": ("The lead's side of the render broker protocol (draft revision 17). The owner signs a render envelope (render-envelope/1: the generator pack, "
+    "desc": ("The lead's side of the render broker protocol (draft revision 18). The owner signs a render envelope (render-envelope/1: the generator pack, "
              "the model, the unit, caps, bounds, hosts and a validity window) with the SSH key the project pins as render.owner, naming this gate's key (qargi "
              "render key) and the broker's key (render.broker.key). The broker holds the provider's key and the one meter; qargi decides the work, signs "
              "each launch with its gate key, journals each intent before its first launch, and audits every receipt the broker signs: its signature, its "

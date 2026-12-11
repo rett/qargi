@@ -271,5 +271,5 @@
   },
   "side": "qargi-verifier",
   "title": "A correctly signed live receipt with a string sequence: RECEIPT_MALFORMED with at_sequence null, so the stop is transmissible.",
-  "vector": "render-broker-vector/17"
+  "vector": "render-broker-vector/18"
 }

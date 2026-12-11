@@ -388,5 +388,5 @@
   },
   "side": "qargi-verifier",
   "title": "Receipts 1, 2, then a different receipt 2 signed by the broker: stop RECEIPT_FORK.",
-  "vector": "render-broker-vector/17"
+  "vector": "render-broker-vector/18"
 }

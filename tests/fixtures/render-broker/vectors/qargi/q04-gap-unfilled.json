@@ -277,5 +277,5 @@
   },
   "side": "qargi-verifier",
   "title": "Receipts 1 and 3 arrive and no history fills 2: stop RECEIPT_SEQUENCE_GAP.",
-  "vector": "render-broker-vector/17"
+  "vector": "render-broker-vector/18"
 }
