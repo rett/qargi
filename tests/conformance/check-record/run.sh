@@ -243,9 +243,19 @@ esac
 EOF
   cat > "$T/vstub.py" <<'EOF'
 import os, sys
+w = os.environ.get("VSTUB_WORD", "pass")
 if sys.argv[1] == "audit":
+    print("audit intact 0")
     sys.exit(0)
-print("check-record/1 " + os.environ.get("VSTUB_WORD", "pass") + " tree=x")
+if w == "usage":
+    print("verify-record.py: a trust set that is missing", file=sys.stderr)
+    sys.exit(2)
+if w == "silent":
+    print("check-record/1 pass tree=x")
+    sys.exit(0)
+print("ok 0000.pending.json" if w != "invalid" else "invalid 0000.pending.json: stub")
+print("verdict " + ("pass" if w == "exit1" else w))
+sys.exit(1 if w in ("invalid", "exit1") else 0)
 EOF
   cat > "$g/c.sh" <<'EOF'
 fx_C01() { return 0; }
@@ -344,6 +354,68 @@ EOF
   cat > "$g/v.sh" <<'EOF'
 fx_V01() { mkdir -p "$L/check-record-1/t/b/d/none"; : > "$L/check-record-1/t/b/d/none/0000.pending.json"; }
 EOF
+  # A real ledger for the hooks against the real verify-record.py (no qargi gate: the records are written by this independent helper,
+  # which signs a pending and a pass record of the subject S1 with the test key, the ledger chain and HEAD of spec 9 included).
+  cat > "$T/mkrec.py" <<'EOF'
+import hashlib, json, os, shutil, subprocess, sys, tempfile
+ledger, keyfile, tree, base, commit, checks, sandbox_sha = sys.argv[1:8]
+principal = 'qargi-00000000000000a1'
+def canon(o): return json.dumps(o, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()
+def sha(b): return hashlib.sha256(b).hexdigest()
+data = open(checks, 'rb').read()
+dig = sha(canon({'file_sha256': sha(data), 'pins': [], 'schema': 'check-record/1'}))
+log = b'log of the run\n'
+root = os.path.join(ledger, 'check-record-1')
+kd = os.path.join(root, tree, base, dig, 'none')
+os.makedirs(kd)
+with open(os.path.join(kd, '0000.log'), 'wb') as f:
+    f.write(log)
+def record(seq, result, prev):
+    return {'schema': 'check-record/1', 'seq': seq, 'prev': prev, 'ledger_seq': seq, 'ledger_prev': prev, 'tree_prev': prev,
+            'run_id': '%032x' % 7, 'result': result,
+            'key': {'tree': tree, 'base': base, 'checks_digest': dig, 'env': 'none'},
+            'subject': {'commit': commit, 'parents': [base], 'object_format': 'sha1'},
+            'checks': {'file_sha256': sha(data), 'pins': [], 'ignored_paths': []},
+            'steps': [{'name': 'a', 'command': 'true', 'result': 'pass' if result == 'pass' else 'not-run',
+                       'exit': 0 if result == 'pass' else None, 'seconds': 1 if result == 'pass' else None, 'reason': None}],
+            'failed_step': None, 'reason': None, 'ignored': [],
+            'runner': {'host': 'test-host-1', 'sandbox': {'id': 'default', 'sha256': sandbox_sha},
+                       'shell': 'bash -e -o pipefail -c', 'signer': principal, 'tool': 'selftest-builder/1'},
+            'started': '2026-01-01T00:00:00Z', 'ended': '2026-01-01T00:00:05Z' if result == 'pass' else None,
+            'log': {'sha256': sha(log), 'bytes': len(log)} if result == 'pass' else None}
+prev = None
+for seq, result in ((0, 'pending'), (1, 'pass')):
+    name = '%04d.%s.json' % (seq, result)
+    body = canon(record(seq, result, prev))
+    with open(os.path.join(kd, name), 'wb') as f:
+        f.write(body)
+    tmp = tempfile.mkdtemp()
+    msg = os.path.join(tmp, 'm')
+    with open(msg, 'wb') as f:
+        f.write(body)
+    subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-n', 'check-record/1', '-f', keyfile, msg], check=True)
+    os.replace(msg + '.sig', os.path.join(kd, name + '.sig'))
+    shutil.rmtree(tmp)
+    prev = sha(body)
+    with open(os.path.join(root, 'HEAD'), 'w') as f:
+        f.write('%d %s %s\n' % (seq, prev, os.path.relpath(os.path.join(kd, name), root)))
+print(dig)
+EOF
+  cat > "$g/r.sh" <<'EOF'
+# r_ledger: a valid ledger in $L (a pending and a pass record of S1); sets RDIG and RKD (the key directory).
+r_ledger() {
+  mkfixrepo
+  mkchecks 'a true\n'
+  RDIG=$(python3 -I "$CR_GROUPS_DIR/../mkrec.py" "$L" "$KEY" "$TREE_S1" "$B0" "$S1" "$CHECKS" "$SHA_DEFAULT") || fail "the record helper failed"
+  RKD=$(keydir "$TREE_S1" "$B0" "$RDIG" none)
+  expect_file "$RKD/0001.pass.json"
+}
+fx_R01() { r_ledger; }
+fx_R02() { r_ledger; printf ' ' >> "$RKD/0001.pass.json"; }
+fx_R03() { r_ledger; rm "$L/check-record-1/HEAD"; }
+fx_R04() { mkfixrepo; mkdir -p "$L/check-record-1/$TREE_S1/root/$(printf 'ab%.0s' $(seq 32))/none"; : > "$L/check-record-1/$TREE_S1/root/$(printf 'ab%.0s' $(seq 32))/none/0000.pending.json"; }
+fx_R05() { r_ledger; FX_TRUST=$FX/gone-trust; }
+EOF
   cat > "$g/bad.sh" <<'EOF'
 echo "output at load time"
 EOF
@@ -396,8 +468,25 @@ EOF
   st_eq "$(echo "$out" | grep -c '^not ok X02: the reference verifier does not accept')" 1 "hooks: an invalid verdict makes the fixture not ok"
   st_eq "$(echo "$out" | grep -c '^ok X03$')" 1 "hooks: nohook all skips them"
   st_eq "$(echo "$out" | grep -c '^ok V01$')" 1 "hooks: group V is not hooked"
+  out=$(env VSTUB_WORD=usage CR_PASS_ENV=VSTUB_WORD CR_GROUPS_DIR="$g" CR_KEYS="$CR_KEYS" GATE_IMPL=true CR_FORCE_NS=1 CR_FORCE_OVERLAY=1 CR_VERIFY="$T/vstub.py" bash "$CR_DIR/run.sh" --only X02 2>&1)
+  st_eq "$(echo "$out" | grep -c '^not ok X02: the reference verifier cannot check the records.*exit 2')" 1 "hooks: exit 2 of the verifier is a loud failure"
+  out=$(env VSTUB_WORD=silent CR_PASS_ENV=VSTUB_WORD CR_GROUPS_DIR="$g" CR_KEYS="$CR_KEYS" GATE_IMPL=true CR_FORCE_NS=1 CR_FORCE_OVERLAY=1 CR_VERIFY="$T/vstub.py" bash "$CR_DIR/run.sh" --only X02 2>&1)
+  st_eq "$(echo "$out" | grep -c "^not ok X02: the reference verifier does not accept.*verdict 'none printed'")" 1 "hooks: no verdict line is not ok"
+  out=$(env VSTUB_WORD=exit1 CR_PASS_ENV=VSTUB_WORD CR_GROUPS_DIR="$g" CR_KEYS="$CR_KEYS" GATE_IMPL=true CR_FORCE_NS=1 CR_FORCE_OVERLAY=1 CR_VERIFY="$T/vstub.py" bash "$CR_DIR/run.sh" --only X02 2>&1)
+  st_eq "$(echo "$out" | grep -c '^not ok X02: the reference verifier does not accept.*exit 1')" 1 "hooks: a pass verdict with exit 1 (an invalid record beside it) is not ok"
   out=$(env CR_GROUPS_DIR="$g" CR_KEYS="$CR_KEYS" GATE_IMPL=true CR_FORCE_NS=1 CR_FORCE_OVERLAY=1 CR_VERIFY="$T/absent.py" bash "$CR_DIR/run.sh" --only X02 2>&1)
   st_eq "$(echo "$out" | grep -c '^ok X02$')" 1 "hooks: a missing verify-record.py is skipped cleanly"
+  # the hooks against the real verify-record.py, on a real signed ledger
+  if command -v ssh-keygen >/dev/null 2>&1; then
+    out=$(env -u CR_VERIFY CR_GROUPS_DIR="$g" CR_KEYS="$CR_KEYS" GATE_IMPL=true CR_FORCE_NS=1 CR_FORCE_OVERLAY=1 CR_SCRATCH_BASE="$T/scratch" bash "$CR_DIR/run.sh" --only R01,R02,R03,R04,R05 2>&1)
+    st_eq "$(echo "$out" | grep -c '^ok R01$')" 1 "real verifier: a valid ledger passes the key hook and the audit"
+    st_eq "$(echo "$out" | grep -c '^not ok R02: the reference verifier does not accept the records of .*verdict .invalid., exit 1')" 1 "real verifier: a damaged record is not ok (verdict invalid, exit 1)"
+    st_eq "$(echo "$out" | grep -c '^not ok R03: the ledger audit reports a broken ledger (exit 1)')" 1 "real verifier: a broken ledger chain is not ok (audit exit 1)"
+    st_eq "$(echo "$out" | grep -c '^not ok R04: the reference verifier cannot check the records of .*exit 2, a usage or trust error.*root key needs --trust')" 1 "real verifier: a root key without --trust is a loud failure (exit 2)"
+    st_eq "$(echo "$out" | grep -c '^not ok R05: the reference verifier cannot check the records of .*exit 2')" 1 "real verifier: FX_TRUST reaches the verifier as --trust (a missing trust directory is exit 2)"
+  else
+    echo "selftest note: ssh-keygen is absent; the hooks are not run against the real verifier"
+  fi
   st_run --only NOSUCH1; st_eq "$rc" 2 "an unknown id is a usage error"
   st_run --group Q; st_eq "$rc" 2 "a group with no file is a usage error"
   st_run --group B; st_eq "$rc" 2 "an unknown group is a usage error"
