@@ -233,7 +233,7 @@ member() { # RUN FILE CONTENT SUBJECT -> the member's commit in the clone of RUN
     mkdir -p "$r/out/patches"; git format-patch -q -o "$r/out/patches" "$base..HEAD" )
   git -C "$r/clone" log --reverse --format='%H%x09%s' "$base..HEAD" | jq -R -s -c --arg donecmd "$(sed -n 's/^DONE: //p' "$r/task.md" | head -n 1)" --arg base "$base" '
     [split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-    | {status:"DONE", base:{branch:"main", sha:$base}, scope:["artifacts/"], done:{command:$donecmd, exit_code:0, output_tail:""}, commits:$c,
+    | {status:"DONE", base:{branch:"main", sha:$base}, scope:["artifacts/"], done:{command:$donecmd, exit_code:0, output_tail:""}, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commits:$c,
        commit_advice:($c|map(. + {why_separate:"one document", depends_on:[], builds_alone:true})), patch_groups:[{name:"first note", why:"one document", commits:($c|map(.sha))}]}' > "$r/out/manifest.json"
   echo "# series" > "$r/out/series.md"
 }

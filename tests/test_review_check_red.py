@@ -5,7 +5,8 @@ is not an object whose result is exactly `pass` or `not run` and whose exit_code
 result), and one whose done or gates is of the wrong type, each with its own reason line. A green manifest passes, a manifest with no done.exit_code is read
 as before, and a BLOCKED manifest may report a red or malformed check, with a NOTE that review apply refuses its patches (a status that is no known one: a
 WARN). A missing or skipped secret scan is a failed check: a secret-scan gate that is no pass of `qargi secret-scan` fails (`not run`, a skip, an
-error, a pass whose verdict line is no pass), in any run. Offline.
+error, a pass whose verdict line is no pass), in any run, and a write run (RUN/class not read-only, RUN/ability not review, or no class
+file) whose manifest has no secret-scan gate at all fails. Offline.
 Run: python3 tests/test_review_check_red.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, json, os, shutil, subprocess, sys, tempfile, unittest
@@ -13,6 +14,8 @@ import copy, json, os, shutil, subprocess, sys, tempfile, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHECK = os.path.join(ROOT, "lib", "review_check.py")
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+SCAN_PASS = {"name": "secret-scan", "command": "qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", "result": "pass", "exit_code": 0,
+             "verdict_line": "secret-scan pass 1 commits, 0 allowed"}   # every write run reports its secret scan (missing_scan_problems)
 
 
 def git(cwd, *args):
@@ -47,7 +50,7 @@ class RedCheck(unittest.TestCase):
     def manifest(self):
         return {"status": "DONE", "base": {"branch": "main", "sha": "0" * 40},
                 "done": {"command": "true", "exit_code": 0, "output_tail": "ok"},
-                "gates": [{"name": "lint", "command": "true", "result": "pass", "exit_code": 0, "verdict_line": "ok"}],
+                "gates": [{"name": "lint", "command": "true", "result": "pass", "exit_code": 0, "verdict_line": "ok"}, dict(SCAN_PASS)],
                 "commits": [self.commit], "scope": [], "touched_paths": [{"path": "a.txt", "reason": "test"}]}
 
     def check(self, man):
@@ -103,7 +106,7 @@ class RedCheck(unittest.TestCase):
                 man["gates"].append(entry)
                 rc, out = self.check(man)
                 self.assertEqual(rc, 1, out)
-                self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL ") and "the gate 1 is %s, not an object" % json.dumps(entry) in l]), 1, out)
+                self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL ") and "the gate 2 is %s, not an object" % json.dumps(entry) in l]), 1, out)
 
     def test_gate_that_passed_or_was_not_run_is_green(self):
         for gate in ({"name": "g", "result": "pass", "exit_code": 0}, {"name": "g", "result": "pass", "exit_code": "0"}, {"name": "g", "result": "pass"},
@@ -130,15 +133,18 @@ class RedCheck(unittest.TestCase):
                 rc, out = self.check(man)
                 self.assertEqual(rc, 1, out)
                 self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL ") and "its gates is %s, not a list" % json.dumps(gates) in l]), 1, out)
+        # no gates, or none: a write run (no class file) then has no secret-scan gate, which is the one reason it fails
         man = self.manifest()
         del man["gates"]
-        rc, out = self.check(man)
-        self.assertEqual(rc, 0, out)
-        self.assertNotIn("FAIL", out)
-        man["gates"] = []
-        rc, out = self.check(man)
-        self.assertEqual(rc, 0, out)
-        self.assertNotIn("FAIL", out)
+        for gates in (None, []):
+            with self.subTest(gates=gates):
+                if gates is not None:
+                    man["gates"] = gates
+                rc, out = self.check(man)
+                self.assertEqual(rc, 1, out)
+                lines = [l for l in out.splitlines() if l.startswith("FAIL ")]
+                self.assertEqual(len(lines), 1, out)
+                self.assertIn("with no secret-scan gate in gates[]", lines[0])
 
     def test_blocked_manifest_may_report_a_malformed_check(self):
         man = self.manifest()
@@ -294,7 +300,7 @@ class SecretScanGate(unittest.TestCase):
                     lines = [l for l in out.splitlines() if l.startswith("FAIL ")]
                     self.assertEqual(len(lines), 1, out)       # one line for the gate: its own reason, never also the generic one
                     self.assertIn("the secret-scan gate `secret-scan` is no pass of qargi secret-scan", lines[0])
-                    self.assertIn("qargi secret-scan --range BASE_SHA..HEAD", lines[0])
+                    self.assertIn("qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", lines[0])
 
     def test_a_check_only_named_like_the_scanner_is_read_as_any_other_gate(self):
         # a test of the scanner is no scan: its verdict line need not be the scanner's, and its red result is the generic gate reason
@@ -315,6 +321,69 @@ class SecretScanGate(unittest.TestCase):
         rc, out = self.check_run(man, "write")
         self.assertEqual(rc, 0, out)
         self.assertNotIn("FAIL", out)
+
+    def unscanned(self):
+        man = self.manifest()
+        man["gates"] = [g for g in man["gates"] if g.get("name") != "secret-scan"]
+        return man
+
+    def test_a_write_run_with_no_secret_scan_gate_fails(self):
+        # a run that commits (RUN/class write, or no class file) and reports no secret scan at all: a missing scan is a failed check, under any status but BLOCKED
+        for cls in (None, "write", "", "unknown"):
+            for status in ("DONE", "finished", None):
+                with self.subTest(cls=cls, status=status):
+                    man = self.unscanned()
+                    man["status"] = status
+                    rc, out = self.check_run(man, cls)
+                    self.assertEqual(rc, 1, out)
+                    lines = [l for l in out.splitlines() if l.startswith("FAIL ")]
+                    self.assertEqual(len(lines), 1, out)
+                    self.assertIn("the manifest of a write run reports status", lines[0])
+                    self.assertIn("with no secret-scan gate in gates[]", lines[0])
+                    self.assertIn("qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", lines[0])
+        # a check only named like the scanner is no scan
+        man = self.unscanned()
+        man["gates"].append(dict(self.PASS, name="python3 tests/test_secret_scan.py", verdict_line="OK"))
+        rc, out = self.check_run(man, "write")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("with no secret-scan gate in gates[]", out)
+
+    def test_a_write_run_with_no_commits_and_no_scan_fails(self):
+        man = self.unscanned()
+        man["commits"] = []
+        type(self).n += 1
+        run = os.path.join(self.tmp, "run%d" % self.n)
+        out = os.path.join(run, "out")
+        os.makedirs(out)
+        with open(os.path.join(out, "manifest.json"), "w") as f:
+            json.dump(man, f)
+        r = subprocess.run([sys.executable, "-I", CHECK, out, "--allow-empty"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("with no secret-scan gate in gates[]", r.stdout)
+        man["gates"].append(dict(self.PASS))
+        with open(os.path.join(out, "manifest.json"), "w") as f:
+            json.dump(man, f)
+        r = subprocess.run([sys.executable, "-I", CHECK, out, "--allow-empty"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_read_only_or_blocked_run_needs_no_scan_gate(self):
+        rc, out = self.check_run(self.unscanned(), "read-only")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
+        man = self.unscanned()
+        man["status"] = "BLOCKED"
+        rc, out = self.check_run(man, "write")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
+        type(self).n += 1
+        run = os.path.join(self.tmp, "run%d" % self.n)
+        shutil.copytree(self.patches, os.path.join(run, "out", "patches"))
+        with open(os.path.join(run, "out", "manifest.json"), "w") as f:
+            json.dump(self.unscanned(), f)
+        with open(os.path.join(run, "ability"), "w") as f:
+            f.write("review\n")
+        r = subprocess.run([sys.executable, "-I", CHECK, os.path.join(run, "out")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_the_contracts_example_manifest_reports_a_green_scan(self):
         with open(os.path.join(ROOT, "contract", "manifest.example.json")) as f:

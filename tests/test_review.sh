@@ -31,7 +31,7 @@ run() { rm -rf "${T:?}/$1"; mkdir -p "$T/$1/patches"; git format-patch -q -o "$T
 manifest() { # dir with n commits
   git log --reverse --format='%H%x09%s' "$BASE..HEAD" | jq -R -s -c --argjson g "${2:-true}" '
     [split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-    | {status:"DONE", commits:$c, commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})),
+    | {status:"DONE", commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})),
        patch_groups:(if $g then [{name:"dots", why:"one change", commits:($c|map(.sha))}] else [] end)}' > "$1/manifest.json"; }
 run good; manifest "$T/good"; echo "# series" > "$T/good/series.md"   # the parts scrub and project read it too
 
@@ -686,9 +686,9 @@ notdone() { grep -m1 '^qargi-refusal/1 ' <<<"$1" | grep -qE "^qargi-refusal/1 \{
 for st in BLOCKED "done"; do
   case $st in BLOCKED) sw=blocked;; *) sw=other;; esac
   RBL=$(newrun "notdone-${st,,}"); idbl=${RBL##*/}
-  jq --arg s "$st" '.status = $s | .blocked_reason = "the DONE check failed" | .done.exit_code = 1 | .gates = [{name: "lint", result: "fail", exit_code: 1}]' \
+  jq --arg s "$st" '.status = $s | .blocked_reason = "the DONE check failed" | .done.exit_code = 1 | .gates = [{name: "lint", result: "fail", exit_code: 1}] + [(.gates // [])[] | select(.name == "secret-scan")]' \
     "$RBL/out/manifest.json" > "$T/m.json" && mv "$T/m.json" "$RBL/out/manifest.json"
-  [ "$st" = BLOCKED ] || { jq '.done.exit_code = 0 | .gates = []' "$RBL/out/manifest.json" > "$T/m.json" && mv "$T/m.json" "$RBL/out/manifest.json"; }
+  [ "$st" = BLOCKED ] || { jq '.done.exit_code = 0 | .gates = [(.gates // [])[] | select(.name == "secret-scan")]' "$RBL/out/manifest.json" > "$T/m.json" && mv "$T/m.json" "$RBL/out/manifest.json"; }
   out=$($DA review check "$RBL/out" 2>&1); rc=$?
   { [ $rc = 0 ] && grep -q "^[A-Z]* the manifest says status $st, not DONE: review check records the run, but review apply refuses to apply its 2 patch(es)" <<<"$out"; } \
     && ok "review check passes a $st series and says that review apply refuses it" || no "check of a $st series: rc=$rc $out"
@@ -698,7 +698,7 @@ for st in BLOCKED "done"; do
     && [ -z "$(find "$T/s" -maxdepth 1 -name "apply-*.$idbl.*")" ] && unverified "$RBL"; } \
     && ok "review apply refuses a $st series before local verify (apply-not-done, status $sw, before-verify): no branch, no apply record, the run unverified" || no "apply of a $st series: rc=$rc $out"
   if [ "$st" = BLOCKED ]; then
-    jq '.status = "DONE" | del(.blocked_reason) | .done.exit_code = 0 | .gates = []' "$RBL/out/manifest.json" > "$T/m.json" && mv "$T/m.json" "$RBL/out/manifest.json"
+    jq '.status = "DONE" | del(.blocked_reason) | .done.exit_code = 0 | .gates = [(.gates // [])[] | select(.name == "secret-scan")]' "$RBL/out/manifest.json" > "$T/m.json" && mv "$T/m.json" "$RBL/out/manifest.json"
     out=$($DA review apply "$RBL" 2>&1); rc=$?
     { [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/notdone-blocked")" = 2 ]; } && ok "and the same series applies once its manifest says DONE" || no "apply after DONE: rc=$rc $out"
   fi
