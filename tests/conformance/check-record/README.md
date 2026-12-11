@@ -10,7 +10,7 @@ The frozen inputs are `spec.md` (revision 2) and `fixtures-plan.md` (revision 2)
 |---|---|
 | `run.sh` | the driver: selects fixtures, runs each in its own scratch directory under a timeout, prints the result lines |
 | `lib.sh` | the fixture library: the isolation, deterministic repositories, the call of the implementation, assertions, hooks |
-| `groups/<letter>.sh` | the fixtures of one group (`c.sh` for group C), written by the fixture tasks |
+| `groups/<letter>.sh` | the fixtures of one group (`c.sh` for group C), written by the fixture tasks; `groups/lo.py` and `groups/perm.py` are the pins of fixtures Z14 and Z22 |
 | `digest.py` | the checks digest of spec section 5, computed independently (`digest.py CHECKS [--pin FILE]...`) |
 | `profile.py` | writes a sandbox profile in canonical form and prints its sha256 (spec 6.4) |
 | `verify-record.py` | the reference verifier: an independent reading of the spec (`key`, `audit`, `ci` and `bootstrap` modes); the hooks use `key` and `audit` |
@@ -28,6 +28,7 @@ Standalone, against any implementation (it needs bash, git, ssh-keygen, python3,
 - `--group` takes group letters; without it every group runs, and a missing `groups/<letter>.sh` is an error (a full run never passes with a group absent). `--only` takes fixture ids. An empty selection exits 2.
 - `--list` prints the selected ids, one per line, and needs no `GATE_IMPL`.
 - `-j N` runs N fixtures at once (default 1). A fixture has 60 seconds (`CR_TIMEOUT`) and then 5 more (`CR_KILL_AFTER`).
+- `GATE_NO_OVERLAY_ENV=NAME=VALUE` names the implementation's test-only switch that makes its overlay probe fail (qargi: `QARGI_GATE_TEST_NO_OVERLAY=1`). Fixture Z29 (the R1 erratum, condition 2) sets it for its own calls; without it Z29 skips, and the skip counts as a sandbox skip. Pass it to the fixtures with `CR_PASS_ENV=GATE_NO_OVERLAY_ENV`.
 - `--selftest` checks the harness: two `mkrepo` runs give equal oids (sha1 and sha256), `digest.py` reproduces the worked digest of spec section 5, `profile.py` reproduces the sha256 of `none`, `default`, the `build` example and the harness profile `fix`, `ERRATA.sha256` matches `ERRATA.md`, and the engine (the result line, the exit codes, the skips, the timeout, the hooks) is run on generated groups against a stub implementation. The hooks are also run against the real `verify-record.py` on a ledger of two signed records written by a helper of the selftest (not by an implementation), on a damaged record, on a broken ledger chain and on a root key with no trust set (this part needs `ssh-keygen`). It needs no `GATE_IMPL` and no group files, and uses throwaway keys when `keys/` holds none.
 
 Inside qargi's suite, `bash tests/test_check_record_conformance.sh IMPL GROUP` runs one group:
