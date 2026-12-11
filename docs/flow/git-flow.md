@@ -422,7 +422,9 @@ inside the verb; do not set it yourself.
   it compares the token with the plan as it is now (`plan-stale` names the labels that moved) and prints each other refusal the
   apply would meet in the normal format, `qargi-refusal/1` line first with `dry=1` first in its `detail`. The first refusal ends it,
   as it ends the apply, except a check that is independent of the others, so several may be listed. Origin is asked with
-  `git ls-remote` and never fetched.
+  `git ls-remote` and never fetched. `feature finish` asks origin's develop that way in the apply too, so the two meet the same
+  refusal: a tip of origin's develop that this repository does not have, or that develop does not contain, is refused with
+  `finish-develop-behind-origin` (exit 1; fetch and reconcile develop first).
 - The last line of standard output is `dry-run: N would refuse; nothing was changed`, and the exit status is what the apply would
   exit with: 0, or 1 when N is not 0.
 

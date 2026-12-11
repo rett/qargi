@@ -481,6 +481,16 @@
       "message": "{verb}: the whole-suite record of {branch} is no pass at the feature head {head}; this run moved nothing",
       "next": {"lead": "run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head", "host": "run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head"}
     },
+    "finish-develop-behind-origin": {
+      "rule": "feature finish merges into develop only when develop holds what origin/develop holds",
+      "why": "the push of develop would be refused, or would leave out the commits origin has, and the whole-suite run of the feature never saw them; origin is asked with git ls-remote and never fetched before the token and the tree gates, so a tip this repository does not have cannot be shown to be in develop",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "tip": "sha", "cause": "enum:tip-not-here,tip-not-in-develop"},
+      "message": "{verb}: develop is behind or differs from origin/develop, which is at {tip} ({cause}); nothing was fetched or changed",
+      "next": {"lead": "reconcile them first: git fetch origin, then bring develop to what origin/develop holds (a fast-forward, or a merge of origin/develop into develop); when develop moved, run qargi feature sync NAME and qargi feature verify NAME, then run {verb} again. A dry run reports this as the apply does, and neither fetches", "host": "reconcile them first: git fetch origin, then bring develop to what origin/develop holds (a fast-forward, or a merge of origin/develop into develop); when develop moved, run qargi feature sync NAME and qargi feature verify NAME, then run {verb} again. A dry run reports this as the apply does, and neither fetches"}
+    },
     "finish-head-replaced": {
       "rule": "feature finish takes its steps only for a feature head that has no replace ref",
       "why": "a replace ref can keep the root tree of the verified head and change its parents or its message: git then merges and compares a commit other than the one the suite ran on, so the trees agree while the merge takes older contents",

@@ -73,6 +73,7 @@ compares them with that page.
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
 | [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
+| [`finish-develop-behind-origin`](#finish-develop-behind-origin) | feature | 1 | live | feature finish merges into develop only when develop holds what origin/develop holds |
 | [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
 | [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify runs the suite and records a result only on a checkout whose tree it established |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
@@ -460,6 +461,15 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `head` (sha).
 - Message: `{verb}: the whole-suite record of {branch} is no pass at the feature head {head}; this run moved nothing`
 - Next, for a lead: run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head
+
+### finish-develop-behind-origin
+
+- Rule: feature finish merges into develop only when develop holds what origin/develop holds.
+- Why: the push of develop would be refused, or would leave out the commits origin has, and the whole-suite run of the feature never saw them; origin is asked with git ls-remote and never fetched before the token and the tree gates, so a tip this repository does not have cannot be shown to be in develop.
+- Exit 1, live.
+- Fields: `verb` (verb), `tip` (sha), `cause` (enum:tip-not-here,tip-not-in-develop).
+- Message: `{verb}: develop is behind or differs from origin/develop, which is at {tip} ({cause}); nothing was fetched or changed`
+- Next, for a lead: reconcile them first: git fetch origin, then bring develop to what origin/develop holds (a fast-forward, or a merge of origin/develop into develop); when develop moved, run qargi feature sync NAME and qargi feature verify NAME, then run {verb} again. A dry run reports this as the apply does, and neither fetches
 
 ### finish-head-replaced
 
