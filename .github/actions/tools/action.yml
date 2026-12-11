@@ -2,9 +2,11 @@
 # files it downloads in the cache directory) and the cache is saved when the job ends; a warm cache installs the same files with
 # dpkg and never reaches the package mirrors. Should dpkg refuse them (the runner image moved on), the packages are installed the
 # plain way. The cache key holds the package list, so a changed list is a cold cache. A package the runner image already has is
-# not downloaded, so there is nothing to cache for it.
+# not downloaded, so there is nothing to cache for it. gitleaks, the secret scanner of qargi secret-scan (the universe package of
+# Ubuntu), is installed with every list: a scan that cannot run is a failed check, never a pass or a skip, and tests/test_secret_scan.py
+# fails without it.
 name: tools
-description: Install jq, shellcheck and PyYAML (python3-yaml, which the workflow tests parse with and fail without in CI) from a cache of the packages
+description: Install jq, shellcheck, PyYAML (python3-yaml, which the workflow tests parse with and fail without in CI) and gitleaks (the secret scanner) from a cache of the packages
 
 inputs:
   packages:
@@ -18,11 +20,11 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/apt-cache
-        key: apt-ubuntu-24.04-${{ inputs.packages }}-v1
+        key: apt-ubuntu-24.04-${{ inputs.packages }} gitleaks-v1
     - name: Install
       shell: bash
       env:
-        PACKAGES: ${{ inputs.packages }}
+        PACKAGES: ${{ inputs.packages }} gitleaks
       run: |
         d=$HOME/apt-cache
         mkdir -p "$d"
@@ -37,3 +39,4 @@ runs:
         fi
         jq --version
         shellcheck --version | sed -n 2p
+        gitleaks version
