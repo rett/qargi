@@ -21,6 +21,9 @@ The command does not fail on a finding: exit 0, or 1 with --strict when any chec
                  move it aside). Nothing is written. (lib/agent_copies.py; qargi agent list prints the same lines.)
   tools          flock and timeout are on PATH: flock keeps two runs of a finishing verb, and the writers of the ref journal and the records, apart;
                  timeout bounds the questions put to a remote. A missing one warns, with what each is for and the package that has it.
+  gitleaks       gitleaks, the secret scanner (qargi secret-scan): `ok` with its version, a warning when it is missing, never `expected`: a scan that
+                 cannot run counts as a failed check, not a skip, and make bootstrap installs it. Some builds print `version is set by build process` for
+                 `gitleaks version`; the version is then the package manager's (pacman, dpkg or rpm), else `present, version unknown`, still `ok`.
   bwrap          bwrap (bubblewrap), which the step sandbox of qargi gate runs on (lib/gate_sandbox.py, found as the gate finds it: QARGI_BWRAP, else
                  /usr/bin:/bin): `ok` with its version, a warning when it is missing (make bootstrap installs it).
   sandbox        whether the step sandbox can be set up here, found by probe: bwrap starts the in-namespace helper in the user, mount, pid, net and ipc
@@ -250,6 +253,39 @@ def check_tools():
     detail = "; ".join("%s is not on PATH (%s)" % (t, why) for t, why in missing)
     fix = ["fix: install %s (util-linux has flock, coreutils has timeout; make bootstrap installs both), or put the directory that has it on PATH" % " and ".join(t for t, _ in missing)]
     return check(name, "warn", detail, fix)
+
+
+# ---------------------------------------------------------------------------------------------------------------- gitleaks
+
+NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)+")
+# how each package manager says which version of a package is installed: (program, arguments before the package name)
+PACKAGE_QUERIES = (("pacman", ["-Q"]), ("dpkg-query", ["-W", "-f=${Version}\n"]), ("rpm", ["-q", "--qf", "%{VERSION}\n"]))
+
+
+def gitleaks_version(path):
+    """The version number of the gitleaks at path: from `gitleaks version`, else from the package manager that has the package (some builds
+    print `version is set by build process`), else None."""
+    rc, out, err = run([path, "version"])
+    m = NUMBER.search(out + " " + err) if rc == 0 else None
+    if m:
+        return m.group(0)
+    for prog, args in PACKAGE_QUERIES:
+        if shutil.which(prog):
+            rc, out, _ = run([prog] + args + ["gitleaks"])
+            m = NUMBER.search(out) if rc == 0 else None
+            if m:
+                return m.group(0)
+    return None
+
+
+def check_gitleaks():
+    """gitleaks on PATH: the secret scan needs it, and a scan that cannot run is a failed check. A missing one warns (--strict fails), never `expected`."""
+    name = "gitleaks"
+    path = shutil.which("gitleaks")
+    if not path:
+        return check(name, "warn", "gitleaks is not on PATH: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, "
+                     "never a pass or a skip", ["fix: install the package gitleaks (make bootstrap installs it), or put the directory that has it on PATH"])
+    return check(name, "ok", "%s (%s)" % (clean(gitleaks_version(path) or "present, version unknown", 40), clean(path, 160)))
 
 
 # ---------------------------------------------------------------------------------------------------------------- bwrap, sandbox, sandbox-overlay
@@ -691,7 +727,7 @@ def main(argv):
     if project is False:
         print("qargi doctor: no stored project '%s'" % names[0], file=sys.stderr)
         return 2
-    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_gitleaks(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     warns = sum(1 for c in checks if c["status"] == "warn")
     code = 1 if strict and warns else 0
     if as_json:
