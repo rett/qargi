@@ -858,6 +858,7 @@ COMMANDS = {
         },
     },
     "gate": {
+        "global_opts": False,   # the command refuses --json (see desc): help and completion do not offer the global options
         "summary": "Run declared checks on one exact tree and keep a signed record (check-record/1)",
         "desc": ("A gate runs the steps of a checks file on one exact tree and writes a signed record of the result. The key of a record is (tree, base, checks digest, env): "
                  "the subject's tree, its first parent, the sha256 of the checks file and the pins, and the env id. A pass counts only for that key; the first failed step stops "
@@ -2928,6 +2929,7 @@ COMMANDS["generator"] = {
 
 RENDER_PROJECT = opt("--project", "the stored project whose render answers (render.owner, render.broker) the verb reads; without it QARGI_PROJECT, else the project whose repository holds the current directory", "NAME", "project")
 COMMANDS["render"] = {
+    "global_opts": False,   # the command refuses --json: help and completion do not offer the global options
     "summary": "The lead's render gate: send a medium's item to the broker, verify what returns",
     "desc": ("The lead's side of the render broker protocol (draft revision 18). The owner signs a render envelope (render-envelope/1: the generator pack, "
              "the model, the unit, caps, bounds, hosts and a validity window) with the SSH key the project pins as render.owner, naming this gate's key (qargi "
