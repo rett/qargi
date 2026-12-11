@@ -321,7 +321,7 @@ class SecretScanGate(unittest.TestCase):
             example = json.load(f)
         gates = [g for g in example["gates"] if g.get("name") == "secret-scan"]
         self.assertEqual(len(gates), 1, example["gates"])
-        self.assertEqual(gates[0]["command"], "qargi secret-scan --range BASE_SHA..HEAD")
+        self.assertEqual(gates[0]["command"], "qargi secret-scan --project PROJECT --range BASE_SHA..HEAD")
         man = self.manifest()
         man["gates"] = example["gates"]
         rc, out = self.check_run(man, "write")
