@@ -2,7 +2,8 @@
 """lib/secret_scan.py, qargi secret-scan: gitleaks over a range, a commit or a tree, its findings filtered through an allowlist kept outside
 the repository. A missing gitleaks fails; a planted key fails; a key entry allows exactly its path and its bytes (sha256 and ssh-keygen -lf
 fingerprint); a pinned finding passes and an unpinned one fails; a malformed allowlist fails; --redact is always given and no secret reaches
-the output; the repository's own gitleaks files, inline allows and a .gitleaksignore of a tree allow nothing.
+the output; the repository's own gitleaks files, inline allows and a .gitleaksignore of a tree allow nothing; a member's guard refuses
+a write in CONF/secret-scan and lets the verb through.
 
 Every key and token is made at test time (ssh-keygen, random characters): this file holds no secret, so a scan of the repository does not
 find one here. The scans need gitleaks on PATH: test_gitleaks_is_installed fails without it (a missing scanner is a failure, never a
@@ -78,6 +79,30 @@ class Base(unittest.TestCase):
 
     def scan(self, **kw):
         return S.scan(self.repo, **kw)
+
+
+class Guard(Base):
+    """A member's guard refuses a write in CONF/secret-scan (an entry there would let a member's own finding pass) and lets the verb and a
+    read of the allowlist through."""
+    def guard(self, tool, inp):
+        payload = json.dumps({"tool_name": tool, "tool_input": inp, "cwd": self.repo})
+        return subprocess.run([BIN, "__guard"], input=payload, capture_output=True, text=True, cwd=self.repo)
+
+    def test_the_allowlists_are_protected_and_the_verb_is_open(self):
+        d = os.path.join(self.conf, "secret-scan")
+        target = self.put("proj.allow", b"", where=d)
+        for tool, inp in (("Write", {"file_path": target, "content": "finding x"}), ("Write", {"file_path": os.path.join(d, "new.allow"), "content": ""}),
+                          ("Edit", {"file_path": target, "old_string": "", "new_string": "x"})):
+            r = self.guard(tool, inp)
+            self.assertEqual(r.returncode, 2, (tool, inp, r.stderr))
+            self.assertIn("protected location", r.stderr)
+        for c in ("echo finding x >> %s" % target, "cp /dev/null %s/other.allow" % d, "rm -rf %s" % d, "sed -i s/a/b/ %s" % target, "mkdir -p %s/x" % d):
+            r = self.guard("Bash", {"command": c})
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+        for c in ("qargi secret-scan --range HEAD~1..HEAD", "qargi secret-scan --commit HEAD --json", "cat %s" % target,
+                  "python3 lib/secret_scan.py --tree . --allow %s" % target, "echo x > %s/notes.txt" % self.repo):
+            r = self.guard("Bash", {"command": c})
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
 
 
 class Installed(unittest.TestCase):

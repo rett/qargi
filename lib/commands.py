@@ -2159,7 +2159,7 @@ COMMANDS = {
                  "or its result cannot be trusted. A finding is never shown with its secret. Exit 0 pass; 1 fail: a finding that is not allowed, gitleaks missing "
                  "from PATH (a scan that did not run is a fail, never a skip), a gitleaks error or a report that cannot be read, an allowlist that cannot be read "
                  "or is malformed, or a key entry whose file no longer matches its fingerprint or sha256; 2 a wrong call (no mode or two, a revision or a "
-                 "directory that does not exist). It only reads: a member may run it."),
+                 "directory that does not exist). It only reads: a member may run it; a member's guard refuses a write in CONF/secret-scan, so a member cannot allow its own finding."),
         "scripts": ["secret_scan.py"],
         "usage": [],
         "opts": [opt("--project", "the project whose allowlist is read (default: the name of the repository's directory)", "PROJECT", "project"),
