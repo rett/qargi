@@ -849,7 +849,8 @@ run_suite() { # the project's test command in the worktree WT, or the declared g
   if [ -n "${GATES:-}" ]; then run_gates; else run_suite_cmd "$TESTCMD" suite; fi
 }
 # run_suite_logged NAME -> run_suite with its output (both streams, on stdout) shown as it comes and kept in
-# $DA_STATE/suite-logs/PROJECT.NAME.log (SUITE_LOG; mode 600; the last run of that name). The status is the suite's.
+# $DA_STATE/suite-logs/PROJECT.NAME.log (SUITE_LOG; mode 600; the last run of that name). The status is the suite's. A checkout whose tree is not established
+# (SUITE_TREE: a checkout hook changed tracked files, git status failed, the tree could not be read) is refused (verify-tree-unknown, exit 1) before the suite runs.
 # Under a waiver the token was claimed before the log is made (suite_env_claim_now: a losing verify must not clobber the winner's log), so a refusal here has spent it and
 # written its audit line, and its message says so.
 # checkout_state DIR -> 0 when git status of the checkout succeeds and reports no tracked change, 1 when it reports one, 2 when it fails. The capture lives in a local variable, so a
@@ -860,20 +861,34 @@ checkout_state() {
   [ -z "$changes" ]
 }
 run_suite_logged() {
-  local rc
+  local rc cause=''
   # the tree the suite runs on, read in the worktree it runs in (record_suite writes it; it is never recomputed from a branch name later), without git's replace objects.
-  # A checkout hook (post-checkout) that left a tracked file changed before the suite starts means the suite does not run on that tree: the record then has no tree.
+  # A checkout hook (post-checkout) that left a tracked file changed before the suite starts means the suite would not run on that tree.
   SUITE_TREE=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null) || SUITE_TREE=''
   # The tree is kept only when git status succeeds and says nothing. What the check cannot see: untracked or ignored files, a change hidden by an index flag (assume-unchanged,
   # skip-worktree), and anything that changes the files after this moment. The entry of the history (HIST_TREE) is the tree of the requested head, read before the run, and is
   # recorded whatever this check finds; finish reads the record of the run, not the history.
-  if [ -n "$SUITE_TREE" ]; then
+  if [ -z "$SUITE_TREE" ]; then cause='tree-unread'
+  else
     checkout_state "$WT"
     case $? in
       0) ;;
-      1) echo "note: a checkout hook changed tracked files before the suite started: the run is recorded with no tree, so feature finish writes no proof line" >&2; SUITE_TREE='';;
-      *) echo "note: whether the checkout was clean before the suite started could not be established (git status failed): the run is recorded with no tree, so feature finish writes no proof line" >&2; SUITE_TREE='';;
+      1) cause='checkout-changed';;
+      *) cause='status-failed';;
     esac
+  fi
+  # a pass counts only for the tree it ran on: a run whose tree is not established is not run and records nothing (feature finish would otherwise merge a tree the suite
+  # never ran on). Records written before records held a tree keep the fallback of feature finish (the tree of their head); a new verify never writes one.
+  if [ -n "$cause" ]; then
+    SUITE_TREE=''
+    case $cause in
+      checkout-changed) REFUSE_MORE='a checkout hook (post-checkout, say) changed tracked files of the checkout before the suite started';;
+      status-failed) REFUSE_MORE='whether the checkout was clean before the suite started could not be established (git status failed in it)';;
+      *) REFUSE_MORE='the tree of the checkout could not be read';;
+    esac
+    # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+    REFUSE_MORE+="; the suite was not run and no record was written${ENV_WAIVE:+. The waiver token was spent}"
+    refuse verify-tree-unknown verb="feature verify" branch="$HIST_BRANCH" cause="$cause"
   fi
   # The suite and the gates run with GIT_NO_REPLACE_OBJECTS=1: the launcher sets it in the environment it builds (the readback has it in env_names and env_forced) and warns
   # when verify.environment sets it to another value or passes it through; without the launcher run_suite_cmd sets it.
@@ -1093,10 +1108,29 @@ wcommit() { dry_stop wcommit; git -C "$WT" commit -q "$@" || die "the commit fai
 # again without --resolved while a resolution is waiting is refused, not overwritten. LABEL (default FROM) is what the messages call FROM: a commit
 # that is only a sha, like the tagged master merge commit, is named by its tag.
 # MERGE_MSG_FILE (empty unless a caller sets it; only feature finish does) names the file that holds the whole message instead of MESSAGE.
+# MERGE_EXPECT_TREE (empty unless a caller sets it; feature merge and feature finish do, from --expect-tree) is the tree the merge must have: once the merge
+# is built, a merge of another tree is refused (expect_tree_gate, merge-tree-unexpected, exit 1) before merge_step returns, so the caller moves no ref.
 # The merge runs with rerere off: with rerere.enabled in the repository git resolves a conflict from its cache, stages the file, leaves no
 # unmerged path and still exits non-zero, which would read as a failure without a conflict. A conflict is always one the lead resolves here.
-MERGE_MSG_FILE=''
+MERGE_MSG_FILE='' MERGE_EXPECT_TREE=''
 merge_step() {
+  merge_build "$@"
+  [ -z "$MERGE_EXPECT_TREE" ] || expect_tree_gate "$MERGED" "$MERGE_EXPECT_TREE" "${QARGI_VERB:-merge}" "${5:-$2}" "$3"
+}
+# expect_tree_gate MERGED TREE VERB LABEL KEY -> refuses (merge-tree-unexpected, exit 1) when the tree of the merge commit MERGED, read with git's replace objects off
+# (the tree the commit stores), is not TREE: a pass counts only for the tree it ran on, and --expect-tree names that tree. LABEL names the branch merged; KEY is
+# merge_step's: a resolution kept for --resolved (its .done file) is named, as merge_draft_gate names it. Nothing is moved: the merge commit stays an unreferenced object.
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+expect_tree_gate() {
+  local m=$1 want=$2 got donef=$DA_STATE/conflicts/$PROJ-$5.done
+  got=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$m^{tree}" 2>/dev/null) || fail "the tree of the merge of $4 (${m:0:12}) could not be read: nothing was moved"
+  [ "$got" != "$want" ] || return 0
+  REFUSE_MORE="the merge of $4 as built has the tree $got, and --expect-tree names $want; no ref was moved, tagged or pushed"
+  [ ! -f "$donef" ] || REFUSE_MORE+=". The merge you resolved by hand is kept ($donef) and is used again by --resolved: remove that file to merge anew"
+  refuse merge-tree-unexpected verb="$3" branch="$4" tree="${got:0:12}" expected="${want:0:12}"
+}
+# merge_build INTO_SHA FROM KEY MESSAGE [LABEL] -> MERGED: merge_step without the check of MERGE_EXPECT_TREE
+merge_build() {
   local into=$1 from=$2 key=$3 msg=$4 label=${5:-$2} dir from_sha files out donef di df dm
   dir=$DA_STATE/conflicts/$PROJ-$key; donef=$dir.done
   from_sha=$(g rev-parse "$from")

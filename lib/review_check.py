@@ -6,6 +6,8 @@ SCOPE is a hard limit: the SCOPE line of RUN/task.md (beside OUT) when it record
 set by review.sh from the lead's registry), else the manifest's scope[]; a patch outside it fails. The paths of a patch are read as git reads them (patch_paths), and a patch whose paths cannot be read fails.
 A patch file that git am would not read as a mail in mbox format (am_format: an StGit series, which names other files, a Mercurial patch) fails.
 The DONE line that ends RUN/task.md is the check the lead set: a manifest whose done.command is another command fails (a missing done.command is a warning, except in a report-only run, whose manifest the lead writes with an empty one), and so does a task block that does not end with a DONE line (an older or hand-written layout: re-prepare the run), whether the run returns patches, no commits or a report.
+No review or judge overrides a failed check: a manifest whose status is not BLOCKED and whose done.exit_code is present and not exactly 0 or "0", or with a gates[] entry whose result is `fail`, fails (one reason line each; a BLOCKED manifest may report a red check, and one with no done.exit_code is read as before).
+A series whose manifest does not say status DONE is checked as any other (a BLOCKED one with a NOTE, a status that is no known one with a WARN), and review apply never applies it.
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
 uncommitted is a refusal, never a finished task (untracked files are a warning). The clone is read with lib/local_run.py worktree_changes."""
@@ -76,6 +78,29 @@ def done_problem(man, out):
     if got.strip() != want.strip():
         return ("FAIL", "the manifest's done.command (`%s`) is not the DONE of the task block (`%s`): run the check the lead set, verbatim, and quote it" % (short(got.strip()), short(want.strip())))
     return None
+
+def clean_text(t):
+    return re.sub(r"[\x00-\x1f\x7f]", " ", str(t))[:80]
+
+def red_problems(man):
+    """The reasons (one line each) a manifest reports a red check of its own as a finished task: a done.exit_code that is present and is not exactly the number 0
+    or the string "0" (1, "1", 0.5, true, "00 " are red: a value that only reads as 0 after a conversion proves no green DONE), and every gate whose result is
+    `fail`. No review or judge overrides a failed check: a member's own red check stops the take-in, and the member reports BLOCKED instead of DONE. The check
+    holds for every status but BLOCKED (DONE, and a status that is no known one, which claims no failure). A manifest with no done.exit_code (or a null one)
+    claims no result for its DONE (as before); a BLOCKED manifest reports its red check honestly and is not failed for it."""
+    if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED":
+        return []
+    reasons = []
+    d = man.get("done")
+    code = d.get("exit_code") if isinstance(d, dict) else None
+    if code is not None and not ((type(code) is int and code == 0) or (type(code) is str and code == "0")):
+        status = man.get("status")
+        reasons.append("the manifest reports status %s, but its done.exit_code is %s (not 0): a member's own red DONE stops the take-in; report BLOCKED instead of DONE"
+                       % (clean_text(status) if isinstance(status, str) and status.strip() else "(none)", clean_text(json.dumps(code))))
+    for g in man.get("gates") if isinstance(man.get("gates"), list) else []:
+        if isinstance(g, dict) and str(g.get("result", "")).strip().lower() == "fail":
+            reasons.append("the gate `%s` failed (result fail, exit_code %s): a member's own red gate stops the take-in; report BLOCKED instead of DONE" % (clean_text(g.get("name", "?")), clean_text(g.get("exit_code", "?"))))
+    return reasons
 
 # a run directory (RUN_DIR) was given where OUT (RUN_DIR/out) is meant: use its out directory, unless the directory is an OUT itself
 if os.path.isdir(os.path.join(run, "out")) and not os.path.isdir(os.path.join(run, "patches")) and not os.path.exists(os.path.join(run, "manifest.json")):
@@ -195,6 +220,8 @@ if not patches:
             dp = done_problem(rman, run)
             if dp and dp[0] == "FAIL":
                 F(dp[1])
+            for why in red_problems(rman):
+                F(why)
             uncommitted(run, rman.get("status") if isinstance(rman, dict) else None)
             if fails:
                 print("\n".join(fails + warns + notes)); print("%d fail, %d warn" % (len(fails), len(warns))); sys.exit(1)
@@ -215,6 +242,8 @@ if not patches:
         dp = done_problem(m0, run)
         if dp and dp[0] == "FAIL":
             F(dp[1])
+        for why in red_problems(m0):
+            F(why)
         uncommitted(run, m0.get("status"))
         if fails:
             print("\n".join(fails + warns + notes)); print("%d fail, %d warn" % (len(fails), len(warns))); sys.exit(1)
@@ -557,6 +586,15 @@ if scope:
 dp = done_problem(man, run) if man else None
 if dp:
     (F if dp[0] == "FAIL" else W)(dp[1])
+for why in red_problems(man):
+    F(why)
+# review apply takes in only a series whose verified manifest says status DONE (that string): a BLOCKED run passes this check as the record of a failed task, and
+# its patches are never applied; a status that is no known one is a warning, as apply refuses that series too
+if man and man.get("status") != "DONE":
+    st = man.get("status")
+    shown = clean_text(st) if isinstance(st, str) and st.strip() else "(none)"
+    (N if st == "BLOCKED" else W)("the manifest says status %s, not DONE: review check records the run, but review apply refuses to apply its %d patch(es) "
+                                   "(only a series whose verified manifest says DONE is taken in)" % (shown, n))
 
 if man:
     commits = man.get("commits", [])
