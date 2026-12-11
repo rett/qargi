@@ -258,8 +258,9 @@ def check_tools():
 # ---------------------------------------------------------------------------------------------------------------- gitleaks
 
 NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)+")
-# how each package manager says which version of a package is installed: (program, arguments before the package name)
-PACKAGE_QUERIES = (("pacman", ["-Q"]), ("dpkg-query", ["-W", "-f=${Version}\n"]), ("rpm", ["-q", "--qf", "%{VERSION}\n"]))
+# how each package manager says which version of a package is installed: (program, arguments before the package name). rpm's format is one word,
+# --queryformat=FORMAT, an argument of rpm that tests/test_help.py's scan of the flags a script parses does not read as an option of qargi doctor
+PACKAGE_QUERIES = (("pacman", ["-Q"]), ("dpkg-query", ["-W", "-f=${Version}\n"]), ("rpm", ["-q", "--queryformat=%{VERSION}\n"]))
 
 
 def gitleaks_version(path):
