@@ -878,7 +878,7 @@ run_suite_logged() {
     esac
   fi
   # a pass counts only for the tree it ran on: a run whose tree is not established is not run and records nothing (feature finish would otherwise merge a tree the suite
-  # never ran on). Records written before records held a tree keep the fallback of feature finish (the tree of their head); a new verify never writes one.
+  # never ran on). feature finish refuses a pass that holds no tree (finish-suite-unproven), so a record of an older qargi is verified again.
   if [ -n "$cause" ]; then
     SUITE_TREE=''
     case $cause in

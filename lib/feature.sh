@@ -365,8 +365,8 @@ stored_body() {
 # (finish-tree-unverified, against=head), and HEAD must have no replace ref (finish-head-replaced): a replacement that keeps the root tree can still change the parents
 # git sees, and so what a merge with replace objects on takes. The whole-suite record of the branch is read once, as one snapshot (FINISH_RECORD), and it must be a
 # pass at HEAD of the project's current test command (or gates) and verify.environment (finish-suite-unproven): a failed run, a run at another head, no record. The tree
-# the snapshot holds must be the tree of MERGED (record-tree); a snapshot that holds no tree (a record written before records held one: a new feature verify never
-# writes one, verify-tree-unknown) is held to the tree of HEAD alone. The same snapshot is the one the finish carries to develop (feature_finish_tail), so a run written
+# the snapshot holds must be a tree id, the tree of MERGED (record-tree); a pass that holds no tree (a record of an older qargi, or of a run whose tree was not
+# established) shows no tree the suite ran on and is refused (finish-suite-unproven, verify again). The same snapshot is the one the finish carries to develop (feature_finish_tail), so a run written
 # after the gate is never carried. --expect-tree, when given, is checked again (expect_tree_gate). Called after the merge is built and before the intent record, the push
 # and any ref, and on every completion of a finish that was cut off (whatever steps its record marks), before any step that is left; nothing is moved.
 FINISH_RECORD=''
@@ -384,18 +384,18 @@ finish_tree_gate() {
     refuse finish-head-replaced verb="feature finish" branch="$BR" head="${hd:0:12}"
   fi
   f=$(rec "$BR")
-  # one read of the record: exactly one object, a pass at HEAD of the current command and verify.environment, its tree (when it has the member) a non-empty string
+  # one read of the record: exactly one object, a pass at HEAD of the current command and verify.environment, its tree a non-empty string (a pass counts only for the tree it ran on)
   FINISH_RECORD=$(jq -cse --arg h "$hd" --arg c "$TESTCMD" --arg e "${SUITE_ENV_ID:-}" '
     if length == 1 and (.[0] | type) == "object" then .[0] else empty end
     | select(.result == "pass" and .sha == $h and .command == $c and (.environment.id // "") == $e
-             and ((has("tree") | not) or ((.tree | type) == "string" and (.tree | length) > 0)))' "$f" 2>/dev/null) || FINISH_RECORD=''
+             and (.tree | type) == "string" and (.tree | length) > 0)' "$f" 2>/dev/null) || FINISH_RECORD=''
   if [ -z "$FINISH_RECORD" ]; then
     # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
     REFUSE_MORE="the whole-suite record of $BR ($f) is $(finish_record_what "$f" "$hd"); $(finish_tree_done)"
     refuse finish-suite-unproven verb="feature finish" branch="$BR" head="${hd:0:12}"
   fi
-  rtree=$(jq -r '.tree // ""' <<<"$FINISH_RECORD")
-  [ -z "$rtree" ] || [ "$mt" = "$rtree" ] || finish_tree_refuse "$mt" "$rtree" record-tree "the tree the whole-suite record of $BR holds, the one the suite ran on"
+  rtree=$(jq -r '.tree' <<<"$FINISH_RECORD")
+  [ "$mt" = "$rtree" ] || finish_tree_refuse "$mt" "$rtree" record-tree "the tree the whole-suite record of $BR holds, the one the suite ran on"
   [ -z "$EXPECT_TREE" ] || expect_tree_gate "$m" "$EXPECT_TREE" "feature finish" "$BR" "${k:-feature-$NAME_ARG-into-develop}"
 }
 # graft_gate -> refuses (finish-graft-file, exit 1) when the repository has a graft file that is not empty (git rev-parse --git-path info/grafts, which follows
@@ -415,12 +415,13 @@ graft_gate() {
 # finish_record_what FILE HEAD -> why the record is no pass that stands for HEAD, for the refusal of finish_tree_gate
 finish_record_what() {
   [ -f "$1" ] || { printf 'missing'; return 0; }
-  jq -rs --arg h "$2" --arg c "$TESTCMD" --arg e "${SUITE_ENV_ID:-}" '
+  jq -rs --arg h "$2" --arg c "$TESTCMD" --arg e "${SUITE_ENV_ID:-}" --arg n "$NAME_ARG" '
     if length != 1 or (.[0] | type) != "object" then "not one record"
     else .[0] | if .sha != $h then "of another head (\(.sha // "none" | tostring | .[0:12]))"
       elif .result != "pass" then "a run that did not pass (\(.result // "none" | tostring))"
       elif .command != $c then "a run of another test command or gates"
       elif (.environment.id // "") != $e then "a run under another verify.environment"
+      elif .tree == null then "a pass that holds no tree (a record of an older qargi, or of a run whose tree was not established), so it shows no tree the suite ran on: verify again (qargi feature verify \($n))"
       else "a record whose tree is not a tree id" end end' "$1" 2>/dev/null || printf 'not readable JSON'
 }
 # finish_tree_done -> what a refusal of finish_tree_gate left: on a fresh finish nothing moved; on the completion of a finish that was cut off, what it had done already

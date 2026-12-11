@@ -113,10 +113,21 @@ out=$($F finish fr --plan "$t" --approved go 2>&1); rc=$?
 [ "$(rev "$R" refs/remotes/origin/develop)" = "$(rev "$R" master)" ] && [ "$(rev "$R" fetched-develop)" = none ] && [ ! -e "$R/.git/FETCH_HEAD" ] \
   && ok "and nothing was fetched: the remote-tracking ref of develop and the configured fetch destination are as they were, no FETCH_HEAD" || no "fetched: origin/develop $(rev "$R" refs/remotes/origin/develop) fetched-develop $(rev "$R" fetched-develop) $(ls "$R/.git/FETCH_HEAD" 2>&1)"
 git -C "$R" config --fixed-value --unset remote.origin.fetch '+refs/heads/develop:refs/heads/fetched-develop'
-jq 'del(.tree)' "$(rec feature_fr)" > "$T/r.json" && mv "$T/r.json" "$(rec feature_fr)"   # a record that holds no tree (written before records held one)
+# a pass that holds no tree (a record of an older qargi) shows no tree the suite ran on: refused (finish-suite-unproven), saying to verify again, whether the
+# member is missing or null; verify again and the finish lands
+cp "$(rec feature_fr)" "$T/fr.keep"
+for nt in 'del(.tree)' '.tree = null'; do
+  jq "$nt" "$T/fr.keep" > "$(rec feature_fr)"
+  t=$($F finish fr 2>&1 | tok); before=$(refs)
+  out=$($F finish fr --plan "$t" --approved go 2>&1); rc=$?
+  [ $rc = 1 ] && refused finish-suite-unproven "feature finish" "$out" && grep -q 'is a pass that holds no tree .*verify again (qargi feature verify fr)' <<<"$out" \
+    && [ "$(refs)" = "$before" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ ! -e "$INTENT/app-feature-fr.json" ] \
+    && ok "a pass that holds no tree ($nt) is refused (finish-suite-unproven) and the message says to verify again; nothing moved" || no "no tree ($nt): rc=$rc $out"
+done
+$F verify fr >/dev/null 2>&1
 t=$($F finish fr 2>&1 | tok); out=$($F finish fr --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 0 ] && [ "$(tree develop)" = "$(tree "$(rev "$R" develop)^2")" ] && [ "$(rev "$O" develop)" = "$(rev "$R" develop)" ] \
-  && ok "a record that holds no tree is held to the tree of its head alone, and the finish lands" || no "no tree: rc=$rc $out"
+[ $rc = 0 ] && [ "$(tree develop)" = "$(tree "$(rev "$R" develop)^2")" ] && [ "$(rev "$O" develop)" = "$(rev "$R" develop)" ] && jq -e --arg t "$(tree develop)" '.tree == $t' "$(rec develop)" >/dev/null \
+  && ok "verified again, the record holds the tree and the finish lands" || no "no tree, verified again: rc=$rc $out"
 # a finish whose push failed left a record (stale: origin never got the merge): a refused finish keeps it, and the removal comes only once the gates pass
 feat fs; d0=$(rev "$R" develop)
 printf '#!/bin/sh\nexit 1\n' > "$R/.git/hooks/pre-push"; chmod +x "$R/.git/hooks/pre-push"

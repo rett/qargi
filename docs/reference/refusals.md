@@ -457,11 +457,11 @@ compares them with that page.
 ### finish-suite-unproven
 
 - Rule: feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges.
-- Why: a pass counts only for the exact tree it ran on, and a failed step stops the run: a run that failed, ran at another head, ran another test command or another verify.environment, or no run at all, is no evidence for the merge, and the record the finish carries to develop must be the very pass it checked.
+- Why: a pass counts only for the exact tree it ran on, and a failed step stops the run: a run that failed, ran at another head, ran another test command or another verify.environment, a pass whose record holds no tree (an older qargi wrote it, so it shows no tree the suite ran on), or no run at all, is no evidence for the merge, and the record the finish carries to develop must be the very pass it checked.
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `head` (sha).
 - Message: `{verb}: the whole-suite record of {branch} is no pass at the feature head {head}; this run moved nothing`
-- Next, for a lead: run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head
+- Next, for a lead: run qargi feature verify NAME on the head and let it pass (a record with no tree is verified again too), then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head
 
 ### finish-develop-behind-origin
 
