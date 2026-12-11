@@ -86,6 +86,7 @@ run std check --commit "$S1" --checks "$T/pass"
 # --- 5. exec: the process started as bin/qargi is the gate itself, no shell stays in between
 "$Q" gate run --repo "$R" --ledger "$L" --private-root "$PR" --key "$KEY" --profiles "$P" --commit "$S1" --checks "$T/slow" --sandbox none >"$T/bg.o" 2>"$T/bg.e" &
 BG=$!
+# hermetic: allow pgrep (the whole command line sleep 30.$$ holds this test's pid, so -x matches the step of this run and no other)
 pending_there() { [ "$(records | wc -l)" = 1 ] && pgrep -fx "sleep $SLP" >/dev/null; }
 if wait_until pending_there 20; then
   comm=$(cat "/proc/$BG/comm" 2>/dev/null)
@@ -95,6 +96,7 @@ if wait_until pending_there 20; then
   kill -TERM "$BG"; wait "$BG"; rc=$?
   { [ "$rc" = 143 ] && [ "$(results)" = pending ] && ! grep -q '^check-record/1' "$T/bg.o"; } \
     && ok "SIGTERM exits 143 and leaves the pending record only" || { no "SIGTERM: rc=$rc records=[$(results)]"; cat "$T/bg.o" "$T/bg.e"; }
+  # hermetic: allow pgrep (as above: sleep 30.$$ is this run's step only)
   wait_until '! pgrep -fx "sleep $SLP" >/dev/null' 5 && ok "the step died with the gate" || no "the sleep of the step outlived the gate"
   [ "$(subjects)" = 1 ] && ok "the subject ref of the dead run stays (its run has no ending record)" || no "subject refs after SIGTERM: $(subjects)"
   run gate gc-subjects --repo "$R" --ledger "$L"
