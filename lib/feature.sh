@@ -751,23 +751,20 @@ case $verb in
     d0=$(sha_of develop); [ -n "$d0" ] || die "no develop branch"
     # the verified head (h), with git's replace objects off: a replacement of the head that names other parents cannot make develop look contained
     GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$d0" "$h" || die "develop has moved on since $BR was cut: qargi feature sync $NAME_ARG, verify again, then finish (the run must have seen what develop now holds)"
+    # origin's develop is asked live (ls-remote), never fetched: nothing here (refs/remotes/origin/*, a configured fetch destination, FETCH_HEAD) changes before the token
+    # and the tree gates. A tip this repository does not have cannot be in develop's history, so the apply refuses it (reconcile first); otip is the tip the push starts from.
+    otip=''
     if g remote get-url origin >/dev/null 2>&1; then
-      otip=''
-      if [ -n "$DRY_RUN" ]; then
-        # not fetched: origin is asked with ls-remote, and develop there is compared when its commit is already here
-        echo "not fetched: origin is asked with ls-remote (the apply fetches it first)"
-        remote_tip develop
-        case $RSTATE in
-          found)
-            if g cat-file -e "$RTIP^{commit}" 2>/dev/null; then otip=$RTIP
-            else echo "origin/develop is at ${RTIP:0:7}, which this repository does not have yet: the apply fetches it, then compares it with develop"; fi;;
-          unchecked) fail "fetch failed (origin could not be asked: $RWHY)";;
-        esac
-      else
-        g fetch -q origin 2>/dev/null || die "fetch failed"
-        otip=$(g rev-parse -q --verify refs/remotes/origin/develop || true)
-      fi
-      [ -z "$otip" ] || g merge-base --is-ancestor "$otip" develop || die "develop is behind or differs from origin/develop: reconcile them first"
+      [ -z "$DRY_RUN" ] || echo "not fetched: origin is asked with ls-remote (the apply asks it the same way)"
+      remote_tip develop
+      case $RSTATE in
+        found)
+          if g cat-file -e "$RTIP^{commit}" 2>/dev/null; then otip=$RTIP
+          elif [ -n "$DRY_RUN" ]; then echo "origin/develop is at ${RTIP:0:7}, which this repository does not have yet: the apply fetches it, then compares it with develop"
+          else die "develop is behind or differs from origin/develop: origin/develop is at ${RTIP:0:7}, which this repository does not have (nothing was fetched or changed); reconcile them first (git fetch origin, then compare develop with origin/develop)"; fi;;
+        unchecked) fail "origin could not be asked where develop is ($RWHY): nothing was fetched or changed";;
+      esac
+      [ -z "$otip" ] || GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$otip" "$d0" || die "develop is behind or differs from origin/develop: reconcile them first"
     fi
     detached_mix "$BR" develop
     [ -z "$(wt_of "$BR")" ] || need_free_wt "$BR"   # a dirty worktree of the branch is found before the plan, not after the merge
@@ -813,7 +810,6 @@ case $verb in
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
     [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
     need_plan "$tok"
-    if [ -n "${STALE_REC:-}" ]; then intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed and this one starts again" >&2; fi
     feat_finish_checks
     hold_begin "$NAME_ARG"
     k="feature-$NAME_ARG-into-develop"
@@ -861,6 +857,8 @@ case $verb in
     fi
     # the merge has the tree the whole suite passed on (and the --expect-tree one), before the intent record, the push or any ref
     finish_tree_gate "$MERGED" "$h"
+    # the record of an earlier finish that stopped before anything reached origin is removed only now, once the token and the tree gates passed (intent_write replaces it next)
+    if [ -n "${STALE_REC:-}" ]; then intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed and this one starts again" >&2; fi
     # the intent record comes before the push: a death after the push is finished by the next run (feature_finish_resume)
     # origin is read again right before the push, which names it: a push that would go to other addresses than the plan covered (or an origin added or removed since)
     # is not made, and nothing has moved (the merge commit is not on develop yet)
@@ -870,7 +868,7 @@ case $verb in
       REFUSE_MORE="nothing was pushed and develop here was not moved: run qargi feature finish $NAME_ARG again for a plan of the push to origin as it is now"
       refuse plan-stale moved=push-dest
     fi
-    rd0=''; [ -z "$pushd" ] || rd0=$(remote_was develop)   # what origin has (fetched above): the journal line of the push starts there
+    rd0=''; [ -z "$pushd" ] || rd0=$otip   # what origin has (asked live above, never fetched): the journal line of the push starts there
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \
       --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" \
       '{schema:1, verb:"feature:finish", project:$project, name:$name, pushed:$pushed, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:$rd0, new:$m, receipt:{state:"unknown"}}],

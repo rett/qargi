@@ -2,7 +2,7 @@
 # A pass counts only for the exact tree it ran on. `feature merge` and `feature finish` take --expect-tree TREE: the merge, once built, is compared with TREE before
 # any ref moves (lib/gitflow.sh merge_step, expect_tree_gate: merge-tree-unexpected), and the plan token covers TREE. `feature finish` also holds the merge into
 # develop to the tree the whole suite passed on, with or without the option (lib/feature.sh finish_tree_gate: finish-tree-unverified), to one record that is a pass
-# at the head (finish-suite-unproven) and to a head with no replace ref (finish-head-replaced): before the intent record, the push and any ref, and on
+# at the head (finish-suite-unproven) and to a head with no replace ref (finish-head-replaced): before the intent record, the push and any ref (no fetch either), and on
 # every completion of a finish that was cut off, whatever steps it had done, before any step that is left.
 # Hermetic: a scratch HOME, a bare origin, a git shim that kills the verb right after a given git call. Run: tests/test_expect_tree.sh
 set -u
@@ -103,14 +103,36 @@ jq -e --arg s "$(rev "$R" develop)" --arg t "$ft" '.sha == $s and .tree == $t' "
 # --- 4. without --expect-tree: the merge into develop has the tree the whole suite passed on
 feat fr; d0=$(rev "$R" develop)
 jq --arg t "$(tree develop)" '.tree = $t' "$(rec feature_fr)" > "$T/r.json" && mv "$T/r.json" "$(rec feature_fr)"   # a record that holds another tree than the head's
+# origin has advanced since the last fetch, as this repository sees it (its remote-tracking ref of develop is older), and a fetch would also write a local branch
+git -C "$R" update-ref refs/remotes/origin/develop "$(rev "$R" master)"; git -C "$R" config --add remote.origin.fetch '+refs/heads/develop:refs/heads/fetched-develop'; rm -f "$R/.git/FETCH_HEAD"
 t=$($F finish fr 2>&1 | tok); before=$(refs)
 out=$($F finish fr --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && refused finish-tree-unverified "feature finish" "$out" && grep -q '"detail":"[^"]*against=record-tree' <<<"$out" && [ "$(refs)" = "$before" ] && [ ! -e "$INTENT/app-feature-fr.json" ] \
   && ok "a record whose tree is not the merge's is refused (finish-tree-unverified, record-tree), nothing moved" || no "record tree: rc=$rc $out"
+[ "$(rev "$R" refs/remotes/origin/develop)" = "$(rev "$R" master)" ] && [ "$(rev "$R" fetched-develop)" = none ] && [ ! -e "$R/.git/FETCH_HEAD" ] \
+  && ok "and nothing was fetched: the remote-tracking ref of develop and the configured fetch destination are as they were, no FETCH_HEAD" || no "fetched: origin/develop $(rev "$R" refs/remotes/origin/develop) fetched-develop $(rev "$R" fetched-develop) $(ls "$R/.git/FETCH_HEAD" 2>&1)"
+git -C "$R" config --fixed-value --unset remote.origin.fetch '+refs/heads/develop:refs/heads/fetched-develop'
 jq 'del(.tree)' "$(rec feature_fr)" > "$T/r.json" && mv "$T/r.json" "$(rec feature_fr)"   # a record that holds no tree (written before records held one)
 t=$($F finish fr 2>&1 | tok); out=$($F finish fr --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(tree develop)" = "$(tree "$(rev "$R" develop)^2")" ] && [ "$(rev "$O" develop)" = "$(rev "$R" develop)" ] \
   && ok "a record that holds no tree is held to the tree of its head alone, and the finish lands" || no "no tree: rc=$rc $out"
+# a finish whose push failed left a record (stale: origin never got the merge): a refused finish keeps it, and the removal comes only once the gates pass
+feat fs; d0=$(rev "$R" develop)
+printf '#!/bin/sh\nexit 1\n' > "$R/.git/hooks/pre-push"; chmod +x "$R/.git/hooks/pre-push"
+t=$($F finish fs 2>&1 | tok); out=$($F finish fs --plan "$t" --approved go 2>&1); rc=$?
+rm -f "$R/.git/hooks/pre-push"
+[ $rc = 1 ] && [ -f "$INTENT/app-feature-fs.json" ] && [ "$(rev "$O" develop)" = "$d0" ] && [ "$(rev "$R" develop)" = "$d0" ] \
+  && ok "(setup) a finish whose push failed left its record, and origin and develop are where they were" || no "(setup) stale record: rc=$rc $out $(ls "$INTENT" 2>&1)"
+cp "$INTENT/app-feature-fs.json" "$T/fs.intent"; cp "$(rec feature_fs)" "$T/fs.keep"
+jq --arg t "$(tree develop)" '.tree = $t' "$T/fs.keep" > "$(rec feature_fs)"
+t=$($F finish fs 2>&1 | tok); before=$(refs)
+out=$($F finish fs --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && refused finish-tree-unverified "feature finish" "$out" && [ "$(refs)" = "$before" ] && cmp -s "$INTENT/app-feature-fs.json" "$T/fs.intent" && ! grep -q 'its record is removed and this one starts again' <<<"$out" \
+  && ok "a refused finish leaves the record of the earlier one as it was (removed only once the token and the tree gates pass), and every ref" || no "stale record removed before the gate: rc=$rc $out $(ls "$INTENT" 2>&1)"
+cp "$T/fs.keep" "$(rec feature_fs)"
+t=$($F finish fs 2>&1 | tok); out=$($F finish fs --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && grep -q 'its record is removed and this one starts again' <<<"$out" && [ ! -e "$INTENT/app-feature-fs.json" ] && [ "$(rev "$O" develop)" = "$(rev "$R" develop)" ] && [ "$(rev "$R" develop^2)" = "$(jq -r .sha "$T/fs.keep")" ] \
+  && ok "with the record back the finish removes the earlier record and lands" || no "stale then pass: rc=$rc $out"
 feat rr; rrh=$(rev "$R" feature/rr); d0=$(rev "$R" develop)
 rrt=$({ git -C "$R" ls-tree "$rrh^{tree}"; printf '100644 blob %s\tzz-replaced.txt\n' "$(echo replaced | git -C "$R" hash-object -w --stdin)"; } | git -C "$R" mktree)
 before=$(refs)   # read before the replace ref is made, and compared once it is removed
