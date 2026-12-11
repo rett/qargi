@@ -6,7 +6,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- `--expect-tree TREE` on `qargi feature merge` and `qargi feature finish`: the full id of a tree (40 or 64 hex digits, `git rev-parse COMMIT^{tree}`) that the merge must have. A merge whose tree (read with replace objects off) is another is refused before any ref moves (`merge-tree-unexpected`, exit 1), and a kept resolution (`--resolved`) is held to it too. The plan shows the tree and its token covers it, so another TREE is another token. The option is refused (exit 2) on the other feature verbs and for a tree not given in full.
+
 ### Changed
+- `qargi review check` fails a manifest whose status is `DONE` when `done.exit_code` is present and not 0, or when any `gates[]` entry has the result `fail`, and says to report BLOCKED instead; a `BLOCKED` manifest may report a red check and is not failed for it. A member's own red check stops the take-in (`contract/write.md`).
+- `tests/run.sh` exits 1 on an empty selection (`no step selected`: an `--only` that matches no step, a shard of 0 steps; `--plan` is exempt) instead of passing having checked nothing, and exits 2 when the `git diff` of `--changed-from` fails instead of selecting nothing silently.
+- Finishing a feature (`qargi feature finish`) refuses a merge into develop whose tree is not the tree the whole-suite run tested (`finish-tree-unverified`, exit 1, before any record or ref; also on the completion of a cut-off finish): the tree of the feature head merged, the tree of the head the run names and the tree its record holds must agree, and a record that holds no tree is held to its head alone. A replace ref on a feature head therefore blocks the finish until it is removed.
+- The advisor's verdict, in the `qargi-flow` skill, is advice only.
 - The render gate follows the render broker draft revision 18 (overall digest `sha256:aabd2411f896479be70fc93392240850ae2fa4d561c13f333bd49f81922ba1de`): the vendored common and qargi vectors under `tests/fixtures/render-broker` are the revision 18 set, and the gate accepts the receipt code `WALL_CLOCK_SPENT` (a `refused` attempt receipt for a submission never dialled because the operation's wall clock was already spent, its units released and its call consumed) as well as `TRANSPORT_REFUSED`. The answer `admitted` with the code `CLOCK_ROLLBACK` carries no receipt and needs no gate change: the launch and retransmit verbs print it and exit 75 (pending).
 
 ### Security

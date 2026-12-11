@@ -164,6 +164,12 @@ refusal changes nothing.
    inspect it. The message is read with replace objects off, and a read that fails ends the finish before anything is recorded. The
    plan token covers the claim as it will be emitted (the label `proof`): a changed claim is another plan (a verify run again changes the time
    when it falls in another second), and identical claim bytes keep the token. `release finish`, a hotfix finish and `feature merge` write no line.
+   A pass counts only for the exact tree it ran on. `feature finish` refuses a merge whose tree (read with replace objects off) is not
+   the tree the whole-suite run tested: the tree of the feature head, the tree of the head the run names and the tree the record holds must
+   agree (`finish-tree-unverified`, exit 1, before any ref moves; a record with no tree is held to its head alone). A replace ref on the feature
+   head therefore blocks the finish until it is removed. `--expect-tree TREE` on `feature merge` and `feature finish` (the full id, 40 or 64 hex
+   digits, `git rev-parse COMMIT^{tree}`) holds the merge to the tree you name: another tree is refused (`merge-tree-unexpected`, exit 1) and
+   nothing moves. The plan shows the tree and the token covers it, so another TREE is another token.
 4. `qargi release start VERSION` cuts `release/VERSION` from develop (only from a head that passed the
    suite) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
    the bump commit changes) and a token first, and applies with `--plan TOKEN --approved "<your words>"`, which also writes the
