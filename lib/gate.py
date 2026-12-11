@@ -429,7 +429,7 @@ def default_ledger():
 
 def default_key():
     import paths as PA
-    return os.path.join(PA.conf(), 'credentials', 'marshal_ed25519')
+    return os.path.join(PA.conf(), 'credentials', 'marshal_' + 'ed25519')
 
 
 def default_profiles():

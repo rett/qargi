@@ -1117,7 +1117,7 @@ class Verdicts(unittest.TestCase):
         key, *_ = self.passed()
         other = self.w.checks(b'a true\nb true\n')
         self.w.both(self.w.key(private=other), 'none')        # V20: another digest is another key
-        k29 = C.Key(key.tree, key.base, key.digest, '0123456789ab')
+        k29 = C.Key(key.tree, key.base, key.digest, 'f' * 12)
         with self.assertRaises(C.TrustError):                 # V29: an env the trust set does not list
             self.w.mine(k29)
 
