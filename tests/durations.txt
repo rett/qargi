@@ -248,3 +248,4 @@
 13 bash tests/test_check_record_conformance.sh Q
 0 bash tests/test_check_record_conformance.sh second
 7 python3 tests/test_secret_scan.py
+57 bash tests/test_finish_secret_scan.sh

@@ -347,3 +347,5 @@ full | par | 300 | 15 | bash tests/test_check_record_conformance.sh Q | lib/gate
 full | par | 300 | 1 | bash tests/test_check_record_conformance.sh second | tests/conformance/check-record/*
 # qargi secret-scan (lib/secret_scan.py): gitleaks over a range, a commit or a tree with keys and tokens made at test time, the allowlist outside the repository and its key and pin entries, and the guard's protection of the allowlists; measured 7s alone.
 fast | par | 300 | 8 | python3 tests/test_secret_scan.py | lib/secret_scan.py lib/guard.py bin/qargi lib/commands.py
+# feature finish and release finish refuse unless the secret scan of the commits they put on a branch passes (finish-secret-scan): a planted key, a PATH without gitleaks, the range from origin's tip; measured 57s alone.
+full | par | 300 | 63 | bash tests/test_finish_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json

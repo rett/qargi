@@ -76,6 +76,7 @@ compares them with that page.
 | [`finish-develop-behind-origin`](#finish-develop-behind-origin) | feature | 1 | live | feature finish merges into develop only when develop holds what origin/develop holds |
 | [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
 | [`finish-graft-file`](#finish-graft-file) | feature | 1 | live | feature finish takes its steps only in a repository that has no graft file |
+| [`finish-secret-scan`](#finish-secret-scan) | feature | 1 | live | feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes |
 | [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify and release verify run the suite and record a result only on a checkout whose tree they established |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
@@ -489,6 +490,15 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref).
 - Message: `{verb}: the repository has a graft file, which changes the parents git reads for {branch} and develop; this run moved nothing`
 - Next, for a lead: find who made the graft file (git rev-parse --git-path info/grafts) and why, then remove it or convert it with git replace --convert-graft-file (finish reads the stored commits with replace objects off), and run {verb} again
+
+### finish-secret-scan
+
+- Rule: feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes.
+- Why: a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers from the tip origin has, asked live, to the new tip of each branch the finish pushes, or from the branch before the merge to the merge when nothing is pushed, and gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the intent record, a tag, the push or any ref.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `base` (sha), `tip` (sha), `outcome` (enum:findings,not-run), `not_allowed` (count), `verdict` (name).
+- Message: `{verb}: the secret scan of the commits for {branch} ({base}..{tip}) did not pass: {verdict}; nothing was pushed, tagged or moved`
+- Next, for a lead: with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan
 
 ### verify-tree-unknown
 
