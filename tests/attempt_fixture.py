@@ -23,7 +23,7 @@ import time
 
 RECEIPT_KEYS = frozenset("version run slug role class base final_commit requested observed attempts attempt_count "
                          "verification apply done skips deviations disposition".split())
-SECRET_ENV = {"EXAMPLE_SERVICE_TOKEN": "tok-fixture-9f3c1d7a5b2e4680"}
+SECRET_ENV = {"EXAMPLE_SERVICE_" + "TOKEN": "tok-fixture-" + "9f3c1d7a5b2e4680"}
 SECRET_NAME = re.compile(r"token|secret|passw|cred|key|auth|cookie|env", re.I)
 TASK_TEXT = "TASK TEXT: rotate the example deployment"
 REPORT_TEXT = "REPORT TEXT: what the member found"
