@@ -287,8 +287,10 @@ mkbk() {
 }
 # mkz: the scratch-path profiles of group Z. Writes tool, cache-ro, cache-ov, net-host, envp, path and gone to $P and builds BZ (a
 # child of B0 whose sandbox_profiles also lists them) and SZ (a child of BZ). Their oids depend on the scratch paths, so no golden
-# file may hold them. Also makes $HOME/tool/t.sh (exit 0) for the profile tool. envp passes Y, Z and 14 FIX_* names (not FIX_T2 and
-# FIX_T3): a profile may pass 16 names at most (spec 6.4), so Y and Z do not fit beside all 16.
+# file may hold them. Since rev 3 D1 every sandboxed step runs in a private network namespace and a profile that asks for the host
+# network is refused: net-host (network host, unshare ipc and pid) exists only for Z15, which expects that refusal. Also makes
+# $HOME/tool/t.sh (exit 0) for the profile tool. envp passes Y, Z and 14 FIX_* names (not FIX_T2 and FIX_T3): a profile may pass 16
+# names at most (spec 6.4), so Y and Z do not fit beside all 16.
 mkz() {
   local lines sha name n
   local -a envp_pass=(--pass Y --pass Z)
