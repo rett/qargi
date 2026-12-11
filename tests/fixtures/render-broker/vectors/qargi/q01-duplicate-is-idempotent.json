@@ -388,5 +388,5 @@
   },
   "side": "qargi-verifier",
   "title": "Receipts 1, 2, then 1 again (a refetch): accepted, head 2.",
-  "vector": "render-broker-vector/17"
+  "vector": "render-broker-vector/18"
 }

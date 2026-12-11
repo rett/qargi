@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """qargi render: the lead's verbs of the render gate (lib/render_gate.py) over the broker command of the project (lib/render_adapter.py).
-Standard library only. The protocol is the render broker's draft revision 17: qargi decides the work, signs each launch with its gate key, journals
+Standard library only. The protocol is the render broker's draft revision 18: qargi decides the work, signs each launch with its gate key, journals
 each intent before its first launch and audits every receipt; the broker holds the provider's key and the meter.
 
   render_verbs.py key                                   the gate's public key line and key id: what the owner names in an envelope (gate_key)

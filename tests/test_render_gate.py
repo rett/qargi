@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lib/render_codec.py and lib/render_gate.py: the gate side of the render broker protocol against the shared vectors of draft revision 17
+"""lib/render_codec.py and lib/render_gate.py: the gate side of the render broker protocol against the shared vectors of draft revision 18
 (tests/fixtures/render-broker: the common vectors and the qargi vectors q01-q15, pinned by their manifest lines), and the gate's own state.
 
   the vendored set        its files are exactly the manifest's lines, and the README names the revision and the manifest digest
@@ -41,8 +41,8 @@ import packs_manifest  # noqa: E402
 
 FIX = os.path.join(HERE, "fixtures", "render-broker")
 VEC = os.path.join(FIX, "vectors")
-REVISION = "draft revision 17"
-OVERALL = "sha256:3ce7045fbb4abbcb7502b565e35da039dbf9d92440934eea8775c4584fe2d53c"
+REVISION = "draft revision 18"
+OVERALL = "sha256:aabd2411f896479be70fc93392240850ae2fa4d561c13f333bd49f81922ba1de"
 SSH_KEYGEN = shutil.which("ssh-keygen")
 
 
@@ -626,6 +626,19 @@ class Order(unittest.TestCase):
         usage derived); the gate takes it as it takes any refusal, and one that keeps its reservation is malformed."""
         self.assertIn("TRANSPORT_REFUSED", G.SECTION_10_CODES)
         refused = self.resign(self.r1, status="refused", code="TRANSPORT_REFUSED", provider={"job_ref": None, "http_status": None},
+                              units={"unit": "image", "declared": 1, "derived": 1, "reserved": 0, "settled": 0, "overrun": 0},
+                              delivery=None, outputs=[])
+        self.assertEqual(self.code([refused]), (None, None))
+        kept = self.resign(refused, units=dict(refused["units"], reserved=1))
+        self.assertEqual(self.code([kept]), ("RECEIPT_MALFORMED", 1))
+
+    def test_a_spent_wall_clock_is_a_refused_attempt_receipt(self):
+        """WALL_CLOCK_SPENT (sections 6.1, 6.2, 7.2): a submission never dialled because the operation's wall clock was already spent at the
+        submit's reading is a `refused` attempt receipt with its units released and its call consumed, in the possibly-sent shape (provider
+        with a null job and status, usage derived), like TRANSPORT_REFUSED; the gate takes it as it takes any refusal, and one that keeps its
+        reservation is malformed."""
+        self.assertIn("WALL_CLOCK_SPENT", G.SECTION_10_CODES)
+        refused = self.resign(self.r1, status="refused", code="WALL_CLOCK_SPENT", provider={"job_ref": None, "http_status": None},
                               units={"unit": "image", "declared": 1, "derived": 1, "reserved": 0, "settled": 0, "overrun": 0},
                               delivery=None, outputs=[])
         self.assertEqual(self.code([refused]), (None, None))

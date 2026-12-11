@@ -148,5 +148,5 @@
   },
   "side": "qargi-verifier",
   "title": "A receipt altered after signing: stop RECEIPT_BAD_SIGNATURE.",
-  "vector": "render-broker-vector/17"
+  "vector": "render-broker-vector/18"
 }
