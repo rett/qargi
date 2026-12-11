@@ -376,7 +376,8 @@ finish_tree_gate() {
   mt=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$m^{tree}" 2>/dev/null) || fail "the tree of the merge ${m:0:12} could not be read: develop was not moved"
   ht=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$hd^{tree}" 2>/dev/null) || fail "the tree of the head ${hd:0:12} of $BR could not be read: develop was not moved"
   [ "$mt" = "$ht" ] || finish_tree_refuse "$mt" "$ht" head "the tree of the feature head ${hd:0:12} that was merged"
-  if g show-ref --verify --quiet "${GIT_REPLACE_REF_BASE:-refs/replace/}$hd"; then
+  # rev-parse, not show-ref: it is on the dry allow-list (dry_git_ok), and the dry run of a cut-off finish given --plan reaches this gate (feat_dry_end, feat_resume_checks)
+  if g rev-parse -q --verify "${GIT_REPLACE_REF_BASE:-refs/replace/}$hd" >/dev/null 2>&1; then
     # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
     REFUSE_MORE="the verified feature head ${hd:0:12} has a replace ref (${GIT_REPLACE_REF_BASE:-refs/replace/}$hd); $(finish_tree_done)"
     refuse finish-head-replaced verb="feature finish" branch="$BR" head="${hd:0:12}"
