@@ -73,6 +73,7 @@ compares them with that page.
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
 | [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
+| [`finish-develop-behind-origin`](#finish-develop-behind-origin) | feature | 1 | live | feature finish merges into develop only when develop holds what origin/develop holds |
 | [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
 | [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify runs the suite and records a result only on a checkout whose tree it established |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
@@ -180,6 +181,7 @@ compares them with that page.
 | [`clean-plain-resume-discard`](#clean-plain-resume-discard) | state | 1 | live | A cleanup that began as a plain clean is finished as a plain clean |
 | [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
 | [`widen-refused`](#widen-refused) | state | 1 | live | A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet |
+| [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
 | [`verify-env-invalid`](#verify-env-invalid) | verify-environment | 1 | live | The verify.environment answer is a valid declaration |
@@ -459,6 +461,15 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `head` (sha).
 - Message: `{verb}: the whole-suite record of {branch} is no pass at the feature head {head}; this run moved nothing`
 - Next, for a lead: run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head
+
+### finish-develop-behind-origin
+
+- Rule: feature finish merges into develop only when develop holds what origin/develop holds.
+- Why: the push of develop would be refused, or would leave out the commits origin has, and the whole-suite run of the feature never saw them; origin is asked with git ls-remote and never fetched before the token and the tree gates, so a tip this repository does not have cannot be shown to be in develop.
+- Exit 1, live.
+- Fields: `verb` (verb), `tip` (sha), `cause` (enum:tip-not-here,tip-not-in-develop).
+- Message: `{verb}: develop is behind or differs from origin/develop, which is at {tip} ({cause}); nothing was fetched or changed`
+- Next, for a lead: reconcile them first: git fetch origin, then bring develop to what origin/develop holds (a fast-forward, or a merge of origin/develop into develop); when develop moved, run qargi feature sync NAME and qargi feature verify NAME, then run {verb} again. A dry run reports this as the apply does, and neither fetches
 
 ### finish-head-replaced
 
@@ -1487,6 +1498,15 @@ compares them with that page.
 - Fields: `verb` (verb), `run` (path), `reason` (enum:read-only,taken-in,no-scope,path,nothing-to-add,no-reason).
 - Message: `qargi review widen refuses {run} ({reason}); nothing was changed`
 - Next, for a lead: the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in
+
+### apply-not-done
+
+- Rule: review apply applies only a series whose verified manifest says status DONE.
+- Why: review check passes a BLOCKED manifest, because it is the honest record of a failed task, but no review or judge overrides a failed check: patches of a run that did not finish its task, or whose report claims no known status, would put unfinished or failed work on a task branch.
+- Exit 1, live.
+- Fields: `verb` (verb), `out` (path), `status` (enum:blocked,other,none), `stage` (enum:before-verify,after-verify).
+- Message: `{verb}: the manifest of {out} says status {status}, not DONE: only a series whose verified manifest says DONE is applied; nothing was applied ({stage})`
+- Next, for a lead: a BLOCKED run is the record of a failed task: read its report and manifest, then give the work to a new run (qargi local prepare) and drop this one with qargi local clean RUN --discard; a status other than DONE or BLOCKED (other, none) is a member's malformed report, and the task is run again. Never edit the manifest to say DONE: a member's own red check stops the take-in. Refused before-verify, this apply did not verify the run; after-verify, the run stays verified as local verify left it, with the saved copy of what it saw
 
 ### prepare-tmp-replaced
 

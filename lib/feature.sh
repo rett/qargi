@@ -752,19 +752,19 @@ case $verb in
     # the verified head (h), with git's replace objects off: a replacement of the head that names other parents cannot make develop look contained
     GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$d0" "$h" || die "develop has moved on since $BR was cut: qargi feature sync $NAME_ARG, verify again, then finish (the run must have seen what develop now holds)"
     # origin's develop is asked live (ls-remote), never fetched: nothing here (refs/remotes/origin/*, a configured fetch destination, FETCH_HEAD) changes before the token
-    # and the tree gates. A tip this repository does not have cannot be in develop's history, so the apply refuses it (reconcile first); otip is the tip the push starts from.
+    # and the tree gates. A tip this repository does not have cannot be in develop's history, so it is refused (reconcile first), and so is one that develop does not
+    # contain: finish-develop-behind-origin, the same in a dry run, which asks origin the same way. otip is the tip the push starts from.
     otip=''
     if g remote get-url origin >/dev/null 2>&1; then
       [ -z "$DRY_RUN" ] || echo "not fetched: origin is asked with ls-remote (the apply asks it the same way)"
       remote_tip develop
       case $RSTATE in
         found)
-          if g cat-file -e "$RTIP^{commit}" 2>/dev/null; then otip=$RTIP
-          elif [ -n "$DRY_RUN" ]; then echo "origin/develop is at ${RTIP:0:7}, which this repository does not have yet: the apply fetches it, then compares it with develop"
-          else die "develop is behind or differs from origin/develop: origin/develop is at ${RTIP:0:7}, which this repository does not have (nothing was fetched or changed); reconcile them first (git fetch origin, then compare develop with origin/develop)"; fi;;
+          g cat-file -e "$RTIP^{commit}" 2>/dev/null || refuse finish-develop-behind-origin verb="feature finish" tip="${RTIP:0:12}" cause=tip-not-here
+          otip=$RTIP;;
         unchecked) fail "origin could not be asked where develop is ($RWHY): nothing was fetched or changed";;
       esac
-      [ -z "$otip" ] || GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$otip" "$d0" || die "develop is behind or differs from origin/develop: reconcile them first"
+      [ -z "$otip" ] || GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$otip" "$d0" || refuse finish-develop-behind-origin verb="feature finish" tip="${otip:0:12}" cause=tip-not-in-develop
     fi
     detached_mix "$BR" develop
     [ -z "$(wt_of "$BR")" ] || need_free_wt "$BR"   # a dirty worktree of the branch is found before the plan, not after the merge

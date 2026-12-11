@@ -481,6 +481,16 @@
       "message": "{verb}: the whole-suite record of {branch} is no pass at the feature head {head}; this run moved nothing",
       "next": {"lead": "run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head", "host": "run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head"}
     },
+    "finish-develop-behind-origin": {
+      "rule": "feature finish merges into develop only when develop holds what origin/develop holds",
+      "why": "the push of develop would be refused, or would leave out the commits origin has, and the whole-suite run of the feature never saw them; origin is asked with git ls-remote and never fetched before the token and the tree gates, so a tip this repository does not have cannot be shown to be in develop",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "tip": "sha", "cause": "enum:tip-not-here,tip-not-in-develop"},
+      "message": "{verb}: develop is behind or differs from origin/develop, which is at {tip} ({cause}); nothing was fetched or changed",
+      "next": {"lead": "reconcile them first: git fetch origin, then bring develop to what origin/develop holds (a fast-forward, or a merge of origin/develop into develop); when develop moved, run qargi feature sync NAME and qargi feature verify NAME, then run {verb} again. A dry run reports this as the apply does, and neither fetches", "host": "reconcile them first: git fetch origin, then bring develop to what origin/develop holds (a fast-forward, or a merge of origin/develop into develop); when develop moved, run qargi feature sync NAME and qargi feature verify NAME, then run {verb} again. A dry run reports this as the apply does, and neither fetches"}
+    },
     "finish-head-replaced": {
       "rule": "feature finish takes its steps only for a feature head that has no replace ref",
       "why": "a replace ref can keep the root tree of the verified head and change its parents or its message: git then merges and compares a commit other than the one the suite ran on, so the trees agree while the merge takes older contents",
@@ -670,6 +680,16 @@
       "fields": {"verb": "verb", "run": "path", "reason": "enum:read-only,taken-in,no-scope,path,nothing-to-add,no-reason"},
       "message": "qargi review widen refuses {run} ({reason}); nothing was changed",
       "next": {"lead": "the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in", "host": "the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in"}
+    },
+    "apply-not-done": {
+      "rule": "review apply applies only a series whose verified manifest says status DONE",
+      "why": "review check passes a BLOCKED manifest, because it is the honest record of a failed task, but no review or judge overrides a failed check: patches of a run that did not finish its task, or whose report claims no known status, would put unfinished or failed work on a task branch",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "out": "path", "status": "enum:blocked,other,none", "stage": "enum:before-verify,after-verify"},
+      "message": "{verb}: the manifest of {out} says status {status}, not DONE: only a series whose verified manifest says DONE is applied; nothing was applied ({stage})",
+      "next": {"lead": "a BLOCKED run is the record of a failed task: read its report and manifest, then give the work to a new run (qargi local prepare) and drop this one with qargi local clean RUN --discard; a status other than DONE or BLOCKED (other, none) is a member's malformed report, and the task is run again. Never edit the manifest to say DONE: a member's own red check stops the take-in. Refused before-verify, this apply did not verify the run; after-verify, the run stays verified as local verify left it, with the saved copy of what it saw", "host": "a BLOCKED run is the record of a failed task: read its report and manifest, then give the work to a new run (qargi local prepare) and drop this one with qargi local clean RUN --discard; a status other than DONE or BLOCKED (other, none) is a member's malformed report, and the task is run again. Never edit the manifest to say DONE: a member's own red check stops the take-in. Refused before-verify, this apply did not verify the run; after-verify, the run stays verified as local verify left it, with the saved copy of what it saw"}
     },
     "prepare-tmp-replaced": {
       "rule": "A run is recorded with the TMP that prepare made for it",

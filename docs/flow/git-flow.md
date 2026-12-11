@@ -141,8 +141,9 @@ refusal changes nothing.
    after the declaration, and lists in its readback; a `verify.environment` that sets it to another value or passes it is overridden, and the
    verify says so; a test of a project that needs replace objects clears it itself), so a
    replacement below the root tree cannot change the files tested, by the checkout or through `git show`, while the tree id stays the same;
-   the tree is kept only when `git status` succeeds and reports no tracked change before the suite starts, so a checkout hook that left a
-   tracked file changed, staged or not, or an index git cannot read, leaves the record with no tree, and so no line). That check does not see
+   the suite runs only when `git status` succeeds and reports no tracked change before it starts, so a checkout hook that left a
+   tracked file changed, staged or not, or an index git cannot read, makes the verify refuse the run before the suite starts
+   (`verify-tree-unknown`, exit 1): nothing is run or recorded, and an earlier record of the branch stays as it was). That check does not see
    untracked or ignored files, a change hidden by an index flag (`assume-unchanged`, `skip-worktree`) or anything that changes the files after
    it, and the entry of `qargi history` records the tree of the requested head whatever the check found; finish reads the record, not the
    history. `run`: `command` when the project's `test_command` ran and `gates` when declared gates did. `feature
@@ -164,10 +165,17 @@ refusal changes nothing.
    inspect it. The message is read with replace objects off, and a read that fails ends the finish before anything is recorded. The
    plan token covers the claim as it will be emitted (the label `proof`): a changed claim is another plan (a verify run again changes the time
    when it falls in another second), and identical claim bytes keep the token. `release finish`, a hotfix finish and `feature merge` write no line.
-   A pass counts only for the exact tree it ran on. `feature finish` refuses a merge whose tree (read with replace objects off) is not
-   the tree the whole-suite run tested: the tree of the feature head, the tree of the head the run names and the tree the record holds must
-   agree (`finish-tree-unverified`, exit 1, before any ref moves; a record with no tree is held to its head alone). A replace ref on the feature
-   head therefore blocks the finish until it is removed. `--expect-tree TREE` on `feature merge` and `feature finish` (the full id, 40 or 64 hex
+   A pass counts only for the exact tree it ran on. `feature finish` reads the whole-suite record of the feature once, and every step
+   is held to that one snapshot: it must be a pass at the feature head merged, of the current test command (or gates) and
+   `verify.environment` (`finish-suite-unproven`, exit 1), and it is the very record carried to develop, so a run that failed again at
+   the same head is never carried. A feature head with a replace ref is refused (`finish-head-replaced`, exit 1), and whether the feature
+   holds develop is read with replace objects off. `feature finish` refuses a merge whose tree (read with replace objects off) is not
+   the tree the whole-suite run tested: the tree of the feature head and the tree the record holds must agree (`finish-tree-unverified`,
+   exit 1, before any ref moves). A record with no tree was written before records held one, and is held to its head alone; a new
+   `feature verify` never writes one, since it refuses a checkout whose tree it cannot establish. A finish that was cut off is completed
+   by the same command, which runs these gates again, whatever steps the finish had done, before any step that is left (develop moving,
+   its record, the deletion of the branch here and on origin). Origin's develop is asked with `git ls-remote` and never fetched, so no ref
+   changes before the token and the gates. `--expect-tree TREE` on `feature merge` and `feature finish` (the full id, 40 or 64 hex
    digits, `git rev-parse COMMIT^{tree}`) holds the merge to the tree you name: another tree is refused (`merge-tree-unexpected`, exit 1) and
    nothing moves. The plan shows the tree and the token covers it, so another TREE is another token.
 4. `qargi release start VERSION` cuts `release/VERSION` from develop (only from a head that passed the
@@ -422,7 +430,9 @@ inside the verb; do not set it yourself.
   it compares the token with the plan as it is now (`plan-stale` names the labels that moved) and prints each other refusal the
   apply would meet in the normal format, `qargi-refusal/1` line first with `dry=1` first in its `detail`. The first refusal ends it,
   as it ends the apply, except a check that is independent of the others, so several may be listed. Origin is asked with
-  `git ls-remote` and never fetched.
+  `git ls-remote` and never fetched. `feature finish` asks origin's develop that way in the apply too, so the two meet the same
+  refusal: a tip of origin's develop that this repository does not have, or that develop does not contain, is refused with
+  `finish-develop-behind-origin` (exit 1; fetch and reconcile develop first).
 - The last line of standard output is `dry-run: N would refuse; nothing was changed`, and the exit status is what the apply would
   exit with: 0, or 1 when N is not 0.
 

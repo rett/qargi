@@ -104,13 +104,27 @@ dry $F finish fa --keep --dry-run --plan "$pt"
   && ok "a token of another plan: plan-stale names the label that moved (keep), dry=1 first in the detail, 1 would refuse, exit 1" || no "finish dry run, stale: rc=$rc $(cat "$T/do" "$T/de")"
 dry $F finish fa --dry-run --approved go
 [ "$rc" = 0 ] && [ "$(git -C "$R" rev-parse develop)" != "$(git -C "$R" rev-parse feature/fa)" ] && [ "$s0" = "$s1" ] && ok "--approved with --dry-run applies nothing" || no "dry run with --approved: rc=$rc $(cat "$T/do" "$T/de")"
-# origin is asked, never fetched: a commit that reached origin's develop and is not here yet is named, and nothing is fetched
+# origin is asked, never fetched: a commit that reached origin's develop and is not here yet cannot be shown to be in develop, so the apply refuses it without a
+# fetch (finish-develop-behind-origin, cause tip-not-here), and the dry run reports that same refusal, with dry=1 first in the detail, and exits 1
 oc=$(git -C "$O" commit-tree -p develop -m "on origin" 'develop^{tree}'); git -C "$O" update-ref refs/heads/develop "$oc"; rm -f "$R/.git/FETCH_HEAD"
 dry $F finish fa --dry-run
-[ "$rc" = 0 ] && grep -q "origin/develop is at ${oc:0:7}, which this repository does not have yet: the apply fetches it" "$T/do" && [ "$s0" = "$s1" ] && [ ! -e "$R/.git/FETCH_HEAD" ] \
-  && ok "origin's develop ahead of this repository: named with ls-remote, 'not fetched', no FETCH_HEAD, nothing changed" || no "finish dry run, origin ahead: rc=$rc $(cat "$T/do" "$T/de")"
+[ "$rc" = 1 ] && grep -q "^not fetched: origin is asked with ls-remote" "$T/do" && contract | grep -q "\"code\":\"finish-develop-behind-origin\",\"exit\":1,\"verb\":\"feature finish\".*\"detail\":\"dry=1 tip=${oc:0:12} cause=tip-not-here\"" \
+  && grep -q "refused \[finish-develop-behind-origin\] feature finish: develop is behind or differs from origin/develop, which is at ${oc:0:12} (tip-not-here); nothing was fetched or changed" "$T/de" \
+  && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && ! grep -q '^plan token:' "$T/do" && [ "$s0" = "$s1" ] && [ ! -e "$R/.git/FETCH_HEAD" ] \
+  && ok "origin's develop ahead of this repository: asked with ls-remote, not fetched; finish-develop-behind-origin (tip-not-here, dry=1), 1 would refuse, exit 1, no FETCH_HEAD, nothing changed" || no "finish dry run, origin ahead: rc=$rc $(cat "$T/do" "$T/de")"
+dryline=$(contract)
+branches() { git -C "$1" for-each-ref refs/heads refs/remotes refs/tags; }   # the marshal's own refs aside: the apply renews the lease, as any apply does
+r0=$(branches "$R"); o0=$(branches "$O")
+out=$($F finish fa --plan "$pt" --approved go 2>&1); rc=$?
+cline() { grep -m1 '^qargi-refusal/1 ' | cut -d' ' -f2- | jq -c 'del(.epoch, .state, .tx) | .detail |= ltrimstr("dry=1 ")'; }   # a contract line as JSON, dry=1 dropped
+al=$(cline <<<"$out"); dl=$(cline <<<"$dryline")
+[ "$rc" = 1 ] && [ -n "$al" ] && [ "$al" = "$dl" ] \
+  && [ "$r0" = "$(branches "$R")" ] && [ "$o0" = "$(branches "$O")" ] && [ ! -e "$R/.git/FETCH_HEAD" ] \
+  && ok "the apply meets the same refusal (the same contract line, without dry=1), fetches nothing and moves no ref" || no "finish apply, origin ahead: rc=$rc $out / dry: $dryline"
 git -C "$R" fetch -q origin; dry $F finish fa --dry-run
-[ "$rc" = 1 ] && grep -q "develop is behind or differs from origin/develop" "$T/de" && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && ok "origin's develop that is not in develop: a refusal the apply meets after its fetch, 1 would refuse" || no "finish dry run, origin differs: rc=$rc $(cat "$T/do" "$T/de")"
+[ "$rc" = 1 ] && contract | grep -q "\"code\":\"finish-develop-behind-origin\",\"exit\":1,\"verb\":\"feature finish\".*\"detail\":\"dry=1 tip=${oc:0:12} cause=tip-not-in-develop\"" && grep -q "develop is behind or differs from origin/develop" "$T/de" \
+  && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
+  && ok "origin's develop that is here and not in develop: finish-develop-behind-origin (tip-not-in-develop, dry=1), 1 would refuse" || no "finish dry run, origin differs: rc=$rc $(cat "$T/do" "$T/de")"
 git -C "$O" update-ref refs/heads/develop "$(git -C "$R" rev-parse develop)"; git -C "$R" fetch -q origin
 # another live lead holds the feature: the marshal's refusal, counted
 dry env QARGI_LEAD=bob $F finish fa --dry-run
