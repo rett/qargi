@@ -153,7 +153,7 @@ HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master a
 
 GROUPS = [
     ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
-    ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
+    ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
     ("Lead and credentials", ["lead", "credential", "hook"]),
@@ -855,6 +855,83 @@ COMMANDS = {
                                  "It only reads: no lock is kept, nothing is removed and no process is signalled; whether the lock is held is read from /proc/locks and, where that cannot decide (a device it cannot compare with stat's, as on btrfs), by a non-blocking flock on a descriptor of its own that is let go at once, so the record of a holder that was killed names nobody. "
                                  "Exit 0 after the text or a complete document, 1 for a queue that cannot be read, 2 for a wrong call, 70 for a document that fails its registry file."),
                            examples=["qargi suite status", "qargi suite status --json"]),
+        },
+    },
+    "gate": {
+        "summary": "Run declared checks on one exact tree and keep a signed record (check-record/1)",
+        "desc": ("A gate runs the steps of a checks file on one exact tree and writes a signed record of the result. The key of a record is (tree, base, checks digest, env): "
+                 "the subject's tree, its first parent, the sha256 of the checks file and the pins, and the env id. A pass counts only for that key; the first failed step stops "
+                 "the run; a fail is final (no verb or option clears it: a change to the tree, or another base, makes another key); no option forces, skips, retries or overrides. "
+                 "Each step runs in a private clone (git clone --shared), never in the repository, under a sandbox profile (bubblewrap: / read-only, $HOME, the shared temporary areas, "
+                 "/run and the key, ledger and state hidden, a private network with loopback only, no capability), with an environment built from an allowlist. "
+                 "The trust set is read from the base commit's .check-record/ (allowed_signers, sandbox_profiles, envs): an unlisted key, env id or profile is refused. "
+                 "The records are files of the ledger, --ledger, else GATE_LEDGER, else STATE/check-records; a record is never overwritten or removed. "
+                 "The key is --key, else CHECK_RECORD_KEY, else CONF/credentials/marshal_ed25519 (the marshal's key: qargi gate key prints its signers line); "
+                 "the profiles are in --profiles, else CHECK_RECORD_PROFILES, else CONF/check-record/profiles. "
+                 "Exit 0 pass (merged), 1 any other word (fail, busy, none, invalid, refused, error, mismatch), 2 a wrong call or configuration, with nothing written and no status line; "
+                 "on exit 0 or 1 the last line of standard output is 'check-record/1 WORD tree=T base=B|root digest=D env=E'. "
+                 "It takes no --json. run, merge, gc-subjects and key are the lead's (they sign with the lead's key or change its records): a member's guard refuses them; check only reads. "
+                 "The command line is the one of the check-record/1 spec, so any implementation runs the conformance suite in tests/conformance/check-record."),
+        "scripts": ["gate.py"],
+        "verbs": {
+            "run": verb("Run the checks on one commit's tree and record the result, unless its key already has a verdict", [],
+                        [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--commit", "the subject commit (required)", "REV"),
+                         opt("--checks", "the checks file: one step NAME COMMAND per line, # comments, !ignored PATH (required)", "FILE", "file"),
+                         opt("--pin", "a file outside the tree that a step runs as \"$GATE_PINS/NAME\"; copied, hashed into the digest, read-only (repeat for several)", "FILE", "file"),
+                         opt("--ledger", "the ledger directory (default GATE_LEDGER, else STATE/check-records)", "DIR", "dir"),
+                         opt("--key", "the signing key (default CHECK_RECORD_KEY, else the marshal's key)", "FILE", "file"),
+                         opt("--trust", "a directory with the three trust files, instead of the base commit's .check-record/ (needed for a root commit)", "DIR", "dir"),
+                         opt("--env", "the env id of the key, listed in .check-record/envs (default none)", "ID"),
+                         opt("--sandbox", "the sandbox profile, listed in .check-record/sandbox_profiles (default default; none runs unsandboxed and is never accepted by CI)", "ID"),
+                         opt("--profiles", "the directory of the profile files ID.json (default CHECK_RECORD_PROFILES, else CONF/check-record/profiles)", "DIR", "dir"),
+                         opt("--remote", "fetch the record ref refs/check-record/1/TREE from this remote first, and push the records to it afterwards (fast-forward only)", "REMOTE"),
+                         opt("--private-root", "where the run's private directory is made (default CHECK_RECORD_TMP, else TMPDIR, else /tmp)", "DIR", "dir")],
+                        desc=("The order of a run: the private copies of the checks and pins are made and hashed once; the configuration is checked (exit 2 on any problem, nothing written); "
+                              "the key's lock is taken (busy when another run holds it); a verdict already there is printed (pass exit 0; fail or invalid exit 1; a pending record of a run "
+                              "that died gets its interrupted fail, exit 1); otherwise a subject ref refs/check-record/subject/RUN is made, the pending record is written and signed, the "
+                              "private clone is made and checked clean, and the steps run in file order. After each step the gate checks for left processes, a changed working tree, "
+                              "ignored files outside the declared paths and a changed clone repository; the first that holds fails the step and ends the run. Then the final record is written, "
+                              "the subject ref removed and the private directory deleted. An infrastructure error before the first step writes an aborted record (word error); a later run "
+                              "of the key starts again. A gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 plus the signal and leaves its pending record, which the next run turns into an "
+                              "interrupted fail. There is no step timeout. QARGI_GATE_TEST_NO_OVERLAY=1 (tests only) makes the overlay probe fail, so a profile with an overlay bind is refused."),
+                        examples=["qargi gate run --repo . --commit HEAD --checks checks.txt --env none",
+                                  "qargi gate run --repo . --commit HEAD --checks checks.txt --pin tools/run-tests.sh --remote origin"]),
+            "check": verb("Print the verdict of a key without running anything or writing anything", [],
+                          [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--commit", "the subject commit (required)", "REV"),
+                           opt("--checks", "the checks file (required)", "FILE", "file"), opt("--pin", "a pin, as for run (repeat for several)", "FILE", "file"),
+                           opt("--ledger", "the ledger directory (default GATE_LEDGER, else STATE/check-records)", "DIR", "dir"),
+                           opt("--trust", "a directory with the three trust files, instead of the base commit's .check-record/", "DIR", "dir"),
+                           opt("--env", "the env id of the key (default none)", "ID"),
+                           opt("--private-root", "where the private copies are made while the digest is computed", "DIR", "dir")],
+                          desc=("The verdict, in this order: fail when a valid fail record is there (whatever else is); invalid when a record is not valid; busy when a run holds the key's lock; "
+                                "fail for the pending record of a run that died; pass for a valid signed pass; none when there is no record or the last is aborted. "
+                                "It verifies every record (canonical form, fields, chain, signature against the trusted allowed signers, profile and env on the allowlists, the subject and "
+                                "the digest). It writes nothing: no record, no lock file, no directory. Open to a member."),
+                          examples=["qargi gate check --repo . --commit HEAD --checks checks.txt"]),
+            "merge": verb("Gate the merge of one branch into another and land it only on a pass of the exact merge tree", [("--", ("--",)), ("MERGER", "none"), ("ARGS", "none", True)],
+                          [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--into", "the target branch, refs/heads/NAME (required)", "BRANCH"),
+                           opt("--from", "the branch to merge, refs/heads/NAME (required)", "BRANCH"),
+                           opt("--checks", "the checks file (required)", "FILE", "file"), opt("--pin", "a pin, as for run (repeat for several)", "FILE", "file"),
+                           opt("--ledger", "the ledger directory", "DIR", "dir"), opt("--key", "the signing key", "FILE", "file"),
+                           opt("--trust", "a directory with the three trust files", "DIR", "dir"), opt("--env", "the env id of the key (default none)", "ID"),
+                           opt("--sandbox", "the sandbox profile (default default)", "ID"), opt("--profiles", "the directory of the profile files", "DIR", "dir"),
+                           opt("--remote", "the remote of the record refs", "REMOTE"), opt("--private-root", "where the private directory is made", "DIR", "dir")],
+                          desc=("The merge flow of the check-record/1 spec: a preview merge commit with parents (target, source), the any-digest refusal (a fail of the same tree, base and env "
+                                "under any checks digest refuses), the gate run of the preview, a re-check of both branches and of the verdict, then the merger command after --, which must "
+                                "hold the argument {expect-tree} (replaced with the tree; {expect-base} with the base) and must refuse before any ref moves when its merge has another tree. "
+                                "It needs lib/gate_merge.py; without it the verb is a usage error (exit 2)."),
+                          examples=["qargi gate merge --repo . --into develop --from feature/x --checks c.txt -- ./m.sh {expect-tree}"]),
+            "gc-subjects": verb("Remove the subject refs of runs that have ended", [],
+                                [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--ledger", "the ledger directory", "DIR", "dir")],
+                                desc=("A run keeps refs/check-record/subject/RUN in the repository while it runs, so a prune cannot take its subject; a run that died leaves it. This removes "
+                                      "each such ref whose run has an ending record (pass, fail or aborted, an interrupted fail included) in the ledger, with a compare-and-swap; every other "
+                                      "ref is kept and reported. The last line is 'check-record/1 gc-subjects removed=N kept=M'; exit 1 when a delete failed."),
+                                examples=["qargi gate gc-subjects --repo ."]),
+            "key": verb("Print the signing key's path, its principal and its allowed_signers line", [],
+                        [opt("--key", "the key (default CHECK_RECORD_KEY, else CONF/credentials/marshal_ed25519)", "FILE", "file")],
+                        desc=("Three lines: 'key PATH', 'principal NAME' and the line to add to .check-record/allowed_signers (namespaces=\"check-record/1\"). The key must be an ed25519 "
+                              "key with no passphrase, mode 600 and not a symlink; another tool can be given the path. qargi marshal key init makes the marshal's key."),
+                        examples=["qargi gate key"]),
         },
     },
     "ref": {
