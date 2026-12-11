@@ -671,6 +671,16 @@
       "message": "qargi review widen refuses {run} ({reason}); nothing was changed",
       "next": {"lead": "the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in", "host": "the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in"}
     },
+    "apply-not-done": {
+      "rule": "review apply applies only a series whose verified manifest says status DONE",
+      "why": "review check passes a BLOCKED manifest, because it is the honest record of a failed task, but no review or judge overrides a failed check: patches of a run that did not finish its task, or whose report claims no known status, would put unfinished or failed work on a task branch",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "out": "path", "status": "enum:blocked,other,none", "stage": "enum:before-verify,after-verify"},
+      "message": "{verb}: the manifest of {out} says status {status}, not DONE: only a series whose verified manifest says DONE is applied; nothing was applied ({stage})",
+      "next": {"lead": "a BLOCKED run is the record of a failed task: read its report and manifest, then give the work to a new run (qargi local prepare) and drop this one with qargi local clean RUN --discard; a status other than DONE or BLOCKED (other, none) is a member's malformed report, and the task is run again. Never edit the manifest to say DONE: a member's own red check stops the take-in. Refused before-verify, this apply did not verify the run; after-verify, the run stays verified as local verify left it, with the saved copy of what it saw", "host": "a BLOCKED run is the record of a failed task: read its report and manifest, then give the work to a new run (qargi local prepare) and drop this one with qargi local clean RUN --discard; a status other than DONE or BLOCKED (other, none) is a member's malformed report, and the task is run again. Never edit the manifest to say DONE: a member's own red check stops the take-in. Refused before-verify, this apply did not verify the run; after-verify, the run stays verified as local verify left it, with the saved copy of what it saw"}
+    },
     "prepare-tmp-replaced": {
       "rule": "A run is recorded with the TMP that prepare made for it",
       "why": "prepare makes TMP before it clones the repository and records it after; a directory that took its place in between would be given to the member as its writable TMP, with an identity and a generation token of its own that every later check accepts",

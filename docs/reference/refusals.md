@@ -180,6 +180,7 @@ compares them with that page.
 | [`clean-plain-resume-discard`](#clean-plain-resume-discard) | state | 1 | live | A cleanup that began as a plain clean is finished as a plain clean |
 | [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
 | [`widen-refused`](#widen-refused) | state | 1 | live | A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet |
+| [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
 | [`verify-env-invalid`](#verify-env-invalid) | verify-environment | 1 | live | The verify.environment answer is a valid declaration |
@@ -1487,6 +1488,15 @@ compares them with that page.
 - Fields: `verb` (verb), `run` (path), `reason` (enum:read-only,taken-in,no-scope,path,nothing-to-add,no-reason).
 - Message: `qargi review widen refuses {run} ({reason}); nothing was changed`
 - Next, for a lead: the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in
+
+### apply-not-done
+
+- Rule: review apply applies only a series whose verified manifest says status DONE.
+- Why: review check passes a BLOCKED manifest, because it is the honest record of a failed task, but no review or judge overrides a failed check: patches of a run that did not finish its task, or whose report claims no known status, would put unfinished or failed work on a task branch.
+- Exit 1, live.
+- Fields: `verb` (verb), `out` (path), `status` (enum:blocked,other,none), `stage` (enum:before-verify,after-verify).
+- Message: `{verb}: the manifest of {out} says status {status}, not DONE: only a series whose verified manifest says DONE is applied; nothing was applied ({stage})`
+- Next, for a lead: a BLOCKED run is the record of a failed task: read its report and manifest, then give the work to a new run (qargi local prepare) and drop this one with qargi local clean RUN --discard; a status other than DONE or BLOCKED (other, none) is a member's malformed report, and the task is run again. Never edit the manifest to say DONE: a member's own red check stops the take-in. Refused before-verify, this apply did not verify the run; after-verify, the run stays verified as local verify left it, with the saved copy of what it saw
 
 ### prepare-tmp-replaced
 
