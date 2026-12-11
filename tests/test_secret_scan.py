@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""lib/secret_scan.py, qargi secret-scan: gitleaks over a range, a commit or a tree, its findings filtered through an allowlist kept outside
+the repository. A missing gitleaks fails; a planted key fails; a key entry allows exactly its path and its bytes (sha256 and ssh-keygen -lf
+fingerprint); a pinned finding passes and an unpinned one fails; a malformed allowlist fails; --redact is always given and no secret reaches
+the output; the repository's own gitleaks files, inline allows and a .gitleaksignore of a tree allow nothing; a member's guard refuses
+a write in CONF/secret-scan and lets the verb through.
+
+Every key and token is made at test time (ssh-keygen, random characters): this file holds no secret, so a scan of the repository does not
+find one here. The scans need gitleaks on PATH: test_gitleaks_is_installed fails without it (a missing scanner is a failure, never a
+pass), and the tests that need it are skipped with that reason.
+Run: python3 tests/test_secret_scan.py"""
+import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hashlib, json, os, random, shutil, string, subprocess, sys, tempfile, unittest  # noqa: E401
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+LIB = os.path.join(ROOT, "lib")
+BIN = os.path.join(ROOT, "bin", "qargi")
+sys.path.insert(0, LIB)
+import secret_scan as S  # noqa: E402
+
+GITLEAKS = shutil.which("gitleaks")
+NEEDS = unittest.skipUnless(GITLEAKS, "gitleaks is not on PATH (test_gitleaks_is_installed fails for it)")
+IDENT = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+
+
+def token():
+    """An AWS-style access key id made now (the rule aws-access-token), different on every call."""
+    return "AKIA" + "".join(random.SystemRandom().choice(string.ascii_uppercase + "234567") for _ in range(16))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.repo = os.path.join(self.t, "proj")
+        os.makedirs(self.repo)
+        self.git("init", "-q")
+        self.put("README", b"hello\n")
+        self.base = self.commit("base")
+        self.conf = os.environ["QARGI_CONF"]
+
+    def tearDown(self):
+        shutil.rmtree(self.t, ignore_errors=True)
+        shutil.rmtree(os.path.join(self.conf, "secret-scan"), ignore_errors=True)
+
+    def git(self, *args):
+        r = subprocess.run(["git"] + IDENT + ["-C", self.repo] + list(args), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def put(self, path, data, where=None):
+        full = os.path.join(where or self.repo, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as f:
+            f.write(data)
+        return full
+
+    def commit(self, msg):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", msg)
+        return self.git("rev-parse", "HEAD")
+
+    def keypair(self):
+        """A fresh ed25519 key with no passphrase: (private bytes, SHA256 fingerprint)."""
+        d = tempfile.mkdtemp(dir=self.t)
+        k = os.path.join(d, "k")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", k], check=True, stdin=subprocess.DEVNULL)
+        fp = subprocess.run(["ssh-keygen", "-lf", k], capture_output=True, text=True, check=True).stdout.split()[1]
+        with open(k, "rb") as f:
+            return f.read(), fp
+
+    def allow(self, text, name="allow.txt"):
+        return self.put(name, text.encode(), where=self.t)
+
+    def run_cli(self, *args, env=None, cwd=None):
+        e = dict(os.environ, **(env or {}))
+        return subprocess.run([BIN, "secret-scan"] + list(args), capture_output=True, text=True, cwd=cwd or self.repo, env=e,
+                              stdin=subprocess.DEVNULL)
+
+    def scan(self, **kw):
+        return S.scan(self.repo, **kw)
+
+
+class Guard(Base):
+    """A member's guard refuses a write in CONF/secret-scan (an entry there would let a member's own finding pass) and lets the verb and a
+    read of the allowlist through."""
+    def guard(self, tool, inp):
+        payload = json.dumps({"tool_name": tool, "tool_input": inp, "cwd": self.repo})
+        return subprocess.run([BIN, "__guard"], input=payload, capture_output=True, text=True, cwd=self.repo)
+
+    def test_the_allowlists_are_protected_and_the_verb_is_open(self):
+        d = os.path.join(self.conf, "secret-scan")
+        target = self.put("proj.allow", b"", where=d)
+        for tool, inp in (("Write", {"file_path": target, "content": "finding x"}), ("Write", {"file_path": os.path.join(d, "new.allow"), "content": ""}),
+                          ("Edit", {"file_path": target, "old_string": "", "new_string": "x"})):
+            r = self.guard(tool, inp)
+            self.assertEqual(r.returncode, 2, (tool, inp, r.stderr))
+            self.assertIn("protected location", r.stderr)
+        for c in ("echo finding x >> %s" % target, "cp /dev/null %s/other.allow" % d, "rm -rf %s" % d, "sed -i s/a/b/ %s" % target, "mkdir -p %s/x" % d):
+            r = self.guard("Bash", {"command": c})
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+        for c in ("qargi secret-scan --range HEAD~1..HEAD", "qargi secret-scan --commit HEAD --json", "cat %s" % target,
+                  "python3 lib/secret_scan.py --tree . --allow %s" % target, "echo x > %s/notes.txt" % self.repo):
+            r = self.guard("Bash", {"command": c})
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
+class Installed(unittest.TestCase):
+    def test_gitleaks_is_installed(self):
+        self.assertTrue(GITLEAKS, "gitleaks is not on PATH: qargi secret-scan fails without it, and these tests cannot scan")
+
+
+class Missing(Base):
+    def test_a_missing_gitleaks_fails_and_is_never_a_pass(self):
+        tools = os.path.join(self.t, "tools")
+        os.makedirs(tools)
+        for name in ("git", "ssh-keygen", "python3", "bash", "dirname", "readlink"):
+            os.symlink(shutil.which(name), os.path.join(tools, name))
+        head = self.commit("empty")
+        r = self.run_cli("--range", "%s..%s" % (self.base, head), env={"PATH": tools})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail: gitleaks is not on PATH, so nothing was scanned (a scan that did not run fails)")
+        old = os.environ["PATH"]
+        os.environ["PATH"] = tools
+        try:
+            res = self.scan(range="%s..%s" % (self.base, head))
+        finally:
+            os.environ["PATH"] = old
+        self.assertFalse(res.ok)
+        self.assertEqual(res.status, "fail")
+        self.assertIn("gitleaks is not on PATH", res.reason)
+
+
+@NEEDS
+class Scan(Base):
+    def test_a_clean_range_passes_and_counts_its_commits(self):
+        self.put("a.txt", b"nothing here\n")
+        self.commit("one")
+        self.put("b.txt", b"nor here\n")
+        head = self.commit("two")
+        r = self.run_cli("--range", "%s..%s" % (self.base, head))
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 2 commits, 0 allowed"), r.stderr)
+        r = self.run_cli("--commit", "HEAD")
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 1 commits, 0 allowed"), r.stderr)
+
+    def test_a_planted_key_fails_and_its_bytes_are_never_printed(self):
+        key, _ = self.keypair()
+        self.put("deploy/id_ed25519", key)
+        head = self.commit("key")
+        r = self.run_cli("--range", "%s..%s" % (self.base, head))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail 1 commits, 0 allowed, 1 not allowed: private-key deploy/id_ed25519 %s 1" % head)
+        body = key.decode().splitlines()[1]
+        j = self.run_cli("--range", "%s..%s" % (self.base, head), "--json")
+        for out in (r.stdout, r.stderr, j.stdout, j.stderr):
+            self.assertNotIn(body, out)
+        doc = json.loads(j.stdout)
+        self.assertEqual((j.returncode, doc["verdict"], doc["kind"]), (1, "fail", "qargi-secret-scan"))
+        self.assertEqual(doc["findings"][0]["fingerprint"], "%s:deploy/id_ed25519:private-key:1" % head)
+        self.assertEqual(doc["line"], r.stdout.splitlines()[-1])
+
+    def test_an_allowlisted_test_key_passes_only_for_its_path_and_its_bytes(self):
+        key, fp = self.keypair()
+        sha = hashlib.sha256(key).hexdigest()
+        self.put("tests/keys/k", key)
+        first = self.commit("key")
+        al = self.allow("# a known test key\nkey tests/keys/k %s %s\n" % (fp, sha))
+        r = self.run_cli("--range", "%s..%s" % (self.base, first), "--allow", al)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 1 commits, 1 allowed"), r.stderr)
+        res = self.scan(range="%s..%s" % (self.base, first), allow_path=al)
+        self.assertTrue(res.ok)
+        self.assertEqual([(f.file, f.by) for f in res.allowed], [("tests/keys/k", "key")])
+        # the same bytes at another path: not allowed
+        self.put("tests/keys/copy", key)
+        second = self.commit("copy")
+        r = self.run_cli("--commit", second, "--allow", al)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("private-key tests/keys/copy %s 1" % second, r.stdout)
+        # the same path with other bytes: the sha256 no longer matches. Changed in place, gitleaks sees only the changed lines and finds
+        # nothing; the key entry is checked against the blob of every scanned commit that changes its path all the same
+        other, other_fp = self.keypair()
+        self.put("tests/keys/k", other)
+        third = self.commit("replaced")
+        for args in (["--commit", third], ["--range", "%s..%s" % (self.base, third)]):
+            r = self.run_cli(*args, "--allow", al)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("note: the key entry for tests/keys/k: the sha256 of the file does not match", r.stdout)
+            self.assertIn("key-entry-mismatch tests/keys/k %s 0" % third, r.stdout.splitlines()[-1])
+            self.assertIn("1 allowed" if args[0] == "--range" else "0 allowed", r.stdout.splitlines()[-1])
+        # added whole with other bytes (on a branch of its own): the private-key finding itself is not allowed, and listed once
+        self.git("checkout", "-q", "-b", "elsewhere", self.base)
+        self.put("tests/keys/k", other)
+        fresh = self.commit("other key")
+        r = self.run_cli("--commit", fresh, "--allow", al)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail 1 commits, 0 allowed, 1 not allowed: private-key tests/keys/k %s 1" % fresh)
+        self.assertIn("note: the key entry for tests/keys/k: the sha256 of the file does not match", r.stdout)
+        # a commit that deletes the path has no blob to check
+        self.git("rm", "-q", "tests/keys/k")
+        gone = self.commit("removed")
+        self.assertEqual(self.run_cli("--commit", gone, "--allow", al).returncode, 0)
+        self.git("checkout", "-q", "master")
+        # the right bytes and a fingerprint that is not theirs: ssh-keygen -lf decides too
+        al2 = self.allow("key tests/keys/k %s %s\n" % (other_fp, sha), "allow2.txt")
+        r = self.run_cli("--commit", first, "--allow", al2)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("ssh-keygen -lf gives another fingerprint", r.stdout)
+        # a key entry allows only the private-key rule: a token in the same file is not allowed by it
+        self.put("tests/keys/k", key + ("aws = %s\n" % token()).encode())
+        fourth = self.commit("token beside the key")
+        al3 = self.allow("key tests/keys/k %s %s\n" % (fp, hashlib.sha256(key + b"x").hexdigest()), "allow3.txt")
+        r = self.run_cli("--commit", fourth, "--allow", al3)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("aws-access-token tests/keys/k", r.stdout)
+
+    def test_a_pinned_finding_passes_and_an_unpinned_one_fails(self):
+        self.put("conf.py", ("aws_key = '%s'\n" % token()).encode())
+        first = self.commit("token")
+        doc = json.loads(self.run_cli("--commit", first, "--json").stdout)
+        pin = doc["findings"][0]["fingerprint"]
+        self.assertEqual(pin, "%s:conf.py:aws-access-token:1" % first)
+        al = self.allow("finding %s\n" % pin)
+        r = self.run_cli("--commit", first, "--allow", al)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 1 commits, 1 allowed"), r.stderr)
+        self.put("conf.py", ("aws_key = '%s'\nother = '%s'\n" % (token(), token())).encode())
+        second = self.commit("two more")
+        r = self.run_cli("--range", "%s..%s" % (self.base, second), "--allow", al)
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(r.stdout.splitlines()[-1].startswith("secret-scan fail 2 commits, 1 allowed, 2 not allowed: "), r.stdout)
+        self.assertNotIn(first, r.stdout.splitlines()[-1])
+        res = self.scan(range="%s..%s" % (self.base, second), allow_path=al)
+        self.assertEqual([f.fingerprint for f in res.allowed], [pin])
+        self.assertEqual(sorted(f.line for f in res.findings), [1, 2])
+
+    def test_a_malformed_or_unreadable_allowlist_fails_even_with_nothing_found(self):
+        head = self.commit("empty")
+        key, fp = self.keypair()
+        sha = hashlib.sha256(key).hexdigest()
+        bad = ["rule generic-api-key",                                  # no rule disables
+               "path tests/*",                                          # no path globs
+               "key tests/keys/* %s %s" % (fp, sha),
+               "key /abs/k %s %s" % (fp, sha),
+               "key ../k %s %s" % (fp, sha),
+               "key tests/k %s" % fp,
+               "key tests/k MD5:aa %s" % sha,
+               "key tests/k %s %s" % (fp, sha[:-1]),
+               "key tests/k %s %s\nkey tests/k %s %s" % (fp, sha, fp, sha),
+               "finding conf.py:aws-access-token:1",                    # a pin names its commit
+               "finding %s:conf.py:aws-access-token" % head,
+               "finding",
+               "gitleaks:allow"]
+        for i, text in enumerate(bad):
+            al = self.allow(text + "\n", "bad%d.txt" % i)
+            r = self.run_cli("--commit", head, "--allow", al)
+            self.assertEqual(r.returncode, 1, text)
+            self.assertTrue(r.stdout.splitlines()[-1].startswith("secret-scan fail: allowlist: "), (text, r.stdout))
+            self.assertFalse(self.scan(commit=head, allow_path=al).ok, text)
+        r = self.run_cli("--commit", head, "--allow", os.path.join(self.t, "none.txt"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("does not exist", r.stdout)
+        unreadable = self.allow("", "unreadable.txt")
+        os.chmod(unreadable, 0)
+        if not os.access(unreadable, os.R_OK):                          # root reads it anyway
+            r = self.run_cli("--commit", head, "--allow", unreadable)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("cannot be read", r.stdout)
+        ok = self.allow("\n# comment\n   # indented comment\nfinding %s:conf.py:aws-access-token:1\n" % head, "ok.txt")
+        self.assertEqual(self.run_cli("--commit", head, "--allow", ok).returncode, 0)
+
+    def test_the_default_allowlist_is_outside_the_repository_and_named_by_the_project(self):
+        self.put("conf.py", ("aws_key = '%s'\n" % token()).encode())
+        head = self.commit("token")
+        pin = "finding %s:conf.py:aws-access-token:1\n" % head
+        r = self.run_cli("--commit", head)                              # no file yet: an empty allowlist
+        self.assertEqual(r.returncode, 1)
+        self.put("proj.allow", pin.encode(), where=os.path.join(self.conf, "secret-scan"))
+        r = self.run_cli("--commit", head)                              # the repository's directory name, proj
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 1 commits, 1 allowed"), r.stdout)
+        r = self.run_cli("--commit", head, "--json")
+        self.assertEqual(json.loads(r.stdout)["allowlist"], os.path.join(self.conf, "secret-scan", "proj.allow"))
+        r = self.run_cli("--commit", head, "--project", "other")
+        self.assertEqual(r.returncode, 1)
+        self.put("other.allow", b"nonsense\n", where=os.path.join(self.conf, "secret-scan"))
+        r = self.run_cli("--commit", head, "--project", "other")
+        self.assertIn("secret-scan fail: allowlist: ", r.stdout)
+        self.assertEqual(self.run_cli("--commit", head, "--project", "../x").returncode, 2)
+        self.assertEqual(S.default_allow_path("p"), os.path.join(self.conf, "secret-scan", "p.allow"))
+
+    def test_the_repositorys_gitleaks_files_and_inline_allows_allow_nothing(self):
+        self.put("conf.py", ("aws_key = '%s'  # gitleaks:allow\n" % token()).encode())
+        first = self.commit("inline allow")
+        self.put(".gitleaksignore", ("%s:conf.py:aws-access-token:1\n" % first).encode())
+        self.put(".gitleaks.toml", b'[allowlist]\npaths = ["conf.py"]\nregexes = ["AKIA"]\n')
+        head = self.commit("ignore files")
+        r = self.run_cli("--range", "%s..%s" % (self.base, head))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("aws-access-token conf.py %s 1" % first, r.stdout)
+        r = self.run_cli("--tree", self.repo)                           # a tree with a .gitleaksignore is not scanned
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(".gitleaksignore, which gitleaks would honour", r.stdout)
+        os.unlink(os.path.join(self.repo, ".gitleaksignore"))
+        r = self.run_cli("--tree", self.repo)                           # the tree's .gitleaks.toml is not read
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("aws-access-token conf.py - 1", r.stdout)
+
+    def test_a_tree_is_scanned_and_its_key_entries_are_checked_against_the_files(self):
+        key, fp = self.keypair()
+        tree = os.path.join(self.t, "tree")
+        self.put("keys/k", key, where=tree)
+        self.put("notes.txt", b"plain\n", where=tree)
+        al = self.allow("key keys/k %s %s\n" % (fp, hashlib.sha256(key).hexdigest()))
+        r = self.run_cli("--tree", tree, "--allow", al)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass tree, 1 allowed"), r.stderr)
+        self.put("keys/k", key + b"\n", where=tree)
+        r = self.run_cli("--tree", tree, "--allow", al)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail tree, 0 allowed, 1 not allowed: private-key keys/k - 1")
+        self.assertTrue(S.scan(self.repo, tree=tree, allow_path=al).findings)
+
+    def test_redact_is_always_given_and_an_unredacted_report_fails(self):
+        tools = os.path.join(self.t, "tools")
+        os.makedirs(tools)
+        log = os.path.join(self.t, "argv")
+        self.put("gitleaks", ('#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexec "%s" "$@"\n' % (log, GITLEAKS)).encode(), where=tools)
+        os.chmod(os.path.join(tools, "gitleaks"), 0o755)
+        secret = token()
+        self.put("conf.py", ("aws_key = '%s'\n" % secret).encode())
+        head = self.commit("token")
+        env = {"PATH": tools + os.pathsep + os.environ["PATH"]}
+        for args in (["--commit", head], ["--range", "%s..%s" % (self.base, head)], ["--tree", self.repo], ["--commit", head, "--json"]):
+            r = self.run_cli(*args, env=env)
+            self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
+            self.assertNotIn(secret, r.stdout + r.stderr)
+            with open(log) as f:
+                argv = f.read().splitlines()
+            self.assertIn("--redact=100", argv, args)
+            self.assertIn("--ignore-gitleaks-allow=true", argv, args)
+            self.assertTrue(any(a.startswith("--config=") for a in argv), args)
+            self.assertTrue(any(a.startswith("--report-path=") and a.endswith("/report.json") for a in argv), args)
+        # a gitleaks that ignores --redact: the report is refused and the secret is still not printed
+        self.put("gitleaks", ('#!/bin/sh\nfor a; do case $a in --report-path=*) p=${a#--report-path=};; esac; done\n'
+                              'printf \'[{"RuleID":"aws-access-token","File":"conf.py","StartLine":1,"Commit":"%s",'
+                              '"Fingerprint":"%s:conf.py:aws-access-token:1","Secret":"%s"}]\' > "$p"\nexit 42\n'
+                              % (head, head, secret)).encode(), where=tools)
+        r = self.run_cli("--commit", head, env=env)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (1, "secret-scan fail: the gitleaks report holds a secret that is not redacted"))
+        self.assertNotIn(secret, r.stdout + r.stderr)
+
+    def test_a_gitleaks_error_or_a_report_that_disagrees_fails(self):
+        tools = os.path.join(self.t, "tools")
+        os.makedirs(tools)
+        head = self.commit("empty")
+        env = {"PATH": tools + os.pathsep + os.environ["PATH"]}
+        cases = (("#!/bin/sh\necho 'boom' >&2\nexit 3\n", "secret-scan fail: gitleaks exited 3: boom"),
+                 ("#!/bin/sh\nexit 0\n", "secret-scan fail: the gitleaks report cannot be read: "),
+                 ("#!/bin/sh\nfor a; do case $a in --report-path=*) p=${a#--report-path=};; esac; done\necho '[]' > \"$p\"\nexit 42\n",
+                  "secret-scan fail: gitleaks exited 42 with 0 findings in its report"),
+                 ("#!/bin/sh\nfor a; do case $a in --report-path=*) p=${a#--report-path=};; esac; done\necho '{' > \"$p\"\nexit 0\n",
+                  "secret-scan fail: the gitleaks report cannot be read: "))
+        for script, want in cases:
+            self.put("gitleaks", script.encode(), where=tools)
+            os.chmod(os.path.join(tools, "gitleaks"), 0o755)
+            r = self.run_cli("--commit", head, env=env)
+            self.assertEqual(r.returncode, 1, script)
+            self.assertTrue(r.stdout.splitlines()[-1].startswith(want), (script, r.stdout))
+
+    def test_a_wrong_call_exits_2(self):
+        head = self.commit("empty")
+        for args in ([], ["--range", "%s..%s" % (self.base, head), "--commit", head], ["--range", head], ["--range", "%s...%s" % (self.base, head)],
+                     ["--range", "nope..%s" % head], ["--commit", "nope"], ["--tree", os.path.join(self.t, "none")], ["--commit"],
+                     ["--commit", head, "--commit", head], ["--commit", head, "--force"], ["--commit", head, "extra"]):
+            r = self.run_cli(*args)
+            self.assertEqual((r.returncode, r.stdout), (2, ""), (args, r.stderr))
+            self.assertIn("usage: qargi secret-scan", r.stderr)
+        r = self.run_cli("--commit", head, cwd=self.t)                  # not in a repository
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(S.scan(self.repo).status, "usage")
+        self.assertEqual(S.scan(self.repo).exit_code(), 2)
+
+    def test_the_help_is_served_by_the_dispatcher(self):
+        for args in (["--help"], ["--commit", "HEAD", "-h"]):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("qargi secret-scan", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

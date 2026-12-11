@@ -73,6 +73,12 @@ case $area in
       case $_a in --) break;; -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show gate ${_v:+"$_v"};; esac
     done
     exec python3 -I -c "$PYMOD_SRC" "$lib" gate "$@";;
+  secret-scan) # The secret scan (qargi secret-scan: lib/secret_scan.py, over gitleaks): it names its project itself (--project, else the repository's directory)
+               # and prints its own --json document, so before the preamble and the JSON wrapper too.
+    for _a in "$@"; do
+      case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show secret-scan;; esac
+    done
+    exec python3 -I -c "$PYMOD_SRC" "$lib" secret_scan "$@";;
   history) # The history of the whole-suite runs and the review reports (qargi history): it names the project itself and prints its own --json documents, so before the JSON wrapper too.
     for _a in "$@"; do
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show history;; esac
