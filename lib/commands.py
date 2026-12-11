@@ -154,7 +154,7 @@ HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master a
 GROUPS = [
     ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
-    ("Review and apply", ["review", "team", "artifact"]),
+    ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
     ("Lead and credentials", ["lead", "credential", "hook"]),
     ("Export and import", ["export", "import"]),
@@ -2136,6 +2136,41 @@ COMMANDS = {
                           examples=["qargi review widen ./run --scope docs/usage.md --why 'the docs page describes the changed flag'", "qargi review check ./run/out"]),
         },
     },
+    "secret-scan": {
+        "summary": "Scan commits or a tree for secrets with gitleaks and check each finding against the project's allowlist",
+        "desc": ("Runs gitleaks over the commits of a range (--range A..B), one commit (--commit C) or a directory (--tree DIR), and passes only when every finding "
+                 "is allowed. The repository of --range and --commit is the one around the current directory. gitleaks always runs with --redact=100, the default "
+                 "rules alone (a config of its own; a .gitleaks.toml of the repository is not read), --ignore-gitleaks-allow (an inline gitleaks:allow allows nothing) "
+                 "and its JSON report in a private temporary directory (mode 700, removed afterwards). Commits are scanned in a bare clone made with --shared in that "
+                 "directory, so no file of a work tree and no configuration of the repository takes part; a tree is scanned in place, and a tree with a "
+                 ".gitleaksignore at its top fails without a scan, since gitleaks would honour it. A merge commit adds only what its own diff in git log -p shows "
+                 "(none by default); the commits it brings in are scanned in a range that holds them. "
+                 "The allowlist is project data kept outside the repository: --allow FILE, else CONF/secret-scan/PROJECT.allow, where PROJECT is --project, else the "
+                 "name of the repository's directory. A default file that does not exist is an empty allowlist; a FILE named with --allow must exist. One entry a "
+                 "line, # comments: 'key PATH SHA256:FINGERPRINT SHA256HEX' allows a finding of the private-key rule in exactly that repository path, and only "
+                 "when the bytes of the file (the blob at the finding's commit, or the file in DIR) hash to SHA256HEX and ssh-keygen -lf prints FINGERPRINT for "
+                 "them, checked every time; each key entry is also checked when gitleaks finds nothing (it sees only the lines a commit adds, so a key changed in place "
+                 "may give no finding): the blob at every scanned commit that changes PATH, or the file in DIR, must match, else it is listed as a finding of the "
+                 "rule key-entry-mismatch (line 0). 'finding COMMIT:FILE:RULE:LINE' allows the one finding with that exact gitleaks fingerprint (a pinned historical "
+                 "finding; it never matches in tree mode). Nothing broader exists: no path glob, no rule disable, no inline allow; any other line makes the "
+                 "allowlist malformed. "
+                 "The last line of standard output is the verdict: 'secret-scan pass N commits, K allowed' ('tree' in place of N commits for --tree), "
+                 "'secret-scan fail N commits, K allowed, U not allowed: RULE FILE COMMIT LINE; ...', or 'secret-scan fail: REASON' when the scan did not run "
+                 "or its result cannot be trusted. A finding is never shown with its secret. Exit 0 pass; 1 fail: a finding that is not allowed, gitleaks missing "
+                 "from PATH (a scan that did not run is a fail, never a skip), a gitleaks error or a report that cannot be read, an allowlist that cannot be read "
+                 "or is malformed, or a key entry whose file no longer matches its fingerprint or sha256; 2 a wrong call (no mode or two, a revision or a "
+                 "directory that does not exist). It only reads: a member may run it."),
+        "scripts": ["secret_scan.py"],
+        "usage": [],
+        "opts": [opt("--project", "the project whose allowlist is read (default: the name of the repository's directory)", "PROJECT", "project"),
+                 opt("--range", "scan the commits of A..B, both resolved to commit ids first", "A..B"),
+                 opt("--commit", "scan one commit", "REV"),
+                 opt("--tree", "scan the files of a directory instead of commits", "DIR", "dir"),
+                 opt("--allow", "the allowlist file, instead of CONF/secret-scan/PROJECT.allow (it must exist)", "FILE", "file"),
+                 opt("--json", "print one JSON object (kind qargi-secret-scan): verdict, mode, target, commits, allowlist, allowed, findings, reason and line")],
+        "examples": ["qargi secret-scan --range origin/develop..HEAD", "qargi secret-scan --commit HEAD --json",
+                     "qargi secret-scan --tree . --allow ~/allow.txt"],
+    },
     "team": {
         "summary": "Run a task with a lead and role agents (opt-in)",
         "desc": ("For a change that affects usage: the build member changes the code, the write member updates the operational docs, the "
@@ -3292,6 +3327,7 @@ FILES = [
     ("~/.qargi/config/profiles/NAME.md", "a repository's gates and review rules, given to agents with a task"),
     ("~/.qargi/config/packs/", "the library of skills and tools, and their links"),
     ("~/.qargi/config/credentials/", "token files, mode 600"),
+    ("~/.qargi/config/secret-scan/PROJECT.allow", "the allowlist of qargi secret-scan for a project: known test keys and pinned findings, outside the repository"),
     ("~/.qargi/config/install.json", "the tool root install.sh recorded; a checkout run from elsewhere is a dev run"),
     ("~/.qargi/config/install.d/", "the install records: one manifest per runtime, a shared one, one per project and runtime; --uninstall removes exactly what they list"),
     ("~/.qargi/config/install.lock", "held by install.sh while it reads or changes the install records"),
