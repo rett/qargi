@@ -115,24 +115,25 @@ home_residue() {
   done < <(jq -r '.home.private[]? | select((.to | type) == "string" and (.sha256 | type) == "string") | [.to, .sha256] | @tsv' "$rec" 2>/dev/null)
 }
 
-# drop_qargi_refs -> stdin without the refs under refs/qargi/ (lines "local REF SHA" and "remote SHA REF"). The marshal refs backend
-# keeps its records there and the lead's renewer fetches and pushes them during a run; that is not an agent push. Only that
-# namespace: refs/qargi-x/ and every other ref stay compared.
-drop_qargi_refs() { awk '{ r = ($1 == "local") ? $2 : $3 } r !~ /^refs\/qargi\//'; }
+# drop_tool_refs -> stdin without the refs under refs/qargi/ and refs/check-record/ (lines "local REF SHA" and "remote SHA REF"). The marshal
+# refs backend keeps its records under refs/qargi/ and the lead's renewer fetches and pushes them during a run; the exact-commit gate
+# (check-record/1) keeps its subject, preview and record refs under refs/check-record/ in the lead's clone of the repository; neither is an
+# agent push. Only those two namespaces: refs/qargi-x/, refs/check-record-x/ and every other ref stay compared.
+drop_tool_refs() { awk '{ r = ($1 == "local") ? $2 : $3 } r !~ /^refs\/(qargi|check-record)\//'; }
 
 # A snapshot is sorted by the bytes of its lines (LC_ALL=C), whatever the lead's locale: the order of a snapshot never depends on the shell that wrote it, so the
 # snapshots of prepare, verify and apply, and the lifecycle's copies of them, are written and compared in one order.
 snapshot_url_raw() { # url credential-file(optional) -> sorted refs of the remote
   ( [ -z "${2:-}" ] || git_auth_env "$2"
     u=$1; [ -z "${2:-}" ] || u=${1/https:\/\//https://x-access-token@}
-    out=$(timeout 60 git 7>&- ls-remote --heads --tags "$u" 2>/dev/null </dev/null) && printf '%s\n' "$out" | sed 's/^/remote /' | drop_qargi_refs | LC_ALL=C sort || echo "remote unavailable" )
+    out=$(timeout 60 git 7>&- ls-remote --heads --tags "$u" 2>/dev/null </dev/null) && printf '%s\n' "$out" | sed 's/^/remote /' | drop_tool_refs | LC_ALL=C sort || echo "remote unavailable" )
 }
 
 snapshot_raw() { # repo -> sorted refs of the repository and of its remote
-  git -C "$1" for-each-ref --format='local %(refname) %(objectname)' | drop_qargi_refs | LC_ALL=C sort
+  git -C "$1" for-each-ref --format='local %(refname) %(objectname)' | drop_tool_refs | LC_ALL=C sort
   if git -C "$1" remote get-url origin >/dev/null 2>&1; then
     if out=$(timeout 60 git 7>&- -C "$1" ls-remote --heads --tags origin 2>/dev/null </dev/null); then
-      printf '%s\n' "$out" | sed 's/^/remote /' | drop_qargi_refs | LC_ALL=C sort
+      printf '%s\n' "$out" | sed 's/^/remote /' | drop_tool_refs | LC_ALL=C sort
     else
       echo "remote unavailable"
     fi
@@ -1006,7 +1007,7 @@ owned_bases() {
 }
 
 # compare REPO REF AFTER [strict] [ACCEPTED] -> prints each offending change, returns 1 if there is one; each change it accepts is named in
-# the file ACCEPTED, one line each. Refs under refs/qargi/ are not compared (see drop_qargi_refs). A change is accepted, in either phase, when
+# the file ACCEPTED, one line each. Refs under refs/qargi/ and refs/check-record/ are not compared (see drop_tool_refs). A change is accepted, in either phase, when
 #   - the lead's ref journal explains it (journal_steps): a branch or a tag of the repository, or a branch or tag of its origin, moved,
 #     created or deleted by qargi's own verbs (feature finish and park, release and hotfix finish, branch prune, review apply, the
 #     parking branch following develop, a rewrite the lead recorded ...); a peeled tag line of origin (TAG^{}) goes with its tag. A branch
@@ -1031,8 +1032,8 @@ compare() {
   local zero=0000000000000000000000000000000000000000 why=" (not in the lead's ref journal)"
   local -A O=() N=() ACC=()
   local ownf='' pat='' obase=() oans='' plainm=''   # oans: the answers of the run (run_answers), read once; plainm: the one long-lived branch of a plain project
-  while read -r a b c; do case $a in local) O["local $b"]=$c;; remote) if [ "$b" = unavailable ] && [ -z "$c" ]; then uo=1; else O["remote $c"]=$b; fi;; esac; done < <(drop_qargi_refs < "$ref")
-  while read -r a b c; do case $a in local) N["local $b"]=$c;; remote) if [ "$b" = unavailable ] && [ -z "$c" ]; then un=1; else N["remote $c"]=$b; fi;; esac; done < <(drop_qargi_refs < "$aft")
+  while read -r a b c; do case $a in local) O["local $b"]=$c;; remote) if [ "$b" = unavailable ] && [ -z "$c" ]; then uo=1; else O["remote $c"]=$b; fi;; esac; done < <(drop_tool_refs < "$ref")
+  while read -r a b c; do case $a in local) N["local $b"]=$c;; remote) if [ "$b" = unavailable ] && [ -z "$c" ]; then un=1; else N["remote $c"]=$b; fi;; esac; done < <(drop_tool_refs < "$aft")
   if [ "$uo" != "$un" ]; then
     echo "origin could not be asked $([ -n "$un" ] && echo "now" || echo "when the snapshot was taken"): its refs cannot be compared"; bad=1
   fi

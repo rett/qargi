@@ -1733,7 +1733,7 @@ COMMANDS = {
         "summary": "Prepare, verify, close, list and clean a local run, its git without credentials",
         "desc": ("The agent works in a clone whose origin points to a bare copy. The bare copy has no remote, and the clone's origin push URL is disabled. "
                  "The agent runs git through a credential-less wrapper, and "
-                 "verify compares snapshots of the real repository's local refs and origin's heads and tags, excluding refs/qargi/. "
+                 "verify compares snapshots of the real repository's local refs and origin's heads and tags, excluding refs/qargi/ and refs/check-record/. "
                  "Filesystem and network protections depend on the selected runtime. "
                  "See docs/development/architecture.md for accepted differences and runtime protection boundaries."),
         "scripts": ["local.sh"],
@@ -1844,7 +1844,7 @@ COMMANDS = {
                                  "not the stored file of the day: a change of them takes effect on the runs prepared after it. "
                                  "New runs compare against private prepared and attempt snapshots, epoch and phase; RUN/verified, refs.before, started and dispatch.json are diagnostic mirrors. After a passing verify, later verify and clean also accept "
                                  "your fast-forwards of develop and master and of agent|feature|release|hotfix/* branches, and new branches there. Other observed, non-exempt ref differences fail. "
-                                 "For --repo runs, snapshots cover local refs and available origin heads/tags, excluding refs/qargi/. --repo-url observes only the URL's heads/tags. When the remote is unavailable at both observations, verification may pass while remote refs remain unobserved. A change in availability fails the comparison. Transient activity and other destinations require separate evidence. "
+                                 "For --repo runs, snapshots cover local refs and available origin heads/tags, excluding refs/qargi/ and refs/check-record/. --repo-url observes only the URL's heads/tags. When the remote is unavailable at both observations, verification may pass while remote refs remain unobserved. A change in availability fails the comparison. Transient activity and other destinations require separate evidence. "
                                  "Run it on every run before merging any of them. "
                                  "A passing verify saves OUT in <state>/runs/<run id>/ bound to the prepared identity, attempt and generation. Repeated live or --saved verification reuses that copy and advances the private ref snapshot; identical observations consume no history. --saved and review apply --from-saved require the current verified generation. Earlier copies and historical verifications are each bounded to 32 per attempt; a failed save requires re-verification from the run. Legacy inspection warns about its writable snapshots; missing new-schema authority fails closed.\n"
                                  "A run prepared with --medium is also checked as a medium run: before anything is saved, the checks of qargi medium check NAME run on the spec as the returned series holds it "
