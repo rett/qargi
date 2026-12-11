@@ -6,7 +6,7 @@ SCOPE is a hard limit: the SCOPE line of RUN/task.md (beside OUT) when it record
 set by review.sh from the lead's registry), else the manifest's scope[]; a patch outside it fails. The paths of a patch are read as git reads them (patch_paths), and a patch whose paths cannot be read fails.
 A patch file that git am would not read as a mail in mbox format (am_format: an StGit series, which names other files, a Mercurial patch) fails.
 The DONE line that ends RUN/task.md is the check the lead set: a manifest whose done.command is another command fails (a missing done.command is a warning, except in a report-only run, whose manifest the lead writes with an empty one), and so does a task block that does not end with a DONE line (an older or hand-written layout: re-prepare the run), whether the run returns patches, no commits or a report.
-No review or judge overrides a failed check: a manifest with status DONE whose done.exit_code is present and not 0, or with a gates[] entry whose result is `fail`, fails (one reason line each; a BLOCKED manifest may report a red check, and one with no done.exit_code is read as before).
+No review or judge overrides a failed check: a manifest whose status is not BLOCKED and whose done.exit_code is present and not exactly 0 or "0", or with a gates[] entry whose result is `fail`, fails (one reason line each; a BLOCKED manifest may report a red check, and one with no done.exit_code is read as before).
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
 uncommitted is a refusal, never a finished task (untracked files are a warning). The clone is read with lib/local_run.py worktree_changes."""
@@ -82,21 +82,20 @@ def clean_text(t):
     return re.sub(r"[\x00-\x1f\x7f]", " ", str(t))[:80]
 
 def red_problems(man):
-    """The reasons (one line each) a manifest reports a red check of its own as a finished task: a DONE whose done.exit_code is present and not 0, and every gate whose
-    result is `fail`. No review or judge overrides a failed check: a member's own red check stops the take-in, and the member reports BLOCKED instead of DONE.
-    A manifest with no done.exit_code claims no result for its DONE (as before); a BLOCKED manifest reports its red check honestly and is not failed for it."""
+    """The reasons (one line each) a manifest reports a red check of its own as a finished task: a done.exit_code that is present and is not exactly the number 0
+    or the string "0" (1, "1", 0.5, true, "00 " are red: a value that only reads as 0 after a conversion proves no green DONE), and every gate whose result is
+    `fail`. No review or judge overrides a failed check: a member's own red check stops the take-in, and the member reports BLOCKED instead of DONE. The check
+    holds for every status but BLOCKED (DONE, and a status that is no known one, which claims no failure). A manifest with no done.exit_code (or a null one)
+    claims no result for its DONE (as before); a BLOCKED manifest reports its red check honestly and is not failed for it."""
     if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED":
         return []
     reasons = []
     d = man.get("done")
     code = d.get("exit_code") if isinstance(d, dict) else None
-    if str(man.get("status", "")).strip().upper() == "DONE" and code is not None:
-        try:
-            bad = True if isinstance(code, bool) else int(code) != 0
-        except (TypeError, ValueError):
-            bad = True
-        if bad:
-            reasons.append("the manifest reports status DONE, but its done.exit_code is %s (not 0): a member's own red DONE stops the take-in; report BLOCKED instead of DONE" % clean_text(code))
+    if code is not None and not ((type(code) is int and code == 0) or (type(code) is str and code == "0")):
+        status = man.get("status")
+        reasons.append("the manifest reports status %s, but its done.exit_code is %s (not 0): a member's own red DONE stops the take-in; report BLOCKED instead of DONE"
+                       % (clean_text(status) if isinstance(status, str) and status.strip() else "(none)", clean_text(json.dumps(code))))
     for g in man.get("gates") if isinstance(man.get("gates"), list) else []:
         if isinstance(g, dict) and str(g.get("result", "")).strip().lower() == "fail":
             reasons.append("the gate `%s` failed (result fail, exit_code %s): a member's own red gate stops the take-in; report BLOCKED instead of DONE" % (clean_text(g.get("name", "?")), clean_text(g.get("exit_code", "?"))))

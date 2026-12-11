@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""`qargi review check` takes no red check of the member's own for a finished task: a manifest with status DONE whose done.exit_code is present and
-not 0 fails, and so does one with a gates[] entry whose result is `fail`, each with its own reason line. A green manifest passes, a manifest with no
-done.exit_code is read as before, and a BLOCKED manifest may report a red check. Offline. Run: python3 tests/test_review_check_red.py"""
+"""`qargi review check` takes no red check of the member's own for a finished task: a manifest whose status is not BLOCKED and whose done.exit_code is
+present and not exactly the number 0 or the string "0" fails (1, "1", 0.5, true, "00 "; an unknown status too), and so does one with a gates[] entry whose
+result is `fail`, each with its own reason line. A green manifest passes, a manifest with no done.exit_code is read as before, and a BLOCKED manifest may
+report a red check. Offline. Run: python3 tests/test_review_check_red.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, json, os, shutil, subprocess, sys, tempfile, unittest
 
@@ -86,6 +87,43 @@ class RedCheck(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL ")]), 2, out)
 
+    def test_exit_code_that_is_not_exactly_zero_is_red(self):
+        # a value that only reads as 0 after a conversion (int(0.5) is 0, true is 1, "00 " strips and converts to 0) proves no green DONE
+        for code in (1, "1", 0.5, 0.0, True, False, "00 ", " 0", "0 ", "", "zero", [], {}, [0]):
+            with self.subTest(code=code):
+                man = self.manifest()
+                man["done"]["exit_code"] = code
+                rc, out = self.check(man)
+                self.assertEqual(rc, 1, out)
+                lines = [l for l in out.splitlines() if l.startswith("FAIL ") and "done.exit_code is %s (not 0)" % json.dumps(code) in l]
+                self.assertEqual(len(lines), 1, out)
+
+    def test_exit_code_zero_as_number_or_string_is_green(self):
+        for code in (0, "0"):
+            with self.subTest(code=code):
+                man = self.manifest()
+                man["done"]["exit_code"] = code
+                rc, out = self.check(man)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("FAIL", out)
+
+    def test_red_exit_code_fails_under_any_status_but_blocked(self):
+        # the check is not limited to DONE: an unknown status (or none) with a red DONE is no finished task either
+        for status in ("unknown", "done", "Done ", "PASS", "", None):
+            with self.subTest(status=status):
+                man = self.manifest()
+                man["status"] = status
+                man["done"]["exit_code"] = 1
+                rc, out = self.check(man)
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL ") and "done.exit_code is 1 (not 0)" in l]), 1, out)
+        man = self.manifest()
+        del man["status"]
+        man["done"]["exit_code"] = 1
+        rc, out = self.check(man)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("reports status (none), but its done.exit_code is 1", out)
+
     def test_missing_exit_code_is_read_as_before(self):
         man = self.manifest()
         del man["done"]["exit_code"]
@@ -96,6 +134,11 @@ class RedCheck(unittest.TestCase):
         del man2["done"]
         rc, out = self.check(man2)
         self.assertEqual(rc, 0, out)
+        man3 = self.manifest()
+        man3["done"]["exit_code"] = None
+        rc, out = self.check(man3)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
 
     def test_blocked_manifest_may_report_a_red_check(self):
         man = self.manifest()
