@@ -108,6 +108,9 @@ Generator: `qargi generator list|show|lint` only read (GENERATOR_READ) and stay 
 a generator pack of the library, which is protected with the rest of it, or it spends).
 Render: every verb of `qargi render` is refused, and lib/render_verbs.py and lib/render_adapter.py by name: the render gate signs with the lead's gate key, writes
 the lead's intent journal and held receipts (STATE/render-gate, sealed: Gated and GateKeyed below) and runs the broker command of the project's answers.
+Gate: `qargi gate check` only reads a key of the record ledger (GATE_READ) and stays allowed; run, merge, gc-subjects, key and any verb added later are
+refused, and lib/gate.py and lib/gate_merge.py by name when they are the tool's: run signs a record with the lead's gate key and appends it to the lead's
+ledger, merge merges on a passing record, gc-subjects deletes the subject refs of the lead's repository and key reads the lead's key.
 Release: `qargi release publish` (it creates the GitHub release of a tag), `qargi release sign` (it signs the release files with the
 lead's key), `qargi release site` (it commits the built documentation site on the lead's site branch), `qargi release assets` (it runs the
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
@@ -535,6 +538,9 @@ SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
 # render_verbs.py is qargi render (every verb the lead's, read as AREA VERB); render_adapter.py is the broker command it runs, refused by name like
 # the other helpers behind a refused verb
 SCRIPTS = SCRIPTS + ("render_verbs.py", "render_adapter.py")
+# gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
+# or not; a project may have files of those names too
+SCRIPTS, OWN_ONLY = SCRIPTS + ("gate.py", "gate_merge.py"), OWN_ONLY + ("gate.py", "gate_merge.py")
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
@@ -608,6 +614,7 @@ GENERATOR_READ = ("", "list", "show", "lint")                 # the generator ve
 MEDIUM_READ = ("", "list", "show", "check", "lint")           # the medium verbs that only read (lib/medium.py); any verb added later (import, seal, link) changes the pack library
 CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
 ARTIFACT_READ = ("", "check")                                 # the artifact verb open to a member (lib/artifact.py reads no store in a member's run); import, show, list and any verb added later are the lead's
+GATE_READ = ("", "check")                                     # the gate verb open to a member (lib/gate.py check reads a ledger key and writes nothing); run, merge, gc-subjects, key and any verb added later are the lead's
 BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact"}
 ONLINE ="--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
@@ -7363,6 +7370,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["artifact"] + words
     if name == "generator.py":                           # qargi generator VERB runs lib/generator.py VERB: list, show and lint read
         words = ["generator"] + words
+    if name == "gate.py":                                # qargi gate VERB runs lib/gate.py VERB: check reads a ledger key; run, merge, gc-subjects and key are the lead's
+        words = ["gate"] + words
+    if name == "gate_merge.py":                          # the merge behind gate merge: any use of it is the verb
+        words = ["gate", "merge"]
     if name == "render_verbs.py":                        # qargi render VERB runs lib/render_verbs.py VERB: every verb is the lead's
         words = ["render"] + words
     if name == "render_adapter.py":                      # the broker command of the render gate: any use of it is the lead's
@@ -7487,6 +7498,12 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # check reads a pointer and, in a member's run, no store; import, show, list and any verb added later write or read the lead's store (through xargs the verb comes from the input)
         return OwnReason("qargi artifact %s is the lead's: it writes or reads the lead's artifact store (STATE/artifacts), which a member never reads (qargi artifact check "
                          "of a pointer in your clone is allowed, but not through xargs); report the file in your task output and the lead imports it" % (verb or "(no verb)"))
+    if area == "gate" and (via_xargs or verb not in GATE_READ):
+        # check verifies a key and writes nothing; run signs with the lead's gate key and appends to the lead's ledger, merge moves a long-lived branch,
+        # gc-subjects deletes refs of the lead's repository and key reads the lead's key (through xargs the verb comes from the input)
+        return OwnReason("qargi gate %s is the lead's: run signs a check record with the lead's gate key and appends it to the lead's ledger, merge merges on a "
+                         "passing record, gc-subjects deletes subject refs and key reads the lead's key (qargi gate check only reads and is allowed, but not "
+                         "through xargs); report in your task output the checks you ran and the tree they passed on" % (verb or "(no verb)"))
     if area == "render":
         # every verb of the render gate is the lead's: it signs with the lead's gate key, writes the lead's intent journal and held receipts (STATE/render-gate),
         # runs the broker command of the project's answers and spends under the owner's envelope; a verb added later is too

@@ -6,7 +6,7 @@
 # writes nothing), a fail, a SIGTERM that leaves the pending record only (no fail of the gate's own, no status line) and is then
 # settled by the next run and by gc-subjects, a damaged fresh clone that is an aborted run (error, exit 1), the test switch that makes the
 # overlay probe fail (QARGI_GATE_TEST_NO_OVERLAY=1, where unprivileged namespaces work), --remote and merge refused as usage errors
-# while lib/gate_refs.py and lib/gate_merge.py are absent. Offline, hermetic.
+# while lib/gate_refs.py and lib/gate_merge.py are absent, and the guard: a member may run gate check only. Offline, hermetic.
 # Run: bash tests/test_gate.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -167,5 +167,20 @@ if [ ! -f "$ROOT/lib/gate_merge.py" ]; then
 else
   echo "skip merge refusal: lib/gate_merge.py is present"
 fi
+
+# --- 12. the guard: a member runs gate check only
+guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | HOME=$T/gh QARGI_CONF=$T/gc "$Q" __guard >"$T/g" 2>&1; }
+mkdir -p "$T/gh" "$T/gc"
+gok=1; for c in "qargi gate check --repo . --checks c" "qargi gate check --repo r --commit HEAD --checks c --remote origin" "qargi gate --help" \
+               "python3 -I $ROOT/lib/gate.py check --repo ."; do
+  guard "$c" || { gok=0; no "the guard refused: $c ($(cat "$T/g"))"; }; done
+[ "$gok" = 1 ] && ok "the guard allows gate check"
+gok=1; for c in "qargi gate run --repo . --checks c" "qargi gate merge --repo . -- true" "qargi gate gc-subjects --repo ." "qargi gate key" \
+               "qargi gate run --help" "/opt/q/bin/qargi gate run" "echo run | xargs qargi gate" "echo x | xargs qargi gate check" "v=run; qargi gate \$v" \
+               "python3 -I $ROOT/lib/gate.py run --repo ." "python3 $ROOT/lib/gate.py key" "python3 -I $ROOT/lib/gate_merge.py" "bash -c 'qargi gate run'"; do
+  if guard "$c"; then gok=0; no "the guard allowed: $c"
+  elif ! grep -q 'member-lead-verb' "$T/g"; then gok=0; no "refused without its code: $c ($(cat "$T/g"))"; fi
+done
+[ "$gok" = 1 ] && ok "the guard refuses gate run, merge, gc-subjects and key (member-lead-verb), by name and through xargs"
 
 exit "$fail"
