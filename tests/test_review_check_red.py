@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """`qargi review check` takes no red check of the member's own for a finished task: a manifest whose status is not BLOCKED and whose done.exit_code is
-present and not exactly the number 0 or the string "0" fails (1, "1", 0.5, true, "00 "; an unknown status too), and so does one with a gates[] entry whose
-result is `fail`, each with its own reason line. A green manifest passes, a manifest with no done.exit_code is read as before, and a BLOCKED manifest may
-report a red check, with a NOTE that review apply refuses its patches (a status that is no known one: a WARN). Offline.
+present and not exactly the number 0 or the string "0" fails (1, "1", 0.5, true, "00 "; an unknown status too), and so does one with a gates[] entry that
+is not an object whose result is exactly `pass` or `not run` and whose exit_code, when given, is exactly 0 (`failed`, `error`, a pass with exit code 1, no
+result), and one whose done or gates is of the wrong type, each with its own reason line. A green manifest passes, a manifest with no done.exit_code is read
+as before, and a BLOCKED manifest may report a red or malformed check, with a NOTE that review apply refuses its patches (a status that is no known one: a
+WARN). Offline.
 Run: python3 tests/test_review_check_red.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, json, os, shutil, subprocess, sys, tempfile, unittest
@@ -79,6 +81,72 @@ class RedCheck(unittest.TestCase):
         lines = [l for l in out.splitlines() if l.startswith("FAIL ") and "gate `shellcheck` failed" in l]
         self.assertEqual(len(lines), 1, out)
         self.assertNotIn("done.exit_code", out)
+
+    def test_gate_that_is_not_exactly_green_is_red(self):
+        # contract/write.md: result pass|fail|not run. Any other word, a pass with a red exit code, no result, or an entry that is no object proves no green gate
+        for gate in ({"name": "g", "result": "failed", "exit_code": 1}, {"name": "g", "result": "error", "exit_code": 0},
+                     {"name": "g", "result": "pass", "exit_code": 1}, {"name": "g", "exit_code": 2}, {"name": "g", "result": "PASS", "exit_code": 0},
+                     {"name": "g", "result": " pass", "exit_code": 0}, {"name": "g", "result": "skipped"}, {"name": "g", "result": "pass", "exit_code": 0.0},
+                     {"name": "g", "result": "pass", "exit_code": "00"}, {"name": "g", "result": "pass", "exit_code": False},
+                     {"name": "g", "result": "not run", "exit_code": 3}, {"name": "g", "result": None}, {"name": "g", "result": ["pass"]}):
+            with self.subTest(gate=gate):
+                man = self.manifest()
+                man["gates"].append(gate)
+                rc, out = self.check(man)
+                self.assertEqual(rc, 1, out)
+                lines = [l for l in out.splitlines() if l.startswith("FAIL ") and "the gate `g` " in l and "report BLOCKED instead of DONE" in l]
+                self.assertEqual(len(lines), 1, out)
+        for entry in ("pass", 0, None, ["pass"]):
+            with self.subTest(entry=entry):
+                man = self.manifest()
+                man["gates"].append(entry)
+                rc, out = self.check(man)
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL ") and "the gate 1 is %s, not an object" % json.dumps(entry) in l]), 1, out)
+
+    def test_gate_that_passed_or_was_not_run_is_green(self):
+        for gate in ({"name": "g", "result": "pass", "exit_code": 0}, {"name": "g", "result": "pass", "exit_code": "0"}, {"name": "g", "result": "pass"},
+                     {"name": "g", "result": "pass", "exit_code": None}, {"name": "g", "result": "not run", "exit_code": None}, {"name": "g", "result": "not run"}):
+            with self.subTest(gate=gate):
+                man = self.manifest()
+                man["gates"].append(gate)
+                rc, out = self.check(man)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("FAIL", out)
+
+    def test_done_or_gates_of_the_wrong_type_is_red(self):
+        for done in ([{"exit_code": 1}], [], "0", 0, True):
+            with self.subTest(done=done):
+                man = self.manifest()
+                man["done"] = done
+                rc, out = self.check(man)
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL ") and "its done is %s, not an object" % json.dumps(done) in l]), 1, out)
+        for gates in ({"lint": {"result": "fail", "exit_code": 1}}, {}, "pass", 0):
+            with self.subTest(gates=gates):
+                man = self.manifest()
+                man["gates"] = gates
+                rc, out = self.check(man)
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL ") and "its gates is %s, not a list" % json.dumps(gates) in l]), 1, out)
+        man = self.manifest()
+        del man["gates"]
+        rc, out = self.check(man)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
+        man["gates"] = []
+        rc, out = self.check(man)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
+
+    def test_blocked_manifest_may_report_a_malformed_check(self):
+        man = self.manifest()
+        man["status"] = "BLOCKED"
+        man["done"] = [{"exit_code": 1}]
+        man["gates"] = [{"name": "g", "result": "failed", "exit_code": 1}, "x"]
+        rc, out = self.check(man)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
 
     def test_red_done_and_red_gate_each_get_their_own_line(self):
         man = self.manifest()

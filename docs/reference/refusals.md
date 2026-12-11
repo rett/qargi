@@ -75,7 +75,8 @@ compares them with that page.
 | [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
 | [`finish-develop-behind-origin`](#finish-develop-behind-origin) | feature | 1 | live | feature finish merges into develop only when develop holds what origin/develop holds |
 | [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
-| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify runs the suite and records a result only on a checkout whose tree it established |
+| [`finish-graft-file`](#finish-graft-file) | feature | 1 | live | feature finish takes its steps only in a repository that has no graft file |
+| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify and release verify run the suite and record a result only on a checkout whose tree they established |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
@@ -456,11 +457,11 @@ compares them with that page.
 ### finish-suite-unproven
 
 - Rule: feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges.
-- Why: a pass counts only for the exact tree it ran on, and a failed step stops the run: a run that failed, ran at another head, ran another test command or another verify.environment, or no run at all, is no evidence for the merge, and the record the finish carries to develop must be the very pass it checked.
+- Why: a pass counts only for the exact tree it ran on, and a failed step stops the run: a run that failed, ran at another head, ran another test command or another verify.environment, a pass whose record holds no tree (an older qargi wrote it, so it shows no tree the suite ran on), or no run at all, is no evidence for the merge, and the record the finish carries to develop must be the very pass it checked.
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `head` (sha).
 - Message: `{verb}: the whole-suite record of {branch} is no pass at the feature head {head}; this run moved nothing`
-- Next, for a lead: run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head
+- Next, for a lead: run qargi feature verify NAME on the head and let it pass (a record with no tree is verified again too), then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head
 
 ### finish-develop-behind-origin
 
@@ -480,10 +481,19 @@ compares them with that page.
 - Message: `{verb}: the verified feature head {head} of {branch} has a replace ref; this run moved nothing`
 - Next, for a lead: find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again
 
+### finish-graft-file
+
+- Rule: feature finish takes its steps only in a repository that has no graft file.
+- Why: a graft file (info/grafts) changes the parents git reads for a commit even with replace objects off: the ancestry check, which reads the stored commits, would find develop in a feature head that does not hold it, and the merge into develop would drop what develop gained while its tree is still the tree the suite passed on.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref).
+- Message: `{verb}: the repository has a graft file, which changes the parents git reads for {branch} and develop; this run moved nothing`
+- Next, for a lead: find who made the graft file (git rev-parse --git-path info/grafts) and why, then remove it or convert it with git replace --convert-graft-file (finish reads the stored commits with replace objects off), and run {verb} again
+
 ### verify-tree-unknown
 
-- Rule: feature verify runs the suite and records a result only on a checkout whose tree it established.
-- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would let feature finish merge a tree the suite never ran on.
+- Rule: feature verify and release verify run the suite and record a result only on a checkout whose tree they established.
+- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would stand for a tree the suite never ran on (feature finish would merge it, a release would be cut from it).
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `cause` (enum:checkout-changed,status-failed,tree-unread).
 - Message: `{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded`

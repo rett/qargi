@@ -878,7 +878,7 @@ run_suite_logged() {
     esac
   fi
   # a pass counts only for the tree it ran on: a run whose tree is not established is not run and records nothing (feature finish would otherwise merge a tree the suite
-  # never ran on). Records written before records held a tree keep the fallback of feature finish (the tree of their head); a new verify never writes one.
+  # never ran on). feature finish refuses a pass that holds no tree (finish-suite-unproven), so a record of an older qargi is verified again.
   if [ -n "$cause" ]; then
     SUITE_TREE=''
     case $cause in
@@ -888,7 +888,7 @@ run_suite_logged() {
     esac
     # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
     REFUSE_MORE+="; the suite was not run and no record was written${ENV_WAIVE:+. The waiver token was spent}"
-    refuse verify-tree-unknown verb="feature verify" branch="$HIST_BRANCH" cause="$cause"
+    refuse verify-tree-unknown verb="${HIST_VERB:-feature verify}" branch="$HIST_BRANCH" cause="$cause"   # the calling verb (history_prepare): feature verify or release verify
   fi
   # The suite and the gates run with GIT_NO_REPLACE_OBJECTS=1: the launcher sets it in the environment it builds (the readback has it in env_names and env_forced) and warns
   # when verify.environment sets it to another value or passes it through; without the launcher run_suite_cmd sets it.

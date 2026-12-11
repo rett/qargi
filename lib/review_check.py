@@ -82,24 +82,48 @@ def done_problem(man, out):
 def clean_text(t):
     return re.sub(r"[\x00-\x1f\x7f]", " ", str(t))[:80]
 
+GATE_RESULTS = ("pass", "not run")   # contract/write.md: gates[] {result pass|fail|not run}; only these two claim no failure
+
+def exactly_zero(code):
+    """True when an exit code is exactly the number 0 or the string "0" (0.5, 0.0, true, false, "00", " 0" are not: a value that only reads as 0 after a
+    conversion proves no green check)."""
+    return (type(code) is int and code == 0) or (type(code) is str and code == "0")
+
 def red_problems(man):
-    """The reasons (one line each) a manifest reports a red check of its own as a finished task: a done.exit_code that is present and is not exactly the number 0
-    or the string "0" (1, "1", 0.5, true, "00 " are red: a value that only reads as 0 after a conversion proves no green DONE), and every gate whose result is
-    `fail`. No review or judge overrides a failed check: a member's own red check stops the take-in, and the member reports BLOCKED instead of DONE. The check
-    holds for every status but BLOCKED (DONE, and a status that is no known one, which claims no failure). A manifest with no done.exit_code (or a null one)
-    claims no result for its DONE (as before); a BLOCKED manifest reports its red check honestly and is not failed for it."""
+    """The reasons (one line each) a manifest reports a red check of its own, or a malformed one, as a finished task: a done.exit_code that is present and is not
+    exactly 0 (exactly_zero), a `done` that is present and not an object, a `gates` that is present and not a list, and every gate that is not an object whose
+    result is exactly `pass` or `not run` (contract/write.md) and whose exit_code, when present, is exactly 0 (`failed`, `error`, `PASS`, no result, `pass`
+    with exit code 1 are red: a malformed value proves no green check). No review or judge overrides a failed check: a member's own red check stops the take-in,
+    and the member reports BLOCKED instead of DONE. The check holds for every status but BLOCKED (DONE, and a status that is no known one, which claims no
+    failure). A manifest with no done, no done.exit_code or no gates (or a null one) claims no result for it (as before); a BLOCKED manifest reports its red
+    check honestly and is not failed for it."""
     if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED":
         return []
     reasons = []
+    status = man.get("status")
+    st = clean_text(status) if isinstance(status, str) and status.strip() else "(none)"
     d = man.get("done")
+    if d is not None and not isinstance(d, dict):
+        reasons.append("the manifest reports status %s, but its done is %s, not an object: a malformed DONE proves no green check; report BLOCKED instead of DONE"
+                       % (st, clean_text(json.dumps(d))))
     code = d.get("exit_code") if isinstance(d, dict) else None
-    if code is not None and not ((type(code) is int and code == 0) or (type(code) is str and code == "0")):
-        status = man.get("status")
+    if code is not None and not exactly_zero(code):
         reasons.append("the manifest reports status %s, but its done.exit_code is %s (not 0): a member's own red DONE stops the take-in; report BLOCKED instead of DONE"
-                       % (clean_text(status) if isinstance(status, str) and status.strip() else "(none)", clean_text(json.dumps(code))))
-    for g in man.get("gates") if isinstance(man.get("gates"), list) else []:
-        if isinstance(g, dict) and str(g.get("result", "")).strip().lower() == "fail":
-            reasons.append("the gate `%s` failed (result fail, exit_code %s): a member's own red gate stops the take-in; report BLOCKED instead of DONE" % (clean_text(g.get("name", "?")), clean_text(g.get("exit_code", "?"))))
+                       % (st, clean_text(json.dumps(code))))
+    gates = man.get("gates")
+    if gates is not None and not isinstance(gates, list):
+        reasons.append("the manifest reports status %s, but its gates is %s, not a list: a malformed gate list proves no green check; report BLOCKED instead of DONE"
+                       % (st, clean_text(json.dumps(gates))))
+    for i, g in enumerate(gates if isinstance(gates, list) else []):
+        if not isinstance(g, dict):
+            reasons.append("the gate %d is %s, not an object: a malformed gate proves no green check; report BLOCKED instead of DONE" % (i, clean_text(json.dumps(g))))
+            continue
+        result, gcode = g.get("result"), g.get("exit_code")
+        if result in GATE_RESULTS and (gcode is None or exactly_zero(gcode)):
+            continue
+        what = "failed" if result == "fail" else "is red"
+        reasons.append("the gate `%s` %s (result %s, exit_code %s; a green gate is result pass or not run, its exit_code 0 when given): a member's own red gate stops the take-in; report BLOCKED instead of DONE"
+                       % (clean_text(g.get("name", "?")), what, clean_text(json.dumps(result)), clean_text(json.dumps(gcode))))
     return reasons
 
 # a run directory (RUN_DIR) was given where OUT (RUN_DIR/out) is meant: use its out directory, unless the directory is an OUT itself

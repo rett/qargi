@@ -139,8 +139,16 @@ why='proof line: none (the verify record has no tree (verify again with this qar
 $F finish lg > "$T/plan" 2>&1; $F finish lg --dry-run > "$T/dry" 2>&1
 grep -qxF "$why" "$T/plan" && grep -qxF "$why" "$T/dry" && ok "a legacy record: the plan and the dry run say exactly why there is no line" || no "legacy why: $(cat "$T/plan" "$T/dry")"
 [ "$(jq -r '.lines[] | select(.label == "proof") | .value' "$T/s/plans/$(tok < "$T/plan").json")" = "$(digest '' | cut -c1-40)" ] && ok "the token then binds the empty claim" || no "empty claim label"
+# a pass counts only for the tree it ran on: the apply refuses a record that holds no tree (finish-suite-unproven) and says to verify again, nothing merged or pushed
 finish lg
-[ "$frc" = 0 ] && [ "$(git -C "$R" log -1 --format=%s "$MERGE")" = "Merge branch 'feature/lg' into develop" ] && ! body "$MERGE" | grep -q 'qargi-proof' && [ "$(git -C "$R" rev-parse "$MERGE^2")" = "$(git -C "$T/origin.git" rev-parse "$MERGE^2")" ] \
+[ "$frc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"finish-suite-unproven","exit":1,"verb":"feature finish"' "$T/apply" && grep -q 'holds no tree .*verify again (qargi feature verify lg)' "$T/apply" \
+  && [ "$MERGE" = "$P1" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$P1" ] \
+  && ok "and its apply is refused (finish-suite-unproven), saying to verify again: develop here and on origin as they were" || no "legacy apply: rc=$frc $(cat "$T/apply")"
+# a record qargi does not stand behind for the line (malformed time), and that is still a pass at the head with its tree: the plan names no line and the finish lands
+$F verify lg >/dev/null 2>&1
+jq '.at = "unknown"' "$(rec feature_lg)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_lg)"
+finish lg
+[ "$PLINE" = 'none (the verify record is malformed)' ] && [ "$frc" = 0 ] && [ "$(git -C "$R" log -1 --format=%s "$MERGE")" = "Merge branch 'feature/lg' into develop" ] && ! body "$MERGE" | grep -q 'qargi-proof' && [ "$(git -C "$R" rev-parse "$MERGE^2")" = "$(git -C "$T/origin.git" rev-parse "$MERGE^2")" ] \
   && ok "the finish merges with the subject and no line" || no "legacy finish: rc=$frc $(cat "$T/apply")"
 [ "$(reader "$P1" "$MERGE")" != "proof=true proof_tree=$(git -C "$R" rev-parse "$MERGE^{tree}") proof_reason=ok " ] && ok "and the reader does not accept it" || no "reader accepted a merge with no line"
 feat tm
@@ -209,6 +217,14 @@ feat_hook sh 'echo changed-by-hook >> VERSION; git add VERSION' pre
 notree sh "a hook that stages a change, after a clean pass" checkout-changed
 feat_hook ix 'echo garbage > "$(git rev-parse --git-path index)"'
 notree ix "a hook that leaves an index git cannot read (git status fails)" status-failed
+# release verify runs the same check (run_suite_logged): its refusal names release verify, the verb that was run, and it writes no record either
+rm -f "$T/suite-ran"; cp "$(rec develop)" "$T/drec0"
+printf '#!/bin/sh\necho changed-by-hook >> VERSION\n' > "$R/.git/hooks/post-checkout"; chmod +x "$R/.git/hooks/post-checkout"
+vout=$($REL verify 0.2.0 2>&1); vrc=$?
+rm -f "$R/.git/hooks/post-checkout"
+[ "$vrc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"verify-tree-unknown","exit":1,"verb":"release verify"' <<<"$vout" && grep -q '"detail":"[^"]*cause=checkout-changed' <<<"$vout" \
+  && grep -q 'refused \[verify-tree-unknown\] release verify: ' <<<"$vout" && ! grep -q 'feature verify' <<<"$vout" && [ ! -e "$T/suite-ran" ] && cmp -s "$T/drec0" "$(rec develop)" \
+  && ok "release verify on a checkout a hook changed: refused as release verify (verify-tree-unknown, checkout-changed), the suite not run, develop's record as it was" || no "release verify hook: rc=$vrc $vout"
 setcmd 'bash tests/run.sh -j 3'
 
 # --- 10. a hook that edits a field of the claim and keeps the five-line shape: the merge is made with the subject alone
@@ -222,10 +238,11 @@ rm -f "$R/.git/hooks/prepare-commit-msg"
 [ "$(git -C "$R" rev-parse "$MERGE^{tree}")" = "$(git -C "$R" rev-parse "$MERGE^2^{tree}")" ] && [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] && ok "with the tree of the feature, and the reader declines it" || no "field hook merge: $(reader "$P1" "$MERGE")"
 [ -z "$(find "$T/s" -maxdepth 1 -name 'proof-msg.*')" ] && ok "no message file is left" || no "message file left"
 
-# --- 11. no claim planned (a legacy record) and a hook that introduces a valid claim: it is removed before anything is published
+# --- 11. no claim planned (a pass at the head with its tree, whose time is malformed, so qargi stands behind no line) and a hook that introduces a valid claim: it
+# is removed before anything is published. (A record with no tree plans no line either, and its apply is refused: section 6.)
 feat lh
-lhline=$($F finish lh 2>&1 | sed -n 's/^proof line: //p')   # the claim lh would have planned, before its record loses its tree
-jq 'del(.tree)' "$(rec feature_lh)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_lh)"
+lhline=$($F finish lh 2>&1 | sed -n 's/^proof line: //p')   # the claim lh would have planned, before its record's time is made malformed
+jq '.at = "unknown"' "$(rec feature_lh)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_lh)"
 printf '#!/bin/sh\nprintf "%%s\\n\\n%%s\\n\\n%%s\\n" "Merge branch '"'"'feature/lh'"'"' into develop" "%s" "%s" > "$1"\n' "$lhline" "$CLAIM" > "$R/.git/hooks/prepare-commit-msg"; chmod +x "$R/.git/hooks/prepare-commit-msg"
 finish lh
 rm -f "$R/.git/hooks/prepare-commit-msg"
@@ -239,7 +256,7 @@ rm -f "$R/.git/hooks/prepare-commit-msg"
   && ok "the claim the hook wrote is one the reader accepts (the control), and the subject alone that finish published is declined" || no "control: [$lhline] $(reader "$P1" "$ctl" "$T/o2.git") $(reader "$P1" "$MERGE")"
 # ordinary messages stay as git made them: a subject, and a subject with a merge.log shortlog
 feat ls
-jq 'del(.tree)' "$(rec feature_ls)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_ls)"
+jq '.at = "unknown"' "$(rec feature_ls)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_ls)"   # no line planned
 finish ls
 [ "$frc" = 0 ] && ! grep -q 'the claim in the merge message' "$T/apply" && [ "$(git -C "$R" log -1 --format=%s "$MERGE")" = "Merge branch 'feature/ls' into develop" ] && body "$MERGE" | grep -q '^\* ' \
   && ok "with no claim and no hook the message (with its merge.log shortlog) is left as git made it" || no "legacy plain: rc=$frc [$(body "$MERGE")]"
@@ -251,7 +268,7 @@ tip=$MERGE; [ "$(git -C "$R" cat-file commit "$tip" | grep -c '^\[qargi-proof\] 
 $F start nop >/dev/null 2>&1
 [ "$(git -C "$R" rev-parse feature/nop)" = "$tip" ] && ok "(setup) the feature is at develop's head" || no "(setup) feature/nop is not at the tip"
 $F verify nop >/dev/null 2>&1
-jq 'del(.tree)' "$(rec feature_nop)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_nop)"
+jq '.at = "unknown"' "$(rec feature_nop)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_nop)"   # a record that plans no line (its time malformed)
 finish nop
 [ "$frc" = 0 ] && ! grep -q 'the claim in the merge message' "$T/apply" && [ "$MERGE" = "$tip" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$tip" ] && [ "$(git -C "$R" rev-parse develop)" = "$tip" ] \
   && ok "a no-op finish keeps the existing tip with its proof line and completes" || no "no-op finish: rc=$frc $(cat "$T/apply") develop=$(git -C "$R" rev-parse develop)"
