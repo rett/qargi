@@ -2,7 +2,8 @@
 """`qargi review check` takes no red check of the member's own for a finished task: a manifest whose status is not BLOCKED and whose done.exit_code is
 present and not exactly the number 0 or the string "0" fails (1, "1", 0.5, true, "00 "; an unknown status too), and so does one with a gates[] entry whose
 result is `fail`, each with its own reason line. A green manifest passes, a manifest with no done.exit_code is read as before, and a BLOCKED manifest may
-report a red check. Offline. Run: python3 tests/test_review_check_red.py"""
+report a red check, with a NOTE that review apply refuses its patches (a status that is no known one: a WARN). Offline.
+Run: python3 tests/test_review_check_red.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, json, os, shutil, subprocess, sys, tempfile, unittest
 
@@ -148,6 +149,23 @@ class RedCheck(unittest.TestCase):
         rc, out = self.check(man)
         self.assertEqual(rc, 0, out)
         self.assertNotIn("FAIL", out)
+        # it passes as the record of a failed task, and the check says that review apply refuses its patch (tests/test_review.sh applies it)
+        notes = [l for l in out.splitlines() if l.startswith("NOTE the manifest says status BLOCKED, not DONE") and "review apply refuses to apply its 1 patch(es)" in l]
+        self.assertEqual(len(notes), 1, out)
+        self.assertNotIn("WARN the manifest says status", out)
+
+    def test_unknown_status_with_a_green_done_warns_that_apply_refuses_it(self):
+        man = self.manifest()
+        man["status"] = "finished"
+        rc, out = self.check(man)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
+        self.assertIn("WARN the manifest says status finished, not DONE: review check records the run, but review apply refuses", out)
+
+    def test_done_manifest_says_nothing_of_apply(self):
+        rc, out = self.check(self.manifest())
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("not DONE", out)
 
 
 if __name__ == "__main__":

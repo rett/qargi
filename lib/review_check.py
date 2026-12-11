@@ -7,6 +7,7 @@ set by review.sh from the lead's registry), else the manifest's scope[]; a patch
 A patch file that git am would not read as a mail in mbox format (am_format: an StGit series, which names other files, a Mercurial patch) fails.
 The DONE line that ends RUN/task.md is the check the lead set: a manifest whose done.command is another command fails (a missing done.command is a warning, except in a report-only run, whose manifest the lead writes with an empty one), and so does a task block that does not end with a DONE line (an older or hand-written layout: re-prepare the run), whether the run returns patches, no commits or a report.
 No review or judge overrides a failed check: a manifest whose status is not BLOCKED and whose done.exit_code is present and not exactly 0 or "0", or with a gates[] entry whose result is `fail`, fails (one reason line each; a BLOCKED manifest may report a red check, and one with no done.exit_code is read as before).
+A series whose manifest does not say status DONE is checked as any other (a BLOCKED one with a NOTE, a status that is no known one with a WARN), and review apply never applies it.
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
 uncommitted is a refusal, never a finished task (untracked files are a warning). The clone is read with lib/local_run.py worktree_changes."""
@@ -587,6 +588,13 @@ if dp:
     (F if dp[0] == "FAIL" else W)(dp[1])
 for why in red_problems(man):
     F(why)
+# review apply takes in only a series whose verified manifest says status DONE (that string): a BLOCKED run passes this check as the record of a failed task, and
+# its patches are never applied; a status that is no known one is a warning, as apply refuses that series too
+if man and man.get("status") != "DONE":
+    st = man.get("status")
+    shown = clean_text(st) if isinstance(st, str) and st.strip() else "(none)"
+    (N if st == "BLOCKED" else W)("the manifest says status %s, not DONE: review check records the run, but review apply refuses to apply its %d patch(es) "
+                                   "(only a series whose verified manifest says DONE is taken in)" % (shown, n))
 
 if man:
     commits = man.get("commits", [])

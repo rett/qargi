@@ -4,7 +4,8 @@
 #
 #   review.sh check OUT [--allow-empty] [--lead]                     checks a member's output (RUN_DIR/out, or the run directory) with review_check.py; the
 #       registered run's class is validated before the lead's lease is renewed
-#   review.sh apply RUN_DIR [--branch BRANCH] [--project P]   agent/<slug> at the run's base with the patches applied
+#   review.sh apply RUN_DIR [--branch BRANCH] [--project P]   agent/<slug> at the run's base with the patches applied; only a run whose manifest, in the
+#       copy local verify saved, says status DONE (a BLOCKED run passes review check, as the record of a failed task, and is never applied)
 #   review.sh apply --from-saved ID [--branch BRANCH] [--project P]
 #       the same from the copy `local verify` saved of the run when it passed ($QARGI_STATE/runs/ID: its OUT, its snapshots, its record),
 #       for a run whose directory is gone (a reboot that emptied a tmpfs); the same checks: review check of the saved OUT, local verify
@@ -120,6 +121,17 @@ same_as_copy() {
   for p in "${sac[@]}"; do
     cmp -s -- "$p" "$AP/patches/${p##*/}" || fail "${p##*/} of $2 is not the copy made before verify: $VSTAY"
   done
+}
+# manifest_done OUT LABEL STAY -> the manifest.json of OUT says status DONE (that string, exactly); else it refuses (exit 1, nothing applied; the message ends
+# with STAY, what the refusal leaves). review check passes a BLOCKED run, whose report is the honest record of a failed task, and a manifest whose status is no
+# known one, but no review or judge overrides a failed check: a series whose manifest does not say DONE is never applied. apply asks it of the run's OUT before
+# local verify (a refusal there leaves the run unverified) and of the lead-owned copy verify saved, whose answer decides. A rule with no code of its own in
+# lib/refusals.json yet, so it is a fail (not counted as an unclassified die by tests/refusal-sites.txt) until one is added.
+manifest_done() {
+  local st
+  st=$(jq -r 'if type == "object" and (.status | type) == "string" then .status | gsub("[[:cntrl:]]"; " ") | .[0:40] else "" end' "$1/manifest.json" 2>/dev/null) || st=''
+  [ "$st" = DONE ] \
+    || fail "the manifest of $2 says status ${st:-(none, or the manifest cannot be read)}, not DONE: only a series whose verified manifest says DONE is applied (a BLOCKED run is recorded, never taken in); $3"
 }
 # scrub_first_lines TEXT -> the first three non-empty lines of TEXT on one line, joined with ' | ', control characters dropped, at most 300 characters
 scrub_first_lines() {
@@ -845,6 +857,7 @@ case $verb in
     reg_load; reg_val rcl "$RUN" closed; [ -z "$rcl" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
     WIDENED=$(widened_of "$RUN") || fail "nothing was applied"   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
     QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses $SRC/out: nothing was applied"
+    manifest_done "$SRC/out" "$SRC/out" "nothing was applied"   # asked again below of the copy verify saves, whose answer decides
     # The patches are the files of out/patches, copied once into a directory of the lead's own (the run directory is a member's to write, and a member's process
     # may still be alive): the hash of the series, the scrub and git am all read that copy, so what was scrubbed is what is applied. A link that took the place of a
     # file in the meantime is copied as a link and refused. Read as a list, so a name with a space or a newline in it stays one name. The product is listed once,
@@ -879,15 +892,20 @@ case $verb in
       # that run, not this private copy.
       env -u QARGI_MEMBER_RUN QARGI_SCOPE_WIDENED="$WIDENED" python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses the accepted saved output: $VSTAY"
       same_as_copy "$SRC/out/patches" "the accepted saved output"
+      VOUT=$SRC/out VLABEL="the accepted saved output $SRC/out"
     elif [ -n "$SAVED" ]; then
       same_as_copy "$SRC/out/patches" "the saved copy $SRC"   # checked above, and verify --saved does not write it
+      VOUT=$SRC/out VLABEL="the saved copy $SRC/out"
     else
       sv=$DA_STATE/runs/$appid
       [ -d "$sv" ] && [ ! -L "$sv" ] && [ "$(stat -c %d:%i -- "$sv" 2>/dev/null)" != "$svid" ] \
         || fail "local verify made no saved copy of $RUN to compare with the copy made before verify: $VSTAY"
       QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$sv/out" || fail "review check refuses the saved copy $sv/out: $VSTAY"
       same_as_copy "$sv/out/patches" "the saved copy $sv"
+      VOUT=$sv/out VLABEL="the saved copy $sv/out"
     fi
+    # the lead-owned copy whose series is applied below (the one way to apply_series passes here) says DONE: a BLOCKED run is never taken in
+    manifest_done "$VOUT" "$VLABEL" "$VSTAY"
     # the repository, the slug and the base are the lead's registry's (looked up by real path, so ./run and run/ are the same run), never the run directory's own files
     reg_load
     if [ -n "$SAVED" ]; then reg_record "$RUN" || exit 1; else run_record "$RUN" || exit 1; fi
