@@ -326,22 +326,22 @@ full | par | 300 | 29 | python3 tests/test_check_record.py | lib/check_record.py
 full | par | 300 | 36 | python3 tests/test_check_record_verifier.py | tests/conformance/check-record/verify-record.py tests/conformance/check-record/keys/*
 full | par | 300 | 16 | bash tests/test_gate.sh | lib/gate*.py lib/check_record.py lib/commands.py bin/qargi lib/guard.py
 # The conformance suite, one full-tier step for each group (its fixtures need bwrap and user namespaces; a sandbox fixture that is skipped where bwrap passes its probe fails the step), then the run against a second implementation, which skips and passes while GATE_SECOND_IMPL is unset.
-full | par | 300 | 17 | bash tests/test_check_record_conformance.sh qargi C | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 13 | bash tests/test_check_record_conformance.sh qargi D | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 10 | bash tests/test_check_record_conformance.sh qargi K | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 47 | bash tests/test_check_record_conformance.sh qargi R | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 6 | bash tests/test_check_record_conformance.sh qargi P | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 20 | bash tests/test_check_record_conformance.sh qargi W | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 16 | bash tests/test_check_record_conformance.sh qargi G | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 33 | bash tests/test_check_record_conformance.sh qargi L | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 14 | bash tests/test_check_record_conformance.sh qargi S | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 26 | bash tests/test_check_record_conformance.sh qargi T | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 59 | bash tests/test_check_record_conformance.sh qargi Z | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 33 | bash tests/test_check_record_conformance.sh qargi N | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 75 | bash tests/test_check_record_conformance.sh qargi O | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 5 | bash tests/test_check_record_conformance.sh qargi Y | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 29 | bash tests/test_check_record_conformance.sh qargi V | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 50 | bash tests/test_check_record_conformance.sh qargi M | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 10 | bash tests/test_check_record_conformance.sh qargi X | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 15 | bash tests/test_check_record_conformance.sh qargi Q | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 1 | bash tests/test_check_record_conformance.sh second all | tests/conformance/check-record/*
+full | par | 300 | 17 | bash tests/test_check_record_conformance.sh C | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 13 | bash tests/test_check_record_conformance.sh D | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 10 | bash tests/test_check_record_conformance.sh K | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 47 | bash tests/test_check_record_conformance.sh R | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 6 | bash tests/test_check_record_conformance.sh P | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 20 | bash tests/test_check_record_conformance.sh W | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 16 | bash tests/test_check_record_conformance.sh G | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 33 | bash tests/test_check_record_conformance.sh L | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 14 | bash tests/test_check_record_conformance.sh S | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 26 | bash tests/test_check_record_conformance.sh T | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 59 | bash tests/test_check_record_conformance.sh Z | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 33 | bash tests/test_check_record_conformance.sh N | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 75 | bash tests/test_check_record_conformance.sh O | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 5 | bash tests/test_check_record_conformance.sh Y | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 29 | bash tests/test_check_record_conformance.sh V | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 50 | bash tests/test_check_record_conformance.sh M | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 10 | bash tests/test_check_record_conformance.sh X | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 15 | bash tests/test_check_record_conformance.sh Q | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 1 | bash tests/test_check_record_conformance.sh second | tests/conformance/check-record/*

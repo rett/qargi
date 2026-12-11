@@ -1,19 +1,32 @@
 #!/usr/bin/env bash
 # One group of the check-record/1 conformance suite (tests/conformance/check-record) against one implementation.
-# Run: bash tests/test_check_record_conformance.sh IMPL GROUP
-#   IMPL   qargi    this checkout's `bin/qargi gate`, under a scratch QARGI_HOME
-#          second   the command in GATE_SECOND_IMPL (for example 'sh /path/gate.sh'); with the variable unset or empty the test
-#                   prints a skip and exits 0, so the step is harmless where no second implementation is configured
-#   GROUP  group letters, comma-separated (C or C,D,K), or "all"
+# Run: bash tests/test_check_record_conformance.sh PART
+#      bash tests/test_check_record_conformance.sh IMPL GROUP
+#   PART   what the suite runs as one step each (tests/suite.txt; tests/test_ci.py checks that it names each once): a group letter
+#          (the group against this checkout's `bin/qargi gate`), or second (every group against the command in GATE_SECOND_IMPL, for
+#          example 'sh /path/gate.sh'; with the variable unset or empty the test prints a skip and exits 0, so the step is harmless
+#          where no second implementation is configured); all runs every group against this checkout
+#   IMPL   qargi (this checkout's `bin/qargi gate`, under a scratch QARGI_HOME) or second (as above)
+#   GROUP  group letters, comma-separated (C or C,D,K), or "all"; the two-word form is for a run by hand, the suite uses PART
 # The result is that of tests/conformance/check-record/run.sh: exit 0 for "conformant" and "conformant without sandbox", 1 for "not
 # conformant". The test also fails when bwrap's probe passes on this machine but a sandbox fixture was skipped (a skip for want of an
 # overlay bind is accepted when the overlay probe fails: ERRATA.md). CR_JOBS sets the number of fixtures run at once (default 1).
 # Standalone use of the suite, without this wrapper:
 # tests/conformance/check-record/README.md.
 set -u
-usage() { echo "usage: bash tests/test_check_record_conformance.sh qargi|second GROUP[,GROUP...]|all" >&2; exit 2; }
-[ $# -eq 2 ] || usage
-IMPL=$1 GROUP=$2
+PARTS="C D K R P W G L S T Z N O Y V M X Q second"
+usage() { echo "usage: bash tests/test_check_record_conformance.sh [all|${PARTS// /|}]   or   ... qargi|second GROUP[,GROUP...]|all" >&2; exit 2; }
+if [ $# -eq 1 ]; then
+  PART=$1
+  case $PART in C|D|K|R|P|W|G|L|S|T|Z|N|O|Y|V|M|X|Q) IMPL=qargi GROUP=$PART ;; esac   # tests/test_ci.py reads the parts off these lines
+  [ "$PART" = second ] && { IMPL=second GROUP=all; }
+  [ "$PART" = all ] && { IMPL=qargi GROUP=all; }
+  [ -n "${IMPL:-}" ] || usage
+elif [ $# -eq 2 ]; then
+  IMPL=$1 GROUP=$2
+else
+  usage
+fi
 case $IMPL in qargi|second) ;; *) usage ;; esac
 [ "$GROUP" = all ] || [[ $GROUP =~ ^[A-Za-z](,[A-Za-z])*$ ]] || usage
 cd "$(dirname "$0")/.." || exit 1

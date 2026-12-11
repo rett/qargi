@@ -140,13 +140,16 @@ def show_overview():
     return "\n".join(out)
 
 
-def global_opts(own):
-    """The options of every verb that the verb (or command) does not describe itself."""
+def global_opts(own, spec=None):
+    """The options of every verb that the verb (or command) does not describe itself; none for a command whose spec has "global_opts": False
+    (a command that refuses them, as the gate and the render gate refuse --json)."""
+    if spec is not None and spec.get("global_opts") is False:
+        return []
     return [o for o in C.GLOBAL_OPTS if o["flag"] not in [x["flag"] for x in own]]
 
 
-def global_opts_block(own):
-    g = global_opts(own)
+def global_opts_block(own, spec=None):
+    g = global_opts(own, spec)
     return (["", "Global options:"] + opts_block(g, 2)) if g else []
 
 
@@ -165,7 +168,7 @@ def show_command(cmd, verb=None):
             out += ["", wrap("PROJECT can be left out inside the project's repository, or set QARGI_PROJECT.")]
         if v["opts"]:
             out += ["", "Options:"] + opts_block(v["opts"], 2)
-        out += global_opts_block(v["opts"])
+        out += global_opts_block(v["opts"], spec)
         if v["examples"]:
             out += ["", "Examples:"] + ["  " + e for e in v["examples"]]
         return "\n".join(out)
@@ -190,7 +193,7 @@ def show_command(cmd, verb=None):
         ex = spec.get("examples", [])
         if allopts:
             out += ["", "Options:"] + opts_block(allopts, 2)
-    out += global_opts_block(allopts if vs else spec.get("opts", []))
+    out += global_opts_block(allopts if vs else spec.get("opts", []), spec)
     if ex:
         out += ["", "Examples:"] + ["  " + e for e in ex]
     return "\n".join(out)
@@ -916,7 +919,7 @@ def _candidates(cur, prev):
     else:
         args = [tuple(a) for a in spec.get("usage", [])]
         opts, rest = spec.get("opts", []), prev[1:]
-    flags = {o["flag"]: o for o in list(opts) + global_opts(opts)}
+    flags = {o["flag"]: o for o in list(opts) + global_opts(opts, spec)}
     pos, used, i = 0, set(), 0
     while i < len(rest):
         t = rest[i]
