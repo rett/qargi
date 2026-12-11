@@ -8,8 +8,8 @@
 # overlay probe fail (QARGI_GATE_TEST_NO_OVERLAY=1, where unprivileged namespaces work), --remote against local bare remotes (the
 # record ref pushed as a fast-forward and nothing else, the fetch before the pending record that puts the remote's records in the tree
 # chain, a remote given by name, a failed fetch that writes nothing, a rejected push and a conflict that change neither the status line
-# nor the exit status and never force, an invalid remote refused with exit 2), merge refused as a usage error while lib/gate_merge.py
-# is absent, and the guard: a member may run gate check only. Offline, hermetic.
+# nor the exit status and never force, an invalid remote refused with exit 2), a small merge that a merger lands on the pass of its
+# preview and that is refused when run again, and the guard: a member may run gate check only. Offline, hermetic.
 # Run: bash tests/test_gate.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -237,13 +237,32 @@ run rgate "$T/LR6" --checks "$T/pass" --remote -x
 { [ "$RC" = 2 ] && [ ! -e "$T/LR6" ] && ! grep -q '^check-record/1' "$T/o"; } && ok "--remote -x is a usage error, exit 2, nothing written" || { no "--remote -x (rc=$RC)"; shown; }
 [ "$(own_refs)" = "$own_before" ] && ok "no --remote case changed a branch or tag of the real repository" || no "the real repository's refs changed: $(own_refs | tr '\n' ' ')"
 
-# --- 11b. merge, while its module is absent
-if [ ! -f "$ROOT/lib/gate_merge.py" ]; then
-  run gate merge --repo "$R" --ledger "$L" --key "$KEY" --checks "$T/pass" --sandbox none --into main --from main -- true '{expect-tree}'
-  { [ "$RC" = 2 ] && grep -q gate_merge "$T/e"; } && ok "merge without lib/gate_merge.py is a usage error" || { no "merge (rc=$RC)"; shown; }
-else
-  echo "skip merge refusal: lib/gate_merge.py is present"
-fi
+# --- 11b. merge (spec 12): the branch src (S1 plus side.txt) into tgt (S1), gated under none and landed by a small merger that builds
+# its own merge, refuses another tree and moves tgt with a compare-and-swap against the base; then the same merge again is refused
+mi=$T/merge.idx; rm -f "$mi"
+GIT_INDEX_FILE=$mi g read-tree "$S1"
+GIT_INDEX_FILE=$mi g update-index --add --cacheinfo "100644,$(printf 'side\n' | g hash-object -w --stdin),side.txt"
+SRC=$(g commit-tree "$(GIT_INDEX_FILE=$mi g write-tree)" -p "$S1" -m side)
+g update-ref refs/heads/tgt "$S1" && g update-ref refs/heads/src "$SRC"
+MT=$(g merge-tree --write-tree "$S1" "$SRC")
+printf '%s\n' '#!/bin/sh' '# REPO INTO FROM EXPECT-TREE EXPECT-BASE' 'set -e' 'f=$(git -C "$1" rev-parse "refs/heads/$3")' \
+  't=$(git -C "$1" merge-tree --write-tree "$5" "$f")' '[ "$t" = "$4" ] || { echo "merge tree $t is not $4" >&2; exit 1; }' \
+  'c=$(GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid git -C "$1" commit-tree "$t" -p "$5" -p "$f" -m merge)' \
+  'git -C "$1" update-ref "refs/heads/$2" "$c" "$5"' > "$T/merger"; chmod 755 "$T/merger"
+merge() { gate merge --repo "$R" --ledger "$T/LM" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none \
+  --into tgt --from src -- "$T/merger" "$R" tgt src '{expect-tree}' '{expect-base}'; }
+run merge
+{ [ "$RC" = 0 ] && word merged && [[ $LAST == *" tree=$MT base=$S1 "* ]]; } && ok "gate merge gates the preview and lands it: merged, exit 0" || { no "merge (rc=$RC)"; shown; }
+{ [ "$(g rev-parse 'tgt^{tree}')" = "$MT" ] && [ "$(g rev-list --parents -n 1 tgt)" = "$(g rev-parse tgt) $S1 $SRC" ]; } \
+  && ok "the target holds the gated tree with the parents (target, source)" || no "tgt is $(g rev-list --parents -n 1 tgt) with the tree $(g rev-parse 'tgt^{tree}')"
+[ "$(find "$T/LM/check-record-1/$MT/$S1" -name '[0-9][0-9][0-9][0-9].*.json' | sort | xargs -r -n 1 jq -r .result | paste -sd' ' -)" = "pending pass" ] \
+  && ok "the ledger holds the pending and the pass record of the merge tree on the target" || no "merge records: $(recs_of "$T/LM" | tr '\n' ' ')"
+{ [ "$(tool_refs preview/)" = 0 ] && [ "$(subjects)" = 0 ] && [ -z "$(ls -A "$PR")" ]; } \
+  && ok "merge leaves no preview ref, no subject ref and no private directory" || no "left: $(g for-each-ref --format='%(refname)' refs/check-record/ | tr '\n' ' ') $(ls -A "$PR")"
+tgt=$(g rev-parse tgt)
+run merge
+{ [ "$RC" = 1 ] && word refused && grep -q 'already merged' "$T/e" && [ "$(g rev-parse tgt)" = "$tgt" ]; } \
+  && ok "the same merge again is refused, exit 1, and the target stays" || { no "second merge (rc=$RC)"; shown; }
 
 # --- 12. the guard: a member runs gate check only
 guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | HOME=$T/gh QARGI_CONF=$T/gc "$Q" __guard >"$T/g" 2>&1; }
