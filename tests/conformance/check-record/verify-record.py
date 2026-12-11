@@ -8,6 +8,7 @@ Usage:
                          [--repo R] [--require-objects] [--checks FILE [--pin FILE]...] [--no-lock] [--expect WORD]
   verify-record.py audit LEDGER
   verify-record.py ci    --repo R --commit C [--target T] [--ref REF] (--digest D | --checks FILE [--pin FILE]...) [--env E]
+                         [--require-objects]
   verify-record.py bootstrap --repo R --commit C --owner-signers FILE
 
 key (spec 11.1, 11.2): verifies every record file of one key directory and prints its verdict. KEYDIR is
@@ -27,6 +28,8 @@ ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set
 else C's first parent (never an override). The record ref (--ref, default refs/check-record/1/<tree of C>) is read from --repo
 with its first-parent history, which item 8 (late roots) needs. Prints `reject: why` lines, then `ci accepted|rejected
 verdict=WORD tree=... base=... digest=... env=...` where WORD is the key's mirror verdict. Exit 0 accepted, 1 rejected, 2 usage.
+A CI MUST check the subject commits of the records as present (rev 3, D4): with --require-objects a record whose subject commit is not
+in --repo is invalid; without it such a record is not checked, as in key mode. A CI that runs without the flag is not conformant.
 
 bootstrap (spec 10.4): decides whether commit C lands under the owner-signed bootstrap rule. FILE is the owner signers file
 (an ssh allowed signers file, held outside the repository); C's signature must be an SSH signature (namespace git) of one of
@@ -1099,13 +1102,13 @@ def late_check(mirror, first):
     return late
 
 
-def mirror_key_verdict(mirror, tree, mkey, trust, git, late):
+def mirror_key_verdict(mirror, tree, mkey, trust, git, late, require_objects=False):
     """Spec 11.4: the mirror verdict of one key path, and {principal: KeyResult}."""
     base, digest, env = mkey
     key = (tree, None if base == 'root' else base, digest, env)
     results = {}
     for principal, entries in sorted(mirror.keys.get(mkey, {}).items()):
-        ctx = Ctx(trust, key, git=git, lock='free', principal=principal, late=late)
+        ctx = Ctx(trust, key, git=git, require_objects=require_objects, lock='free', principal=principal, late=late)
         results[principal] = verify_keydir(entries, ctx)
     words = [r.verdict for r in results.values()]
     for w in ('fail', 'invalid', 'pass'):
@@ -1195,7 +1198,7 @@ def cmd_ci(a, workdir):
         reasons.append('the mirror holds paths outside the layout of spec 9.3: %s' % ', '.join(mirror.stray[:5]))
     # item 8 is part of every mirror verdict: a pass from a late root is invalid
     late = late_check(mirror, first_root(git, tip))
-    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late)
+    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late, a.require_objects)
     for principal, res in sorted(results.items()):
         for r in res.records:
             if not r.valid:
@@ -1216,7 +1219,7 @@ def cmd_ci(a, workdir):
     # item 6: the any-digest refusal on the mirror
     for (b, d, e) in sorted(mirror.keys):
         if b == base and e == a.env and d != digest:
-            w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, git, late)
+            w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, git, late, a.require_objects)
             if w in ('fail', 'invalid'):
                 reasons.append('item 6: the checks digest %s of the same tree, base and env has the mirror verdict %s' % (d, w))
     # item 7: tree chain presence
@@ -1334,6 +1337,7 @@ def parser():
         c.add_argument(opt)
     c.add_argument('--env', default='none')
     c.add_argument('--pin', action='append', default=[])
+    c.add_argument('--require-objects', action='store_true')
     b = sub.add_parser('bootstrap', allow_abbrev=False)
     for opt in ('--repo', '--commit', '--owner-signers'):
         b.add_argument(opt, required=True)

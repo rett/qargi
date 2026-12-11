@@ -31,7 +31,9 @@ if [ "$IMPL" = qargi ]; then
   export QARGI_HOME=$HERMETIC/qhome
   mkdir -p "$QARGI_HOME"
   GATE_IMPL="$repo/bin/qargi gate"
-  export CR_PASS_ENV="QARGI_HOME QARGI_CONF QARGI_STATE"
+  # Z29 sets this switch (qargi's test-only way to make its overlay probe fail) for its own calls; without it Z29 skips and the skip counts
+  export GATE_NO_OVERLAY_ENV=QARGI_GATE_TEST_NO_OVERLAY=1
+  export CR_PASS_ENV="QARGI_HOME QARGI_CONF QARGI_STATE GATE_NO_OVERLAY_ENV"
 else
   GATE_IMPL=$GATE_SECOND_IMPL
 fi

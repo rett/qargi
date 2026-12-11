@@ -9,13 +9,16 @@
         --unshare a,b,c                 namespaces besides user and mount (default: ipc,net,pid for loopback, ipc,pid for host;
                                         an empty value, "", means none)
         --bind ro:PATH | overlay:PATH   repeatable
+        --expose PATH                   repeatable; a path under /run, /var/run, /tmp or $XDG_RUNTIME_DIR that the step sees read-only
+                                        (rev 3 D1); the field "expose" is left out of the bytes when there is none
         --pass NAME                     repeatable; --pass-fix adds the 16 FIX_* names of the harness
         --set NAME=VALUE                repeatable
     profile.py sha256 FILE              print the sha256 of a file's bytes
-    profile.py canonical FILE           exit 0 when the file is the canonical JSON of its own parse, else 1
+    profile.py canonical FILE           exit 0 when the file is the canonical JSON of its own parse, else 1 (a file holding "expose":[] is
+                                        not canonical: the field is left out when empty)
 
 The bytes are the canonical JSON of spec section 7: sorted keys, no whitespace, ASCII only, no trailing newline. The lists inside
-(unshare, binds, env.pass, env.set) are sorted bytewise as the spec requires. profile.py writes what it is told and checks nothing
+(unshare, binds, expose, env.pass, env.set) are sorted bytewise as the spec requires. profile.py writes what it is told and checks nothing
 else, so a fixture can write a profile that an implementation must refuse. Standard library only.
 """
 import hashlib
@@ -30,13 +33,17 @@ FIX_NAMES = [
 
 
 def canonical(obj):
+    """The canonical bytes of a profile object (spec section 7, rev 3 D1): "expose" is left out when it is empty, so a profile that
+    exposes nothing keeps its bytes and sha256, and a file holding "expose":[] is not canonical."""
+    if isinstance(obj, dict) and obj.get("expose") == [] and "expose" in obj:
+        obj = {k: v for k, v in obj.items() if k != "expose"}
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
-def build(pid, network="loopback", unshare=None, binds=(), passes=(), sets=()):
+def build(pid, network="loopback", unshare=None, binds=(), passes=(), sets=(), expose=()):
     if unshare is None:
         unshare = ["ipc", "net", "pid"] if network == "loopback" else ["ipc", "pid"]
-    return {
+    profile = {
         "schema": "check-record-sandbox/1",
         "id": pid,
         "network": network,
@@ -47,6 +54,9 @@ def build(pid, network="loopback", unshare=None, binds=(), passes=(), sets=()):
             "set": sorted(({"name": n, "value": v} for n, v in sets), key=lambda s: s["name"].encode("ascii")),
         },
     }
+    if expose:
+        profile["expose"] = sorted(expose, key=lambda p: p.encode("ascii"))
+    return profile
 
 
 def builtin(pid):
@@ -103,7 +113,7 @@ def main(argv):
             return usage()
         if verb == "write" and rest:
             pid, opts = rest[0], rest[1:]
-            network, unshare, binds, passes, sets = "loopback", None, [], [], []
+            network, unshare, binds, passes, sets, expose = "loopback", None, [], [], [], []
             dest_dir = dest_file = None
             i = 0
             while i < len(opts):
@@ -129,6 +139,8 @@ def main(argv):
                     if not sep:
                         return usage()
                     binds.append((mode, path))
+                elif o == "--expose":
+                    expose.append(v)
                 elif o == "--pass":
                     passes.append(v)
                 elif o == "--set":
@@ -138,7 +150,7 @@ def main(argv):
                     sets.append((name, val))
                 else:
                     return usage()
-            return emit(build(pid, network, unshare, binds, passes, sets), dest_dir, dest_file)
+            return emit(build(pid, network, unshare, binds, passes, sets, expose), dest_dir, dest_file)
     except (OSError, ValueError) as e:
         print("profile.py: %s" % e, file=sys.stderr)
         return 2

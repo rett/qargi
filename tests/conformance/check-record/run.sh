@@ -191,6 +191,14 @@ drv_selftest() {
   st_eq "$(python3 -I "$CR_DIR/profile.py" builtin default)" "$SHA_DEFAULT" "profile.py builtin: default"
   python3 -I "$CR_DIR/profile.py" canonical "$d/build.json"; st_eq "$?" 0 "profile.py: a written profile is canonical"
   printf '{"a": 1}' > "$d/sp.json"; python3 -I "$CR_DIR/profile.py" canonical "$d/sp.json"; st_eq "$?" 1 "profile.py: a space after a colon is not canonical"
+  # rev 3 D1: expose is in the canonical bytes only when it names a path, sorted bytewise; "expose":[] is not canonical
+  python3 -I "$CR_DIR/profile.py" write fix --pass-fix --expose /tmp/z --expose /run/a --out "$d/expose.json" >/dev/null
+  st_eq "$(sed 's/.*"expose":\(\[[^]]*\]\).*/\1/' "$d/expose.json")" '["/run/a","/tmp/z"]' "profile.py: expose is sorted"
+  python3 -I "$CR_DIR/profile.py" canonical "$d/expose.json"; st_eq "$?" 0 "profile.py: a profile with expose is canonical"
+  st_eq "$(python3 -I "$CR_DIR/profile.py" write fix --pass-fix --out "$d/fix2.json")" "$SHA_FIX" "profile.py: no --expose leaves the bytes of fix unchanged"
+  case $(cat "$d/fix2.json") in *expose*) st_fail "profile.py: an empty expose is written" ;; esac
+  sed 's/"env"/"expose":[],"env"/' "$d/fix.json" > "$d/empty-expose.json"
+  python3 -I "$CR_DIR/profile.py" canonical "$d/empty-expose.json"; st_eq "$?" 1 "profile.py: \"expose\":[] is not canonical"
 
   # the errata record
   ( cd "$CR_DIR" && sha256sum -c --quiet ERRATA.sha256 >/dev/null 2>&1 ); st_eq "$?" 0 "ERRATA.sha256 holds the sha256 of ERRATA.md"
@@ -297,7 +305,10 @@ fx_K05() {
     expect_eq "$(sha256_file "$P/$id.json")" "$sha" "the sha256 listed for $id"
   done < <(cr_git -C "$REPO" show "$BZ:.check-record/sandbox_profiles")
   expect_eq "$(jget "$P/envp.json" /env/pass | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')" 16 "envp passes 16 names"
-  expect_eq "$(jget "$P/net-host.json" /network)" host "net-host"
+  # rev 3 D1: net-host is not a usable profile any more; it exists so that Z15 can show that an implementation refuses it
+  expect_eq "$(jget "$P/net-host.json" /network)" host "net-host asks for the host network (Z15 expects its refusal)"
+  expect_eq "$(jget "$P/net-host.json" /unshare | tr -d ' \n')" '["ipc","pid"]' "net-host does not unshare the network"
+  expect_eq "$(jget "$P/fix.json" /network)" loopback "fix keeps the loopback network"
   expect_eq "$(jget "$P/cache-ov.json" /binds/0/mode)" overlay "cache-ov"
   expect_eq "$(treeof "$S1")" "$TREE_S1" "treeof"
   [ -x "$HOME/tool/t.sh" ] || fail "no tool/t.sh"
