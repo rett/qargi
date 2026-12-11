@@ -361,7 +361,7 @@ stored_body() {
   sed -i '1,/^$/d' "$BODY_FILE" || fail "the stored message of $1 could not be read: nothing was changed"
 }
 # finish_tree_gate MERGED HEAD -> refuses (exit 1) unless the merge into develop has the tree the whole suite passed on: a pass counts only for the tree it ran on.
-# Each tree is read with git's replace objects off (the tree a commit stores). The tree of MERGED must be the tree of HEAD, the feature head the finish merges
+# The repository must have no graft file (graft_gate, finish-graft-file). Each tree is read with git's replace objects off (the tree a commit stores). The tree of MERGED must be the tree of HEAD, the feature head the finish merges
 # (finish-tree-unverified, against=head), and HEAD must have no replace ref (finish-head-replaced): a replacement that keeps the root tree can still change the parents
 # git sees, and so what a merge with replace objects on takes. The whole-suite record of the branch is read once, as one snapshot (FINISH_RECORD), and it must be a
 # pass at HEAD of the project's current test command (or gates) and verify.environment (finish-suite-unproven): a failed run, a run at another head, no record. The tree
@@ -373,6 +373,7 @@ FINISH_RECORD=''
 finish_tree_gate() {
   local m=$1 hd=$2 mt ht f rtree
   FINISH_RECORD=''
+  graft_gate
   mt=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$m^{tree}" 2>/dev/null) || fail "the tree of the merge ${m:0:12} could not be read: develop was not moved"
   ht=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$hd^{tree}" 2>/dev/null) || fail "the tree of the head ${hd:0:12} of $BR could not be read: develop was not moved"
   [ "$mt" = "$ht" ] || finish_tree_refuse "$mt" "$ht" head "the tree of the feature head ${hd:0:12} that was merged"
@@ -396,6 +397,20 @@ finish_tree_gate() {
   rtree=$(jq -r '.tree // ""' <<<"$FINISH_RECORD")
   [ -z "$rtree" ] || [ "$mt" = "$rtree" ] || finish_tree_refuse "$mt" "$rtree" record-tree "the tree the whole-suite record of $BR holds, the one the suite ran on"
   [ -z "$EXPECT_TREE" ] || expect_tree_gate "$m" "$EXPECT_TREE" "feature finish" "$BR" "${k:-feature-$NAME_ARG-into-develop}"
+}
+# graft_gate -> refuses (finish-graft-file, exit 1) when the repository has a graft file that is not empty (git rev-parse --git-path info/grafts, which follows
+# GIT_GRAFT_FILE and the common directory of a worktree). A graft changes the parents git reads for a commit even with replace objects off, so the ancestry
+# check of finish (read from the stored commits) could find develop in a feature head that does not hold it, and the merge would drop what develop gained
+# while its tree is still the head's. Called on a fresh finish before its first ancestry check (and so before the plan, in a dry run too) and by finish_tree_gate,
+# on the finish and on every completion of one that was cut off; nothing is moved. A path that cannot be read fails, and nothing is moved either.
+graft_gate() {
+  local gf
+  gf=$(g rev-parse --git-path info/grafts 2>/dev/null) && [ -n "$gf" ] || fail "where the graft file of $REPO is could not be read (git rev-parse --git-path info/grafts): nothing was moved"
+  case $gf in /*) ;; *) gf=$REPO/$gf;; esac
+  [ -s "$gf" ] || return 0
+  # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+  REFUSE_MORE="the graft file is $gf; $(finish_tree_done)"
+  refuse finish-graft-file verb="feature finish" branch="$BR"
 }
 # finish_record_what FILE HEAD -> why the record is no pass that stands for HEAD, for the refusal of finish_tree_gate
 finish_record_what() {
@@ -739,6 +754,7 @@ case $verb in
     fi
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi feature start $NAME_ARG)"
     open_run_gate "$NAME_ARG"
+    graft_gate   # before the first ancestry check: a graft file changes the parents git reads, replace objects off or on
     # behind develop, with files both sides changed since they parted: a sync is due, and the files are named. A feature behind develop
     # with no such file is not refused here: the check on develop below says the same without the list.
     if branch_exists develop && ! g merge-base --is-ancestor develop "$BR"; then

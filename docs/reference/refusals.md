@@ -75,6 +75,7 @@ compares them with that page.
 | [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
 | [`finish-develop-behind-origin`](#finish-develop-behind-origin) | feature | 1 | live | feature finish merges into develop only when develop holds what origin/develop holds |
 | [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
+| [`finish-graft-file`](#finish-graft-file) | feature | 1 | live | feature finish takes its steps only in a repository that has no graft file |
 | [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify runs the suite and records a result only on a checkout whose tree it established |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
@@ -479,6 +480,15 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `head` (sha).
 - Message: `{verb}: the verified feature head {head} of {branch} has a replace ref; this run moved nothing`
 - Next, for a lead: find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again
+
+### finish-graft-file
+
+- Rule: feature finish takes its steps only in a repository that has no graft file.
+- Why: a graft file (info/grafts) changes the parents git reads for a commit even with replace objects off: the ancestry check, which reads the stored commits, would find develop in a feature head that does not hold it, and the merge into develop would drop what develop gained while its tree is still the tree the suite passed on.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref).
+- Message: `{verb}: the repository has a graft file, which changes the parents git reads for {branch} and develop; this run moved nothing`
+- Next, for a lead: find who made the graft file (git rev-parse --git-path info/grafts) and why, then remove it or convert it with git replace --convert-graft-file (finish reads the stored commits with replace objects off), and run {verb} again
 
 ### verify-tree-unknown
 

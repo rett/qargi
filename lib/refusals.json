@@ -501,6 +501,16 @@
       "message": "{verb}: the verified feature head {head} of {branch} has a replace ref; this run moved nothing",
       "next": {"lead": "find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again", "host": "find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again"}
     },
+    "finish-graft-file": {
+      "rule": "feature finish takes its steps only in a repository that has no graft file",
+      "why": "a graft file (info/grafts) changes the parents git reads for a commit even with replace objects off: the ancestry check, which reads the stored commits, would find develop in a feature head that does not hold it, and the merge into develop would drop what develop gained while its tree is still the tree the suite passed on",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref"},
+      "message": "{verb}: the repository has a graft file, which changes the parents git reads for {branch} and develop; this run moved nothing",
+      "next": {"lead": "find who made the graft file (git rev-parse --git-path info/grafts) and why, then remove it or convert it with git replace --convert-graft-file (finish reads the stored commits with replace objects off), and run {verb} again", "host": "find who made the graft file (git rev-parse --git-path info/grafts) and why, then remove it or convert it with git replace --convert-graft-file (finish reads the stored commits with replace objects off), and run {verb} again"}
+    },
     "verify-tree-unknown": {
       "rule": "feature verify runs the suite and records a result only on a checkout whose tree it established",
       "why": "a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would let feature finish merge a tree the suite never ran on",
