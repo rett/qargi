@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """qargi doctor [PROJECT] [--project PROJECT] [--json] [--strict]: a read-only check of the host that qargi runs on. One line per check,
-`ok|warn|unknown  name: detail`; a warning is followed by indented lines that say what you can do, and nothing is ever run for you.
+`ok|warn|unknown|expected  name: detail`; a warning is followed by indented lines that say what you can do, and nothing is ever run for you.
+`expected` is a known limit of the host that is accepted: not a warning, and --strict does not fail on it.
 The command does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 for a usage error or a project that is not stored).
 
   remove-ipc     logind RemoveIPC (busctl, QARGI_BUSCTL) and the user's linger (loginctl, QARGI_LOGINCTL): with RemoveIPC on and no
@@ -20,6 +21,16 @@ The command does not fail on a finding: exit 0, or 1 with --strict when any chec
                  move it aside). Nothing is written. (lib/agent_copies.py; qargi agent list prints the same lines.)
   tools          flock and timeout are on PATH: flock keeps two runs of a finishing verb, and the writers of the ref journal and the records, apart;
                  timeout bounds the questions put to a remote. A missing one warns, with what each is for and the package that has it.
+  bwrap          bwrap (bubblewrap), which the step sandbox of qargi gate runs on (lib/gate_sandbox.py, found as the gate finds it: QARGI_BWRAP, else
+                 /usr/bin:/bin): `ok` with its version, a warning when it is missing (make bootstrap installs it).
+  sandbox        whether the step sandbox can be set up here, found by probe: bwrap starts the in-namespace helper in the user, mount, pid, net and ipc
+                 namespaces of the profile `default`, which checks its own containment (no capability, no_new_privs, its own ids only, loopback only)
+                 and reports it. `expected` when it cannot (unprivileged user namespaces restricted, by AppArmor for example; the kernel setting
+                 that says so is named): qargi gate then refuses every profile but none. `unknown` without bwrap.
+  sandbox-overlay
+                 whether bwrap can overlay here, found by a real overlay bind (never a version string), in a temporary directory that is removed
+                 before the check returns. `expected` when it cannot: qargi gate then refuses a profile with an overlay bind. `unknown` when the
+                 sandbox cannot be set up.
   install        the install records of install.sh in the live configuration directory (install.d, install.json; read with
                  lib/install_record.py, the lock is not taken): the tool, its source and version, and every runtime installed for
                  the user and in a project. It warns on an install.manifest (or project-N.manifest) of qargi 0.3.1 or earlier still there (no longer read), a recorded
@@ -37,7 +48,7 @@ The command does not fail on a finding: exit 0, or 1 with --strict when any chec
                  project's doctor is never run here (qargi env check runs it).
 
 A check that cannot be made (no logind, no tool, no project) is `unknown`, never a warning. Only reads: no file is written, no
-directory is removed, nothing is changed on the host."""
+directory is removed, nothing is changed on the host (the overlay probe's temporary directory, made and removed under TMPDIR, aside)."""
 import contextlib, io, json, os, pwd, re, shutil, subprocess, sys, tempfile  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -239,6 +250,43 @@ def check_tools():
     detail = "; ".join("%s is not on PATH (%s)" % (t, why) for t, why in missing)
     fix = ["fix: install %s (util-linux has flock, coreutils has timeout; make bootstrap installs both), or put the directory that has it on PATH" % " and ".join(t for t, _ in missing)]
     return check(name, "warn", detail, fix)
+
+
+# ---------------------------------------------------------------------------------------------------------------- bwrap, sandbox, sandbox-overlay
+
+def check_sandbox():
+    """bwrap and what the step sandbox of qargi gate can do on this host, found by probe (lib/gate_sandbox.py host_report): three checks."""
+    import gate_sandbox as GS
+    try:
+        rep = GS.host_report()
+    except Exception as e:                                       # noqa: BLE001  (a check that cannot be made is unknown, never an error)
+        why = "the probe failed: %s" % clean(e.__class__.__name__)
+        return [check("bwrap", "unknown", why), check("sandbox", "unknown", why), check("sandbox-overlay", "unknown", why)]
+    if not rep["bwrap"]:
+        elsewhere = shutil.which("bwrap")
+        return [check("bwrap", "warn", "bwrap (bubblewrap) is not installed in /usr/bin or /bin (nor named by QARGI_BWRAP): the step sandbox of qargi gate "
+                      "cannot be set up, so the gate refuses every sandbox profile but none (exit 2)",
+                      ["fix: install the package bubblewrap (make bootstrap installs it)"]
+                      + (["  or name the one on PATH: QARGI_BWRAP=%s" % clean(elsewhere, 160)] if elsewhere else [])),
+                check("sandbox", "unknown", "no bwrap, so nothing was probed"),
+                check("sandbox-overlay", "unknown", "no bwrap, so nothing was probed")]
+    out = [check("bwrap", "ok", "%s (%s)" % (clean(rep["version"] or "version unknown", 40), clean(rep["bwrap"], 160)))]
+    ok, why = rep["namespaces"]
+    if not ok:
+        hint = "; " + "; ".join(rep["hints"]) if rep["hints"] else ""
+        out.append(check("sandbox", "expected", "bwrap cannot set up the step sandbox here (probe: %s)%s: qargi gate refuses every profile but none (exit 2)"
+                         % (clean(why), hint)))
+        out.append(check("sandbox-overlay", "unknown", "not probed: the sandbox cannot be set up"))
+        return out
+    out.append(check("sandbox", "ok", "bwrap sets up the step sandbox (user, mount, pid, net and ipc namespaces; no capability, no_new_privs, only "
+                     "the caller's own ids, loopback only), as the probe's helper checked from inside"))
+    ok, why = rep["overlay"]
+    if ok:
+        out.append(check("sandbox-overlay", "ok", "bwrap overlays here (a real overlay bind: the write landed in the upper directory, the lower was unchanged)"))
+    else:
+        out.append(check("sandbox-overlay", "expected", "bwrap cannot overlay here (probe: %s): qargi gate refuses a profile with an overlay bind (exit 2), "
+                         "and no other bind is used in its place" % clean(why)))
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------- verify-environment
@@ -643,7 +691,7 @@ def main(argv):
     if project is False:
         print("qargi doctor: no stored project '%s'" % names[0], file=sys.stderr)
         return 2
-    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     warns = sum(1 for c in checks if c["status"] == "warn")
     code = 1 if strict and warns else 0
     if as_json:

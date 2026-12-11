@@ -579,6 +579,75 @@ class Tools(Base):
         self.assertIn("timeout is not on PATH", c["detail"])
 
 
+FAILING_BWRAP = """#!/bin/sh
+if [ "$1" = --version ]; then echo "bubblewrap 0.9.0"; exit 0; fi
+echo "bwrap: setting up uid map: Permission denied" >&2
+exit 1
+"""
+
+
+def sandbox_works():
+    import gate_sandbox as GS
+    return GS.probe_namespaces()
+
+
+class Sandbox(Base):
+    """bwrap and what the step sandbox can do here, found by probe (lib/gate_sandbox.py). A missing bwrap warns; a sandbox or an overlay that
+    cannot be made is expected (a known limit, not a warning: --strict does not fail on it). QARGI_BWRAP names a fake; the overlay probe is
+    forced off with QARGI_GATE_TEST_NO_OVERLAY=1."""
+
+    def test_a_missing_bwrap_warns_and_names_the_package(self):
+        rc, out, _ = self.doctor(QARGI_BWRAP=os.path.join(self.t, "no-bwrap"))
+        found = self.lines(out)
+        self.assertEqual(found["bwrap"][0], "warn", out)
+        self.assertIn("bubblewrap", found["bwrap"][1])
+        self.assertIn("make bootstrap", found["bwrap"][1])
+        self.assertEqual((found["sandbox"][0], found["sandbox-overlay"][0]), ("unknown", "unknown"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.doctor("--strict", QARGI_BWRAP=os.path.join(self.t, "no-bwrap"))[0], 1)
+
+    def test_namespaces_that_cannot_be_made_are_expected_with_the_probes_reason(self):
+        fake = script(os.path.join(self.fakes, "bwrap-fails"), FAILING_BWRAP)
+        rc, out, _ = self.doctor("--strict", QARGI_BWRAP=fake)
+        found = self.lines(out)
+        self.assertEqual(found["bwrap"], ("ok", "ok  bwrap: 0.9.0 (%s)" % fake), out)
+        self.assertEqual(found["sandbox"][0], "expected", out)
+        self.assertIn("probe: bwrap: setting up uid map: Permission denied", found["sandbox"][1])
+        self.assertIn("refuses every profile but none", found["sandbox"][1])
+        self.assertEqual(found["sandbox-overlay"][0], "unknown")
+        self.assertEqual(rc, 0, "an expected line is not a warning: --strict passes")
+        doc = json.loads(self.doctor("--json", QARGI_BWRAP=fake)[1])
+        self.assertEqual(doc["warnings"], 0)
+        self.assertEqual([c["status"] for c in doc["checks"] if c["name"] == "sandbox"], ["expected"])
+
+    def test_overlay_forced_off_is_expected(self):
+        ok, why = sandbox_works()
+        if not ok:
+            self.skipTest("the sandbox cannot be set up here (probe: %s)" % why)
+        rc, out, _ = self.doctor("--strict", QARGI_GATE_TEST_NO_OVERLAY="1")
+        found = self.lines(out)
+        self.assertEqual(found["bwrap"][0], "ok")
+        self.assertEqual(found["sandbox"][0], "ok", out)
+        self.assertEqual(found["sandbox-overlay"][0], "expected", out)
+        self.assertIn("probe: forced off by QARGI_GATE_TEST_NO_OVERLAY=1", found["sandbox-overlay"][1])
+        self.assertIn("refuses a profile with an overlay bind", found["sandbox-overlay"][1])
+        self.assertEqual(rc, 0)
+
+    def test_a_host_that_can_is_ok_and_the_probe_leaves_nothing(self):
+        import gate_sandbox as GS
+        ok, why = sandbox_works()
+        if not ok:
+            self.skipTest("the sandbox cannot be set up here (probe: %s)" % why)
+        tmp = os.path.join(self.t, "tmp")
+        os.makedirs(tmp)
+        rc, out, _ = self.doctor(TMPDIR=tmp)
+        found = self.lines(out)
+        self.assertRegex(found["bwrap"][1], r"^ok  bwrap: [0-9]+(\.[0-9]+)+ \(/")
+        self.assertEqual(found["sandbox"][0], "ok", out)
+        self.assertEqual(found["sandbox-overlay"][0], "ok" if GS.probe_overlay(self.t)[0] else "expected", out)
+        self.assertEqual(os.listdir(tmp), [], "the overlay probe removes its directory")
+
+
 SYSTEMD_RUN = """#!/bin/sh
 echo "systemd-run $*" >> "$FAKE_LOG"
 echo "systemd $FAKE_SYSTEMD ($FAKE_SYSTEMD.4-1)"
@@ -932,6 +1001,7 @@ class Checkout(unittest.TestCase):
 
     def test_flock_and_timeout_are_in_the_makefile_the_bootstrap_and_agents_md(self):
         tools = self.tools()
+        self.assertIn("bwrap", tools)
         for t, _ in D.TOOLS:
             self.assertIn(t, tools)
         with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
@@ -942,25 +1012,35 @@ class Checkout(unittest.TestCase):
             installs = [l for l in f if l.startswith("INSTALL :=")]
         self.assertEqual(len(installs), 3)
         for l in installs:
+            self.assertIn("bubblewrap", l)
             self.assertIn("util-linux", l)
             self.assertIn("coreutils", l)
 
     @unittest.skipUnless(shutil.which("make"), "make is not installed")
     def test_make_doctor_has_a_line_for_each(self):
         r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        for t, _ in D.TOOLS:
+        for t in [t for t, _ in D.TOOLS] + ["bwrap"]:
             self.assertRegex(r.stdout, r"(?m)^(ok|missing): %s\b" % t)
+
+    @unittest.skipUnless(shutil.which("make"), "make is not installed")
+    def test_make_doctor_says_expected_when_the_overlay_probe_fails(self):
+        ok, why = sandbox_works()
+        if not ok:
+            self.skipTest("the sandbox cannot be set up here (probe: %s)" % why)
+        r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, QARGI_GATE_TEST_NO_OVERLAY="1"))
+        self.assertRegex(r.stdout, r"(?m)^expected: bwrap cannot overlay here \(probe: forced off by QARGI_GATE_TEST_NO_OVERLAY=1")
 
 
 class Command(Base):
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
         rc, out, err = self.doctor()
         self.assertEqual(rc, 0, err)
-        for name in ("remove-ipc", "guard", "user-agents", "shm", "tools", "install", "window-source", "project-env"):
+        for name in ("remove-ipc", "guard", "user-agents", "shm", "tools", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source", "project-env"):
             self.assertIn(name, self.lines(out))
         for line in out.splitlines():
             if not line.startswith("    "):
-                self.assertRegex(line, r"^(ok|warn|unknown)  [a-z-]+: ")
+                self.assertRegex(line, r"^(ok|warn|unknown|expected)  [a-z-]+: ")
 
     def test_strict_exits_one_on_a_warning_only(self):
         self.assertEqual(self.doctor("--strict")[0], 0)
@@ -971,7 +1051,8 @@ class Command(Base):
         rc, out, _ = self.doctor("--json", "--strict", FAKE_IPC="true")
         doc = json.loads(out)
         self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1, True))
-        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "install", "window-source", "verify-environment", "project-env"])
+        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source",
+                                                             "verify-environment", "project-env"])
         ipc = doc["checks"][0]
         self.assertEqual(ipc["status"], "warn")
         self.assertTrue(any("RemoveIPC=no" in line for line in ipc["fix"]))
