@@ -100,6 +100,11 @@ FLOW_UNREACHABLE_NOTE = ("It asks the marshal first. With the shared refs backen
 UNREACHABLE_OPT = opt("--assume-unreachable-ok", "go on although the remote of the shared records cannot be reached (a claim stays provisional, a check answers from the cache); recorded as marshal:unreachable-ok in the audit log")
 NOWRITE_OPT = opt("--no-write", "write nothing and fetch nothing: no record marked abandoned (a record whose branch is gone is still shown abandoned, as the writing call answers, but not stored), no audit line, no cache of the shared records updated, and no directory or file made, not even by the first load (it implies --no-fetch; the document of --json then says remote not-asked)")
 RESOLVED_OPT = opt("--resolved", "use the merge you resolved and committed in the conflict worktree")
+EXPECT_TREE_OPT = opt("--expect-tree", "the tree the merge must have, in full (40 or 64 hex digits; git rev-parse COMMIT^{tree}): a merge of another tree is refused, exit 1, and nothing moves; the plan token covers it", "TREE")
+EXPECT_TREE_NOTE = ("With --expect-tree TREE the merge, once built (a conflict resolved by hand with --resolved included), is compared with TREE before any ref moves: a merge whose tree "
+                    "(read with git's replace objects off) is another is refused (exit 1, code merge-tree-unexpected) and the branches here and on origin stay where they were. "
+                    "A pass counts only for the exact tree it ran on: give the tree the gates passed. Where the verb prints a plan, the plan shows the tree and its token covers it, "
+                    "so another TREE is another token.")
 REMOTE_NOTE = ("It asks the live origin with git ls-remote (QARGI_REMOTE_TIMEOUT seconds, default 10) where the branches are, not the last fetch, "
                "and says 'remote not checked' when origin cannot be reached.")
 SUITE_FAIL_NOTE = ("The output of the suite is kept in STATE/suite-logs/PROJECT.feature-NAME.log (PROJECT.release-VERSION.log for a release; the last run of each). When "
@@ -450,7 +455,7 @@ COMMANDS = {
                          desc=("With the answer release.changelog.numbered true it then checks the changelog for duplicate item numbers and warns (exit status unchanged); "
                                "feature finish refuses them. See qargi changelog. A merge whose tree adds or changes a path under .qargi-drafts/ against the feature "
                                "(a conflict resolved by hand with --resolved included) is refused (exit 1, code draft-not-mergeable) and the feature does not move. " + FLOW_UNREACHABLE_NOTE)),
-            "merge": verb("Merge a verified task branch into feature/NAME with --no-ff", [("NAME", "none"), ("BRANCH", "branch")], [PROJECT_OPT, PLAN, APPROVED, RESOLVED_OPT, FLOW_UNREACHABLE_OPT],
+            "merge": verb("Merge a verified task branch into feature/NAME with --no-ff", [("NAME", "none"), ("BRANCH", "branch")], [PROJECT_OPT, PLAN, APPROVED, RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT],
                           desc=("NAME may be a detached long-lived branch of the answers (repo.detached) instead of a feature: BRANCH must then be an agent/* branch, "
                                 "and the merge, local only, prints a plan and token like a merge into develop (--plan, --approved). A detached branch never meets develop, master, "
                                 "release, hotfix or feature branches: a merge between them, in either direction and by name or by history, is refused here, in sync, in finish and in release finish. "
@@ -460,14 +465,14 @@ COMMANDS = {
                                 "the target is refused (exit 1, code draft-not-mergeable, the paths named) and nothing is changed: a member's draft enters the library through "
                                 "qargi skill|tool import --from-run, and a branch that deletes the draft again merges. "
                                 "The merge as built is held to the same rule before the target moves: a merge whose tree adds or changes such a path against the target "
-                                "(a conflict resolved by hand with --resolved included) is refused the same way, nothing moved, and a kept resolution is named. " + FLOW_UNREACHABLE_NOTE)),
+                                "(a conflict resolved by hand with --resolved included) is refused the same way, nothing moved, and a kept resolution is named. " + EXPECT_TREE_NOTE + " " + FLOW_UNREACHABLE_NOTE)),
             "status": verb("Show the feature: commits ahead of develop and whether the whole suite passed at its head", [("NAME", "none")], [PROJECT_OPT],
                            desc=REMOTE_NOTE + " With declared gates a 'gates:' line lists each with its result at the last run. Flags worktrees outside the worktree root like list. When the whole-suite result is for an older head it says why (the commits on the branch since the run, a merge of a task branch or of develop named as such) and that the next step is qargi feature verify NAME."),
             "verify": verb("Run the project's whole test suite on the feature's head and record the result", [("NAME", "none")], [PROJECT_OPT, FLOW_UNREACHABLE_OPT, WAIVE_ENV_OPT, QUEUE_WAIT_OPT, PLAN, APPROVED],
                            desc=GATES_NOTE + " " + ENV_NOTE + " " + OTHER_RUNS_NOTE + " " + QUEUE_NOTE + " " + SUITE_FAIL_NOTE + " " + FLOW_UNREACHABLE_NOTE,
                            examples=["qargi feature verify login", 'qargi feature verify login --waive-environment cpu --plan TOKEN --approved "go ahead"']),
             "finish": verb("Merge the feature into develop with --no-ff and delete it", [("NAME", "none")],
-                           [PROJECT_OPT, opt("--keep", "keep the branch"), PLAN, APPROVED, RESOLVED_OPT, FLOW_UNREACHABLE_OPT, DRY],
+                           [PROJECT_OPT, opt("--keep", "keep the branch"), PLAN, APPROVED, RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT, DRY],
                            desc=("Needs a passing whole-suite run at the feature's head. A feature behind develop is refused (exit 1, nothing changed); when both sides "
                                  "changed the same files since their merge base, the message lists them and says to run qargi feature sync first. With the answer release.changelog.numbered true it also refuses a changelog with duplicate item numbers (qargi changelog renumber). Pushes develop if the repository has an origin. With the answer branches.delete_merged "
                                  "local+remote (default local) it also deletes the feature branch on origin when origin has it (asked live) and holds nothing the feature lacks; the plan shows "
@@ -484,10 +489,16 @@ COMMANDS = {
                                  "or 'proof line: none (the reason)' when the verify record is not one qargi stands behind (it names no tree, another tree than the head's, or another command or verify.environment); "
                                  "the plan token covers the line. CI runs only the fast tier for that push when .github/proof.py accepts a line that says run command and names a command listed in .github/proof-commands.txt, "
                                  "and the line is a claim read from the verify record, not a proof that a suite ran: the release pull request into master always runs the whole suite (docs/flow/git-flow.md). "
+                                 "Whatever the options, the merge into develop must have the tree the whole suite passed on: the tree of the feature head merged, of the head the whole-suite record "
+                                 "names, and the tree the record holds (a record that holds none, as when a checkout hook changed tracked files before the suite started, is held to its head alone); "
+                                 "a merge of another tree (a replace ref of the head, say) is refused (exit 1, code finish-tree-unverified) after it is built and before the intent record, "
+                                 "the push or any ref, and a finish that was cut off after its push is held to the same rule before develop moves and its record is written. "
+                                 + EXPECT_TREE_NOTE + " It applies to the completion of a finish that was cut off too, whose token covers it. "
                                  + FLOW_UNREACHABLE_NOTE + " " + DRY_NOTE +
                                  " For finish it also renews no lease of the feature's lead (the marshal is asked without --renew and with --no-fetch), takes no lock and writes no intent file; a finish that was cut off is shown as it would be completed, "
                                  "with its record left as it is; an open run of the feature is a refusal (feature-runs-open) that it lists beside the ones that follow. Not for the other feature verbs (exit 2)."),
-                           examples=["qargi feature finish login --dry-run", "qargi feature finish login --dry-run --plan TOKEN"]),
+                           examples=["qargi feature finish login --dry-run", "qargi feature finish login --dry-run --plan TOKEN",
+                                     'qargi feature finish login --expect-tree "$(git rev-parse feature/login^{tree})"']),
         },
     },
     "marshal": {
