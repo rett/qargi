@@ -677,6 +677,61 @@ out=$(LATE_RUN=$R19 BASH_ENV=$T/late-check.sh $DA review apply "$R19" 2>&1); rc=
   || no "late after the check: rc=$rc $out; branch: $(git -C "$A" rev-parse -q --verify agent/latecheck)"
 git -C "$A" branch -D agent/latecheck >/dev/null 2>&1
 $DA local clean "$R19" --discard >/dev/null 2>&1 || rm -rf "$R19"
+# (3e3) only a series whose verified manifest says status DONE is applied. review check passes a BLOCKED run (its manifest reports its red DONE and gate
+# honestly) with a note, and review apply refuses it before local verify, with nothing applied and the run left unverified; a status that is no known one
+# ("done") is refused too. Once the manifest says DONE the same series applies.
+for st in BLOCKED "done"; do
+  RBL=$(newrun "notdone-${st,,}"); idbl=${RBL##*/}
+  jq --arg s "$st" '.status = $s | .blocked_reason = "the DONE check failed" | .done.exit_code = 1 | .gates = [{name: "lint", result: "fail", exit_code: 1}]' \
+    "$RBL/out/manifest.json" > "$T/m.json" && mv "$T/m.json" "$RBL/out/manifest.json"
+  [ "$st" = BLOCKED ] || { jq '.done.exit_code = 0 | .gates = []' "$RBL/out/manifest.json" > "$T/m.json" && mv "$T/m.json" "$RBL/out/manifest.json"; }
+  out=$($DA review check "$RBL/out" 2>&1); rc=$?
+  { [ $rc = 0 ] && grep -q "^[A-Z]* the manifest says status $st, not DONE: review check records the run, but review apply refuses to apply its 2 patch(es)" <<<"$out"; } \
+    && ok "review check passes a $st series and says that review apply refuses it" || no "check of a $st series: rc=$rc $out"
+  out=$($DA review apply "$RBL" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -qF "the manifest of $RBL/out says status $st, not DONE: only a series whose verified manifest says DONE is applied" <<<"$out" && grep -q 'never taken in); nothing was applied$' <<<"$out" \
+    && ! git -C "$A" rev-parse -q --verify "agent/notdone-${st,,}" >/dev/null && [ ! -e "$T/s/apply/$idbl.json" ] && [ ! -e "$RBL/applied" ] \
+    && [ -z "$(find "$T/s" -maxdepth 1 -name "apply-*.$idbl.*")" ] && unverified "$RBL"; } \
+    && ok "review apply refuses a $st series before local verify: no branch, no apply record, the run unverified" || no "apply of a $st series: rc=$rc $out"
+  if [ "$st" = BLOCKED ]; then
+    jq '.status = "DONE" | del(.blocked_reason) | .done.exit_code = 0 | .gates = []' "$RBL/out/manifest.json" > "$T/m.json" && mv "$T/m.json" "$RBL/out/manifest.json"
+    out=$($DA review apply "$RBL" 2>&1); rc=$?
+    { [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/notdone-blocked")" = 2 ]; } && ok "and the same series applies once its manifest says DONE" || no "apply after DONE: rc=$rc $out"
+  fi
+  git -C "$A" branch -D "agent/notdone-${st,,}" >/dev/null 2>&1
+  $DA local clean "$RBL" --discard >/dev/null 2>&1 || rm -rf "$RBL"
+done
+# the lead-owned copy local verify saved decides: a manifest that says DONE when apply first reads it and BLOCKED when verify saves it (the hook runs as local
+# verify starts) is refused after verify, with nothing applied and the run verified as local verify left it, for a run with a lifecycle record and without
+cat > "$T/late-status.sh" <<'S'
+if [ "${0##*/}" = local.sh ] && [ "${1:-}" = verify ] && [ -n "${LATE_STATUS_RUN:-}" ]; then
+  jq '.status = "BLOCKED"' "$LATE_STATUS_RUN/out/manifest.json" > "$LATE_STATUS_RUN/out/m.json" && mv "$LATE_STATUS_RUN/out/m.json" "$LATE_STATUS_RUN/out/manifest.json"
+fi
+S
+for lc in with without; do
+  RBL=$(newrun "lateblocked-$lc"); idbl=${RBL##*/}
+  [ "$lc" = with ] || { jq -c --arg r "$(readlink -f "$RBL")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"; }
+  out=$(LATE_STATUS_RUN=$RBL BASH_ENV=$T/late-status.sh $DA review apply "$RBL" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q "the manifest of the \(accepted saved output\|saved copy\) $T/s/runs/$idbl/out says status BLOCKED, not DONE" <<<"$out" \
+    && grep -q 'nothing was applied; the run stays verified' <<<"$out" && [ "$(jq -r .status "$T/s/runs/$idbl/out/manifest.json")" = BLOCKED ] \
+    && ! git -C "$A" rev-parse -q --verify "agent/lateblocked-$lc" >/dev/null && [ ! -e "$T/s/apply/$idbl.json" ] && [ ! -e "$RBL/applied" ] \
+    && [ -z "$(find "$T/s" -maxdepth 1 -name "apply-*.$idbl.*")" ] && ! unverified "$RBL"; } \
+    && ok "a manifest that says BLOCKED in the copy local verify saved is refused after verify, a run $lc a lifecycle record: nothing applied, the run stays verified" \
+    || no "late BLOCKED ($lc a lifecycle record): rc=$rc $out"
+  git -C "$A" branch -D "agent/lateblocked-$lc" >/dev/null 2>&1
+  $DA local clean "$RBL" --discard >/dev/null 2>&1 || rm -rf "$RBL"
+done
+# review apply --from-saved reads the saved copy: a BLOCKED run that local verify saved, its directory then gone, is refused with nothing applied
+RBL=$(newrun savedblocked); idbl=${RBL##*/}
+jq '.status = "BLOCKED" | .done.exit_code = 1' "$RBL/out/manifest.json" > "$T/m.json" && mv "$T/m.json" "$RBL/out/manifest.json"
+$DA local verify "$RBL" >/dev/null 2>&1 && [ "$(jq -r .status "$T/s/runs/$idbl/out/manifest.json" 2>/dev/null)" = BLOCKED ] || no "(setup) verify saved no BLOCKED copy of $RBL"
+rm -rf "$RBL"
+out=$($DA review apply --from-saved "$idbl" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qF "the manifest of $T/s/runs/$idbl/out says status BLOCKED, not DONE" <<<"$out" && grep -q 'nothing was applied$' <<<"$out" \
+  && ! git -C "$A" rev-parse -q --verify agent/savedblocked >/dev/null && [ ! -e "$T/s/apply/$idbl.json" ] && [ ! -e "$T/s/runs/$idbl/applied" ]; } \
+  && ok "review apply --from-saved refuses a saved copy whose manifest says BLOCKED, with nothing applied" || no "from-saved BLOCKED: rc=$rc $out"
+git -C "$A" branch -D agent/savedblocked >/dev/null 2>&1
+$DA local clean "$RBL" --discard >/dev/null 2>&1 || true
 # (3f) the lead's registry is read whole: a read of it that fails ends the verb that asked (reg_load), never reads as a registry with no run in it (a run not
 # found, not closed, with no scrub declared)
 LIBSH=${DA%/bin/qargi}/lib/lib.sh
