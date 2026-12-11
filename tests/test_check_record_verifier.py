@@ -839,6 +839,26 @@ class CI(unittest.TestCase):
                                      '--target', self.repo.b0)
         self.assertEqual(rc, 0, out + err)
 
+    def test_require_objects(self):
+        """D4: a record whose subject commit is not in the repository is invalid with --require-objects, and unchecked without it."""
+        ghost = 'f' * len(self.repo.s1)
+        parents = self.w.parents
+        self.w.parents = lambda c: [self.repo.b0] if c == ghost else parents(c)
+        self.w.run('pass', commit=ghost, key=self.key())
+        self.push(self.la)
+        rc, res, word, out = self.ci()
+        self.assertEqual((rc, res, word), (0, 'accepted', 'pass'), out)
+        rc, res, word, out = self.ci(None, 'none', '--require-objects')
+        self.assertEqual((rc, res, word), (1, 'rejected', 'invalid'), out)
+        self.assertIn('is not in the repository', out)
+
+    def test_require_objects_present(self):
+        """D4: with the subject commit present, the flag changes nothing."""
+        self.w.run('pass')
+        self.push(self.la)
+        rc, res, word, out = self.ci(None, 'none', '--require-objects')
+        self.assertEqual((rc, res, word), (0, 'accepted', 'pass'), out)
+
     def test_item1_no_trust_set(self):
         """Y01: a commit on R0, whose trusted revision holds no trust set."""
         c = self.repo.commit({'tracked.txt': b'tracked\n', 'a.txt': b'a\n'}, [self.repo.r0], 'C on R0')
