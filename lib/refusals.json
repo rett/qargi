@@ -512,8 +512,8 @@
       "next": {"lead": "find who made the graft file (git rev-parse --git-path info/grafts) and why, then remove it or convert it with git replace --convert-graft-file (finish reads the stored commits with replace objects off), and run {verb} again", "host": "find who made the graft file (git rev-parse --git-path info/grafts) and why, then remove it or convert it with git replace --convert-graft-file (finish reads the stored commits with replace objects off), and run {verb} again"}
     },
     "verify-tree-unknown": {
-      "rule": "feature verify runs the suite and records a result only on a checkout whose tree it established",
-      "why": "a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would let feature finish merge a tree the suite never ran on",
+      "rule": "feature verify and release verify run the suite and record a result only on a checkout whose tree they established",
+      "why": "a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would stand for a tree the suite never ran on (feature finish would merge it, a release would be cut from it)",
       "class": "feature",
       "exit": 1,
       "status": "live",

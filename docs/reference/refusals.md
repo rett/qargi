@@ -76,7 +76,7 @@ compares them with that page.
 | [`finish-develop-behind-origin`](#finish-develop-behind-origin) | feature | 1 | live | feature finish merges into develop only when develop holds what origin/develop holds |
 | [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
 | [`finish-graft-file`](#finish-graft-file) | feature | 1 | live | feature finish takes its steps only in a repository that has no graft file |
-| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify runs the suite and records a result only on a checkout whose tree it established |
+| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify and release verify run the suite and record a result only on a checkout whose tree they established |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
@@ -492,8 +492,8 @@ compares them with that page.
 
 ### verify-tree-unknown
 
-- Rule: feature verify runs the suite and records a result only on a checkout whose tree it established.
-- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would let feature finish merge a tree the suite never ran on.
+- Rule: feature verify and release verify run the suite and record a result only on a checkout whose tree they established.
+- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would stand for a tree the suite never ran on (feature finish would merge it, a release would be cut from it).
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `cause` (enum:checkout-changed,status-failed,tree-unread).
 - Message: `{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded`

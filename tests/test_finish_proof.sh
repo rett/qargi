@@ -217,6 +217,14 @@ feat_hook sh 'echo changed-by-hook >> VERSION; git add VERSION' pre
 notree sh "a hook that stages a change, after a clean pass" checkout-changed
 feat_hook ix 'echo garbage > "$(git rev-parse --git-path index)"'
 notree ix "a hook that leaves an index git cannot read (git status fails)" status-failed
+# release verify runs the same check (run_suite_logged): its refusal names release verify, the verb that was run, and it writes no record either
+rm -f "$T/suite-ran"; cp "$(rec develop)" "$T/drec0"
+printf '#!/bin/sh\necho changed-by-hook >> VERSION\n' > "$R/.git/hooks/post-checkout"; chmod +x "$R/.git/hooks/post-checkout"
+vout=$($REL verify 0.2.0 2>&1); vrc=$?
+rm -f "$R/.git/hooks/post-checkout"
+[ "$vrc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"verify-tree-unknown","exit":1,"verb":"release verify"' <<<"$vout" && grep -q '"detail":"[^"]*cause=checkout-changed' <<<"$vout" \
+  && grep -q 'refused \[verify-tree-unknown\] release verify: ' <<<"$vout" && ! grep -q 'feature verify' <<<"$vout" && [ ! -e "$T/suite-ran" ] && cmp -s "$T/drec0" "$(rec develop)" \
+  && ok "release verify on a checkout a hook changed: refused as release verify (verify-tree-unknown, checkout-changed), the suite not run, develop's record as it was" || no "release verify hook: rc=$vrc $vout"
 setcmd 'bash tests/run.sh -j 3'
 
 # --- 10. a hook that edits a field of the claim and keeps the five-line shape: the merge is made with the subject alone
