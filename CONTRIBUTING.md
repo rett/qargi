@@ -46,9 +46,11 @@ that takes more than 1.5 times its budget is reported; a budget is re-recorded f
 
 - `bash tests/run.sh`: every step, as many at a time as there are CPUs (`-j N`; `-j 1` is the serial run).
 - `bash tests/run.sh --tier fast`: the fast tier, every area, about a minute.
-- `bash tests/run.sh --only PATTERN`: steps whose command matches the extended regular expression.
+- `bash tests/run.sh --only PATTERN`: steps whose command matches the extended regular expression. A selection of no step (a pattern that
+  matches none, a shard of 0 steps) fails: `FAILED: no step selected`, exit 1 (`--plan` only prints and is exempt).
 - `bash tests/run.sh --shard 2/5 --durations tests/durations.txt`: the second of five parts, balanced by recorded durations (CI).
-- `bash tests/run.sh --tier fast --changed-from origin/develop`: the fast tier plus steps covering files changed since develop.
+- `bash tests/run.sh --tier fast --changed-from origin/develop`: the fast tier plus steps covering files changed since develop (exit 2 when
+  its `git diff` fails, instead of an empty selection).
 - `bash tests/run.sh --shard 2/5 --plan`: print the plan of the five parts and the steps of the second, run nothing.
 - `bash tests/run.sh --shuffle SEED --repeat 3`: random order and repeats, to find a test that fails now and then.
 
