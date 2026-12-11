@@ -27,7 +27,10 @@ CHECK_RECORD_PROFILES, else $QARGI_CONF/check-record/profiles; the trust set is 
 The pieces: lib/check_record.py (the checks file, the digest, records, the ledger and its locks, the trust set, verification and the
 verdict), lib/gate_sandbox.py (profiles, the bwrap view, the runner of a step and the checks of a run before its first step) and, for
 --remote, lib/gate_refs.py (the record refs of spec 9.3 and the known records of the tree chain, 9.4), reached through remote_fetch and
-remote_push only. The merge verb is lib/gate_merge.py (spec 12), which runs its gate phase through Gate below.
+remote_push only: the fetch is step 5 (before the verdict, so the pending record and every later record of the run name the latest
+known record of the tree in tree_prev), the push is step 14 (after the run's last record, a fast-forward of refs/check-record/1/<tree>
+only, never a branch, a tag or a force; its outcome is reported on stderr and never changes the status line or the exit code). The
+merge verb is lib/gate_merge.py (spec 12), which runs its gate phase through Gate below.
 
 The order of a run is spec 6.1, steps 1 to 14 (Gate.configure for 1 to 3, Gate.execute for 4 to 14). Each git command on the private
 clone runs with every GIT_* variable removed, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and the -c settings of CLONE_CONFIG; each
@@ -44,6 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import check_record as CR  # noqa: E402
+import gate_refs as GR  # noqa: E402
 import gate_sandbox as GS  # noqa: E402
 
 TOOL = 'qargi-gate'
@@ -243,38 +247,32 @@ class Repo:
 # ---- record refs (lib/gate_refs.py) ----------------------------------------------------------------------------------------------------
 
 class RemoteError(Exception):
-    """The record ref could not be fetched or pushed."""
-
-
-def record_refs():
-    """lib/gate_refs.py, the record refs of spec 9.3 and 9.4, or None when this checkout does not hold it."""
-    try:
-        import gate_refs
-    except ImportError:
-        return None
-    return gate_refs
+    """The record ref could not be fetched (spec 6.1 step 5): an infrastructure error, reported as error with nothing written."""
 
 
 def remote_fetch(repo, remote, tree):
-    """Spec 6.1 step 5 and 9.4: fetch refs/check-record/1/<tree> of REMOTE into a private ref of the real repository -> the bytes of every
-    record in the fetched mirror (the known records of the tree), [] when the ref does not exist there. RemoteError when the fetch fails.
-    The one place that knows the interface of lib/gate_refs.py: fetch(repo_dir, remote, tree) -> [record bytes]."""
-    mod = record_refs()
+    """Spec 6.1 step 5 and 9.4: fetch refs/check-record/1/<tree> of REMOTE into a private ref of the real repository (dropped again before
+    the call returns) -> gate_refs.Fetched. Its .records are the records of the fetched mirror, from every principal (none when the ref
+    does not exist there): every record of the run passes them to Ledger.append as `known`, which computes tree_prev from them and the
+    ledger's own records of the tree. RemoteError when the fetch fails for any other reason."""
     try:
-        return [bytes(b) for b in (mod.fetch(repo.path, remote, tree) or [])]
-    except Exception as e:                 # gate_refs raises its own errors; every one of them is a failed fetch
+        return GR.fetch(repo.path, remote, tree)
+    except (GR.RefError, CR.UsageError, ValueError) as e:
         raise RemoteError(str(e) or e.__class__.__name__)
 
 
-def remote_push(repo, remote, ledger_root, tree):
-    """Spec 9.3: push this ledger's records of TREE to REMOTE as a fast-forward of refs/check-record/1/<tree> -> None, or why it failed.
-    The interface of lib/gate_refs.py: push(repo_dir, remote, ledger_root, tree), which raises when the push fails or is refused."""
-    mod = record_refs()
+def remote_push(repo, remote, ledger, tree, report=None):
+    """Spec 9.3: push this ledger's records of TREE (ledger: a CR.Ledger, or its root directory) to REMOTE as a fast-forward of
+    refs/check-record/1/<tree>, and no other ref -> gate_refs.PushResult. Never raises: a failed fetch, a conflict, a rejection or an
+    error of the push is reported through report (default: say) and returned, and the records stand in the ledger."""
+    report = report or say
+    if not isinstance(ledger, CR.Ledger):
+        ledger = CR.Ledger(ledger)
     try:
-        mod.push(repo.path, remote, ledger_root, tree)
-    except Exception as e:
-        return str(e) or e.__class__.__name__
-    return None
+        return GR.push_records(repo.path, remote, ledger, tree, report=report)
+    except Exception as e:                 # push_records reports its own failures; anything else is a defect, and still not the verb's result
+        report('refs/check-record/1/%s not pushed to %s: %s: %s' % (tree, remote, e.__class__.__name__, e))
+        return GR.PushResult('failed', detail=str(e))
 
 
 # ---- the clean check and the snapshot (spec 6.5, 6.6) -----------------------------------------------------------------------------------
@@ -492,8 +490,8 @@ class Gate:
         GS.refuse_root(self.profile)
         GS.check_available(self.profile, self.priv.dir, home=os.environ.get('HOME'), xdg_runtime_dir=self.xdg or '')
         self.remote = o.get('--remote')
-        if self.remote and record_refs() is None:
-            raise Usage('--remote needs lib/gate_refs.py (the record refs), which this checkout does not hold')
+        if self.remote is not None:
+            GR.check_remote(self.remote)         # a remote name, URL or path; anything else is a usage error (exit 2)
         self.host, self.tool = _instance_id(), '%s/%s' % (TOOL, _version())
         path = next((e['value'] for e in self.profile['env']['set'] if e['name'] == 'PATH'), os.environ.get('PATH'))
         self.shell_argv, self.shell = GS.shell(path)
@@ -515,10 +513,11 @@ class Gate:
                                               'run is over' if self.pending_written else ''))
             word = 'error'
         self._finish()
-        if self.remote and self.pushable:
-            why = remote_push(self.repo, self.remote, self.ledger_root, self.tree)
-            if why:
-                say('the records of %s were not pushed to %s: %s (they stand in the ledger)' % (self.tree, self.remote, why))
+        # step 14: the push, after the run's last record (final, interrupted fail or aborted); its outcome never changes the word
+        if self.remote is not None and self.pushable:
+            res = remote_push(self.repo, self.remote, self.ledger, self.tree)
+            if not res.ok:
+                say('the records of %s were not pushed to %s (%s); they stand in the ledger' % (self.tree, self.remote, res.status))
         return word
 
     pushable = False
@@ -532,13 +531,14 @@ class Gate:
             raise Stop('error', key, 'cannot make the key directory or its lock: %s' % (e.strerror or e))
         if self.lock is None:
             raise Stop('busy', key, 'another run holds the lock of this key')
-        # step 5: the record ref
-        self.known = []
-        if self.remote:
+        # step 5: the record ref, fetched before the verdict; its records are known to every record of this run (spec 9.4)
+        self.fetched, self.known = None, []
+        if self.remote is not None:
             try:
-                self.known = remote_fetch(self.repo, self.remote, self.tree)
+                self.fetched = remote_fetch(self.repo, self.remote, self.tree)
             except RemoteError as e:
                 raise Stop('error', key, 'cannot fetch refs/check-record/1/%s from %s: %s' % (self.tree, self.remote, e))
+            self.known = self.fetched.records
         # step 6: the verdict of the key
         res = CR.verify_key(self.ledger, key, self.trust, objects=self.repo.gr.subject, checks=self.priv, lock='free')
         if res.verdict == 'pass':
