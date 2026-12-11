@@ -919,7 +919,9 @@ COMMANDS = {
                           desc=("The merge flow of the check-record/1 spec: a preview merge commit with parents (target, source), the any-digest refusal (a fail of the same tree, base and env "
                                 "under any checks digest refuses), the gate run of the preview, a re-check of both branches and of the verdict, then the merger command after --, which must "
                                 "hold the argument {expect-tree} (replaced with the tree; {expect-base} with the base) and must refuse before any ref moves when its merge has another tree. "
-                                "It needs lib/gate_merge.py; without it the verb is a usage error (exit 2)."),
+                                "A wrong call or configuration (checked as run checks it, with the target as the trusted revision) is exit 2 before the preview is made. "
+                                "The word is merged (exit 0) when the target then holds a commit with the gated tree and the parents (target, source); otherwise refused, error, "
+                                "the gate's verdict, or mismatch when the target holds an ungated tree (exit 1)."),
                           examples=["qargi gate merge --repo . --into develop --from feature/x --checks c.txt -- ./m.sh {expect-tree}"]),
             "gc-subjects": verb("Remove the subject refs of runs that have ended", [],
                                 [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--ledger", "the ledger directory", "DIR", "dir")],

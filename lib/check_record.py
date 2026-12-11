@@ -75,6 +75,10 @@ The key and the signers (spec 10.1, 10.3)
 
 The ledger (spec 9.1, 9.2, 9.4)
   Ledger(root)                               root holds check-record-1/; .base .keydir(key) .log_path(key, seq) .head()
+  Ledger.walk(tree=None) -> [LedgerFile(tree, base, digest, env, name, path)]
+                                             the record files named NNNN.RESULT.json in the key directories of the layout (of one tree when
+                                             given), in path order; only real directories named as the layout names them are entered, and
+                                             nothing is read (the record refs build their mirror on it)
   Ledger.append(key, obj, signer, known=(), lock_timeout=60) -> (relpath, data, sha256)
                                              under the append lock (bounded wait): reads HEAD (with the one repair of 9.2), fills in
                                              ledger_seq, ledger_prev and tree_prev (the latest tip of the local records of the tree and of
@@ -1448,6 +1452,19 @@ def latest_known(tree, records):
     return max(tips, key=lambda s: (tips[s]['started'], s))
 
 
+LedgerFile = collections.namedtuple('LedgerFile', 'tree base digest env name path')
+
+
+def _layout_dirs(d, ok):
+    """The entries of directory d that are directories, not links, and whose names `ok` accepts, sorted by name; [] when d is absent."""
+    try:
+        with os.scandir(d) as it:
+            entries = sorted(it, key=lambda e: e.name)
+    except FileNotFoundError:
+        return []
+    return [e for e in entries if e.is_dir(follow_symlinks=False) and ok(e.name)]
+
+
 class Ledger:
     """The ledger of spec 9: ROOT/check-record-1/<tree>/<base or root>/<digest>/<env>/, with HEAD and append.lock."""
 
@@ -1461,6 +1478,24 @@ class Ledger:
     def log_path(self, key, seq):
         """The log of the run that pending record `seq` started."""
         return os.path.join(self.keydir(key), '%04d.log' % seq)
+
+    def walk(self, tree=None):
+        """The record files of the layout of spec 9.1, in path order -> [LedgerFile(tree, base, digest, env, name, path)]: every name
+        NNNN.RESULT.json in a key directory <tree>/<base or root>/<digest>/<env>/ of check-record-1/, of `tree` only when it is given
+        (ValueError unless it is an oid). Only real directories whose names fit the layout are entered: a link, or a directory named
+        outside the layout, is skipped, and so is every other file name (a log, the lock, HEAD, a dotfile, a .sig). The files are named,
+        not read: one that is not a regular file is the reader's to refuse. OSError when a directory cannot be listed."""
+        if tree is not None and not _match(OID_RE, tree):
+            raise ValueError('%r is not a tree id' % (tree,))
+        trees = [tree] if tree is not None else [e.name for e in _layout_dirs(self.base, lambda n: OID_RE.fullmatch(n) is not None)]
+        out = []
+        for t in trees:
+            for b in _layout_dirs(os.path.join(self.base, t), lambda n: n == 'root' or OID_RE.fullmatch(n) is not None):
+                for d in _layout_dirs(b.path, lambda n: HEX64_RE.fullmatch(n) is not None):
+                    for e in _layout_dirs(d.path, lambda n: ENV_RE.fullmatch(n) is not None and n not in ('.', '..')):
+                        out += [LedgerFile(t, b.name, d.name, e.name, name, os.path.join(e.path, name))
+                                for name in sorted(os.listdir(e.path)) if REC_NAME_RE.fullmatch(name)]
+        return out
 
     def tree_records(self, tree):
         """The bytes of every record of `tree` in this ledger, under every key."""

@@ -258,14 +258,6 @@ def tree_prev(ledger, tree, fetched=None):
 
 # ---- the ledger's mirror (spec 9.3) --------------------------------------------------------------------------------------------------
 
-def _subdirs(d, ok):
-    try:
-        entries = sorted(os.scandir(d), key=lambda e: e.name)
-    except FileNotFoundError:
-        return []
-    return [e for e in entries if e.is_dir(follow_symlinks=False) and ok(e.name)]
-
-
 def _read_regular(path, limit):
     """The bytes of a regular file (no link followed), or None when it is not one."""
     try:
@@ -305,25 +297,23 @@ def _signer(data, path):
 
 
 def ledger_mirror(ledger, tree):
-    """The ledger's records of `tree` as mirror files {<base>/<digest>/<env>/<principal>/<name>: bytes} (spec 9.3). MirrorError."""
+    """The ledger's records of `tree` as mirror files {<base>/<digest>/<env>/<principal>/<name>: bytes} (spec 9.3), read from the
+    record files C.Ledger.walk names. MirrorError, also when a directory of the ledger cannot be listed."""
     ref_name(tree)
     out = {}
-    top = os.path.join(ledger.base, tree)
-    for b in _subdirs(top, lambda n: n == 'root' or OID_RE.fullmatch(n) is not None):
-        for d in _subdirs(b.path, lambda n: C.HEX64_RE.fullmatch(n) is not None):
-            for e in _subdirs(d.path, lambda n: C.ENV_RE.fullmatch(n) is not None and n not in ('.', '..')):
-                for name in sorted(os.listdir(e.path)):
-                    if not C.REC_NAME_RE.fullmatch(name):
-                        continue
-                    path = os.path.join(e.path, name)
-                    data = _read_regular(path, C.MAX_RECORD)
-                    if data is None:
-                        continue
-                    sig = _read_regular(path + '.sig', C.MAX_SIG)   # read after its record: a .sig is in place before its .json
-                    prefix = '/'.join((b.name, d.name, e.name, _signer(data, path)))
-                    out[prefix + '/' + name] = data
-                    if sig is not None:
-                        out[prefix + '/' + name + '.sig'] = sig
+    try:
+        found = ledger.walk(tree)
+    except OSError as e:
+        raise MirrorError('cannot list the records of %s: %s' % (tree, e))
+    for f in found:
+        data = _read_regular(f.path, C.MAX_RECORD)
+        if data is None:
+            continue
+        sig = _read_regular(f.path + '.sig', C.MAX_SIG)   # read after its record: a .sig is in place before its .json
+        prefix = '/'.join((f.base, f.digest, f.env, _signer(data, f.path)))
+        out[prefix + '/' + f.name] = data
+        if sig is not None:
+            out[prefix + '/' + f.name + '.sig'] = sig
     return out
 
 
