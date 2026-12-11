@@ -1,0 +1,22 @@
+{
+ "purpose": "Follow render-broker draft revision 18 (WALL_CLOCK_SPENT, recheck on every submission, admitted CLOCK_ROLLBACK) and pin its digest",
+ "started": "2026-12-11T02:28:03Z",
+ "goal": "Follow render-broker draft revision 18 (WALL_CLOCK_SPENT, recheck on every submission, admitted CLOCK_ROLLBACK) and pin its digest",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-11T02:28:03Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-11T02:28:03Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-11T02:28:03Z",
+ "feature": "render-rev18",
+ "project": "qargi"
+}
