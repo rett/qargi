@@ -4,7 +4,8 @@ present and not exactly the number 0 or the string "0" fails (1, "1", 0.5, true,
 is not an object whose result is exactly `pass` or `not run` and whose exit_code, when given, is exactly 0 (`failed`, `error`, a pass with exit code 1, no
 result), and one whose done or gates is of the wrong type, each with its own reason line. A green manifest passes, a manifest with no done.exit_code is read
 as before, and a BLOCKED manifest may report a red or malformed check, with a NOTE that review apply refuses its patches (a status that is no known one: a
-WARN). Offline.
+WARN). A missing or skipped secret scan is a failed check: a secret-scan gate that is no pass of `qargi secret-scan` fails (`not run`, a skip, an
+error, a pass whose verdict line is no pass), in any run. Offline.
 Run: python3 tests/test_review_check_red.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, json, os, shutil, subprocess, sys, tempfile, unittest
@@ -234,6 +235,98 @@ class RedCheck(unittest.TestCase):
         rc, out = self.check(self.manifest())
         self.assertEqual(rc, 0, out)
         self.assertNotIn("not DONE", out)
+
+
+class SecretScanGate(unittest.TestCase):
+    """A missing or skipped secret scan is a failed check, never a pass or a skip: a secret-scan gate that is no pass of `qargi secret-scan` fails whatever the
+    run's class (RUN/class); a BLOCKED manifest may report it."""
+    PASS = {"name": "secret-scan", "command": "qargi secret-scan --range BASE..HEAD", "result": "pass", "exit_code": 0,
+            "verdict_line": "secret-scan pass 1 commits, 0 allowed"}
+
+    setUpClass = classmethod(RedCheck.setUpClass.__func__)
+    tearDownClass = classmethod(RedCheck.tearDownClass.__func__)
+    manifest = RedCheck.manifest
+
+    def check_run(self, man, cls=None):
+        """(exit status, output) of the checker on RUN/out, with RUN/class holding cls when it is given (the coordinator writes that file)."""
+        type(self).n += 1
+        run = os.path.join(self.tmp, "run%d" % self.n)
+        out = os.path.join(run, "out")
+        shutil.copytree(self.patches, os.path.join(out, "patches"))
+        with open(os.path.join(out, "manifest.json"), "w") as f:
+            json.dump(man, f)
+        if cls is not None:
+            with open(os.path.join(run, "class"), "w") as f:
+                f.write(cls + "\n")
+        r = subprocess.run([sys.executable, "-I", CHECK, out], capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def scanned(self, gate=None):
+        man = self.manifest()
+        man["gates"].append(dict(self.PASS) if gate is None else gate)
+        return man
+
+    def test_a_pass_of_qargi_secret_scan_is_green_in_a_write_run(self):
+        for name in ("secret-scan", "secret scan", "Secret_Scan", "gitleaks", "secret scan (gitleaks)", "qargi secret-scan", "secret-scanner"):
+            with self.subTest(name=name):
+                rc, out = self.check_run(self.scanned(dict(self.PASS, name=name)), "write")
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("FAIL", out)
+        rc, out = self.check_run(self.scanned(dict(self.PASS, exit_code="0")), "write")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.check_run(self.scanned({k: v for k, v in self.PASS.items() if k != "exit_code"}), "write")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_secret_scan_gate_that_is_no_pass_fails_in_any_run(self):
+        reds = ({"result": "not run", "exit_code": None, "verdict_line": "not run: the scanner is not installed"},
+                {"result": "skip"}, {"result": "skipped"}, {"result": "error", "exit_code": 2}, {"result": "fail", "exit_code": 1},
+                {"result": "pass", "exit_code": 1},
+                {"result": "pass", "verdict_line": "secret-scan fail: gitleaks is not on PATH, so nothing was scanned (a scan that did not run fails)"},
+                {"result": "pass", "verdict_line": "no leaks found"}, {"result": "pass", "verdict_line": None}, {"result": "PASS"})
+        for cls in (None, "write", "read-only"):
+            for red in reds:
+                with self.subTest(cls=cls, red=red):
+                    gate = dict(self.PASS, **red)
+                    if red.get("verdict_line", "") is None:
+                        del gate["verdict_line"]
+                    rc, out = self.check_run(self.scanned(gate), cls)
+                    self.assertEqual(rc, 1, out)
+                    lines = [l for l in out.splitlines() if l.startswith("FAIL ")]
+                    self.assertEqual(len(lines), 1, out)       # one line for the gate: its own reason, never also the generic one
+                    self.assertIn("the secret-scan gate `secret-scan` is no pass of qargi secret-scan", lines[0])
+                    self.assertIn("qargi secret-scan --range BASE_SHA..HEAD", lines[0])
+
+    def test_a_check_only_named_like_the_scanner_is_read_as_any_other_gate(self):
+        # a test of the scanner is no scan: its verdict line need not be the scanner's, and its red result is the generic gate reason
+        for name in ("python3 tests/test_secret_scan.py", "lint lib/secret_scan.py"):
+            with self.subTest(name=name):
+                rc, out = self.check_run(self.scanned(dict(self.PASS, name=name, verdict_line="OK")), "write")
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("FAIL", out)
+                rc, out = self.check_run(self.scanned(dict(self.PASS, name=name, result="fail", exit_code=1)), "write")
+                self.assertEqual(rc, 1, out)
+                lines = [l for l in out.splitlines() if l.startswith("FAIL ")]
+                self.assertEqual(len(lines), 1, out)
+                self.assertIn("the gate `%s` failed" % name, lines[0])
+
+    def test_a_blocked_run_may_report_a_red_scan(self):
+        man = self.scanned(dict(self.PASS, result="not run", verdict_line="not run"))
+        man["status"] = "BLOCKED"
+        rc, out = self.check_run(man, "write")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
+
+    def test_the_contracts_example_manifest_reports_a_green_scan(self):
+        with open(os.path.join(ROOT, "contract", "manifest.example.json")) as f:
+            example = json.load(f)
+        gates = [g for g in example["gates"] if g.get("name") == "secret-scan"]
+        self.assertEqual(len(gates), 1, example["gates"])
+        self.assertEqual(gates[0]["command"], "qargi secret-scan --range BASE_SHA..HEAD")
+        man = self.manifest()
+        man["gates"] = example["gates"]
+        rc, out = self.check_run(man, "write")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
 
 
 if __name__ == "__main__":
