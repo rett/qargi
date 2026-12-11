@@ -9,7 +9,8 @@
 # record ref pushed as a fast-forward and nothing else, the fetch before the pending record that puts the remote's records in the tree
 # chain, a remote given by name, a failed fetch that writes nothing, a rejected push and a conflict that change neither the status line
 # nor the exit status and never force, an invalid remote refused with exit 2), a small merge that a merger lands on the pass of its
-# preview and that is refused when run again, and the guard: a member may run gate check only. Offline, hermetic.
+# preview and that is refused when run again, a merge with --remote that pushes its records as one new record ref and changes no
+# branch or tag of the remote, and the guard: a member may run gate check only. Offline, hermetic.
 # Run: bash tests/test_gate.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -263,6 +264,28 @@ tgt=$(g rev-parse tgt)
 run merge
 { [ "$RC" = 1 ] && word refused && grep -q 'already merged' "$T/e" && [ "$(g rev-parse tgt)" = "$tgt" ]; } \
   && ok "the same merge again is refused, exit 1, and the target stays" || { no "second merge (rc=$RC)"; shown; }
+# merge --remote: a merge of its own (tgt2 gets src2 = S1 plus side2.txt) against a bare remote that holds main and a tag: it lands
+# locally, and the remote gets the records of the merge tree as one new root commit of refs/check-record/1/<merge tree>, a fast-forward
+# from nothing, with no branch or tag of the remote changed or added (the merged branch is not pushed)
+GIT_INDEX_FILE=$mi g read-tree "$S1"
+GIT_INDEX_FILE=$mi g update-index --add --cacheinfo "100644,$(printf 'side2\n' | g hash-object -w --stdin),side2.txt"
+SRC2=$(g commit-tree "$(GIT_INDEX_FILE=$mi g write-tree)" -p "$S1" -m side2)
+g update-ref refs/heads/tgt2 "$S1" && g update-ref refs/heads/src2 "$SRC2"
+MT2=$(g merge-tree --write-tree "$S1" "$SRC2")
+BRM=$T/remm.git; mkbare "$BRM" || no "cannot make the bare remote $BRM"
+remm_before=$(rrefs "$BRM")
+run gate merge --repo "$R" --ledger "$T/LM2" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --remote "$BRM" \
+  --into tgt2 --from src2 -- "$T/merger" "$R" tgt2 src2 '{expect-tree}' '{expect-base}'
+{ [ "$RC" = 0 ] && word merged && [[ $LAST == *" tree=$MT2 base=$S1 "* ]] && [ "$(g rev-parse 'tgt2^{tree}')" = "$MT2" ]; } \
+  && ok "gate merge --remote lands the merge: merged, exit 0, the target holds the gated tree" || { no "merge --remote (rc=$RC)"; shown; }
+mtip=$(git -C "$BRM" rev-parse -q --verify "refs/check-record/1/$MT2^{commit}" 2>/dev/null)
+{ [ -n "$mtip" ] && [ -z "$(git -C "$BRM" rev-list --parents -n 1 "$mtip" | cut -s -d' ' -f2)" ] \
+    && [ "$(git -C "$BRM" log -1 --format=%s "$mtip")" = "check-record/1 $MT2" ]; } \
+  && ok "the remote gets the record ref of the merge tree as one root commit, a fast-forward from nothing" || no "the merge's record commit: ${mtip:-none}"
+[ "$(git -C "$BRM" ls-tree -r --name-only "$mtip" | grep -c '\.json$')" = 2 ] && [ "$(g rev-parse "refs/check-record/1/$MT2")" = "$mtip" ] \
+  && ok "the mirror holds the pending and the pass record, and the repository keeps the same tip" || no "the mirror: $(git -C "$BRM" ls-tree -r --name-only "$mtip" 2>/dev/null | tr '\n' ' ')"
+[ "$(rrefs "$BRM")" = "$(printf '%s\nrefs/check-record/1/%s %s' "$remm_before" "$MT2" "$mtip" | LC_ALL=C sort)" ] \
+  && ok "the merge's push adds the record ref only: no branch or tag of the remote is changed, added or removed" || no "the remote's refs: $(rrefs "$BRM" | tr '\n' ' ')"
 
 # --- 12. the guard: a member runs gate check only
 guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | HOME=$T/gh QARGI_CONF=$T/gc "$Q" __guard >"$T/g" 2>&1; }
