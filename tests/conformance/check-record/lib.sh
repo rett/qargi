@@ -464,34 +464,52 @@ expect_no_file() { [ ! -e "$1" ] || fail "${2:-$1}: exists, wanted absent"; }
 
 # ---- the reference verifier hooks -----------------------------------------------------------------------------------------------------
 
-# The hooks run after a fixture that returned ok. verify-record.py is written by another task; the command line below is the one this
-# library assumes, in one place:
-#   verify-record.py key   --repo DIR --ledger DIR --tree T --base B|root --digest D --env E [--trust DIR]
-#       reads the trust set from commit B of the repository (or from --trust), checks every record of the key directory (spec 11.1)
-#       and prints a last line "check-record/1 WORD ..." with the verdict of spec 11.2 (pass, fail, none, busy or invalid)
-#   verify-record.py audit --ledger DIR       the ledger audit of spec 11.5: exit 0 when intact
-# A missing verify-record.py skips the hooks (a note on stderr). The hooks do not run for group V (it damages records on purpose).
+# The hooks run after a fixture that returned ok. They call the reference verifier (verify-record.py, the file CR_VERIFY names) with
+# the command line below, written in one place:
+#   verify-record.py key --ledger DIR --tree T --base B|root --digest D --env E --repo DIR [--trust DIR]
+#       checks every record of the key directory LEDGER/check-record-1/T/B/D/E (spec 11.1) and prints one line per record
+#       (`ok NAME` or `invalid NAME: why`), one per unexpected name or repeated seq, then `verdict WORD` with WORD of spec 11.2
+#       (pass, fail, none, busy or invalid). The trust set is read from commit B of --repo, or from --trust (a root key needs it).
+#       Exit 0: the directory holds no invalid record, unexpected name or repeated seq (whatever the verdict); 1: it does;
+#       2: usage, or a trust set that is missing or invalid.
+#   verify-record.py audit DIR
+#       the ledger audit of spec 11.5: prints `audit intact N` and exits 0, or prints `broken: why` lines and `audit broken N` and
+#       exits 1 (2: usage).
+# A hook fails the fixture when the verifier exits 2 (loudly: the hook could not check, which is not a pass), when no `verdict WORD`
+# line is printed, when the verdict is invalid, and when the exit is not 0. A missing verify-record.py skips the hooks (a note on
+# stderr). The hooks do not run for group V (it damages records on purpose).
+# cr_verify ARGS...: runs the reference verifier; sets CR_VOUT (stdout and stderr) and CR_VRC (the exit status).
+cr_verify() {
+  CR_VOUT=$(python3 -I "$CR_VERIFY" "$@" 2>&1 </dev/null); CR_VRC=$?
+}
+# cr_vtail: the last three lines of CR_VOUT that are not an `ok NAME` line, on one line.
+cr_vtail() { printf '%s\n' "$CR_VOUT" | grep -v '^ok ' | tail -n 3 | tr '\n' '|'; }
+# cr_vword: the verdict word of CR_VOUT (the last `verdict WORD` line with a word of spec 11.2); empty when there is none.
+cr_vword() { printf '%s\n' "$CR_VOUT" | sed -n 's/^verdict \(pass\|fail\|none\|busy\|invalid\)$/\1/p' | tail -n 1; }
 cr_hook_keys() {
-  local led=$1 root kd rel t b d e out last w
+  local led=$1 root kd rel t b d e w
   local -a extra=()
   root=$led/check-record-1
-  [ -n "$FX_TRUST" ] && extra=(--trust "$FX_TRUST")
+  [ -z "$FX_TRUST" ] || extra=(--trust "$FX_TRUST")
   while IFS= read -r kd; do
     compgen -G "$kd/*.json" >/dev/null || continue
     rel=${kd#"$root"/}
     IFS=/ read -r t b d e <<<"$rel"
-    out=$(python3 -I "$CR_VERIFY" key --repo "$REPO" --ledger "$led" --tree "$t" --base "$b" --digest "$d" --env "$e" "${extra[@]}" 2>&1 </dev/null)
-    last=${out##*$'\n'}
-    w=${last#check-record/1 }; w=${w%% *}
+    cr_verify key --ledger "$led" --tree "$t" --base "$b" --digest "$d" --env "$e" --repo "$REPO" "${extra[@]}"
+    [ "$CR_VRC" != 2 ] || fail "the reference verifier cannot check the records of $rel (exit 2, a usage or trust error): $(cr_vtail)"
+    w=$(cr_vword)
     case $w in
       pass|fail|none|busy) ;;
-      *) fail "the reference verifier does not accept the records of $rel (verdict '${w:-none printed}'): $(printf '%s' "$out" | tail -n 3 | tr '\n' '|')" ;;
+      *) fail "the reference verifier does not accept the records of $rel (verdict '${w:-none printed}', exit $CR_VRC): $(cr_vtail)" ;;
     esac
+    [ "$CR_VRC" = 0 ] || fail "the reference verifier does not accept the records of $rel (verdict $w, exit $CR_VRC: an invalid record, an unexpected name or a repeated seq): $(cr_vtail)"
   done < <(find "$root" -mindepth 4 -maxdepth 4 -type d 2>/dev/null | LC_ALL=C sort)
 }
 cr_hook_audit() {
-  local out
-  out=$(python3 -I "$CR_VERIFY" audit --ledger "$1" 2>&1 </dev/null) || fail "the ledger audit reports a broken ledger: $(printf '%s' "$out" | tail -n 3 | tr '\n' '|')"
+  cr_verify audit "$1"
+  [ "$CR_VRC" != 2 ] || fail "the reference verifier cannot run the ledger audit (exit 2, a usage error): $(cr_vtail)"
+  [ "$CR_VRC" = 0 ] || fail "the ledger audit reports a broken ledger (exit $CR_VRC): $(cr_vtail)"
+  printf '%s\n' "$CR_VOUT" | grep -q '^audit intact [0-9][0-9]*$' || fail "the ledger audit printed no 'audit intact N' line: $(cr_vtail)"
 }
 fx_hooks() {
   [ -z "${CR_NO_HOOKS:-}" ] || return 0

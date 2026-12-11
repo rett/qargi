@@ -13,8 +13,8 @@ The frozen inputs are `spec.md` (revision 2) and `fixtures-plan.md` (revision 2)
 | `groups/<letter>.sh` | the fixtures of one group (`c.sh` for group C), written by the fixture tasks |
 | `digest.py` | the checks digest of spec section 5, computed independently (`digest.py CHECKS [--pin FILE]...`) |
 | `profile.py` | writes a sandbox profile in canonical form and prints its sha256 (spec 6.4) |
-| `verify-record.py` | the reference verifier (a separate task) |
-| `keys/` | the test-only ed25519 keys `k-good` and `k-other` (a separate task), `NAME` and `NAME.pub` |
+| `verify-record.py` | the reference verifier: an independent reading of the spec (`key`, `audit`, `ci` and `bootstrap` modes); the hooks use `key` and `audit` |
+| `keys/` | the test-only ed25519 keys `k-good`, `k-other` and `owner` (`NAME` and `NAME.pub`) and `owner.signers`, with their own `README.md` |
 | `mergers/`, `golden/` | the merger scripts of group M and the golden files of group D |
 | `ERRATA.md`, `ERRATA.sha256` | the errata and their hash |
 
@@ -28,7 +28,7 @@ Standalone, against any implementation (it needs bash, git, ssh-keygen, python3,
 - `--group` takes group letters; without it every group runs, and a missing `groups/<letter>.sh` is an error (a full run never passes with a group absent). `--only` takes fixture ids. An empty selection exits 2.
 - `--list` prints the selected ids, one per line, and needs no `GATE_IMPL`.
 - `-j N` runs N fixtures at once (default 1). A fixture has 60 seconds (`CR_TIMEOUT`) and then 5 more (`CR_KILL_AFTER`).
-- `--selftest` checks the harness: two `mkrepo` runs give equal oids (sha1 and sha256), `digest.py` reproduces the worked digest of spec section 5, `profile.py` reproduces the sha256 of `none`, `default`, the `build` example and the harness profile `fix`, `ERRATA.sha256` matches `ERRATA.md`, and the engine (the result line, the exit codes, the skips, the timeout, the hooks) is run on generated groups against a stub implementation. It needs no `GATE_IMPL` and no group files, and uses throwaway keys when `keys/` holds none.
+- `--selftest` checks the harness: two `mkrepo` runs give equal oids (sha1 and sha256), `digest.py` reproduces the worked digest of spec section 5, `profile.py` reproduces the sha256 of `none`, `default`, the `build` example and the harness profile `fix`, `ERRATA.sha256` matches `ERRATA.md`, and the engine (the result line, the exit codes, the skips, the timeout, the hooks) is run on generated groups against a stub implementation. The hooks are also run against the real `verify-record.py` on a ledger of two signed records written by a helper of the selftest (not by an implementation), on a damaged record, on a broken ledger chain and on a root key with no trust set (this part needs `ssh-keygen`). It needs no `GATE_IMPL` and no group files, and uses throwaway keys when `keys/` holds none.
 
 Inside qargi's suite, `bash tests/test_check_record_conformance.sh IMPL GROUP` runs one group:
 
@@ -70,7 +70,7 @@ Made by `fx_init` before the fixture runs; `FX` is the scratch directory (`mktem
 - `HOME=$FX/home`, holding `secret.txt` (`$FIX_SECRET`); `TMPDIR=$FX`; `XDG_RUNTIME_DIR=$FX/xdg` (mode 0700); `GIT_CONFIG_GLOBAL=$FX/gitconfig` (`user.name` and `user.email` only) and `GIT_CONFIG_NOSYSTEM=1`. These two are for the setup's own git calls and are removed from the environment of the implementation's calls.
 - The 16 `FIX_*` variables, exported: `FIX_CACHE` (a directory holding `old`), `FIX_GID`, `FIX_GONE` (an existing directory), `FIX_HARNESS_PID` (the fixture shell's pid), `FIX_HOME`, `FIX_KEY`, `FIX_LEDGER`, `FIX_PORT` (a free TCP port at start), `FIX_PROFILES`, `FIX_REPO`, `FIX_SECRET`, `FIX_SOCK` (`$XDG_RUNTIME_DIR/agent.sock`, not created), `FIX_T1` to `FIX_T3` (names under `/tmp`, `/var/tmp` and `/dev/shm`, not created: make them and `fx_track` them), `FIX_UID`.
 - Variables of the library (not exported): `FX`, `W` (the working directory), `REPO` (`$FX/r`), `L` and `L2` (two ledgers, not created), `P` (the profiles directory, holding `fix.json`), `PR` (the private root, an empty directory), `KEY` and `KEY2` (the test keys `k-good` and `k-other` copied to `$FX/keys` at mode 0600), `REM` (`$FX/rem.git`).
-- The test keys come from `$CR_KEYS` (default `keys/` here): `k-good`, `k-good.pub`, `k-other`, `k-other.pub`, the principals `qargi-00000000000000a1` and `qargi-00000000000000b2`.
+- The test keys come from `$CR_KEYS` (default `keys/` here): `k-good`, `k-good.pub`, `k-other`, `k-other.pub`, the principals `qargi-00000000000000a1` and `qargi-00000000000000b2`. The directory also holds `owner`, `owner.pub` and `owner.signers` (the bootstrap rule of group Y); `fx_init` copies only `k-good` and `k-other`.
 
 ### Repositories
 
@@ -105,11 +105,11 @@ Made by `fx_init` before the fixture runs; `FX` is the scratch directory (`mktem
 
 ### The hooks after a fixture
 
-After a fixture that returned ok, the library passes every key directory of `$L` and `$L2` through the reference verifier in `key` mode (`verify-record.py key`), and runs the ledger audit (`verify-record.py audit`) on each ledger. A verdict `invalid`, or a verdict the verifier does not print, is `not ok`. The hooks do not run for group V, and the audit does not run for N06 and N08 (they damage records on purpose). A fixture that plants or damages records calls `nohook [all|key|audit]`; `FX_TRUST` names a `--trust` directory to pass on (K05, S12). `CR_NO_HOOKS=1` turns them off. A missing `verify-record.py` skips them with a note on stderr.
+After a fixture that returned ok, the library passes every key directory of `$L` and `$L2` that holds a `*.json` file through the reference verifier in `key` mode, and runs the ledger audit (`audit`) on each ledger. A fixture is `not ok` when the verifier exits 2 (a usage error, or a trust set that is missing or invalid: the hook could not check, which is never a pass), when it prints no `verdict WORD` line, when the verdict is `invalid`, and when its exit status is 1 (an invalid record, an unexpected name or a repeated seq, whatever the verdict). The audit must exit 0 and print `audit intact N`. The hooks do not run for group V, and the audit does not run for N06 and N08 (they damage records on purpose). A fixture that plants or damages records calls `nohook [all|key|audit]`; `FX_TRUST` names a `--trust` directory to pass on (K05, S12; a root key, which has no base commit, needs it). `CR_NO_HOOKS=1` turns them off. A missing `verify-record.py` skips them with a note on stderr.
 
-The command line of `verify-record.py` that `lib.sh` assumes (one place, `cr_hook_keys` and `cr_hook_audit`; change it there if the verifier takes other options):
+The command line of `verify-record.py` that `lib.sh` uses (one place: `cr_verify`, `cr_hook_keys` and `cr_hook_audit`; change it there if the verifier takes other options):
 
-    verify-record.py key   --repo DIR --ledger DIR --tree T --base B|root --digest D --env E [--trust DIR]
-    verify-record.py audit --ledger DIR
+    verify-record.py key --ledger DIR --tree T --base B|root --digest D --env E --repo DIR [--trust DIR]
+    verify-record.py audit DIR
 
-`key` reads the trust set from commit `B` of the repository (or from `--trust`), checks every record of the key directory (spec 11.1) and prints a last line `check-record/1 WORD ...` with the verdict of spec 11.2. `audit` exits 0 when the ledger is intact (spec 11.5).
+`key` reads the trust set from commit `B` of `--repo` (or from `--trust`), checks every record of the key directory `DIR/check-record-1/T/B/D/E` (spec 11.1) and prints one line per record (`ok NAME` or `invalid NAME: why`), one per unexpected name or repeated seq, then `verdict WORD` with the verdict of spec 11.2 (`pass`, `fail`, `none`, `busy` or `invalid`). The hook reads that line, not the last line of the output. The exit status is 0 when the directory holds no invalid record, unexpected name or repeated seq, 1 when it does, 2 for a usage or trust error. The hooks pass neither `--require-objects` (a subject commit that is not in `--repo` is not checked) nor `--checks`. `audit` prints `audit intact N` and exits 0 when the ledger is intact (spec 11.5), or prints `broken: why` lines and `audit broken N` and exits 1.
