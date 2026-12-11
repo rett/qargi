@@ -531,8 +531,8 @@ fx_Z26() {
 
 # Z27 (rev 3 D1) a path named in the profile's expose list is visible read-only. The exposed path is the directory $FIX_T1 under /tmp
 # (one of the four roots of D1), holding e.txt; a sibling file $FIX_T1.other stays hidden. The profile is fix plus "expose":
-# [$FIX_T1]; profile.py has no expose option (rev 2 has no such field), so its canonical bytes (spec 7) are made here and listed in a
-# child of BZ. The step reads the file, cannot write beside it, and the host directory is unchanged.
+# [$FIX_T1], written by profile.py write --pass-fix --expose and listed in a child of BZ. The step reads the file, cannot write beside
+# it, and the host directory is unchanged.
 fx_Z27() {
   z_setup
   local sha before
@@ -540,16 +540,7 @@ fx_Z27() {
   fx_track "$FIX_T1.other"
   { mkdir "$FIX_T1" && printf 'exposed\n' > "$FIX_T1/e.txt" && printf 'other\n' > "$FIX_T1.other"; } || skip "cannot create $FIX_T1 under /tmp"
   before=$(z_state "$FIX_T1")
-  sha=$(python3 -I -c '
-import hashlib, json, sys
-src, pid, path, out = sys.argv[1:5]
-p = json.load(open(src, "rb"))
-p["id"] = pid
-p["expose"] = [path]
-data = json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
-open(out, "wb").write(data)
-print(hashlib.sha256(data).hexdigest())
-' "$P/fix.json" expose "$FIX_T1" "$P/expose.json") || fail "cannot write the profile expose"
+  sha=$(profile expose --pass-fix --expose "$FIX_T1") || fail "cannot write the profile expose"
   z_list expose "$sha"
   z_checks 'a test "$(cat "$FIX_T1/e.txt")" = exposed' \
            'b if (echo x > "$FIX_T1/new") 2>/dev/null; then exit 1; fi; test ! -e "$FIX_T1/new"' \
