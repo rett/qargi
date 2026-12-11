@@ -958,10 +958,7 @@ def verb_key(o):
 
 
 def verb_merge(o, merger):
-    try:
-        import gate_merge
-    except ImportError:
-        raise Usage('qargi gate merge needs lib/gate_merge.py (spec 12), which this checkout does not hold')
+    import gate_merge
     SIGNALS.install()
     return gate_merge.merge(sys.modules[__name__], o, merger)
 
