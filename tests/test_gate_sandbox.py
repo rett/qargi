@@ -573,11 +573,19 @@ class Live(StepBase):
         outside = os.path.join(self.d, "beside.txt")
         with open(outside, "w") as f:
             f.write("x\n")
-        r = self.step('test ! -e "%s" && test ! -e "%s/info" && echo 1 > "$HOME/h" && echo 1 > "$TMPDIR/t" && test -d "$GATE_PINS" '
-                      # hermetic: allow tmp (inside the sandbox: /dev/shm is the step's own empty tmpfs, thrown away with it)
-                      '&& ! touch "$GATE_PINS/w" && ! touch /usr/w 2>/dev/null && test -z "$(ls -A /dev/shm)" && echo 1 > /dev/shm/x'
-                      % (outside, self.priv), protected_extra=[self.d])
+        # A file beside the scratch, in the test's temporary directory and in no protected path: hidden when that directory lies in a shared
+        # area (/tmp, /var/tmp, /dev/shm: how the suite runs), visible otherwise. The private HOME, TMPDIR and clone below the same area are
+        # bound back after the hiding tmpfs, so they stay writable wherever TMPDIR is (the area holds their mount points, so it is not empty).
+        fd, shared = tempfile.mkstemp(prefix="shared.", dir=os.path.dirname(self.d))
+        os.close(fd)
+        self.addCleanup(os.remove, shared)
+        in_shared = any(G.inside(os.path.realpath(shared), os.path.realpath(a)) for a in G.SHARED_TMP if os.path.isdir(a))
+        r = self.step('test ! -e "%s" && test ! -e "%s/info" && echo 1 > "$HOME/h" && echo 1 > "$TMPDIR/t" && echo 1 > new.txt && test -d "$GATE_PINS" '
+                      # hermetic: allow tmp (inside the sandbox: /dev/shm is the step's own tmpfs, thrown away with it)
+                      '&& ! touch "$GATE_PINS/w" && ! touch /usr/w 2>/dev/null && echo 1 > /dev/shm/x && %s'
+                      % (outside, self.priv, ('test ! -e "%s"' if in_shared else 'test -e "%s"') % shared), protected_extra=[self.d])
         self.assertEqual(r["reason"], None, self.logtext)
+        self.assertTrue(os.path.isfile(os.path.join(self.clone, "new.txt")))
         self.assertTrue(os.path.isfile(os.path.join(self.priv, "home", "h")))
         self.assertTrue(os.path.isfile(os.path.join(self.priv, "tmp", "t")))
         self.assertFalse(os.path.exists(os.path.join(self.pins, "w")))
