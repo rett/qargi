@@ -9,7 +9,8 @@ The order (spec 12):
   1. Resolve. --into and --from are branches, resolved only as full refnames (refs/heads/NAME, spec 6.10): a name under refs/ but not
      refs/heads/, or one holding `..`, is refused, and a tag or a remote ref of the same short name is never used. O and F are their
      commits. The merger argv must hold the argument {expect-tree}. The configuration is checked as run checks it (spec 6.1 step 3),
-     with O as the trusted revision. Every problem here is exit 2 with nothing made: no preview, no ledger change, no status line.
+     by gate.Gate.configure itself, given the base O and its tree and no subject commit, with O as the trusted revision. Every problem
+     here is exit 2 with nothing made: no preview, no ledger change, no status line.
   2. Preview. M, the merge commit with parents exactly (O, F), is built by `merge --no-ff` in a temporary detached worktree of O in the
      real repository, with hooks, rerere, fsmonitor, signing and the autostash off. A conflict, or a source that is already merged, is
      `refused` (exit 1, nothing recorded). refs/check-record/preview/<M> keeps M reachable from the moment it exists (it is created,
@@ -66,48 +67,6 @@ def resolve(G, repo, refname):
     rc, out, _ = G.git(repo.path, 'rev-parse', '--verify', '--quiet', '--end-of-options', refname + '^{commit}')
     oid = out.decode('ascii', 'replace').strip() if rc == 0 else ''
     return oid or None
-
-
-def configuration(G, repo, o, base):
-    """Spec 12 step 1: the configuration checked as run checks it (spec 6.1 steps 2 and 3), with BASE (O, the target's head) as the
-    trusted revision. It is checked again by gate.Gate.configure on the preview commit, whose first parent is O, so the trusted revision
-    is the same; this check comes first so that a configuration problem is exit 2 before anything is made. -> the private root.
-    Raises gate.Usage, check_record.UsageError or gate_sandbox.Refused (all exit 2)."""
-    CR, GS = G.CR, G.GS
-    ledger_root = os.path.abspath(o.get('--ledger') or G.default_ledger())
-    root = CR.check_private_root(CR.private_root(o.get('--private-root')), [ledger_root, repo.top, repo.common])
-    priv = CR.make_private(root, o['--checks'], o.get('--pin', []))
-    trust = None
-    try:
-        keyfile = CR.key_path(o.get('--key'), default=G.default_key())
-        signer = CR.Signer(keyfile)
-        signer.probe()
-        d = CR.trust_dir(o.get('--trust'))
-        trust = CR.Trust.from_dir(d) if d else repo.gr.trust(base)
-        trust.require_signer(signer)
-        env = o.get('--env') or 'none'
-        _, tree, _ = repo.subject(base)
-        CR.check_key(CR.Key(tree, base, priv.digest, env))       # the env id's form; the key itself is the preview's
-        trust.require_env(env)
-        profiles_dir = os.path.abspath(o.get('--profiles') or G.default_profiles())
-        profile, _, profile_sha = GS.load_profile(o.get('--sandbox') or 'default', profiles_dir)
-        trust.require_profile(profile['id'], profile_sha)
-        xdg = os.environ.get('XDG_RUNTIME_DIR') or None
-        protected = GS.protected_paths(key_file=keyfile, ledger=ledger_root, profiles_dir=profiles_dir, private_dir=priv.dir,
-                                       repo_worktree=repo.top, common_git_dir=repo.common, xdg_runtime_dir=xdg,
-                                       state_dirs=GS.qargi_state_dirs())
-        GS.check_bind_paths(profile, os.environ.get('HOME'), protected, xdg or '')
-        GS.check_binds_exist(profile)
-        GS.refuse_root(profile)
-        GS.check_available(profile, priv.dir, home=os.environ.get('HOME'), xdg_runtime_dir=xdg or '')
-        if o.get('--remote') and G.record_refs() is None:
-            raise G.Usage('--remote needs lib/gate_refs.py (the record refs), which this checkout does not hold')
-        G._instance_id()
-    finally:
-        if trust is not None:
-            trust.close()
-        CR.remove_private(priv.dir)
-    return root
 
 
 class Merge:
@@ -318,7 +277,14 @@ def merge(G, o, merger):
             raise G.Usage('--into %s: %s is not a branch of %s' % (o['--into'], into, repo.path))
         if source is None:
             raise G.Usage('--from %s: %s is not a branch of %s' % (o['--from'], frm, repo.path))
-        root = configuration(G, repo, o, base)
+        # spec 12 step 1: the configuration, checked by the one path run takes (gate.Gate.configure), with O as the trusted revision and
+        # no subject yet; the gate of the preview checks it again on M, whose first parent is O. A problem is exit 2 with nothing made.
+        pre = G.Gate(o, verb='merge')
+        try:
+            pre.configure(base=base, tree=repo.subject(base)[1])
+            root = pre.private_root
+        finally:
+            pre.close()
         m = Merge(G, repo, o, into, frm, base, source, root, merger)
         rc = m.run()
     except G.Terminated as t:

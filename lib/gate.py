@@ -440,8 +440,9 @@ def default_profiles():
 class Gate:
     """One run of one key (spec 6.1): `run`, and the gate phase of `merge` (lib/gate_merge.py). configure(commit) makes the private copies
     and checks the configuration (steps 1 to 3; Usage is exit 2 with nothing written); execute() does steps 4 to 14 and returns the status
-    word; close() removes what configure made when execute did not run. hold: refs the caller keeps beside the run's subject ref (merge's
-    preview ref), never touched here."""
+    word; close() removes what configure made when execute did not run. configure(base=O, tree=T) checks the same configuration with no
+    subject commit, O as the trusted revision: merge's step 1 (spec 12), before its preview commit exists; such a gate is closed, never
+    executed. The refs merge keeps beside the run's subject ref (its preview ref) are never touched here."""
 
     def __init__(self, o, verb='run'):
         self.o, self.verb = o, verb
@@ -453,15 +454,22 @@ class Gate:
 
     # -- steps 1 to 3 -------------------------------------------------------------------------------------------------------------------
 
-    def configure(self, commit=None):
+    def configure(self, commit=None, base=None, tree=None):
+        """Steps 1 to 3 on the subject COMMIT (default: --commit), whose first parent is the base and the trusted revision; or, given
+        BASE and TREE and no commit, on the key (TREE, BASE) with BASE as the trusted revision and no subject (commit, fmt and parents
+        None). Raises Usage, check_record.UsageError or gate_sandbox.Refused (exit 2); call close() then."""
         o = self.o
         self.repo = Repo(o['--repo'])
-        self.commit = commit or self.repo.commit(o['--commit'])
-        self.fmt, self.tree, self.parents = self.repo.subject(self.commit)
-        self.base = self.parents[0] if self.parents else None
+        if commit is None and base is not None:
+            self.commit = self.fmt = self.parents = None
+            self.tree, self.base = tree, base
+        else:
+            self.commit = commit or self.repo.commit(o['--commit'])
+            self.fmt, self.tree, self.parents = self.repo.subject(self.commit)
+            self.base = self.parents[0] if self.parents else None
         self.ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
         root = CR.private_root(o.get('--private-root'))
-        root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.common])
+        self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.common])
         self.priv = CR.make_private(root, o['--checks'], o.get('--pin', []))
         # spec 6.1 step 3: the configuration
         self.keyfile = CR.key_path(o.get('--key'), default=default_key())
