@@ -5,8 +5,11 @@
 # errors exit 2, the help and the key verb, a run under the none profile that passes, is not run again and is read back by check (which
 # writes nothing), a fail, a SIGTERM that leaves the pending record only (no fail of the gate's own, no status line) and is then
 # settled by the next run and by gc-subjects, a damaged fresh clone that is an aborted run (error, exit 1), the test switch that makes the
-# overlay probe fail (QARGI_GATE_TEST_NO_OVERLAY=1, where unprivileged namespaces work), --remote and merge refused as usage errors
-# while lib/gate_refs.py and lib/gate_merge.py are absent, and the guard: a member may run gate check only. Offline, hermetic.
+# overlay probe fail (QARGI_GATE_TEST_NO_OVERLAY=1, where unprivileged namespaces work), --remote against local bare remotes (the
+# record ref pushed as a fast-forward and nothing else, the fetch before the pending record that puts the remote's records in the tree
+# chain, a remote given by name, a failed fetch that writes nothing, a rejected push and a conflict that change neither the status line
+# nor the exit status and never force, an invalid remote refused with exit 2), merge refused as a usage error while lib/gate_merge.py
+# is absent, and the guard: a member may run gate check only. Offline, hermetic.
 # Run: bash tests/test_gate.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -154,13 +157,85 @@ else
   echo "skip sandboxed runs: unprivileged namespaces (bwrap) are not available here"
 fi
 
-# --- 11. --remote and merge, while their modules are absent
-if [ ! -f "$ROOT/lib/gate_refs.py" ]; then
-  run runner --commit "$S1" --checks "$T/pass" --sandbox none --remote origin
-  [ "$RC" = 2 ] && ok "--remote without lib/gate_refs.py is a usage error" || { no "--remote (rc=$RC)"; shown; }
-else
-  echo "skip --remote refusal: lib/gate_refs.py is present"
-fi
+# --- 11. --remote: the record ref refs/check-record/1/<tree> of a bare remote (spec 6.1 steps 5 and 14, 9.3, 9.4). Each case has a
+# ledger of its own, so the mirror it pushes is known exactly; R's HEAD is S1 again (section 9).
+PA=qargi-00000000000000a1
+mkbare() { git init -q --bare "$1" && git -C "$1" fetch -q "$R" refs/heads/main:refs/heads/main && git -C "$1" update-ref refs/tags/t0 "$B0"; }
+rtip() { git -C "$1" rev-parse -q --verify "refs/check-record/1/$TREE_S1^{commit}" 2>/dev/null; }
+rrefs() { git -C "$1" for-each-ref --format='%(refname) %(objectname)'; }
+own_refs() { g for-each-ref --format='%(refname) %(objectname)' | grep -v '^refs/check-record/'; }
+tool_refs() { g for-each-ref --format='%(refname)' "refs/check-record/$1" | wc -l; }
+recs_of() { find "$1" -name '[0-9][0-9][0-9][0-9].*.json' 2>/dev/null | sort; }
+rgate() { local l=$1; shift; gate run --repo "$R" --ledger "$l" --private-root "$PR" --key "$KEY" --profiles "$P" --commit "$S1" --sandbox none "$@"; }
+BR=$T/rem.git; mkbare "$BR" || no "cannot make the bare remote $BR"
+rem_before=$(rrefs "$BR"); own_before=$(own_refs)
+# a pass, pushed: the mirror is the ledger's key directory under <base>/<digest>/<env>/<principal>/, byte for byte, without log or lock
+run rgate "$T/LR1" --checks "$T/pass" --remote "$BR"
+{ [ "$RC" = 0 ] && word pass && [ -n "$(rtip "$BR")" ]; } && ok "run --remote passes and pushes the record ref" || { no "run --remote (rc=$RC)"; shown; }
+kd=$(dirname "$(recs_of "$T/LR1" | head -n 1)"); rel=${kd#"$T/LR1/check-record-1/$TREE_S1/"}
+tip1=$(rtip "$BR")
+want=$(printf '%s\n' "$rel/$PA/0000.pending.json" "$rel/$PA/0000.pending.json.sig" "$rel/$PA/0001.pass.json" "$rel/$PA/0001.pass.json.sig")
+[ "$(git -C "$BR" ls-tree -r --name-only "$tip1")" = "$want" ] && ok "the mirror holds the pending and pass records and their signatures" \
+  || no "the mirror holds: $(git -C "$BR" ls-tree -r --name-only "$tip1" | tr '\n' ' ')"
+same=1; for f in 0000.pending.json 0000.pending.json.sig 0001.pass.json 0001.pass.json.sig; do
+  git -C "$BR" cat-file blob "$tip1:$rel/$PA/$f" | cmp -s - "$kd/$f" || { same=0; no "the mirror's $f differs from the ledger's"; }; done
+[ "$same" = 1 ] && ok "every mirror file is byte-equal to the ledger's"
+{ [ -z "$(git -C "$BR" rev-list --parents -n 1 "$tip1" | cut -s -d' ' -f2)" ] && [ "$(git -C "$BR" log -1 --format=%s "$tip1")" = "check-record/1 $TREE_S1" ]; } \
+  && ok "a new record ref is one root commit named check-record/1 <tree>" || no "the first record commit: $(git -C "$BR" log -1 --format='%P %s' "$tip1")"
+[ "$(rrefs "$BR")" = "$(printf '%s\nrefs/check-record/1/%s %s' "$rem_before" "$TREE_S1" "$tip1" | LC_ALL=C sort)" ] \
+  && ok "the push adds the record ref and changes no branch or tag of the remote" || no "the remote's refs: $(rrefs "$BR" | tr '\n' ' ')"
+{ [ "$(own_refs)" = "$own_before" ] && [ "$(g rev-parse -q --verify "refs/check-record/1/$TREE_S1")" = "$tip1" ] && [ "$(tool_refs fetch/)" = 0 ]; } \
+  && ok "the real repository keeps its refs, holds the pushed tip locally and no private fetch ref" \
+  || no "the real repository's refs: $(g for-each-ref --format='%(refname)' | tr '\n' ' ')"
+# a passed key is not run again and pushes nothing
+run rgate "$T/LR1" --checks "$T/pass" --remote "$BR"
+{ [ "$RC" = 0 ] && word pass && [ "$(rtip "$BR")" = "$tip1" ]; } && ok "a second run of the passed key pushes nothing" || { no "rerun --remote (rc=$RC)"; shown; }
+# another ledger, the remote given by name: the fetch before the pending record puts the pushed pass in its tree_prev, and its push is a
+# fast-forward on top of the first tip that keeps the first ledger's files
+g remote add records "$BR"
+run rgate "$T/LR2" --checks "$T/other" --remote records
+tip2=$(rtip "$BR")
+{ [ "$RC" = 0 ] && word pass && [ -n "$tip2" ] && [ "$tip2" != "$tip1" ]; } && ok "--remote takes a configured remote name" || { no "run --remote records (rc=$RC)"; shown; }
+pend2=$(recs_of "$T/LR2" | head -n 1)
+[ "$(jq -r .tree_prev "$pend2")" = "$(sha256sum "$kd/0001.pass.json" | cut -d' ' -f1)" ] \
+  && ok "the remote's records are fetched before the pending record: its tree_prev is the pushed pass" || no "tree_prev $(jq -r .tree_prev "$pend2")"
+[ "$(git -C "$BR" rev-list --parents -n 1 "$tip2")" = "$tip2 $tip1" ] && ok "the second push is a fast-forward commit with the first tip as its one parent" \
+  || no "the second record commit: $(git -C "$BR" rev-list --parents -n 1 "$tip2")"
+{ [ "$(git -C "$BR" ls-tree -r --name-only "$tip2" | wc -l)" = 8 ] && git -C "$BR" cat-file -e "$tip2:$rel/$PA/0001.pass.json"; } \
+  && ok "the union keeps the first ledger's records beside the second's" || no "the mirror after the second push: $(git -C "$BR" ls-tree -r --name-only "$tip2" | tr '\n' ' ')"
+{ [ "$(g for-each-ref --format='%(refname)' refs/remotes/ | wc -l)" = 0 ] && [ "$(tool_refs fetch/)" = 0 ]; } \
+  && ok "the fetch of a named remote writes no remote-tracking ref" || no "refs after a named remote: $(g for-each-ref --format='%(refname)' | tr '\n' ' ')"
+g remote remove records
+# a fetch that fails (no repository there) is error, exit 1, with no record, no subject ref and no fetch ref
+run rgate "$T/LR3" --checks "$T/pass" --remote "$T/nowhere.git"
+{ [ "$RC" = 1 ] && word error && grep -q 'cannot fetch' "$T/e" && [ -z "$(recs_of "$T/LR3")" ] && [ "$(subjects)" = 0 ] && [ "$(tool_refs fetch/)" = 0 ]; } \
+  && ok "a failed fetch is error, exit 1, and writes no record" || { no "failed fetch (rc=$RC) [$(recs_of "$T/LR3" | tr '\n' ' ')]"; shown; }
+# a push the remote rejects changes neither the status line nor the exit status; the records stand
+BR2=$T/rem2.git; mkbare "$BR2" || no "cannot make $BR2"
+printf '#!/bin/sh\necho "this remote takes no push" >&2\nexit 1\n' > "$BR2/hooks/pre-receive"; chmod 755 "$BR2/hooks/pre-receive"
+run rgate "$T/LR4" --checks "$T/pass" --remote "$BR2"
+{ [ "$RC" = 0 ] && word pass && grep -q 'not pushed' "$T/e" && [ -z "$(rtip "$BR2")" ] && [ "$(recs_of "$T/LR4" | wc -l)" = 2 ]; } \
+  && ok "a rejected push is reported on stderr; the run still passes, exit 0, and its records stand" || { no "rejected push (rc=$RC)"; shown; }
+run rgate "$T/LR4" --checks "$T/fail" --remote "$BR2"
+{ [ "$RC" = 1 ] && word fail && grep -q 'not pushed' "$T/e"; } && ok "a rejected push leaves a fail a fail, exit 1" || { no "rejected push of a fail (rc=$RC)"; shown; }
+# other bytes at a path of the remote's mirror: a conflict, reported and never forced over
+BR3=$T/rem3.git; mkbare "$BR3" || no "cannot make $BR3"
+blob=$(printf 'planted\n' | git -C "$BR3" hash-object -w --stdin)
+idx=$T/plant.idx; rm -f "$idx"
+GIT_INDEX_FILE=$idx git -C "$BR3" update-index --add --cacheinfo "100644,$blob,$rel/$PA/0001.pass.json"
+planted=$(env GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid \
+  git -C "$BR3" commit-tree "$(GIT_INDEX_FILE=$idx git -C "$BR3" write-tree)" -m "check-record/1 $TREE_S1")
+git -C "$BR3" update-ref "refs/check-record/1/$TREE_S1" "$planted"
+run rgate "$T/LR5" --checks "$T/pass" --remote "$BR3"
+{ [ "$RC" = 0 ] && word pass && grep -q 'other bytes' "$T/e" && [ "$(rtip "$BR3")" = "$planted" ] \
+  && [ "$(git -C "$BR3" cat-file blob "$planted:$rel/$PA/0001.pass.json")" = planted ]; } \
+  && ok "a conflict with the remote's mirror is reported, nothing is pushed over it, the run still passes" || { no "conflict (rc=$RC) tip=$(rtip "$BR3")"; shown; }
+# an invalid remote is a usage error, before anything is written
+run rgate "$T/LR6" --checks "$T/pass" --remote -x
+{ [ "$RC" = 2 ] && [ ! -e "$T/LR6" ] && ! grep -q '^check-record/1' "$T/o"; } && ok "--remote -x is a usage error, exit 2, nothing written" || { no "--remote -x (rc=$RC)"; shown; }
+[ "$(own_refs)" = "$own_before" ] && ok "no --remote case changed a branch or tag of the real repository" || no "the real repository's refs changed: $(own_refs | tr '\n' ' ')"
+
+# --- 11b. merge, while its module is absent
 if [ ! -f "$ROOT/lib/gate_merge.py" ]; then
   run gate merge --repo "$R" --ledger "$L" --key "$KEY" --checks "$T/pass" --sandbox none --into main --from main -- true '{expect-tree}'
   { [ "$RC" = 2 ] && grep -q gate_merge "$T/e"; } && ok "merge without lib/gate_merge.py is a usage error" || { no "merge (rc=$RC)"; shown; }
