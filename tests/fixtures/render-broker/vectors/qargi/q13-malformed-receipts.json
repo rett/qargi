@@ -2119,5 +2119,5 @@
   ],
   "side": "qargi-verifier-set",
   "title": "Correctly signed receipts that break the schema or an invariant: each is RECEIPT_MALFORMED.",
-  "vector": "render-broker-vector/17"
+  "vector": "render-broker-vector/18"
 }

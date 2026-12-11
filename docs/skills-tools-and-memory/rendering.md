@@ -2,7 +2,7 @@
 
 A [medium](media.md) whose spec is text can still have items that are images: the illustration of each page of a storybook, for example. The image is made by a paid service, described by a [generator pack](generators.md), and qargi never calls that service itself. A **render broker** does: a separate service, under an account of its own, that holds the provider's API key and the one meter of what is spent. qargi is the **gate** in front of it. It decides the work, signs each request with its own key, journals each render before it is first sent, and audits every receipt the broker signs. You, the owner, sign the **envelope** each render runs under: which generator and model, which unit, the caps, the bounds, the hosts and how long it is valid.
 
-This page describes the lead's side of the render broker protocol (draft revision 17): the answers a project needs, the verbs of `qargi render`, the checks the gate makes, what happens when one fails, and where the results go. No real call is made in this stage: the transport to the broker is not agreed yet, so the broker is a command the project names, and qargi's tests drive a fake one.
+This page describes the lead's side of the render broker protocol (draft revision 18): the answers a project needs, the verbs of `qargi render`, the checks the gate makes, what happens when one fails, and where the results go. No real call is made in this stage: the transport to the broker is not agreed yet, so the broker is a command the project names, and qargi's tests drive a fake one.
 
 - [Who holds what](#who-holds-what)
 - [The answers](#the-answers)
