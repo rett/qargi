@@ -360,34 +360,64 @@ stored_body() {
   GIT_NO_REPLACE_OBJECTS=1 g cat-file commit "$1" > "$BODY_FILE" || fail "the stored message of $1 could not be read: nothing was changed"
   sed -i '1,/^$/d' "$BODY_FILE" || fail "the stored message of $1 could not be read: nothing was changed"
 }
-# finish_tree_gate MERGED HEAD -> refuses (finish-tree-unverified, exit 1) unless the merge into develop has the tree the whole suite passed on: a pass counts only for
-# the tree it ran on. Each tree is read with git's replace objects off (the tree a commit stores). The tree of MERGED must be the tree of HEAD, the feature head the
-# finish merges (against=head); with the whole-suite record of the branch there, the tree of the head the record names (record-head) and the tree the record holds
-# (record-tree). A record that holds no tree (a checkout hook changed tracked files before the suite started, or a record written before records held one) is held
-# to the tree of its head alone: refusing it would stop finishes that pass today. No record (a finish that was cut off, whose record was removed since) is held to
-# HEAD alone, as the carry of the record to develop is skipped then. --expect-tree, when given, is checked again (expect_tree_gate). Called after the merge is built
-# and before the intent record, the push and any ref, and on a resume before develop moves and its record is written; nothing is moved.
+# finish_tree_gate MERGED HEAD -> refuses (exit 1) unless the merge into develop has the tree the whole suite passed on: a pass counts only for the tree it ran on.
+# Each tree is read with git's replace objects off (the tree a commit stores). The tree of MERGED must be the tree of HEAD, the feature head the finish merges
+# (finish-tree-unverified, against=head), and HEAD must have no replace ref (finish-head-replaced): a replacement that keeps the root tree can still change the parents
+# git sees, and so what a merge with replace objects on takes. The whole-suite record of the branch is read once, as one snapshot (FINISH_RECORD), and it must be a
+# pass at HEAD of the project's current test command (or gates) and verify.environment (finish-suite-unproven): a failed run, a run at another head, no record. The tree
+# the snapshot holds must be the tree of MERGED (record-tree); a snapshot that holds no tree (a record written before records held one: a new feature verify never
+# writes one, verify-tree-unknown) is held to the tree of HEAD alone. The same snapshot is the one the finish carries to develop (feature_finish_tail), so a run written
+# after the gate is never carried. --expect-tree, when given, is checked again (expect_tree_gate). Called after the merge is built and before the intent record, the push
+# and any ref, and on every completion of a finish that was cut off (whatever steps its record marks), before any step that is left; nothing is moved.
+FINISH_RECORD=''
 finish_tree_gate() {
-  local m=$1 hd=$2 mt ht f rsha rtree rt
+  local m=$1 hd=$2 mt ht f rtree
+  FINISH_RECORD=''
   mt=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$m^{tree}" 2>/dev/null) || fail "the tree of the merge ${m:0:12} could not be read: develop was not moved"
   ht=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$hd^{tree}" 2>/dev/null) || fail "the tree of the head ${hd:0:12} of $BR could not be read: develop was not moved"
   [ "$mt" = "$ht" ] || finish_tree_refuse "$mt" "$ht" head "the tree of the feature head ${hd:0:12} that was merged"
-  f=$(rec "$BR")
-  if [ -f "$f" ]; then
-    rsha=$(jq -r 'if (.sha | type) == "string" then .sha else "" end' "$f" 2>/dev/null) || rsha=''
-    rtree=$(jq -r 'if (.tree | type) == "string" then .tree else "" end' "$f" 2>/dev/null) || rtree=''
-    [ -n "$rsha" ] || fail "the whole-suite record of $BR ($f) names no head: develop was not moved"
-    rt=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$rsha^{tree}" 2>/dev/null) || fail "the tree of ${rsha:0:12}, the head the whole-suite record of $BR names, could not be read: develop was not moved"
-    [ "$mt" = "$rt" ] || finish_tree_refuse "$mt" "$rt" record-head "the tree of ${rsha:0:12}, the head the whole-suite record of $BR names"
-    [ -z "$rtree" ] || [ "$mt" = "$rtree" ] || finish_tree_refuse "$mt" "$rtree" record-tree "the tree the whole-suite record of $BR holds, the one the suite ran on"
+  if g show-ref --verify --quiet "${GIT_REPLACE_REF_BASE:-refs/replace/}$hd"; then
+    # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+    REFUSE_MORE="the verified feature head ${hd:0:12} has a replace ref (${GIT_REPLACE_REF_BASE:-refs/replace/}$hd); $(finish_tree_done)"
+    refuse finish-head-replaced verb="feature finish" branch="$BR" head="${hd:0:12}"
   fi
+  f=$(rec "$BR")
+  # one read of the record: exactly one object, a pass at HEAD of the current command and verify.environment, its tree (when it has the member) a non-empty string
+  FINISH_RECORD=$(jq -cse --arg h "$hd" --arg c "$TESTCMD" --arg e "${SUITE_ENV_ID:-}" '
+    if length == 1 and (.[0] | type) == "object" then .[0] else empty end
+    | select(.result == "pass" and .sha == $h and .command == $c and (.environment.id // "") == $e
+             and ((has("tree") | not) or ((.tree | type) == "string" and (.tree | length) > 0)))' "$f" 2>/dev/null) || FINISH_RECORD=''
+  if [ -z "$FINISH_RECORD" ]; then
+    # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+    REFUSE_MORE="the whole-suite record of $BR ($f) is $(finish_record_what "$f" "$hd"); $(finish_tree_done)"
+    refuse finish-suite-unproven verb="feature finish" branch="$BR" head="${hd:0:12}"
+  fi
+  rtree=$(jq -r '.tree // ""' <<<"$FINISH_RECORD")
+  [ -z "$rtree" ] || [ "$mt" = "$rtree" ] || finish_tree_refuse "$mt" "$rtree" record-tree "the tree the whole-suite record of $BR holds, the one the suite ran on"
   [ -z "$EXPECT_TREE" ] || expect_tree_gate "$m" "$EXPECT_TREE" "feature finish" "$BR" "${k:-feature-$NAME_ARG-into-develop}"
 }
-# finish_tree_refuse GOT WANT AGAINST WHAT -> the refusal of finish_tree_gate; a finish that was cut off after its push says that origin holds the merge already
+# finish_record_what FILE HEAD -> why the record is no pass that stands for HEAD, for the refusal of finish_tree_gate
+finish_record_what() {
+  [ -f "$1" ] || { printf 'missing'; return 0; }
+  jq -rs --arg h "$2" --arg c "$TESTCMD" --arg e "${SUITE_ENV_ID:-}" '
+    if length != 1 or (.[0] | type) != "object" then "not one record"
+    else .[0] | if .sha != $h then "of another head (\(.sha // "none" | tostring | .[0:12]))"
+      elif .result != "pass" then "a run that did not pass (\(.result // "none" | tostring))"
+      elif .command != $c then "a run of another test command or gates"
+      elif (.environment.id // "") != $e then "a run under another verify.environment"
+      else "a record whose tree is not a tree id" end end' "$1" 2>/dev/null || printf 'not readable JSON'
+}
+# finish_tree_done -> what a refusal of finish_tree_gate left: on a fresh finish nothing moved; on the completion of a finish that was cut off, what it had done already
+finish_tree_done() {
+  if [ -z "$RESUMING" ]; then printf 'develop here was not moved and its whole-suite record was not written'
+  elif intent_marked "feature-$NAME_ARG" refs; then printf 'this finish was cut off after it moved develop here to the merge: %s and origin/%s were not deleted, and its record stays' "$BR" "$BR"
+  else printf 'develop here was not moved and its whole-suite record was not written%s' "$([ -z "$pushd" ] || echo '. This finish was cut off after its push: origin holds the merge already, so compare origin/develop with the tree the suite passed on before anything else')"
+  fi
+}
+# finish_tree_refuse GOT WANT AGAINST WHAT -> the refusal of finish_tree_gate, saying what the finish left (finish_tree_done)
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 finish_tree_refuse() {
-  REFUSE_MORE="the merge into develop has the tree $1, not $2, $4; develop here was not moved and its whole-suite record was not written"
-  [ -z "$RESUMING" ] || [ -z "$pushd" ] || REFUSE_MORE+=". This finish was cut off after its push: origin holds the merge already, so compare origin/develop with the tree the suite passed on before anything else"
+  REFUSE_MORE="the merge into develop has the tree $1, not $2, $4; $(finish_tree_done)"
   refuse finish-tree-unverified verb="feature finish" branch="$BR" tree="${1:0:12}" expected="${2:0:12}" against="$3"
 }
 # feature_finish_tail -> everything `finish` does once the merge is made and (with a push) pushed: the journal line, develop, the suite record, the deletion of
@@ -395,17 +425,18 @@ finish_tree_refuse() {
 # record by feature_finish_resume) and marks each step in the record (gitflow.sh, intent_*), so a run that was cut off does only what is left. The record goes last.
 feature_finish_tail() {
   local key=feature-$NAME_ARG
+  # the gate ran in this run, on the finish and on every completion, before any step that is left: the snapshot it passed is the record carried to develop
+  [ -n "$FINISH_RECORD" ] || fail "defect: feature finish reached its remaining steps without the tree gate (finish_tree_gate): nothing more was done"
   if ! intent_marked "$key" journal; then
     [ -z "$pushd" ] || receipts_journal "$key" feature:finish   # only the move the receipt of the push holds: on a resume too
     intent_mark "$key" journal
   fi
   if ! intent_marked "$key" refs; then
-    finish_tree_gate "$MERGED" "$h"   # the tree the suite passed on, before develop moves and the record is carried to it (on a resume too)
     move_ref refs/heads/develop "$MERGED" "$d0" || die "origin has the merge but develop moved locally meanwhile: git fetch origin, then check develop against origin"
     journal_ref "$REPO" refs/heads/develop "$d0" "$MERGED" feature:finish
     merge_forget "$k"
-    # develop contains the feature, so the merge has the tree the whole suite just passed: the same run stands for develop's new head
-    [ ! -f "$(rec "$BR")" ] || jq -c --arg s "$MERGED" '.sha = $s' "$(rec "$BR")" > "$(rec develop)"
+    # develop contains the feature, so the merge has the tree the whole suite passed on: the snapshot the gate passed (a pass at the head, never a record read again) stands for develop's new head
+    jq -c --arg s "$MERGED" '.sha = $s' <<<"$FINISH_RECORD" > "$(rec develop)"
     intent_mark "$key" refs
   fi
   if [ -z "$KEEP" ] && ! intent_marked "$key" branch; then
@@ -460,7 +491,7 @@ feat_finish_checks() { need_free develop; need_free_wt "$BR"; }
 # feat_resume_checks -> the same for the completion of a finish that was cut off (feature_finish_resume): the merge commit of the record is here, develop and the branch are free
 feat_resume_checks() {
   g cat-file -e "$MERGED^{commit}" 2>/dev/null || die "the merge commit of the interrupted finish is not in $REPO: nothing was changed"
-  intent_marked "feature-$NAME_ARG" refs || finish_tree_gate "$MERGED" "$h"   # develop is still to move: the merge has the tree the suite passed on
+  finish_tree_gate "$MERGED" "$h"   # whatever steps the record marks: before develop moves, its record is written or a branch is deleted, the merge has the tree the suite passed on
   need_free develop; [ -n "$KEEP" ] || need_free_wt "$BR"
 }
 # marshal_dry NAME -> the marshal's answer without a write: no lease is renewed (no --renew) and nothing is fetched (--no-fetch: a shared marshal is read from the cache this machine holds).
@@ -718,24 +749,22 @@ case $verb in
     cdups=$(changelog_check "$BR") || die "$BR has duplicate changelog item numbers (release.changelog.numbered):"$'\n'"$(printf '%s\n' "$cdups" | sed 's/^/  /')"$'\n'"Nothing was changed."
     [ "$(verified "$BR")" = "$h pass" ] || die "the whole suite has no passing run at the head of $BR (qargi feature verify $NAME_ARG); the branch must not move after it"
     d0=$(sha_of develop); [ -n "$d0" ] || die "no develop branch"
-    g merge-base --is-ancestor "$d0" "$BR" || die "develop has moved on since $BR was cut: qargi feature sync $NAME_ARG, verify again, then finish (the run must have seen what develop now holds)"
+    # the verified head (h), with git's replace objects off: a replacement of the head that names other parents cannot make develop look contained
+    GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$d0" "$h" || die "develop has moved on since $BR was cut: qargi feature sync $NAME_ARG, verify again, then finish (the run must have seen what develop now holds)"
+    # origin's develop is asked live (ls-remote), never fetched: nothing here (refs/remotes/origin/*, a configured fetch destination, FETCH_HEAD) changes before the token
+    # and the tree gates. A tip this repository does not have cannot be in develop's history, so the apply refuses it (reconcile first); otip is the tip the push starts from.
+    otip=''
     if g remote get-url origin >/dev/null 2>&1; then
-      otip=''
-      if [ -n "$DRY_RUN" ]; then
-        # not fetched: origin is asked with ls-remote, and develop there is compared when its commit is already here
-        echo "not fetched: origin is asked with ls-remote (the apply fetches it first)"
-        remote_tip develop
-        case $RSTATE in
-          found)
-            if g cat-file -e "$RTIP^{commit}" 2>/dev/null; then otip=$RTIP
-            else echo "origin/develop is at ${RTIP:0:7}, which this repository does not have yet: the apply fetches it, then compares it with develop"; fi;;
-          unchecked) fail "fetch failed (origin could not be asked: $RWHY)";;
-        esac
-      else
-        g fetch -q origin 2>/dev/null || die "fetch failed"
-        otip=$(g rev-parse -q --verify refs/remotes/origin/develop || true)
-      fi
-      [ -z "$otip" ] || g merge-base --is-ancestor "$otip" develop || die "develop is behind or differs from origin/develop: reconcile them first"
+      [ -z "$DRY_RUN" ] || echo "not fetched: origin is asked with ls-remote (the apply asks it the same way)"
+      remote_tip develop
+      case $RSTATE in
+        found)
+          if g cat-file -e "$RTIP^{commit}" 2>/dev/null; then otip=$RTIP
+          elif [ -n "$DRY_RUN" ]; then echo "origin/develop is at ${RTIP:0:7}, which this repository does not have yet: the apply fetches it, then compares it with develop"
+          else die "develop is behind or differs from origin/develop: origin/develop is at ${RTIP:0:7}, which this repository does not have (nothing was fetched or changed); reconcile them first (git fetch origin, then compare develop with origin/develop)"; fi;;
+        unchecked) fail "origin could not be asked where develop is ($RWHY): nothing was fetched or changed";;
+      esac
+      [ -z "$otip" ] || GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$otip" "$d0" || die "develop is behind or differs from origin/develop: reconcile them first"
     fi
     detached_mix "$BR" develop
     [ -z "$(wt_of "$BR")" ] || need_free_wt "$BR"   # a dirty worktree of the branch is found before the plan, not after the merge
@@ -781,7 +810,6 @@ case $verb in
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
     [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
     need_plan "$tok"
-    if [ -n "${STALE_REC:-}" ]; then intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed and this one starts again" >&2; fi
     feat_finish_checks
     hold_begin "$NAME_ARG"
     k="feature-$NAME_ARG-into-develop"
@@ -829,6 +857,8 @@ case $verb in
     fi
     # the merge has the tree the whole suite passed on (and the --expect-tree one), before the intent record, the push or any ref
     finish_tree_gate "$MERGED" "$h"
+    # the record of an earlier finish that stopped before anything reached origin is removed only now, once the token and the tree gates passed (intent_write replaces it next)
+    if [ -n "${STALE_REC:-}" ]; then intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed and this one starts again" >&2; fi
     # the intent record comes before the push: a death after the push is finished by the next run (feature_finish_resume)
     # origin is read again right before the push, which names it: a push that would go to other addresses than the plan covered (or an origin added or removed since)
     # is not made, and nothing has moved (the merge commit is not on develop yet)
@@ -838,7 +868,7 @@ case $verb in
       REFUSE_MORE="nothing was pushed and develop here was not moved: run qargi feature finish $NAME_ARG again for a plan of the push to origin as it is now"
       refuse plan-stale moved=push-dest
     fi
-    rd0=''; [ -z "$pushd" ] || rd0=$(remote_was develop)   # what origin has (fetched above): the journal line of the push starts there
+    rd0=''; [ -z "$pushd" ] || rd0=$otip   # what origin has (asked live above, never fetched): the journal line of the push starts there
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \
       --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" \
       '{schema:1, verb:"feature:finish", project:$project, name:$name, pushed:$pushed, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:$rd0, new:$m, receipt:{state:"unknown"}}],

@@ -72,6 +72,9 @@ compares them with that page.
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
+| [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
+| [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
+| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify runs the suite and records a result only on a checkout whose tree it established |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
@@ -442,11 +445,38 @@ compares them with that page.
 ### finish-tree-unverified
 
 - Rule: feature finish moves develop only to a merge whose tree is the tree the whole suite passed on.
-- Why: a pass counts only for the exact tree it ran on: the merge into develop must have the tree of the feature head that was merged, and the tree the whole-suite record of the feature names and holds, or develop would get a tree the suite never ran on.
+- Why: a pass counts only for the exact tree it ran on: the merge into develop must have the tree of the feature head that was merged and the tree the whole-suite record of the feature holds, or develop would get a tree the suite never ran on.
 - Exit 1, live.
-- Fields: `verb` (verb), `branch` (ref), `tree` (sha), `expected` (sha), `against` (enum:head,record-head,record-tree).
-- Message: `{verb}: the merge of {branch} into develop has the tree {tree}, not {expected} ({against}); develop was not moved`
+- Fields: `verb` (verb), `branch` (ref), `tree` (sha), `expected` (sha), `against` (enum:head,record-tree).
+- Message: `{verb}: the merge of {branch} into develop has the tree {tree}, not {expected} ({against}); this run moved nothing`
 - Next, for a lead: find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here
+
+### finish-suite-unproven
+
+- Rule: feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges.
+- Why: a pass counts only for the exact tree it ran on, and a failed step stops the run: a run that failed, ran at another head, ran another test command or another verify.environment, or no run at all, is no evidence for the merge, and the record the finish carries to develop must be the very pass it checked.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: the whole-suite record of {branch} is no pass at the feature head {head}; this run moved nothing`
+- Next, for a lead: run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head
+
+### finish-head-replaced
+
+- Rule: feature finish takes its steps only for a feature head that has no replace ref.
+- Why: a replace ref can keep the root tree of the verified head and change its parents or its message: git then merges and compares a commit other than the one the suite ran on, so the trees agree while the merge takes older contents.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: the verified feature head {head} of {branch} has a replace ref; this run moved nothing`
+- Next, for a lead: find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again
+
+### verify-tree-unknown
+
+- Rule: feature verify runs the suite and records a result only on a checkout whose tree it established.
+- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would let feature finish merge a tree the suite never ran on.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `cause` (enum:checkout-changed,status-failed,tree-unread).
+- Message: `{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded`
+- Next, for a lead: remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was
 
 ## Class guard
 

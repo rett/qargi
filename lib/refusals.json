@@ -463,13 +463,43 @@
     },
     "finish-tree-unverified": {
       "rule": "feature finish moves develop only to a merge whose tree is the tree the whole suite passed on",
-      "why": "a pass counts only for the exact tree it ran on: the merge into develop must have the tree of the feature head that was merged, and the tree the whole-suite record of the feature names and holds, or develop would get a tree the suite never ran on",
+      "why": "a pass counts only for the exact tree it ran on: the merge into develop must have the tree of the feature head that was merged and the tree the whole-suite record of the feature holds, or develop would get a tree the suite never ran on",
       "class": "feature",
       "exit": 1,
       "status": "live",
-      "fields": {"verb": "verb", "branch": "ref", "tree": "sha", "expected": "sha", "against": "enum:head,record-head,record-tree"},
-      "message": "{verb}: the merge of {branch} into develop has the tree {tree}, not {expected} ({against}); develop was not moved",
+      "fields": {"verb": "verb", "branch": "ref", "tree": "sha", "expected": "sha", "against": "enum:head,record-tree"},
+      "message": "{verb}: the merge of {branch} into develop has the tree {tree}, not {expected} ({against}); this run moved nothing",
       "next": {"lead": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here", "host": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here"}
+    },
+    "finish-suite-unproven": {
+      "rule": "feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges",
+      "why": "a pass counts only for the exact tree it ran on, and a failed step stops the run: a run that failed, ran at another head, ran another test command or another verify.environment, or no run at all, is no evidence for the merge, and the record the finish carries to develop must be the very pass it checked",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
+      "message": "{verb}: the whole-suite record of {branch} is no pass at the feature head {head}; this run moved nothing",
+      "next": {"lead": "run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head", "host": "run qargi feature verify NAME on the head and let it pass, then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head"}
+    },
+    "finish-head-replaced": {
+      "rule": "feature finish takes its steps only for a feature head that has no replace ref",
+      "why": "a replace ref can keep the root tree of the verified head and change its parents or its message: git then merges and compares a commit other than the one the suite ran on, so the trees agree while the merge takes older contents",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
+      "message": "{verb}: the verified feature head {head} of {branch} has a replace ref; this run moved nothing",
+      "next": {"lead": "find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again", "host": "find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again"}
+    },
+    "verify-tree-unknown": {
+      "rule": "feature verify runs the suite and records a result only on a checkout whose tree it established",
+      "why": "a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would let feature finish merge a tree the suite never ran on",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "cause": "enum:checkout-changed,status-failed,tree-unread"},
+      "message": "{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded",
+      "next": {"lead": "remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was", "host": "remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was"}
     },
     "suite-queue-busy": {
       "rule": "A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out",

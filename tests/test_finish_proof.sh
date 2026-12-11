@@ -182,25 +182,34 @@ jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"
 git -C "$R" replace -d "$sub" >/dev/null 2>&1
 setcmd 'bash tests/run.sh -j 3'
 
-# --- 9. a checkout hook that changes the checkout before the suite starts: unstaged, staged or an index git cannot read, and no tree, so no line
-feat_hook() { # NAME HOOK-BODY
+# --- 9. a checkout hook that changes the checkout before the suite starts (unstaged, staged) or leaves an index git cannot read: the tree the suite would run on is
+# not established, so the verify refuses (verify-tree-unknown) before the suite runs, writes no record (an earlier one stays as it was) and finish has no pass to stand on
+setcmd "touch $T/suite-ran && bash tests/run.sh -j 3"   # the suite leaves a mark when it runs
+feat_hook() { # NAME HOOK-BODY [pre]: with pre the feature is verified once (cleanly) before the hook is set
   $F start "$1" >/dev/null 2>&1; task "t$1"; $F merge "$1" "agent/t$1" >/dev/null 2>&1
+  rm -f "$T/rec0"; [ -z "${3:-}" ] || { $F verify "$1" >/dev/null 2>&1; cp "$(rec "feature_$1")" "$T/rec0"; }
+  rm -f "$T/suite-ran"
   printf '#!/bin/sh\n%s\n' "$2" > "$R/.git/hooks/post-checkout"; chmod +x "$R/.git/hooks/post-checkout"
   vout=$($F verify "$1" 2>&1); vrc=$?
   rm -f "$R/.git/hooks/post-checkout"
 }
-notree() { # NAME WHAT NOTE-PATTERN
-  [ "$vrc" = 0 ] && grep -q "$3" <<<"$vout" && ! jq -e 'has("tree")' "$(rec "feature_$1")" >/dev/null \
-    && $F finish "$1" 2>&1 | grep -qxF 'proof line: none (the verify record has no tree (verify again with this qargi))' \
-    && ok "$2: the verify says so, the record has no tree and the plan has no line" || no "$2: rc=$vrc: $vout $(cat "$(rec "feature_$1")")"
+notree() { # NAME WHAT CAUSE: the refusal, the suite not run, no record written (or the earlier one as it was), and finish refuses for want of a passing run
+  [ "$vrc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"verify-tree-unknown","exit":1,"verb":"feature verify"' <<<"$vout" && grep -q "\"detail\":\"[^\"]*cause=$3" <<<"$vout" \
+    && grep -q 'the suite was not run and no record was written' <<<"$vout" && [ ! -e "$T/suite-ran" ] \
+    && if [ -f "$T/rec0" ]; then cmp -s "$T/rec0" "$(rec "feature_$1")"; else [ ! -e "$(rec "feature_$1")" ]; fi \
+    && ok "$2: the verify refuses (verify-tree-unknown, $3) before the suite runs, and writes no record$([ ! -f "$T/rec0" ] || echo ' (the earlier one stays as it was)')" \
+    || no "$2: rc=$vrc: $vout $(cat "$(rec "feature_$1")" 2>&1) $(ls "$T/suite-ran" 2>&1)"
 }
 jq -e 'has("tree")' "$(rec feature_fa)" >/dev/null && ok "(a clean checkout keeps its tree: the record of the first feature has one)" || no "clean case has no tree"
 feat_hook dh 'echo changed-by-hook >> VERSION'
-notree dh "a hook that leaves an unstaged change" '^note: a checkout hook changed tracked files before the suite started'
-feat_hook sh 'echo changed-by-hook >> VERSION; git add VERSION'
-notree sh "a hook that stages a change" '^note: a checkout hook changed tracked files before the suite started'
+notree dh "a hook that leaves an unstaged change" checkout-changed
+out=$($F finish dh 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q 'the whole suite has no passing run at the head of feature/dh' <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "and finish has no passing run to stand on: no plan" || no "finish after the refused verify: rc=$rc $out"
+feat_hook sh 'echo changed-by-hook >> VERSION; git add VERSION' pre
+notree sh "a hook that stages a change, after a clean pass" checkout-changed
 feat_hook ix 'echo garbage > "$(git rev-parse --git-path index)"'
-notree ix "a hook that leaves an index git cannot read (git status fails)" '^note: whether the checkout was clean before the suite started could not be established'
+notree ix "a hook that leaves an index git cannot read (git status fails)" status-failed
+setcmd 'bash tests/run.sh -j 3'
 
 # --- 10. a hook that edits a field of the claim and keeps the five-line shape: the merge is made with the subject alone
 feat qargi-proof
