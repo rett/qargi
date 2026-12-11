@@ -9,7 +9,9 @@
 # bwrap (bubblewrap) sets up the step sandbox of qargi gate (lib/gate_sandbox.py): user, mount, pid and network namespaces, no capability.
 # What it can do on this host is found by probe, never by its version: the doctor adds an `expected:` line when the sandbox cannot be set up
 # (unprivileged user namespaces restricted, by AppArmor for example) and when it cannot overlay; the gate then refuses those profiles.
-TOOLS := bash git jq shellcheck python3 ssh-keygen flock timeout bwrap
+# gitleaks scans the repository for secrets (qargi secret-scan): a missing scanner is a failure, never a skip, so the doctor prints `missing` for it and the suite and the finish verbs fail without it.
+# Some builds print `version is set by build process` for `gitleaks version`: the doctor then reads the version of the package, or says `present, version unknown`.
+TOOLS := bash git jq shellcheck python3 ssh-keygen flock timeout bwrap gitleaks
 # PyYAML (the python3 yaml module) is the one python package: the CI workflow tests (tests/test_ci.py) parse the workflow with it, and without it they skip their routing checks on a developer's machine and fail in CI (CI=true or GITHUB_ACTIONS=true), where the tools action installs it.
 # It comes from the system packages, not from pip: python-yaml (Arch), python3-yaml (Debian, Ubuntu), python3-pyyaml (Fedora). The doctor imports it.
 PYTHON_MIN := 3.11
@@ -20,11 +22,11 @@ SYSTEMD_MIN := 254
 # The distribution, read from /etc/os-release (its ID and ID_LIKE words); the line that installs is the one that starts with sudo.
 OS_IDS := $(shell . /etc/os-release 2>/dev/null && echo "$$ID $$ID_LIKE")
 ifneq (,$(filter arch,$(OS_IDS)))
-INSTALL := sudo pacman -S --needed --noconfirm bash git jq shellcheck python python-yaml openssh util-linux coreutils bubblewrap
+INSTALL := sudo pacman -S --needed --noconfirm bash git jq shellcheck python python-yaml openssh util-linux coreutils bubblewrap gitleaks
 else ifneq (,$(filter debian ubuntu,$(OS_IDS)))
-INSTALL := sudo apt-get install -y bash git jq shellcheck python3 python3-yaml openssh-client util-linux coreutils bubblewrap
+INSTALL := sudo apt-get install -y bash git jq shellcheck python3 python3-yaml openssh-client util-linux coreutils bubblewrap gitleaks
 else ifneq (,$(filter fedora rhel,$(OS_IDS)))
-INSTALL := sudo dnf install -y bash git jq ShellCheck python3 python3-pyyaml openssh-clients util-linux coreutils bubblewrap
+INSTALL := sudo dnf install -y bash git jq ShellCheck python3 python3-pyyaml openssh-clients util-linux coreutils bubblewrap gitleaks
 endif
 
 bootstrap:
@@ -38,8 +40,13 @@ doctor:
 	@rc=0; \
 	for t in $(TOOLS); do \
 	  if command -v $$t >/dev/null 2>&1; then \
-	    case $$t in ssh-keygen) v=$$(ssh -V 2>&1);; *) v=$$($$t --version 2>&1);; esac; \
-	    echo "ok: $$t $$(echo "$$v" | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1)"; \
+	    case $$t in ssh-keygen) v=$$(ssh -V 2>&1);; gitleaks) v=$$(gitleaks version 2>&1);; *) v=$$($$t --version 2>&1);; esac; \
+	    n=$$(echo "$$v" | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1); \
+	    if [ -z "$$n" ] && [ "$$t" = gitleaks ]; then \
+	      n=$$( (pacman -Q gitleaks || dpkg-query -W -f='$${Version}\n' gitleaks || rpm -q --qf '%{VERSION}\n' gitleaks) 2>/dev/null | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1); \
+	      [ -n "$$n" ] || n="present, version unknown"; \
+	    fi; \
+	    echo "ok: $$t $$n"; \
 	  else \
 	    echo "missing: $$t is not installed"; rc=1; \
 	  fi; \
