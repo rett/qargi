@@ -451,6 +451,26 @@
       "message": "{count} run(s) of {branch} have no passing verify: {runs}",
       "next": {"lead": "run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed", "host": "run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed"}
     },
+    "merge-tree-unexpected": {
+      "rule": "A merge given --expect-tree moves a ref only when the merge has that tree",
+      "why": "a pass counts only for the exact tree it ran on, and --expect-tree names the tree the gates passed; a merge of another tree would put on the branch a tree no gate passed",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "tree": "sha", "expected": "sha"},
+      "message": "{verb}: the merge of {branch} has the tree {tree}, not {expected} (--expect-tree); nothing was moved",
+      "next": {"lead": "find why the merge differs (the branches moved since the gates ran, a conflict resolved by hand, a replace ref, a hook), run the gates on the tree the merge has, then run {verb} again with --expect-tree naming the tree that passed; nothing was moved, tagged or pushed", "host": "find why the merge differs (the branches moved since the gates ran, a conflict resolved by hand, a replace ref, a hook), run the gates on the tree the merge has, then run {verb} again with --expect-tree naming the tree that passed; nothing was moved, tagged or pushed"}
+    },
+    "finish-tree-unverified": {
+      "rule": "feature finish moves develop only to a merge whose tree is the tree the whole suite passed on",
+      "why": "a pass counts only for the exact tree it ran on: the merge into develop must have the tree of the feature head that was merged, and the tree the whole-suite record of the feature names and holds, or develop would get a tree the suite never ran on",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "tree": "sha", "expected": "sha", "against": "enum:head,record-head,record-tree"},
+      "message": "{verb}: the merge of {branch} into develop has the tree {tree}, not {expected} ({against}); develop was not moved",
+      "next": {"lead": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here", "host": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here"}
+    },
     "suite-queue-busy": {
       "rule": "A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out",
       "why": "two whole-suite runs of one user never overlap on a host, so a run waits for the slot of the one before it; a bound (--queue-wait SECONDS) lets a script or a supervisor stop waiting instead of holding its own verb for hours, and the refusal names the run that holds the slot so the wait is explained",

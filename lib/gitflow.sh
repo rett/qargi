@@ -1093,10 +1093,29 @@ wcommit() { dry_stop wcommit; git -C "$WT" commit -q "$@" || die "the commit fai
 # again without --resolved while a resolution is waiting is refused, not overwritten. LABEL (default FROM) is what the messages call FROM: a commit
 # that is only a sha, like the tagged master merge commit, is named by its tag.
 # MERGE_MSG_FILE (empty unless a caller sets it; only feature finish does) names the file that holds the whole message instead of MESSAGE.
+# MERGE_EXPECT_TREE (empty unless a caller sets it; feature merge and feature finish do, from --expect-tree) is the tree the merge must have: once the merge
+# is built, a merge of another tree is refused (expect_tree_gate, merge-tree-unexpected, exit 1) before merge_step returns, so the caller moves no ref.
 # The merge runs with rerere off: with rerere.enabled in the repository git resolves a conflict from its cache, stages the file, leaves no
 # unmerged path and still exits non-zero, which would read as a failure without a conflict. A conflict is always one the lead resolves here.
-MERGE_MSG_FILE=''
+MERGE_MSG_FILE='' MERGE_EXPECT_TREE=''
 merge_step() {
+  merge_build "$@"
+  [ -z "$MERGE_EXPECT_TREE" ] || expect_tree_gate "$MERGED" "$MERGE_EXPECT_TREE" "${QARGI_VERB:-merge}" "${5:-$2}" "$3"
+}
+# expect_tree_gate MERGED TREE VERB LABEL KEY -> refuses (merge-tree-unexpected, exit 1) when the tree of the merge commit MERGED, read with git's replace objects off
+# (the tree the commit stores), is not TREE: a pass counts only for the tree it ran on, and --expect-tree names that tree. LABEL names the branch merged; KEY is
+# merge_step's: a resolution kept for --resolved (its .done file) is named, as merge_draft_gate names it. Nothing is moved: the merge commit stays an unreferenced object.
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+expect_tree_gate() {
+  local m=$1 want=$2 got donef=$DA_STATE/conflicts/$PROJ-$5.done
+  got=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$m^{tree}" 2>/dev/null) || fail "the tree of the merge of $4 (${m:0:12}) could not be read: nothing was moved"
+  [ "$got" != "$want" ] || return 0
+  REFUSE_MORE="the merge of $4 as built has the tree $got, and --expect-tree names $want; no ref was moved, tagged or pushed"
+  [ ! -f "$donef" ] || REFUSE_MORE+=". The merge you resolved by hand is kept ($donef) and is used again by --resolved: remove that file to merge anew"
+  refuse merge-tree-unexpected verb="$3" branch="$4" tree="${got:0:12}" expected="${want:0:12}"
+}
+# merge_build INTO_SHA FROM KEY MESSAGE [LABEL] -> MERGED: merge_step without the check of MERGE_EXPECT_TREE
+merge_build() {
   local into=$1 from=$2 key=$3 msg=$4 label=${5:-$2} dir from_sha files out donef di df dm
   dir=$DA_STATE/conflicts/$PROJ-$key; donef=$dir.done
   from_sha=$(g rev-parse "$from")

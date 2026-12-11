@@ -50,11 +50,12 @@
 verb=${1:-}; shift || true
 # shellcheck disable=SC2034  # QARGI_VERB is read by refuse and notice (lib/lib.sh): the verb of the contract line of a refusal
 QARGI_VERB="feature $verb"
-NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT=''
+NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE=''
 # shellcheck disable=SC2034  # WAIVE_ENV and WAIVE_SET are read by suite_env_prepare (gitflow.sh)
 while [ $# -gt 0 ]; do
   case $1 in
     --waive-environment) need_val "$1" $#; WAIVE_ENV=$2; WAIVE_SET=1; shift 2;;
+    --expect-tree) need_val "$1" $#; EXPECT_TREE=$2; [[ $EXPECT_TREE =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || usage_die "--expect-tree takes the id of a tree in full: 40 or 64 lower-case hex digits (git rev-parse COMMIT^{tree})"; shift 2;;
     --queue-wait) need_val "$1" $#; QUEUE_WAIT=$2; case $QUEUE_WAIT in ''|*[!0-9]*) usage_die "--queue-wait takes a whole number of seconds (0 refuses at once when the slot is not free)";; esac; shift 2;;
     --project) need_val "$1" $#; PROJ=$2; shift 2;; --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; --keep) KEEP=1; shift;; --resolved) RESOLVED=1; shift;; --purpose) need_val "$1" $#; PURPOSE=$2; shift 2;; --worktree) WORKTREE=1; shift;; --assume-unreachable-ok) ASSUME_UNREACHABLE=1; shift;; --dry-run) DRY_RUN=1; shift;;
     -*) usage_die "unknown option $1";;
@@ -72,8 +73,12 @@ export RESOLVED
 [ -z "$WAIVE_SET" ] || [ "$verb" = verify ] || usage_die "--waive-environment belongs to feature verify"
 [ -z "$QUEUE_WAIT" ] || [ "$verb" = verify ] || usage_die "--queue-wait belongs to feature verify"
 [ -z "$DRY_RUN" ] || [ "$verb" = finish ] || usage_die "--dry-run belongs to feature finish"
+[ -z "$EXPECT_TREE" ] || [ "$verb" = merge ] || [ "$verb" = finish ] || usage_die "--expect-tree belongs to feature merge and feature finish"
 case $verb in start|sync|merge|verify|finish) ;; *) [ -z "$ASSUME_UNREACHABLE" ] || die "--assume-unreachable-ok belongs to the verbs that ask the marshal first: feature start, sync, merge, verify and finish";; esac
 . "$(dirname "$0")/gitflow.sh"
+# shellcheck disable=SC2034  # MERGE_EXPECT_TREE is read by merge_step (gitflow.sh)
+MERGE_EXPECT_TREE=$EXPECT_TREE   # it refuses a merge whose tree is not this one before it returns, so no ref moves
+RESUMING=''   # set by feature_finish_resume: the finish being completed was cut off after its push
 PDEST=''   # the push addresses of origin that the plan of finish covered (OD_DEST; empty: no origin; -: the record of an interrupted finish does not name them)
 PFP=''     # and their fingerprint (OD_FP), which the check before the deletion of origin's branch compares
 PSF=/dev/null DRYTMP=''   # PSF: the text of the plan, kept for a dry run (tee in the plan of finish), so --plan can be compared with it; DRYTMP: a scratch directory of the dry run
@@ -114,10 +119,12 @@ merge_detached() {
   draft_gate "$t" "$h" "feature merge" "$EXTRA"
   run_verified_gate "$EXTRA" "feature merge"
   detached_mix "$EXTRA" "$d"
-  tok=$(printf '%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$d" "$h" "$EXTRA" "$t" | plan_token --basis "project:name detached:ref head:sha task:ref task-head:sha" --verb "feature merge" --target "$PROJ:$d")
+  tok=$( { printf '%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$d" "$h" "$EXTRA" "$t"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } \
+         | plan_token --basis "project:name detached:ref head:sha task:ref task-head:sha${EXPECT_TREE:+ expect-tree:sha}" --verb "feature merge" --target "$PROJ:$d")
   echo "merge $EXTRA into the detached branch $d with --no-ff (local only: nothing is pushed)"
+  [ -z "$EXPECT_TREE" ] || echo "expect tree: $EXPECT_TREE (a merge of another tree is refused and nothing moves)"
   show_incoming "$d" "$EXTRA"
-  if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature merge $d $EXTRA --plan $tok --approved \"...\")"; return 0; fi
+  if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature merge $d $EXTRA${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; return 0; fi
   need_plan "$tok"
   need_free "$d"
   # the commits the gates and the plan saw (h, t) are the ones merged, and the merge as built is held to the draft rule before the ref moves
@@ -353,6 +360,36 @@ stored_body() {
   GIT_NO_REPLACE_OBJECTS=1 g cat-file commit "$1" > "$BODY_FILE" || fail "the stored message of $1 could not be read: nothing was changed"
   sed -i '1,/^$/d' "$BODY_FILE" || fail "the stored message of $1 could not be read: nothing was changed"
 }
+# finish_tree_gate MERGED HEAD -> refuses (finish-tree-unverified, exit 1) unless the merge into develop has the tree the whole suite passed on: a pass counts only for
+# the tree it ran on. Each tree is read with git's replace objects off (the tree a commit stores). The tree of MERGED must be the tree of HEAD, the feature head the
+# finish merges (against=head); with the whole-suite record of the branch there, the tree of the head the record names (record-head) and the tree the record holds
+# (record-tree). A record that holds no tree (a checkout hook changed tracked files before the suite started, or a record written before records held one) is held
+# to the tree of its head alone: refusing it would stop finishes that pass today. No record (a finish that was cut off, whose record was removed since) is held to
+# HEAD alone, as the carry of the record to develop is skipped then. --expect-tree, when given, is checked again (expect_tree_gate). Called after the merge is built
+# and before the intent record, the push and any ref, and on a resume before develop moves and its record is written; nothing is moved.
+finish_tree_gate() {
+  local m=$1 hd=$2 mt ht f rsha rtree rt
+  mt=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$m^{tree}" 2>/dev/null) || fail "the tree of the merge ${m:0:12} could not be read: develop was not moved"
+  ht=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$hd^{tree}" 2>/dev/null) || fail "the tree of the head ${hd:0:12} of $BR could not be read: develop was not moved"
+  [ "$mt" = "$ht" ] || finish_tree_refuse "$mt" "$ht" head "the tree of the feature head ${hd:0:12} that was merged"
+  f=$(rec "$BR")
+  if [ -f "$f" ]; then
+    rsha=$(jq -r 'if (.sha | type) == "string" then .sha else "" end' "$f" 2>/dev/null) || rsha=''
+    rtree=$(jq -r 'if (.tree | type) == "string" then .tree else "" end' "$f" 2>/dev/null) || rtree=''
+    [ -n "$rsha" ] || fail "the whole-suite record of $BR ($f) names no head: develop was not moved"
+    rt=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$rsha^{tree}" 2>/dev/null) || fail "the tree of ${rsha:0:12}, the head the whole-suite record of $BR names, could not be read: develop was not moved"
+    [ "$mt" = "$rt" ] || finish_tree_refuse "$mt" "$rt" record-head "the tree of ${rsha:0:12}, the head the whole-suite record of $BR names"
+    [ -z "$rtree" ] || [ "$mt" = "$rtree" ] || finish_tree_refuse "$mt" "$rtree" record-tree "the tree the whole-suite record of $BR holds, the one the suite ran on"
+  fi
+  [ -z "$EXPECT_TREE" ] || expect_tree_gate "$m" "$EXPECT_TREE" "feature finish" "$BR" "${k:-feature-$NAME_ARG-into-develop}"
+}
+# finish_tree_refuse GOT WANT AGAINST WHAT -> the refusal of finish_tree_gate; a finish that was cut off after its push says that origin holds the merge already
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+finish_tree_refuse() {
+  REFUSE_MORE="the merge into develop has the tree $1, not $2, $4; develop here was not moved and its whole-suite record was not written"
+  [ -z "$RESUMING" ] || [ -z "$pushd" ] || REFUSE_MORE+=". This finish was cut off after its push: origin holds the merge already, so compare origin/develop with the tree the suite passed on before anything else"
+  refuse finish-tree-unverified verb="feature finish" branch="$BR" tree="${1:0:12}" expected="${2:0:12}" against="$3"
+}
 # feature_finish_tail -> everything `finish` does once the merge is made and (with a push) pushed: the journal line, develop, the suite record, the deletion of
 # the branch, the audit line, the marshal, the notices. It reads d0 rd0 MERGED h k pushd pushwhy rdel KEEP (set by the finish, or loaded from the intent
 # record by feature_finish_resume) and marks each step in the record (gitflow.sh, intent_*), so a run that was cut off does only what is left. The record goes last.
@@ -363,6 +400,7 @@ feature_finish_tail() {
     intent_mark "$key" journal
   fi
   if ! intent_marked "$key" refs; then
+    finish_tree_gate "$MERGED" "$h"   # the tree the suite passed on, before develop moves and the record is carried to it (on a resume too)
     move_ref refs/heads/develop "$MERGED" "$d0" || die "origin has the merge but develop moved locally meanwhile: git fetch origin, then check develop against origin"
     journal_ref "$REPO" refs/heads/develop "$d0" "$MERGED" feature:finish
     merge_forget "$k"
@@ -422,6 +460,7 @@ feat_finish_checks() { need_free develop; need_free_wt "$BR"; }
 # feat_resume_checks -> the same for the completion of a finish that was cut off (feature_finish_resume): the merge commit of the record is here, develop and the branch are free
 feat_resume_checks() {
   g cat-file -e "$MERGED^{commit}" 2>/dev/null || die "the merge commit of the interrupted finish is not in $REPO: nothing was changed"
+  intent_marked "feature-$NAME_ARG" refs || finish_tree_gate "$MERGED" "$h"   # develop is still to move: the merge has the tree the suite passed on
   need_free develop; [ -n "$KEEP" ] || need_free_wt "$BR"
 }
 # marshal_dry NAME -> the marshal's answer without a write: no lease is renewed (no --renew) and nothing is fetched (--no-fetch: a shared marshal is read from the cache this machine holds).
@@ -460,18 +499,21 @@ feature_finish_resume() {
   h=$(jq -r '.ctx.head' "$f"); KEEP=$(jq -r '.ctx.keep' "$f"); pushd=$(jq -r '.ctx.pushd' "$f"); pushwhy=$(jq -r '.ctx.pushwhy' "$f"); rdel=$(jq -r '.ctx.rdel' "$f"); k=$(jq -r '.ctx.k' "$f")
   # the push addresses the plan of the finish covered and their fingerprint, for the deletion still to come (a record without the fingerprint names none that binds)
   PDEST=$(jq -r 'if (.ctx.dest | type) == "string" and (.ctx.dest_fp | type) == "string" then .ctx.dest else "-" end' "$f"); PFP=$(jq -r '.ctx.dest_fp // ""' "$f")
-  tok=$( { jq -S -c 'del(.done)' "$f"; [ -z "$RD_FRESH" ] || printf '%s\n' "$OD_LINE"; } | tee "$PSF" | plan_token --basis "record:name${RD_FRESH:+ push-dest:name}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+  RESUMING=1
+  tok=$( { jq -S -c 'del(.done)' "$f"; [ -z "$RD_FRESH" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
+         | plan_token --basis "record:name${RD_FRESH:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
   echo "finish feature $NAME_ARG of $PROJ was cut off$([ -n "$pushd" ] && echo ": origin holds the merge into develop (asked just now)" || echo " (develop was not to be pushed)"); finishing it:"
   echo "  merge into: develop; $([ -n "$pushd" ] && echo "push: yes, to origin/develop (origin holds the merge already)" || echo "push: no, develop stays local ($pushwhy)")"
   echo "  develop ${d0:0:7} -> ${MERGED:0:7}${KEEP:+; $BR is kept}$([ -n "$KEEP" ] || echo "; $BR is deleted")${rdel:+; origin/$BR is deleted (${rdel:0:7})}"
   echo "  steps already done: $(jq -r '.done | if length == 0 then "none" else join(", ") end' "$f")"
+  [ -z "$EXPECT_TREE" ] || echo "  expect tree: $EXPECT_TREE (develop does not move to a merge of another tree)"
   [ -z "$RD_FRESH" ] || echo "  push addresses: $OD_SHOW (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the approval covers them${rdel:+, and origin/$BR is not deleted})"
   [ -z "$FD_NOTE" ] || echo "  asked by their address, without the settings of remote origin (remote.origin.*: a proxy, an upload-pack program), which do not apply to them: $FD_NOTE"
   # as in the plan of the finish: the commits made with git that the deletions still to come take into the journal
   [ -n "$KEEP" ] || intent_marked "$key" branch || [ "$(sha_of "$BR")" != "$h" ] || journal_reach_plan local "refs/heads/$BR" "$h"
   [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
-  if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
-  [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "record${RD_FRESH:+ push-dest}" feat_resume_checks
+  if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
+  [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "record${RD_FRESH:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_resume_checks
   need_plan "$tok"
   feat_resume_checks
   hold_begin "$NAME_ARG"
@@ -721,22 +763,23 @@ case $verb in
     # the push and the deletion. A finish that changes nothing on origin does not read them: its plan and token are what they were before they were bound
     pdest='' pfp='' plabel=''
     if [ -n "$pushd" ] || [ -n "$rdel" ]; then origin_dest; pdest=$OD_DEST pfp=$OD_FP plabel=push-dest; fi
-    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; } | tee "$PSF" \
-           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${plabel:+ push-dest:name}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
+           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
     if [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
     echo "merge into: develop"
     echo "finish feature $NAME_ARG of $PROJ: merge $BR into develop with --no-ff${KEEP:+, keep the branch}$([ -n "$KEEP" ] || echo ", delete the branch")${rdel:+, delete origin/$BR (${rdel:0:7})}${pushd:+, push develop}"
     [ -z "$plabel" ] || echo "push addresses: $OD_SHOW (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)"
     [ -z "$rnote" ] || echo "  note: $rnote"
     if [ -n "$PROOF_LINE" ]; then echo "proof line: $PROOF_LINE"; else echo "proof line: none ($PROOF_WHY)"; fi
+    [ -z "$EXPECT_TREE" ] || echo "expect tree: $EXPECT_TREE (a merge into develop of another tree is refused and nothing moves)"
     # the commits the lead made with git on the branch, which the deletion takes into the journal (journal_reach): how many, and from where to where
     [ -n "$KEEP" ] || journal_reach_plan local "refs/heads/$BR" "$h"
     [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
     remote_report develop; remote_report "$BR"
     suite_env_waived_line "$BR"
     show_incoming develop "$BR"; backlog_note develop "$BR"
-    if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
-    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${plabel:+ push-dest}" feat_finish_checks
+    if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
+    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
     need_plan "$tok"
     if [ -n "${STALE_REC:-}" ]; then intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed and this one starts again" >&2; fi
     feat_finish_checks
@@ -784,6 +827,8 @@ case $verb in
         cmp -s "$BODY_FILE" <(printf "Merge branch '%s' into develop\n" "$BR") || fail "the merge without the proof line does not have the subject alone: nothing was changed"
       fi
     fi
+    # the merge has the tree the whole suite passed on (and the --expect-tree one), before the intent record, the push or any ref
+    finish_tree_gate "$MERGED" "$h"
     # the intent record comes before the push: a death after the push is finished by the next run (feature_finish_resume)
     # origin is read again right before the push, which names it: a push that would go to other addresses than the plan covered (or an origin added or removed since)
     # is not made, and nothing has moved (the merge commit is not on develop yet)

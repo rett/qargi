@@ -70,6 +70,8 @@ compares them with that page.
 | [`draft-not-mergeable`](#draft-not-mergeable) | draft | 1 | live | A branch that adds a path under .qargi-drafts/ is not merged |
 | [`feature-runs-open`](#feature-runs-open) | feature | 1 | live | A feature is finished when none of its runs is open |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
+| [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
+| [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
@@ -427,6 +429,24 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
 - Message: `{count} run(s) of {branch} have no passing verify: {runs}`
 - Next, for a lead: run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed
+
+### merge-tree-unexpected
+
+- Rule: A merge given --expect-tree moves a ref only when the merge has that tree.
+- Why: a pass counts only for the exact tree it ran on, and --expect-tree names the tree the gates passed; a merge of another tree would put on the branch a tree no gate passed.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `tree` (sha), `expected` (sha).
+- Message: `{verb}: the merge of {branch} has the tree {tree}, not {expected} (--expect-tree); nothing was moved`
+- Next, for a lead: find why the merge differs (the branches moved since the gates ran, a conflict resolved by hand, a replace ref, a hook), run the gates on the tree the merge has, then run {verb} again with --expect-tree naming the tree that passed; nothing was moved, tagged or pushed
+
+### finish-tree-unverified
+
+- Rule: feature finish moves develop only to a merge whose tree is the tree the whole suite passed on.
+- Why: a pass counts only for the exact tree it ran on: the merge into develop must have the tree of the feature head that was merged, and the tree the whole-suite record of the feature names and holds, or develop would get a tree the suite never ran on.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `tree` (sha), `expected` (sha), `against` (enum:head,record-head,record-tree).
+- Message: `{verb}: the merge of {branch} into develop has the tree {tree}, not {expected} ({against}); develop was not moved`
+- Next, for a lead: find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here
 
 ## Class guard
 
