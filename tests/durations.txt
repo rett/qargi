@@ -228,22 +228,22 @@
 26 python3 tests/test_check_record.py
 32 python3 tests/test_check_record_verifier.py
 14 bash tests/test_gate.sh
-15 bash tests/test_check_record_conformance.sh qargi C
-11 bash tests/test_check_record_conformance.sh qargi D
-9 bash tests/test_check_record_conformance.sh qargi K
-42 bash tests/test_check_record_conformance.sh qargi R
-5 bash tests/test_check_record_conformance.sh qargi P
-18 bash tests/test_check_record_conformance.sh qargi W
-14 bash tests/test_check_record_conformance.sh qargi G
-30 bash tests/test_check_record_conformance.sh qargi L
-12 bash tests/test_check_record_conformance.sh qargi S
-23 bash tests/test_check_record_conformance.sh qargi T
-53 bash tests/test_check_record_conformance.sh qargi Z
-30 bash tests/test_check_record_conformance.sh qargi N
-68 bash tests/test_check_record_conformance.sh qargi O
-4 bash tests/test_check_record_conformance.sh qargi Y
-26 bash tests/test_check_record_conformance.sh qargi V
-45 bash tests/test_check_record_conformance.sh qargi M
-9 bash tests/test_check_record_conformance.sh qargi X
-13 bash tests/test_check_record_conformance.sh qargi Q
-0 bash tests/test_check_record_conformance.sh second all
+15 bash tests/test_check_record_conformance.sh C
+11 bash tests/test_check_record_conformance.sh D
+9 bash tests/test_check_record_conformance.sh K
+42 bash tests/test_check_record_conformance.sh R
+5 bash tests/test_check_record_conformance.sh P
+18 bash tests/test_check_record_conformance.sh W
+14 bash tests/test_check_record_conformance.sh G
+30 bash tests/test_check_record_conformance.sh L
+12 bash tests/test_check_record_conformance.sh S
+23 bash tests/test_check_record_conformance.sh T
+53 bash tests/test_check_record_conformance.sh Z
+30 bash tests/test_check_record_conformance.sh N
+68 bash tests/test_check_record_conformance.sh O
+4 bash tests/test_check_record_conformance.sh Y
+26 bash tests/test_check_record_conformance.sh V
+45 bash tests/test_check_record_conformance.sh M
+9 bash tests/test_check_record_conformance.sh X
+13 bash tests/test_check_record_conformance.sh Q
+0 bash tests/test_check_record_conformance.sh second
