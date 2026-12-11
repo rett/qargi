@@ -3,7 +3,7 @@
 set -u
 # PART picks what runs: the suite runs the four parts as four steps beside each other (tests/suite.txt; tests/test_ci.py checks that it
 # names each once). clean: prepare, the never-push check of verify, submodules, the TMP of a run and local clean with the files it keeps;
-# refs: the lead-side moves verify accepts, refs/qargi/, --discard, a recorded TMP that is a link or another run's, and the registry as the
+# refs: the lead-side moves verify accepts, refs/qargi/ and refs/check-record/, --discard, a recorded TMP that is a link or another run's, and the registry as the
 # source of a run's repository; list: local list, clean --applied, --stale and --orphans, the render warning of prepare, --profile, the
 # coordinator label and the ref journal's byte-for-byte paths; saved: the saved copy a verify makes, a run whose directory is gone and the
 # cleanups that resume. Every part runs the setup and the fixture lines outside the `if part` blocks (the repositories r2 and r6 and the
@@ -437,6 +437,33 @@ printf 'local refs/qargi/features/old %s\n' "$HEAD3" >> "$P4/verified"; sort -o 
 git -C "$T/r3" update-ref refs/qargi-x/features/x "$HEAD3"
 [ "$(rc "$P4")" = 2 ] && ok "refs/qargi-x/ is still compared and fails" || no "refs/qargi-x accepted"
 git -C "$T/r3" update-ref -d refs/qargi-x/features/x
+# refs/check-record/ (the exact-commit gate: its subject and preview refs and its records) is ignored the same way, on both sides
+for cr in 1/x subject/run1 preview/p1; do
+  git -C "$T/r3" update-ref "refs/check-record/$cr" "$HEAD3"; git --git-dir="$T/remote.git" update-ref "refs/check-record/$cr" "$RHEAD"
+done
+[ "$(rc "$P4")" = 0 ] && ok "refs/check-record/1/, subject/ and preview/ refs created in the repository and in its remote during a run are not flagged" || no "refs/check-record created flagged: $(cat "$P4/refs.diff")"
+grep -q 'refs/check-record' "$P4/refs.after" && no "the after snapshot lists refs/check-record/" || ok "the snapshot taken by verify does not list refs/check-record/ either"
+git -C "$T/r3" update-ref refs/check-record/subject/run1 "$(git -C "$T/r3" rev-parse HEAD~1 2>/dev/null || echo "$HEAD3")"; git -C "$T/r3" update-ref -d refs/check-record/preview/p1
+[ "$(rc "$P4")" = 0 ] && ok "changing and deleting refs/check-record/ refs stays unflagged" || no "refs/check-record change flagged: $(cat "$P4/refs.diff")"
+printf 'local refs/check-record/1/old %s\n' "$HEAD3" >> "$P4/verified"; sort -o "$P4/verified" "$P4/verified"
+[ "$(rc "$P4")" = 0 ] && ok "a refs/check-record/ line in an older snapshot is ignored" || no "old check-record snapshot line flagged"
+git -C "$T/r3" update-ref refs/check-record-x/1/x "$HEAD3"
+[ "$(rc "$P4")" = 2 ] && ok "refs/check-record-x/ is still compared and fails" || no "refs/check-record-x accepted"
+git -C "$T/r3" update-ref -d refs/check-record-x/1/x
+for cr in 1/x subject/run1; do git -C "$T/r3" update-ref -d "refs/check-record/$cr"; git --git-dir="$T/remote.git" update-ref -d "refs/check-record/$cr"; done
+git --git-dir="$T/remote.git" update-ref -d refs/check-record/preview/p1
+# a run that was never verified: local clean compares the same snapshots, so refs/check-record/ is no change for it, refs/check-record-x/ is
+out=$(mk p4c); P4C=$(runof <<<"$out")
+echo '{}' > "$P4C/out/manifest.json"
+git -C "$T/r3" update-ref refs/check-record/subject/run2 "$HEAD3"; git -C "$T/r3" update-ref refs/check-record/preview/p2 "$HEAD3"
+git --git-dir="$T/remote.git" update-ref refs/check-record/1/y "$RHEAD"
+git -C "$T/r3" update-ref refs/check-record-x/1/x "$HEAD3"
+err=$(./bin/qargi local clean "$P4C" 2>&1); r=$?
+{ [ $r != 0 ] && [ -d "$P4C" ] && grep -q 'refs of the repository changed' <<<"$err"; } && ok "local clean still stops at a refs/check-record-x/ change" || no "clean after refs/check-record-x (rc=$r): $err"
+git -C "$T/r3" update-ref -d refs/check-record-x/1/x
+err=$(./bin/qargi local clean "$P4C" 2>&1); r=$?
+[ $r = 0 ] && [ ! -e "$P4C" ] && ok "local clean ignores refs/check-record/ refs created during a run" || no "clean flagged refs/check-record (rc=$r): $err"
+git -C "$T/r3" update-ref -d refs/check-record/subject/run2; git -C "$T/r3" update-ref -d refs/check-record/preview/p2; git --git-dir="$T/remote.git" update-ref -d refs/check-record/1/y
 git -C "$T/r3" branch stray2
 [ "$(rc "$P4")" = 2 ] && ok "a branch outside the allowed namespaces still fails alongside refs/qargi/" || no "stray2 accepted"
 git -C "$T/r3" branch -q -D stray2
