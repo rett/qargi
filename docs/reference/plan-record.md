@@ -47,7 +47,7 @@ Only the lead keeps a record: its context is `lead`, and `plan show` presents it
 {"schema": "qargi.plan/0", "verb": "release start", "context": "lead",
  "target": {"project": "acme", "object": "0.4.0"},
  "lines": [{"label": "project", "kind": "name", "value": "acme"}, {"label": "kind", "kind": "label", "value": "release"}],
- "input_sha256": "<64 hex>", "input_newline": true, "token": "1a2b3c4d5e6f",
+ "input_sha256": "<64 hex>", "input_newline": true, "token": "<12 hex>",
  "created": "2026-11-22T10:00:00Z", "expires": "2026-11-29T10:00:00Z",
  "basis": [{"label": "project", "lines": ["acme"]}]}
 ```

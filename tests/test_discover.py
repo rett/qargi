@@ -61,7 +61,7 @@ class Fake:
 DRIVER = ("import sys\nsys.path.insert(0, sys.argv[1])\nsys.path.insert(0, sys.argv[2])\nimport discover as D\nimport fake_transport\n"
           "sys.exit(D.main(sys.argv[3:], transport=fake_transport.Fake()))\n")
 # the outside hosts and URL constants lib/discover.py held before catalog/sources.json named them
-BASE_CONSTANTS = ("MCP_REGISTRY", "SKILLS_API", "SKILLS_URL", "registry.modelcontextprotocol.io", "api.github.com", "anthropics/skills",
+BASE_CONSTANTS = ("MCP_REGISTRY", "SKILLS_API", "SKILLS_URL", "registry.modelcontextprotocol.io", "anthropics/skills", "api.github.com",
                   "https://registry.modelcontextprotocol.io/v0/servers", "https://api.github.com/repos/anthropics/skills/contents/skills",
                   "https://github.com/anthropics/skills")
 

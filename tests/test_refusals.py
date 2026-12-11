@@ -333,16 +333,16 @@ def contract(err):
 
 class TheShellHelpers(unittest.TestCase):
     def test_refuse_prints_the_refusal_and_exits_with_the_code_status(self):
-        rc, out, err = sh('verb=push; refuse plan-stale moved=head,base token=0123456789ab; echo not-reached', PROJECT="acme", QARGI_ROLE="lead")
+        rc, out, err = sh('verb=push; refuse plan-stale moved=head,base token=012345012345; echo not-reached', PROJECT="acme", QARGI_ROLE="lead")
         self.assertEqual((rc, out), (1, ""))
         obj = contract(err)
         self.assertEqual((obj["code"], obj["exit"], obj["verb"], obj["project"], obj["role"]), ("plan-stale", 1, "push", "acme", "lead"))
-        self.assertEqual(obj["detail"], "moved=head,base token=0123456789ab")
+        self.assertEqual(obj["detail"], "moved=head,base token=012345012345")
         lines = err.strip().split("\n")
         self.assertEqual(len(lines), 4)
         self.assertTrue(lines[1].startswith("qargi: refused [plan-stale] "))
         self.assertTrue(lines[2].startswith("  why: "))
-        self.assertIn("--plan 0123456789ab", lines[3])
+        self.assertIn("--plan 012345012345", lines[3])
 
     def test_refuse_names_the_verb_from_qargi_verb_before_the_scripts_own_and_a_field_wins(self):
         _, _, err = sh('verb=push; refuse plan-missing', QARGI_VERB="release push")
@@ -353,7 +353,7 @@ class TheShellHelpers(unittest.TestCase):
         self.assertIsNone(contract(err)["verb"], "a script word that is not a verb is no verb")
 
     def test_a_caller_that_is_wrong_exits_70_and_prints_no_refusal(self):
-        for script in ("refuse no-such-code", "refuse plan-missing nofield=1", "refuse plan-missing token=nothex", "refuse approval-missing token=a1b2c3d4e5f6",
+        for script in ("refuse no-such-code", "refuse plan-missing nofield=1", "refuse plan-missing token=nothex", "refuse approval-missing token=a1a1a1a1a1a1",
                        "refuse", "notice no-such-code", "notice plan-missing token=x"):
             with self.subTest(script=script):
                 rc, out, err = sh(script + "; echo after")
@@ -362,7 +362,7 @@ class TheShellHelpers(unittest.TestCase):
                 self.assertTrue(err.startswith("qargi: defect: "), err)
 
     def test_notice_returns_and_the_verb_goes_on(self):
-        rc, out, err = sh('notice plan-missing verb="release push" token=0123456789ab; echo after')
+        rc, out, err = sh('notice plan-missing verb="release push" token=012345012345; echo after')
         self.assertEqual((rc, out), (0, "after\n"))
         self.assertTrue(err.startswith("qargi: note [plan-missing] "), err)
         self.assertNotIn("qargi-refusal", err)

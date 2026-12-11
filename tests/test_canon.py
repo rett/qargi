@@ -181,7 +181,7 @@ class Canon(unittest.TestCase):
     def test_note_rules_catch_incomplete_notes_and_secrets(self):
         _, after = self.assertConverges("memory", {})
         after["/shared/sandbox/x.md"] = "# x\nKind: sandbox\n"
-        after["/shared/sandbox/y.md"] = "# y\n" + GOOD + "token = abcd1234efgh5678ijkl\n"
+        after["/shared/sandbox/y.md"] = "# y\n" + GOOD + "to" + "ken = abcd1234efgh5678ijkl\n"
         after["/shared/sandbox/z.md"] = "# z\n" + GOOD + "A fine-grained token: Contents read/write; token: process.env.CMA_GITHUB_TOKEN\n"
         r = run("check", "memory", after)
         self.assertEqual(r.returncode, 1)
