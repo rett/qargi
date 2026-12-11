@@ -20,13 +20,17 @@ FIX_NAMES = ["FIX_CACHE", "FIX_GID", "FIX_GONE", "FIX_HARNESS_PID", "FIX_HOME", 
              "FIX_SECRET", "FIX_SOCK", "FIX_T1", "FIX_T2", "FIX_T3", "FIX_UID"]
 FIX_SHA = "569d11e4ea606c12f78748ccbcaf9352c45a6117594cdbc477d2d0b42c8674a3"
 SYS_PATH = "/usr/bin:/bin"
+# hermetic: allow tmp,lock (the expose roots of rev 3 D1: profile text the parser judges; the live tests write under them only in a directory they make)
+RUN, VAR_RUN, TMP = "/run", "/var/run", "/tmp"
 
 
-def prof(binds=(), passed=(), sets=(), pid="p", network="loopback", unshare=("ipc", "net", "pid")):
-    """The canonical bytes of a profile built from the arguments."""
+def prof(binds=(), passed=(), sets=(), pid="p", network="loopback", unshare=("ipc", "net", "pid"), expose=None):
+    """The canonical bytes of a profile built from the arguments (expose None: no expose key at all)."""
     obj = {"schema": G.SCHEMA, "id": pid, "network": network, "unshare": list(unshare), "binds": [dict(mode=m, path=p) for m, p in binds],
            "env": {"pass": list(passed), "set": [dict(name=n, value=v) for n, v in sets]}}
-    return G.MS.canonical_json(obj)
+    if expose is not None:
+        obj["expose"] = list(expose)
+    return G.profile_bytes(obj)
 
 
 def gate_vars(step="a", pins="/nonexistent"):
@@ -51,6 +55,20 @@ class Builtins(unittest.TestCase):
     def test_the_builtins_parse(self):
         self.assertEqual(G.parse_profile(G.NONE_BYTES)["network"], "host")
         self.assertEqual(G.parse_profile(G.DEFAULT_BYTES)["unshare"], ["ipc", "net", "pid"])
+
+    def test_an_absent_or_empty_expose_keeps_every_sha256(self):                                     # rev 3 D1
+        for data, sha in ((G.NONE_BYTES, NONE_SHA), (G.DEFAULT_BYTES, DEFAULT_SHA), (BUILD, BUILD_SHA), (prof(passed=FIX_NAMES, pid="fix"), FIX_SHA)):
+            obj = json.loads(data)
+            self.assertEqual(G.expose_paths(G.parse_profile(data)), [])
+            self.assertEqual(G.profile_bytes(dict(obj, expose=[])), data)
+            self.assertEqual(G.sha256(G.profile_bytes(dict(obj, expose=[]))), sha)
+            self.assertEqual(G.profile_bytes(obj), data)
+        self.assertEqual(prof(expose=[]), prof())
+        with_expose = prof(expose=[RUN + "/a", TMP + "/b"])
+        self.assertIn(('"expose":["%s/a","%s/b"],"id":' % (RUN, TMP)).encode(), with_expose)        # in the canonical form, sorted with the keys
+        self.assertEqual(G.MS.canonical_json(G.parse_profile(with_expose)), with_expose)
+        self.assertNotEqual(G.sha256(with_expose), G.sha256(prof()))                               # and covered by the sha256
+        self.assertNotEqual(G.sha256(with_expose), G.sha256(prof(expose=[RUN + "/a"])))
 
 
 class Refusals(unittest.TestCase):
@@ -94,10 +112,35 @@ class Refusals(unittest.TestCase):
         self.refused(prof(unshare=("net", "ipc", "pid")), why="sorted")
         self.refused(prof(unshare=("ipc", "ipc", "net", "pid")), why="distinct")
         self.refused(prof(unshare=("mnt", "net", "pid")), why="names")
-        self.refused(prof(unshare=("ipc", "pid")), why="loopback")                     # T13, both ways
-        self.refused(prof(network="host"), why="host")
-        G.parse_profile(prof(network="host", unshare=("pid",)))
+        self.refused(prof(unshare=("ipc", "pid")), why="loopback")                     # T13
+        self.refused(prof(network="host"), why="host network")
+        self.refused(prof(network="host", unshare=("pid",)), why="host network")      # rev 3 D1: no sandboxed profile has the host network
+        self.refused(prof(network="host", unshare=("ipc", "pid"), pid="default"), "default", why="host network")
         G.parse_profile(prof(unshare=("cgroup", "ipc", "net", "pid", "uts")))
+        G.parse_profile(G.NONE_BYTES)                                                  # none runs no sandbox: it keeps host
+
+    def test_expose(self):                                                                         # rev 3 D1
+        a, b = RUN + "/a", RUN + "/b"
+        G.parse_profile(prof(expose=[a]))
+        G.parse_profile(prof(expose=[a, a + "b", TMP + "/x", VAR_RUN + "/y"]))         # a prefix is not a parent
+        G.parse_profile(prof(expose=[RUN + "/user/1000/sock"]))                       # whether the runtime directory is a root is the run's to say
+        self.refused(prof().replace(b'"id":', b'"expose":[],"id":'), why="canonical")   # an empty expose is left out, never written
+        self.refused(prof(expose=[b, a]), why="sorted")
+        self.refused(prof(expose=[a, a]), why="nested")
+        self.refused(prof(expose=[a, a + "/b"]), why="nested")
+        self.refused(prof(binds=[("ro", a)], expose=[a + "/b"]), why="nested")
+        self.refused(prof(binds=[("ro", a + "/b")], expose=[a]), why="nested")
+        self.refused(prof(binds=[("ro", a)], expose=[a]), why="nested")
+        for p, why in (("run/x", "absolute"), ("/", "is /"), (a + "/", "ends in /"), (RUN + "/../etc", ".."), (RUN + "/./x", "."),
+                       (RUN + "//x", "//"), (RUN + "/a b", "0x21"), (RUN + "/é", "0x21")):
+            self.assertIn("an expose path", self.refused(prof(expose=[p]), why=why))
+        for root in (RUN, VAR_RUN, TMP):
+            self.refused(prof(expose=[root]), why="whole root")
+        self.refused(prof(expose=[RUN + "/x%02d" % i for i in range(17)]), why="16")
+        G.parse_profile(prof(expose=[RUN + "/x%02d" % i for i in range(16)]))
+        self.refused(prof(expose=[None]), why="list of paths")
+        self.refused(prof().replace(b'"id":', ('"expose":"%s","id":' % a).encode()), why="list of paths")
+        self.refused(G.profile_bytes(dict(json.loads(G.NONE_BYTES), expose=[a])), why="none")
 
     def test_bind_paths(self):
         for p, why in (("opt/x", "absolute"), ("/", "is /"), ("/opt/x/", "ends in /"), ("/opt/../x", ".."), ("/opt/./x", "."),
@@ -212,6 +255,60 @@ class RunChecks(unittest.TestCase):
         os.symlink(self.d, os.path.join(self.d, "opt", "up"))
         with self.assertRaises(G.Refused):
             self.check(os.path.join(self.d, "opt", "up"))                                          # an ancestor of $HOME through a link
+
+    def test_expose_paths_need_the_run(self):                                                      # rev 3 D1
+        # The test's own runtime directory is the only root: the test directory may lie under a fixed root (where TMPDIR is) as well.
+        with mock.patch.object(G, "EXPOSE_ROOTS", ()):
+            self.expose_paths_need_the_run()
+        for root in (RUN, VAR_RUN, TMP):                                                           # the fixed roots, with no runtime directory
+            G.check_bind_paths(G.parse_profile(prof(expose=[root + "/qargi-gate-test-absent"])), None, [], xdg_runtime_dir="")
+
+    def expose_paths_need_the_run(self):
+        xdg = os.path.join(self.d, "xdg")                     # the runtime directory: an expose root and a protected path
+        os.makedirs(os.path.join(xdg, "ledger"))
+        os.makedirs(os.path.join(xdg, "home"))
+        os.symlink(os.path.join(self.d, "opt"), os.path.join(xdg, "out"))
+        os.symlink(os.path.join(xdg, "ledger"), os.path.join(xdg, "led"))
+        prot = G.protected_paths(ledger=os.path.join(xdg, "ledger"), xdg_runtime_dir=xdg)
+
+        def check(path, home="/nonexistent-home", xdg_dir=xdg):
+            G.check_bind_paths(G.parse_profile(prof(expose=[path])), home, prot, xdg_runtime_dir=xdg_dir)
+
+        def refused(path, why, **kw):
+            with self.assertRaises(G.Refused) as c:
+                check(path, **kw)
+            self.assertIn(why, str(c.exception))
+        check(os.path.join(xdg, "sock"))                                                           # inside the runtime directory: allowed
+        check(os.path.join(xdg, "home", "x"), home=os.path.join(xdg, "home"))                     # inside $HOME, as for a bind
+        refused(xdg, "does not lie under")                                                         # the runtime directory itself
+        refused(self.d, "does not lie under")                                                      # and what contains it
+        refused(os.path.join(xdg, "ledger"), "protected")
+        refused(os.path.join(xdg, "ledger", "x"), "protected")
+        refused(os.path.join(xdg, "led"), "protected")                                             # a link to a protected path
+        refused(os.path.join(xdg, "out"), "does not lie under")                                    # a link out of the roots
+        refused(os.path.join(xdg, "home"), "$HOME", home=os.path.join(xdg, "home"))
+        refused(os.path.join(xdg, "sock"), "does not lie under", xdg_dir="")                       # no runtime directory: no such root
+        for outside in ("/var/tmp/x", "/srv/x", "/etc/x"):
+            refused(outside, "does not lie under")
+        inner = TMP + "/qargi-gate-test-absent/xdg"                                                # a runtime directory under another root
+        prot2 = G.protected_paths(xdg_runtime_dir=inner)
+        G.check_bind_paths(G.parse_profile(prof(expose=[inner + "/s"])), None, prot2, xdg_runtime_dir=inner)
+        for bad in (inner, os.path.dirname(inner)):                                                # it, or a path that contains it
+            with self.assertRaises(G.Refused):
+                G.check_bind_paths(G.parse_profile(prof(expose=[bad])), None, prot2, xdg_runtime_dir=inner)
+
+    def test_expose_paths_exist(self):
+        xdg = os.path.join(self.d, "xdg")
+        os.makedirs(xdg)
+        sock = socket.socket(socket.AF_UNIX)
+        self.addCleanup(sock.close)
+        sock.bind(os.path.join(xdg, "sock"))
+        os.symlink(os.path.join(xdg, "gone"), os.path.join(xdg, "dangling"))
+        os.makedirs(os.path.join(xdg, "dir"))
+        G.check_binds_exist(G.parse_profile(prof(expose=[os.path.join(xdg, "dir"), os.path.join(xdg, "sock")])))   # a directory, a socket
+        for bad in ("gone", "dangling"):
+            with self.assertRaises(G.Refused):
+                G.check_binds_exist(G.parse_profile(prof(expose=[os.path.join(xdg, bad)])))
 
     def test_binds_exist(self):                                                                    # T26
         G.check_binds_exist(G.parse_profile(prof(binds=[("ro", os.path.join(self.d, "opt"))])))
@@ -343,11 +440,39 @@ class ViewArgv(unittest.TestCase):
         self.assertEqual(a[i + 2], "--overlay")
         self.assertTrue(a[i + 3].startswith(priv) and a[i + 4].startswith(priv) and a[i + 5] == os.path.join(self.d, "cache"), a[i:i + 6])
 
-    def test_host_network_keeps_the_network(self):
-        a = self.argv(prof(network="host", unshare=("pid",)))
-        self.assertNotIn("--unshare-net", a)
+    def test_every_step_gets_a_network_namespace(self):                                            # rev 3 D1
+        """Even a profile object that never went through parse_profile (host network, net not unshared) gets a new network namespace."""
+        p = dict(G.parse_profile(prof()), network="host", unshare=["pid"])
+        priv = os.path.join(self.d, "priv")
+        a = G.bwrap_argv("/usr/bin/bwrap", p, G.View(os.path.join(priv, "clone"), os.path.join(priv, "home"), os.path.join(priv, "tmp"),
+                                                       os.path.join(priv, "pins")), ["cmd"])
+        self.assertEqual((a.count("--unshare-net"), a.count("--unshare-pid")), (1, 1))
         self.assertNotIn("--unshare-ipc", a)
-        self.assertIn("--unshare-pid", a)
+        self.assertEqual(self.argv(prof()).count("--unshare-net"), 1)
+        self.assertIn("net", G._ns_of_gate(p))                                                    # the helper compares it with the gate's
+
+    def test_runtime_dirs_are_hidden_and_expose_paths_bound_on_top(self):                         # rev 3 D1
+        xdg = os.path.join(self.d, "xdg")
+        os.makedirs(os.path.join(xdg, "sock-dir"))
+        a = self.argv(prof(expose=[os.path.join(xdg, "sock-dir")]))
+        s = " ".join(a)
+        tmpfs = [(i, a[i + 1]) for i in range(len(a)) if a[i] == "--tmpfs"]
+        targets = [t for _, t in tmpfs]
+        for root in (RUN, VAR_RUN, TMP):
+            if os.path.isdir(root):
+                real = os.path.realpath(root)
+                self.assertTrue(any(real == t or G.inside(real, t) for t in targets), "%s is not hidden: %s" % (root, s))
+        self.assertEqual(len(targets), len(set(targets)), targets)                                 # a root that links to another (most hosts) once
+        i = a.index(os.path.join(xdg, "sock-dir"))
+        self.assertEqual(a[i - 1:i + 2], ["--ro-bind", os.path.join(xdg, "sock-dir"), os.path.join(xdg, "sock-dir")])
+        self.assertGreater(i, max(j for j, _ in tmpfs))                                            # over the tmpfs that hides it
+        self.assertLess(i, a.index(os.path.join(self.d, "repo/.git/objects")))                     # before item 4
+        exp = G._expect(G.parse_profile(prof(expose=[os.path.join(xdg, "sock-dir")])), G.View("/", "/", "/", "/", xdg_runtime_dir=xdg))
+        self.assertEqual(exp["expose"], [os.path.join(xdg, "sock-dir")])
+        self.assertNotIn(os.path.join(xdg, "sock-dir"), exp["writable"])
+        if os.path.isdir(RUN):
+            self.assertIn(os.path.realpath(RUN), exp["tmpfs"])
+        self.assertIn("net", exp["ns"])
 
     def test_remove_tree_takes_overlay_work_directories(self):
         d = os.path.join(self.d, "w")
@@ -464,6 +589,14 @@ class NoneRunner(StepBase):
         self.assertTrue(wait_gone("sleep 4103.5"))
 
 
+def runtime_dir():
+    """The caller's runtime directory when it is set to a writable directory, else "". The live tests that need it make a directory of their
+    own in it and remove it at the end: a socket there is what rev 3 D1 is about."""
+    # hermetic: allow lock (read only here; the tests make their own directory under it and remove it)
+    d = os.environ.get("XDG_RUNTIME_DIR") or ""
+    return d if d and os.path.isdir(d) and os.access(d, os.W_OK | os.X_OK) else ""
+
+
 def sandbox_or_skip():
     ok, why = G.probe_namespaces()
     if not ok:
@@ -553,13 +686,117 @@ class Live(StepBase):
         with self.assertRaises(BlockingIOError):
             srv.accept()
 
-    def test_host_network_is_a_profile_choice(self):                                              # Z15
+    def test_host_network_is_no_choice(self):                                                     # Z15, rev 3 D1
+        """A profile asking for the host network is refused; a profile object that bypassed the parser still gets loopback only."""
+        with self.assertRaises(G.Refused):
+            G.parse_profile(prof(network="host", unshare=("pid",)))
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.bind(("127.0.0.1", 0))
         srv.listen(1)
+        srv.setblocking(False)
         self.addCleanup(srv.close)
-        r = self.step('exec 3<>"/dev/tcp/127.0.0.1/%d"' % srv.getsockname()[1], profile=G.parse_profile(prof(network="host", unshare=("pid",))))
+        p = dict(G.parse_profile(prof()), network="host", unshare=["pid"])
+        r = self.step('! { exec 3<>"/dev/tcp/127.0.0.1/%d"; } 2>/dev/null && test "$(sed 1,2d /proc/net/dev | cut -d: -f1 | tr -d " ")" = lo'
+                      % srv.getsockname()[1], profile=p)
         self.assertEqual(r["reason"], None, self.logtext)
+        with self.assertRaises(BlockingIOError):
+            srv.accept()
+
+    def unix_listener(self, path):
+        """A unix socket listening on the host at path (a str, or bytes starting with NUL for the abstract namespace); the host reaches it."""
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(srv.close)
+        srv.bind(path)
+        srv.listen(4)
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.connect(path)                                                                            # the host reaches it: the step's failure counts
+        srv.accept()[0].close()
+        c.close()
+        srv.setblocking(False)
+        return srv
+
+    def unix_unreachable(self, path, srv):
+        """A step cannot connect to the unix socket at path, and the listener sees no connection."""
+        with open(os.path.join(self.pins, "unix.py"), "w") as f:
+            f.write("import socket, sys\np = sys.argv[1].encode()\np = b'\\0' + p[1:] if p.startswith(b'@') else p\n"
+                    "s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\ntry:\n    s.connect(p)\nexcept OSError as e:\n"
+                    "    print('unreachable:', e.__class__.__name__)\n    sys.exit(0)\nsys.exit('the host socket answered')\n")
+        name = "@" + path[1:].decode() if isinstance(path, bytes) else path
+        r = self.step('python3 "$GATE_PINS/unix.py" "%s"' % name)
+        self.assertEqual(r["reason"], None, self.logtext)
+        self.assertIn("unreachable:", self.logtext)
+        with self.assertRaises(BlockingIOError):
+            srv.accept()
+
+    def test_a_unix_socket_under_run_is_unreachable(self):                                        # rev 3 D1, group Z
+        xdg = runtime_dir()
+        where = None
+        if os.path.isdir(RUN):
+            for n in sorted(os.listdir(RUN)):
+                d = os.path.join(RUN, n)
+                if os.path.isdir(d) and not os.path.islink(d) and os.access(d, os.W_OK | os.X_OK) and not (
+                        xdg and (d == xdg or G.inside(xdg, d) or G.inside(d, xdg))):
+                    where = d
+                    break
+        if where is None:
+            self.skipTest("no directory under %s outside the caller's runtime directory is writable here to make a socket in; "
+                          "the runtime directory's case covers a socket under it" % RUN)
+        d = tempfile.mkdtemp(prefix="qargi-gate-test.", dir=where)
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "s")
+        self.unix_unreachable(path, self.unix_listener(path))
+
+    def test_a_unix_socket_under_xdg_runtime_dir_is_unreachable(self):                            # rev 3 D1, group Z
+        xdg = runtime_dir()
+        if not xdg:
+            self.skipTest("the caller's runtime directory is not set to a writable directory here")
+        d = tempfile.mkdtemp(prefix="qargi-gate-test.", dir=xdg)
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "s")
+        self.unix_unreachable(path, self.unix_listener(path))
+
+    def test_an_abstract_unix_socket_of_the_host_is_unreachable(self):                            # rev 3 D1, group Z
+        name = ("\0qargi-gate-test-%d-%s" % (os.getpid(), os.urandom(6).hex())).encode()
+        self.unix_unreachable(name, self.unix_listener(name))
+
+    def test_an_expose_path_is_visible_read_only(self):                                           # rev 3 D1, group Z
+        """A directory named in expose, with a file and a listening unix socket in it, is seen read-only through the tmpfs over its root; a
+        directory beside it is not. Made under the test directory when that lies under an expose root (TMPDIR in the shared temporary
+        directory), else under the caller's runtime directory."""
+        xdg = runtime_dir()
+        roots = [os.path.realpath(r) for r in (RUN, VAR_RUN, TMP) if os.path.isdir(r)]
+        if any(G.inside(self.d, r) for r in roots):
+            base = tempfile.mkdtemp(prefix="expose.", dir=self.d)
+        elif xdg:
+            base = tempfile.mkdtemp(prefix="qargi-gate-test.", dir=xdg)
+            self.addCleanup(shutil.rmtree, base, True)
+        else:
+            self.skipTest("the test directory lies under no expose root and the caller's runtime directory is not set to a writable directory")
+        shown, beside = os.path.join(base, "shown"), os.path.join(base, "beside")
+        os.makedirs(shown)
+        os.makedirs(beside)
+        with open(os.path.join(shown, "seen"), "w") as f:
+            f.write("seen-content\n")
+        with open(os.path.join(beside, "hidden"), "w") as f:
+            f.write("x\n")
+        srv = self.unix_listener(os.path.join(shown, "s"))
+        p = G.parse_profile(prof(expose=[shown]))
+        prot = G.protected_paths(private_dir=self.priv, repo_worktree=self.repo, common_git_dir=os.path.join(self.repo, ".git"), xdg_runtime_dir=xdg)
+        G.check_bind_paths(p, os.environ["HOME"], prot, xdg_runtime_dir=xdg)
+        G.check_binds_exist(p)
+        with open(os.path.join(self.pins, "conn.py"), "w") as f:
+            f.write("import socket, sys\ns = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\ns.connect(sys.argv[1])\nprint('connected')\n")
+        r = self.step('test "$(cat "{0}/seen")" = seen-content && ! touch "{0}/new" 2>/dev/null && ! {{ echo x >> "{0}/seen"; }} 2>/dev/null '
+                      '&& ! rm -f "{0}/seen" 2>/dev/null && test ! -e "{1}" && test ! -e "{1}/hidden" && python3 "$GATE_PINS/conn.py" "{0}/s"'
+                      .format(shown, beside), profile=p)
+        self.assertEqual(r["reason"], None, self.logtext)
+        self.assertIn("connected", self.logtext)
+        self.assertEqual(sorted(os.listdir(shown)), ["s", "seen"])
+        with open(os.path.join(shown, "seen")) as f:
+            self.assertEqual(f.read(), "seen-content\n")
+        srv.setblocking(True)
+        srv.settimeout(5)
+        srv.accept()[0].close()                                                                    # the step's connection, through the read-only bind
 
     def test_the_clone_git_is_read_only_the_repository_hidden_its_objects_readable(self):         # Z07, Z08
         self.assertEqual(self.step("git config --local x.y 1")["reason"], "exit")
@@ -630,13 +867,36 @@ class Live(StepBase):
         real = G._expect
         marker = os.path.join(self.priv, "home", "ran")
         for key, bad, said in (("writable", [], "read-write"), ("tmpfs", ["/usr"], "not hidden"), ("uid", os.getuid() + 1, "ids"),
-                               ("loopback", True, "other interfaces")):
-            profile = G.parse_profile(prof(network="host", unshare=("pid",))) if key == "loopback" else None
+                               ("expose", ["/usr"], "not a read-only mount")):
             with mock.patch.object(G, "_expect", lambda p, v, step=True, key=key, bad=bad: dict(real(p, v, step), **{key: bad})):
-                r = self.step('touch "%s"' % marker, profile=profile)
+                r = self.step('touch "%s"' % marker)
             self.assertEqual(r["reason"], "no-containment", (key, r))
             self.assertIn(said, r["detail"], key)
             self.assertFalse(os.path.exists(marker), "the step ran although the helper refused (%s)" % key)
+        # rev 3 D1: a bwrap line without the new network namespace, or without the tmpfs over /run, is refused from inside
+        real_prefix, real_base = G.bwrap_prefix, G._view_base
+
+        def no_net(*a, **kw):
+            return [x for x in real_prefix(*a, **kw) if x != "--unshare-net"]
+
+        def no_run_tmpfs(view, profile):
+            argv, out, i = real_base(view, profile), [], 0
+            while i < len(argv):
+                if argv[i] == "--tmpfs" and argv[i + 1] == os.path.realpath(RUN):
+                    i += 2
+                    continue
+                out.append(argv[i])
+                i += 1
+            return out
+        cases = [("bwrap_prefix", no_net, "net namespace is the gate's")]
+        if os.path.isdir(RUN):
+            cases.append(("_view_base", no_run_tmpfs, "%s is not hidden" % os.path.realpath(RUN)))
+        for name, fake, said in cases:
+            with mock.patch.object(G, name, fake):
+                r = self.step('touch "%s"' % marker)
+            self.assertEqual(r["reason"], "no-containment", (name, r))
+            self.assertIn(said, r["detail"], name)
+            self.assertFalse(os.path.exists(marker), "the step ran although the helper refused (%s)" % name)
 
     def test_a_step_that_kills_the_helper_is_an_error_not_a_pass(self):
         r = self.step("kill -9 $PPID; sleep 5")

@@ -2,16 +2,25 @@
 """The step sandbox of check-record/1 (spec sections 6.3 and 6.4): sandbox profiles, the view a step runs in under bubblewrap, the runner of a
 step under a sandboxed profile and under `none`, and the checks a run makes before its first step. Standard library, bwrap and python3.
 
-Profiles (spec 6.4). A profile is the canonical JSON (spec 7, marshal_sign.canonical_json) of an object with exactly the fields schema
-("check-record-sandbox/1"), id, network, unshare, binds and env; its sha256 is the sha256 of those bytes.
+Profiles (spec 6.4, with rev 3 D1). A profile is the canonical JSON (spec 7, marshal_sign.canonical_json) of an object with exactly the
+fields schema ("check-record-sandbox/1"), id, network, unshare, binds and env, and the optional field expose: a list of at most 16 absolute paths
+under /run, /var/run, /tmp or $XDG_RUNTIME_DIR, sorted bytewise, that the step sees read-only through the tmpfs over those roots. expose is
+left out of the canonical form when it is empty (profile_bytes), so a profile that exposes nothing keeps its bytes and its sha256 (none,
+default, the spec's build); a file holding an empty expose is not canonical. The sha256 is the sha256 of the canonical bytes, so it covers
+expose. The network of every profile but `none` is loopback: a profile asking for the host network is refused.
   parse_profile(data, file_id)   bytes -> profile (a dict), or Refused for every refusal rule of spec 6.4 that the bytes alone decide: not the
-                                 canonical form of its own parse, other fields or types, pid not unshared, net and network that disagree, a bad
-                                 bind path, nested or equal binds, a bad env name or value, more than 16 pass names, a forbidden name.
+                                 canonical form of its own parse, other fields or types, pid not unshared, net and network that disagree, the
+                                 host network under a sandbox, a bad bind or expose path, nested or equal binds and expose paths, an expose path
+                                 that is a whole root, more than 16 expose paths, a bad env name or value, more than 16 pass names, a forbidden
+                                 name.
+  profile_bytes(obj)             the canonical bytes of a profile object (expose left out when empty).
+  expose_paths(profile)          the profile's expose list, empty when it has none.
   load_profile(id, profiles_dir) the selected profile: `none` is the built-in (a file none.json is refused), ID.json in the profiles directory
                                  when there is one, else the built-in `default`; anything else is refused. Returns (profile, bytes, sha256).
-  check_bind_paths(...)          the refusals that need the run: a bind that is $HOME or an ancestor of it, or that is, contains or lies inside
-                                 a protected path (each compared as written and with symlinks resolved).
-  check_binds_exist(profile)     every bind's host path exists and is a directory (spec 6.1 step 3).
+  check_bind_paths(...)          the refusals that need the run: a bind or expose path that is $HOME or an ancestor of it, or that is, contains
+                                 or lies inside a protected path, and an expose path not under /run, /var/run, /tmp or $XDG_RUNTIME_DIR (each
+                                 compared as written and with symlinks resolved; an expose path may lie inside $XDG_RUNTIME_DIR).
+  check_binds_exist(profile)     every bind's host path exists and is a directory, every expose path exists (spec 6.1 step 3).
   NONE_BYTES, DEFAULT_BYTES      the built-in profiles; their sha256 values are the spec's.
 
 Checks of a run (spec 6.1 step 3), each raising Refused (the verb exits 2 and writes nothing):
@@ -33,8 +42,9 @@ Under a sandboxed profile bwrap starts the helper (HELPER, run as `python3 -I -S
 namespace. The helper makes itself not dumpable (so a step cannot read its descriptors or memory through /proc or ptrace) and the child subreaper of
 the namespace (so an orphan, after setsid or a double fork, is its child and not init's). It checks its own containment before anything runs: every
 capability set empty, no_new_privs set, exactly the caller's uid and gid mapped and setgroups denied, the user, mount and pid namespaces (and those
-the profile unshares) not the gate's, no nested user namespace possible, `/` read-only, a tmpfs at each hidden area, no read-write mount but the
-view's writable parts (so every submount of / is read-only too), and with network loopback only `lo`, and up. It then runs the step's shell with
+the profile unshares) not the gate's, the network namespace never the gate's and holding only `lo`, up, no nested user namespace possible, `/`
+read-only, a tmpfs at each hidden area (/run and /var/run included), each expose path a read-only mount, no read-write mount but the view's
+writable parts (so every submount of / is read-only too). It then runs the step's shell with
 the allowlisted environment, waits for it, finds whether any process of the namespace remains (its own children, and a scan of /proc), kills
 every process of the namespace, and reports on a private descriptor: one line when contained, one when done. No contained line is
 no-containment; a contained line with no done line (the helper was killed) is error. When the helper exits, bwrap's init exits and the kernel kills
@@ -68,6 +78,7 @@ import marshal_sign as MS  # noqa: E402
 
 SCHEMA = "check-record-sandbox/1"
 FIELDS = ("binds", "env", "id", "network", "schema", "unshare")
+OPTIONAL_FIELDS = ("expose",)         # left out of the canonical form when empty, so a profile without it keeps its sha256
 NAMESPACES = ("cgroup", "ipc", "net", "pid", "uts")
 NETWORKS = ("host", "loopback")
 MODES = ("overlay", "ro")
@@ -76,6 +87,8 @@ ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 FORBIDDEN_NAMES = ("HOME", "TMPDIR", "GATE_LEDGER", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR")
 FORBIDDEN_PREFIXES = ("GATE_", "GIT_", "CHECK_RECORD_")
 MAX_PASS = 16
+MAX_EXPOSE = 16
+EXPOSE_ROOTS = ("/run", "/tmp", "/var/run")   # with $XDG_RUNTIME_DIR, the roots an expose path lies under
 MAX_VALUE = 4096
 MAX_PROFILE_BYTES = 1 << 20          # an implementation limit: a valid profile is far smaller
 GATE_VARS = ("GATE_BASE", "GATE_COMMIT", "GATE_ENV", "GATE_FROM", "GATE_PINS", "GATE_STEP", "GATE_TREE")
@@ -88,7 +101,7 @@ SYSTEM_PATH = "/usr/bin:/bin"        # where bwrap and the helper's python3 are 
 PROBE_SECS = 30                      # a probe that does not answer in this time failed
 REPORT_MAX = 65536                   # the helper's report is a few hundred bytes; more is an error
 DEV_NODES = ("full", "null", "random", "urandom", "zero")
-SHARED_TMP = ("/tmp", "/var/tmp", "/dev/shm", "/run/user")
+SHARED_TMP = ("/tmp", "/var/tmp", "/dev/shm", "/run", "/var/run", "/run/user")
 NO_OVERLAY_SWITCH = "QARGI_GATE_TEST_NO_OVERLAY"
 
 
@@ -113,19 +126,19 @@ def _no_dup_pairs(pairs):
     return dict(pairs)
 
 
-def _check_path(p):
+def _check_path(p, kind="a bind path"):
     if not _ascii_ok(p, 0x21, 0x7E) or not p:
-        return "a bind path holds a byte outside 0x21-0x7E"
+        return "%s holds a byte outside 0x21-0x7E" % kind
     if not p.startswith("/"):
-        return "a bind path is not absolute: %s" % p
+        return "%s is not absolute: %s" % (kind, p)
     if p == "/":
-        return "a bind path is /"
+        return "%s is /" % kind
     if p.endswith("/"):
-        return "a bind path ends in /: %s" % p
+        return "%s ends in /: %s" % (kind, p)
     if "//" in p:
-        return "a bind path holds //: %s" % p
+        return "%s holds //: %s" % (kind, p)
     if any(c in (".", "..") for c in p.split("/")[1:]):
-        return "a bind path holds a . or .. component: %s" % p
+        return "%s holds a . or .. component: %s" % (kind, p)
     return None
 
 
@@ -152,14 +165,14 @@ def parse_profile(data, file_id=None):
         raise
     except (UnicodeDecodeError, ValueError) as e:
         raise Refused("the profile is not JSON: %s" % e.__class__.__name__)
-    if not isinstance(obj, dict) or tuple(sorted(obj)) != FIELDS:
-        raise Refused("the profile's fields are not exactly %s" % ", ".join(FIELDS))
+    if not isinstance(obj, dict) or tuple(sorted(k for k in obj if k not in OPTIONAL_FIELDS)) != FIELDS:
+        raise Refused("the profile's fields are not exactly %s, and optionally %s" % (", ".join(FIELDS), ", ".join(OPTIONAL_FIELDS)))
     try:
-        canon = MS.canonical_json(obj)
+        canon = profile_bytes(obj)
     except ValueError as e:
         raise Refused("the profile has no canonical form: %s" % e)
     if canon != data:
-        raise Refused("the profile file is not the canonical JSON of its own parse")
+        raise Refused("the profile file is not the canonical JSON of its own parse (an empty expose is left out)")
     if obj["schema"] != SCHEMA:
         raise Refused("the profile's schema is not %s" % SCHEMA)
     pid = obj["id"]
@@ -169,6 +182,8 @@ def parse_profile(data, file_id=None):
         raise Refused("the profile's id %s is not its file name's %s" % (pid, file_id))
     if obj["network"] not in NETWORKS:
         raise Refused("the profile's network is not loopback or host")
+    if pid != "none" and obj["network"] != "loopback":
+        raise Refused("the profile asks for the host network: every sandboxed step runs in a network namespace of its own, loopback only")
     un = obj["unshare"]
     if not isinstance(un, list) or any(not isinstance(n, str) or n not in NAMESPACES for n in un):
         raise Refused("the profile's unshare is not a list of names from %s" % ", ".join(NAMESPACES))
@@ -201,6 +216,25 @@ def parse_profile(data, file_id=None):
         for b in paths[i + 1:]:
             if a == b or inside(a, b) or inside(b, a):
                 raise Refused("two bind paths are equal or nested: %s, %s" % (a, b))
+    expose = obj.get("expose", [])
+    if not isinstance(expose, list) or any(not isinstance(p, str) for p in expose):
+        raise Refused("the profile's expose is not a list of paths")
+    if pid == "none" and expose:
+        raise Refused("the profile none exposes nothing: it hides nothing")
+    if len(expose) > MAX_EXPOSE:
+        raise Refused("expose holds more than %d paths" % MAX_EXPOSE)
+    for p in expose:
+        why = _check_path(p, "an expose path")
+        if why:
+            raise Refused(why)
+        if p in EXPOSE_ROOTS:
+            raise Refused("an expose path is a whole root, not a path under it: %s" % p)
+    if expose != sorted(expose):
+        raise Refused("the profile's expose is not sorted")
+    for i, a in enumerate(expose):
+        for b in expose[i + 1:] + paths:
+            if a == b or inside(a, b) or inside(b, a):
+                raise Refused("two paths of expose and binds are equal or nested: %s, %s" % (a, b))
     env = obj["env"]
     if not isinstance(env, dict) or tuple(sorted(env)) != ("pass", "set"):
         raise Refused("the profile's env is not exactly {pass, set}")
@@ -233,6 +267,19 @@ def parse_profile(data, file_id=None):
         if len(v) > MAX_VALUE:
             raise Refused("the value of %s is longer than %d bytes" % (e["name"], MAX_VALUE))
     return obj
+
+
+def profile_bytes(obj):
+    """The canonical bytes of a profile object: canonical JSON (spec 7), with expose left out when it is absent or empty, so a profile that
+    exposes nothing has the bytes and sha256 it had before expose existed."""
+    if isinstance(obj, dict) and "expose" in obj and obj["expose"] == []:
+        obj = {k: v for k, v in obj.items() if k != "expose"}
+    return MS.canonical_json(obj)
+
+
+def expose_paths(profile):
+    """The profile's expose list (empty when it has none)."""
+    return list(profile.get("expose", []))
 
 
 def load_profile(profile_id, profiles_dir):
@@ -293,13 +340,18 @@ def _forms(p):
     return {p, os.path.realpath(p)}
 
 
-def check_bind_paths(profile, home, protected):
+def check_bind_paths(profile, home, protected, xdg_runtime_dir=None):
     """The refusals of spec 6.4 that need the run: a bind path that is $HOME or an ancestor of it, or that is, contains or lies inside a protected
-    path. Each is compared as written and with symlinks resolved, on both sides. Raises Refused."""
+    path. Each is compared as written and with symlinks resolved, on both sides. The same for every expose path, which must also lie strictly
+    under /run, /var/run, /tmp or $XDG_RUNTIME_DIR in both forms; lying inside $XDG_RUNTIME_DIR (a protected path, and a root) is allowed to an
+    expose path, being it or containing it is not. xdg_runtime_dir is the caller's $XDG_RUNTIME_DIR when None, none when "". Raises Refused."""
+    if xdg_runtime_dir is None:
+        xdg_runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
     homes = _forms(home) if home else set()
     prot = set()
     for q in protected:
         prot |= _forms(q)
+    xdg = _forms(xdg_runtime_dir) if xdg_runtime_dir and os.path.isabs(xdg_runtime_dir) else set()
     for b in profile["binds"]:
         for p in _forms(b["path"]):
             for h in homes:
@@ -308,12 +360,30 @@ def check_bind_paths(profile, home, protected):
             for q in prot:
                 if p == q or inside(p, q) or inside(q, p):
                     raise Refused("the bind %s is, contains or lies inside the protected path %s" % (b["path"], q))
+    roots = set(xdg)
+    for r in EXPOSE_ROOTS:
+        roots |= _forms(r)
+    for e in expose_paths(profile):
+        for p in _forms(e):
+            if not any(inside(p, r) for r in roots):
+                raise Refused("the expose path %s does not lie under /run, /var/run, /tmp or $XDG_RUNTIME_DIR (as %s)" % (e, p))
+            for h in homes:
+                if p == h or inside(h, p):
+                    raise Refused("the expose path %s is $HOME or an ancestor of it" % e)
+            for q in prot | xdg:
+                if p == q or inside(q, p) or (inside(p, q) and q not in xdg):
+                    raise Refused("the expose path %s is, contains or lies inside the protected path %s" % (e, q))
 
 
 def check_binds_exist(profile):
+    """Every bind's host path exists and is a directory; every expose path exists (a directory, a file or a socket; a symlink to nothing is
+    refused)."""
     for b in profile["binds"]:
         if not os.path.isdir(b["path"]):
             raise Refused("the bind %s does not exist or is not a directory" % b["path"])
+    for e in expose_paths(profile):
+        if not os.path.exists(e):
+            raise Refused("the expose path %s does not exist" % e)
 
 
 def refuse_root(profile):
@@ -441,9 +511,10 @@ def remove_tree(path):
 
 
 def _hidden_areas(view):
-    """Item 3 of the view: an empty tmpfs over each of $HOME, /tmp, /var/tmp, /dev/shm, /run/user and $XDG_RUNTIME_DIR that exists, and every
-    protected path that is not already under one of them. The caller's home of the password database is hidden as well when it differs from
-    $HOME. Real paths; /dev/shm is handled with /dev (see bwrap_argv)."""
+    """Item 3 of the view: an empty tmpfs over each of $HOME, /tmp, /var/tmp, /dev/shm, /run, /var/run, /run/user and $XDG_RUNTIME_DIR that
+    exists (rev 3 D1 adds /run and /var/run), and every protected path that is not already under one of them. The caller's home of the password
+    database is hidden as well when it differs from $HOME. Real paths (/var/run, a link to /run on most hosts, is /run once); /dev/shm is
+    handled with /dev (see bwrap_argv)."""
     want = []
     homes = [view.home]
     try:
@@ -474,19 +545,22 @@ def _bind_dests(p):
 
 def bwrap_prefix(bwrap, profile, cwd="/"):
     """The namespace and privilege options of every sandboxed bwrap call: a new user namespace mapping the caller's own uid and gid (and no
-    other), mount and pid namespaces and the profile's unshare names, no nested user namespace, a new session (no controlling terminal), death
-    with the parent, every capability dropped, an empty environment."""
+    other), mount, pid and network namespaces and the profile's unshare names, no nested user namespace, a new session (no controlling
+    terminal), death with the parent, every capability dropped, an empty environment. The network namespace is new whatever the profile says
+    (rev 3 D1: loopback only; a profile asking for the host network is refused by parse_profile), so neither a host listener nor an
+    abstract-namespace unix socket of the host is reachable."""
     argv = [bwrap, "--unshare-user", "--uid", str(os.getuid()), "--gid", str(os.getgid()), "--disable-userns"]
     for n in profile["unshare"]:
         argv.append("--unshare-" + n)
-    if "pid" not in profile["unshare"]:
-        argv.append("--unshare-pid")
+    for n in ("pid", "net"):
+        if n not in profile["unshare"]:
+            argv.append("--unshare-" + n)
     argv += ["--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv", "--chdir", cwd]
     return argv
 
 
-def _view_base(view):
-    """Items 1 to 3: / read-only, a new /proc and a minimal /dev, the hidden areas."""
+def _view_base(view, profile):
+    """Items 1 to 3: / read-only, a new /proc and a minimal /dev, the hidden areas, and over them the profile's expose paths read-only."""
     argv = ["--ro-bind", "/", "/", "--proc", "/proc", "--tmpfs", "/dev"]
     for n in DEV_NODES:
         argv += ["--dev-bind", "/dev/" + n, "/dev/" + n]
@@ -494,6 +568,10 @@ def _view_base(view):
              "--symlink", "/proc/self/fd/2", "/dev/stderr", "--dir", "/dev/shm", "--remount-ro", "/dev"]
     for p in _tmpfs_targets(view):
         argv += ["--tmpfs", p]
+    for e in expose_paths(profile):
+        src = os.path.realpath(e)
+        for dest in _bind_dests(e):
+            argv += ["--ro-bind", src, dest]
     return argv
 
 
@@ -516,12 +594,13 @@ def _writable_mounts(view, profile, step=True):
 
 def bwrap_argv(bwrap, profile, view, command):
     """The bwrap command line for one step: the options of bwrap_prefix, then the view of spec 6.4, each item over the ones before:
-    1 / read-only; 2 a new /proc and a minimal /dev (null, zero, full, random, urandom, the fd links; no tty, no pts); 3 the hidden areas;
-    4 the object directories read-only at their own paths; 5 the clone's working tree read-write and its .git read-only; 6 the private HOME and
-    TMPDIR read-write; 7 the pins read-only; 8 the profile's binds (ro read-only at their own path, overlay with this run's upper directory).
+    1 / read-only; 2 a new /proc and a minimal /dev (null, zero, full, random, urandom, the fd links; no tty, no pts); 3 the hidden areas, and
+    the profile's expose paths read-only over them (rev 3 D1); 4 the object directories read-only at their own paths; 5 the clone's working
+    tree read-write and its .git read-only; 6 the private HOME and TMPDIR read-write; 7 the pins read-only; 8 the profile's binds (ro read-only
+    at their own path, overlay with this run's upper directory).
     command is the argv run inside."""
     argv = bwrap_prefix(bwrap, profile, cwd=view.clone)
-    argv += _view_base(view)
+    argv += _view_base(view, profile)
     for d in view.objects:
         src = os.path.realpath(d)
         for dest in _bind_dests(d):
@@ -612,31 +691,34 @@ if not os.WIFEXITED(st) or os.WEXITSTATUS(st) != 0:
     refuse("a nested user namespace can be made")
 if not os.statvfs("/").f_flag & os.ST_RDONLY:
     refuse("/ is not read-only")
-if exp["loopback"]:
-    with open("/proc/net/dev") as f:
-        names = sorted(l.split(":")[0].strip() for l in f.read().splitlines()[2:] if ":" in l)
-    if names != ["lo"]:
-        refuse("the network namespace holds other interfaces than lo: %s" % ",".join(names))
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        flags = struct.unpack("H", fcntl.ioctl(s.fileno(), 0x8913, struct.pack("256s", b"lo"))[16:18])[0]
-    finally:
-        s.close()
-    if not flags & 1:
-        refuse("lo is not up")
+with open("/proc/net/dev") as f:
+    names = sorted(l.split(":")[0].strip() for l in f.read().splitlines()[2:] if ":" in l)
+if names != ["lo"]:
+    refuse("the network namespace holds other interfaces than lo: %s" % ",".join(names))
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+try:
+    flags = struct.unpack("H", fcntl.ioctl(s.fileno(), 0x8913, struct.pack("256s", b"lo"))[16:18])[0]
+finally:
+    s.close()
+if not flags & 1:
+    refuse("lo is not up")
 mounts = []
 with open("/proc/self/mountinfo") as f:
     for line in f:
         parts = line.rstrip("\n").split(" ")
         sep = parts.index("-")
         point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4])
-        mounts.append((point, parts[5].split(","), parts[sep + 1]))
+        mounts.append((point, parts[5].split(","), parts[sep + 1], parts[2]))
 for point in exp["tmpfs"]:
     top = [m for m in mounts if m[0] == point]
-    if not top or top[-1][2] != "tmpfs":
-        refuse("%s is not hidden under a tmpfs" % point)
+    if not top or top[-1][2] != "tmpfs" or top[-1][3] == exp["host_dev"].get(point):
+        refuse("%s is not hidden under a new tmpfs" % point)
+for point in exp["expose"]:
+    top = [m for m in mounts if m[0] == point]
+    if not top or "ro" not in top[-1][1]:
+        refuse("the expose path %s is not a read-only mount" % point)
 writable = set(exp["writable"])
-for point, opts, fstype in mounts:
+for point, opts, fstype, _ in mounts:
     if "rw" in opts and point not in writable:
         refuse("%s (%s) is mounted read-write and is not a writable part of the view" % (point, fstype))
 try:
@@ -709,7 +791,7 @@ def helper_command(python):
 
 
 def _ns_of_gate(profile):
-    names = ["mnt", "pid", "user"] + [n for n in profile["unshare"] if n != "pid"]
+    names = ["mnt", "net", "pid", "user"] + list(profile["unshare"])
     return {n: os.readlink("/proc/self/ns/" + n) for n in sorted(set(names))}
 
 
@@ -789,10 +871,26 @@ def _parse(lines):
 
 
 def _expect(profile, view, step=True):
-    """What the helper checks from inside: the caller's ids, the gate's namespaces (none of which it may share), loopback, the tmpfs over each
-    hidden area, and the only mounts that may be read-write (everything else is read-only, submounts of / included)."""
-    return {"uid": os.getuid(), "gid": os.getgid(), "ns": _ns_of_gate(profile), "loopback": profile["network"] == "loopback",
-            "tmpfs": _tmpfs_targets(view), "writable": _writable_mounts(view, profile, step)}
+    """What the helper checks from inside: the caller's ids, the gate's namespaces (none of which it may share, the network's included), the
+    tmpfs over each hidden area (/run and /var/run among them), each expose path a read-only mount, and the only mounts that may be read-write
+    (everything else is read-only, submounts of / included). Loopback only, and up, is checked always. host_dev holds the device of each hidden
+    area on the host: a tmpfs there must be a new one, not the host's own (/run, /tmp and /dev/shm are tmpfs mounts on most hosts, and the
+    recursive bind of / brings them in)."""
+    tmpfs = _tmpfs_targets(view)
+    return {"uid": os.getuid(), "gid": os.getgid(), "ns": _ns_of_gate(profile), "tmpfs": tmpfs, "host_dev": _host_devs(tmpfs),
+            "expose": sorted({os.path.realpath(e) for e in expose_paths(profile)}), "writable": _writable_mounts(view, profile, step)}
+
+
+def _host_devs(paths):
+    """{path: "major:minor"} of each path's device on the host, as /proc/self/mountinfo writes it; a path that cannot be read is left out."""
+    out = {}
+    for p in paths:
+        try:
+            d = os.stat(p).st_dev
+        except OSError:
+            continue
+        out[p] = "%d:%d" % (os.major(d), os.minor(d))
+    return out
 
 
 def run_sandboxed(profile, view, argv, env, log_fd, bwrap=None, python=None):
@@ -908,7 +1006,7 @@ def probe_namespaces(profile=None, home=None, xdg_runtime_dir=None, bwrap=None, 
     cmd = helper_command(python or find_python())
     spec = {"argv": None, "env": {}, "cwd": "/", "expect": _expect(profile, view, step=False)}
     try:
-        lines, rc, err, oserr = _launch(lambda w, m: bwrap_prefix(bwrap, profile) + _view_base(view) + ["--"] + cmd + [str(w), str(m)],
+        lines, rc, err, oserr = _launch(lambda w, m: bwrap_prefix(bwrap, profile) + _view_base(view, profile) + ["--"] + cmd + [str(w), str(m)],
                                         spec, subprocess.DEVNULL, subprocess.PIPE, timeout=PROBE_SECS)
     except OSError as e:
         return False, str(e)
