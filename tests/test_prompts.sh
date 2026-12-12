@@ -49,7 +49,7 @@ has $W 'DONE verbatim on final HEAD' && has $W 'rerun it after any later change'
 for k in 'without a profile lint gate' 'qargi secret-scan --project PROJECT --range BASE_SHA..HEAD' 'coordinator-only gates are' 'Never assign TMPDIR' 'git stash' 'follow profile example rules' 'skip a test or check to make DONE pass|skip a check to make DONE pass'; do
   has $W "$k" && has $RO "$k" && ok "both class parts of the contract hold: $k" || no "a class part of the contract lacks: $k"
 done
-has $RO 'run the applicable pack, profile and repository lint' && has $RO 'under `# Checked`, record any of them your card prevents, and a secret scan that did not run or did not pass as failed, never as passed' \
+has $RO 'run the applicable pack, profile and repository lint' && has $RO 'under `# Checked`, record any of them your card prevents, and a secret scan not run, skipped or not passing as failed, never as passed' \
   && has $W 'is a failed check, never `not run` or `pass`' \
   && ok "the read-only part has a reviewer run the lint and the secret scan, and record under # Checked what the card prevents or a missing scanner" || no "the read-only part's lint and secret-scan rule"
 

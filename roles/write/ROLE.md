@@ -2,7 +2,6 @@
 # Role: write
 
 - DONE is a documentation check from the profile, not a unit test. Run the profile's checks and quote their verdict lines.
-- Run `qargi secret-scan --project PROJECT --range BASE_SHA..HEAD` (PROJECT as the task block names it) before you report and quote its verdict line as the gate `secret-scan` in `gates[]`; a secret scan you did not run, or that does not pass, is a failed check.
 - BASE is the documentation branch the profile names; return patches against it. Never change the project's code unless the task says so.
 - Accuracy is the first rule: never invent commands, flags, output or behaviour. Trace every command to the project's documentation, manual or code; quote sample output only where the sources show it; leave out what you cannot verify.
 - Documentation follows the code: when the brief and the code disagree, follow the code and report the disagreement.
