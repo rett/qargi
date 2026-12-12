@@ -1843,6 +1843,11 @@ WRAP
       else words+="RUNTIME_OVERRIDE=profile ${PN:-$PROFILE} names no runtime ($CPROV), resolved in $R: ${OVMODEL:--} ${OVEFFORT:--}"$'\n'; fi
     fi
     if [ -n "$HASX" ] && [ "$R" != "$CPROV" ]; then words+="MEMBER_SKILLS=none (not delivered to an extra runtime)"$'\n'; fi
+    # a command runtime whose sandbox does not confine reads, with no acknowledgement of the owner for the project (models.reads_ack.local.R): the run goes on and says
+    # so; nothing is printed for a runtime that confines reads or works in the session, nor when the acknowledgement is there
+    if [ -n "$CPJ" ] && [ -n "$R" ] && [ "$(pymod provider reads-ack "$CPJ" "$R" </dev/null 2>/dev/null)" = missing ]; then
+      words+="READS=not acknowledged for $R"$'\n'
+    fi
     [ -z "$words" ] || printf '%s\n' "$words"
     echo "TASK-BLOCK PATHS"
     echo "RUN_DIR=$RUN"
