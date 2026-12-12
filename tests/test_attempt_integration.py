@@ -930,10 +930,15 @@ class ApplyAndSignals(Integration):
                 # for the looping member's full run timeout without an injection.
                 self.assertEqual(proc.args[:2], [os.path.realpath(self.fake), "exec"])
                 deadline = time.monotonic() + 10
-                while not (self.run / "member-ready").exists() and time.monotonic() < deadline:
-                    time.sleep(.01)
-                self.assertTrue((self.run / "member-ready").exists())
-                self.assertEqual(int((self.run / "member-ready").read_text()), proc.pid)
+                # The member creates member-ready before it writes its pid into it: wait for a whole integer.
+                ready = None
+                while ready is None and time.monotonic() < deadline:
+                    try:
+                        ready = int((self.run / "member-ready").read_text())
+                    except (FileNotFoundError, ValueError):
+                        time.sleep(.01)
+                self.assertIsNotNone(ready, "member-ready never held a complete pid")
+                self.assertEqual(ready, proc.pid)
                 signalled.append(proc.pid)
                 os.kill(os.getpid(), signal.SIGTERM)
             return original(proc, *args, **kwargs)
