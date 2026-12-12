@@ -317,6 +317,55 @@ class Scan(Base):
         self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail tree, 0 allowed, 1 not allowed: private-key keys/k - 1")
         self.assertTrue(S.scan(self.repo, tree=tree, allow_path=al).findings)
 
+    def test_no_file_name_or_directory_is_skipped(self):
+        """gitleaks' default configuration skips lock files, images, go.sum and node_modules without reading them (its global allowlist): the
+        pinned rules have none, so a key in each of them fails, in a tree and in a commit, as it does in a plain file."""
+        key, _ = self.keypair()
+        names = ["package-lock.json", "logo.svg", "go.sum", "node_modules/a.js", "plain.txt"]
+        for n in names:
+            self.put(n, key)
+        head = self.commit("keys everywhere")
+        for args, commit in ((["--tree", self.repo], "-"), (["--commit", head], head), (["--range", "%s..%s" % (self.base, head)], head)):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
+            last = r.stdout.splitlines()[-1]
+            self.assertIn("5 not allowed: ", last, args)
+            for n in names:
+                self.assertIn("private-key %s %s 1" % (n, commit), last, (args, n))
+            self.assertNotIn(key.decode().splitlines()[1], r.stdout + r.stderr)
+
+    def test_the_rules_are_the_pinned_default_without_its_allowlists(self):
+        """RULES is the default configuration of GITLEAKS_VERSION with no global allowlist, no per-rule allowlist by path and only the per-rule
+        allowlists the file names as kept; it holds no match of its own rules; one that cannot be read fails the scan."""
+        import tomllib
+        with open(S.RULES, "rb") as f:
+            text = f.read()
+        conf = tomllib.loads(text.decode())
+        self.assertNotIn("allowlist", conf)
+        self.assertNotIn("allowlists", conf)
+        self.assertNotIn("extend", conf)
+        self.assertIn("gitleaks %s" % S.GITLEAKS_VERSION, text.decode())
+        ids = [r["id"] for r in conf["rules"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue({"private-key", "aws-access-token", "github-pat", "generic-api-key"} <= set(ids))
+        kept = {r["id"] for r in conf["rules"] if r.get("allowlists")}
+        self.assertEqual(kept, {"aws-access-token", "gcp-api-key", "generic-api-key", "kubernetes-secret-yaml", "nuget-config-password"})
+        for r in conf["rules"]:
+            for a in r.get("allowlists", []):
+                self.assertNotIn("paths", a, r["id"])
+        tree = os.path.join(self.t, "rules")
+        self.put("gitleaks.toml", text, where=tree)
+        r = self.run_cli("--tree", tree)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass tree, 0 allowed"), r.stdout)
+        old = S.RULES
+        S.RULES = os.path.join(self.t, "none.toml")
+        try:
+            res = self.scan(commit="HEAD")
+        finally:
+            S.RULES = old
+        self.assertEqual(res.status, "fail")
+        self.assertIn("the rules of the scan, %s, cannot be read" % os.path.join(self.t, "none.toml"), res.reason)
+
     def test_redact_is_always_given_and_an_unredacted_report_fails(self):
         tools = os.path.join(self.t, "tools")
         os.makedirs(tools)

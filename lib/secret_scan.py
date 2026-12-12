@@ -14,8 +14,11 @@ longer matches it; 2 a wrong call (an unknown option, no mode or two, a range th
 a project name that cannot be a file name). A scan that did not run is a fail, never a pass or a skip.
 
 The scan. gitleaks runs in a private temporary directory (mode 700, removed afterwards) with --redact=100 always, a JSON report in that
-directory, the default rules only (a config file there that extends the default and adds nothing, so a .gitleaks.toml of the repository, or
-GITLEAKS_CONFIG, is never read), --ignore-gitleaks-allow (an inline gitleaks:allow comment allows nothing), an empty --gitleaks-ignore-path,
+directory, the rules of lib/secret-scan/gitleaks.toml only (RULES: the default rules of the gitleaks release qargi requires, GITLEAKS_VERSION,
+with gitleaks' global allowlist and the per-rule allowlists that allow by path or by an open pattern removed, so no lock file, image, vendored
+directory or value shape is skipped; the file says what was kept and why. It is copied into that directory and given with --config, never
+extended, so a .gitleaks.toml of the repository, GITLEAKS_CONFIG and the built-in default are never read; a rules file that cannot be read
+fails the scan), --ignore-gitleaks-allow (an inline gitleaks:allow comment allows nothing), an empty --gitleaks-ignore-path,
 and every GIT_* and GITLEAKS_* variable removed (git reads no global or system configuration). Commits (--range, --commit) are scanned in a
 bare clone of the repository made with --shared in that directory, so no file of a work tree (a .gitleaksignore, a .gitleaks.toml) and no
 configuration of the repository takes part, with the log options --text --no-textconv --no-ext-diff and the resolved commit ids only
@@ -67,7 +70,8 @@ if HERE not in sys.path:
 PRIVATE_KEY_RULES = frozenset({"private-key"})      # the gitleaks rules a key entry may allow
 KEY_MISMATCH = "key-entry-mismatch"                # the rule of a key entry whose file was scanned and does not match it
 LEAKS_EXIT = 42                                    # the exit status gitleaks is told to give when it found something (0: nothing; else an error)
-DEFAULT_CONFIG = "[extend]\nuseDefault = true\n"   # the default rules of gitleaks and nothing else
+GITLEAKS_VERSION = "8.30.1"                         # the gitleaks release whose default rules RULES pins
+RULES = os.path.join(HERE, "secret-scan", "gitleaks.toml")   # those rules, without the global allowlist (the file says what else)
 PROJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 SSH_FP_RE = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -331,8 +335,14 @@ def _scan(repo, mode, target, allow_path, project):
         os.chmod(private, 0o700)
         config, empty, report = os.path.join(private, "gitleaks.toml"), os.path.join(private, "ignore"), os.path.join(private, "report.json")
         os.mkdir(empty, 0o700)
-        with open(os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            f.write(DEFAULT_CONFIG)
+        try:
+            with open(RULES, "rb") as f:
+                rules = f.read()
+        except OSError as e:
+            res.reason = "the rules of the scan, %s, cannot be read: %s" % (RULES, e.strerror or e)
+            return res
+        with open(os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+            f.write(rules)
         common = ["--no-banner=true", "--redact=100", "--report-format=json", "--report-path=" + report, "--exit-code=%d" % LEAKS_EXIT,
                   "--config=" + config, "--gitleaks-ignore-path=" + empty, "--ignore-gitleaks-allow=true", "--log-level=error"]
         if tree:

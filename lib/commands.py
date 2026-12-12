@@ -2149,8 +2149,10 @@ COMMANDS = {
     "secret-scan": {
         "summary": "Scan commits or a tree for secrets with gitleaks and check each finding against the project's allowlist",
         "desc": ("Runs gitleaks over the commits of a range (--range A..B), one commit (--commit C) or a directory (--tree DIR), and passes only when every finding "
-                 "is allowed. The repository of --range and --commit is the one around the current directory. gitleaks always runs with --redact=100, the default "
-                 "rules alone (a config of its own; a .gitleaks.toml of the repository is not read), --ignore-gitleaks-allow (an inline gitleaks:allow allows nothing) "
+                 "is allowed. The repository of --range and --commit is the one around the current directory. gitleaks always runs with --redact=100, the "
+                 "rules of lib/secret-scan/gitleaks.toml alone (the default rules of gitleaks 8.30.1 without gitleaks' global allowlist, which skips lock files, "
+                 "images, go.sum, node_modules and vendored directories, and without the per-rule allowlists by path or by an open pattern; the file says what "
+                 "was kept and why; a .gitleaks.toml of the repository and the built-in default are not read), --ignore-gitleaks-allow (an inline gitleaks:allow allows nothing) "
                  "and its JSON report in a private temporary directory (mode 700, removed afterwards). Commits are scanned in a bare clone made with --shared in that "
                  "directory, so no file of a work tree and no configuration of the repository takes part; a tree is scanned in place, and a tree with a "
                  ".gitleaksignore at its top fails without a scan, since gitleaks would honour it. A merge commit adds only what its own diff in git log -p shows "
