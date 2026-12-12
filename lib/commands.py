@@ -482,7 +482,10 @@ COMMANDS = {
                                  "or one develop does not contain, is refused (exit 1, code finish-develop-behind-origin, nothing fetched or changed); fetch and reconcile develop first. With the answer branches.delete_merged "
                                  "local+remote (default local) it also deletes the feature branch on origin when origin has it (asked live) and holds nothing the feature lacks; the plan shows "
                                  "it and its token covers origin's tip. The answer branches.push_features (never, when-shared, always; default never) decides whether feature start, "
-                                 "merge and sync push the feature branch: when-shared only when origin already has it. A plain push, never forced. With the answer branches.push_develop false (default true) finish does not push develop either; the first line of its plan says 'push: yes, to origin/develop' or 'push: no, develop stays local' with the reason (no origin, or the answer), and the next line 'merge into: develop'. A clean worktree of the feature under the "
+                                 "merge and sync push the feature branch: when-shared only when origin already has it. A plain push, never forced, of the commit the secret scan "
+                                 "passed: right before it qargi secret-scan runs over what the push sends (from origin's tip of the branch, asked live, else of develop, else the "
+                                 "whole history of the head), and anything but a pass (a finding, gitleaks missing, a scan error) refuses the push (exit 1, code push-secret-scan, "
+                                 "with the verdict line) after the verb's own work: the branch has moved here, nothing is pushed. With the answer branches.push_develop false (default true) finish does not push develop either; the first line of its plan says 'push: yes, to origin/develop' or 'push: no, develop stays local' with the reason (no origin, or the answer), and the next line 'merge into: develop'. A clean worktree of the feature under the "
                                  "worktree root is detached and removed after the merge, when the branch is deleted. " + REMOTE_NOTE + " A merge that conflicts changes "
                                  "nothing: the merge is left in progress in a worktree under the state directory (exit 3), you or the lead resolve and commit it there, "
                                  "and the same command with --resolved applies exactly that merge. It is refused first (exit 1, nothing changed) while a run prepared against feature/NAME is open, and lists "
@@ -1125,7 +1128,10 @@ COMMANDS = {
                               "A branch that is checked out in a worktree with uncommitted changes is refused for the join. "
                               "A head that adds or changes a path under .qargi-drafts/ since it parted from master (every path of the head when the two share no history, or when there is no master), "
                               "a release fix commit that carries a draft for one, is refused the same way (exit 1, code draft-not-mergeable) before any plan, and the head that is pushed, the join included, "
-                              "is checked again right before the push: nothing is pushed. "
+                              "is checked again right before the push: nothing is pushed. Right before the push qargi secret-scan runs over what it sends: from the tip origin has for "
+                              "the branch (asked live), else from origin's master, else the whole history of the head; a finding the project's allowlist does not allow, gitleaks "
+                              "missing from PATH or a scan that errs refuses (exit 1, code push-secret-scan, with the verdict line) and nothing is pushed: a missing or skipped "
+                              "secret scan is a failed check. qargi release fix VERSION --push is this verb and is held to the same scan. "
                               "When the project's answer release.changelog.fragments is set and the directory at the head of the branch still holds a fragment, or the section of VERSION in CHANGELOG.md has no notes, is missing, "
                               "or CHANGELOG.md is missing, it refuses with release-fragments-unfolded: fold them in the fix worktree, commit, then qargi release fix VERSION --record. "
                               "Commits since the cut last stood that change a path outside the cut's fix_paths refuse the cut's token with cut-fix-outside (see release fix --record). " + DRY_NOTE,
@@ -1213,7 +1219,9 @@ COMMANDS = {
                                "lib/site.py builds it in a temporary worktree of the site branch: the site.json records release VERSION. The build checks the site, "
                                "but its output (_site/) is not committed, because a Pages build of the branch needs _site/ empty; a _site/ that an earlier build "
                                "committed is removed by the commit. The plan shows the build's warnings and the size of the change, and the token covers the tag, the branch's tip, the tree to commit, whether the branch is pushed (an origin remote) and the addresses a push to origin goes to (push URLs, pushInsteadOf included), exactly as git gives them, through a sha256 of them (so /x/site and /x/site.git are two, and so are two addresses that differ only in a query string or after a #); the plan shows them with their credentials left out, a query string as ?REDACTED and what follows a # dropped; a plan made with no origin cannot be applied once origin exists, nor the reverse; "
-                               "the apply commits it as 'Site: built from release VERSION' and moves the branch, touching no working tree, and then pushes the site branch to origin (a plain push, no force); origin is read again right before the push, and push addresses that are not the approved ones by then get nothing (exit 1, the commit stays on the local site branch). "
+                               "the apply commits it as 'Site: built from release VERSION' and moves the branch, touching no working tree, and then pushes the site branch to origin (a plain push, no force) once qargi secret-scan passes over what the push sends (from origin's tip of the "
+                               "site branch, asked live, else the whole history of the site commit; anything but a pass refuses, exit 1, code push-secret-scan, nothing pushed, the "
+                               "commit stays on the local site branch); origin is read again right before the push, and push addresses that are not the approved ones by then get nothing (exit 1, the commit stays on the local site branch). "
                                "The plan says so before the approval. With an origin it first asks origin live for the branch (git ls-remote, at most QARGI_REMOTE_TIMEOUT seconds). "
                                "Once the push has succeeded it writes a release:site line to the ref journal, from the values the push reported, only when origin has one push address and it is the fetch address, which the line names: "
                                "a run prepared before the push then still verifies; with several push addresses or one that is not the fetch address, or a report that does not name the values in full, no line is written and the verb says why, "
@@ -1230,8 +1238,9 @@ COMMANDS = {
     },
     "doctor": {
         "summary": "Check this host for what makes qargi fail quietly: logind, the guard, /dev/shm, the tools, the install records, the window table",
-        "desc": ("Read-only, and a member may run it. It prints one line per check, `ok|warn|unknown  name: detail`, and after a warning the indented lines that say what you can do; "
-                 "it changes nothing and runs none of the fixes. It does not fail on a finding: the exit status is 0, or 1 with --strict when any check warns (2 for a usage error "
+        "desc": ("Read-only, and a member may run it. It prints one line per check, `ok|warn|fail|unknown  name: detail`, and after a warning or a failure the indented lines that say what you can do; "
+                 "it changes nothing and runs none of the fixes. A check qargi requires that cannot pass is a failure (`fail`: gitleaks missing), and the exit status is then 1 "
+                 "whatever the options; otherwise it does not fail on a finding: the exit status is 0, or 1 with --strict when any check warns (2 for a usage error "
                  "or a project that is not stored). A check that cannot be made (no logind, a tool that is missing, no project) says unknown, never warn. The project is the one "
                  "named, else the one in effect; without one the checks that need it say unknown. The checks: "
                  "remove-ipc: the logind setting RemoveIPC (busctl; QARGI_BUSCTL names another program) with the user's linger (loginctl; QARGI_LOGINCTL); with RemoveIPC on and "
@@ -1254,16 +1263,18 @@ COMMANDS = {
                  "refresh it from the member file, or move it aside. Nothing is written or run. "
                  "tools: flock (the locks of the finishing verbs and the ref journal) and timeout (the bound on a question put to a remote) are on PATH; a missing one warns and names what it is for and "
                  "the package that has it (util-linux, coreutils; make bootstrap installs both). "
+                 "gitleaks: the secret scanner of qargi secret-scan is on PATH, ok with its version (the package manager's when the build prints none, else 'present, "
+                 "version unknown'); a missing one is fail, never a warning or expected, since a scan that cannot run is a failed check. "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "
                  "it warns on a recorded link or copy that is missing, dangling or now points elsewhere, on a recorded version other than the tool's VERSION, on a record that cannot be read, on a record that lacks the tool "
                  "(install.json without a tool_root, or runtimes recorded with no install.json) or its runtimes (install.json names the tool but no user runtime is in install.d), and on a leftover "
                  "install.manifest or project-N.manifest from 0.3.1 or earlier, which is no longer read and can be removed by hand after checking install.d (unknown when nothing is installed). "
                  "project-env: the last qargi env check recorded for the project in state/env/PROJECT.json, as 'last env check VERDICT at TIME' (a warning when the verdict is not ENV OK; "
                  "unknown, 'never run', when none was recorded). It only reads that record and never runs the project's code: qargi env check is what runs the project's doctor and records the result. "
-                 "--json prints {project, checks: [{name, status, detail, fix}], warnings, strict, exit}."),
+                 "--json prints {project, checks: [{name, status, detail, fix}], warnings, failures, strict, exit}."),
         "scripts": ["doctor.py", "orphans.sh"],
         "usage": [("PROJECT", "project", True)],
-        "opts": [PROJECT_OPT, opt("--strict", "exit 1 when any check warns (the default exit status is 0)"), opt("--json", "print the checks as JSON")],
+        "opts": [PROJECT_OPT, opt("--strict", "exit 1 when any check warns too (without it only a failure exits 1)"), opt("--json", "print the checks as JSON")],
         "examples": ["qargi doctor", "qargi doctor acme --strict", "QARGI_RUN_TMP=/dev/shm qargi doctor --json"],
     },
     "env": {
@@ -2088,6 +2099,7 @@ COMMANDS = {
                                 "Commits dated within two minutes of each other (made in one batch at the end) warn: explain the warning in the report. "
                                 "A missing or skipped secret scan is a failed check: unless the manifest says BLOCKED, a secret-scan gate (named secret-scan, secret scan or gitleaks) fails when it is no pass of qargi secret-scan (result pass, exit_code 0 when given, a verdict_line that starts secret-scan pass), not run included. "
                                 "So does the manifest of a write run (RUN/class not read-only, RUN/ability not review, or no class file) that returns patches or no commits with no secret-scan gate at all; a report-only run is not held to it. "
+                                "The gate is a claim, and the check runs the scan itself: unless the manifest says BLOCKED, a series with patches of a run local prepare made (RUN/refs.before beside OUT, as review apply requires; an OUT beside none gets a NOTE that no scan ran) is applied with git am --3way --keep-cr on the run's base commit (BASE_SHA of the task block; for a run with none, the commit RUN/refs.before records for its base branch) in a throw-away clone of the run's repository (the registry's, else its project's, else RUN/bare.git, else RUN/repo.path), and the commits made are scanned with qargi secret-scan under the allowlist of the run's project (PROJECT of the task block, else the lead's registry, else for a run of a URL the one project whose repo.url it is, else the stored project of the repository). A scan that fails, and one that cannot run (no base commit, no repository that holds it, a patch that does not apply, gitleaks missing), is a FAIL line with the verdict line, whatever the manifest says; a passing scan prints its verdict line. qargi review apply runs the check first, so it applies no series this scan has not passed. The commits it makes are new ones, so a finding pinned by commit in the allowlist does not allow a finding of a returned series; only a key entry does. "
                                 "Prints OK, WARN or FAIL lines and a summary; exit 1 when any line is FAIL (warnings alone exit 0). "
                                 "When the run is in the lead's registry and the project declared a take-in scrub, a series that passes is then scrubbed: the answer review.scrub (a command line or a list of words) "
                                 "runs in a throw-away checkout of the applied series (the run's base commit, then every patch with git am --keep-cr), with the range in QARGI_SCRUB_BASE and QARGI_SCRUB_TIP, and the answer "
@@ -2149,14 +2161,21 @@ COMMANDS = {
     "secret-scan": {
         "summary": "Scan commits or a tree for secrets with gitleaks and check each finding against the project's allowlist",
         "desc": ("Runs gitleaks over the commits of a range (--range A..B), one commit (--commit C) or a directory (--tree DIR), and passes only when every finding "
-                 "is allowed. The repository of --range and --commit is the one around the current directory. gitleaks always runs with --redact=100, the default "
-                 "rules alone (a config of its own; a .gitleaks.toml of the repository is not read), --ignore-gitleaks-allow (an inline gitleaks:allow allows nothing) "
+                 "is allowed. The repository of --range and --commit is the one around the current directory. gitleaks always runs with --redact=100, the "
+                 "rules of lib/secret-scan/gitleaks.toml alone (the default rules of gitleaks 8.30.1 without gitleaks' global allowlist, which skips lock files, "
+                 "images, go.sum, node_modules and vendored directories, and without the per-rule allowlists by path or by an open pattern; the file says what "
+                 "was kept and why; a .gitleaks.toml of the repository and the built-in default are not read), --ignore-gitleaks-allow (an inline gitleaks:allow allows nothing) "
                  "and its JSON report in a private temporary directory (mode 700, removed afterwards). Commits are scanned in a bare clone made with --shared in that "
                  "directory, so no file of a work tree and no configuration of the repository takes part; a tree is scanned in place, and a tree with a "
-                 ".gitleaksignore at its top fails without a scan, since gitleaks would honour it. A merge commit adds only what its own diff in git log -p shows "
-                 "(none by default); the commits it brings in are scanned in a range that holds them. "
+                 ".gitleaksignore at its top fails without a scan, since gitleaks would honour it. A merge commit is read as its remerge diff (git log "
+                 "--diff-merges=remerge, git 2.36 or later): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file added "
+                 "while the merge was open, so content that exists only in a merge is scanned; the commits it brings in are scanned in a range that holds them, "
+                 "and a pinned finding of one of them is not found again at the merge. A range or a commit that holds an octopus merge fails without a scan "
+                 "(git shows no remerge diff for one). "
                  "The allowlist is project data kept outside the repository: --allow FILE, else CONF/secret-scan/PROJECT.allow, where PROJECT is --project, else the "
-                 "name of the repository's directory. A default file that does not exist is an empty allowlist; a FILE named with --allow must exist. One entry a "
+                 "stored project of the repository (the one whose repo.path is the scanned repository or a linked worktree of it; in tree mode DIR's "
+                 "repository). With no stored project the allowlist is empty, so nothing is allowed, and a note on standard error says so: the name of "
+                 "the directory never chooses an allowlist. A default file that does not exist is an empty allowlist; a FILE named with --allow must exist. One entry a "
                  "line, # comments: 'key PATH SHA256:FINGERPRINT SHA256HEX' allows a finding of the private-key rule in exactly that repository path, and only "
                  "when the bytes of the file (the blob at the finding's commit, or the file in DIR) hash to SHA256HEX and ssh-keygen -lf prints FINGERPRINT for "
                  "them, checked every time; each key entry is also checked when gitleaks finds nothing (it sees only the lines a commit adds, so a key changed in place "
@@ -2172,7 +2191,7 @@ COMMANDS = {
                  "directory that does not exist). It only reads: a member may run it; a member's guard refuses a write in CONF/secret-scan, so a member cannot allow its own finding."),
         "scripts": ["secret_scan.py"],
         "usage": [],
-        "opts": [opt("--project", "the project whose allowlist is read (default: the name of the repository's directory)", "PROJECT", "project"),
+        "opts": [opt("--project", "the project whose allowlist is read (default: the stored project of the repository; none: an empty allowlist)", "PROJECT", "project"),
                  opt("--range", "scan the commits of A..B, both resolved to commit ids first", "A..B"),
                  opt("--commit", "scan one commit", "REV"),
                  opt("--tree", "scan the files of a directory instead of commits", "DIR", "dir"),

@@ -15,6 +15,9 @@
 #                                                  long-lived branch (answers repo.detached): BRANCH must be an agent/* branch and the merge,
 #                                                  local only, takes --plan T --approved W. A detached branch never meets develop, master,
 #                                                  release, hotfix or feature branches: every merge between them is refused.
+#                                                  start, merge and sync push the feature branch when the answer branches.push_features says so (push_feature),
+#                                                  after the secret scan of what the push sends passes (push-secret-scan: from origin's tip of the branch, else of
+#                                                  develop, to the head; a refusal comes after the verb's own work, and nothing is pushed).
 #   feature.sh status NAME [--project P]
 #   feature.sh verify NAME [--project P] [--waive-environment PARTS --plan T --approved W] [--queue-wait SECONDS]
 #                                                  the whole suite on the feature's head (the checkpoint before finishing). Before its suite starts it waits its
@@ -641,7 +644,7 @@ case $verb in
       mkdir -p "$(dirname "$wtp")" && g worktree add -q "$wtp" "$BR" || die "$BR was created, but its worktree at $wtp could not be"
       echo "worktree: $wtp"
     fi
-    push_feature "$BR";;
+    push_feature "$BR" "feature start";;
   merge)
     [ -z "$DET" ] || { [ -n "$EXTRA" ] || usage_die "usage: qargi feature merge $NAME_ARG BRANCH"; merge_detached; exit 0; }
     marshal_gate "$NAME_ARG"
@@ -661,7 +664,7 @@ case $verb in
     journal_ref "$REPO" "refs/heads/$BR" "$h" "$MERGED" feature:merge
     merge_forget "feature-$NAME_ARG-merge-${EXTRA//\//_}"
     echo "merged $EXTRA into $BR ($(g rev-parse --short "$BR")); the earlier full-suite result no longer applies to the new head"
-    push_feature "$BR"
+    push_feature "$BR" "feature merge"
     lead_advice --feature "$NAME_ARG";;
   sync)
     marshal_gate "$NAME_ARG"
@@ -678,7 +681,7 @@ case $verb in
     merge_forget "feature-$NAME_ARG-sync"
     echo "merged develop into $BR ($(g rev-parse --short "$BR")); the earlier full-suite result no longer applies to the new head"
     sync_numbers "$MERGED"
-    push_feature "$BR";;
+    push_feature "$BR" "feature sync";;
   list)
     branches=$(g for-each-ref --format='%(refname:short)' 'refs/heads/feature/*')
     [ -n "$branches" ] || { echo "no open features (qargi feature start NAME)"; wt_outside_report; exit 0; }

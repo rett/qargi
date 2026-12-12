@@ -52,6 +52,8 @@
 #                                           The plan names the push addresses of origin (git remote get-url --push --all origin) and its token covers them, as the
 #                                           token of `finish` and of a cut that pushes (its record keeps them as push_dest) do: origin is read again right before the
 #                                           push, which names origin, and a push that would go to other addresses (or an origin added or removed since) is not made.
+#                                           Right before the push the secret scan of what it sends must pass (push-secret-scan: from the tip origin has for the branch,
+#                                           asked live, else from origin's master, else the whole history of the head; gitleaks missing or a scan error refuses too).
 #   release.sh finish VERSION [--hotfix] [--keep] [--ignore-checks WORDS] [--plan T --approved W]
 #                                           after the checks pass: merge, tag, back-merge, delete the branch, push. The plan lists the pull request's checks
 #                                           and refuses while one fails or is pending, unless --ignore-checks gives, in the person's words, why (recorded).
@@ -103,6 +105,7 @@
 #                                           plan token covers the notes and the hash of every asset.
 #
 #   release.sh site VERSION [--plan T --approved W]
+#                                           (the push of the site branch is held to the secret scan of what it sends, as `push` is: push-secret-scan)
 #                                           build the documentation site of the tag VERSION and commit it on the detached site branch (answers site.branch,
 #                                           default gh-pages when repo.detached lists it, and site.config, default site/site.json, whose folder pages/ holds
 #                                           the hand pages). Only when site.enabled is true. The source is the tag's tree (git archive), the generator is
@@ -1085,6 +1088,9 @@ release_site_run() {
     return 0
   fi
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
+  # the secret scan of exactly what the push of the site branch sends (gitflow.sh, push_secret_scan): from the tip origin has for it, asked live, else the whole
+  # history of the site commit (the site branch shares no history with the code); a scan that does not pass refuses (push-secret-scan) and nothing is pushed
+  push_secret_scan "release site" "nothing was pushed: the site commit ${new:0:7} is on the local $SITE_BR" "$SITE_BR" "$new"
   site_dest_held "$bpush" "$bdest" "$bfp" "$new"   # right before the push, which names origin: the question to origin above took time
   push_journal_url ${SD_RAW[@]+"${SD_RAW[@]}"}   # the repository a journal line of the push names, read with the push addresses right before it
   if pout=$(GIT_TERMINAL_PROMPT=0 g push --porcelain --no-progress --no-follow-tags origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
@@ -2170,6 +2176,9 @@ case $verb in
       refuse plan-stale moved=push-dest
     fi
     push_draft_gate "$h"   # again on the head that is pushed (the join commit when there is one), right before the push
+    # the secret scan of exactly what the push sends (gitflow.sh, push_secret_scan): from the tip origin has for the branch, asked live, else from origin's master
+    # (the base of the pull request), else the whole history of the head; a scan that does not pass refuses (push-secret-scan) and nothing is pushed
+    push_secret_scan "release push" "nothing was pushed: $BR here is at ${h:0:12}$([ -z "$join" ] || echo " (the join commit)"); take the secret out of $BR, then run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the branch as it is" "$BR" "$h" master
     # the branch is pushed by its name with -u, as before (a pre-push hook sees its ref, and git sets the upstream), and held at the head the plan showed while git
     # pushes it (push_hold), so the push sends that head and the report is read against it (push_outcome)
     if ! push_hold "refs/heads/$BR" "$h"; then

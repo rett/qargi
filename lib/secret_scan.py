@@ -14,20 +14,31 @@ longer matches it; 2 a wrong call (an unknown option, no mode or two, a range th
 a project name that cannot be a file name). A scan that did not run is a fail, never a pass or a skip.
 
 The scan. gitleaks runs in a private temporary directory (mode 700, removed afterwards) with --redact=100 always, a JSON report in that
-directory, the default rules only (a config file there that extends the default and adds nothing, so a .gitleaks.toml of the repository, or
-GITLEAKS_CONFIG, is never read), --ignore-gitleaks-allow (an inline gitleaks:allow comment allows nothing), an empty --gitleaks-ignore-path,
+directory, the rules of lib/secret-scan/gitleaks.toml only (RULES: the default rules of the gitleaks release qargi requires, GITLEAKS_VERSION,
+with gitleaks' global allowlist and the per-rule allowlists that allow by path or by an open pattern removed, so no lock file, image, vendored
+directory or value shape is skipped; the file says what was kept and why. It is copied into that directory and given with --config, never
+extended, so a .gitleaks.toml of the repository, GITLEAKS_CONFIG and the built-in default are never read; a rules file that cannot be read
+fails the scan), --ignore-gitleaks-allow (an inline gitleaks:allow comment allows nothing), an empty --gitleaks-ignore-path,
 and every GIT_* and GITLEAKS_* variable removed (git reads no global or system configuration). Commits (--range, --commit) are scanned in a
 bare clone of the repository made with --shared in that directory, so no file of a work tree (a .gitleaksignore, a .gitleaks.toml) and no
-configuration of the repository takes part, with the log options --text --no-textconv --no-ext-diff and the resolved commit ids only
+configuration of the repository takes part, with the log options --text --no-textconv --no-ext-diff --diff-merges=remerge and the resolved commit ids only
 (A..B, or --max-count=1 C). A tree (--tree DIR) is scanned in place, from DIR; gitleaks reads a .gitleaksignore at the top of the scanned
 directory whatever it is told, so a tree that has one fails without a scan (and fails when one appears during the scan). A merge commit
-adds only what its own diff in git log -p shows, which is none by default: the commits it brings in are scanned in a range that holds them.
+is read as its remerge diff (git 2.36 or later): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file
+added while the merge was open, so content that exists only in the merge is scanned; the commits it brings in are scanned in a range that holds
+them, so a pinned finding of one of them is not found again at the merge. git shows no remerge diff for an octopus merge (three parents or
+more): a range or a commit that holds one fails without a scan. gitleaks reads the file of a conflicted path in a remerge diff as b/PATH; a
+finding at a merge whose file is not in the merge's tree while the name without b/ is, is reported with that name (its fingerprint as gitleaks
+gives it).
 A finding is never printed with its secret: only rule, file, commit and line, and its gitleaks fingerprint in the JSON document; a report
 whose secret field is not redacted fails the scan.
 
 The allowlist is project data kept outside the repository: --allow FILE, else $QARGI_CONF/secret-scan/PROJECT.allow, where PROJECT is
---project, else the name of the repository's directory (of DIR's repository in tree mode, else DIR's own name). A default file that does
-not exist is an empty allowlist; a FILE given with --allow that cannot be read is a fail. One entry a line; blank lines and lines whose
+--project, else the stored project of the repository ($QARGI_CONF/projects/PROJECT.json whose repo.path is the scanned repository: the same
+git common directory, so a linked worktree of it counts and a clone does not; in tree mode DIR's repository). With no stored project the
+allowlist is empty (fail closed: nothing is allowed), the JSON document's allowlist is null and a note on standard error says so; the name of
+the directory never chooses one. A default file that does not exist is an empty allowlist; a FILE given with --allow that cannot be read is a
+fail. One entry a line; blank lines and lines whose
 first non-blank character is # are skipped:
   key PATH SHA256:FINGERPRINT SHA256HEX   allows a finding of a private-key rule (PRIVATE_KEY_RULES) whose file is exactly PATH (a
                                           repository path, no glob), and only when the bytes of that file, the blob at the finding's commit
@@ -44,12 +55,14 @@ or a glob character, or a second entry of the same PATH or fingerprint makes the
 
 As a library (standard library only; lib/paths.py for the default location):
   scan(repo, range=None, commit=None, tree=None, allow_path=None, project=None) -> Result
-      exactly one of range ("A..B"), commit and tree; allow_path None is the default file of project (a missing default file is empty)
+      exactly one of range ("A..B"), commit and tree; allow_path None is the default file of project, else of the
+      stored project of the repository (project_of; none: an empty allowlist and a note); a missing default file is empty
   Result: .ok (True only for a pass), .status ("pass", "fail" or "usage"), .findings (the findings not allowed), .allowed (the findings
       allowed, each with .by "key" or "finding"), .reason (why a fail with no finding, or a usage error; "" otherwise), .commits (None in
       tree mode), .line() (the verdict line), .document() (the --json object), .exit_code() (0, 1 or 2)
   Finding: .rule, .file, .commit ("" in tree mode), .line, .fingerprint, .note (why a key entry did not allow it, or "")
-  default_allow_path(project), parse_allowlist(text) -> Allowlist (raises AllowlistError), project_of(repo, tree=None)
+  default_allow_path(project), parse_allowlist(text) -> Allowlist (raises AllowlistError), project_of(repo, tree=None) -> the stored project or None
+  Result.notes: what the command line prints on standard error (the allowlist chosen by no stored project)
 """
 import hashlib
 import json
@@ -67,7 +80,8 @@ if HERE not in sys.path:
 PRIVATE_KEY_RULES = frozenset({"private-key"})      # the gitleaks rules a key entry may allow
 KEY_MISMATCH = "key-entry-mismatch"                # the rule of a key entry whose file was scanned and does not match it
 LEAKS_EXIT = 42                                    # the exit status gitleaks is told to give when it found something (0: nothing; else an error)
-DEFAULT_CONFIG = "[extend]\nuseDefault = true\n"   # the default rules of gitleaks and nothing else
+GITLEAKS_VERSION = "8.30.1"                         # the gitleaks release whose default rules RULES pins
+RULES = os.path.join(HERE, "secret-scan", "gitleaks.toml")   # those rules, without the global allowlist (the file says what else)
 PROJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 SSH_FP_RE = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -108,6 +122,7 @@ class Result:
     def __init__(self, status, mode="", target="", commits=None, findings=(), allowed=(), reason="", allowlist=""):
         self.status, self.mode, self.target, self.commits = status, mode, target, commits
         self.findings, self.allowed, self.reason, self.allowlist = list(findings), list(allowed), reason, allowlist
+        self.notes = []
 
     @property
     def ok(self):
@@ -240,17 +255,38 @@ def _resolve(repo, rev):
     return sha
 
 
+def _common_dir(where):
+    """The real path of the git common directory of the repository around where (a linked worktree's is its main repository's), or None."""
+    r = subprocess.run(["git", "-C", where] + "rev-parse --path-format=absolute --git-common-dir".split(), capture_output=True, env=_git_env(),
+                       stdin=subprocess.DEVNULL)
+    out = r.stdout.decode("utf-8", "surrogateescape").strip()
+    return os.path.realpath(out) if r.returncode == 0 and out else None
+
+
 def project_of(repo, tree=None):
-    """The default project: the name of the repository's directory (in tree mode, of DIR's repository, else of DIR)."""
-    where = tree or repo
-    r = subprocess.run(["git", "-C", where] + "rev-parse --show-toplevel".split(), capture_output=True, env=_git_env(), stdin=subprocess.DEVNULL)
-    top = r.stdout.decode().strip() if r.returncode == 0 else ""
-    if not top and not tree:
-        r = subprocess.run(["git", "-C", where] + "rev-parse --absolute-git-dir".split(), capture_output=True, env=_git_env(), stdin=subprocess.DEVNULL)
-        gd = r.stdout.decode().strip() if r.returncode == 0 else ""
-        if gd:
-            top = gd[:-4] if gd.endswith("/.git") else (gd[:-4] if gd.endswith(".git") else gd)
-    return os.path.basename(os.path.abspath(top or where).rstrip("/"))
+    """The stored project of the repository (in tree mode, of DIR's repository): the one whose answers ($QARGI_CONF/projects/NAME.json) name, as
+    repo.path, a repository with the same git common directory. None when there is none (or DIR is in no repository), or when two projects
+    name it: the directory's name never chooses an allowlist."""
+    import paths
+    mine = _common_dir(tree or repo)
+    if not mine:
+        return None
+    d = os.path.join(paths.conf(), "projects")
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+    except OSError:
+        return None
+    found = []
+    for n in names:
+        try:
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                a = json.load(f)
+        except (OSError, ValueError):
+            continue
+        rp = (a.get("repo") or {}).get("path") if isinstance(a, dict) and isinstance(a.get("repo"), dict) else None
+        if isinstance(rp, str) and rp and os.path.isdir(os.path.expanduser(rp)) and _common_dir(os.path.expanduser(rp)) == mine:
+            found.append(n[:-5])
+    return found[0] if len(found) == 1 else None
 
 
 def _ssh_fingerprint(path):
@@ -292,14 +328,24 @@ def _scan(repo, mode, target, allow_path, project):
         tree = None
         if _git(repo, *"rev-parse --git-dir".split(), check=False).returncode != 0:
             raise _Usage("%s is not in a git repository" % repo)
-    if allow_path is None:
-        project = project or project_of(repo, tree)
+    note = ""
+    if allow_path is None and project is not None:
         if not PROJECT_RE.match(project):
             raise _Usage("%r cannot name a project's allowlist (letters, digits, . _ -; give --project or --allow)" % project)
         allow_path, required = default_allow_path(project), False
+    elif allow_path is None:
+        project = project_of(repo, tree)
+        if project:
+            allow_path, required = default_allow_path(project), False
+        else:
+            required = False
+            note = ("no stored project has the repository of %s, so the allowlist is empty and allows nothing (give --project PROJECT or --allow "
+                    "FILE)" % (tree or repo))
     else:
         required = True
     res = Result("fail", mode=mode, target=target, allowlist=allow_path)
+    if note:
+        res.notes.append(note)
     if mode == "range":
         m = re.match(r"^(.+?)\.\.(.+)$", target)
         if not m or m.group(1).endswith(".") or m.group(2).startswith("."):
@@ -313,26 +359,39 @@ def _scan(repo, mode, target, allow_path, project):
         log_opts, revs = "--max-count=1 %s" % c, [c + "^!"]
         res.commits = 1
     else:
-        revs = []
+        revs, octopus = [], []
+    if mode != "tree":   # the octopus merges among the scanned commits: git shows no remerge diff for them
+        walk = ("rev-list --min-parents=3 " + (log_opts if mode == "range" else "--no-walk " + c)).split()
+        octopus = _git(repo, *walk).stdout.decode().split()
     gitleaks = shutil.which("gitleaks")
     if not gitleaks:
         res.reason = "gitleaks is not on PATH, so nothing was scanned (a scan that did not run fails)"
         return res
     try:
-        allow = load_allowlist(allow_path, required)
+        allow = load_allowlist(allow_path, required) if allow_path else Allowlist()
     except AllowlistError as e:
         res.reason = "allowlist: %s" % e
         return res
     if tree and os.path.lexists(os.path.join(tree, ".gitleaksignore")):
         res.reason = "%s has a .gitleaksignore, which gitleaks would honour; remove it (only the allowlist allows a finding)" % tree
         return res
+    if octopus:
+        res.reason = ("%d octopus merge(s) (%s), whose own changes git shows no remerge diff of, so what only they add cannot be scanned; "
+                      "nothing was scanned" % (len(octopus), ", ".join(o[:12] for o in octopus[:3]) + (" ..." if len(octopus) > 3 else "")))
+        return res
     private = tempfile.mkdtemp(prefix="qargi-secret-scan.")
     try:
         os.chmod(private, 0o700)
         config, empty, report = os.path.join(private, "gitleaks.toml"), os.path.join(private, "ignore"), os.path.join(private, "report.json")
         os.mkdir(empty, 0o700)
-        with open(os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            f.write(DEFAULT_CONFIG)
+        try:
+            with open(RULES, "rb") as f:
+                rules = f.read()
+        except OSError as e:
+            res.reason = "the rules of the scan, %s, cannot be read: %s" % (RULES, e.strerror or e)
+            return res
+        with open(os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+            f.write(rules)
         common = ["--no-banner=true", "--redact=100", "--report-format=json", "--report-path=" + report, "--exit-code=%d" % LEAKS_EXIT,
                   "--config=" + config, "--gitleaks-ignore-path=" + empty, "--ignore-gitleaks-allow=true", "--log-level=error"]
         if tree:
@@ -348,7 +407,7 @@ def _scan(repo, mode, target, allow_path, project):
             except _GitError as e:
                 res.reason = "the private clone for the scan could not be made: %s" % e
                 return res
-            argv, cwd = [gitleaks, "git", source] + common + ["--log-opts=--text --no-textconv --no-ext-diff " + log_opts], private
+            argv, cwd = [gitleaks, "git", source] + common + ["--log-opts=--text --no-textconv --no-ext-diff --diff-merges=remerge " + log_opts], private
         env = _git_env()
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", NO_COLOR="1")
         try:
@@ -379,7 +438,9 @@ def _scan(repo, mode, target, allow_path, project):
         if any(x.get("Secret") != "REDACTED" for x in raw):
             res.reason = "the gitleaks report holds a secret that is not redacted"
             return res
+        merges = {}
         for fd in found:
+            _merge_path(fd, repo, merges)
             by = _allowed_by(fd, allow, repo, tree, private)
             if by:
                 fd.by = by
@@ -402,6 +463,21 @@ def _finding(x):
     if file.startswith("./"):
         file = file[2:]
     return Finding(rule, file, commit, line, fp)
+
+
+def _merge_path(fd, repo, merges):
+    """The path of a finding at a merge commit, which gitleaks reads from the remerge diff of a conflicted path as b/PATH: when FILE is not in the
+    merge's tree and FILE without its b/ is, the finding gets that name. merges caches whether each commit is a merge."""
+    if not fd.commit or not fd.file.startswith("b/"):
+        return
+    if fd.commit not in merges:
+        r = _git(repo, *"rev-list --parents --max-count=1".split(), fd.commit, check=False)
+        merges[fd.commit] = r.returncode == 0 and len(r.stdout.split()) > 2
+    if not merges[fd.commit]:
+        return
+    has = lambda p: _git(repo, "cat-file", "-e", "%s:%s" % (fd.commit, p), check=False).returncode == 0
+    if not has(fd.file) and has(fd.file[2:]):
+        fd.file = fd.file[2:]
 
 
 def _allowed_by(fd, allow, repo, tree, private):
@@ -512,6 +588,8 @@ def main(argv):
     if res.status == "usage":
         print("%s\n%s" % (res.line(), USAGE), file=sys.stderr)
         return 2
+    for n in res.notes:
+        print("secret-scan: note: %s" % _printable(n), file=sys.stderr)
     if as_json:
         print(json.dumps(res.document(), indent=2, sort_keys=True))
     else:

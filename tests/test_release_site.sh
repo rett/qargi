@@ -748,6 +748,19 @@ GP=$(git -C "$R" rev-parse gh-pages)
   && ok "origin whose push address is not its fetch address takes the push: nothing is journaled, and the verb says why and promises no verification" || no "unasked: rc=$rc $(cat "$T/o")"
 [ "$(jq -c 'select(.verb == "release:site" and .project == "unasked" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ] && ok "(and no line of that push is in the journal)" || no "a journal line of the unasked push: $(grep unasked "$T/s/ref-journal.jsonl")"
 
+# the push of the site branch is held to the secret scan of what it sends (push-secret-scan): a hand commit on the site branch that adds a private key (made now,
+# never printed) is in the range from origin's tip of the branch, so the push is refused after the build commit and origin keeps its site branch
+mkcut sitekey
+git -C "$R" worktree add -q "$T/skwt" gh-pages && ssh-keygen -q -t ed25519 -N '' -C test -f "$T/skwt/site/id_site" </dev/null && rm -f "$T/skwt/site/id_site.pub" \
+  && git -C "$T/skwt" add -A && git -C "$T/skwt" commit -q -m "Site: a key by mistake" && git -C "$R" worktree remove --force "$T/skwt"
+out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
+out=$($REL site 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
+GP=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 1 ] && grep -q '^qargi-refusal/1 {"code":"push-secret-scan","exit":1,"verb":"release site"' <<<"$out" && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$GP" != "$G0" ] \
+  && grep -q "the secret scan of the commits a push of gh-pages sends (${G0:0:12}\.\.${GP:0:12}) did not pass: secret-scan fail 2 commits, 0 allowed, 1 not allowed: private-key site/id_site " <<<"$out" \
+  && grep -q "^  more: .*nothing was pushed: the site commit ${GP:0:7} is on the local gh-pages" <<<"$out" && ! grep -q 'PRIVATE KEY\|b3BlbnNzaC1rZXk' <<<"$out" \
+  && ok "release site: a key on the site branch is refused before the push (push-secret-scan), origin keeps its site branch" || no "site key: rc=$rc $out"
+
 # the push of the site branch moves that branch only: with push.followTags set, an annotated tag on a commit of the site branch that origin lacks is not pushed with it
 mkcut follow
 git -C "$R" config push.followTags true; git -C "$R" tag -a site-mark -m "a tag on the site branch" "$G0"

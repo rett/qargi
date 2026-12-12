@@ -42,6 +42,7 @@ class Base(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.t, ignore_errors=True)
         shutil.rmtree(os.path.join(self.conf, "secret-scan"), ignore_errors=True)
+        shutil.rmtree(os.path.join(self.conf, "projects"), ignore_errors=True)
 
     def git(self, *args):
         r = subprocess.run(["git"] + IDENT + ["-C", self.repo] + list(args), capture_output=True, text=True)
@@ -268,23 +269,52 @@ class Scan(Base):
         self.assertEqual(self.run_cli("--commit", head, "--allow", ok).returncode, 0)
 
     def test_the_default_allowlist_is_outside_the_repository_and_named_by_the_project(self):
+        """Without --project the allowlist is the stored project's (CONF/projects/NAME.json whose repo.path is the repository, a linked worktree of
+        it too), never the one the directory's name gives; with no stored project it is empty (fail closed) and a note on standard error says so."""
         self.put("conf.py", ("aws_key = '%s'\n" % token()).encode())
         head = self.commit("token")
         pin = "finding %s:conf.py:aws-access-token:1\n" % head
-        r = self.run_cli("--commit", head)                              # no file yet: an empty allowlist
-        self.assertEqual(r.returncode, 1)
-        self.put("proj.allow", pin.encode(), where=os.path.join(self.conf, "secret-scan"))
-        r = self.run_cli("--commit", head)                              # the repository's directory name, proj
+        allows = os.path.join(self.conf, "secret-scan")
+        self.put("proj.allow", pin.encode(), where=allows)           # the directory's name: never read without --project
+        r = self.run_cli("--commit", head)                              # no stored project: an empty allowlist, and a note
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("secret-scan: note: no stored project has the repository of %s, so the allowlist is empty and allows nothing" % self.repo, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail 1 commits, 0 allowed, 1 not allowed: aws-access-token conf.py %s 1" % head)
+        r = self.run_cli("--commit", head, "--json")
+        self.assertIsNone(json.loads(r.stdout)["allowlist"])
+        self.assertIn("secret-scan: note: no stored project", r.stderr)
+        self.assertIsNone(S.project_of(self.repo))
+        self.put("acme.json", json.dumps({"schema": 1, "project": "acme", "repo": {"path": self.repo}}).encode(), where=os.path.join(self.conf, "projects"))
+        self.put("other.json", json.dumps({"schema": 1, "project": "other", "repo": {"path": self.t}}).encode(), where=os.path.join(self.conf, "projects"))
+        self.assertEqual(S.project_of(self.repo), "acme")
+        r = self.run_cli("--commit", head)                              # the stored project acme, whose allowlist does not exist yet: empty
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(r.stderr, "")
+        self.put("acme.allow", pin.encode(), where=allows)
+        r = self.run_cli("--commit", head)
         self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 1 commits, 1 allowed"), r.stdout)
         r = self.run_cli("--commit", head, "--json")
-        self.assertEqual(json.loads(r.stdout)["allowlist"], os.path.join(self.conf, "secret-scan", "proj.allow"))
+        self.assertEqual(json.loads(r.stdout)["allowlist"], os.path.join(allows, "acme.allow"))
+        wt = os.path.join(self.t, "clone")                              # a linked worktree named clone: still acme's repository
+        self.git("worktree", "add", "-q", "--detach", wt, head)
+        r = self.run_cli("--commit", head, cwd=wt)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 1 commits, 1 allowed"), r.stdout)
+        r = self.run_cli("--tree", wt)                                  # a tree in it: acme's allowlist, whose pin never matches in tree mode
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr, "")
         r = self.run_cli("--commit", head, "--project", "other")
         self.assertEqual(r.returncode, 1)
-        self.put("other.allow", b"nonsense\n", where=os.path.join(self.conf, "secret-scan"))
+        self.put("other.allow", b"nonsense\n", where=allows)
         r = self.run_cli("--commit", head, "--project", "other")
         self.assertIn("secret-scan fail: allowlist: ", r.stdout)
         self.assertEqual(self.run_cli("--commit", head, "--project", "../x").returncode, 2)
         self.assertEqual(S.default_allow_path("p"), os.path.join(self.conf, "secret-scan", "p.allow"))
+        # two stored projects that name the repository: no allowlist is guessed
+        self.put("twin.json", json.dumps({"repo": {"path": wt}}).encode(), where=os.path.join(self.conf, "projects"))
+        self.assertIsNone(S.project_of(self.repo))
+        r = self.run_cli("--commit", head)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("secret-scan: note: no stored project", r.stderr)
 
     def test_the_repositorys_gitleaks_files_and_inline_allows_allow_nothing(self):
         self.put("conf.py", ("aws_key = '%s'  # gitleaks:allow\n" % token()).encode())
@@ -316,6 +346,114 @@ class Scan(Base):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail tree, 0 allowed, 1 not allowed: private-key keys/k - 1")
         self.assertTrue(S.scan(self.repo, tree=tree, allow_path=al).findings)
+
+    def test_what_only_a_merge_commit_adds_is_scanned(self):
+        """The case of the sign-off review: base, a feat and a task branch, a --no-ff --no-commit merge of task into feat with a key added before
+        the merge commit is made. git log -p shows no diff for a merge, so the range and the commit passed; the remerge diff shows the key. So
+        does a conflict resolution that holds a key (reported with the path the merge has), and an octopus merge fails without a scan."""
+        key, _ = self.keypair()
+        self.git("checkout", "-q", "-b", "feat")
+        self.put("f.txt", b"f\n")
+        self.commit("f")
+        self.git("checkout", "-q", "-b", "task", self.base)
+        self.put("t.txt", b"t\n")
+        self.commit("t")
+        self.git("checkout", "-q", "feat")
+        self.git("merge", "-q", "--no-ff", "--no-commit", "task")
+        self.put("id_key", key)
+        self.git("add", "id_key")
+        merge = self.commit("merge task")
+        r = self.run_cli("--range", "%s..feat" % self.base)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail 3 commits, 0 allowed, 1 not allowed: private-key id_key %s 1" % merge)
+        r = self.run_cli("--commit", "feat")
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail 1 commits, 0 allowed, 1 not allowed: private-key id_key %s 1" % merge)
+        self.assertNotIn(key.decode().splitlines()[1], r.stdout + r.stderr)
+        # a conflict resolved with a key in the resolution: found at the merge, with the path the merge has
+        self.git("checkout", "-q", "-b", "c1", self.base)
+        self.put("README", b"one\n")
+        self.commit("c1")
+        self.git("checkout", "-q", "-b", "c2", self.base)
+        self.put("README", b"two\n")
+        self.commit("c2")
+        subprocess.run(["git"] + IDENT + ["-C", self.repo, "merge", "-q", "c1"], capture_output=True)
+        self.put("README", b"resolved\n" + key)
+        resolved = self.commit("merge c1, resolved")
+        r = self.run_cli("--range", "%s..c2" % self.base)
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail 3 commits, 0 allowed, 1 not allowed: private-key README %s 2" % resolved, r.stdout)
+        # a merge that brings in a pinned finding of a commit in the range finds it once, at that commit: the pin still holds
+        self.git("checkout", "-q", "-b", "pinned", self.base)
+        self.put("conf.py", ("aws_key = '%s'\n" % token()).encode())
+        tok = self.commit("token")
+        self.git("checkout", "-q", "-b", "into", self.base)
+        self.put("other.txt", b"x\n")
+        self.commit("other")
+        self.git("merge", "-q", "--no-ff", "-m", "merge pinned", "pinned")
+        al = self.allow("finding %s:conf.py:aws-access-token:1\n" % tok)
+        r = self.run_cli("--range", "%s..into" % self.base, "--allow", al)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 3 commits, 1 allowed"), r.stdout)
+        # an octopus merge: git shows no remerge diff of it, so the scan fails without one
+        for b in ("o1", "o2", "o3"):
+            self.git("checkout", "-q", "-b", b, self.base)
+            self.put(b + ".txt", b"o\n")
+            self.commit(b)
+        self.git("merge", "-q", "--no-ff", "--no-commit", "o1", "o2")
+        octo = self.commit("octopus")
+        for args in (["--range", "%s..o3" % self.base], ["--commit", "o3"]):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout))
+            self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail: 1 octopus merge(s) (%s), whose own changes git shows no remerge diff of, so "
+                             "what only they add cannot be scanned; nothing was scanned" % octo[:12], args)
+        self.assertTrue(self.run_cli("--range", "%s..o1" % self.base).returncode == 0)
+
+    def test_no_file_name_or_directory_is_skipped(self):
+        """gitleaks' default configuration skips lock files, images, go.sum and node_modules without reading them (its global allowlist): the
+        pinned rules have none, so a key in each of them fails, in a tree and in a commit, as it does in a plain file."""
+        key, _ = self.keypair()
+        names = ["package-lock.json", "logo.svg", "go.sum", "node_modules/a.js", "plain.txt"]
+        for n in names:
+            self.put(n, key)
+        head = self.commit("keys everywhere")
+        for args, commit in ((["--tree", self.repo], "-"), (["--commit", head], head), (["--range", "%s..%s" % (self.base, head)], head)):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
+            last = r.stdout.splitlines()[-1]
+            self.assertIn("5 not allowed: ", last, args)
+            for n in names:
+                self.assertIn("private-key %s %s 1" % (n, commit), last, (args, n))
+            self.assertNotIn(key.decode().splitlines()[1], r.stdout + r.stderr)
+
+    def test_the_rules_are_the_pinned_default_without_its_allowlists(self):
+        """RULES is the default configuration of GITLEAKS_VERSION with no global allowlist, no per-rule allowlist by path and only the per-rule
+        allowlists the file names as kept; it holds no match of its own rules; one that cannot be read fails the scan."""
+        import tomllib
+        with open(S.RULES, "rb") as f:
+            text = f.read()
+        conf = tomllib.loads(text.decode())
+        self.assertNotIn("allowlist", conf)
+        self.assertNotIn("allowlists", conf)
+        self.assertNotIn("extend", conf)
+        self.assertIn("gitleaks %s" % S.GITLEAKS_VERSION, text.decode())
+        ids = [r["id"] for r in conf["rules"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue({"private-key", "aws-access-token", "github-pat", "generic-api-key"} <= set(ids))
+        kept = {r["id"] for r in conf["rules"] if r.get("allowlists")}
+        self.assertEqual(kept, {"aws-access-token", "gcp-api-key", "generic-api-key", "kubernetes-secret-yaml", "nuget-config-password"})
+        for r in conf["rules"]:
+            for a in r.get("allowlists", []):
+                self.assertNotIn("paths", a, r["id"])
+        tree = os.path.join(self.t, "rules")
+        self.put("gitleaks.toml", text, where=tree)
+        r = self.run_cli("--tree", tree)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass tree, 0 allowed"), r.stdout)
+        old = S.RULES
+        S.RULES = os.path.join(self.t, "none.toml")
+        try:
+            res = self.scan(commit="HEAD")
+        finally:
+            S.RULES = old
+        self.assertEqual(res.status, "fail")
+        self.assertIn("the rules of the scan, %s, cannot be read" % os.path.join(self.t, "none.toml"), res.reason)
 
     def test_redact_is_always_given_and_an_unredacted_report_fails(self):
         tools = os.path.join(self.t, "tools")
