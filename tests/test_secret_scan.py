@@ -406,6 +406,29 @@ class Scan(Base):
                              "what only they add cannot be scanned; nothing was scanned" % octo[:12], args)
         self.assertTrue(self.run_cli("--range", "%s..o1" % self.base).returncode == 0)
 
+    def test_a_replace_ref_does_not_hide_an_octopus_merge(self):
+        """The case of the second sign-off review (N2): an octopus merge that adds a key, with git replace pointing it at a merge of two parents
+        of the same tree. The octopus check read the replacement and found no octopus, gitleaks read the stored octopus (no remerge diff), and
+        the scan passed. Every git of the scan reads with replace refs off, so the octopus is refused in range and commit mode."""
+        key, _ = self.keypair()
+        for b in ("o1", "o2", "o3"):
+            self.git("checkout", "-q", "-b", b, self.base)
+            self.put(b + ".txt", b"o\n")
+            self.commit(b)
+        self.git("merge", "-q", "--no-ff", "--no-commit", "o1", "o2")
+        self.put("id_key", key)
+        self.git("add", "id_key")
+        octo = self.commit("octopus with a key")
+        fake = self.git("commit-tree", octo + "^{tree}", "-p", octo + "^1", "-p", octo + "^2", "-m", "two parents")
+        self.git("replace", octo, fake)
+        self.assertEqual(len(self.git("rev-list", "--parents", "-n", "1", octo).split()), 3, "git shows the replacement")
+        for args in (["--range", "%s..o3" % self.base], ["--commit", "o3"]):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout))
+            self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail: 1 octopus merge(s) (%s), whose own changes git shows no remerge diff of, so "
+                             "what only they add cannot be scanned; nothing was scanned" % octo[:12], args)
+        self.assertEqual(S._git_env().get("GIT_NO_REPLACE_OBJECTS"), "1")
+
     def test_no_file_name_or_directory_is_skipped(self):
         """gitleaks' default configuration skips lock files, images, go.sum and node_modules without reading them (its global allowlist): the
         pinned rules have none, so a key in each of them fails, in a tree and in a commit, as it does in a plain file."""

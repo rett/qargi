@@ -20,7 +20,8 @@ with gitleaks' global allowlist and the per-rule allowlists that allow by path o
 directory or value shape is skipped; the file says what was kept and why. It is copied into that directory and given with --config, never
 extended, so a .gitleaks.toml of the repository, GITLEAKS_CONFIG and the built-in default are never read; a rules file that cannot be read
 fails the scan), --ignore-gitleaks-allow (an inline gitleaks:allow comment allows nothing), an empty --gitleaks-ignore-path,
-and every GIT_* and GITLEAKS_* variable removed (git reads no global or system configuration). Commits (--range, --commit) are scanned in a
+and every GIT_* and GITLEAKS_* variable removed (git reads no global or system configuration); every git the scan runs, gitleaks' own
+included, runs with replace refs off (GIT_NO_REPLACE_OBJECTS=1), so the commits, parents and blobs read are the ones stored. Commits (--range, --commit) are scanned in a
 bare clone of the repository made with --shared in that directory, so no file of a work tree (a .gitleaksignore, a .gitleaks.toml) and no
 configuration of the repository takes part, with the log options --text --no-textconv --no-ext-diff --diff-merges=remerge and the resolved commit ids only
 (A..B, or --max-count=1 C). That git log is run first in the clone with --max-count=0 added (no walk): a git that rejects an option or a
@@ -230,7 +231,11 @@ def load_allowlist(path, required):
 # ---- git and the tools
 
 def _git_env():
+    """The environment of every git the scan runs (gitleaks' own too): no GIT_* or GITLEAKS_* variable of the caller, and replace refs off
+    (GIT_NO_REPLACE_OBJECTS), so the parents, trees and blobs read are the ones stored. gitleaks reads the private clone, which holds no
+    replace ref: with them on here a replace ref could show a stored octopus merge as a merge of two parents and hide it from the refusal."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITLEAKS_"))}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
     return env
 
 
