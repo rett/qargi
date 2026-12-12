@@ -186,7 +186,31 @@
               "additionalProperties": false,
               "properties": {
                 "format": {"enum": ["text", "jsonl"]},
-                "usage": {"$ref": "#/$defs/usage"}
+                "usage": {"$ref": "#/$defs/usage"},
+                "commands": {
+                  "description": "the evidence rule (jsonl only): how to read, from the lines of OUT/transcript, the runtime's own record of each command a member ran, so that what a report says was run can be held against it (provider.command_events reads it; qargi local run does not). select: a map from a JSON pointer to the value that picks a line (every one must match), the record of one command that has ended. command, output and exit: JSON pointers to the command's text, its captured output and its exit status. status: a map of exactly one JSON pointer to the value that says the command ran to its end (another value: it did not, as when it failed or was refused). wrapper: the shell the runtime wraps each command in, so the command the member ran is what is left once it is removed: the text of command is split into words as a POSIX shell splits them (quotes and backslashes, no expansion), and when that gives exactly three words, the first a shell named in shells (by its last path component) and the second one of flags, the command is the third word; a text of another form, or one that does not split, is the command as it stands (absent wrapper: always). note: what the rule is known from. The rule reads what the runtime says it ran; it is not an independent trace.",
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["select", "command", "output", "exit", "status"],
+                  "properties": {
+                    "select": {"type": "object", "minProperties": 1},
+                    "command": {"type": "string"},
+                    "output": {"type": "string"},
+                    "exit": {"type": "string"},
+                    "status": {"type": "object", "minProperties": 1},
+                    "wrapper": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["split", "shells", "flags"],
+                      "properties": {
+                        "split": {"enum": ["posix"]},
+                        "shells": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$"}},
+                        "flags": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^-[A-Za-z]{1,8}$"}}
+                      }
+                    },
+                    "note": {"type": "string", "minLength": 1}
+                  }
+                }
               }
             }
           },

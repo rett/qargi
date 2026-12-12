@@ -45,6 +45,10 @@ As a library (import provider; stdlib only, found beside the descriptors, so it 
                                        the layout's templates filled in
   transcripts(name, checkout)          where the runtime keeps the transcripts of the sessions started in a checkout and how to read the
                                        context in use from one: {dir, ext, usage, window} (resources.transcripts), or Unsupported
+  command_events(rule, lines) / unwrap_command(rule, text)
+                                       the command records a transcript's lines hold, read with a definition's evidence rule
+                                       (dispatch.output.commands): line, raw, command (the runtime's shell wrapper removed), output, exit,
+                                       completed; the runtime's own account, judged by the caller
   adapter_exec(name, surface, verb) / run_adapter(name, surface, verb, data)
                                        the adapter of a runtime (a library pack's only as a sealed private copy; the verb must be one
                                        it lists); the second runs it and removes the copy
@@ -159,6 +163,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 import unicodedata
@@ -1518,6 +1523,149 @@ def output_usage_problems(out, shape=False):
     return bad
 
 
+# ---- the evidence rule (dispatch.output.commands) ------------------------------------------------------------------------------------
+# A runtime that writes JSON lines records each command its member ran. The rule says which lines are those records and where the command, its
+# output, its exit status and whether it ran to its end are, and which shell the runtime wraps a command in, so that what a report says was run
+# can be held against what the runtime recorded. It is the runtime's own account, never an independent trace.
+COMMANDS_KEYS = ("select", "command", "output", "exit", "status", "wrapper", "note")
+COMMANDS_REQUIRED = ("select", "command", "output", "exit", "status")
+WRAPPER_KEYS = ("split", "shells", "flags")
+WRAPPER_SHELL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z")
+WRAPPER_FLAG = re.compile(r"-[A-Za-z]{1,8}\Z")
+
+
+def _scalar(v):
+    return isinstance(v, (str, bool, int, float))
+
+
+def _pointer_map_problems(where, m, one=False, shape=False):
+    """select and status of an evidence rule: a map from a JSON pointer to a text, number or boolean (status: exactly one)."""
+    if not isinstance(m, dict):
+        return []                                         # the type is the schema's (and shape's) to report
+    bad = ["%s: '%s' is not a JSON pointer to a text, number or boolean" % (where, p) for p, v in m.items() if _json_pointer(p) is None or not _scalar(v)]
+    if not m:
+        bad += ["%s: names no pointer" % where] if shape else []
+    elif one and len(m) != 1:
+        bad.append("%s: names %d pointers; exactly one says that a command ran to its end" % (where, len(m)))
+    return bad
+
+
+def output_commands_problems(out, shape=False):
+    """The findings of a dispatch's evidence rule (dispatch.output.commands): select and status map JSON pointers to a text, number or boolean
+    (status exactly one), command, output and exit are JSON pointers, the wrapper splits as a POSIX shell does and names its shells and flags,
+    and the transcript is JSON lines. shape: also the keys and types the schema states (a reader without the schema asks for them)."""
+    if not isinstance(out, dict) or out.get("commands") is None:
+        return []
+    rule = out["commands"]
+    where = "dispatch.output.commands"
+    if not isinstance(rule, dict):
+        return ["%s: %s is not an object {select, command, output, exit, status}" % (where, _show(rule))] if shape else []
+    bad = []
+    if shape:
+        bad += ["%s.%s: additional property is not allowed" % (where, k) for k in rule if k not in COMMANDS_KEYS]
+        bad += ["%s: missing required property '%s'" % (where, k) for k in COMMANDS_REQUIRED if k not in rule]
+        for k in ("select", "status"):
+            if k in rule and not isinstance(rule[k], dict):
+                bad.append("%s.%s: %s is not an object" % (where, k, _show(rule[k])))
+        if "note" in rule and not (isinstance(rule["note"], str) and rule["note"].strip()):
+            bad.append("%s.note: %s is not a text" % (where, _show(rule["note"])))
+    bad += _pointer_map_problems(where + ".select", rule.get("select"), shape=shape)
+    bad += _pointer_map_problems(where + ".status", rule.get("status"), one=True, shape=shape)
+    for k in ("command", "output", "exit"):
+        if k in rule and _json_pointer(rule[k]) is None:
+            bad.append("%s.%s: %s is not a JSON pointer" % (where, k, _show(rule[k])))
+    w = rule.get("wrapper")
+    if w is not None:
+        if not isinstance(w, dict):
+            bad += ["%s.wrapper: %s is not an object {split, shells, flags}" % (where, _show(w))] if shape else []
+        elif shape:                                       # the schema states all of it
+            bad += ["%s.wrapper.%s: additional property is not allowed" % (where, k) for k in w if k not in WRAPPER_KEYS]
+            bad += ["%s.wrapper: missing required property '%s'" % (where, k) for k in WRAPPER_KEYS if k not in w]
+            if "split" in w and w["split"] != "posix":
+                bad.append("%s.wrapper.split: %s is not a way of splitting qargi knows (posix)" % (where, _show(w["split"])))
+            for k, pat, what in (("shells", WRAPPER_SHELL, "a shell's program name (no /)"), ("flags", WRAPPER_FLAG, "an option such as -c or -lc")):
+                if k not in w:
+                    continue
+                v = w[k]
+                if not isinstance(v, list) or not v or not all(isinstance(x, str) and pat.match(x) for x in v):
+                    bad.append("%s.wrapper.%s: %s is not a non-empty list, each %s" % (where, k, _show(v), what))
+                elif len(set(v)) != len(v):
+                    bad.append("%s.wrapper.%s: a name is listed twice" % (where, k))
+    if out.get("format") != "jsonl":
+        bad.append("%s: the commands are read from JSON lines, so dispatch.output.format must be jsonl, not %s" % (where, _show(out.get("format"))))
+    return bad
+
+
+def _at(rec, ptr):
+    """(True, value) at the JSON pointer ptr in rec, or (False, None) when nothing is there."""
+    parts = _json_pointer(ptr)
+    if parts is None:
+        return False, None
+    node = rec
+    for part in parts:
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+        elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
+            node = node[int(part)]
+        else:
+            return False, None
+    return True, node
+
+
+def _holds(rec, ptr, want):
+    """Does rec have, at the JSON pointer ptr, the value want, of the same JSON kind (1 is not true, 1.0 is not 1)?"""
+    has, got = _at(rec, ptr)
+    return has and type(got) is type(want) and got == want
+
+
+def unwrap_command(rule, text):
+    """The command a member ran, from the text the runtime recorded: with the rule's wrapper, a text that splits (as a POSIX shell splits words:
+    quotes and backslashes, no expansion) into exactly [SHELL, FLAG, COMMAND], SHELL one of shells by its last path component and FLAG one of
+    flags, gives COMMAND; any other text, and every text without a wrapper, is the command as it stands."""
+    w = rule.get("wrapper") if isinstance(rule, dict) else None
+    if not isinstance(text, str) or not isinstance(w, dict) or w.get("split") != "posix":
+        return text
+    try:
+        words = shlex.split(text, comments=False, posix=True)
+    except ValueError:
+        return text
+    shells, flags = w.get("shells") or (), w.get("flags") or ()
+    if len(words) == 3 and os.path.basename(words[0]) in shells and words[1] in flags:
+        return words[2]
+    return text
+
+
+def command_events(rule, lines):
+    """The command records of a transcript, read with an evidence rule (dispatch.output.commands): for each line (a text) that is a JSON object
+    the select pointers all pick, {"line": its number from 1, "raw": the recorded command text, "command": the command the member ran
+    (unwrap_command), "output": the captured output, "exit": the exit status, "completed": whether the status pointer holds the value that
+    says the command ran to its end}. A value that is not where the rule points, or not of its kind (texts, a whole number), is None; a line
+    that is not a JSON object, or that the rule does not pick, is left out. Nothing is judged here: what counts as evidence is the caller's."""
+    if not isinstance(rule, dict):
+        return []
+    sel = rule.get("select") if isinstance(rule.get("select"), dict) else {}
+    st = rule.get("status") if isinstance(rule.get("status"), dict) and len(rule["status"]) == 1 else None
+    if not sel:
+        return []
+    found = []
+    for n, line in enumerate(lines, 1):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or not all(_holds(rec, p, v) for p, v in sel.items()):
+            continue
+        raw = _at(rec, rule.get("command"))[1]
+        raw = raw if isinstance(raw, str) else None
+        output = _at(rec, rule.get("output"))[1]
+        code = _at(rec, rule.get("exit"))[1]
+        done = bool(st) and all(_holds(rec, p, v) for p, v in st.items())
+        found.append({"line": n, "raw": raw, "command": unwrap_command(rule, raw) if raw is not None else None,
+                      "output": output if isinstance(output, str) else None,
+                      "exit": code if type(code) is int else None, "completed": done})
+    return found
+
+
 # ---- the instruction-file budget of a runtime (dispatch.instruction_budget) -------------------------------------------------------------
 # A runtime reads a project's instruction file only up to a byte budget of its own: the tail of a longer file never reaches the member, and nothing says so.
 # A definition declares the file names, the default budget and the key of the run's configuration file that moves it; the prepare of a run warns when the
@@ -1872,6 +2020,7 @@ def validate2(d, name=None):
             out.append(("fail", "dispatch.home: only a runtime that qargi local run starts (dispatch.mode command) has a run home"))
     if isinstance(disp, dict):
         out += [("fail", m) for m in output_usage_problems(disp.get("output"))]
+        out += [("fail", m) for m in output_commands_problems(disp.get("output"))]
         out += [("fail", m) for m in run_config_problems(disp, d.get("resources"), shape=False)]
         out += [("fail", m) for m in hidden_paths_problems(disp, shape=False)]
         out += [("fail", m) for m in instruction_budget_problems(disp, shape=False)]
