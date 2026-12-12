@@ -4,8 +4,8 @@
 agents/member.body.md 137 # raised: qualify guard claims through selected runtime contract addenda while retaining the standard opening; lowered: the body points at the contract the task block carries; the ls OUT/patches line moved to the write part
 agents/member.md 202 # raised: regenerate the distribution member template with runtime guard qualification and the standard opening; lowered: the same as the body
 contract/core.md 256 # new: the core of the member contract, inlined in every task block (one task, own clone, never push, no backlog, the final report's shape)
-contract/read-only.md 458 # new: the read-only part of the member contract (checks a reviewer runs, the report and its two ways to OUT, the reviewer DONE), moved from contract.md and output-format.md; raised: the rules the split dropped for a reviewer restored (lint and secret scan with what the card prevents under # Checked, coordinator-only gates, TMPDIR, no stash, profile example rules, no skipped check), from an advisor review
-contract/write.md 986 # raised: a member's own red check stops the take-in; new: the write part of the member contract (commits, SCOPE, order of work, checks and gates, the output files and manifest), moved from contract.md and output-format.md
+contract/read-only.md 457 # lowered: the secret-scan rule is said once, here, and the role texts do not repeat it; new: the read-only part of the member contract (checks a reviewer runs, the report and its two ways to OUT, the reviewer DONE), moved from contract.md and output-format.md; raised: the rules the split dropped for a reviewer restored (lint and secret scan with what the card prevents under # Checked, coordinator-only gates, TMPDIR, no stash, profile example rules, no skipped check), from an advisor review
+contract/write.md 983 # lowered: the secret-scan rule is said once, here, and the role texts do not repeat it; raised: a member's own red check stops the take-in; new: the write part of the member contract (commits, SCOPE, order of work, checks and gates, the output files and manifest), moved from contract.md and output-format.md
 lib/providers/claude-code.json:notes 302 # raised: the anonymous identity is the instance id, not user@host (one word); lowered: the member-out topic no longer sends a member to a shell heredoc
 lib/providers/claude-code/local-run.md 51 # lowered: a refused Write of a report file is answered by the final message, not a heredoc
 lib/providers/claude-platform.json:notes 2
@@ -20,7 +20,7 @@ packs/skills/keep-a-changelog/SKILL.md 343 # lowered: concise evidence-based com
 packs/skills/qargi-contributing/SKILL.md 77 # lowered: the commit-message and stash lines live in the contract only
 packs/skills/release-docs-review/SKILL.md 249 # raised: inspect complete shared help topics and exit-status sections after independent review found residual global claims
 packs/skills/review-findings/SKILL.md 215 # raised: require evidence-based cohesion review, supporting tests/docs/changelog, buildable boundaries, one patch per actual commit and independent source acceptance while retaining every finding obligation
-packs/skills/secrets-scan/SKILL.md 93
+packs/skills/secrets-scan/SKILL.md 103 # raised: the pack names the required qargi secret-scan command and the failed-check, never-print and never-allowlist rulings, replacing the optional-scanner lines
 packs/skills/shellcheck-gate/SKILL.md 358 # raised: two lines of guidance (a disable names the shellcheck version that introduced the code; the project's own lint severity wins); for the lead's review
 packs/skills/skill-authoring/SKILL.md 563
 provision/templates/base-system.md 89
