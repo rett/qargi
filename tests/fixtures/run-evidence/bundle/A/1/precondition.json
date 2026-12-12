@@ -1,0 +1,20 @@
+{
+  "paths": [
+    {
+      "path": "/srv/qargi-test/state/runs/a1/skills/qargi-test-probe-a1/SKILL.md",
+      "readable": true
+    },
+    {
+      "path": "/srv/qargi-test/state/runs/a1/skills/qargi-test-probe-a1/ref/part.txt",
+      "readable": true
+    },
+    {
+      "path": "/srv/qargi-test/runs/qargi.A1/home/.client/skills/qargi-test-probe-a1/SKILL.md",
+      "readable": true
+    },
+    {
+      "path": "/srv/qargi-test/runs/qargi.A1/home/.client/skills/qargi-test-probe-a1/ref/part.txt",
+      "readable": true
+    }
+  ]
+}

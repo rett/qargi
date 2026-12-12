@@ -1,0 +1,23 @@
+{
+  "arm": "C",
+  "attempt": 1,
+  "client": {
+    "path": "/usr/local/bin/fixture-client",
+    "version": "fixture-client 1.0.0"
+  },
+  "delivery": "checkout-link",
+  "digest": "computed-and-reported",
+  "kind": "qargi-run-evidence-attempt",
+  "l1": "listed",
+  "l2": "read-by-command",
+  "l3": "read-by-command",
+  "readable_copies": [
+    "/srv/qargi-test/render.C1/skills/qargi-test-probe-c1/SKILL.md",
+    "/srv/qargi-test/render.C1/skills/qargi-test-probe-c1/ref/part.txt",
+    "/srv/qargi-test/state/runs/c1/skills/qargi-test-probe-c1/SKILL.md",
+    "/srv/qargi-test/state/runs/c1/skills/qargi-test-probe-c1/ref/part.txt"
+  ],
+  "reasons": [],
+  "signin_paths": "none named",
+  "verdict": "pass"
+}

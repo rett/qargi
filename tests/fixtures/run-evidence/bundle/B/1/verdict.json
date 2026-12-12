@@ -1,0 +1,18 @@
+{
+  "arm": "B",
+  "attempt": 1,
+  "client": {
+    "path": "/usr/local/bin/fixture-client",
+    "version": "fixture-client 1.0.0"
+  },
+  "delivery": "none",
+  "digest": "absent",
+  "kind": "qargi-run-evidence-attempt",
+  "l1": "absent",
+  "l2": "absent",
+  "l3": "unobserved",
+  "readable_copies": [],
+  "reasons": [],
+  "signin_paths": "none named",
+  "verdict": "pass"
+}

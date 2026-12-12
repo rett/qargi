@@ -1,0 +1,22 @@
+{
+  "class": "read-only",
+  "exit": 0,
+  "outcome": "ok",
+  "report": {
+    "previous": "none",
+    "state": "published"
+  },
+  "runtime": "fixture-cmd",
+  "skills": {
+    "destination": "home/.client/skills",
+    "manifest_sha256": "1dc5d4857477e5b79c84076209ebfab4880e6e23843b3524084650ce7feff0f9",
+    "packs": [
+      {
+        "approved": "2687f86ed6784b8a",
+        "name": "qargi-test-probe-a1"
+      }
+    ]
+  },
+  "transcript": "/srv/qargi-test/runs/qargi.A1/out/transcript",
+  "transcript_sha256": "cb8ba6b0878b0eb3dc1662b83be87e80971581026be9efb9c90d2582fa7fbcf6"
+}

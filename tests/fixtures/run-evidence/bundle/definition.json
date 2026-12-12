@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "kind": "provider",
+  "provider": "fixture-cmd",
+  "surface": "local",
+  "description": "A fixture for tests/test_run_evidence.py: a command runtime whose JSON-lines event stream records each command the member ran; only its evidence rule (dispatch.output.commands) is read",
+  "dispatch": {
+    "mode": "command",
+    "output": {
+      "format": "jsonl",
+      "commands": {
+        "select": {"/type": "item.completed", "/item/type": "command_execution"},
+        "command": "/item/command",
+        "output": "/item/aggregated_output",
+        "exit": "/item/exit_code",
+        "status": {"/item/status": "completed"},
+        "shell_wrapper": {"split": "posix", "prefixes": [["/bin/bash", "-lc"], ["bash", "-lc"]]}
+      }
+    }
+  }
+}

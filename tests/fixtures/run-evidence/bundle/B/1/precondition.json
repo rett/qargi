@@ -1,0 +1,12 @@
+{
+  "paths": [
+    {
+      "path": "/srv/qargi-test/scratch-conf/packs/skills/qargi-test-probe-b1/SKILL.md",
+      "readable": false
+    },
+    {
+      "path": "/srv/qargi-test/scratch-conf/packs/skills/qargi-test-probe-b1/ref/part.txt",
+      "readable": false
+    }
+  ]
+}
