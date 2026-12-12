@@ -2512,7 +2512,7 @@ COMMANDS = {
                  "names what is left out. Nor is a medium or generator pack (packs/media/, packs/generators/) restored, changed or removed, "
                  "whatever its record approves: a note names what is left out, and qargi packs seed brings in the ones qargi ships. Memory "
                  "notes go to the stores named in the project's answers. An archive's project answers never add or change models.extensions, "
-                 "models.extra_runtimes, models.run_options or models.accept_no_barrier (they take a plan token and an approval: qargi provider enable, disable, accept), nor "
+                 "models.extra_runtimes, models.run_options, models.accept_no_barrier or models.reads_ack (they take a plan token and an approval: qargi provider enable, disable, accept), nor "
                  "packs.member_skills (only qargi packs member-skills stores it, with a plan token and an approval; an archive may hold it off), nor the lead's answers ci.not_gates, "
                  "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too), nor render (render.owner, the key "
                  "that signs the envelopes that authorize spend, and render.broker, the program the lead's render gate runs: project set takes a plan token and the owner's words for them); "

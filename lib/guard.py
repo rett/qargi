@@ -52,7 +52,7 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     Known limit: the clone's own install.sh (and its lib/install_record.py) is the member's file, and in a clone of qargi it is a whole
     installer: run with the live HOME, `bash install.sh --user` moves every recorded runtime of the lead's install to the clone (a bare
     --user from another tool moves them all). The guard does not refuse it; the lead's verify of the patches is the backstop);
-  - qargi project init (it stores a whole answers file, so it is a way to models.extensions and models.accept_no_barrier, which have gated verbs;
+  - qargi project init (it stores a whole answers file, so it is a way to models.extensions, models.accept_no_barrier and models.reads_ack, which have gated verbs;
     found like the skill verbs), and qargi project set of any models answer, of release.*, of test_command, of gates, of env.*, of site.* (the commands, environment and site the lead later runs or builds), of packs.* (the opt-out of the render check), of git.* and review.* (the identity and the author rule qargi review apply gives the commits it applies, and the scrub command and trailer policy qargi review check runs), of ci.* and methodology_accepted (the CI jobs left out of the gate comparison, the deviations the lead accepts), of runs.* (the refs that verify and clean accept as a runtime's own) and of
     roles.<role>.tools, a whole role or roles (the tools env apply installs and local prepare checks out; the other answers stay open), and of profiles.<name>.runtime, a whole profile or profiles (the runtime a profile's members run on; the other answers of a profile stay open). A project verb the guard cannot read is
     refused: set with a path that is missing or built by xargs, a variable, a substitution, a brace or a glob; and any command with the word project,
@@ -96,7 +96,7 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
 Provider: `qargi provider accept` (it records that the owner accepts a provider surface with no read-only barrier, which lets a
 read-only role run there) is refused to a member, found like the skill verbs, and so is every other provider verb that changes the
 definitions (new, import, seal, remove, rename, enable, disable, attest, and any verb added later: only the ones in
-PROVIDER_READ, list, show, effective, require-barrier, skills-dirs, of, layout, require-skills, launch, addenda, notes, model, runtimes and reads-warning, stay allowed;
+PROVIDER_READ, list, show, effective, require-barrier, skills-dirs, of, layout, require-skills, launch, addenda, notes, model, runtimes, reads-warning, reads-ack and reads-info, stay allowed;
 check records what it verified and may run a pack's code, and adapter-run runs the adapter, so both are refused with their own reasons).
 Medium: `qargi medium list|show|check|lint` only read (MEDIUM_READ) and stay allowed; any other medium verb, and one added later, is refused (it would change
 a medium pack of the library, which is protected with the rest of it, or it is a judge's: judge prepares a run, judge-record writes the lead's judge log and
@@ -607,7 +607,7 @@ ROOT_SCRIPTS = ("install.sh",)                                       # of those,
 # patches is the backstop.
 MEMORY_VERBS = ("init", "move", "split", "merge", "copy")                          # qargi memory verbs that change a memory tier
 MEMORY_READ = ("tiers", "check", "get", "lint")
-PROVIDER_READ = ("", "list", "show", "effective", "require-barrier", "skills-dirs", "of", "layout", "require-skills", "launch", "addenda", "notes", "model", "runtimes", "reads-warning")   # the provider verbs that only read; the rest, and any verb added later, change the definitions or run code (check, adapter-run)
+PROVIDER_READ = ("", "list", "show", "effective", "require-barrier", "skills-dirs", "of", "layout", "require-skills", "launch", "addenda", "notes", "model", "runtimes", "reads-warning", "reads-ack", "reads-info")   # the provider verbs that only read (reads-ack and reads-info read models.reads_ack, which only the gated flows write); the rest, and any verb added later, change the definitions or run code (check, adapter-run)
 BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review", "capability", "medium", "generator"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
 ORIGIN_VERBS = ("update", "set-origin")                       # the skill|tool verbs that change a library pack from its origin (update, update --set-origin), refused beside SKILL_VERBS
 GENERATOR_READ = ("", "list", "show", "lint")                 # the generator verbs that only read (lib/generator.py); any verb added later (import, seal, link, render) changes the library or spends
@@ -7418,7 +7418,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if name == "project.sh":
         words = ["project"] + words
     if name == "gated_answers.py":                       # store behind the dedicated provider and member-skills gates
-        return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier and packs.member_skills for the verbs that have a plan token and is not available to an agent"
+        return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier, models.reads_ack and packs.member_skills for the verbs that have a plan token and is not available to an agent"
     if name == "packs_audit.py":                         # only `store` writes accepted.json; scan, report, target and acceptance read (scan and target write the file they are given)
         if words[:1] != ["store"] and not any("$" in w or "`" in w for w in words):
             return None

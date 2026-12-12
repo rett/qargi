@@ -1283,6 +1283,31 @@ class Skills(HookCase):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
+    def test_a_member_may_read_the_reads_acknowledgement_but_not_write_it(self):
+        """models.reads_ack.local.RUNTIME, the owner's acknowledgement of a runtime's read exposure, is written only by provider enable --runtime and
+        provider accept --reads (a plan token and the owner's words, through lib/gated_answers.py). reads-ack and reads-info only read it and are in
+        PROVIDER_READ; the verb that writes it, its script, the store behind it and project set|unset of the key stay refused to a member."""
+        for c in ("python3 -I lib/provider.py reads-ack p codex", "python3 -I lib/provider.py reads-info p codex", "qargi provider reads-ack p codex",
+                  "qargi provider reads-info p codex", "bash lib/provider.sh reads-ack p codex"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for c in ("qargi provider accept codex --surface local --reads --project p --asked 'reads are not confined'",
+                  "qargi provider accept codex --surface local --reads --project p --plan 0123456789ab --approved 'reads are not confined'",
+                  "python3 -I lib/provider.py accept codex --surface local --reads", "bash lib/provider.sh accept codex --surface local --reads"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("qargi provider accept records that you accept a provider with no read-only barrier and is not available to an agent", r.stderr, c)
+        for c in ("python3 -I lib/gated_answers.py store p models.reads_ack.local.codex '{\"by\": \"x\", \"at\": \"d\"}'",
+                  "./lib/gated_answers.py store p models.reads_ack.local.codex x"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("lib/gated_answers.py stores models.extensions, models.accept_no_barrier, models.reads_ack and packs.member_skills", r.stderr, c)
+        for path in ("models.reads_ack", "models.reads_ack.local", "models.reads_ack.local.codex"):
+            for c in ("qargi project set p %s '{}'" % path, "bash lib/project.sh set p %s x" % path):
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 2, c)
+                self.assertIn("qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent" % path, r.stderr, c)
+
     def test_refuses_provider_enable_and_disable_of_a_runtime_to_a_member(self):
         """provider enable|disable PROJECT --runtime NAME approves what a member may run on (another barrier, a sign-in linked into the run, an
         executable): it takes the owner's words and is not in PROVIDER_READ, so a member may not run it, in any form, nor the script behind it."""
