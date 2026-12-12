@@ -34,10 +34,13 @@ merge verb is lib/gate_merge.py (spec 12), which runs its gate phase through Gat
 
 The order of a run is spec 6.1, steps 1 to 14 (Gate.configure for 1 to 3, Gate.execute for 4 to 14). Each git command on the private
 clone runs with every GIT_* variable removed, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and the -c settings of CLONE_CONFIG; each
-on the real repository with every GIT_* variable removed and core.hooksPath=/dev/null. A fresh clone is checked with the clean check of
-spec 6.5, never by the exit status of git checkout (which can report success for a blob it could not read). bwrap is started from this
-process's main thread (no thread is ever made), since its --die-with-parent follows the thread that started it. There is no step timeout
-(spec 14).
+on the real repository with every GIT_* variable removed and core.hooksPath=/dev/null. Every git command of the gate, of
+lib/check_record.py and of lib/gate_refs.py also has --no-replace-objects (git passes it on to the git processes it starts): a replace ref
+never makes git read another object for a commit, so the key, the subject and the trust set are those of the objects as stored. A
+repository with a graft file that is not empty (which changes the parents git reads, replace objects off or on) is refused with exit 2
+by every verb, as `feature finish` refuses it. A fresh clone is checked with the clean check of spec 6.5, never by the exit status of git
+checkout (which can report success for a blob it could not read). bwrap is started from this process's main thread (no thread is ever
+made), since its --die-with-parent follows the thread that started it. There is no step timeout (spec 14).
 
 Switches (tests only): QARGI_GATE_TEST_NO_OVERLAY=1 makes the overlay probe of lib/gate_sandbox.py fail, so a profile with an overlay bind
 is refused with exit 2 (no other bind is used in its place); QARGI_BWRAP names the bwrap to run."""
@@ -168,14 +171,15 @@ def kill_children():
 # ---- git ------------------------------------------------------------------------------------------------------------------------------
 
 def git(cwd, *args, clone=False, data=None):
-    """git with an argument list, every GIT_* variable removed; on the private clone also no global or system configuration and the -c
-    settings of spec 6.2, on the real repository core.hooksPath=/dev/null. -> (exit status, stdout bytes, stderr text)."""
+    """git with an argument list, every GIT_* variable removed and --no-replace-objects (the objects as stored); on the private
+    clone also no global or system configuration and the -c settings of spec 6.2, on the real repository core.hooksPath=/dev/null.
+    -> (exit status, stdout bytes, stderr text)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     env['LC_ALL'] = 'C'
     if clone:
         env['GIT_CONFIG_GLOBAL'] = '/dev/null'
         env['GIT_CONFIG_NOSYSTEM'] = '1'
-    argv = ['git', '-C', cwd] + (CLONE_CONFIG if clone else REAL_CONFIG) + list(args)
+    argv = ['git', '-C', cwd, '--no-replace-objects'] + (CLONE_CONFIG if clone else REAL_CONFIG) + list(args)
     try:
         p = subprocess.run(argv, input=data, stdin=None if data is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, env=env)
@@ -193,7 +197,9 @@ def git_ok(cwd, *args, clone=False):
 
 class Repo:
     """The real repository named by --repo (spec 2): its working tree (None when bare), its common git directory, its object directory, and a
-    read-only GitRepo of lib/check_record.py over it."""
+    read-only GitRepo of lib/check_record.py over it. Usage (exit 2, nothing written) for a repository with a graft file that is not
+    empty: a graft changes the parents git reads for a commit even with replace objects off, so the base and the trust set it would give
+    are not the stored commit's."""
 
     def __init__(self, path):
         if not path or not os.path.isdir(path):
@@ -215,6 +221,14 @@ class Repo:
             else os.path.join(self.common, 'objects')
         self.source = self.top or self.common        # what the private clone is made from
         self.gr = CR.GitRepo(self.path)
+        try:
+            graft = self.gr.graft_file()
+        except CR.UsageError as e:
+            raise Usage(str(e))
+        if graft:
+            raise Usage('%s has a graft file that is not empty (%s): a graft changes the parents git reads for a commit, so this '
+                        'repository cannot be gated; remove the graft file (git replace --convert-graft-file turns it into replace '
+                        'refs, which the gate does not follow)' % (path, graft))
 
     def commit(self, rev):
         c = self.gr.commit(rev) if rev and not rev.startswith('-') else None

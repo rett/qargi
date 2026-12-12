@@ -114,9 +114,11 @@ Verification (spec 11)
   status_line(word, key=None) -> the last line of a verb (spec 13)
 
 Git (read only)
-  GitRepo(path)                              every call with -c core.hooksPath=/dev/null and no GIT_* variable (spec 6.2);
+  GitRepo(path)                              every call with -c core.hooksPath=/dev/null, no GIT_* variable of the caller (spec 6.2)
+                                             and --no-replace-objects (the objects as stored: no replace ref is followed);
                                              .object_format() .commit(rev) .subject(commit) .trust(rev) .tree_files(rev)
-                                             .first_root(rev) .mirror(rev) .ci(commit, digest, env, target=None, ref=None)"""
+                                             .first_root(rev) .mirror(rev) .ci(commit, digest, env, target=None, ref=None)
+                                             .graft_file() (a graft file that is not empty, which ci refuses)"""
 import base64, binascii, collections, datetime, errno, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1915,7 +1917,11 @@ def status_line(word, key=None):
 
 class GitRepo:
     """Read-only access to a repository's objects: every call has -c core.hooksPath=/dev/null and runs with every GIT_* variable
-    removed (spec 6.2), with an argument list and a timeout."""
+    removed (spec 6.2), with an argument list and a timeout. Every call has --no-replace-objects (whatever the caller's environment
+    held, as GIT_NO_REPLACE_OBJECTS is one of the variables removed): a replace ref refs/replace/C never makes git read another
+    commit, tree or blob for C, and a key, a subject, a trust set and a mirror are always read from the objects as stored. A graft
+    file changes the parents git reads for a commit whatever that setting says; graft_file() finds one, and the gate (lib/gate.py)
+    and ci() refuse a repository that has one."""
 
     TIMEOUT = 60
 
@@ -1927,11 +1933,28 @@ class GitRepo:
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
         env['LC_ALL'] = 'C'
         try:
-            p = subprocess.run(['git', '-C', self.path, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + list(args),
+            p = subprocess.run(['git', '-C', self.path, '--no-replace-objects', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
+                               + list(args),
                                input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=self.TIMEOUT)
         except (OSError, subprocess.TimeoutExpired) as e:
             return 127, b'', str(e).encode()
         return p.returncode, p.stdout, p.stderr
+
+    def graft_file(self):
+        """The repository's graft file (git rev-parse --git-path info/grafts: the common git directory's, as no GIT_GRAFT_FILE reaches
+        git) when it is there and is not an empty regular file, else None. UsageError when its place cannot be read."""
+        rc, out, err = self.run('rev-parse', '--path-format=absolute', '--git-path', 'info/grafts')
+        path = out.decode('utf-8', 'surrogateescape').strip()
+        if rc != 0 or not path:
+            raise UsageError('where the graft file of %s is cannot be read: %s' % (self.path, err.decode(errors='replace').strip()
+                                                                                    or 'exit status %d' % rc))
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return path
+        return None if stat.S_ISREG(st.st_mode) and st.st_size == 0 else path
 
     def object_format(self):
         if self._fmt is None:
@@ -2034,6 +2057,10 @@ class GitRepo:
     def ci(self, commit, digest, env, target=None, ref=None):
         """CI acceptance (spec 11.4) of COMMIT against the record ref (default refs/check-record/1/<tree>) as this repository holds
         it -> (CiResult, tree, base). The trust set is read from target, else the commit's first parent; never an override."""
+        g = self.graft_file()
+        if g:
+            raise UsageError('%s has a graft file that is not empty (%s): a graft changes the parents git reads for a commit, so no '
+                             'commit of it is accepted' % (self.path, g))
         c = self.commit(commit)
         if c is None:
             raise UsageError('%s is not a commit' % commit)

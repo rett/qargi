@@ -775,6 +775,50 @@ class TrustSet(unittest.TestCase):
         self.assertFalse(ok)
 
 
+class StoredObjects(unittest.TestCase):
+    """GitRepo reads the objects as stored: a replace ref (of a commit, a tree or a blob) is never followed, whatever the caller's
+    GIT_NO_REPLACE_OBJECTS says, and a graft file that is not empty is found and refused by ci."""
+
+    def setUp(self):
+        self.w = World(self)
+
+    def test_a_replace_ref_is_not_followed(self):
+        w = self.w
+        stored = w.git.subject(w.s1)
+        self.assertEqual(stored[1:], (w.tree_of(w.s1), [w.b0]))
+        other = w.commit({'other.txt': b'other\n'}, [], 'X')                       # another tree, no parent
+        git(w.repo, 'replace', w.s1, other)
+        self.assertEqual(git(w.repo, 'rev-parse', w.s1 + '^{tree}'), w.tree_of(other))   # plain git follows it
+        for caller in ({}, {'GIT_NO_REPLACE_OBJECTS': ''}, {'GIT_REPLACE_REF_BASE': 'refs/replace/'}):
+            with self.subTest(caller=caller), mock.patch.dict(os.environ, caller):
+                self.assertEqual(w.git.subject(w.s1), stored)
+        # the trusted revision: its commit replaced by one without a trust set, then the envs blob replaced by other bytes
+        envs = git(w.repo, 'rev-parse', w.b0 + ':.check-record/envs')
+        git(w.repo, 'replace', w.b0, w.r0)
+        git(w.repo, 'replace', envs, git(w.repo, 'hash-object', '-w', '--stdin', data=b'other\n'))
+        self.assertEqual(w.trust(w.b0).envs, {'none', 'abc123def456'})
+        self.assertIn('a.txt', w.git.tree_files(w.s1))
+
+    def test_a_graft_file(self):
+        w = self.w
+        gf = os.path.join(w.repo, '.git', 'info', 'grafts')
+        self.assertIsNone(w.git.graft_file())                                       # none there
+        write(gf, b'')
+        self.assertIsNone(w.git.graft_file())                                       # an empty one grafts nothing
+        write(gf, ('%s %s\n' % (w.s1, w.b1)).encode())
+        self.assertEqual(w.git.graft_file(), gf)
+        with self.assertRaises(C.UsageError) as c:
+            w.git.ci(w.s1, w.private.digest, 'none')
+        self.assertIn('graft file', str(c.exception))
+        os.unlink(gf)
+        os.makedirs(gf)
+        self.assertEqual(w.git.graft_file(), gf)                                    # not a regular file: refused as well
+        os.rmdir(gf)
+        with mock.patch.dict(os.environ, {'GIT_GRAFT_FILE': os.path.join(w.tmp, 'g')}):
+            write(os.path.join(w.tmp, 'g'), ('%s\n' % w.s1).encode())
+            self.assertIsNone(w.git.graft_file())                                   # the caller's GIT_GRAFT_FILE never reaches git
+
+
 # ======================================================================================================== the ledger (spec 9)
 
 class LedgerChain(unittest.TestCase):
