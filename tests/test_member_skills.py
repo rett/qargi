@@ -1171,7 +1171,7 @@ class MemberSkills(unittest.TestCase):
 
     def shown_scratch(self, runtime):
         """A scratch directory for a run of the shipped runtime that its sandbox does not hide from the member (dispatch.hidden_paths: /dev
-        for codex, which refuses a read-only run there). The test's root lies under TMPDIR, which may be such a place (/dev/shm); then a
+        for codex, which refuses a read-only run there). The test's root lies under TMPDIR, which may be such a place (a tmpfs under /dev); then a
         directory under the test's HOME, when that is not hidden either; else the test is skipped, saying why."""
         with open(ROOT / 'lib/providers' / (runtime + '.json'), encoding='utf-8') as f:
             disp = json.load(f)['dispatch']
