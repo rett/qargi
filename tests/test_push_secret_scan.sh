@@ -2,7 +2,8 @@
 # The verbs that push commits outside a finish run the secret scan of what the push sends right before it and refuse on anything but a pass
 # (lib/gitflow.sh push_secret_scan, push-secret-scan): the push of a feature branch under branches.push_features (feature start, merge, sync), release
 # push (and release fix --push, which is release push). The range starts at the tip origin has for the branch, asked live, else at origin's tip of
-# the branch it was cut from, else it is the whole history of the head (the root commit included). A planted key refuses with the verdict line and
+# the branch it was cut from, else it is the whole history of the head (the root commit included); with a push address that is not the fetch address
+# (remote.origin.pushurl) those tips are asked at the push address, and one that cannot be asked gives the whole history. A planted key refuses with the verdict line and
 # never its bytes, and nothing is pushed; a clean push goes on. Every key is made at test time (ssh-keygen): this file holds no secret.
 # Hermetic: a scratch HOME and configuration (an empty allowlist), bare origins, a gh stub. Needs gitleaks on PATH. Run: tests/test_push_secret_scan.sh
 set -u
@@ -73,6 +74,39 @@ out=$($F start two 2>&1); rc=$?
 [ $rc = 1 ] && refused push-secret-scan "feature start" "$out" && [ "$(rev "$O" feature/two)" = none ] && [ "$(rev "$R" feature/two)" != none ] \
   && grep -q "sends (${d:0:12}\.\.[0-9a-f]\{12\}) did not pass: .*private-key id_dev " <<<"$out" \
   && ok "feature start: a new branch is scanned from origin's develop, and a key on develop here that origin lacks refuses its push" || no "start from develop: rc=$rc $out"
+
+# --- a push address that is not the fetch address (remote.origin.pushurl): the range starts at what the repository pushed to has, asked there
+R4=$T/pu; O4=$T/pu-fetch.git; P4=$T/pu-push.git; git init -q -b master "$R4"; git init -q --bare "$O4"; git init -q --bare "$P4"
+echo 0.1.0 > "$R4/VERSION"; printf '# Changelog\n\n## [Unreleased]\n' > "$R4/CHANGELOG.md"
+git -C "$R4" add -A && git -C "$R4" commit -q -m one && git -C "$R4" branch develop && git -C "$R4" remote add origin "$O4" && git -C "$R4" push -q origin master develop
+git -C "$R4" push -q "$P4" master develop
+git -C "$R4" checkout -q -b parked
+project pu "$R4" '{"push_features":"always"}'
+out=$(QARGI_PROJECT=pu $F start one 2>&1) || no "feature start in pu: $out"
+plant "$R4" feature/one id_pu; git -C "$R4" push -q origin feature/one   # the fetch repository has the key; the push repository has no feature/one
+git -C "$R4" config remote.origin.pushurl "$P4"
+d=$(rev "$P4" develop)
+task "$R4" agent/pu1 develop pu1
+out=$(QARGI_PROJECT=pu $F merge one agent/pu1 2>&1); rc=$?
+[ $rc = 1 ] && refused push-secret-scan "feature merge" "$out" && [ "$(rev "$P4" feature/one)" = none ] \
+  && grep -q "sends (${d:0:12}\.\.[0-9a-f]\{12\}) did not pass: secret-scan fail [0-9]* commits, 0 allowed, 1 not allowed: private-key id_pu " <<<"$out" && nokey "$out" \
+  && ok "with a push address that is not the fetch address the push range starts at what the push address has (its develop), so a key the fetch address already has is scanned and refused" \
+  || no "pushurl range: rc=$rc $out"
+# a push address that cannot be asked: the whole history of the head is scanned
+git -C "$R4" config remote.origin.pushurl "$T/no-such.git"
+root=$(rev "$R4" master)
+task "$R4" agent/pu2 develop pu2
+out=$(QARGI_PROJECT=pu $F merge one agent/pu2 2>&1); rc=$?
+[ $rc = 1 ] && refused push-secret-scan "feature merge" "$out" && grep -q "sends (${root:0:12}\.\.[0-9a-f]\{12\}) did not pass: .*private-key id_pu " <<<"$out" \
+  && ok "a push address that cannot be asked scans the whole history of the head" || no "pushurl unreachable: rc=$rc $out"
+# once the push address has the branch with the key, the range starts there: only the new merges are scanned, they pass and the push goes there
+git -C "$R4" config remote.origin.pushurl "$P4"
+k=$(rev "$O4" feature/one); git -C "$R4" push -q "$P4" "$k:refs/heads/feature/one"
+task "$R4" agent/pu3 develop pu3
+out=$(QARGI_PROJECT=pu $F merge one agent/pu3 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$P4" feature/one)" = "$(rev "$R4" feature/one)" ] && [ "$(rev "$O4" feature/one)" = "$k" ] \
+  && grep -q "^qargi: secret scan of the commits for feature/one (${k:0:12}\.\.[0-9a-f]\{12\}): secret-scan pass " <<<"$out" \
+  && ok "the push address's own tip of the branch starts the range, and the clean merges reach the push address only" || no "pushurl clean: rc=$rc $out"
 
 # --- the whole history: origin has none of the branches, and the key is in the root commit
 R2=$T/fresh; O2=$T/fresh.git; git init -q -b master "$R2"; git init -q --bare "$O2"
