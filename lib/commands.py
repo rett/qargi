@@ -2181,7 +2181,12 @@ COMMANDS = {
                  "(GIT_NO_REPLACE_OBJECTS=1), so a replace ref cannot change the commits, parents or blobs it reads. Commits are scanned in a bare clone made with --shared in that "
                  "directory, so no file of a work tree and no configuration of the repository takes part; a tree is scanned in place, and a tree with a "
                  ".gitleaksignore at its top fails without a scan, since gitleaks would honour it. In tree mode a path under DIR that cannot be read (a directory that cannot be listed, a file "
-                 "that cannot be opened) fails the scan and is named, since gitleaks passes over it with no error; symbolic links are not followed and other kinds of file are not opened, as gitleaks reads none of them. A repository with a graft file that is not empty "
+                 "that cannot be opened) fails the scan and is named, since gitleaks passes over it with no error; symbolic links are not followed and other kinds of file are not opened, as gitleaks reads none of them. "
+                 "A file under DIR that gitleaks dir passes over unread although it can read it, again with no error, fails the scan too, named with the reason: "
+                 "a file whose name holds an extension an archive format claims (.tar, .zip, .gz, .bz2, .xz, .zst, .7z, .rar, .br, .lz4, .sz, .s2 or .zz anywhere "
+                 "in it, or the extension .lz or .mz), and a file whose first bytes, or the first bytes of a chunk gitleaks reads before the first newline, are "
+                 "those of an application type (a PDF, a zip, a gzip, an executable, a font, an office document, ...), whatever its name, a text file that starts "
+                 "as one does included. The scan of the commits that hold such a file (--range, --commit) reads it as text. A repository with a graft file that is not empty "
                  "(.git/info/grafts, or the one in the common git directory) fails the scan of commits, --range and --commit, without a scan, since a graft changes the parents git reads and could hide an octopus merge. A merge commit is read as its remerge diff (git log "
                  "--diff-merges=remerge, git 2.36 or later; an older git, or one whose version cannot be read, fails the scan of commits): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file added "
                  "while the merge was open, so content that exists only in a merge is scanned; the commits it brings in are scanned in a range that holds them, "
@@ -2204,7 +2209,7 @@ COMMANDS = {
                  "'secret-scan fail N commits, K allowed, U not allowed: RULE FILE COMMIT LINE; ...', or 'secret-scan fail: REASON' when the scan did not run "
                  "or its result cannot be trusted. A finding is never shown with its secret. Exit 0 pass; 1 fail: a finding that is not allowed, gitleaks missing "
                  "from PATH (a scan that did not run is a fail, never a skip), a gitleaks error, anything on its standard error or a report that cannot be read, "
-                 "a git older than 2.36 or a git log that fails, a graft file, a path of a tree that cannot be read, an allowlist that cannot be read "
+                 "a git older than 2.36 or a git log that fails, a graft file, a path of a tree that cannot be read or that gitleaks dir passes over unread, an allowlist that cannot be read "
                  "or is malformed, or a key entry whose file no longer matches its fingerprint or sha256; 2 a wrong call (no mode or two, a revision or a "
                  "directory that does not exist). It only reads: a member may run it; a member's guard refuses a write in CONF/secret-scan, so a member cannot allow its own finding."),
         "scripts": ["secret_scan.py"],
