@@ -20,7 +20,7 @@ packs/skills/keep-a-changelog/SKILL.md 343 # lowered: concise evidence-based com
 packs/skills/qargi-contributing/SKILL.md 77 # lowered: the commit-message and stash lines live in the contract only
 packs/skills/release-docs-review/SKILL.md 249 # raised: inspect complete shared help topics and exit-status sections after independent review found residual global claims
 packs/skills/review-findings/SKILL.md 215 # raised: require evidence-based cohesion review, supporting tests/docs/changelog, buildable boundaries, one patch per actual commit and independent source acceptance while retaining every finding obligation
-packs/skills/secrets-scan/SKILL.md 93
+packs/skills/secrets-scan/SKILL.md 103 # raised: the pack names the required qargi secret-scan command and the failed-check, never-print and never-allowlist rulings, replacing the optional-scanner lines
 packs/skills/shellcheck-gate/SKILL.md 358 # raised: two lines of guidance (a disable names the shellcheck version that introduced the code; the project's own lint severity wins); for the lead's review
 packs/skills/skill-authoring/SKILL.md 563
 provision/templates/base-system.md 89
