@@ -186,8 +186,38 @@
               "additionalProperties": false,
               "properties": {
                 "format": {"enum": ["text", "jsonl"]},
-                "usage": {"$ref": "#/$defs/usage"}
+                "usage": {"$ref": "#/$defs/usage"},
+                "commands": {
+                  "description": "the evidence rule (jsonl only): how to read, from the lines of OUT/transcript, the runtime's own record of each command a member ran, so that what a report says was run can be held against it (provider.command_events reads it; qargi local run does not). select: a map from a JSON pointer to the value that picks a line (every one must match), the record of one command that has ended. command, output and exit: JSON pointers to the command's text, its captured output and its exit status. status: a map of exactly one JSON pointer to the value that says the command ran to its end (another value: it did not, as when it failed or was refused). wrapper: the shell the runtime wraps each command in, so the command the member ran is what is left once it is removed: the text of command is split into words as a POSIX shell splits them (quotes and backslashes, no expansion), and when that gives exactly three words, the first a shell named in shells (by its last path component) and the second one of flags, the command is the third word; a text of another form, or one that does not split, is the command as it stands (absent wrapper: always). note: what the rule is known from. The rule reads what the runtime says it ran; it is not an independent trace.",
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["select", "command", "output", "exit", "status"],
+                  "properties": {
+                    "select": {"type": "object", "minProperties": 1},
+                    "command": {"type": "string"},
+                    "output": {"type": "string"},
+                    "exit": {"type": "string"},
+                    "status": {"type": "object", "minProperties": 1},
+                    "wrapper": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["split", "shells", "flags"],
+                      "properties": {
+                        "split": {"enum": ["posix"]},
+                        "shells": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$"}},
+                        "flags": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^-[A-Za-z]{1,8}$"}}
+                      }
+                    },
+                    "note": {"type": "string", "minLength": 1}
+                  }
+                }
               }
+            },
+            "version_argv": {
+              "description": "mode command only: the arguments that make the runtime's client print its version, given to the runtime's own command (dispatch.argv[0], found on PATH as a run finds it) with no shell, no prompt and no placeholder, so the version is that of the client a run starts and no other executable is named: the approval of that one covers it. The first line it prints is the client's name and version (NAME VERSION), the form of a capability cell's qualified_with, which a check of the installed client compares it with (built later). It does not start with the command itself. Absent or null: the version is not asked.",
+              "type": ["array", "null"],
+              "minItems": 1,
+              "items": {"type": "string", "pattern": "^[ -~]{1,200}$"}
             }
           },
           "description": "how a member is started: in the lead's own session, as a command line, or through the adapter (built later). In the argv of mode command, {final_message} is the file the runtime is told to write the member's last message to: a file of a directory of the run made new for each run (RUN/final.XXXXXXXXXXXX/message.md), never one of OUT. When the process has ended qargi local run takes it only as a regular file with one name, of text, at most 1 MiB (never following a link or waiting on a pipe) and publishes it as OUT/report.md by renaming a new file over that name; the report of an earlier run is set aside as OUT/report.md.previous before the member starts and stays there when the run publishes none."
@@ -332,7 +362,17 @@
         "value": {"enum": ["yes", "partial", "no"]},
         "verified_on": {"$ref": "#/$defs/date"},
         "source": {"type": "string"},
-        "note": {"type": "string"}
+        "note": {"type": "string"},
+        "qualified_with": {
+          "description": "the client the dated evidence of this claim was seen with, as the client's version line names it (dispatch.version_argv prints NAME VERSION): client, the name, and version, the version. It needs verified_on, since a claim no check dated was qualified with nothing. Absent or null: not recorded.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["client", "version"],
+          "properties": {
+            "client": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$"},
+            "version": {"type": "string", "pattern": "^[0-9][0-9A-Za-z.+-]{0,63}$"}
+          }
+        }
       }
     },
     "link": {

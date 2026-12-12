@@ -3716,6 +3716,221 @@ class OutputUsage(unittest.TestCase):
         self.assertTrue(any("resources.transcripts.usage.tokens: 'message/usage' is not a JSON pointer" in m for m in fails(d, "claude-code")), fails(d, "claude-code"))
 
 
+def cx_event(command, output="", code=0, status="completed", kind="item.completed", item_type="command_execution"):
+    """One line of a synthetic codex exec --json transcript: the record of a command (no real transcript is read)."""
+    return json.dumps({"type": kind, "item": {"id": "item_1", "type": item_type, "command": command, "aggregated_output": output,
+                                              "exit_code": code, "status": status}})
+
+
+class EvidenceRule(unittest.TestCase):
+    """dispatch.output.commands: the evidence rule, how the runtime's own record of each command a member ran is read from its JSON lines (select,
+    command, output, exit, status, and the shell it wraps a command in), and provider.command_events, which reads a transcript with it."""
+
+    RULE = {"select": {"/type": "item.completed", "/item/type": "command_execution"}, "command": "/item/command", "output": "/item/aggregated_output",
+            "exit": "/item/exit_code", "status": {"/item/status": "completed"}, "wrapper": {"split": "posix", "shells": ["bash"], "flags": ["-lc"]}}
+
+    def with_rule(self, rule, fmt="jsonl"):
+        return fake_runtime(dispatch={"mode": "command", "argv": ["fakecli", "run"], "prompt": {"via": "stdin"}, "output": {"format": fmt, "commands": rule}})
+
+    def test_codex_declares_the_rule_its_transcripts_were_counted_with_and_it_passes(self):
+        cx = shipped("codex.json")
+        rule = cx["dispatch"]["output"]["commands"]
+        self.assertEqual({k: v for k, v in rule.items() if k != "note"}, self.RULE)
+        self.assertIn("14480", rule["note"])                                                  # what the rule is known from
+        self.assertIn("not an independent trace", rule["note"])
+        self.assertEqual(P.output_commands_problems(cx["dispatch"]["output"], shape=True), [])
+        self.assertEqual(fails(cx, "codex"), [])
+
+    def test_a_rule_passes_with_and_without_a_wrapper(self):
+        for rule in (self.RULE, {k: v for k, v in self.RULE.items() if k != "wrapper"}, dict(self.RULE, note="seen in a fixture")):
+            with self.subTest(rule=rule):
+                self.assertEqual([m for m in fails(self.with_rule(rule), "fakecli") if "output" in m], [])
+                self.assertEqual(P.output_commands_problems({"format": "jsonl", "commands": rule}, shape=True), [])
+        self.assertEqual(P.output_commands_problems({"format": "jsonl"}, shape=True), [])     # a runtime may declare none
+        self.assertEqual(P.output_commands_problems({"format": "jsonl", "commands": None}, shape=True), [])
+
+    def test_each_malformed_rule_is_refused_naming_the_key(self):
+        drop = lambda k: {x: v for x, v in self.RULE.items() if x != k}                     # noqa: E731
+        cases = (
+            (drop("select"), "dispatch.output.commands: missing required property 'select'"),
+            (drop("command"), "dispatch.output.commands: missing required property 'command'"),
+            (drop("output"), "dispatch.output.commands: missing required property 'output'"),
+            (drop("exit"), "dispatch.output.commands: missing required property 'exit'"),
+            (drop("status"), "dispatch.output.commands: missing required property 'status'"),
+            (dict(self.RULE, extra=1), "dispatch.output.commands.extra: additional property is not allowed"),
+            (dict(self.RULE, select={}), "dispatch.output.commands.select"),
+            (dict(self.RULE, select="item.completed"), "dispatch.output.commands.select"),
+            (dict(self.RULE, select={"type": "item.completed"}), "dispatch.output.commands.select: 'type' is not a JSON pointer"),
+            (dict(self.RULE, select={"/type": ["item.completed"]}), "dispatch.output.commands.select: '/type' is not a JSON pointer to a text"),
+            (dict(self.RULE, select={"/type": None}), "dispatch.output.commands.select: '/type' is not a JSON pointer to a text"),
+            (dict(self.RULE, command="item/command"), "dispatch.output.commands.command: 'item/command' is not a JSON pointer"),
+            (dict(self.RULE, command="/"), "dispatch.output.commands.command: '/' is not a JSON pointer"),
+            (dict(self.RULE, output="/item//out"), "dispatch.output.commands.output: '/item//out' is not a JSON pointer"),
+            (dict(self.RULE, exit=0), "dispatch.output.commands.exit"),
+            (dict(self.RULE, status={}), "dispatch.output.commands.status"),
+            (dict(self.RULE, status="/item/status"), "dispatch.output.commands.status"),
+            (dict(self.RULE, status={"/item/status": "completed", "/item/done": True}), "dispatch.output.commands.status: names 2 pointers; exactly one"),
+            (dict(self.RULE, status={"item/status": "completed"}), "dispatch.output.commands.status: 'item/status' is not a JSON pointer"),
+            (dict(self.RULE, wrapper="bash -lc"), "dispatch.output.commands.wrapper"),
+            (dict(self.RULE, wrapper={"split": "posix", "shells": ["bash"]}), "dispatch.output.commands.wrapper: missing required property 'flags'"),
+            (dict(self.RULE, wrapper={"split": "posix", "flags": ["-c"]}), "dispatch.output.commands.wrapper: missing required property 'shells'"),
+            (dict(self.RULE, wrapper={"shells": ["bash"], "flags": ["-c"]}), "dispatch.output.commands.wrapper: missing required property 'split'"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], split="bash")), "dispatch.output.commands.wrapper.split"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], shells=[])), "dispatch.output.commands.wrapper.shells"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], shells=["/usr/bin/bash"])), "dispatch.output.commands.wrapper.shells"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], shells=["bash", "bash"])), "dispatch.output.commands.wrapper.shells"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], flags=["c"])), "dispatch.output.commands.wrapper.flags"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], flags=["-c", "-c"])), "dispatch.output.commands.wrapper.flags"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], quote="'")), "dispatch.output.commands.wrapper.quote: additional property is not allowed"),
+            (dict(self.RULE, note=""), "dispatch.output.commands.note"),
+        )
+        for rule, needle in cases:
+            with self.subTest(needle=needle):
+                f = fails(self.with_rule(rule), "fakecli")
+                self.assertTrue(any(needle in m for m in f), f)
+                got = P.output_commands_problems({"format": "jsonl", "commands": rule}, shape=True)        # what a reader without the schema asks
+                self.assertTrue(any(needle.split(":")[0] in m for m in got), got)
+        self.assertTrue(any("dispatch.output.commands: 'bash' is not an object" in m
+                            for m in P.output_commands_problems({"format": "jsonl", "commands": "bash"}, shape=True)))
+        self.assertTrue(any(m.startswith("dispatch.output.commands") for m in fails(self.with_rule("bash"), "fakecli")))
+
+    def test_the_rule_reads_json_lines_only(self):
+        for fmt in ("text", None):
+            with self.subTest(fmt=fmt):
+                out = {"commands": self.RULE} if fmt is None else {"format": fmt, "commands": self.RULE}
+                needle = "dispatch.output.commands: the commands are read from JSON lines, so dispatch.output.format must be jsonl"
+                self.assertTrue(any(needle in m for m in P.output_commands_problems(out)))
+                self.assertTrue(any(needle in m for m in fails(fake_runtime(dispatch={"mode": "command", "argv": ["fakecli"], "prompt": {"via": "stdin"}, "output": out}), "fakecli")))
+
+    def test_command_events_reads_each_record_the_rule_picks_and_unwraps_the_shell(self):
+        lines = [
+            json.dumps({"type": "thread.started", "thread_id": "t"}),
+            cx_event("/usr/bin/bash -lc 'cat /run/home/.codex/skills/p/ref/part.txt'", kind="item.started", code=None, status="in_progress"),
+            cx_event("/usr/bin/bash -lc 'cat /run/home/.codex/skills/p/ref/part.txt'", output="L3\n"),
+            "not json",
+            json.dumps(["a", "list"]),
+            cx_event("/usr/bin/bash -lc 'grep -r x .'", output="", code=1, status="failed"),
+            cx_event("hello", item_type="agent_message"),
+            cx_event("bash -lc \"printf '%s\\n' it\"", output="it\n"),
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1}}),
+        ]
+        ev = P.command_events(self.RULE, lines)
+        self.assertEqual([(e["line"], e["command"], e["output"], e["exit"], e["completed"]) for e in ev],
+                         [(3, "cat /run/home/.codex/skills/p/ref/part.txt", "L3\n", 0, True),
+                          (6, "grep -r x .", "", 1, False),
+                          (8, "printf '%s\\n' it", "it\n", 0, True)])
+        self.assertEqual(ev[0]["raw"], "/usr/bin/bash -lc 'cat /run/home/.codex/skills/p/ref/part.txt'")   # the recorded text is kept beside it
+
+    def test_a_text_not_of_the_wrapper_form_is_the_command_as_it_stands(self):
+        cases = (
+            ("cat /x", "cat /x"),                                                            # not wrapped
+            ("/usr/bin/zsh -lc 'cat /x'", "/usr/bin/zsh -lc 'cat /x'"),                       # a shell the rule does not name
+            ("/usr/bin/bash -c 'cat /x'", "/usr/bin/bash -c 'cat /x'"),                       # a flag the rule does not name
+            ("/usr/bin/bash -lc 'cat /x' extra", "/usr/bin/bash -lc 'cat /x' extra"),         # four words
+            ("/usr/bin/bash -lc 'cat /x", "/usr/bin/bash -lc 'cat /x"),                       # does not split
+            ("/usr/bin/bash -lc 'cat /x; rm -f y'", "cat /x; rm -f y"),                        # the whole script, never its first command
+            ("/usr/bin/bash -lc 'it'\\''s'", "it's"),                                          # quoting as the shell reads it
+            ("/usr/bin/bash -lc 'cat /x' # c", "/usr/bin/bash -lc 'cat /x' # c"),             # a comment is a word here
+        )
+        for text, want in cases:
+            with self.subTest(text=text):
+                self.assertEqual(P.unwrap_command(self.RULE, text), want)
+        bare = {k: v for k, v in self.RULE.items() if k != "wrapper"}
+        self.assertEqual(P.unwrap_command(bare, "/usr/bin/bash -lc 'cat /x'"), "/usr/bin/bash -lc 'cat /x'")   # no wrapper: never unwrapped
+        self.assertIsNone(P.unwrap_command(self.RULE, None))
+
+    def test_a_value_of_another_kind_or_not_there_is_none_and_a_select_value_matches_by_kind(self):
+        rec = {"type": "item.completed", "item": {"type": "command_execution", "command": ["cat", "/x"], "aggregated_output": 5, "exit_code": True, "status": "completed"}}
+        (e,) = P.command_events(self.RULE, [json.dumps(rec)])
+        self.assertEqual((e["raw"], e["command"], e["output"], e["exit"], e["completed"]), (None, None, None, None, True))
+        rec["item"].pop("status")
+        self.assertFalse(P.command_events(self.RULE, [json.dumps(rec)])[0]["completed"])
+        one = dict(self.RULE, select={"/kind": 1})
+        self.assertEqual(len(P.command_events(one, [json.dumps({"kind": 1})])), 1)
+        self.assertEqual(P.command_events(one, [json.dumps({"kind": True}), json.dumps({"kind": 1.0}), json.dumps({"kind": "1"}), json.dumps({})]), [])
+        self.assertEqual(P.command_events(dict(self.RULE, select={}), [cx_event("cat /x")]), [])     # a rule that picks nothing reads nothing
+        self.assertEqual(P.command_events(None, [cx_event("cat /x")]), [])
+        listed = dict(self.RULE, select={"/items/1/kind": "c"}, command="/items/1/cmd")
+        self.assertEqual(P.command_events(listed, [json.dumps({"items": [{}, {"kind": "c", "cmd": "ls"}]})])[0]["command"], "ls")   # an index in a pointer
+
+
+class VersionAndQualification(unittest.TestCase):
+    """dispatch.version_argv (how the runtime's client is asked for its version: the runtime's own command, no placeholder) and qualified_with of a
+    claim cell (the client and version its dated evidence was seen with)."""
+
+    def runtime_with(self, va, mode="command", caps=None):
+        d = fake_runtime(dispatch={"mode": mode, "argv": ["fakecli", "run"], "prompt": {"via": "stdin"}, "output": {"format": "text"}, "version_argv": va})
+        if caps is not None:
+            d["capabilities"] = caps
+        return d
+
+    def test_codex_asks_its_own_command_for_its_version_and_qualifies_no_claim_yet(self):
+        cx = shipped("codex.json")
+        self.assertEqual(cx["dispatch"]["version_argv"], ["--version"])                     # given to dispatch.argv[0]: codex --version
+        self.assertEqual(P.version_argv_problems(cx["dispatch"]), [])
+        self.assertEqual({c for c, cl in cx["capabilities"].items() if "qualified_with" in cl}, set())   # set with the dated skills claim, not before
+        for d in (CODE, PLATFORM):
+            self.assertNotIn("version_argv", d.get("dispatch") or {})
+
+    def test_a_version_command_passes_and_each_wrong_one_is_refused(self):
+        """version_argv holds only the arguments: the command is the runtime's own (dispatch.argv[0]), so no other executable can be named."""
+        for va in (["--version"], ["version", "--short"], None):
+            with self.subTest(va=va):
+                self.assertEqual([m for m in fails(self.runtime_with(va), "fakecli") if "version_argv" in m], [])
+        cases = (
+            (["fakecli", "--version"], "dispatch.version_argv: starts with the runtime's command 'fakecli'; it holds only the arguments"),
+            (["/usr/bin/fakecli", "--version"], "starts with the runtime's command '/usr/bin/fakecli'"),
+            (["--v={model}"], "dispatch.version_argv: '--v={model}' holds a placeholder"),
+            (["{clone}"], "holds a placeholder"),
+            ([], "dispatch.version_argv"),
+            ("--version", "dispatch.version_argv"),
+            ([5], "dispatch.version_argv"),
+            (["a\nb"], "dispatch.version_argv"),
+            ([""], "dispatch.version_argv"),
+        )
+        for va, needle in cases:
+            with self.subTest(va=va):
+                f = fails(self.runtime_with(va), "fakecli")
+                self.assertTrue(any(needle in m for m in f), f)
+                self.assertTrue(any(needle.split(":")[0] in m for m in P.version_argv_problems({"mode": "command", "argv": ["fakecli"], "version_argv": va})))
+        f = fails(self.runtime_with(["--version"], mode="in-session"), "fakecli")
+        self.assertTrue(any("dispatch.version_argv: only a runtime that qargi local run starts" in m for m in f), f)
+        self.assertTrue(any("the runtime has no command of its own (dispatch.argv[0])" in m for m in P.version_argv_problems({"mode": "command", "version_argv": ["--version"]})))
+
+    def test_qualified_with_names_the_client_and_version_of_a_dated_claim(self):
+        q = {"client": "fakecli-cli", "version": "0.174.0"}
+        ok = {"skills": {"value": "yes", "verified_on": "2026-12-12", "source": "s", "qualified_with": q}, "mcp": {"value": "yes", "qualified_with": None}}
+        self.assertEqual([m for m in fails(self.runtime_with(None, caps=ok), "fakecli") if "qualified_with" in m], [])
+        self.assertEqual(P.qualified_problems(ok, shape=True), [])
+        for v in ("1", "0.174.0-alpha.2", "2.1.0+build.5"):
+            self.assertEqual(P.qualified_problems({"skills": dict(ok["skills"], qualified_with={"client": "c", "version": v})}, shape=True), [], v)
+        cases = (
+            (dict(ok["skills"], verified_on=None), "capabilities.skills.qualified_with: needs verified_on"),
+            ({k: v for k, v in ok["skills"].items() if k != "verified_on"}, "capabilities.skills.qualified_with: needs verified_on"),
+            (dict(ok["skills"], qualified_with={"client": "fakecli-cli"}), "capabilities.skills.qualified_with: missing required property 'version'"),
+            (dict(ok["skills"], qualified_with={"version": "1.0"}), "capabilities.skills.qualified_with: missing required property 'client'"),
+            (dict(ok["skills"], qualified_with=dict(q, date="2026-12-12")), "capabilities.skills.qualified_with.date: additional property is not allowed"),
+            (dict(ok["skills"], qualified_with=dict(q, version="v0.174.0")), "capabilities.skills.qualified_with.version"),
+            (dict(ok["skills"], qualified_with=dict(q, version="0.174 .0")), "capabilities.skills.qualified_with.version"),
+            (dict(ok["skills"], qualified_with=dict(q, client="fake cli")), "capabilities.skills.qualified_with.client"),
+            (dict(ok["skills"], qualified_with=dict(q, client="")), "capabilities.skills.qualified_with.client"),
+            (dict(ok["skills"], qualified_with="fakecli-cli 0.174.0"), "capabilities.skills.qualified_with"),
+        )
+        for cell, needle in cases:
+            with self.subTest(needle=needle, cell=cell):
+                f = fails(self.runtime_with(None, caps={"skills": cell}), "fakecli")
+                self.assertTrue(any(needle in m for m in f), f)
+                self.assertTrue(any(needle.split(":")[0] in m for m in P.qualified_problems({"skills": cell}, shape=True)))
+
+    def test_an_extension_cell_is_held_to_the_same_rule(self):
+        ext = {"schema": 2, "kind": "extension", "extension": "fx", "extends": "fakecli", "provides": ["mcp"],
+               "adds": {"capabilities": {"mcp": {"value": "yes", "qualified_with": {"client": "fakecli-cli", "version": "1.0"}}}}}
+        f = [m for lvl, m in P.validate2(ext, "fx") if lvl == "fail"]
+        self.assertTrue(any("adds.capabilities.mcp.qualified_with: needs verified_on" in m for m in f), f)
+        ext["adds"]["capabilities"]["mcp"]["verified_on"] = "2026-12-12"
+        self.assertEqual([m for lvl, m in P.validate2(ext, "fx") if lvl == "fail" and "qualified_with" in m], [])
+
+
 class HiddenPaths(unittest.TestCase):
     """dispatch.hidden_paths: the places a runtime's sandbox hides from its member, and the run paths each class shows anyway. A run path the
     member of the class works with that lies there refuses the run (qargi local prepare and local run ask provider.hidden_run_paths)."""
