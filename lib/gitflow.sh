@@ -1296,10 +1296,20 @@ merge_draft_gate() {
   REFUSE_MORE=''
 }
 
-# secret_scan_base TIP_STATE TIP BEFORE -> the first commit of the range a finish scans for a branch it pushes: the tip origin has (TIP_STATE found, asked
+# secret_scan_base TIP_STATE TIP BEFORE [BRANCH] -> the first commit of the range a finish scans for a branch it pushes: the tip origin has (TIP_STATE found, asked
 # live with remote_tip right before, never fetched), when this repository has it; else BEFORE, the branch here before the merge (no origin, origin has
 # no such branch, or its tip is not here, when the push that would follow is refused anyway because origin holds a commit the merge does not).
+# When origin pushes elsewhere than it fetches (origin_push_differs: remote.origin.pushurl, url.X.pushInsteadOf), the tip the fetch address reports
+# says nothing of the repository the push goes to: with BRANCH the tip is asked there (push_tip) and used when every push address has it and this
+# repository has it; otherwise (no BRANCH, or a push address that lacks the branch or cannot be asked) it is empty, so the range is the whole
+# history of the new tip (secret_scan_check), a superset of what the push sends.
 secret_scan_base() {
+  if origin_push_differs; then
+    [ -n "${4:-}" ] || { printf '\n'; return 0; }
+    push_tip "$4"
+    if [ "$RSTATE" = found ] && g cat-file -e "$RTIP^{commit}" 2>/dev/null; then printf '%s\n' "$RTIP"; else printf '\n'; fi
+    return 0
+  fi
   if [ "$1" = found ] && g cat-file -e "$2^{commit}" 2>/dev/null; then printf '%s\n' "$2"; else printf '%s\n' "$3"; fi
 }
 # secret_scan_gate VERB LEFT BRANCH=A..B... -> refuses (finish-secret-scan, exit 1) unless the secret scan of each range passes: qargi secret-scan
