@@ -148,23 +148,10 @@ def descriptions(files):
             for p, (data, mode) in sorted(files.items())]
 
 
-def selection(project, role, runtime, comp=None):
-    """Read only. Full file identity is compared to the copy that passed review.
-
-    Compatibility uses the same declaration/evaluation rules as C.usable, on
-    bounded nofollow metadata. Tool packs stay with existing MCP policy.
-    """
-    conf = paths.conf()
-    comp = comp or P.compose(runtime, 'local', project)
-    dest = destination(comp)
+def linked(conf, project, role):
+    """The skill packs linked to the role (every scope that reaches it, less its packs_off), bounded before any pack is read."""
     entries = M.effective(conf, project, role)
     need(len(entries) <= MAX_ENTRIES, "too many links")
-    links_path = os.path.join(conf, 'packs', 'links.json')
-    links = M._load(links_path, 'pack links')['links'] if os.path.exists(links_path) else []
-    relevant = [x for x in links if M.reaches(x, project, role)]
-    answers = P.project_answers(project, conf)
-    off = ((answers.get('roles') or {}).get(role) or {}).get('packs_off', [])
-    packs, bodies, dirs, skipped = [], {}, [], []
     skills = []
     for entry in entries:
         kind, sep, name = entry.partition(':')
@@ -173,23 +160,57 @@ def selection(project, role, runtime, comp=None):
             continue
         skills.append(name)
     need(len(skills) <= MAX_SKILLS, 'too many skills')
-    budget = [0, 0]
+    return skills
+
+
+def pack_record(conf, name):
+    """(the bytes of the pack's record, the record, its compatible_providers): a bounded nofollow read; a malformed record or declaration refuses."""
     import attempts as A
+    fd = A.directory(os.path.join(conf, 'packs', 'skills', name), private_leaf=False)
+    try:
+        metadata = A.read_at(fd, '.pack.json', MAX_FILE)
+    finally:
+        os.close(fd)
+    try:
+        rec = json.loads(metadata)
+    except (ValueError, UnicodeError) as e:
+        raise Invalid('member skills: malformed pack record') from e
+    need(isinstance(rec, dict), 'malformed pack record')
+    declared = rec.get('compatible_providers')
+    need(packs_compat.problem(declared) is None, "invalid compatibility: " + name)
+    return metadata, rec, declared
+
+
+def compatible(declared, project, runtime):
+    """(ok, why): the one compatibility test of a member's selection. The declaration is matched against RUNTIME, the runtime the run is on,
+    never the project's own runtime: a run on another runtime than the project's own would otherwise get the packs written for that one
+    and lose its own. There is no fallback to the project's answers."""
+    need(isinstance(runtime, str) and packs_compat.NAME_RE.fullmatch(runtime), 'the run names no runtime to match packs against')
+    return packs_compat.evaluate(declared, None, project, ['local'], runtime=runtime)
+
+
+def selection(project, role, runtime, comp=None):
+    """Read only. Full file identity is compared to the copy that passed review.
+
+    Compatibility uses the same declaration/evaluation rules as C.usable, on
+    bounded nofollow metadata, matched against the run's runtime (compatible()).
+    Tool packs stay with existing MCP policy.
+    """
+    conf = paths.conf()
+    comp = comp or P.compose(runtime, 'local', project)
+    dest = destination(comp)
+    skills = linked(conf, project, role)
+    links_path = os.path.join(conf, 'packs', 'links.json')
+    links = M._load(links_path, 'pack links')['links'] if os.path.exists(links_path) else []
+    relevant = [x for x in links if M.reaches(x, project, role)]
+    answers = P.project_answers(project, conf)
+    off = ((answers.get('roles') or {}).get(role) or {}).get('packs_off', [])
+    packs, bodies, dirs, skipped = [], {}, [], []
+    budget = [0, 0]
     for name in skills:
         root = os.path.join(conf, 'packs', 'skills', name)
-        fd = A.directory(root, private_leaf=False)
-        try:
-            metadata = A.read_at(fd, '.pack.json', MAX_FILE)
-        finally:
-            os.close(fd)
-        try:
-            rec = json.loads(metadata)
-        except (ValueError, UnicodeError) as e:
-            raise Invalid('member skills: malformed pack record') from e
-        need(isinstance(rec, dict), 'malformed pack record')
-        declared = rec.get('compatible_providers')
-        need(packs_compat.problem(declared) is None, "invalid compatibility: " + name)
-        ok, reason = packs_compat.evaluate(declared, answers, project, ['local'])
+        metadata, rec, declared = pack_record(conf, name)
+        ok, reason = compatible(declared, project, runtime)
         if not ok:
             skipped.append(dict(name=name, reason=reason.strip()))
             packs.append(dict(name=name, approved=None, files=[], dirs=[], included=False, compatibility=declared))
@@ -275,10 +296,16 @@ def qualify(root, facts):
             raise Invalid('member skills: invalid canonical skill name/front matter') from e
 
 
+def delivered(project, runtime):
+    """Does a run of the project on RUNTIME get a snapshot? The opt-in is on and the runtime is not an extra one. The one rule of freeze()
+    and current(), and what `qargi skill effective --runtime` reports."""
+    return enabled(project) and not P.is_extra(runtime, project)
+
+
 def freeze(store, request):
     """Init owns store.path exclusively and removes that tree on any failure. A run on an extra runtime of the project (models.extra_runtimes.local)
     is given no managed skills: they are delivered to the project's own runtime only."""
-    if not enabled(request['project']) or P.is_extra(request['runtime'], request['project']):
+    if not delivered(request['project'], request['runtime']):
         return None
     facts, files, dirs = selection(request['project'], request['role'], request['runtime'])
     root = store.path + '/skills'
@@ -340,7 +367,7 @@ def manifest(store, ref, full=False):
 
 def current(store, prepared, project, runtime):
     ref = prepared.get('skills')
-    on = enabled(project) and not P.is_extra(runtime, project)    # none are delivered to an extra runtime, so a run prepared for one froze none
+    on = delivered(project, runtime)    # none are delivered to an extra runtime, so a run prepared for one froze none
     need(on == (ref is not None), 'opt-in changed; re-prepare')
     if ref is None:
         return None
@@ -735,10 +762,51 @@ def gate(project, choice):
     return result
 
 
+def effective(project, role, runtime):
+    """What `qargi skill effective PROJECT ROLE --runtime RUNTIME` prints: (the names a run of the role on RUNTIME selects, [(name, why)] of the
+    linked skills it skips, a note on the runtime). The same steps as selection(): the links, the role's packs_off, each record's declaration
+    and compatible() against RUNTIME. Approval, review and bodies are not read here: prepare checks them (qargi skill check reports them)."""
+    conf = paths.conf()
+    need(P.project_answers(project, conf) is not None, 'no stored answers for project %s' % project)
+    need(isinstance(runtime, str) and packs_compat.NAME_RE.fullmatch(runtime), 'unknown runtime')
+    disp = P.definition(runtime, 'local').get('dispatch') or {}     # an unknown runtime is refused here
+    need(P.resolve_runtime(runtime, 'local') == runtime, '%s is not a runtime name (a family name stands for no one run)' % runtime)
+    names, skipped = [], []
+    for name in linked(conf, project, role):
+        ok, why = compatible(pack_record(conf, name)[2], project, runtime)
+        if ok:
+            names.append(name)
+        else:
+            skipped.append((name, why.strip()))
+    try:
+        own, extra = P.local_runtimes_of(project, conf)
+    except P.ProviderError:
+        own, extra = None, []
+    place = ('the own runtime of %s' % project if runtime == own else 'an extra runtime of %s' % project if runtime in extra
+             else 'not a runtime of %s: no member runs on it until qargi provider enable %s --runtime %s' % (project, project, runtime))
+    if not enabled(project):
+        state = 'off for %s' % project
+    elif runtime != own and runtime not in extra:
+        state = 'none (no run)'
+    elif not delivered(project, runtime):
+        state = 'none delivered on an extra runtime (the own runtime only)'
+    elif disp.get('mode') != 'command' or 'skills_dir' not in (disp.get('home') or {}):
+        state = 'none: %s has no member skills directory (a command runtime with dispatch.home.skills_dir)' % runtime
+    else:
+        state = 'delivered to its runs'
+    return names, skipped, 'selection for runtime %s (%s); member skills: %s' % (runtime, place, state)
+
+
 def main(argv):
     import attempts as A
     try:
-        need(len(argv) == 3 and argv[0] == 'plan' and argv[2] in ('enable', 'disable', 'status'), 'usage: plan PROJECT enable|disable|status')
+        if len(argv) == 4 and argv[0] == 'effective':
+            names, skipped, note = effective(*argv[1:])
+            print(note, file=sys.stderr)
+            print(''.join(n + '\n' for n in names) + ''.join('skipped skill %s: %s\n' % s for s in skipped), end='')
+            return 0
+        need(len(argv) == 3 and argv[0] == 'plan' and argv[2] in ('enable', 'disable', 'status'),
+             'usage: plan PROJECT enable|disable|status | effective PROJECT ROLE RUNTIME')
         print(encode(gate(argv[1], {'enable': True, 'disable': False, 'status': None}[argv[2]])).decode(), end='')
         return 0
     except (Invalid, A.Refuse, M.McpError, P.ProviderError, OSError, ValueError) as e:

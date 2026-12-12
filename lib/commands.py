@@ -2752,6 +2752,15 @@ SKILL_VERBS["lint"] = verb("Check one skill directory: the strict reader of its 
           "line skill lint: ok or fail; it exits 1 when either fails. It reads the one directory, which it does not follow if it is a link, and changes "
           "nothing, so a member may run it: it is the check of a skill draft's task (.qargi-drafts/skills/NAME)."),
     examples=["qargi skill lint .qargi-drafts/skills/NAME --name NAME"])
+SKILL_VERBS["effective"] = verb("List what a role gets", [("PROJECT", "project"), ("ROLE", "role")],
+    [opt("--runtime", "answer for a run of the role on this runtime (a runtime name, not a family): the packs are matched against it, not against the project's own runtime", "NAME")],
+    desc=("Prints the skills the role gets, one per line, then a line skipped skill NAME: why for each linked one whose compatible_providers do not match. "
+          "Without --runtime the packs are matched against the project's own runtimes (local and cloud), as for a session of the project; when the project has extra "
+          "runtimes a note on standard error names them, since a run on one of them selects by that runtime. With --runtime NAME it prints the selection a member "
+          "run of the role on NAME makes, by the same steps as prepare (the links, the role's packs_off, each record's declaration matched against NAME), without "
+          "preparing one, and a note on standard error: whether NAME is the project's own runtime, an extra one or neither, and whether member skills are delivered "
+          "to its runs. Approval, review and drift are not checked here (qargi skill check; prepare refuses on them). An unknown runtime or a family name exits 2."),
+    examples=["qargi skill effective myproject review --runtime codex"])
 COMMANDS["skill"]["verbs"] = SKILL_VERBS
 TOOL_LIST = opt("--tool-list", "the server's own tool listing, saved to a file (the JSON result of MCP tools/list): the review also judges the pack's tools by it", "FILE", "file")
 TOOL_VERBS = dict(PACK_VERBS)
