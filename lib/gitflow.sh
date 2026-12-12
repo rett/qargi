@@ -448,15 +448,19 @@ wt_outside_report() {
     echo "worktree outside the root: $w (${b:-detached}): mkdir -p $(dirname "$WT_ROOT/${b:-$(basename "$w")}") && git worktree move $w $WT_ROOT/${b:-$(basename "$w")}"
   done < <(g worktree list --porcelain | awk '/^worktree /{if (w != "") print w "\t" b; w=substr($0,10); b=""} $1=="branch"{b=$2; sub("^refs/heads/","",b)} END{if (w != "") print w "\t" b}')
 }
-# push_feature BRANCH -> pushes a feature branch the flow just created or moved, as the answers branches.push_features say: never (the
+# push_feature BRANCH VERB -> pushes a feature branch the flow just created or moved, as the answers branches.push_features say: never (the
 # default), when-shared (only when origin already has the branch: it is live-checked) or always. A plain push, never forced; a failure
-# is a warning. Nothing but a feature branch is pushed here (develop and master keep their plans and tokens).
+# is a warning. Nothing but a feature branch is pushed here (develop and master keep their plans and tokens). The commit pushed is the one
+# the secret scan passed (push_secret_scan, from origin's tip of the branch, else of develop): a scan that does not pass refuses
+# (push-secret-scan, exit 1) after VERB's own work, and nothing is pushed.
 push_feature() {
   case ${PUSH_FEATURES:-never} in never) return 0;; when-shared|always) ;; *) return 0;; esac
-  local was
+  local was tip
   g remote get-url origin >/dev/null 2>&1 || return 0
   if [ "$PUSH_FEATURES" = when-shared ]; then remote_tip "$1"; [ "$RSTATE" = found ] || return 0; was=$RTIP; else was=$(remote_was "$1"); fi
-  if g push -q --no-follow-tags origin "refs/heads/$1:refs/heads/$1" 2>/dev/null; then journal_push "refs/heads/$1" "$was" "$(sha_of "$1")" feature:push; echo "pushed $1 to origin (branches.push_features: $PUSH_FEATURES)"
+  tip=$(sha_of "$1")
+  push_secret_scan "${2:-feature push}" "nothing was pushed: $1 here is at ${tip:0:12}, as ${2:-the verb} left it, and origin keeps what it had" "$1" "$tip" develop
+  if g push -q --no-follow-tags origin "$tip:refs/heads/$1" 2>/dev/null; then journal_push "refs/heads/$1" "$was" "$tip" feature:push; echo "pushed $1 to origin (branches.push_features: $PUSH_FEATURES)"
   else echo "qargi: warning: could not push $1 to origin (branches.push_features: $PUSH_FEATURES); origin is unchanged" >&2; fi
 }
 # parking_follow -> one status line. After qargi moved develop: the main checkout on the parking branch, clean and with no commit
@@ -1257,23 +1261,64 @@ secret_scan_base() {
 # A range whose two ends are one commit holds nothing to push and is not scanned; a range scanned already for another BRANCH (the tag of a release is
 # on the master merge commit, so its commits are master's) is not scanned twice. Each pass is said on standard error. LEFT is what a refusal leaves
 # (the more: line). Called after the merges are built and before the intent record, a tag, the push or any ref: nothing has moved when it refuses.
-secret_scan_gate() {
-  local verb=$1 left=$2 spec br a b out rc line seen=' ' outcome n
+secret_scan_gate() { secret_scan_check finish-secret-scan "$@"; }
+# push_scan_range BRANCH TIP FALLBACK... -> PSR, the range push_secret_scan scans for a push of TIP to BRANCH on origin: from the tip origin has for
+# BRANCH, asked live (remote_tip, never fetched), when this repository has that commit; else from origin's tip of the first FALLBACK (the branch BRANCH
+# was cut from: develop for a feature, master for a release or a hotfix) that this repository has; else the whole history of TIP (..TIP: origin has
+# none of the branches, or their tips are not here). Each is a superset of what the push sends, which is every commit of TIP that origin has on no
+# ref. RSTATE, RTIP and RWHY of the caller are left as they were.
+push_scan_range() {
+  local br=$1 tip=$2 f RSTATE RTIP RWHY
   shift 2
+  for f in "$br" "$@"; do
+    remote_tip "$f"
+    if [ "$RSTATE" = found ] && g cat-file -e "$RTIP^{commit}" 2>/dev/null; then PSR="$RTIP..$tip"; return 0; fi
+  done
+  PSR="..$tip"
+}
+# push_secret_scan VERB LEFT BRANCH TIP FALLBACK... -> refuses (push-secret-scan, exit 1) unless the secret scan of what a push of TIP to BRANCH on
+# origin sends passes (push_scan_range, secret_scan_check): every verb that pushes commits runs it right before its push, so no commit reaches
+# origin unscanned. The pushes that send no commit of the project are not scanned: the deletion of a branch on origin (feature finish, release
+# finish, branch prune), the records of the gate (refs/check-record/1/*, lib/gate_refs.py: commits of the gate's own records, never of the subject)
+# and of the shared marshal (refs/qargi/*, lib/marshal_refs.py: claims and finishes, not the project's code).
+push_secret_scan() {
+  local verb=$1 left=$2 br=$3 tip=$4
+  shift 4
+  push_scan_range "$br" "$tip" "$@"
+  secret_scan_check push-secret-scan "$verb" "$left" "$br=$PSR"
+}
+# secret_scan_check CODE VERB LEFT BRANCH=A..B... -> secret_scan_gate with the refusal CODE (finish-secret-scan, push-secret-scan). A range ..B (no A) is
+# the whole history of B: the range ROOT..B and the commit ROOT, ROOT a root commit of B (every other root is in that range).
+secret_scan_check() {
+  local code=$1 verb=$2 left=$3 spec br a b out rc line seen=' ' outcome n what label root scan
+  local -a fields
+  shift 3
   for spec in "$@"; do
     br=${spec%%=*} a=${spec#*=}; b=${a#*..} a=${a%%..*}
     [ "$a" != "$b" ] || continue
     case $seen in *" $a..$b "*) continue;; esac
-    seen+="$a..$b "
-    rc=0; out=$(cd "$REPO" && python3 -I "$QARGI_TOOL/lib/secret_scan.py" --project "$PROJ" --range "$a..$b" 2>&1 </dev/null) || rc=$?
-    line=$(printf '%s\n' "$out" | grep -E '^secret-scan[ :]' | tail -n 1)
-    if [ "$rc" = 0 ] && [[ $line == "secret-scan pass "* ]]; then echo "qargi: secret scan of the commits for $br (${a:0:12}..${b:0:12}): $line" >&2; continue; fi
-    [ -n "$line" ] || line="secret-scan fail: the scan exited $rc and printed no verdict line"
+    seen+="$a..$b " line='' what='' root=''
+    if [ -z "$a" ]; then
+      root=$(g rev-list --max-parents=0 "$b" 2>/dev/null | head -n 1)
+      [ -n "$root" ] || { a=$b; line="secret-scan fail: the root commit of ${b:0:12} could not be read, so its history was not scanned"; rc=1; }
+      [ -z "$root" ] || a=$root
+    fi
+    for scan in range commit; do
+      [ -z "$line" ] || break
+      if [ "$scan" = range ]; then what="--range $a..$b" label="${a:0:12}..${b:0:12}"; elif [ -z "$root" ]; then continue; else what="--commit $root" label="the root ${root:0:12}"; fi
+      # shellcheck disable=SC2086  # what is two words: the option and its value, neither of which holds a blank
+      rc=0; out=$(cd "$REPO" && python3 -I "$QARGI_TOOL/lib/secret_scan.py" --project "$PROJ" $what 2>&1 </dev/null) || rc=$?
+      line=$(printf '%s\n' "$out" | grep -E '^secret-scan[ :]' | tail -n 1)
+      if [ "$rc" = 0 ] && [[ $line == "secret-scan pass "* ]]; then echo "qargi: secret scan of the commits for $br ($label): $line" >&2; line=''; continue; fi
+      [ -n "$line" ] || line="secret-scan fail: the scan exited $rc and printed no verdict line"
+    done
+    [ -n "$line" ] || continue
     outcome=not-run n=0
     if [[ $line =~ ^secret-scan\ fail\ [0-9]+\ commits,\ [0-9]+\ allowed,\ ([0-9]+)\ not\ allowed: ]]; then outcome=findings n=${BASH_REMATCH[1]}; fi
     # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
-    REFUSE_MORE="$line. $left. The scan again, in $REPO: qargi secret-scan --project $PROJ --range $a..$b"
-    refuse finish-secret-scan verb="$verb" branch="$br" base="${a:0:12}" tip="${b:0:12}" outcome="$outcome" not_allowed="$n" verdict="${line:0:200}"
+    REFUSE_MORE="$line. $left. The scan again, in $REPO: qargi secret-scan --project $PROJ ${what:---range $a..$b}"
+    fields=(verb="$verb" branch="$br" base="${a:0:12}" tip="${b:0:12}" outcome="$outcome" not_allowed="$n" verdict="${line:0:200}")
+    if [ "$code" = finish-secret-scan ]; then refuse finish-secret-scan "${fields[@]}"; else refuse push-secret-scan "${fields[@]}"; fi
   done
 }
 
