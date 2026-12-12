@@ -46,10 +46,11 @@ has $W 'DONE verbatim on final HEAD' && has $W 'rerun it after any later change'
 
 # P4b: the rules the contract held for every class before it was split stay in both class parts (adapted to a run that writes nothing): lint and the
 # secret scan, coordinator-only gates, TMPDIR, no stash, the profile's example rules and no skipped check
-for k in 'without a profile lint gate' 'secret scanner over BASE_SHA..HEAD' 'coordinator-only gates are' 'Never assign TMPDIR' 'git stash' 'follow profile example rules' 'skip a test or check to make DONE pass|skip a check to make DONE pass'; do
+for k in 'without a profile lint gate' 'qargi secret-scan --project PROJECT --range BASE_SHA..HEAD' 'coordinator-only gates are' 'Never assign TMPDIR' 'git stash' 'follow profile example rules' 'skip a test or check to make DONE pass|skip a check to make DONE pass'; do
   has $W "$k" && has $RO "$k" && ok "both class parts of the contract hold: $k" || no "a class part of the contract lacks: $k"
 done
-has $RO 'run the applicable pack, profile and repository lint' && has $RO 'under `# Checked`, record any of them your card prevents and a scanner that is missing, never as passed' \
+has $RO 'run the applicable pack, profile and repository lint' && has $RO 'under `# Checked`, record any of them your card prevents, and a secret scan that did not run or did not pass as failed, never as passed' \
+  && has $W 'is a failed check, never `not run` or `pass`' \
   && ok "the read-only part has a reviewer run the lint and the secret scan, and record under # Checked what the card prevents or a missing scanner" || no "the read-only part's lint and secret-scan rule"
 
 # P5: one review vocabulary, in every text that describes a report

@@ -1243,6 +1243,40 @@ merge_draft_gate() {
   REFUSE_MORE=''
 }
 
+# secret_scan_base TIP_STATE TIP BEFORE -> the first commit of the range a finish scans for a branch it pushes: the tip origin has (TIP_STATE found, asked
+# live with remote_tip right before, never fetched), when this repository has it; else BEFORE, the branch here before the merge (no origin, origin has
+# no such branch, or its tip is not here, when the push that would follow is refused anyway because origin holds a commit the merge does not).
+secret_scan_base() {
+  if [ "$1" = found ] && g cat-file -e "$2^{commit}" 2>/dev/null; then printf '%s\n' "$2"; else printf '%s\n' "$3"; fi
+}
+# secret_scan_gate VERB LEFT BRANCH=A..B... -> refuses (finish-secret-scan, exit 1) unless the secret scan of each range passes: qargi secret-scan
+# (lib/secret_scan.py over gitleaks, with the project's allowlist, $QARGI_CONF/secret-scan/PROJ.allow) of A..B, the commits the finish is about to put
+# on BRANCH: from the tip origin has before the push (secret_scan_base) to the new tip, or with no push from the branch before the merge to the merge.
+# A missing or skipped secret scan is a failed check: gitleaks not on PATH, an error of the scan, an allowlist that cannot be read, a finding that the
+# allowlist does not allow, all refuse, and the refusal carries the verdict line of the scan (which names rule, file, commit and line, never the secret).
+# A range whose two ends are one commit holds nothing to push and is not scanned; a range scanned already for another BRANCH (the tag of a release is
+# on the master merge commit, so its commits are master's) is not scanned twice. Each pass is said on standard error. LEFT is what a refusal leaves
+# (the more: line). Called after the merges are built and before the intent record, a tag, the push or any ref: nothing has moved when it refuses.
+secret_scan_gate() {
+  local verb=$1 left=$2 spec br a b out rc line seen=' ' outcome n
+  shift 2
+  for spec in "$@"; do
+    br=${spec%%=*} a=${spec#*=}; b=${a#*..} a=${a%%..*}
+    [ "$a" != "$b" ] || continue
+    case $seen in *" $a..$b "*) continue;; esac
+    seen+="$a..$b "
+    rc=0; out=$(cd "$REPO" && python3 -I "$QARGI_TOOL/lib/secret_scan.py" --project "$PROJ" --range "$a..$b" 2>&1 </dev/null) || rc=$?
+    line=$(printf '%s\n' "$out" | grep -E '^secret-scan[ :]' | tail -n 1)
+    if [ "$rc" = 0 ] && [[ $line == "secret-scan pass "* ]]; then echo "qargi: secret scan of the commits for $br (${a:0:12}..${b:0:12}): $line" >&2; continue; fi
+    [ -n "$line" ] || line="secret-scan fail: the scan exited $rc and printed no verdict line"
+    outcome=not-run n=0
+    if [[ $line =~ ^secret-scan\ fail\ [0-9]+\ commits,\ [0-9]+\ allowed,\ ([0-9]+)\ not\ allowed: ]]; then outcome=findings n=${BASH_REMATCH[1]}; fi
+    # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+    REFUSE_MORE="$line. $left. The scan again, in $REPO: qargi secret-scan --project $PROJ --range $a..$b"
+    refuse finish-secret-scan verb="$verb" branch="$br" base="${a:0:12}" tip="${b:0:12}" outcome="$outcome" not_allowed="$n" verdict="${line:0:200}"
+  done
+}
+
 # ---- the intent record of a finishing verb (release finish, feature finish)
 # A finish pushes origin in one atomic push and moves the local branches after it, so a death between the two leaves origin finished and the
 # local refs where they were. Before anything is tagged or pushed the verb writes $DA_STATE/finish-intent/PROJECT-KEY.json (KEY: release-VERSION,

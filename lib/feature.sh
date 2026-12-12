@@ -35,6 +35,9 @@
 #                                                  Needs a passing run at the feature's head. A feature behind develop is refused; when
 #                                                  both sides changed the same files, the message lists them and says to sync first. Refused, with
 #                                                  the runs listed, while a run of the feature is open (not cleaned, discarded, closed or merged).
+#                                                  Before the intent record, the push or any ref, the secret scan of the commits it puts on develop must pass
+#                                                  (finish-secret-scan: from the tip origin has, asked live, or develop before the merge when nothing is pushed,
+#                                                  to the merge; gitleaks missing or a scan error refuses too). A dry run does not scan.
 #                                                  --dry-run (the verb's behaviour; the flag is declared in the help by a later change): the plan and its token, and with --plan
 #                                                  the refusals the apply would meet, changing nothing (QARGI_DRY=1: no lease renewed, no lock, no audit line, no file in the state
 #                                                  directory, no ref). Origin is asked with ls-remote and never fetched ("not fetched"). Each refusal is printed as the apply prints it,
@@ -875,6 +878,11 @@ case $verb in
     fi
     # the merge has the tree the whole suite passed on (and the --expect-tree one), before the intent record, the push or any ref
     finish_tree_gate "$MERGED" "$h"
+    # the secret scan of exactly the commits this finish puts on develop (gitflow.sh, secret_scan_gate): with a push from the tip origin has, asked live right now,
+    # else from develop here before the merge; a scan that does not pass refuses (finish-secret-scan) before the intent record, the push or any ref
+    sbase=$d0
+    if [ -n "$pushd" ]; then remote_tip develop; sbase=$(secret_scan_base "$RSTATE" "$RTIP" "$d0"); fi
+    secret_scan_gate "feature finish" "nothing was pushed, develop here was not moved and $BR was not deleted" "develop=$sbase..$MERGED"
     # the record of an earlier finish that stopped before anything reached origin is removed only now, once the token and the tree gates passed (intent_write replaces it next)
     if [ -n "${STALE_REC:-}" ]; then intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed and this one starts again" >&2; fi
     # the intent record comes before the push: a death after the push is finished by the next run (feature_finish_resume)

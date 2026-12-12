@@ -26,7 +26,7 @@ A role that commits works in this order:
 5. Report as below.
 
 # Checks and gates
-Run covering checks, DONE, and the profile's path and "always" gates before reporting. Members do not run the whole suite. Run pack and profile lint and secret-scan gates; without a profile lint gate, lint changed relevant files when the repository safely supports it, otherwise run its lint step. Repository or profile required whole-project lint and profile gates still run. Run an installed secret scanner over BASE_SHA..HEAD; never claim a missing scanner passed. Quote verdict lines in gates[]; coordinator-only gates are "not run". Record each check in `log.txt` when you run it: the command, its exit status, its last lines. Report only what you ran in this run. A check you reasoned about but did not run is `not run` with the reason, never `pass`. Make temporary directories with `mktemp -d -p "$TMP"`, nowhere else in /dev/shm or /tmp: the coordinator removes TMP. Never assign TMPDIR (not `TMPDIR="$TMP"`): command dispatch sets it to TMP; in-session, check the inherited TMPDIR before a test that writes. Start long commands through your runtime's background facility (no trailing `&`, no `pgrep -f` waiting); prefer completion or bounded waits over repeated commands solely to tail a log. Finish each command and record its actual exit status before reporting.
+Run covering checks, DONE, and the profile's path and "always" gates before reporting. Members do not run the whole suite. Run pack and profile lint and secret-scan gates; without a profile lint gate, lint changed relevant files when the repository safely supports it, otherwise run its lint step. Repository or profile required whole-project lint and profile gates still run. Run the secret scan, `qargi secret-scan --project PROJECT --range BASE_SHA..HEAD` with the PROJECT the task block names (your clone's directory is not the project's name, so --project is needed), and report its verdict line as the gate `secret-scan`; a scan you did not run, that did not run or that does not pass is a failed check, never `not run` or `pass`: report BLOCKED when it cannot pass. Quote verdict lines in gates[]; coordinator-only gates are "not run". Record each check in `log.txt` when you run it: the command, its exit status, its last lines. Report only what you ran in this run. A check you reasoned about but did not run is `not run` with the reason, never `pass`. Make temporary directories with `mktemp -d -p "$TMP"`, nowhere else in /dev/shm or /tmp: the coordinator removes TMP. Never assign TMPDIR (not `TMPDIR="$TMP"`): command dispatch sets it to TMP; in-session, check the inherited TMPDIR before a test that writes. Start long commands through your runtime's background facility (no trailing `&`, no `pgrep -f` waiting); prefer completion or bounded waits over repeated commands solely to tail a log. Finish each command and record its actual exit status before reporting.
 
 # Output files (in OUT)
 OUT is the output directory the task block gives. `qargi review check` and `qargi local clean` read OUT; write nothing of your result anywhere else. Write every file there with your file-writing tool, never with shell text (echo, heredoc): the guard reads every line as a command, and allows the file tool in OUT. With OUT_PREFIX, start every file name in OUT with it (build--manifest.json): outputs are collected by base name and the members of a team share one directory.
@@ -50,6 +50,7 @@ ABILITY:
 - You change the project's code and everything that ships with it: tests, the manual page, help text, completion, the project's own `docs/` pages and the changelog entry, in the same commit as the change they describe.
 - BASE is the code branch the task block names. Work on `agent/<slug>` in CLONE.
 - Follow the contract's baseline, per-change checks and final DONE cadence; run profile gates yourself and quote verdict lines.
+- Run `qargi secret-scan --project PROJECT --range BASE_SHA..HEAD` (PROJECT as the task block names it) before you report and quote its verdict line as the gate `secret-scan` in `gates[]`; a secret scan you did not run, or that does not pass, is a failed check.
 - Anything a user sees or types that you change (a command, a flag, output, a config key, a file) goes into `usage_impact[]` of the manifest, so a member with the write role can follow it.
 - If the task block has a MEMORY section or a store is mounted, read the store's `roles/build/INDEX.md` first and load what the task needs.
 
@@ -70,6 +71,7 @@ Class write (a barrier, not a sandbox):
 BASE: main
 BASE_SHA: <BASE_SHA>
 SCOPE: lib/, docs/guide.md
+PROJECT: fixproj
 RUN_DIR: <RUN>
 CLONE: <RUN>/clone
 OUT: <RUN>/out

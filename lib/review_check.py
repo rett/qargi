@@ -7,6 +7,10 @@ set by review.sh from the lead's registry), else the manifest's scope[]; a patch
 A patch file that git am would not read as a mail in mbox format (am_format: an StGit series, which names other files, a Mercurial patch) fails.
 The DONE line that ends RUN/task.md is the check the lead set: a manifest whose done.command is another command fails (a missing done.command is a warning, except in a report-only run, whose manifest the lead writes with an empty one), and so does a task block that does not end with a DONE line (an older or hand-written layout: re-prepare the run), whether the run returns patches, no commits or a report.
 No review or judge overrides a failed check: a manifest whose status is not BLOCKED and whose done.exit_code is present and not exactly 0 or "0", or with a gates[] entry whose result is `fail`, fails (one reason line each; a BLOCKED manifest may report a red check, and one with no done.exit_code is read as before).
+A missing or skipped secret scan is a failed check: a secret-scan gate (named `secret-scan`, `secret scan` or `gitleaks`) that is not a pass of `qargi secret-scan`
+(result `pass`, exit_code 0 when given, a verdict_line that starts `secret-scan pass `) fails, `not run` included.
+A manifest of a write run (RUN/class is not read-only and RUN/ability is not review; a run with no class file is a write run) that returns patches or no
+commits, under any status but BLOCKED, with no secret-scan gate at all fails as well: a missing secret scan is a failed check. A report-only run is not held to it.
 A series whose manifest does not say status DONE is checked as any other (a BLOCKED one with a NOTE, a status that is no known one with a WARN), and review apply never applies it.
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
@@ -83,6 +87,41 @@ def clean_text(t):
     return re.sub(r"[\x00-\x1f\x7f]", " ", str(t))[:80]
 
 GATE_RESULTS = ("pass", "not run")   # contract/write.md: gates[] {result pass|fail|not run}; only these two claim no failure
+SECRET_SCAN_NAME = re.compile(r"(?:qargi )?(?:secret scan(?:ner)?|gitleaks)(?: .*)?")   # the name of a secret-scan gate, read by secret_scan_gate
+SECRET_SCAN_PASS = "secret-scan pass "   # how the verdict line of a pass of `qargi secret-scan` starts (lib/secret_scan.py)
+
+def secret_scan_gate(g):
+    """True for a gates[] entry that reports the secret scan: its name, in lower case with each run of `-`, `_` and blanks read as one blank, is `secret scan`,
+    `secret scanner` or `gitleaks`, alone or before other words (`secret-scan`, `Secret scan (gitleaks)`, `qargi secret-scan`). A check whose name only holds the
+    words (`tests/test_secret_scan.py`) is not one."""
+    name = g.get("name") if isinstance(g, dict) else None
+    return isinstance(name, str) and bool(SECRET_SCAN_NAME.fullmatch(re.sub(r"[-_\s]+", " ", name.strip().lower())))
+
+def read_only_run(out):
+    """True when the run beside OUT is read-only: RUN/class says read-only, or RUN/ability says review (the guard reads a run's class the same way).
+    A run with no class file, or one that cannot be read, is a write run: it commits, so it reports its secret scan."""
+    run_dir = os.path.dirname(os.path.abspath(out))
+    def word(name):
+        try:
+            with open(os.path.join(run_dir, name)) as f:
+                return f.read(200).strip()
+        except (OSError, UnicodeDecodeError):
+            return ""
+    return word("class") == "read-only" or word("ability") == "review"
+
+def missing_scan_problems(man, out):
+    """The reason (one line) a manifest of a write run (read_only_run is False: build, write or test, or a run with no class file) that reports a result of
+    its series, under any status but BLOCKED, has no secret-scan gate at all (secret_scan_gate): a missing secret scan is a failed check, never a pass or a
+    skip. A gate that is there is judged by red_problems."""
+    if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED" or read_only_run(out):
+        return []
+    gates = man.get("gates")
+    if isinstance(gates, list) and any(secret_scan_gate(g) for g in gates):
+        return []
+    st = man.get("status")
+    st = clean_text(st) if isinstance(st, str) and st.strip() else "(none)"
+    return ["the manifest of a write run reports status %s with no secret-scan gate in gates[]: a missing secret scan is a failed check; run `qargi secret-scan "
+            "--project PROJECT --range BASE_SHA..HEAD` and report its verdict line as the gate secret-scan, or report BLOCKED instead of DONE" % st]
 
 def exactly_zero(code):
     """True when an exit code is exactly the number 0 or the string "0" (0.5, 0.0, true, false, "00", " 0" are not: a value that only reads as 0 after a
@@ -96,7 +135,10 @@ def red_problems(man):
     with exit code 1 are red: a malformed value proves no green check). No review or judge overrides a failed check: a member's own red check stops the take-in,
     and the member reports BLOCKED instead of DONE. The check holds for every status but BLOCKED (DONE, and a status that is no known one, which claims no
     failure). A manifest with no done, no done.exit_code or no gates (or a null one) claims no result for it (as before); a BLOCKED manifest reports its red
-    check honestly and is not failed for it."""
+    check honestly and is not failed for it.
+    A missing or skipped secret scan is a failed check, never a pass or a skip: a secret-scan gate (secret_scan_gate) is green only as a pass of `qargi
+    secret-scan` (result exactly `pass`, its exit_code 0 when given, a verdict_line that starts with SECRET_SCAN_PASS), so `not run`, `skip` and `error` are
+    red for it."""
     if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED":
         return []
     reasons = []
@@ -119,6 +161,14 @@ def red_problems(man):
             reasons.append("the gate %d is %s, not an object: a malformed gate proves no green check; report BLOCKED instead of DONE" % (i, clean_text(json.dumps(g))))
             continue
         result, gcode = g.get("result"), g.get("exit_code")
+        if secret_scan_gate(g):
+            verdict = g.get("verdict_line")
+            if result == "pass" and (gcode is None or exactly_zero(gcode)) and isinstance(verdict, str) and verdict.startswith(SECRET_SCAN_PASS):
+                continue
+            reasons.append("the secret-scan gate `%s` is no pass of qargi secret-scan (result %s, exit_code %s, verdict_line %s): a missing, skipped or failed secret scan "
+                           "is a failed check; run `qargi secret-scan --project PROJECT --range BASE_SHA..HEAD` and quote its verdict line, or report BLOCKED instead of DONE"
+                           % (clean_text(g.get("name")), clean_text(json.dumps(result)), clean_text(json.dumps(gcode)), clean_text(json.dumps(verdict))))
+            continue
         if result in GATE_RESULTS and (gcode is None or exactly_zero(gcode)):
             continue
         what = "failed" if result == "fail" else "is red"
@@ -267,6 +317,8 @@ if not patches:
         if dp and dp[0] == "FAIL":
             F(dp[1])
         for why in red_problems(m0):
+            F(why)
+        for why in missing_scan_problems(m0, run):
             F(why)
         uncommitted(run, m0.get("status"))
         if fails:
@@ -610,7 +662,7 @@ if scope:
 dp = done_problem(man, run) if man else None
 if dp:
     (F if dp[0] == "FAIL" else W)(dp[1])
-for why in red_problems(man):
+for why in red_problems(man) + (missing_scan_problems(man, run) if man else []):
     F(why)
 # review apply takes in only a series whose verified manifest says status DONE (that string): a BLOCKED run passes this check as the record of a failed task, and
 # its patches are never applied; a status that is no known one is a warning, as apply refuses that series too

@@ -94,7 +94,7 @@ b=$(git -C "$c" rev-parse HEAD); ds=$(git -C "$R" rev-parse docs-site)
   echo "how to build the site" > guide.md; git add -A; git commit -q -m "docs: add the guide page" -m "The guide says how the site is built, because the home page only links to it."
   mkdir -p "$r/out/patches"; git format-patch -q -o "$r/out/patches" "$b..HEAD"
   git log --reverse --format='%H%x09%s' "$b..HEAD" | jq -R -s -c '[split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-    | {status:"DONE", commits:$c, commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"guide", why:"one change", commits:($c|map(.sha))}]}' > "$r/out/manifest.json"
+    | {status:"DONE", commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"guide", why:"one change", commits:($c|map(.sha))}]}' > "$r/out/manifest.json"
   echo "# series" > "$r/out/series.md" )
 out=$($DA review apply "$r" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$R" rev-parse agent/guide~1)" = "$ds" ] && ok "review apply of a run based on the detached branch makes agent/guide on that branch's head" || no "apply rc=$rc: $out"

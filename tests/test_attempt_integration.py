@@ -720,6 +720,8 @@ class ApplyAndSignals(Integration):
         self.git("format-patch", "--binary", "-o", str(patches), self.sha + "..HEAD", repo=clone)
         manifest = {"status": "DONE", "commits": [{"sha": sha, "subject": "Add result"}],
                     "done": {"command": "true", "exit_code": 0},
+                    "gates": [{"name": "secret-scan", "command": "qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", "result": "pass",
+                               "exit_code": 0, "verdict_line": "secret-scan pass 1 commits, 0 allowed"}],
                     "commit_advice": [{"sha": sha, "why_separate": "fixture", "depends_on": [], "builds_alone": True}],
                     "patch_groups": [{"name": "fixture", "why": "fixture", "commits": [sha]}]}
         (self.run / "out/manifest.json").write_text(json.dumps(manifest))

@@ -8,7 +8,7 @@
   "done": {"command": "make test", "exit_code": 0, "output_tail": "the last lines of the command's output"},
   "gates": [
     {"name": "lint", "command": "make lint", "result": "pass", "exit_code": 0, "verdict_line": "lint: 0 problems"},
-    {"name": "secret scan", "command": "none installed", "result": "not run", "exit_code": null, "verdict_line": "not run: the scanner is not installed"}
+    {"name": "secret-scan", "command": "qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", "result": "pass", "exit_code": 0, "verdict_line": "secret-scan pass 1 commits, 0 allowed"}
   ],
   "commits": [
     {"sha": "1111111111111111111111111111111111111111", "subject": "Names: accept periods in a user name"}

@@ -60,6 +60,9 @@
 #                                           The section of VERSION in CHANGELOG.md on master and on develop is the branch's: entries of develop that the merge
 #                                           puts into it go back under the unreleased heading before the tag; any other difference refuses (finish_changelog), as
 #                                           any difference does on the open release branch that a hotfix goes into.
+#                                           Before the intent record, the tag, the push or any ref, the secret scan of the commits it puts on master (and the tag,
+#                                           which is on the master merge) and on the second target must pass (finish-secret-scan: from the tip origin has, asked
+#                                           live, or the branch before the merge when nothing is pushed, to the new tip; gitleaks missing or a scan error refuses too).
 #                                           Then it prints the steps of the answer release.after_steps ({version} replaced) as "after the release: [pending]
 #                                           NAME (WHO): COMMAND" lines, never runs them, and records them as pending in STATE/release/PROJECT-VERSION.after.json
 #                                           ({schema: 2, steps: [{name, command, who, evidence_hint, state, done_at, evidence}]}) for `status`, which shows
@@ -2367,6 +2370,15 @@ case $verb in
     # FC_DROP stays this run's until the push addresses are checked right before the push: a refusal there removes the bookkeeping file with the tag and the record
     # the intent record comes before the tag and the push: a death after the push is finished by the next run (release_finish_resume)
     PUSHED=''; [ -z "$pdest" ] || PUSHED=1   # the approved destination decides, not another reading of origin: the check right before the push holds origin to it
+    # the secret scan of exactly the commits this finish puts on master (the tag is on the master merge, so its commits are master's) and on the second target
+    # (gitflow.sh, secret_scan_gate): with a push from the tip origin has, asked live right now, else from the branch here before the merge; a scan that does not
+    # pass refuses (finish-secret-scan) before the intent record, the tag, the push or any ref (the exit handler removes this run's bookkeeping file, FC_DROP)
+    sbm=$m0 sbs=$s0
+    if [ -n "$PUSHED" ]; then
+      remote_tip master; sbm=$(secret_scan_base "$RSTATE" "$RTIP" "$m0")
+      remote_tip "$second"; sbs=$(secret_scan_base "$RSTATE" "$RTIP" "$s0")
+    fi
+    secret_scan_gate "release finish" "master and $second here were not moved, and nothing was tagged or pushed" "master=$sbm..$nm" "$second=$sbs..$ns"
     intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \
       --arg m0 "$m0" --arg rm0 "$rm0" --arg nm "$nm" --arg s2 "$second" --arg s0 "$s0" --arg rs0 "$rs0" --arg ns "$ns" --arg br "$BR" --arg h "$h" \
       --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" --arg dfp "$pfp" \

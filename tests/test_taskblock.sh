@@ -181,7 +181,7 @@ sc() { # NAME FILES...: a run with --scope lib/, a member series that changes th
   "$G" -C "$C" add -A; "$G" -C "$C" commit -q -m "change the files" -m "The files change because the task says so."
   mkdir -p "$RUN/out/patches"; "$G" -C "$C" format-patch -q -o "$RUN/out/patches" "$BSHA..HEAD"
   "$G" -C "$C" log --format='%H%x09%s' "$BSHA..HEAD" | jq -R -s -c '[split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-    | {status:"DONE", commits:$c, commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$RUN/out/manifest.json"
+    | {status:"DONE", commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$RUN/out/manifest.json"
   echo "# series" > "$RUN/out/series.md"
 }
 sc inside lib/a.sh lib/sub/b.sh
@@ -209,7 +209,7 @@ prep --slug donetext --task-file "$T/task-done.txt" --done 'bash tests/check.sh'
 mkdir -p "$RUN/out/patches"; G=$RUN/git; C=$RUN/clone; mkdir -p "$C/lib"; echo x > "$C/lib/a.sh"; "$G" -C "$C" add -A; "$G" -C "$C" commit -q -m "change a file" -m "The file changes because the task says so."
 "$G" -C "$C" format-patch -q -o "$RUN/out/patches" "$BSHA..HEAD"; echo "# series" > "$RUN/out/series.md"
 "$G" -C "$C" log --format='%H%x09%s' "$BSHA..HEAD" | jq -R -s -c '[split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-  | {status:"DONE", done:{command:"bash tests/check.sh", exit_code:0}, commits:$c, commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$RUN/out/manifest.json"
+  | {status:"DONE", done:{command:"bash tests/check.sh", exit_code:0}, commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$RUN/out/manifest.json"
 out=$($Q review check "$RUN/out" 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "a DONE: line in the task text does not stand for the DONE of the block" || no "done in task text: rc=$rc $out"
 # a run that returns no commits is held to the same command
