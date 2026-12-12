@@ -175,6 +175,17 @@ run std check --commit "$S1" --checks "$T/pass"
 { [ "$RC" = 0 ] && word pass; } && ok "an empty graft file is no graft" || { no "check with an empty graft file (rc=$RC)"; shown; }
 rm -f "$R/.git/info/grafts"
 
+# --- 9c. a subject tree that holds a gitlink is refused, exit 2 and nothing written: the clean check after a step would run git status,
+# with the gate's rights, in a nested repository at that path that the step can write
+gi=$T/gitlink.idx; rm -f "$gi"
+GIT_INDEX_FILE=$gi g read-tree "$S1"
+GIT_INDEX_FILE=$gi g update-index --add --cacheinfo "160000,$B0,sub"
+SG=$(g commit-tree "$(GIT_INDEX_FILE=$gi g write-tree)" -p "$S1" -m 'a subject with a gitlink')
+before=$(records)
+run runner --commit "$SG" --checks "$T/pass" --sandbox none
+{ [ "$RC" = 2 ] && grep -q 'gitlink' "$T/e" && [ "$(records)" = "$before" ] && [ "$(subjects)" = 0 ] && ! grep -q '^check-record/1' "$T/o"; } \
+  && ok "a subject tree with a gitlink is refused: exit 2, nothing written" || { no "gitlink subject (rc=$RC)"; shown; }
+
 # --- 10. sandboxed runs, where unprivileged namespaces work
 if command -v bwrap >/dev/null && bwrap --unshare-user --unshare-pid --dev-bind / / true 2>/dev/null; then
   run runner --commit "$S1" --checks "$T/other" --sandbox default

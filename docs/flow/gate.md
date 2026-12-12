@@ -73,6 +73,8 @@ A project whose records go to CI lists `default` and its own profiles in `sandbo
 
 Every step runs in a private clone of the repository (`git clone --shared`), never in the repository or one of its worktrees, with an environment built from an allowlist: `PATH` of the caller, a private empty `HOME` and `TMPDIR`, the `env.set` and `env.pass` entries of the profile, and `GATE_COMMIT`, `GATE_TREE`, `GATE_BASE`, `GATE_FROM`, `GATE_PINS`, `GATE_ENV` and `GATE_STEP`. After each step the gate checks that no process of the step is left, that the tracked and untracked files and the index are unchanged, that no ignored file lies outside the declared paths and that the clone's own configuration, hooks and refs are unchanged. The first check that fails ends the run and gives the step's reason (`exit`, `left-processes`, `worktree-changed`, `ignored-outside`, `ignored-special`, `repo-changed`, `no-containment` or `error`).
 
+Those checks run git outside the sandbox, with the gate's rights, in a working tree the step could write. For a submodule git status would go into the nested repository at its path and run git there with that repository's configuration, so the gate refuses a tree that holds a gitlink (a submodule entry, mode 160000): `run` and `merge` exit 2 and write nothing.
+
 Under every profile but `none` a step runs in bubblewrap, in new user, mount, pid and network namespaces, and sees this:
 
 - `/` read-only, a new `/proc` and a minimal `/dev`.
@@ -191,3 +193,4 @@ GATE_SECOND_IMPL='sh /abs/path/gate.sh' bash tests/run.sh --only 'check_record_c
 - The cpu part of `verify.environment` runs in a systemd scope, which cannot run inside the sandbox.
 - A machine fault that stops the sandbox from being set up after the availability check passed is a final fail with the reason `no-containment`, and the lead needs a new commit.
 - The private clone runs no filter driver, so a tree whose files need a smudge filter is checked as stored.
+- A tree with a submodule cannot be gated.

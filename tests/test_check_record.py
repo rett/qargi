@@ -818,6 +818,21 @@ class StoredObjects(unittest.TestCase):
             write(os.path.join(w.tmp, 'g'), ('%s\n' % w.s1).encode())
             self.assertIsNone(w.git.graft_file())                                   # the caller's GIT_GRAFT_FILE never reaches git
 
+    def test_gitlinks(self):
+        w = self.w
+        self.assertEqual(w.git.gitlinks(w.s1), [])
+        sub = w.commit({}, [w.s1], 'G', tree=self._tree_with_links())
+        self.assertEqual(w.git.gitlinks(sub), ['a/sub', 'z'])
+        self.assertEqual(w.git.gitlinks(w.tree_of(sub)), ['a/sub', 'z'])           # a tree oid as well
+
+    def _tree_with_links(self):
+        w = self.w
+        idx = os.path.join(w.tmp, 'links.idx')
+        git(w.repo, 'read-tree', w.s1, GIT_INDEX_FILE=idx)
+        for path in ('a/sub', 'z'):
+            git(w.repo, 'update-index', '--add', '--cacheinfo', '160000,%s,%s' % (w.b0, path), GIT_INDEX_FILE=idx)
+        return git(w.repo, 'write-tree', GIT_INDEX_FILE=idx)
+
 
 # ======================================================================================================== the ledger (spec 9)
 

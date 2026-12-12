@@ -291,6 +291,25 @@ def remote_push(repo, remote, ledger, tree, report=None):
 
 # ---- the clean check and the snapshot (spec 6.5, 6.6) -----------------------------------------------------------------------------------
 
+def refuse_gitlinks(repo, tree):
+    """Usage (exit 2, nothing written) when TREE holds a gitlink (mode 160000, a submodule). The clean check after a step runs git status
+    in the private clone with the gate's own rights, outside the sandbox; for a gitlink in the index git status goes into the nested
+    repository at that path and runs git there with that repository's configuration, and the step can write that repository (the clone's
+    working tree is writable to it). A tree with no gitlink gives an index with none (the clone's .git, index included, is read-only to
+    a step), so git status never runs git in a nested repository: an untracked one is only listed. Refusing the tree, rather than
+    checking for a nested git directory before git status runs (which a race could defeat) or running the post-step commands in the
+    step's view (another sandbox per step, and the gate's checks would then depend on what the step could change), is the rule that
+    needs no inspection of what a step left."""
+    try:
+        links = repo.gr.gitlinks(tree)
+    except CR.UsageError as e:
+        raise Usage('the tree %s cannot be listed: %s' % (tree, e))
+    if links:
+        shown = ', '.join(links[:5]) + (', ...' if len(links) > 5 else '')
+        raise Usage('the tree %s holds %d gitlink(s) (submodules: %s): the gate refuses such a tree, since its check after each step '
+                    'would run git in a nested repository that the step can write' % (tree, len(links), shown))
+
+
 def _printable(b):
     return all(0x20 <= c <= 0x7e for c in b)
 
@@ -471,7 +490,8 @@ class Gate:
     def configure(self, commit=None, base=None, tree=None):
         """Steps 1 to 3 on the subject COMMIT (default: --commit), whose first parent is the base and the trusted revision; or, given
         BASE and TREE and no commit, on the key (TREE, BASE) with BASE as the trusted revision and no subject (commit, fmt and parents
-        None). Raises Usage, check_record.UsageError or gate_sandbox.Refused (exit 2); call close() then."""
+        None). A tree that holds a gitlink is refused (refuse_gitlinks). Raises Usage, check_record.UsageError or gate_sandbox.Refused
+        (exit 2); call close() then."""
         o = self.o
         self.repo = Repo(o['--repo'])
         if commit is None and base is not None:
@@ -481,6 +501,7 @@ class Gate:
             self.commit = commit or self.repo.commit(o['--commit'])
             self.fmt, self.tree, self.parents = self.repo.subject(self.commit)
             self.base = self.parents[0] if self.parents else None
+        refuse_gitlinks(self.repo, self.tree)
         self.ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
         root = CR.private_root(o.get('--private-root'))
         self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.common])

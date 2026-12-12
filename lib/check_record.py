@@ -118,7 +118,8 @@ Git (read only)
                                              and --no-replace-objects (the objects as stored: no replace ref is followed);
                                              .object_format() .commit(rev) .subject(commit) .trust(rev) .tree_files(rev)
                                              .first_root(rev) .mirror(rev) .ci(commit, digest, env, target=None, ref=None)
-                                             .graft_file() (a graft file that is not empty, which ci refuses)"""
+                                             .graft_file() (a graft file that is not empty, which ci refuses)
+                                             .gitlinks(rev) (the submodule entries of a tree, which the gate refuses)"""
 import base64, binascii, collections, datetime, errno, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1955,6 +1956,11 @@ class GitRepo:
         except OSError:
             return path
         return None if stat.S_ISREG(st.st_mode) and st.st_size == 0 else path
+
+    def gitlinks(self, rev):
+        """The paths of the gitlinks (mode 160000: a submodule's commit) in the whole tree of REV (a commit or a tree), in tree order.
+        UsageError when the tree cannot be listed."""
+        return [path for mode, typ, oid, path in self._ls_tree(rev) if mode == '160000']
 
     def object_format(self):
         if self._fmt is None:
