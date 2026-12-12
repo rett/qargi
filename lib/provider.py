@@ -1523,7 +1523,7 @@ def output_usage_problems(out, shape=False):
     return bad
 
 
-# ---- the evidence rule (dispatch.output.commands) ------------------------------------------------------------------------------------
+# ---- the evidence rule (dispatch.output.commands) and the client's version (dispatch.version_argv, qualified_with) -------------------
 # A runtime that writes JSON lines records each command its member ran. The rule says which lines are those records and where the command, its
 # output, its exit status and whether it ran to its end are, and which shell the runtime wraps a command in, so that what a report says was run
 # can be held against what the runtime recorded. It is the runtime's own account, never an independent trace.
@@ -1532,6 +1532,10 @@ COMMANDS_REQUIRED = ("select", "command", "output", "exit", "status")
 WRAPPER_KEYS = ("split", "shells", "flags")
 WRAPPER_SHELL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z")
 WRAPPER_FLAG = re.compile(r"-[A-Za-z]{1,8}\Z")
+VERSION_ARGV_TEXT = re.compile(r"[ -~]{1,200}\Z")
+QUALIFIED_KEYS = ("client", "version")
+QUALIFIED_CLIENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z")
+QUALIFIED_VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}\Z")
 
 
 def _scalar(v):
@@ -1664,6 +1668,52 @@ def command_events(rule, lines):
                       "output": output if isinstance(output, str) else None,
                       "exit": code if type(code) is int else None, "completed": done})
     return found
+
+
+def version_argv_problems(disp):
+    """The findings of a dispatch's version_argv: the arguments given to the runtime's own command (dispatch.argv[0], found on PATH as a run finds
+    it) to ask its client for its version, so no other executable is named and the approval of that one covers it: a non-empty list of printable
+    one-line words with no placeholder, not starting with the command itself, of a runtime that qargi local run starts."""
+    va = disp.get("version_argv") if isinstance(disp, dict) else None
+    if va is None:
+        return []
+    where = "dispatch.version_argv"
+    if not isinstance(va, list) or not va or not all(isinstance(a, str) and VERSION_ARGV_TEXT.match(a) for a in va):
+        return ["%s: %s is not a non-empty list of printable one-line texts" % (where, _show(va))]
+    bad = ["%s: %s holds a placeholder; the version is asked outside a run, so none is filled in" % (where, _show(a)) for a in va if re.search(r"\{[^{}]*\}", a)]
+    argv = disp.get("argv")
+    cmd = argv[0] if isinstance(argv, list) and argv and isinstance(argv[0], str) else None
+    if cmd is None:
+        bad.append("%s: the runtime has no command of its own (dispatch.argv[0]) to give these arguments to" % where)
+    elif os.path.basename(va[0]) == os.path.basename(cmd):
+        bad.append("%s: starts with the runtime's command %s; it holds only the arguments, which are given to dispatch.argv[0]" % (where, _show(va[0])))
+    if disp.get("mode") != "command":
+        bad.append("%s: only a runtime that qargi local run starts (dispatch.mode command) has a client whose version is asked" % where)
+    return bad
+
+
+def qualified_problems(cells, prefix="capabilities", shape=False):
+    """The findings of the qualified_with of each claim cell: on a cell with a verified_on date (a claim no check dated was qualified with
+    nothing). shape: also what the schema states, {client, version}, the client's name and version as its version line prints them."""
+    bad = []
+    for c, cell in cells.items() if isinstance(cells, dict) else ():
+        q = cell.get("qualified_with") if isinstance(cell, dict) else None
+        if q is None:
+            continue
+        where = "%s.%s.qualified_with" % (prefix, c)
+        if shape and not isinstance(q, dict):
+            bad.append("%s: %s is not an object {client, version}" % (where, _show(q)))
+            continue
+        if shape:
+            bad += ["%s.%s: additional property is not allowed" % (where, k) for k in q if k not in QUALIFIED_KEYS]
+            bad += ["%s: missing required property '%s'" % (where, k) for k in QUALIFIED_KEYS if k not in q]
+            if "client" in q and not (isinstance(q["client"], str) and QUALIFIED_CLIENT.match(q["client"])):
+                bad.append("%s.client: %s is not a client name (letters, digits, . _ + and -)" % (where, _show(q["client"])))
+            if "version" in q and not (isinstance(q["version"], str) and QUALIFIED_VERSION.match(q["version"])):
+                bad.append("%s.version: %s is not a version (a digit, then letters, digits, . + and -)" % (where, _show(q["version"])))
+        if not cell.get("verified_on"):
+            bad.append("%s: needs verified_on: a claim no check dated was qualified with nothing" % where)
+    return bad
 
 
 # ---- the instruction-file budget of a runtime (dispatch.instruction_budget) -------------------------------------------------------------
@@ -1953,6 +2003,7 @@ def validate_extension(d, name=None):
         for c, cl in cells.items():
             if not isinstance(cl, dict) or cl.get("value") not in ("yes", "partial", "no"):
                 out.append(("fail", "adds.capabilities.%s: a cell with value yes, partial or no" % c))
+        out += [("fail", m) for m in qualified_problems(cells, "adds.capabilities")]
         verbs = adds.get("adapter_verbs")
         if verbs is not None and not (isinstance(verbs, dict) and all(isinstance(v, str) and _inside(v) for v in verbs.values())):
             out.append(("fail", "adds.adapter_verbs: {VERB: a path inside the pack}"))
@@ -2021,6 +2072,7 @@ def validate2(d, name=None):
     if isinstance(disp, dict):
         out += [("fail", m) for m in output_usage_problems(disp.get("output"))]
         out += [("fail", m) for m in output_commands_problems(disp.get("output"))]
+        out += [("fail", m) for m in version_argv_problems(disp)]
         out += [("fail", m) for m in run_config_problems(disp, d.get("resources"), shape=False)]
         out += [("fail", m) for m in hidden_paths_problems(disp, shape=False)]
         out += [("fail", m) for m in instruction_budget_problems(disp, shape=False)]
@@ -2031,6 +2083,7 @@ def validate2(d, name=None):
     ad = d.get("adapter")
     if isinstance(ad, str) and (not ad or os.path.isabs(ad) or ad.startswith("~") or ".." in ad.split("/")):
         out.append(("fail", "adapter: '%s' is not a path inside the definition's directory" % ad))
+    out += [("fail", m) for m in qualified_problems(d.get("capabilities"))]
     for c, c_cell in (d.get("capabilities") or {}).items() if isinstance(d.get("capabilities"), dict) else ():
         if isinstance(c_cell, dict) and c_cell.get("value") in ("yes", "partial") and not c_cell.get("verified_on"):
             out.append(("warn", "capabilities.%s.verified_on: not verified (counts as not supported until verified)" % c))

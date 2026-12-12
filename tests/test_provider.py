@@ -3854,6 +3854,83 @@ class EvidenceRule(unittest.TestCase):
         self.assertEqual(P.command_events(listed, [json.dumps({"items": [{}, {"kind": "c", "cmd": "ls"}]})])[0]["command"], "ls")   # an index in a pointer
 
 
+class VersionAndQualification(unittest.TestCase):
+    """dispatch.version_argv (how the runtime's client is asked for its version: the runtime's own command, no placeholder) and qualified_with of a
+    claim cell (the client and version its dated evidence was seen with)."""
+
+    def runtime_with(self, va, mode="command", caps=None):
+        d = fake_runtime(dispatch={"mode": mode, "argv": ["fakecli", "run"], "prompt": {"via": "stdin"}, "output": {"format": "text"}, "version_argv": va})
+        if caps is not None:
+            d["capabilities"] = caps
+        return d
+
+    def test_codex_asks_its_own_command_for_its_version_and_qualifies_no_claim_yet(self):
+        cx = shipped("codex.json")
+        self.assertEqual(cx["dispatch"]["version_argv"], ["--version"])                     # given to dispatch.argv[0]: codex --version
+        self.assertEqual(P.version_argv_problems(cx["dispatch"]), [])
+        self.assertEqual({c for c, cl in cx["capabilities"].items() if "qualified_with" in cl}, set())   # set with the dated skills claim, not before
+        for d in (CODE, PLATFORM):
+            self.assertNotIn("version_argv", d.get("dispatch") or {})
+
+    def test_a_version_command_passes_and_each_wrong_one_is_refused(self):
+        """version_argv holds only the arguments: the command is the runtime's own (dispatch.argv[0]), so no other executable can be named."""
+        for va in (["--version"], ["version", "--short"], None):
+            with self.subTest(va=va):
+                self.assertEqual([m for m in fails(self.runtime_with(va), "fakecli") if "version_argv" in m], [])
+        cases = (
+            (["fakecli", "--version"], "dispatch.version_argv: starts with the runtime's command 'fakecli'; it holds only the arguments"),
+            (["/usr/bin/fakecli", "--version"], "starts with the runtime's command '/usr/bin/fakecli'"),
+            (["--v={model}"], "dispatch.version_argv: '--v={model}' holds a placeholder"),
+            (["{clone}"], "holds a placeholder"),
+            ([], "dispatch.version_argv"),
+            ("--version", "dispatch.version_argv"),
+            ([5], "dispatch.version_argv"),
+            (["a\nb"], "dispatch.version_argv"),
+            ([""], "dispatch.version_argv"),
+        )
+        for va, needle in cases:
+            with self.subTest(va=va):
+                f = fails(self.runtime_with(va), "fakecli")
+                self.assertTrue(any(needle in m for m in f), f)
+                self.assertTrue(any(needle.split(":")[0] in m for m in P.version_argv_problems({"mode": "command", "argv": ["fakecli"], "version_argv": va})))
+        f = fails(self.runtime_with(["--version"], mode="in-session"), "fakecli")
+        self.assertTrue(any("dispatch.version_argv: only a runtime that qargi local run starts" in m for m in f), f)
+        self.assertTrue(any("the runtime has no command of its own (dispatch.argv[0])" in m for m in P.version_argv_problems({"mode": "command", "version_argv": ["--version"]})))
+
+    def test_qualified_with_names_the_client_and_version_of_a_dated_claim(self):
+        q = {"client": "fakecli-cli", "version": "0.174.0"}
+        ok = {"skills": {"value": "yes", "verified_on": "2026-12-12", "source": "s", "qualified_with": q}, "mcp": {"value": "yes", "qualified_with": None}}
+        self.assertEqual([m for m in fails(self.runtime_with(None, caps=ok), "fakecli") if "qualified_with" in m], [])
+        self.assertEqual(P.qualified_problems(ok, shape=True), [])
+        for v in ("1", "0.174.0-alpha.2", "2.1.0+build.5"):
+            self.assertEqual(P.qualified_problems({"skills": dict(ok["skills"], qualified_with={"client": "c", "version": v})}, shape=True), [], v)
+        cases = (
+            (dict(ok["skills"], verified_on=None), "capabilities.skills.qualified_with: needs verified_on"),
+            ({k: v for k, v in ok["skills"].items() if k != "verified_on"}, "capabilities.skills.qualified_with: needs verified_on"),
+            (dict(ok["skills"], qualified_with={"client": "fakecli-cli"}), "capabilities.skills.qualified_with: missing required property 'version'"),
+            (dict(ok["skills"], qualified_with={"version": "1.0"}), "capabilities.skills.qualified_with: missing required property 'client'"),
+            (dict(ok["skills"], qualified_with=dict(q, date="2026-12-12")), "capabilities.skills.qualified_with.date: additional property is not allowed"),
+            (dict(ok["skills"], qualified_with=dict(q, version="v0.174.0")), "capabilities.skills.qualified_with.version"),
+            (dict(ok["skills"], qualified_with=dict(q, version="0.174 .0")), "capabilities.skills.qualified_with.version"),
+            (dict(ok["skills"], qualified_with=dict(q, client="fake cli")), "capabilities.skills.qualified_with.client"),
+            (dict(ok["skills"], qualified_with=dict(q, client="")), "capabilities.skills.qualified_with.client"),
+            (dict(ok["skills"], qualified_with="fakecli-cli 0.174.0"), "capabilities.skills.qualified_with"),
+        )
+        for cell, needle in cases:
+            with self.subTest(needle=needle, cell=cell):
+                f = fails(self.runtime_with(None, caps={"skills": cell}), "fakecli")
+                self.assertTrue(any(needle in m for m in f), f)
+                self.assertTrue(any(needle.split(":")[0] in m for m in P.qualified_problems({"skills": cell}, shape=True)))
+
+    def test_an_extension_cell_is_held_to_the_same_rule(self):
+        ext = {"schema": 2, "kind": "extension", "extension": "fx", "extends": "fakecli", "provides": ["mcp"],
+               "adds": {"capabilities": {"mcp": {"value": "yes", "qualified_with": {"client": "fakecli-cli", "version": "1.0"}}}}}
+        f = [m for lvl, m in P.validate2(ext, "fx") if lvl == "fail"]
+        self.assertTrue(any("adds.capabilities.mcp.qualified_with: needs verified_on" in m for m in f), f)
+        ext["adds"]["capabilities"]["mcp"]["verified_on"] = "2026-12-12"
+        self.assertEqual([m for lvl, m in P.validate2(ext, "fx") if lvl == "fail" and "qualified_with" in m], [])
+
+
 class HiddenPaths(unittest.TestCase):
     """dispatch.hidden_paths: the places a runtime's sandbox hides from its member, and the run paths each class shows anyway. A run path the
     member of the class works with that lies there refuses the run (qargi local prepare and local run ask provider.hidden_run_paths)."""
