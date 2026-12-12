@@ -151,7 +151,8 @@ last=$(find "$L/check-record-1/$TREE_S2" -name "[0-9][0-9][0-9][0-9].*.json" | s
 # refused by every verb with exit 2 and nothing written (an empty one grafts nothing)
 X=$(g commit-tree "$(g rev-parse "$B0^{tree}")" -m 'a replacement with another tree and no parent')
 g replace "$S1" "$X"
-[ "$(g rev-parse "$S1^{tree}")" != "$TREE_S1" ] || no "the replace ref is not in force for plain git"
+# plain git must follow the replace ref here whatever the environment says: the verify launcher sets GIT_NO_REPLACE_OBJECTS=1
+[ "$(env -u GIT_NO_REPLACE_OBJECTS git -C "$R" -c core.useReplaceRefs=true rev-parse "$S1^{tree}")" != "$TREE_S1" ] || no "the replace ref is not in force for plain git"
 run env GIT_NO_REPLACE_OBJECTS= "$Q" gate check --repo "$R" --ledger "$L" --private-root "$PR" --commit "$S1" --checks "$T/pass"
 { [ "$RC" = 0 ] && word pass && [[ $LAST == *" tree=$TREE_S1 base=$B0 "* ]]; } \
   && ok "check reads the stored subject under a replace ref: the pass of its own tree and base" || { no "check under a replace ref (rc=$RC)"; shown; }
