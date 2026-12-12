@@ -1286,7 +1286,8 @@ b=\$(awk '\$1 == "local" && \$2 == "refs/heads/main" {print \$3}' "\$r/refs.befo
   mkdir -p "\$o/patches"; "\$GIT" format-patch -q --binary -o "\$o/patches" "\$b..HEAD"
   s=\$("\$GIT" rev-parse HEAD)
   jq -n --arg b "\$b" --arg s "\$s" '{status: "DONE", base: {branch: "main", sha: \$b}, branch: "agent/wx1", scope: ["CHANGED.txt"],
-    done: {command: "grep -qx ok CHANGED.txt", exit_code: 0, output_tail: ""}, gates: [], commits: [{sha: \$s, subject: "Changed: the file the task asks for"}],
+    done: {command: "grep -qx ok CHANGED.txt", exit_code: 0, output_tail: ""}, gates: [{name: "secret-scan", command: "qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result: "pass", exit_code: 0, verdict_line: "secret-scan pass 1 commits, 0 allowed"}],
+    commits: [{sha: \$s, subject: "Changed: the file the task asks for"}],
     commit_advice: [{sha: \$s, subject: "Changed: the file the task asks for", why_separate: "one change", depends_on: [], builds_alone: true}],
     patch_groups: [{name: "the change", why: "the task", commits: [\$s]}], touched_paths: [{path: "CHANGED.txt", reason: "the task"}]}' > "\$o/manifest.json"
   printf '0001 Changed: the file the task asks for\n' > "\$o/series.md" ) || exit 9
