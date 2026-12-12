@@ -29,7 +29,9 @@ configuration of the repository takes part, with the log options --text --no-tex
 commit fails the scan in its own words, since gitleaks only logs a git log that fails, on standard error, and reports nothing found with
 exit 0. For the same reason anything gitleaks writes on standard error (it is run with --log-level=error, and a clean run writes nothing
 there) fails the scan, in every mode. A tree (--tree DIR) is scanned in place, from DIR; gitleaks reads a .gitleaksignore at the top of the scanned
-directory whatever it is told, so a tree that has one fails without a scan (and fails when one appears during the scan). A merge commit
+directory whatever it is told, so a tree that has one fails without a scan (and fails when one appears during the scan); gitleaks passes
+over a file or directory it cannot open with a warning only, so a tree with one (a directory that cannot be listed, a regular file that cannot
+be opened for reading; symbolic links are not followed, as gitleaks does not) fails without a scan, naming it. A merge commit
 is read as its remerge diff (git 2.36 or later, GIT_MIN; an older git, or one whose version cannot be read, fails the scan of commits): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file
 added while the merge was open, so content that exists only in the merge is scanned; the commits it brings in are scanned in a range that holds
 them, so a pinned finding of one of them is not found again at the merge. git shows no remerge diff for an octopus merge (three parents or
@@ -432,6 +434,12 @@ def _scan(repo, mode, target, allow_path, project):
     if tree and os.path.lexists(os.path.join(tree, ".gitleaksignore")):
         res.reason = "%s has a .gitleaksignore, which gitleaks would honour; remove it (only the allowlist allows a finding)" % tree
         return res
+    if tree:
+        bad = _unreadable(tree)
+        if bad:
+            res.reason = ("%s cannot be read (%s), and gitleaks passes over a file or directory it cannot open with no error, so the tree would "
+                          "not be scanned whole; nothing was scanned" % bad)
+            return res
     if octopus:
         res.reason = ("%d octopus merge(s) (%s), whose own changes git shows no remerge diff of, so what only they add cannot be scanned; "
                       "nothing was scanned" % (len(octopus), ", ".join(o[:12] for o in octopus[:3]) + (" ..." if len(octopus) > 3 else "")))
@@ -520,6 +528,34 @@ def _scan(repo, mode, target, allow_path, project):
         shutil.rmtree(private, ignore_errors=True)
     res.status = "fail" if res.findings else "pass"
     return res
+
+
+def _unreadable(tree):
+    """(path, why) of the first entry under tree that gitleaks dir could not read, or None: a directory that cannot be listed, an entry
+    whose kind cannot be read, or a regular file that cannot be opened for reading. gitleaks skips such an entry with a warning only, which
+    --log-level=error hides, and exits 0. Symbolic links are not followed and other kinds (fifo, socket, device) are not opened, as gitleaks
+    reads neither; .git is walked, as gitleaks walks it."""
+    todo = [tree]
+    while todo:
+        d = todo.pop()
+        try:
+            with os.scandir(d) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as e:
+            return d, e.strerror or type(e).__name__
+        for e in entries:
+            try:
+                st = os.lstat(e.path)
+            except OSError as err:
+                return e.path, err.strerror or type(err).__name__
+            if stat.S_ISDIR(st.st_mode):
+                todo.append(e.path)
+            elif stat.S_ISREG(st.st_mode):
+                try:
+                    os.close(os.open(e.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK))
+                except OSError as err:
+                    return e.path, err.strerror or type(err).__name__
+    return None
 
 
 def _finding(x):

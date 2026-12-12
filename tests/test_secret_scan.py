@@ -384,6 +384,37 @@ class Scan(Base):
         self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail tree, 0 allowed, 1 not allowed: private-key keys/k - 1")
         self.assertTrue(S.scan(self.repo, tree=tree, allow_path=al).findings)
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads a file of mode 000")
+    def test_a_tree_with_a_path_that_cannot_be_read_fails(self):
+        """The case of the third sign-off review (R2): gitleaks dir passes over a file or a directory it cannot open with a warning, which
+        --log-level=error hides, and exits 0, so a key in a mode-000 file and one in a mode-000 directory gave a pass. The scan now fails
+        without one and names the path; with the modes back the two keys are found. A broken symbolic link and a fifo are not read by gitleaks
+        and do not fail the scan."""
+        key, _ = self.keypair()
+        tree = os.path.join(self.t, "tree")
+        self.put("plain.txt", b"plain\n", where=tree)
+        locked_file = self.put("locked", key, where=tree)
+        locked_dir = os.path.join(tree, "closed")
+        self.put("closed/id_key", key, where=tree)
+        os.symlink(os.path.join(self.t, "no-such-file"), os.path.join(tree, "dangling"))
+        os.mkfifo(os.path.join(tree, "fifo"))
+        r = self.run_cli("--tree", tree)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(" 2 not allowed: ", r.stdout.splitlines()[-1])
+        try:
+            for path, mode in ((locked_file, 0o000), (locked_dir, 0o000), (locked_dir, 0o300)):
+                os.chmod(path, mode)
+                r = self.run_cli("--tree", tree)
+                self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (1, "secret-scan fail: %s cannot be read (Permission denied), and gitleaks "
+                                 "passes over a file or directory it cannot open with no error, so the tree would not be scanned whole; nothing was "
+                                 "scanned" % path), (oct(mode), r.stdout))
+                res = S.scan(self.repo, tree=tree)
+                self.assertEqual((res.status, res.findings), ("fail", []))
+                os.chmod(path, 0o755 if path == locked_dir else 0o644)
+        finally:
+            os.chmod(locked_file, 0o644)
+            os.chmod(locked_dir, 0o755)
+
     def test_what_only_a_merge_commit_adds_is_scanned(self):
         """The case of the sign-off review: base, a feat and a task branch, a --no-ff --no-commit merge of task into feat with a key added before
         the merge commit is made. git log -p shows no diff for a merge, so the range and the commit passed; the remerge diff shows the key. So
