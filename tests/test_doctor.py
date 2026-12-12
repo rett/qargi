@@ -583,7 +583,7 @@ UNSET_VERSION_GITLEAKS = '#!/bin/sh\necho "version is set by build process"\n'  
 
 
 class Gitleaks(Base):
-    """gitleaks, the secret scanner: a missing one warns (never expected, --strict fails), a build that does not know its version is still found,
+    """gitleaks, the secret scanner: a missing one fails (exit 1 without --strict, never a warning or expected), a build that does not know its version is still found,
     and its version is the package manager's, else `present, version unknown`. PATH is a farm of the system bin directories without the programs a
     case leaves out, in front of it a directory of fakes."""
     PKG = ("pacman", "dpkg-query", "rpm")
@@ -619,21 +619,25 @@ class Gitleaks(Base):
         c = self.found(("gitleaks",) + self.PKG, gitleaks=UNSET_VERSION_GITLEAKS, pacman='#!/bin/sh\necho "error: package was not found" >&2\nexit 1\n')
         self.assertRegex(c["detail"], r"^present, version unknown")
 
-    def test_missing_warns_and_is_never_expected(self):
+    def test_missing_fails_without_strict_and_is_never_a_warning(self):
         rc, out = self.run_doctor(("gitleaks",))
         status, line = self.lines(out)["gitleaks"]
-        self.assertEqual(status, "warn", out)
+        self.assertEqual(status, "fail", out)
         self.assertIn("gitleaks is not on PATH", line)
         self.assertIn("failed check", line)
-        self.assertIn("make bootstrap installs it", line)
-        self.assertEqual(rc, 0, "a finding is no failure")
+        self.assertIn("make bootstrap installs it", out)
+        self.assertEqual(rc, 1, "a missing gitleaks fails the doctor")
         self.assertEqual(self.run_doctor(("gitleaks",), "--strict")[0], 1)
+        rc, out = self.run_doctor(("gitleaks",), "--json")
+        doc = json.loads(out)
+        self.assertEqual((rc, doc["exit"], doc["failures"]), (1, 1, 1))
+        rc, out = self.run_doctor(self.PKG, "--json")                  # with it: no failure, and the exit status of the other checks
+        self.assertEqual(json.loads(out)["failures"], 0)
 
     def test_check_unit(self):
         with mock.patch.object(D.shutil, "which", return_value=None):
             c = D.check_gitleaks()
-        self.assertEqual(c["status"], "warn")
-        self.assertNotEqual(c["status"], "expected")
+        self.assertEqual(c["status"], "fail")
         with mock.patch.object(D.shutil, "which", side_effect=lambda n, **k: "/x/gitleaks" if n == "gitleaks" else None), \
                 mock.patch.object(D, "run", return_value=(0, "gitleaks version 9.8.7\n", "")):
             c = D.check_gitleaks()

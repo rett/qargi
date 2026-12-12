@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """qargi doctor [PROJECT] [--project PROJECT] [--json] [--strict]: a read-only check of the host that qargi runs on. One line per check,
-`ok|warn|unknown|expected  name: detail`; a warning is followed by indented lines that say what you can do, and nothing is ever run for you.
-`expected` is a known limit of the host that is accepted: not a warning, and --strict does not fail on it.
-The command does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 for a usage error or a project that is not stored).
+`ok|warn|fail|unknown|expected  name: detail`; a warning or a failure is followed by indented lines that say what you can do, and nothing is ever
+run for you. `expected` is a known limit of the host that is accepted: not a warning, and --strict does not fail on it. `fail` is a host on
+which a check qargi requires cannot pass (gitleaks missing: the secret scan cannot run): exit 1 whatever the options. Otherwise the command
+does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 for a usage error or a project that is not stored).
 
   remove-ipc     logind RemoveIPC (busctl, QARGI_BUSCTL) and the user's linger (loginctl, QARGI_LOGINCTL): with RemoveIPC on and no
                  linger, logind removes the user's IPC objects, among them what lives in /dev/shm, when the last session ends.
@@ -21,8 +22,8 @@ The command does not fail on a finding: exit 0, or 1 with --strict when any chec
                  move it aside). Nothing is written. (lib/agent_copies.py; qargi agent list prints the same lines.)
   tools          flock and timeout are on PATH: flock keeps two runs of a finishing verb, and the writers of the ref journal and the records, apart;
                  timeout bounds the questions put to a remote. A missing one warns, with what each is for and the package that has it.
-  gitleaks       gitleaks, the secret scanner (qargi secret-scan): `ok` with its version, a warning when it is missing, never `expected`: a scan that
-                 cannot run counts as a failed check, not a skip, and make bootstrap installs it. Some builds print `version is set by build process` for
+  gitleaks       gitleaks, the secret scanner (qargi secret-scan): `ok` with its version, `fail` when it is missing (exit 1, never a warning and never
+                 `expected`): a scan that cannot run counts as a failed check, not a skip, and make bootstrap installs it. Some builds print `version is set by build process` for
                  `gitleaks version`; the version is then the package manager's (pacman, dpkg or rpm), else `present, version unknown`, still `ok`.
   bwrap          bwrap (bubblewrap), which the step sandbox of qargi gate runs on (lib/gate_sandbox.py, found as the gate finds it: QARGI_BWRAP, else
                  /usr/bin:/bin): `ok` with its version, a warning when it is missing (make bootstrap installs it).
@@ -280,11 +281,12 @@ def gitleaks_version(path):
 
 
 def check_gitleaks():
-    """gitleaks on PATH: the secret scan needs it, and a scan that cannot run is a failed check. A missing one warns (--strict fails), never `expected`."""
+    """gitleaks on PATH: the secret scan needs it, and a scan that cannot run is a failed check. A missing one fails (the doctor exits 1), never a
+    warning and never `expected`."""
     name = "gitleaks"
     path = shutil.which("gitleaks")
     if not path:
-        return check(name, "warn", "gitleaks is not on PATH: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, "
+        return check(name, "fail", "gitleaks is not on PATH: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, "
                      "never a pass or a skip", ["fix: install the package gitleaks (make bootstrap installs it), or put the directory that has it on PATH"])
     return check(name, "ok", "%s (%s)" % (clean(gitleaks_version(path) or "present, version unknown", 40), clean(path, 160)))
 
@@ -730,9 +732,10 @@ def main(argv):
         return 2
     checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_gitleaks(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     warns = sum(1 for c in checks if c["status"] == "warn")
-    code = 1 if strict and warns else 0
+    fails = sum(1 for c in checks if c["status"] == "fail")
+    code = 1 if fails or (strict and warns) else 0
     if as_json:
-        print(json.dumps({"project": project or None, "checks": checks, "warnings": warns, "strict": strict, "exit": code}, indent=2))
+        print(json.dumps({"project": project or None, "checks": checks, "warnings": warns, "failures": fails, "strict": strict, "exit": code}, indent=2))
     else:
         print(render(checks))
     return code
