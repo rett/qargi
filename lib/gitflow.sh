@@ -310,6 +310,55 @@ remote_tip() {
   RTIP=$(printf '%s\n' "$out" | awk -v r="refs/heads/$1" '$2 == r {print $1; exit}')
   if [ -n "$RTIP" ]; then RSTATE=found; else RSTATE=absent; fi
 }
+# origin_push_differs -> 0 when a push to origin goes elsewhere than its fetch: the push addresses (git remote get-url --push --all origin:
+# remote.origin.pushurl, url.X.pushInsteadOf) are not its fetch addresses (git remote get-url --all origin), as sets; 1 when they are, or without an origin.
+origin_push_differs() {
+  local f p
+  g remote get-url origin >/dev/null 2>&1 || return 1
+  f=$(g remote get-url --all origin 2>/dev/null | LC_ALL=C sort -u); p=$(g remote get-url --push --all origin 2>/dev/null | LC_ALL=C sort -u)
+  [ "$f" != "$p" ]
+}
+# push_tip BRANCH -> RSTATE, RTIP and RWHY as remote_tip sets them, for the repositories a push to origin goes to. When origin pushes where it fetches
+# (origin_push_differs fails), it is remote_tip. Otherwise each push address is asked live (git ls-remote, bounded like remote_tip) through a remote that
+# only that command knows, defined in the environment of a subshell (GIT_CONFIG_COUNT, set with export), so the address and its credentials are in no
+# process's argument list; the fetch address is not asked, since the push does not go there. RSTATE is found when every push address has
+# refs/heads/BRANCH, and RTIP is then the tip they agree on, else their common ancestor (git merge-base --octopus) when this repository has every tip
+# (else a tip it lacks, which the caller does not find here): nothing reachable from RTIP is sent to any of them. absent when one has no BRANCH, or
+# their tips have no common ancestor; unchecked (RWHY) when one cannot be asked: no answer, an error, or url.X.insteadOf rewriting the address once
+# more for a question, which the push does not do, so the repository asked would not be the one pushed to. RWHY never holds an address.
+push_tip() {
+  local u n name asked out rc tip
+  local -a urls tips=()
+  origin_push_differs || { remote_tip "$1"; return 0; }
+  RSTATE=unchecked RTIP='' RWHY=''
+  command -v timeout >/dev/null 2>&1 || { RWHY="no timeout command to bound the check"; return 0; }
+  mapfile -t urls < <(g remote get-url --push --all origin 2>/dev/null | LC_ALL=C sort -u)
+  [ "${#urls[@]}" -gt 0 ] || { RWHY="origin has no push address"; return 0; }
+  n=${GIT_CONFIG_COUNT:-0}; [[ $n =~ ^[0-9]+$ ]] || n=0
+  name=qargi-push-dest-$$
+  for u in "${urls[@]}"; do
+    asked=$(export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u"
+            git -C "$REPO" ls-remote --get-url "$name" 2>/dev/null </dev/null) || asked=''
+    [ "$asked" = "$u" ] || { RWHY="a push address of origin is rewritten once more by url.*.insteadOf for a question, so the repository the push goes to cannot be asked"; return 0; }
+    out=$(export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u"
+          timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote "$name" "refs/heads/$1" 2>/dev/null </dev/null) && rc=0 || rc=$?
+    if [ "$rc" = 124 ]; then RWHY="no answer from a push address of origin within ${QARGI_REMOTE_TIMEOUT:-10}s"; return 0; fi
+    if [ "$rc" != 0 ]; then RWHY="a push address of origin could not be asked (git ls-remote exited $rc)"; return 0; fi
+    tip=$(printf '%s\n' "$out" | awk -v r="refs/heads/$1" '$2 == r {print $1; exit}')
+    [ -n "$tip" ] || { RSTATE=absent; return 0; }
+    tips+=("$tip")
+  done
+  RSTATE=found RTIP=${tips[0]}
+  for tip in "${tips[@]}"; do
+    [ "$tip" = "${tips[0]}" ] || { RTIP=''; break; }
+  done
+  [ -z "$RTIP" ] || return 0
+  for tip in "${tips[@]}"; do
+    g cat-file -e "$tip^{commit}" 2>/dev/null || { RTIP=$tip; return 0; }
+  done
+  RTIP=$(g merge-base --octopus "${tips[@]}" 2>/dev/null | head -n 1)
+  [ -n "$RTIP" ] || RSTATE=absent
+}
 # remote_report BRANCH: one line saying where the branch is on the live origin next to the local tip (nothing without an origin)
 remote_report() {
   local b=$1 l n m
@@ -1247,10 +1296,20 @@ merge_draft_gate() {
   REFUSE_MORE=''
 }
 
-# secret_scan_base TIP_STATE TIP BEFORE -> the first commit of the range a finish scans for a branch it pushes: the tip origin has (TIP_STATE found, asked
+# secret_scan_base TIP_STATE TIP BEFORE [BRANCH] -> the first commit of the range a finish scans for a branch it pushes: the tip origin has (TIP_STATE found, asked
 # live with remote_tip right before, never fetched), when this repository has it; else BEFORE, the branch here before the merge (no origin, origin has
 # no such branch, or its tip is not here, when the push that would follow is refused anyway because origin holds a commit the merge does not).
+# When origin pushes elsewhere than it fetches (origin_push_differs: remote.origin.pushurl, url.X.pushInsteadOf), the tip the fetch address reports
+# says nothing of the repository the push goes to: with BRANCH the tip is asked there (push_tip) and used when every push address has it and this
+# repository has it; otherwise (no BRANCH, or a push address that lacks the branch or cannot be asked) it is empty, so the range is the whole
+# history of the new tip (secret_scan_check), a superset of what the push sends.
 secret_scan_base() {
+  if origin_push_differs; then
+    [ -n "${4:-}" ] || { printf '\n'; return 0; }
+    push_tip "$4"
+    if [ "$RSTATE" = found ] && g cat-file -e "$RTIP^{commit}" 2>/dev/null; then printf '%s\n' "$RTIP"; else printf '\n'; fi
+    return 0
+  fi
   if [ "$1" = found ] && g cat-file -e "$2^{commit}" 2>/dev/null; then printf '%s\n' "$2"; else printf '%s\n' "$3"; fi
 }
 # secret_scan_gate VERB LEFT BRANCH=A..B... -> refuses (finish-secret-scan, exit 1) unless the secret scan of each range passes: qargi secret-scan
@@ -1263,15 +1322,16 @@ secret_scan_base() {
 # (the more: line). Called after the merges are built and before the intent record, a tag, the push or any ref: nothing has moved when it refuses.
 secret_scan_gate() { secret_scan_check finish-secret-scan "$@"; }
 # push_scan_range BRANCH TIP FALLBACK... -> PSR, the range push_secret_scan scans for a push of TIP to BRANCH on origin: from the tip origin has for
-# BRANCH, asked live (remote_tip, never fetched), when this repository has that commit; else from origin's tip of the first FALLBACK (the branch BRANCH
-# was cut from: develop for a feature, master for a release or a hotfix) that this repository has; else the whole history of TIP (..TIP: origin has
-# none of the branches, or their tips are not here). Each is a superset of what the push sends, which is every commit of TIP that origin has on no
-# ref. RSTATE, RTIP and RWHY of the caller are left as they were.
+# BRANCH, asked live (push_tip, never fetched) where the push goes: at the push addresses when origin has a push address that is not its fetch address
+# (remote.origin.pushurl, url.X.pushInsteadOf), else at origin. That tip is used when this repository has that commit; else origin's tip of the first
+# FALLBACK (the branch BRANCH was cut from: develop for a feature, master for a release or a hotfix) that this repository has, asked the same way; else
+# the whole history of TIP (..TIP: origin has none of the branches, their tips are not here, or a push address cannot be asked). Each is a superset of
+# what the push sends, which is every commit of TIP that the repository pushed to has on no ref. RSTATE, RTIP and RWHY of the caller are left as they were.
 push_scan_range() {
   local br=$1 tip=$2 f RSTATE RTIP RWHY
   shift 2
   for f in "$br" "$@"; do
-    remote_tip "$f"
+    push_tip "$f"
     if [ "$RSTATE" = found ] && g cat-file -e "$RTIP^{commit}" 2>/dev/null; then PSR="$RTIP..$tip"; return 0; fi
   done
   PSR="..$tip"

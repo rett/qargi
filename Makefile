@@ -15,6 +15,9 @@ TOOLS := bash git jq shellcheck python3 ssh-keygen flock timeout bwrap gitleaks
 # PyYAML (the python3 yaml module) is the one python package: the CI workflow tests (tests/test_ci.py) parse the workflow with it, and without it they skip their routing checks on a developer's machine and fail in CI (CI=true or GITHUB_ACTIONS=true), where the tools action installs it.
 # It comes from the system packages, not from pip: python-yaml (Arch), python3-yaml (Debian, Ubuntu), python3-pyyaml (Fedora). The doctor imports it.
 PYTHON_MIN := 3.11
+# git 2.36 is the first with git log --diff-merges=remerge, which the secret scan reads a merge commit with: with an older git every scan of commits fails
+# (GIT_MIN of lib/secret_scan.py). The bootstrap installs the distribution's git, which can be older (Ubuntu 22.04 has 2.34); the doctor then prints `fail:`.
+GIT_MIN := 2.36
 # systemd-run is optional: only the cpu part of the project answer verify.environment needs it (a transient scope, systemd 254 or newer), and the bootstrap does not install it.
 # The doctor reports its version, and an absent or older one as `expected:` (a known failure that is accepted, not a problem).
 SYSTEMD_MIN := 254
@@ -33,7 +36,7 @@ bootstrap:
 ifdef INSTALL
 	$(INSTALL)
 else
-	@echo "bootstrap: this distribution is not known here. Install $(TOOLS) (python3 >= $(PYTHON_MIN); bwrap is the package bubblewrap) and PyYAML (the python3 yaml module) with its package manager."; exit 1
+	@echo "bootstrap: this distribution is not known here. Install $(TOOLS) (python3 >= $(PYTHON_MIN), git >= $(GIT_MIN); bwrap is the package bubblewrap) and PyYAML (the python3 yaml module) with its package manager."; exit 1
 endif
 
 doctor:
@@ -46,7 +49,9 @@ doctor:
 	      n=$$( (pacman -Q gitleaks || dpkg-query -W -f='$${Version}\n' gitleaks || rpm -q --qf '%{VERSION}\n' gitleaks) 2>/dev/null | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1); \
 	      [ -n "$$n" ] || n="present, version unknown"; \
 	    fi; \
-	    echo "ok: $$t $$n"; \
+	    if [ "$$t" = git ] && [ "$$(printf '%s\n' $(GIT_MIN) "$${n:-0}" | sort -V | head -n 1)" != $(GIT_MIN) ]; then \
+	      echo "fail: git $${n:-of an unknown version} is older than $(GIT_MIN): the secret scan reads a merge commit as its remerge diff (git log --diff-merges=remerge)"; rc=1; \
+	    else echo "ok: $$t $$n"; fi; \
 	  else \
 	    echo "missing: $$t is not installed"; rc=1; \
 	  fi; \

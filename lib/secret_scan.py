@@ -9,7 +9,8 @@ The repository of --range and --commit is the one around the current directory. 
   secret-scan fail: REASON                                   (the scan did not run, or its result cannot be trusted)
 With --json the only output is one JSON object (kind qargi-secret-scan): verdict, mode, target, commits, allowlist, allowed, findings
 (the findings that are not allowed), reason and line (the verdict line). Exit 0 pass; 1 fail: any finding that is not allowed, gitleaks
-missing, a gitleaks error or a report that cannot be read, an allowlist that cannot be read or is malformed, or a key entry whose blob no
+missing, a gitleaks error, anything gitleaks writes on standard error or a report that cannot be read, a git older than GIT_MIN (2.36) or a
+git log that fails (commits only), an allowlist that cannot be read or is malformed, or a key entry whose blob no
 longer matches it; 2 a wrong call (an unknown option, no mode or two, a range that is not A..B, a revision or directory that does not exist,
 a project name that cannot be a file name). A scan that did not run is a fail, never a pass or a skip.
 
@@ -19,12 +20,16 @@ with gitleaks' global allowlist and the per-rule allowlists that allow by path o
 directory or value shape is skipped; the file says what was kept and why. It is copied into that directory and given with --config, never
 extended, so a .gitleaks.toml of the repository, GITLEAKS_CONFIG and the built-in default are never read; a rules file that cannot be read
 fails the scan), --ignore-gitleaks-allow (an inline gitleaks:allow comment allows nothing), an empty --gitleaks-ignore-path,
-and every GIT_* and GITLEAKS_* variable removed (git reads no global or system configuration). Commits (--range, --commit) are scanned in a
+and every GIT_* and GITLEAKS_* variable removed (git reads no global or system configuration); every git the scan runs, gitleaks' own
+included, runs with replace refs off (GIT_NO_REPLACE_OBJECTS=1), so the commits, parents and blobs read are the ones stored. Commits (--range, --commit) are scanned in a
 bare clone of the repository made with --shared in that directory, so no file of a work tree (a .gitleaksignore, a .gitleaks.toml) and no
 configuration of the repository takes part, with the log options --text --no-textconv --no-ext-diff --diff-merges=remerge and the resolved commit ids only
-(A..B, or --max-count=1 C). A tree (--tree DIR) is scanned in place, from DIR; gitleaks reads a .gitleaksignore at the top of the scanned
+(A..B, or --max-count=1 C). That git log is run first in the clone with --max-count=0 added (no walk): a git that rejects an option or a
+commit fails the scan in its own words, since gitleaks only logs a git log that fails, on standard error, and reports nothing found with
+exit 0. For the same reason anything gitleaks writes on standard error (it is run with --log-level=error, and a clean run writes nothing
+there) fails the scan, in every mode. A tree (--tree DIR) is scanned in place, from DIR; gitleaks reads a .gitleaksignore at the top of the scanned
 directory whatever it is told, so a tree that has one fails without a scan (and fails when one appears during the scan). A merge commit
-is read as its remerge diff (git 2.36 or later): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file
+is read as its remerge diff (git 2.36 or later, GIT_MIN; an older git, or one whose version cannot be read, fails the scan of commits): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file
 added while the merge was open, so content that exists only in the merge is scanned; the commits it brings in are scanned in a range that holds
 them, so a pinned finding of one of them is not found again at the merge. git shows no remerge diff for an octopus merge (three parents or
 more): a range or a commit that holds one fails without a scan. gitleaks reads the file of a conflicted path in a remerge diff as b/PATH; a
@@ -62,6 +67,7 @@ As a library (standard library only; lib/paths.py for the default location):
       tree mode), .line() (the verdict line), .document() (the --json object), .exit_code() (0, 1 or 2)
   Finding: .rule, .file, .commit ("" in tree mode), .line, .fingerprint, .note (why a key entry did not allow it, or "")
   default_allow_path(project), parse_allowlist(text) -> Allowlist (raises AllowlistError), project_of(repo, tree=None) -> the stored project or None
+  git_version() -> (major, minor) of the git on PATH, or None; GIT_MIN the oldest a scan of commits runs with (the doctor checks it too)
   Result.notes: what the command line prints on standard error (the allowlist chosen by no stored project)
 """
 import hashlib
@@ -81,6 +87,9 @@ PRIVATE_KEY_RULES = frozenset({"private-key"})      # the gitleaks rules a key e
 KEY_MISMATCH = "key-entry-mismatch"                # the rule of a key entry whose file was scanned and does not match it
 LEAKS_EXIT = 42                                    # the exit status gitleaks is told to give when it found something (0: nothing; else an error)
 GITLEAKS_VERSION = "8.30.1"                         # the gitleaks release whose default rules RULES pins
+GIT_MIN = (2, 36)                                  # the first git with git log --diff-merges=remerge, how a merge commit is read
+GIT_VERSION_RE = re.compile(r"^git version ([0-9]+)\.([0-9]+)(?:[.\s]|$)")
+LOG_OPTS = "--text --no-textconv --no-ext-diff --diff-merges=remerge"   # the log options gitleaks is given before the commits
 RULES = os.path.join(HERE, "secret-scan", "gitleaks.toml")   # those rules, without the global allowlist (the file says what else)
 PROJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 SSH_FP_RE = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
@@ -222,7 +231,11 @@ def load_allowlist(path, required):
 # ---- git and the tools
 
 def _git_env():
+    """The environment of every git the scan runs (gitleaks' own too): no GIT_* or GITLEAKS_* variable of the caller, and replace refs off
+    (GIT_NO_REPLACE_OBJECTS), so the parents, trees and blobs read are the ones stored. gitleaks reads the private clone, which holds no
+    replace ref: with them on here a replace ref could show a stored octopus merge as a merge of two parents and hide it from the refusal."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITLEAKS_"))}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
     return env
 
 
@@ -232,6 +245,16 @@ def _git(repo, *args, check=True):
     if check and r.returncode != 0:
         raise _GitError(_last_line(r.stderr) or "git %s failed" % args[0])
     return r
+
+
+def git_version():
+    """(major, minor) of the git on PATH, read from its version command, or None when it cannot be run or its answer cannot be read."""
+    try:
+        r = subprocess.run(["git", "version"], capture_output=True, env=_git_env(), stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = GIT_VERSION_RE.match(r.stdout.decode("utf-8", "replace").strip()) if r.returncode == 0 else None
+    return (int(m.group(1)), int(m.group(2))) if m else None
 
 
 def _last_line(data):
@@ -367,6 +390,12 @@ def _scan(repo, mode, target, allow_path, project):
     if not gitleaks:
         res.reason = "gitleaks is not on PATH, so nothing was scanned (a scan that did not run fails)"
         return res
+    if mode != "tree":
+        have = git_version()
+        if have is None or have < GIT_MIN:
+            res.reason = ("git %s is older than %d.%d, the first that reads a merge commit as its remerge diff (git log --diff-merges=remerge); "
+                          "nothing was scanned" % ("%d.%d" % have if have else "of a version that cannot be read", *GIT_MIN))
+            return res
     try:
         allow = load_allowlist(allow_path, required) if allow_path else Allowlist()
     except AllowlistError as e:
@@ -407,7 +436,14 @@ def _scan(repo, mode, target, allow_path, project):
             except _GitError as e:
                 res.reason = "the private clone for the scan could not be made: %s" % e
                 return res
-            argv, cwd = [gitleaks, "git", source] + common + ["--log-opts=--text --no-textconv --no-ext-diff --diff-merges=remerge " + log_opts], private
+            # the git log gitleaks reads its commits from, asked first with the same options and commits (--max-count=0 last: no walk), so a git
+            # that rejects an option or a commit fails here in its own words: gitleaks only logs such a failure, and reports nothing found
+            r = _git(source, "log", *LOG_OPTS.split(), *log_opts.split(), "--max-count=0", check=False)
+            if r.returncode != 0 or r.stderr.strip():
+                res.reason = ("git log, which gives gitleaks the commits to read, %s%s; nothing was scanned"
+                              % ("fails" if r.returncode else "writes to standard error", (": " + _last_line(r.stderr)) if r.stderr.strip() else ""))
+                return res
+            argv, cwd = [gitleaks, "git", source] + common + ["--log-opts=%s %s" % (LOG_OPTS, log_opts)], private
         env = _git_env()
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", NO_COLOR="1")
         try:
@@ -421,6 +457,9 @@ def _scan(repo, mode, target, allow_path, project):
         if r.returncode not in (0, LEAKS_EXIT):
             last = _last_line(r.stderr)
             res.reason = "gitleaks exited %d%s" % (r.returncode, (": " + last) if last else "")
+            return res
+        if r.stderr.strip():   # at --log-level=error a clean run writes nothing there; a git log that fails is logged there, with exit 0 and no finding
+            res.reason = "gitleaks wrote to standard error, so what it read cannot be trusted: %s; nothing was scanned" % _last_line(r.stderr)
             return res
         if tree and os.path.lexists(os.path.join(tree, ".gitleaksignore")):
             res.reason = "%s has a .gitleaksignore, which gitleaks would honour; remove it (only the allowlist allows a finding)" % tree

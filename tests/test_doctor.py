@@ -654,6 +654,53 @@ class Gitleaks(Base):
         self.assertEqual(asked, ["gitleaks", "pacman", "dpkg-query"])
 
 
+def versioned_git(answer):
+    """A git that answers its version command with answer and passes every other call to the real git."""
+    return "#!/bin/sh\ncase \"$1\" in version|--version) echo '%s'; exit 0;; esac\nexec %s \"$@\"\n" % (answer, shutil.which("git"))
+
+
+class Git(Base):
+    """git and the version the secret scan needs (secret_scan.GIT_MIN, 2.36: git log --diff-merges=remerge): an older git, one whose version
+    cannot be read and a missing one fail (exit 1 without --strict, never a warning or expected); 2.36 and newer are ok."""
+
+    def git_check(self, answer, *args):
+        script(os.path.join(self.fakes, "git"), versioned_git(answer))
+        rc, out, _ = self.doctor(*args)
+        return rc, out
+
+    def test_an_older_git_fails_and_the_doctor_exits_1(self):
+        rc, out = self.git_check("git version 2.34.1")
+        status, text = self.lines(out)["git"]
+        self.assertEqual((status, rc), ("fail", 1), out)
+        self.assertIn("git 2.34.1 (%s) is older than 2.36" % os.path.join(self.fakes, "git"), text)
+        self.assertIn("--diff-merges=remerge", text)
+        self.assertIn("    fix: install git 2.36 or newer", text)
+        rc, out = self.git_check("git version 2.35.9", "--json")
+        doc = json.loads(out)
+        self.assertEqual((rc, doc["exit"], doc["failures"]), (1, 1, 1))
+        self.assertEqual(self.git_check("no version here")[0], 1, "a version that cannot be read fails")
+
+    def test_the_version_the_scan_needs_and_newer_are_ok(self):
+        for answer, shown in (("git version 2.36.0", "2.36.0"), ("git version 2.56.1", "2.56.1"), ("git version 3.0.0", "3.0.0")):
+            rc, out = self.git_check(answer, "--json")
+            c = [c for c in json.loads(out)["checks"] if c["name"] == "git"][0]
+            self.assertEqual((c["status"], c["fix"]), ("ok", []), c)
+            self.assertEqual(c["detail"], "%s (%s), at least the 2.36 the secret scan needs" % (shown, os.path.join(self.fakes, "git")))
+            self.assertEqual((rc, json.loads(out)["failures"]), (0, 0), answer)
+
+    def test_check_unit(self):
+        import secret_scan as SS
+        self.assertEqual(SS.GIT_MIN, (2, 36))
+        with mock.patch.object(D.shutil, "which", return_value=None):
+            self.assertEqual(D.check_git()["status"], "fail")
+        with mock.patch.object(D.shutil, "which", return_value="/x/git"), mock.patch.object(D, "run", return_value=(0, "git version 2.35.1\n", "")):
+            c = D.check_git()
+        self.assertEqual(c["status"], "fail")
+        self.assertTrue(c["detail"].startswith("git 2.35.1 (/x/git) is older than 2.36: "), c)
+        with mock.patch.object(D.shutil, "which", return_value="/x/git"), mock.patch.object(D, "run", return_value=(None, "", "/x/git cannot be run")):
+            self.assertEqual(D.check_git()["status"], "fail")
+
+
 FAILING_BWRAP = """#!/bin/sh
 if [ "$1" = --version ]; then echo "bubblewrap 0.9.0"; exit 0; fi
 echo "bwrap: setting up uid map: Permission denied" >&2
@@ -1126,6 +1173,32 @@ class Checkout(unittest.TestCase):
         self.assertNotRegex(r.stdout, r"(?m)^expected: gitleaks")
         self.assertNotEqual(r.returncode, 0, "a missing scanner fails make doctor")
 
+    def test_the_git_minimum_is_the_scans_in_the_makefile_and_agents_md(self):
+        import secret_scan as SS
+        with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertRegex(text, r"(?m)^GIT_MIN := %d\.%d$" % SS.GIT_MIN)
+        self.assertIn("git >= $(GIT_MIN)", text, "the bootstrap's message for an unknown distribution names it")
+        with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
+            prereq = next(l for l in f if l.startswith("- Prerequisites:"))
+        self.assertIn("git (%d.%d or newer" % SS.GIT_MIN, prereq)
+
+    @unittest.skipUnless(shutil.which("make"), "make is not installed")
+    def test_make_doctor_fails_a_git_older_than_the_scan_needs(self):
+        t = tempfile.mkdtemp(prefix="doctor-make.")
+        self.addCleanup(shutil.rmtree, t, True)
+        for answer, want, fails in (("git version 2.34.1", "fail: git 2.34.1 is older than 2.36: ", True), ("git version 2.36.0", "ok: git 2.36.0", False),
+                                    ("git version 2.100.2", "ok: git 2.100.2", False)):
+            d = tempfile.mkdtemp(prefix="bin.", dir=t)
+            script(os.path.join(d, "git"), versioned_git(answer))
+            r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               env=dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"]))
+            line = [l for l in r.stdout.splitlines() if re.match(r"^[a-z]+: git ", l)]
+            self.assertEqual(len(line), 1, r.stdout)
+            self.assertTrue(line[0].startswith(want), (answer, line))
+            if fails:
+                self.assertNotEqual(r.returncode, 0, "an older git fails make doctor")
+
     @unittest.skipUnless(shutil.which("make"), "make is not installed")
     def test_make_doctor_says_expected_when_the_overlay_probe_fails(self):
         ok, why = sandbox_works()
@@ -1140,7 +1213,7 @@ class Command(Base):
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
         rc, out, err = self.doctor()
         self.assertEqual(rc, 0, err)
-        for name in ("remove-ipc", "guard", "user-agents", "shm", "tools", "gitleaks", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source", "project-env"):
+        for name in ("remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source", "project-env"):
             self.assertIn(name, self.lines(out))
         for line in out.splitlines():
             if not line.startswith("    "):
@@ -1155,7 +1228,7 @@ class Command(Base):
         rc, out, _ = self.doctor("--json", "--strict", FAKE_IPC="true")
         doc = json.loads(out)
         self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1, True))
-        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "gitleaks", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source",
+        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source",
                                                              "verify-environment", "project-env"])
         ipc = doc["checks"][0]
         self.assertEqual(ipc["status"], "warn")
