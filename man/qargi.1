@@ -1671,6 +1671,13 @@ Opt a role out of a pack.
 .TP
 .BI "effective " "[PROJECT] ROLE"
 List what a role gets.
+.br
+Prints the skills the role gets, one per line, then a line skipped skill NAME: why for each linked one whose compatible_providers do not match. Without \-\-runtime the packs are matched against the project's own runtimes (local and cloud), as for a session of the project; when the project has extra runtimes a note on standard error names them, since a run on one of them selects by that runtime. With \-\-runtime NAME it prints the selection a member run of the role on NAME makes, by the same steps as prepare (the links, the role's packs_off, each record's declaration matched against NAME), without preparing one, and a note on standard error: whether NAME is the project's own runtime, an extra one or neither, and whether member skills are delivered to its runs. Approval, review and drift are not checked here (qargi skill check; prepare refuses on them). An unknown runtime or a family name exits 2.
+.RS
+.TP
+.BI "\-\-runtime " "NAME"
+answer for a run of the role on this runtime (a runtime name, not a family): the packs are matched against it, not against the project's own runtime.
+.RE
 .RE
 .RS
 .TP

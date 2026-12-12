@@ -16,7 +16,7 @@ from unittest import mock
 
 import prepared_request_cases
 from dummy_signin import signin
-from member_skills_fixture import DeliveryFixture
+from member_skills_fixture import DeliveryFixture, MIXED_OFF, MIXED_PACKS, MIXED_WANT, mixed_project
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'lib'))
@@ -343,6 +343,63 @@ class MemberSkills(unittest.TestCase):
         self.prepare('--role', 'review')
         self.cmd('local', 'run', self.run)
         self.assertEqual({p.split('/')[0] for p in self.transcript()}, {'qargi-lead-instructions'})
+
+    def effective(self, *args, code=0):
+        """qargi skill effective demo review ARGS: (names, skipped names, standard error)."""
+        p = subprocess.run([str(ROOT / 'bin/qargi'), 'skill', 'effective', 'demo', 'review', *args], env=self.env, cwd=self.repo,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+        lines = p.stdout.splitlines()
+        return ({l for l in lines if l and not l.startswith('skipped ')},
+                {l.split()[2].rstrip(':') for l in lines if l.startswith('skipped skill ')}, p.stderr)
+
+    def test_mixed_project_selects_by_the_runs_runtime_in_both_directions(self):
+        # A security property: a selection made by the project's own runtime would hand a run on the other runtime the instructions written
+        # for the own one, and withhold its own.
+        for own, extra in (('claude-code', 'cmdone'), ('cmdone', 'claude-code')):
+            with self.subTest(own=own, extra=extra):
+                mixed_project(self, own, extra)
+                facts, files, _ = MS.selection('demo', 'review', 'cmdone')
+                self.assertEqual(facts['runtime'], 'cmdone')
+                self.assertEqual({p['name'] for p in facts['packs'] if p['included']}, MIXED_WANT['cmdone'])
+                self.assertEqual({p['name'] for p in facts['skipped']}, {'for-session'})
+                self.assertTrue(all('not compatible with cmdone ' in p['reason'] for p in facts['skipped']), facts['skipped'])
+                self.assertEqual({p.split('/')[0] for p in files}, MIXED_WANT['cmdone'])
+                self.assertNotIn(MIXED_OFF, {p['name'] for p in facts['packs']})
+                self.assertEqual(facts['exclusions'], ['skill:' + MIXED_OFF])
+                for runtime in ('cmdone', 'claude-code'):
+                    names, skipped, err = self.effective('--runtime', runtime)
+                    self.assertEqual(names, MIXED_WANT[runtime])
+                    self.assertEqual(skipped, set(MIXED_PACKS) - MIXED_WANT[runtime] - {MIXED_OFF})
+                    self.assertIn('selection for runtime %s (%s runtime of demo)' % (runtime, 'the own' if runtime == own else 'an extra'), err)
+                # without --runtime the answer is the own runtime's, and it says a run on the extra one selects by that one
+                names, _, err = self.effective()
+                self.assertEqual(names, MIXED_WANT[own])
+                self.assertIn('a run on an extra runtime (%s) selects by that runtime' % extra, err)
+                self.assertIn('--runtime NAME', err)
+                if own == 'cmdone':
+                    self.prepare('--role', 'review')
+                    self.cmd('local', 'run', self.run)
+                    self.assertEqual({p.split('/')[0] for p in self.transcript()}, MIXED_WANT['cmdone'])
+                    self.assertIn('member skills: delivered to its runs', self.effective('--runtime', 'cmdone')[2])
+                else:
+                    # today a run on an extra runtime is given none (freeze); its selection is still by its own runtime
+                    self.assertIn('member skills: none delivered on an extra runtime', self.effective('--runtime', 'cmdone')[2])
+
+    def test_effective_runtime_refusals(self):
+        mixed_project(self, 'cmdone', 'claude-code')
+        self.assertIn('unknown provider', self.effective('--runtime', 'nosuch', code=2)[2].lower().replace("'", ''))
+        self.assertIn('--runtime', self.cmd('tool', 'effective', 'demo', 'review', '--runtime', 'cmdone', code=2))
+        self.assertIn('--runtime', self.cmd('skill', 'list', '--runtime', 'cmdone', code=2))
+        self.assertIn('runtime name', self.effective('--runtime', 'Bad_Name', code=2)[2])
+        names, skipped, err = self.effective('--runtime', 'cmdtwo')
+        self.assertEqual((names, skipped), ({'for-any'}, {'for-command', 'for-session', 'for-family'}))
+        self.assertIn('not a runtime of demo', err)
+        self.assertIn('member skills: none (no run)', err)
+        self.configure('cmdone', on=False)
+        self.assertIn('member skills: off for demo', self.effective('--runtime', 'cmdone')[2])
+        with self.assertRaisesRegex(MS.Invalid, 'names no runtime'):
+            MS.compatible(['cmdone'], 'demo', None)
 
     def test_incompatible_unapproved_bad_body_is_excluded_until_inclusion(self):
         self.configure()
