@@ -1239,7 +1239,7 @@ COMMANDS = {
     "doctor": {
         "summary": "Check this host for what makes qargi fail quietly: logind, the guard, /dev/shm, the tools, the install records, the window table",
         "desc": ("Read-only, and a member may run it. It prints one line per check, `ok|warn|fail|unknown  name: detail`, and after a warning or a failure the indented lines that say what you can do; "
-                 "it changes nothing and runs none of the fixes. A check qargi requires that cannot pass is a failure (`fail`: gitleaks missing), and the exit status is then 1 "
+                 "it changes nothing and runs none of the fixes. A check qargi requires that cannot pass is a failure (`fail`: gitleaks missing, or git missing or older than 2.36), and the exit status is then 1 "
                  "whatever the options; otherwise it does not fail on a finding: the exit status is 0, or 1 with --strict when any check warns (2 for a usage error "
                  "or a project that is not stored). A check that cannot be made (no logind, a tool that is missing, no project) says unknown, never warn. The project is the one "
                  "named, else the one in effect; without one the checks that need it say unknown. The checks: "
@@ -1263,6 +1263,8 @@ COMMANDS = {
                  "refresh it from the member file, or move it aside. Nothing is written or run. "
                  "tools: flock (the locks of the finishing verbs and the ref journal) and timeout (the bound on a question put to a remote) are on PATH; a missing one warns and names what it is for and "
                  "the package that has it (util-linux, coreutils; make bootstrap installs both). "
+                 "git: git is on PATH and at least 2.36, the first git with git log --diff-merges=remerge, which the secret scan reads a merge commit "
+                 "with; ok with its version, fail when it is missing, older or its version cannot be read, since with an older git every scan of commits fails. "
                  "gitleaks: the secret scanner of qargi secret-scan is on PATH, ok with its version (the package manager's when the build prints none, else 'present, "
                  "version unknown'); a missing one is fail, never a warning or expected, since a scan that cannot run is a failed check. "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "
@@ -2168,10 +2170,12 @@ COMMANDS = {
                  "and its JSON report in a private temporary directory (mode 700, removed afterwards). Commits are scanned in a bare clone made with --shared in that "
                  "directory, so no file of a work tree and no configuration of the repository takes part; a tree is scanned in place, and a tree with a "
                  ".gitleaksignore at its top fails without a scan, since gitleaks would honour it. A merge commit is read as its remerge diff (git log "
-                 "--diff-merges=remerge, git 2.36 or later): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file added "
+                 "--diff-merges=remerge, git 2.36 or later; an older git, or one whose version cannot be read, fails the scan of commits): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file added "
                  "while the merge was open, so content that exists only in a merge is scanned; the commits it brings in are scanned in a range that holds them, "
                  "and a pinned finding of one of them is not found again at the merge. A range or a commit that holds an octopus merge fails without a scan "
-                 "(git shows no remerge diff for one). "
+                 "(git shows no remerge diff for one). The git log gitleaks reads the commits from is run first with the same options and commits (and "
+                 "--max-count=0, no walk), and one that fails fails the scan, since gitleaks only logs a git log that fails and reports nothing found; "
+                 "for the same reason anything gitleaks writes on standard error fails the scan, in every mode. "
                  "The allowlist is project data kept outside the repository: --allow FILE, else CONF/secret-scan/PROJECT.allow, where PROJECT is --project, else the "
                  "stored project of the repository (the one whose repo.path is the scanned repository or a linked worktree of it; in tree mode DIR's "
                  "repository). With no stored project the allowlist is empty, so nothing is allowed, and a note on standard error says so: the name of "
@@ -2186,7 +2190,8 @@ COMMANDS = {
                  "The last line of standard output is the verdict: 'secret-scan pass N commits, K allowed' ('tree' in place of N commits for --tree), "
                  "'secret-scan fail N commits, K allowed, U not allowed: RULE FILE COMMIT LINE; ...', or 'secret-scan fail: REASON' when the scan did not run "
                  "or its result cannot be trusted. A finding is never shown with its secret. Exit 0 pass; 1 fail: a finding that is not allowed, gitleaks missing "
-                 "from PATH (a scan that did not run is a fail, never a skip), a gitleaks error or a report that cannot be read, an allowlist that cannot be read "
+                 "from PATH (a scan that did not run is a fail, never a skip), a gitleaks error, anything on its standard error or a report that cannot be read, "
+                 "a git older than 2.36 or a git log that fails, an allowlist that cannot be read "
                  "or is malformed, or a key entry whose file no longer matches its fingerprint or sha256; 2 a wrong call (no mode or two, a revision or a "
                  "directory that does not exist). It only reads: a member may run it; a member's guard refuses a write in CONF/secret-scan, so a member cannot allow its own finding."),
         "scripts": ["secret_scan.py"],

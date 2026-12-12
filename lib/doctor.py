@@ -2,7 +2,7 @@
 """qargi doctor [PROJECT] [--project PROJECT] [--json] [--strict]: a read-only check of the host that qargi runs on. One line per check,
 `ok|warn|fail|unknown|expected  name: detail`; a warning or a failure is followed by indented lines that say what you can do, and nothing is ever
 run for you. `expected` is a known limit of the host that is accepted: not a warning, and --strict does not fail on it. `fail` is a host on
-which a check qargi requires cannot pass (gitleaks missing: the secret scan cannot run): exit 1 whatever the options. Otherwise the command
+which a check qargi requires cannot pass (gitleaks missing, or git missing or older than 2.36: the secret scan cannot run): exit 1 whatever the options. Otherwise the command
 does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 for a usage error or a project that is not stored).
 
   remove-ipc     logind RemoveIPC (busctl, QARGI_BUSCTL) and the user's linger (loginctl, QARGI_LOGINCTL): with RemoveIPC on and no
@@ -22,6 +22,9 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
                  move it aside). Nothing is written. (lib/agent_copies.py; qargi agent list prints the same lines.)
   tools          flock and timeout are on PATH: flock keeps two runs of a finishing verb, and the writers of the ref journal and the records, apart;
                  timeout bounds the questions put to a remote. A missing one warns, with what each is for and the package that has it.
+  git            git on PATH, at least the version the secret scan needs (secret_scan.GIT_MIN, 2.36: it reads a merge commit as its remerge diff,
+                 git log --diff-merges=remerge): `ok` with its version, `fail` when it is missing, older or its version cannot be read (exit 1,
+                 never a warning and never `expected`), since with an older git every scan of commits fails.
   gitleaks       gitleaks, the secret scanner (qargi secret-scan): `ok` with its version, `fail` when it is missing (exit 1, never a warning and never
                  `expected`): a scan that cannot run counts as a failed check, not a skip, and make bootstrap installs it. Some builds print `version is set by build process` for
                  `gitleaks version`; the version is then the package manager's (pacman, dpkg or rpm), else `present, version unknown`, still `ok`.
@@ -278,6 +281,29 @@ def gitleaks_version(path):
             if m:
                 return m.group(0)
     return None
+
+
+def check_git():
+    """git on PATH and at least the version the secret scan needs (secret_scan.GIT_MIN, 2.36: it reads a merge commit as its remerge diff, git log
+    --diff-merges=remerge). With an older git every scan of commits fails, and a scan that cannot run is a failed check, so a missing git, an older
+    one and one whose version cannot be read fail (the doctor exits 1), never a warning and never `expected`."""
+    import secret_scan as SS
+    name, want = "git", "%d.%d" % SS.GIT_MIN
+    why = ("the secret scan (qargi secret-scan) reads a merge commit as its remerge diff (git log --diff-merges=remerge, git %s or later), so with "
+           "an older git every scan of commits fails, and a scan that cannot run counts as a failed check" % want)
+    fix = ["fix: install git %s or newer (make bootstrap installs the distribution's git; where it ships an older one, take a newer package from "
+           "its backports or the git project), or put the directory that has it first on PATH" % want]
+    path = shutil.which("git")
+    if not path:
+        return check(name, "fail", "git is not on PATH: " + why, fix)
+    rc, out, _ = run([path, "version"])
+    m = SS.GIT_VERSION_RE.match(out.strip()) if rc == 0 else None
+    if not m:
+        return check(name, "fail", "the version of %s cannot be read (%s): %s" % (clean(path, 160), clean(out, 60) or "no answer", why), fix)
+    full = clean(NUMBER.search(out).group(0), 40)
+    if (int(m.group(1)), int(m.group(2))) < SS.GIT_MIN:
+        return check(name, "fail", "git %s (%s) is older than %s: %s" % (full, clean(path, 160), want, why), fix)
+    return check(name, "ok", "%s (%s), at least the %s the secret scan needs" % (full, clean(path, 160), want))
 
 
 def check_gitleaks():
@@ -730,7 +756,7 @@ def main(argv):
     if project is False:
         print("qargi doctor: no stored project '%s'" % names[0], file=sys.stderr)
         return 2
-    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_gitleaks(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_git(), check_gitleaks(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     warns = sum(1 for c in checks if c["status"] == "warn")
     fails = sum(1 for c in checks if c["status"] == "fail")
     code = 1 if fails or (strict and warns) else 0
