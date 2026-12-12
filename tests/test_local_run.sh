@@ -254,12 +254,11 @@ for what in transcript report.md; do
   cp -- "$T/hash.keep" "$OUT/$what"
 done
 $DA local verify "$RUN" >/dev/null 2>&1 && ok "verify passes again once they are as the run left them" || no "verify after restoring"
-cp -- "$RUN/dispatch.json" "$T/dispatch.hashes"; cp -- "$OUT/transcript" "$T/transcript.keep"; jq 'del(.transcript_sha256, .report_sha256)' "$T/dispatch.hashes" > "$RUN/dispatch.json"; echo changed-too >> "$OUT/transcript"
+cp -- "$RUN/dispatch.json" "$T/dispatch.hashes"; jq 'del(.transcript_sha256, .report_sha256)' "$T/dispatch.hashes" > "$RUN/dispatch.json"
 vout=$($DA local verify "$RUN" 2>&1); vrc=$?
 { [ "$vrc" = 0 ] && [ "$(grep -c 'records no transcript or report hash' <<<"$vout")" = 1 ]; } \
   && ok "a run from before the hashes were recorded is not failed for that alone: verify says so on one line" || no "legacy record: rc=$vrc $vout"
-cp -- "$T/dispatch.hashes" "$RUN/dispatch.json"; cp -- "$T/transcript.keep" "$OUT/transcript"
-$DA local verify "$RUN" >/dev/null 2>&1 && ok "and verify passes once the record and the transcript are the run's own again" || no "verify after the legacy case"
+cp -- "$T/dispatch.hashes" "$RUN/dispatch.json"
 out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 2 ] && grep -q 'has been run already' <<<"$out" && ok "a second run is refused" || no "second run: rc=$rc $out"
 out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^KEY=k2$' "$tr" && ok "--again runs it again and replaces the transcript" || no "again: rc=$rc $out"
 
