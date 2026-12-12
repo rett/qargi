@@ -257,3 +257,12 @@ lib/conformance/review.py:sk-ant-
 
 # lib/canon.py: its docstring names the command line its executor runs (the cloud runtime's)
 lib/canon.py:executor \(canon\.sh\) applies the steps with `ant`
+
+# lib/secret-scan/gitleaks.toml: the scanner's vendored rule set (the pinned gitleaks defaults, a data file). Its provider rules and its
+# stopword list must stay verbatim, so the file can be refreshed from upstream by a plain copy: the anthropic key rules (id, description,
+# regex, keywords) and the "ant-" and "ant." stopwords
+lib/secret-scan/gitleaks.toml:^id = "anthropic-
+lib/secret-scan/gitleaks.toml:^description = "(Detected|Identified) an Anthropic
+lib/secret-scan/gitleaks.toml:^regex = '''.*sk-ant-
+lib/secret-scan/gitleaks.toml:^keywords = \["sk-ant-
+lib/secret-scan/gitleaks.toml:^    "ant[-.]",$
