@@ -112,7 +112,7 @@ LEDGER/check-record-1/
         0001.pass.json     0001.pass.json.sig
 ```
 
-- A run writes a signed pending record before it makes the clone, and a signed `pass` or `fail` record at its end. An infrastructure error before the first step writes an `aborted` record, which is no verdict, and the key starts again. A gate stopped by SIGTERM, SIGINT or SIGHUP leaves its pending record, which the next run of the key turns into a fail with the reason `interrupted`.
+- A run writes a signed pending record before it makes the clone, and a signed `pass` or `fail` record at its end. Any error between the pending record and the first step (the log, the clone, its clean check, the view of the sandbox, a defect of the gate itself) writes an `aborted` record, which is no verdict, and the key starts again. An error after the first step has started is a final fail. A gate stopped by SIGTERM, SIGINT or SIGHUP leaves its pending record, which the next run of the key turns into a fail with the reason `interrupted`.
 - A record file is never overwritten or removed. Every record also names the previous record of the whole ledger (`ledger_seq` and `ledger_prev`, with `HEAD` naming the last), and the previous record of its tree (`tree_prev`), so a deleted record shows when a later one names it.
 - A run holds an exclusive lock on the key directory, so two runs of one key never run together (`busy`), and the wait for the ledger-wide append lock is bounded at 60 seconds.
 - `check` reads the ledger and verifies every record (canonical form, fields, chains, signature against the trusted signers, the profile and env on their allowlists, the subject and the digest). It writes nothing, not even a lock file.

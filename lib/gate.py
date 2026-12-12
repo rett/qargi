@@ -625,16 +625,20 @@ class Gate:
             raise Stop('error', key, 'the pending record cannot be written or signed: %s' % e)
         self.pending, self.pending_sha = CR.strict_load(data), sha
         self.pending_name = os.path.basename(rel)
-        # step 9: the private clone, its clean check and the first snapshot
-        self.log_path = self.ledger.log_path(key, seq)
+        # step 9: the log, the private clone, its clean check and the first snapshot. No step has run: any error here (an OSError,
+        # a Refused or ValueError of the view, a defect) is an aborted run, which is no verdict, never a pending record left to count
+        # as a fail (spec 6.9). A signal (Terminated) is not an error: it leaves the pending record, as everywhere else.
         try:
-            self.log_fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        except OSError as e:
-            return self._aborted('the log %s cannot be opened: %s' % (self.log_path, e.strerror or e))
-        try:
+            self.log_path = self.ledger.log_path(key, seq)
+            try:
+                self.log_fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            except OSError as e:
+                return self._aborted('the log %s cannot be opened: %s' % (self.log_path, e.strerror or e))
             self._make_clone()
         except OSError as e:
             return self._aborted(str(e))
+        except Exception as e:
+            return self._aborted('%s: %s' % (e.__class__.__name__, e))
         # step 10: the steps
         return self._steps()
 
