@@ -206,10 +206,11 @@ full | par | 612 | 108 | bash tests/test_packs_claude_hostile.sh | lib/packs*.sh
 # step, made of about 150 starts of qargi local prepare, review apply and review check; each part makes its own scratch, state, repositories and runs. Measured alone on this
 # host, one part at a time with a scratch HOME, while another member ran long tests (load average 4 to 7): apply 144 s, author 124 s, scrub 186 s, project 164 s. Timeouts
 # three times the measures; the budgets share the 226 s the step had, in proportion to the measures.
-full | par | 432 | 53 | bash tests/test_review.sh apply | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
-full | par | 372 | 46 | bash tests/test_review.sh author | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
-full | par | 558 | 68 | bash tests/test_review.sh scrub | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
-full | par | 492 | 60 | bash tests/test_review.sh project | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
+# Raised after the parts grew (apply from 100 to 184 checks) and apply was stopped at 432 s: alone it took 339 s, beside another copy 422 s. Apply: budget ceil(339 * 1.10) = 373 s, timeout 3 x 422 = 1266 s. Author, scrub, project measured alone once each (136, 311, 184 s; load average 1.5 to 10), each above a third of its timeout: timeouts 3 x the measure = 408, 933, 552 s; their budgets share 511 s in proportion to the measures, since ceil(x * 1.10) = 696 s would plan 2815 s per shard, over what the limit of the CI jobs allows (2800 s) and over the 5 % the comment of .github/workflows/test.yml (2643 s) may be off, until the workflow follows.
+full | par | 1266 | 373 | bash tests/test_review.sh apply | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
+full | par | 408 | 110 | bash tests/test_review.sh author | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
+full | par | 933 | 252 | bash tests/test_review.sh scrub | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
+full | par | 552 | 149 | bash tests/test_review.sh project | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
 full | par | 306 | 61 | bash tests/test_marshal.sh | lib/marshal.sh
 full | par | 300 | 32 | bash tests/test_marshal_flow.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 20 | bash tests/test_marshal_lease.sh | lib/marshal*.sh lib/marshal*.py lib/review.sh lib/local.sh lib/feature.sh
