@@ -1298,9 +1298,12 @@ merge_draft_gate() {
   REFUSE_MORE=''
 }
 
-# secret_scan_base TIP_STATE TIP BEFORE [BRANCH] -> the first commit of the range a finish scans for a branch it pushes: the tip origin has (TIP_STATE found, asked
-# live with remote_tip right before, never fetched), when this repository has it; else BEFORE, the branch here before the merge (no origin, origin has
-# no such branch, or its tip is not here, when the push that would follow is refused anyway because origin holds a commit the merge does not).
+# secret_scan_base TIP_STATE TIP BEFORE [BRANCH [NEW]] -> the first commit of the range a finish scans for a branch it pushes, the new tip NEW: the tip
+# origin has (TIP_STATE found, asked live with remote_tip right before, never fetched), when this repository has it; BEFORE, the branch here before the
+# merge, when its tip is not here (the push that would follow is refused anyway, because origin holds a commit the merge does not) or there is no origin.
+# When origin has no such branch (absent) the push creates it with every commit of NEW that origin has on no ref, not only the merge: the start is
+# then sent_base NEW, from the refs origin has, asked live (empty without NEW). When origin cannot be asked (unchecked) what it has cannot be known,
+# and the start is empty. An empty start makes the range the whole history of NEW (secret_scan_check), a superset of what the push sends.
 # When origin pushes elsewhere than it fetches (origin_push_differs: remote.origin.pushurl, url.X.pushInsteadOf, a second url), the tip the fetch address reports
 # says nothing of the repository the push goes to: with BRANCH the tip is asked there (push_tip) and used when every push address has it and this
 # repository has it; otherwise (no BRANCH, or a push address that lacks the branch or cannot be asked) it is empty, so the range is the whole
@@ -1312,7 +1315,31 @@ secret_scan_base() {
     if [ "$RSTATE" = found ] && g cat-file -e "$RTIP^{commit}" 2>/dev/null; then printf '%s\n' "$RTIP"; else printf '\n'; fi
     return 0
   fi
-  if [ "$1" = found ] && g cat-file -e "$2^{commit}" 2>/dev/null; then printf '%s\n' "$2"; else printf '%s\n' "$3"; fi
+  case $1 in
+    found) if g cat-file -e "$2^{commit}" 2>/dev/null; then printf '%s\n' "$2"; else printf '%s\n' "$3"; fi;;
+    absent) sent_base "${5:-}";;
+    none) printf '%s\n' "$3";;
+    *) printf '\n';;
+  esac
+}
+# sent_base TIP -> the start of a range that holds every commit a push of TIP to origin sends, for a branch origin does not have: origin is asked live
+# (git ls-remote origin, bounded like remote_tip) for every ref it has. Of those whose commit is here, git merge-base --all TIP REF... gives the best
+# common ancestors of TIP and any of them, each of which origin has with its whole history, and the one that leaves the fewest commits to TIP is
+# printed: a push sends no commit that a ref of origin reaches, so the range is a superset of what it sends. Empty, the whole history of TIP, when
+# there is no TIP, origin cannot be asked, or none of its refs is here and shares history with TIP. Replace objects are off, as in the scan.
+sent_base() {
+  local out sha n least='' best=''
+  local -a have=()
+  { [ -n "${1:-}" ] && command -v timeout >/dev/null 2>&1; } || { printf '\n'; return 0; }
+  out=$(GIT_TERMINAL_PROMPT=0 timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote origin 2>/dev/null </dev/null) || { printf '\n'; return 0; }
+  mapfile -t have < <(printf '%s\n' "$out" | awk '$1 ~ /^[0-9a-f]+$/ {print $1}' | LC_ALL=C sort -u \
+                      | GIT_NO_REPLACE_OBJECTS=1 g cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "commit" {print $1}')
+  [ "${#have[@]}" -gt 0 ] || { printf '\n'; return 0; }
+  while read -r sha; do
+    n=$(GIT_NO_REPLACE_OBJECTS=1 g rev-list --count "$sha..$1" 2>/dev/null) || continue
+    if [ -z "$least" ] || [ "$n" -lt "$least" ]; then least=$n best=$sha; fi
+  done < <(GIT_NO_REPLACE_OBJECTS=1 g merge-base --all "$1" "${have[@]}" 2>/dev/null)
+  printf '%s\n' "$best"
 }
 # secret_scan_gate VERB LEFT BRANCH=A..B... -> refuses (finish-secret-scan, exit 1) unless the secret scan of each range passes: qargi secret-scan
 # (lib/secret_scan.py over gitleaks, with the project's allowlist, $QARGI_CONF/secret-scan/PROJ.allow) of A..B, the commits the finish is about to put
