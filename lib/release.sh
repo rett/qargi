@@ -2380,12 +2380,13 @@ case $verb in
     # the intent record comes before the tag and the push: a death after the push is finished by the next run (release_finish_resume)
     PUSHED=''; [ -z "$pdest" ] || PUSHED=1   # the approved destination decides, not another reading of origin: the check right before the push holds origin to it
     # the secret scan of exactly the commits this finish puts on master (the tag is on the master merge, so its commits are master's) and on the second target
-    # (gitflow.sh, secret_scan_gate): with a push from the tip origin has, asked live right now, else from the branch here before the merge; a scan that does not
+    # (gitflow.sh, secret_scan_gate): with a push from the tip origin has, asked live right now (where the push goes: at each push address when origin pushes
+    # elsewhere than it fetches, so the branch is named), else from the branch here before the merge; a scan that does not
     # pass refuses (finish-secret-scan) before the intent record, the tag, the push or any ref (the exit handler removes this run's bookkeeping file, FC_DROP)
     sbm=$m0 sbs=$s0
     if [ -n "$PUSHED" ]; then
-      remote_tip master; sbm=$(secret_scan_base "$RSTATE" "$RTIP" "$m0")
-      remote_tip "$second"; sbs=$(secret_scan_base "$RSTATE" "$RTIP" "$s0")
+      remote_tip master; sbm=$(secret_scan_base "$RSTATE" "$RTIP" "$m0" master)
+      remote_tip "$second"; sbs=$(secret_scan_base "$RSTATE" "$RTIP" "$s0" "$second")
     fi
     secret_scan_gate "release finish" "master and $second here were not moved, and nothing was tagged or pushed" "master=$sbm..$nm" "$second=$sbs..$ns"
     intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \

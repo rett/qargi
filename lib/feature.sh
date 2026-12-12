@@ -881,10 +881,11 @@ case $verb in
     fi
     # the merge has the tree the whole suite passed on (and the --expect-tree one), before the intent record, the push or any ref
     finish_tree_gate "$MERGED" "$h"
-    # the secret scan of exactly the commits this finish puts on develop (gitflow.sh, secret_scan_gate): with a push from the tip origin has, asked live right now,
+    # the secret scan of exactly the commits this finish puts on develop (gitflow.sh, secret_scan_gate): with a push from the tip origin has, asked live right now
+    # (where the push goes: at each push address when origin pushes elsewhere than it fetches, so develop is named),
     # else from develop here before the merge; a scan that does not pass refuses (finish-secret-scan) before the intent record, the push or any ref
     sbase=$d0
-    if [ -n "$pushd" ]; then remote_tip develop; sbase=$(secret_scan_base "$RSTATE" "$RTIP" "$d0"); fi
+    if [ -n "$pushd" ]; then remote_tip develop; sbase=$(secret_scan_base "$RSTATE" "$RTIP" "$d0" develop); fi
     secret_scan_gate "feature finish" "nothing was pushed, develop here was not moved and $BR was not deleted" "develop=$sbase..$MERGED"
     # the record of an earlier finish that stopped before anything reached origin is removed only now, once the token and the tree gates passed (intent_write replaces it next)
     if [ -n "${STALE_REC:-}" ]; then intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed and this one starts again" >&2; fi
