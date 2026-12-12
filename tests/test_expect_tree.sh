@@ -2,8 +2,9 @@
 # A pass counts only for the exact tree it ran on. `feature merge` and `feature finish` take --expect-tree TREE: the merge, once built, is compared with TREE before
 # any ref moves (lib/gitflow.sh merge_step, expect_tree_gate: merge-tree-unexpected), and the plan token covers TREE. `feature finish` also holds the merge into
 # develop to the tree the whole suite passed on, with or without the option (lib/feature.sh finish_tree_gate: finish-tree-unverified), to one record that is a pass
-# at the head (finish-suite-unproven) and to a head with no replace ref (finish-head-replaced): before the intent record, the push and any ref (no fetch either), and on
-# every completion of a finish that was cut off, whatever steps it had done, before any step that is left.
+# at the head (finish-suite-unproven), to a head with no replace ref (finish-head-replaced) and to a repository with no graft file (finish-graft-file): before the
+# intent record, the push and any ref (no fetch either), and on every completion of a finish that was cut off, whatever steps it had done, before any step that is
+# left.
 # Hermetic: a scratch HOME, a bare origin, a git shim that kills the verb right after a given git call. Run: tests/test_expect_tree.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -112,10 +113,21 @@ out=$($F finish fr --plan "$t" --approved go 2>&1); rc=$?
 [ "$(rev "$R" refs/remotes/origin/develop)" = "$(rev "$R" master)" ] && [ "$(rev "$R" fetched-develop)" = none ] && [ ! -e "$R/.git/FETCH_HEAD" ] \
   && ok "and nothing was fetched: the remote-tracking ref of develop and the configured fetch destination are as they were, no FETCH_HEAD" || no "fetched: origin/develop $(rev "$R" refs/remotes/origin/develop) fetched-develop $(rev "$R" fetched-develop) $(ls "$R/.git/FETCH_HEAD" 2>&1)"
 git -C "$R" config --fixed-value --unset remote.origin.fetch '+refs/heads/develop:refs/heads/fetched-develop'
-jq 'del(.tree)' "$(rec feature_fr)" > "$T/r.json" && mv "$T/r.json" "$(rec feature_fr)"   # a record that holds no tree (written before records held one)
+# a pass that holds no tree (a record of an older qargi) shows no tree the suite ran on: refused (finish-suite-unproven), saying to verify again, whether the
+# member is missing or null; verify again and the finish lands
+cp "$(rec feature_fr)" "$T/fr.keep"
+for nt in 'del(.tree)' '.tree = null'; do
+  jq "$nt" "$T/fr.keep" > "$(rec feature_fr)"
+  t=$($F finish fr 2>&1 | tok); before=$(refs)
+  out=$($F finish fr --plan "$t" --approved go 2>&1); rc=$?
+  [ $rc = 1 ] && refused finish-suite-unproven "feature finish" "$out" && grep -q 'is a pass that holds no tree .*verify again (qargi feature verify fr)' <<<"$out" \
+    && [ "$(refs)" = "$before" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ ! -e "$INTENT/app-feature-fr.json" ] \
+    && ok "a pass that holds no tree ($nt) is refused (finish-suite-unproven) and the message says to verify again; nothing moved" || no "no tree ($nt): rc=$rc $out"
+done
+$F verify fr >/dev/null 2>&1
 t=$($F finish fr 2>&1 | tok); out=$($F finish fr --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 0 ] && [ "$(tree develop)" = "$(tree "$(rev "$R" develop)^2")" ] && [ "$(rev "$O" develop)" = "$(rev "$R" develop)" ] \
-  && ok "a record that holds no tree is held to the tree of its head alone, and the finish lands" || no "no tree: rc=$rc $out"
+[ $rc = 0 ] && [ "$(tree develop)" = "$(tree "$(rev "$R" develop)^2")" ] && [ "$(rev "$O" develop)" = "$(rev "$R" develop)" ] && jq -e --arg t "$(tree develop)" '.tree == $t' "$(rec develop)" >/dev/null \
+  && ok "verified again, the record holds the tree and the finish lands" || no "no tree, verified again: rc=$rc $out"
 # a finish whose push failed left a record (stale: origin never got the merge): a refused finish keeps it, and the removal comes only once the gates pass
 feat fs; d0=$(rev "$R" develop)
 printf '#!/bin/sh\nexit 1\n' > "$R/.git/hooks/pre-push"; chmod +x "$R/.git/hooks/pre-push"
@@ -183,6 +195,14 @@ before=$(refs)
 out=$($F finish fc --expect-tree "$(tree "$d0")" --plan "$rb" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && refused merge-tree-unexpected "feature finish" "$out" && [ "$(refs)" = "$before" ] && [ -f "$INTENT/app-feature-fc.json" ] \
   && ok "the completion with another --expect-tree is refused (merge-tree-unexpected), nothing moved" || no "resume expect mismatch: rc=$rc $out"
+gf=$(git -C "$R" rev-parse --path-format=absolute --git-path info/grafts)
+echo "$fch $(rev "$R" "$fch^1")" > "$gf"   # any graft: it changes the parents git reads, replace objects off or on
+before=$(refs)
+out=$($F finish fc --expect-tree "$fct" --plan "$rcc" --approved go 2>&1); rc=$?; after=$(refs)
+rm -f "$gf"
+[ $rc = 1 ] && refused finish-graft-file "feature finish" "$out" && [ "$after" = "$before" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ -f "$INTENT/app-feature-fc.json" ] \
+  && [ "$(cat "$(rec develop)" 2>/dev/null)" = "$devrec" ] && grep -q 'origin holds the merge already' <<<"$out" \
+  && ok "the completion refuses a repository with a graft file (finish-graft-file): develop, its record and the intent record are as they were" || no "resume graft: rc=$rc $out"
 out=$($F finish fc --expect-tree "$fct" --plan "$rcc" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$m" ] && [ "$(tree develop)" = "$fct" ] && [ ! -e "$INTENT/app-feature-fc.json" ] && [ "$(rev "$R" feature/fc)" = none ] \
   && jq -e --arg s "$m" --arg t "$fct" '.sha == $s and .tree == $t' "$(rec develop)" >/dev/null \
@@ -236,6 +256,28 @@ out=$($F finish fq 2>&1); rc=$?; after=$(refs)
 git -C "$R" replace -d "$fqh" >/dev/null 2>&1
 [ $rc = 1 ] && grep -q 'develop has moved on since feature/fq was cut' <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ "$after" = "$before" ] \
   && ok "a replacement that names newer parents does not pass the ancestry check (read with replace objects off): no plan, nothing moved" || no "reparenting replacement: rc=$rc $out"
+
+# --- 8. a graft file changes the parents git reads even with replace objects off: the finish refuses it (finish-graft-file) before any ancestry is read, nothing moved
+feat fg; feat fk; fgh=$(rev "$R" feature/fg); d0=$(rev "$R" develop)
+t=$($F finish fg 2>&1 | tok)   # the plan while develop is where feature/fg was cut
+tk=$($F finish fk 2>&1 | tok); $F finish fk --plan "$tk" --approved go >/dev/null 2>&1; d1=$(rev "$R" develop)
+[ -n "$t" ] && [ "$d1" != "$d0" ] && ok "(setup) develop moved on past where feature/fg was cut" || no "(setup) fk: token [$t] develop $d0 -> $d1"
+gf=$(git -C "$R" rev-parse --path-format=absolute --git-path info/grafts)
+echo "$fgh $d1 $(rev "$R" "$fgh^2")" > "$gf"   # the head of feature/fg made to look as if it had merged the new develop
+GIT_NO_REPLACE_OBJECTS=1 git -C "$R" merge-base --is-ancestor "$d1" "$fgh" 2>/dev/null && ok "(setup) with the graft, replace objects off, feature/fg seems to contain the new develop" || no "(setup) the graft does not reparent"
+before=$(refs)
+out=$($F finish fg 2>&1); rc=$?
+[ $rc = 1 ] && refused finish-graft-file "feature finish" "$out" && [ -z "$(tok <<<"$out")" ] && [ "$(refs)" = "$before" ] && ! grep -q 'develop has moved on' <<<"$out" \
+  && ok "the plan of a finish in a repository with a graft file is refused (finish-graft-file) before the ancestry check: no plan token, nothing moved" || no "graft plan: rc=$rc $out"
+out=$($F finish fg --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && refused finish-graft-file "feature finish" "$out" && [ "$(refs)" = "$before" ] && [ "$(rev "$R" develop)" = "$d1" ] && [ "$(rev "$O" develop)" = "$d1" ] \
+  && [ ! -e "$INTENT/app-feature-fg.json" ] && [ "$(rev "$R" feature/fg)" = "$fgh" ] \
+  && ok "and so is its apply: develop here and on origin, the branch and every ref as they were, no intent record" || no "graft apply: rc=$rc $out"
+: > "$gf"   # an empty graft file grafts nothing: the finish reads the stored parents and finds develop moved on
+out=$($F finish fg 2>&1); rc=$?
+[ $rc = 1 ] && ! refused finish-graft-file "feature finish" "$out" && grep -q 'develop has moved on since feature/fg was cut' <<<"$out" && [ "$(refs)" = "$before" ] \
+  && ok "an empty graft file is no refusal: the ancestry check reads develop moved on" || no "empty graft: rc=$rc $out"
+rm -f "$gf"
 
 [ "$fail" = 0 ] && echo "all expect-tree tests passed"
 exit "$fail"

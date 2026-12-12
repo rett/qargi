@@ -338,6 +338,171 @@ class Signers(Base):
                 M.signers_remove(self.signers, bad)
 
 
+CR = 'check-record/1'
+MIB = 1024 * 1024
+BAD_NS = ('', '/', 'check-record//1', '/check-record/1', 'check-record/1/', 'Check-record/1', 'check-record/.1', 'check-record/-1',
+          '.check-record', '-check-record', 'check record/1', 'check-record/1\n', 'check-record/1\x00', 'check-record/1,qargi-marshal',
+          'qargi-marshal,check-record/1', '*', 'check-record/*', 'check-record/1"', '!qargi-marshal', 'check-record/1 ', 'сheck-record/1',
+          'a' * 65, 'a/' * 32 + 'b', None, b'check-record/1', ['check-record/1'], 1)
+
+
+class CheckRecordNamespace(Base):
+    """The namespace check-record/1 (spec check-record/1, section 10): a '/' in a namespace, its own allowed signers lines, a payload cap of
+    1 MiB that is its alone, and signatures that never cross between it and qargi-marshal (fixtures S04 and V13)."""
+
+    def setUp(self):
+        super().setUp()
+        self.crline = self.line.replace('namespaces="qargi-marshal"', 'namespaces="check-record/1"')
+        self.assertNotEqual(self.crline, self.line)
+        self.crsigners = os.path.join(self.tmp, 'trust', 'allowed_signers')
+        M.signers_add(self.crsigners, self.crline, CR)
+
+    def record(self, size):
+        head = b'{"pad":"'
+        return head + b'x' * (size - len(head) - 2) + b'"}'
+
+    def test_the_constants(self):
+        self.assertEqual(M.CHECK_RECORD_NS, CR)
+        self.assertEqual((M.max_payload(M.NS), M.max_payload(CR)), (8192, MIB))
+        self.assertEqual(M.MAX_ARMOR, 2048)
+        for other in ('other-ns', 'check-record/2', 'check-record', 'qargi-marshal-r2', None, ['x'], b'check-record/1'):
+            self.assertEqual(M.max_payload(other), 8192, repr(other))
+
+    def test_a_one_mib_record_signs_and_verifies(self):
+        rec = self.record(MIB)
+        self.assertEqual(len(rec), MIB)
+        arm = M.sign(rec, self.key, CR)
+        self.assertLessEqual(len(arm), M.MAX_ARMOR)
+        self.assertEqual(M.verify(rec, arm, self.crsigners, 'alice@laptop', CR), (True, ''))
+        self.assertFalse(M.verify(rec[:-1] + b'!', arm, self.crsigners, 'alice@laptop', CR)[0])
+        self.assertFalse(M.verify(rec[:-1], arm, self.crsigners, 'alice@laptop', CR)[0])
+
+    def test_over_one_mib_is_refused_under_check_record(self):
+        with self.assertRaises(M.SignError) as c:
+            M.sign(self.record(MIB + 1), self.key, CR)
+        self.assertIn('%d bytes' % MIB, str(c.exception))
+        arm = M.sign(self.record(MIB), self.key, CR)
+        self.assertEqual(M.verify(self.record(MIB) + b' ', arm, self.crsigners, 'alice@laptop', CR),
+                         (False, 'the signed payload is empty or over %d bytes' % MIB))
+        with self.assertRaises(M.SignError):
+            M.sign(b'', self.key, CR)
+
+    def test_the_marshal_cap_is_unchanged(self):
+        big = b'x' * 8192
+        self.assertTrue(M.verify(big, M.sign(big, self.key), self.signers, 'alice@laptop')[0])
+        for ns in (M.NS, 'other/ns'):
+            with self.assertRaises(M.SignError) as c:
+                M.sign(b'x' * 8193, self.key, ns)
+            self.assertEqual(str(c.exception), 'nothing to sign, or more than 8192 bytes')
+        self.assertEqual(M.verify(b'x' * 8193, M.sign(big, self.key), self.signers, 'alice@laptop'),
+                         (False, 'the signed payload is empty or over 8192 bytes'))
+        self.assertEqual(M.verify(b'x' * 8193, M.sign(big, self.key), self.signers, 'alice@laptop', M.NS),
+                         (False, 'the signed payload is empty or over 8192 bytes'))
+
+    def test_a_marshal_signature_is_not_a_check_record_signature_and_the_reverse(self):
+        rec = self.record(4096)
+        marshal = M.sign(rec, self.key)
+        check = M.sign(rec, self.key, CR)
+        self.assertTrue(M.verify(rec, marshal, self.signers, 'alice@laptop')[0])
+        self.assertTrue(M.verify(rec, check, self.crsigners, 'alice@laptop', CR)[0])
+        # each signers file names the key for its own namespace only (spec 10.1)
+        self.assertFalse(M.verify(rec, marshal, self.crsigners, 'alice@laptop', CR)[0])           # V13
+        self.assertFalse(M.verify(rec, check, self.signers, 'alice@laptop')[0])
+        self.assertFalse(M.verify(rec, marshal, self.signers, 'alice@laptop', CR)[0])
+        self.assertFalse(M.verify(rec, check, self.crsigners, 'alice@laptop')[0])
+        # the key listed for both namespaces: the signature's own namespace still decides
+        both = os.path.join(self.tmp, 'both.signers')
+        with open(both, 'w') as f:
+            f.write(self.line.replace('namespaces="qargi-marshal"', 'namespaces="qargi-marshal,check-record/1"') + '\n')
+        self.assertTrue(M.verify(rec, marshal, both, 'alice@laptop')[0])
+        self.assertTrue(M.verify(rec, check, both, 'alice@laptop', CR)[0])
+        ok, why = M.verify(rec, marshal, both, 'alice@laptop', CR)
+        self.assertFalse(ok)
+        self.assertIn('namespace', why)
+        ok, why = M.verify(rec, check, both, 'alice@laptop')
+        self.assertFalse(ok)
+        self.assertIn('namespace', why)
+
+    def test_s04_with_the_key_tool_itself(self):
+        rec = self.record(512)
+        d = os.path.join(self.tmp, 's04')
+        os.mkdir(d)
+        with open(os.path.join(d, 'r.json'), 'wb') as f:
+            f.write(rec)
+        with open(os.path.join(d, 'r.json.sig'), 'w') as f:
+            f.write(M.sign(rec, self.key, CR))
+        for ns, want in ((CR, 0), (M.NS, None)):
+            r = subprocess.run([REAL, '-Y', 'verify', '-n', ns, '-I', 'alice@laptop', '-f', self.crsigners, '-s', os.path.join(d, 'r.json.sig')],
+                               input=rec, capture_output=True, timeout=60)
+            if want is None:
+                self.assertNotEqual(r.returncode, 0, ns)
+            else:
+                self.assertEqual(r.returncode, want, r.stderr)
+
+    def test_a_malformed_namespace_is_refused(self):
+        calls = os.path.join(self.tmp, 'calls')
+        spy = self.fake('echo called >> %s\nexec %s "$@"\n' % (calls, REAL))
+        arm = M.sign(self.payload, self.key, CR)
+        with env(QARGI_MARSHAL_KEYGEN=spy):
+            for bad in BAD_NS:
+                with self.assertRaises(M.SignError, msg=repr(bad)):
+                    M.sign(self.payload, self.key, bad)
+                ok, why = M.verify(self.payload, arm, self.crsigners, 'alice@laptop', bad)
+                self.assertFalse(ok, repr(bad))
+                self.assertTrue(why, repr(bad))
+                for f in (lambda: M.signer_re(bad), lambda: M.signers_list(self.crsigners, bad),
+                          lambda: M.signers_add(self.crsigners, self.crline, bad), lambda: M.signers_remove(self.crsigners, 'alice@laptop', bad)):
+                    with self.assertRaises(M.SignError, msg=repr(bad)):
+                        f()
+        self.assertFalse(os.path.exists(calls), 'the key tool was started for a malformed namespace')
+        self.assertEqual(M.signers_list(self.crsigners, CR)[0][0], 'alice@laptop')
+
+    def test_namespaces_with_segments(self):
+        for good in (CR, 'a/b/c', 'a' * 64, 'a/' * 31 + 'bc', 'x.y-z/0', M.NS):
+            self.assertTrue(M._ns_ok(good), good)
+        ns = 'a/' * 31 + 'bc'
+        self.assertEqual(len(ns), 64)
+        self.assertFalse(M.verify(self.payload, M.sign(self.payload, self.key, ns), self.signers, 'alice@laptop')[0])
+        f = os.path.join(self.tmp, 'seg.signers')
+        M.signers_add(f, self.line.replace('"qargi-marshal"', '"%s"' % ns), ns)
+        self.assertTrue(M.verify(self.payload, M.sign(self.payload, self.key, ns), f, 'alice@laptop', ns)[0])
+
+    def test_signers_lines_are_per_namespace(self):
+        mixed = os.path.join(self.tmp, 'mixed.signers')
+        M.signers_add(mixed, self.line)
+        M.signers_add(mixed, self.crline, CR)   # the same principal, another namespace: not a duplicate
+        self.assertEqual([p for p, _, _ in M.signers_list(mixed)], ['alice@laptop'])
+        self.assertEqual([p for p, _, _ in M.signers_list(mixed, CR)], ['alice@laptop'])
+        with self.assertRaises(M.SignError):
+            M.signers_add(mixed, self.crline, CR)
+        with self.assertRaises(M.SignError):
+            M.signers_add(self.crsigners, self.line, CR)     # a marshal line is not a check-record line
+        with self.assertRaises(M.SignError):
+            M.signers_add(self.signers, self.crline)         # and the reverse
+        for bad in (self.crline.replace('check-record/1', 'check-record/1,qargi-marshal'), self.crline.replace('check-record/1', 'check-record/*'),
+                    self.crline.replace('check-record/1', 'check-record/1x'), self.crline.replace('"check-record/1"', 'check-record/1'),
+                    self.crline.replace('ssh-ed25519', 'ssh-rsa'), self.crline + '\n' + self.crline):
+            with self.assertRaises(M.SignError, msg=repr(bad)):
+                M.signers_add(os.path.join(self.tmp, 'new.signers'), bad, CR)
+        self.assertTrue(M.signers_remove(mixed, 'alice@laptop', CR))
+        with open(mixed) as f:
+            self.assertEqual(f.read(), self.line + '\n')
+        self.assertFalse(M.signers_remove(mixed, 'alice@laptop', CR))
+
+    def test_the_key_tool_gets_no_agent_and_no_caller_environment(self):
+        log = os.path.join(self.tmp, 'env.log')
+        spy = self.fake('env > %s\nexec %s "$@"\n' % (log, REAL))
+        rec = self.record(2048)
+        with env(QARGI_MARSHAL_KEYGEN=spy, SSH_AUTH_SOCK=os.path.join(self.tmp, 'agent.sock'), SSH_AGENT_PID='1'):
+            arm = M.sign(rec, self.key, CR)
+            with open(log) as f:
+                names = sorted(ln.split('=', 1)[0] for ln in f.read().splitlines() if '=' in ln)
+            self.assertTrue(M.verify(rec, arm, self.crsigners, 'alice@laptop', CR)[0])
+        self.assertNotIn('SSH_AUTH_SOCK', names)
+        self.assertNotIn('SSH_AGENT_PID', names)
+        self.assertTrue(set(names) <= {'PATH', 'LANG', 'LC_ALL', 'PWD', 'SHLVL', '_', 'OLDPWD'}, names)  # what sh adds of its own
+
+
 class HighWater(unittest.TestCase):
     """The accepted high-water mark: {name: [rev, oid]}. Ancestry is the caller's git question, injected here."""
 
@@ -551,6 +716,42 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.run_cli('signers', 'list', '--file', self.signers)[1], b'')
         rc, _, err = self.run_cli('verify', '--signers', self.signers, '--principal', 'alice@laptop', '--sig', sig, stdin=payload)
         self.assertEqual(rc, 1)
+
+    def test_check_record_namespace(self):
+        rc, out, err = self.run_cli('keygen', '--key', self.key, '--principal', 'alice@laptop')
+        self.assertEqual((rc, err), (0, ''))
+        crline = out.decode().strip().replace('namespaces="qargi-marshal"', 'namespaces="check-record/1"')
+        trust = os.path.join(self.tmp, 'allowed_signers')
+        self.assertEqual(self.run_cli('signers', 'add', '--file', trust, '--line', crline, '--ns', CR)[:3:2], (0, ''))
+        self.assertEqual(self.run_cli('signers', 'add', '--file', trust, '--line', crline)[0], 2)   # not a qargi-marshal line
+        self.assertEqual(self.run_cli('signers', 'list', '--file', trust)[1], b'')
+        rc, out, _ = self.run_cli('signers', 'list', '--file', trust, '--ns', CR)
+        self.assertEqual((rc, out.decode().split()[0]), (0, 'alice@laptop'))
+        rec = b'{"pad":"' + b'y' * (MIB - 10) + b'"}'
+        self.assertEqual(len(rec), MIB)
+        rc, arm, err = self.run_cli('sign', '--key', self.key, '--ns', CR, stdin=rec)
+        self.assertEqual((rc, err), (0, ''))
+        sig = os.path.join(self.tmp, 'sig')
+        with open(sig, 'wb') as f:
+            f.write(arm)
+        self.assertEqual(M.verify(rec, arm, trust, 'alice@laptop', CR), (True, ''))   # the whole record was signed, not a cut of it
+        self.assertEqual(self.run_cli('verify', '--signers', trust, '--principal', 'alice@laptop', '--sig', sig, '--ns', CR, stdin=rec)[:3:2], (0, ''))
+        self.assertEqual(self.run_cli('verify', '--signers', trust, '--principal', 'alice@laptop', '--sig', sig, stdin=rec)[0], 1)
+        self.assertEqual(self.run_cli('verify', '--signers', trust, '--principal', 'alice@laptop', '--sig', sig, '--ns', CR, stdin=rec + b' ')[0], 1)
+        rc, out, err = self.run_cli('sign', '--key', self.key, '--ns', CR, stdin=rec + b' ')
+        self.assertEqual((rc, out), (2, b''))
+        self.assertIn('%d bytes' % MIB, err)
+        rc, out, err = self.run_cli('sign', '--key', self.key, stdin=b'x' * 8193)
+        self.assertEqual((rc, out), (2, b''))
+        self.assertIn('8192 bytes', err)
+        for bad in ('check-record//1', 'check-record/1,qargi-marshal', '/x', 'x/'):
+            rc, out, err = self.run_cli('sign', '--key', self.key, '--ns', bad, stdin=b'payload')
+            self.assertEqual((rc, out), (2, b''), bad)
+            self.assertIn('not a namespace', err)
+            self.assertEqual(self.run_cli('signers', 'list', '--file', trust, '--ns', bad)[0], 2, bad)
+            self.assertEqual(self.run_cli('verify', '--signers', trust, '--principal', 'alice@laptop', '--sig', sig, '--ns', bad, stdin=rec)[0], 1, bad)
+        self.assertEqual(self.run_cli('signers', 'remove', '--file', trust, '--principal', 'alice@laptop', '--ns', CR)[:3:2], (0, ''))
+        self.assertEqual(self.run_cli('signers', 'list', '--file', trust, '--ns', CR)[1], b'')
 
     def test_a_wrong_call_is_status_2_with_a_message(self):
         for args in ((), ('nonsense',), ('sign',), ('sign', '--key', os.path.join(self.tmp, 'absent')), ('signers',), ('signers', 'add', '--file', self.signers),

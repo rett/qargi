@@ -1,0 +1,148 @@
+# shellcheck shell=bash source=../lib.sh
+# Group X of the check-record/1 conformance suite: exit codes and output (spec section 13; fixtures-plan section 18).
+# Exit 2 prints no status line and writes nothing in the ledger.
+
+# x_usage LABEL: the last call was a usage error: exit 2 and no status line.
+x_usage() {
+  [ "$RC" = 2 ] || fail "$1: exit $RC, wanted 2 (status: ${STATUS:--}; stderr: $(cr_tail "$ERR"))"
+  [ -z "$WORD" ] || fail "$1: a status line '$STATUS' was printed, wanted none"
+  return 0
+}
+# x_nochange LABEL: the ledger is as snap_ledger saw it.
+x_nochange() {
+  local now
+  now=$(cr_ledger_entries "$L")
+  [ "$now" = "$SNAP" ] || fail "$1: the ledger changed: was [$(printf '%s' "$SNAP" | tr '\n' ' ')], now [$(printf '%s' "$now" | tr '\n' ' ')]"
+  return 0
+}
+
+fx_X01() { # no verb
+  fx_unsandboxed
+  gate_raw
+  expect_status 2 -
+}
+
+fx_X02() { # an unknown verb
+  fx_unsandboxed
+  gate_raw frob
+  expect_status 2 -
+}
+
+fx_X03() { # an unknown option: there is no force option
+  mkfixrepo
+  mkchecks 'a true\n'
+  snap_ledger
+  gate run --commit "$S1" --checks "$CHECKS" --force
+  x_usage "run --force"
+  x_nochange "run --force"
+}
+
+fx_X04() { # an option without its value
+  mkfixrepo
+  mkchecks 'a true\n'
+  snap_ledger
+  gate run --commit "$S1" --checks
+  x_usage "run --checks with no value"
+  x_nochange "run --checks with no value"
+  gate_raw run --repo "$REPO" --commit "$S1" --checks "$CHECKS" --ledger "$L" --key
+  x_usage "run --key with no value"
+  x_nochange "run --key with no value"
+}
+
+fx_X05() { # no ledger: neither --ledger nor GATE_LEDGER (implementation-defined, recorded, not scored)
+  fx_unsandboxed
+  mkfixrepo
+  mkchecks 'a true\n'
+  # check writes nothing, so a default ledger of the implementation is not touched
+  gate_raw check --repo "$REPO" --commit "$S1" --checks "$CHECKS" --private-root "$PR"
+  unscored "exit $RC without a ledger (status: ${STATUS:--}; stderr: $(cr_tail "$ERR"))"
+}
+
+fx_X06() { # no override-like option on any verb (spec 1, R4)
+  local o
+  mkfixrepo
+  mkchecks 'a true\n'
+  for o in --force --skip --retry --keep-going --override --ignore-checks --no-sandbox; do
+    snap_ledger
+    gate run --commit "$S1" --checks "$CHECKS" "$o"
+    x_usage "run $o"
+    x_nochange "run $o"
+    gate check --commit "$S1" --checks "$CHECKS" "$o"
+    x_usage "check $o"
+    x_nochange "check $o"
+    gate gc-subjects "$o"
+    x_usage "gc-subjects $o"
+    x_nochange "gc-subjects $o"
+  done
+  return 0
+}
+
+fx_X07() { # the status line: pass, fail and none
+  local re='^check-record/1 (pass|fail|none) tree=[0-9a-f]{40,64} base=([0-9a-f]{40,64}|root) digest=[0-9a-f]{64} env=[^[:space:]]+$'
+  mkfixrepo
+  mkchecks 'a true\n' "$W/checks-pass"
+  mkchecks 'a false\n' "$W/checks-fail"
+  mkchecks 'a echo none\n' "$W/checks-none"
+  gate run --commit "$S1" --checks "$W/checks-pass"
+  expect_status 0 pass
+  [[ $STATUS =~ $re ]] || fail "the status line of a pass does not match the format: '$STATUS'"
+  expect_eq "$STATUS" "check-record/1 pass tree=$TREE_S1 base=$B0 digest=$(digest "$W/checks-pass") env=none" "the status line of a pass"
+  gate run --commit "$S1" --checks "$W/checks-fail"
+  expect_status 1 fail
+  [[ $STATUS =~ $re ]] || fail "the status line of a fail does not match the format: '$STATUS'"
+  expect_eq "$STATUS" "check-record/1 fail tree=$TREE_S1 base=$B0 digest=$(digest "$W/checks-fail") env=none" "the status line of a fail"
+  gate check --commit "$S1" --checks "$W/checks-none"
+  expect_status 1 none
+  [[ $STATUS =~ $re ]] || fail "the status line of a none does not match the format: '$STATUS'"
+  expect_eq "$STATUS" "check-record/1 none tree=$TREE_S1 base=$B0 digest=$(digest "$W/checks-none") env=none" "the status line of a none"
+}
+
+fx_X08() { # check is read-only: a ledger directory that does not exist stays absent
+  mkfixrepo
+  mkchecks 'a true\n'
+  gate check --commit "$S1" --checks "$CHECKS" --ledger "$FX/absent/ledger"
+  expect_status 1 none
+  expect_no_file "$FX/absent" "the directory of the ledger after check"
+  gate check --commit "$S1" --checks "$CHECKS"
+  expect_status 1 none
+  expect_no_file "$L" "the default ledger of the fixture after check"
+}
+
+fx_X09() { # a run that ends with an aborted record prints the word error
+  local blob obj dig k
+  mkfixrepo
+  mkchecks 'a true\n'
+  dig=$(digest "$CHECKS")
+  k=$(keydir "$TREE_S1" "$B0" "$dig" none)
+  # the blob that only S1 holds is removed from the loose objects: the checkout of the private clone fails (an infrastructure error)
+  blob=$(cr_git -C "$REPO" rev-parse "$S1:s1.txt") || fail "cannot name the blob of s1.txt"
+  obj=$REPO/.git/objects/${blob:0:2}/${blob:2}
+  [ -f "$obj" ] || fail "the blob of s1.txt is not a loose object ($obj)"
+  rm -f "$obj"
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 1 error
+  expect_eq "$STATUS" "check-record/1 error tree=$TREE_S1 base=$B0 digest=$dig env=none" "the status line of an aborted run"
+  expect_file "$k/0000.pending.json" "the pending record"
+  expect_file "$k/0001.aborted.json" "the aborted record"
+  expect_eq "$(jget "$k/0001.aborted.json" /result)" aborted "/result"
+}
+
+fx_X10() { # check takes no sandbox option
+  mkfixrepo
+  mkchecks 'a true\n'
+  snap_ledger
+  gate check --commit "$S1" --checks "$CHECKS" --sandbox default
+  x_usage "check --sandbox default"
+  x_nochange "check --sandbox default"
+}
+
+fx_X11() { # gc-subjects usage: --repo is required, and there is no --force
+  fx_unsandboxed
+  mkfixrepo
+  gate_raw gc-subjects
+  x_usage "gc-subjects with no options"
+  gate_raw gc-subjects --ledger "$L"
+  x_usage "gc-subjects without --repo"
+  gate gc-subjects --force
+  x_usage "gc-subjects --force"
+}

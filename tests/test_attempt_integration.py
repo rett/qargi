@@ -720,6 +720,8 @@ class ApplyAndSignals(Integration):
         self.git("format-patch", "--binary", "-o", str(patches), self.sha + "..HEAD", repo=clone)
         manifest = {"status": "DONE", "commits": [{"sha": sha, "subject": "Add result"}],
                     "done": {"command": "true", "exit_code": 0},
+                    "gates": [{"name": "secret-scan", "command": "qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", "result": "pass",
+                               "exit_code": 0, "verdict_line": "secret-scan pass 1 commits, 0 allowed"}],
                     "commit_advice": [{"sha": sha, "why_separate": "fixture", "depends_on": [], "builds_alone": True}],
                     "patch_groups": [{"name": "fixture", "why": "fixture", "commits": [sha]}]}
         (self.run / "out/manifest.json").write_text(json.dumps(manifest))
@@ -928,10 +930,15 @@ class ApplyAndSignals(Integration):
                 # for the looping member's full run timeout without an injection.
                 self.assertEqual(proc.args[:2], [os.path.realpath(self.fake), "exec"])
                 deadline = time.monotonic() + 10
-                while not (self.run / "member-ready").exists() and time.monotonic() < deadline:
-                    time.sleep(.01)
-                self.assertTrue((self.run / "member-ready").exists())
-                self.assertEqual(int((self.run / "member-ready").read_text()), proc.pid)
+                # The member creates member-ready before it writes its pid into it: wait for a whole integer.
+                ready = None
+                while ready is None and time.monotonic() < deadline:
+                    try:
+                        ready = int((self.run / "member-ready").read_text())
+                    except (FileNotFoundError, ValueError):
+                        time.sleep(.01)
+                self.assertIsNotNone(ready, "member-ready never held a complete pid")
+                self.assertEqual(ready, proc.pid)
                 signalled.append(proc.pid)
                 os.kill(os.getpid(), signal.SIGTERM)
             return original(proc, *args, **kwargs)

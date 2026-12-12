@@ -192,6 +192,20 @@ class Render(unittest.TestCase):
         flat = " ".join(H.show_command("local", "clean").split())
         self.assertIn("Prepare records RUN and TMP directory identities and writes a generation token in TMP (.qargi-generation) that a launch checks", flat)
 
+    def test_a_command_that_refuses_the_global_options_does_not_list_or_complete_them(self):
+        """The gate and the render gate take no --json (a usage error), so their help and completion do not offer it ("global_opts": False in
+        lib/commands.py); a command without the key still lists the global options."""
+        for cmd in ("gate", "render"):
+            self.assertIs(C.COMMANDS[cmd].get("global_opts"), False)
+            verb = next(iter(verbs(cmd)))
+            for text in (H.show_command(cmd), H.show_command(cmd, verb)):
+                self.assertNotRegex(text, r"(?m)^  --json\b", "qargi help %s lists the global --json that the command refuses" % cmd)   # its desc may say that it takes none
+                self.assertNotIn("Global options", text)
+            self.assertNotIn("--json", [w for w, _ in H.complete_described([cmd, verb, "--"])])
+            self.assertEqual(H.global_opts([], C.COMMANDS[cmd]), [])
+        self.assertRegex(H.show_command("status"), r"(?m)^Global options:\n  --json\b")
+        self.assertIn("--json", [w for w, _ in H.complete_described(["status", "--"])])
+
     def test_local_clean_help_says_a_plain_resume_of_a_discard_keeps_what_it_kept(self):
         """A plain resume of a cleanup begun with --discard keeps again what the record lists as kept or stops; the help (and so the manual page) says so."""
         flat = " ".join(H.show_command("local", "clean").split())

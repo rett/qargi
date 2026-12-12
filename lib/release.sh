@@ -52,6 +52,8 @@
 #                                           The plan names the push addresses of origin (git remote get-url --push --all origin) and its token covers them, as the
 #                                           token of `finish` and of a cut that pushes (its record keeps them as push_dest) do: origin is read again right before the
 #                                           push, which names origin, and a push that would go to other addresses (or an origin added or removed since) is not made.
+#                                           Right before the push the secret scan of what it sends must pass (push-secret-scan: from the tip origin has for the branch,
+#                                           asked live, else from origin's master, else the whole history of the head; gitleaks missing or a scan error refuses too).
 #   release.sh finish VERSION [--hotfix] [--keep] [--ignore-checks WORDS] [--plan T --approved W]
 #                                           after the checks pass: merge, tag, back-merge, delete the branch, push. The plan lists the pull request's checks
 #                                           and refuses while one fails or is pending, unless --ignore-checks gives, in the person's words, why (recorded).
@@ -60,6 +62,9 @@
 #                                           The section of VERSION in CHANGELOG.md on master and on develop is the branch's: entries of develop that the merge
 #                                           puts into it go back under the unreleased heading before the tag; any other difference refuses (finish_changelog), as
 #                                           any difference does on the open release branch that a hotfix goes into.
+#                                           Before the intent record, the tag, the push or any ref, the secret scan of the commits it puts on master (and the tag,
+#                                           which is on the master merge) and on the second target must pass (finish-secret-scan: from the tip origin has, asked
+#                                           live, or the branch before the merge when nothing is pushed, to the new tip; gitleaks missing or a scan error refuses too).
 #                                           Then it prints the steps of the answer release.after_steps ({version} replaced) as "after the release: [pending]
 #                                           NAME (WHO): COMMAND" lines, never runs them, and records them as pending in STATE/release/PROJECT-VERSION.after.json
 #                                           ({schema: 2, steps: [{name, command, who, evidence_hint, state, done_at, evidence}]}) for `status`, which shows
@@ -100,6 +105,7 @@
 #                                           plan token covers the notes and the hash of every asset.
 #
 #   release.sh site VERSION [--plan T --approved W]
+#                                           (the push of the site branch is held to the secret scan of what it sends, as `push` is: push-secret-scan)
 #                                           build the documentation site of the tag VERSION and commit it on the detached site branch (answers site.branch,
 #                                           default gh-pages when repo.detached lists it, and site.config, default site/site.json, whose folder pages/ holds
 #                                           the hand pages). Only when site.enabled is true. The source is the tag's tree (git archive), the generator is
@@ -1082,6 +1088,9 @@ release_site_run() {
     return 0
   fi
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
+  # the secret scan of exactly what the push of the site branch sends (gitflow.sh, push_secret_scan): from the tip origin has for it, asked live, else the whole
+  # history of the site commit (the site branch shares no history with the code); a scan that does not pass refuses (push-secret-scan) and nothing is pushed
+  push_secret_scan "release site" "nothing was pushed: the site commit ${new:0:7} is on the local $SITE_BR" "$SITE_BR" "$new"
   site_dest_held "$bpush" "$bdest" "$bfp" "$new"   # right before the push, which names origin: the question to origin above took time
   push_journal_url ${SD_RAW[@]+"${SD_RAW[@]}"}   # the repository a journal line of the push names, read with the push addresses right before it
   if pout=$(GIT_TERMINAL_PROMPT=0 g push --porcelain --no-progress --no-follow-tags origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
@@ -2167,6 +2176,9 @@ case $verb in
       refuse plan-stale moved=push-dest
     fi
     push_draft_gate "$h"   # again on the head that is pushed (the join commit when there is one), right before the push
+    # the secret scan of exactly what the push sends (gitflow.sh, push_secret_scan): from the tip origin has for the branch, asked live, else from origin's master
+    # (the base of the pull request), else the whole history of the head; a scan that does not pass refuses (push-secret-scan) and nothing is pushed
+    push_secret_scan "release push" "nothing was pushed: $BR here is at ${h:0:12}$([ -z "$join" ] || echo " (the join commit)"); take the secret out of $BR, then run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the branch as it is" "$BR" "$h" master
     # the branch is pushed by its name with -u, as before (a pre-push hook sees its ref, and git sets the upstream), and held at the head the plan showed while git
     # pushes it (push_hold), so the push sends that head and the report is read against it (push_outcome)
     if ! push_hold "refs/heads/$BR" "$h"; then
@@ -2367,6 +2379,15 @@ case $verb in
     # FC_DROP stays this run's until the push addresses are checked right before the push: a refusal there removes the bookkeeping file with the tag and the record
     # the intent record comes before the tag and the push: a death after the push is finished by the next run (release_finish_resume)
     PUSHED=''; [ -z "$pdest" ] || PUSHED=1   # the approved destination decides, not another reading of origin: the check right before the push holds origin to it
+    # the secret scan of exactly the commits this finish puts on master (the tag is on the master merge, so its commits are master's) and on the second target
+    # (gitflow.sh, secret_scan_gate): with a push from the tip origin has, asked live right now, else from the branch here before the merge; a scan that does not
+    # pass refuses (finish-secret-scan) before the intent record, the tag, the push or any ref (the exit handler removes this run's bookkeeping file, FC_DROP)
+    sbm=$m0 sbs=$s0
+    if [ -n "$PUSHED" ]; then
+      remote_tip master; sbm=$(secret_scan_base "$RSTATE" "$RTIP" "$m0")
+      remote_tip "$second"; sbs=$(secret_scan_base "$RSTATE" "$RTIP" "$s0")
+    fi
+    secret_scan_gate "release finish" "master and $second here were not moved, and nothing was tagged or pushed" "master=$sbm..$nm" "$second=$sbs..$ns"
     intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \
       --arg m0 "$m0" --arg rm0 "$rm0" --arg nm "$nm" --arg s2 "$second" --arg s0 "$s0" --arg rs0 "$rs0" --arg ns "$ns" --arg br "$BR" --arg h "$h" \
       --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" --arg dfp "$pfp" \

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """qargi doctor [PROJECT] [--project PROJECT] [--json] [--strict]: a read-only check of the host that qargi runs on. One line per check,
-`ok|warn|unknown  name: detail`; a warning is followed by indented lines that say what you can do, and nothing is ever run for you.
-The command does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 for a usage error or a project that is not stored).
+`ok|warn|fail|unknown|expected  name: detail`; a warning or a failure is followed by indented lines that say what you can do, and nothing is ever
+run for you. `expected` is a known limit of the host that is accepted: not a warning, and --strict does not fail on it. `fail` is a host on
+which a check qargi requires cannot pass (gitleaks missing, or git missing or older than 2.36: the secret scan cannot run): exit 1 whatever the options. Otherwise the command
+does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 for a usage error or a project that is not stored).
 
   remove-ipc     logind RemoveIPC (busctl, QARGI_BUSCTL) and the user's linger (loginctl, QARGI_LOGINCTL): with RemoveIPC on and no
                  linger, logind removes the user's IPC objects, among them what lives in /dev/shm, when the last session ends.
@@ -20,6 +22,22 @@ The command does not fail on a finding: exit 0, or 1 with --strict when any chec
                  move it aside). Nothing is written. (lib/agent_copies.py; qargi agent list prints the same lines.)
   tools          flock and timeout are on PATH: flock keeps two runs of a finishing verb, and the writers of the ref journal and the records, apart;
                  timeout bounds the questions put to a remote. A missing one warns, with what each is for and the package that has it.
+  git            git on PATH, at least the version the secret scan needs (secret_scan.GIT_MIN, 2.36: it reads a merge commit as its remerge diff,
+                 git log --diff-merges=remerge): `ok` with its version, `fail` when it is missing, older or its version cannot be read (exit 1,
+                 never a warning and never `expected`), since with an older git every scan of commits fails.
+  gitleaks       gitleaks, the secret scanner (qargi secret-scan): `ok` with its version, `fail` when it is missing (exit 1, never a warning and never
+                 `expected`): a scan that cannot run counts as a failed check, not a skip, and make bootstrap installs it. Some builds print `version is set by build process` for
+                 `gitleaks version`; the version is then the package manager's (pacman, dpkg or rpm), else `present, version unknown`, still `ok`.
+  bwrap          bwrap (bubblewrap), which the step sandbox of qargi gate runs on (lib/gate_sandbox.py, found as the gate finds it: QARGI_BWRAP, else
+                 /usr/bin:/bin): `ok` with its version, a warning when it is missing (make bootstrap installs it).
+  sandbox        whether the step sandbox can be set up here, found by probe: bwrap starts the in-namespace helper in the user, mount, pid, net and ipc
+                 namespaces of the profile `default`, which checks its own containment (no capability, no_new_privs, its own ids only, loopback only)
+                 and reports it. `expected` when it cannot (unprivileged user namespaces restricted, by AppArmor for example; the kernel setting
+                 that says so is named): qargi gate then refuses every profile but none. `unknown` without bwrap.
+  sandbox-overlay
+                 whether bwrap can overlay here, found by a real overlay bind (never a version string), in a temporary directory that is removed
+                 before the check returns. `expected` when it cannot: qargi gate then refuses a profile with an overlay bind. `unknown` when the
+                 sandbox cannot be set up.
   install        the install records of install.sh in the live configuration directory (install.d, install.json; read with
                  lib/install_record.py, the lock is not taken): the tool, its source and version, and every runtime installed for
                  the user and in a project. It warns on an install.manifest (or project-N.manifest) of qargi 0.3.1 or earlier still there (no longer read), a recorded
@@ -37,7 +55,7 @@ The command does not fail on a finding: exit 0, or 1 with --strict when any chec
                  project's doctor is never run here (qargi env check runs it).
 
 A check that cannot be made (no logind, no tool, no project) is `unknown`, never a warning. Only reads: no file is written, no
-directory is removed, nothing is changed on the host."""
+directory is removed, nothing is changed on the host (the overlay probe's temporary directory, made and removed under TMPDIR, aside)."""
 import contextlib, io, json, os, pwd, re, shutil, subprocess, sys, tempfile  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -239,6 +257,101 @@ def check_tools():
     detail = "; ".join("%s is not on PATH (%s)" % (t, why) for t, why in missing)
     fix = ["fix: install %s (util-linux has flock, coreutils has timeout; make bootstrap installs both), or put the directory that has it on PATH" % " and ".join(t for t, _ in missing)]
     return check(name, "warn", detail, fix)
+
+
+# ---------------------------------------------------------------------------------------------------------------- gitleaks
+
+NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)+")
+# how each package manager says which version of a package is installed: (program, arguments before the package name). rpm's format is one word,
+# --queryformat=FORMAT, an argument of rpm that tests/test_help.py's scan of the flags a script parses does not read as an option of qargi doctor
+PACKAGE_QUERIES = (("pacman", ["-Q"]), ("dpkg-query", ["-W", "-f=${Version}\n"]), ("rpm", ["-q", "--queryformat=%{VERSION}\n"]))
+
+
+def gitleaks_version(path):
+    """The version number of the gitleaks at path: from `gitleaks version`, else from the package manager that has the package (some builds
+    print `version is set by build process`), else None."""
+    rc, out, err = run([path, "version"])
+    m = NUMBER.search(out + " " + err) if rc == 0 else None
+    if m:
+        return m.group(0)
+    for prog, args in PACKAGE_QUERIES:
+        if shutil.which(prog):
+            rc, out, _ = run([prog] + args + ["gitleaks"])
+            m = NUMBER.search(out) if rc == 0 else None
+            if m:
+                return m.group(0)
+    return None
+
+
+def check_git():
+    """git on PATH and at least the version the secret scan needs (secret_scan.GIT_MIN, 2.36: it reads a merge commit as its remerge diff, git log
+    --diff-merges=remerge). With an older git every scan of commits fails, and a scan that cannot run is a failed check, so a missing git, an older
+    one and one whose version cannot be read fail (the doctor exits 1), never a warning and never `expected`."""
+    import secret_scan as SS
+    name, want = "git", "%d.%d" % SS.GIT_MIN
+    why = ("the secret scan (qargi secret-scan) reads a merge commit as its remerge diff (git log --diff-merges=remerge, git %s or later), so with "
+           "an older git every scan of commits fails, and a scan that cannot run counts as a failed check" % want)
+    fix = ["fix: install git %s or newer (make bootstrap installs the distribution's git; where it ships an older one, take a newer package from "
+           "its backports or the git project), or put the directory that has it first on PATH" % want]
+    path = shutil.which("git")
+    if not path:
+        return check(name, "fail", "git is not on PATH: " + why, fix)
+    rc, out, _ = run([path, "version"])
+    m = SS.GIT_VERSION_RE.match(out.strip()) if rc == 0 else None
+    if not m:
+        return check(name, "fail", "the version of %s cannot be read (%s): %s" % (clean(path, 160), clean(out, 60) or "no answer", why), fix)
+    full = clean(NUMBER.search(out).group(0), 40)
+    if (int(m.group(1)), int(m.group(2))) < SS.GIT_MIN:
+        return check(name, "fail", "git %s (%s) is older than %s: %s" % (full, clean(path, 160), want, why), fix)
+    return check(name, "ok", "%s (%s), at least the %s the secret scan needs" % (full, clean(path, 160), want))
+
+
+def check_gitleaks():
+    """gitleaks on PATH: the secret scan needs it, and a scan that cannot run is a failed check. A missing one fails (the doctor exits 1), never a
+    warning and never `expected`."""
+    name = "gitleaks"
+    path = shutil.which("gitleaks")
+    if not path:
+        return check(name, "fail", "gitleaks is not on PATH: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, "
+                     "never a pass or a skip", ["fix: install the package gitleaks (make bootstrap installs it), or put the directory that has it on PATH"])
+    return check(name, "ok", "%s (%s)" % (clean(gitleaks_version(path) or "present, version unknown", 40), clean(path, 160)))
+
+
+# ---------------------------------------------------------------------------------------------------------------- bwrap, sandbox, sandbox-overlay
+
+def check_sandbox():
+    """bwrap and what the step sandbox of qargi gate can do on this host, found by probe (lib/gate_sandbox.py host_report): three checks."""
+    import gate_sandbox as GS
+    try:
+        rep = GS.host_report()
+    except Exception as e:                                       # noqa: BLE001  (a check that cannot be made is unknown, never an error)
+        why = "the probe failed: %s" % clean(e.__class__.__name__)
+        return [check("bwrap", "unknown", why), check("sandbox", "unknown", why), check("sandbox-overlay", "unknown", why)]
+    if not rep["bwrap"]:
+        elsewhere = shutil.which("bwrap")
+        return [check("bwrap", "warn", "bwrap (bubblewrap) is not installed in /usr/bin or /bin (nor named by QARGI_BWRAP): the step sandbox of qargi gate "
+                      "cannot be set up, so the gate refuses every sandbox profile but none (exit 2)",
+                      ["fix: install the package bubblewrap (make bootstrap installs it)"]
+                      + (["  or name the one on PATH: QARGI_BWRAP=%s" % clean(elsewhere, 160)] if elsewhere else [])),
+                check("sandbox", "unknown", "no bwrap, so nothing was probed"),
+                check("sandbox-overlay", "unknown", "no bwrap, so nothing was probed")]
+    out = [check("bwrap", "ok", "%s (%s)" % (clean(rep["version"] or "version unknown", 40), clean(rep["bwrap"], 160)))]
+    ok, why = rep["namespaces"]
+    if not ok:
+        hint = "; " + "; ".join(rep["hints"]) if rep["hints"] else ""
+        out.append(check("sandbox", "expected", "bwrap cannot set up the step sandbox here (probe: %s)%s: qargi gate refuses every profile but none (exit 2)"
+                         % (clean(why), hint)))
+        out.append(check("sandbox-overlay", "unknown", "not probed: the sandbox cannot be set up"))
+        return out
+    out.append(check("sandbox", "ok", "bwrap sets up the step sandbox (user, mount, pid, net and ipc namespaces; no capability, no_new_privs, only "
+                     "the caller's own ids, loopback only), as the probe's helper checked from inside"))
+    ok, why = rep["overlay"]
+    if ok:
+        out.append(check("sandbox-overlay", "ok", "bwrap overlays here (a real overlay bind: the write landed in the upper directory, the lower was unchanged)"))
+    else:
+        out.append(check("sandbox-overlay", "expected", "bwrap cannot overlay here (probe: %s): qargi gate refuses a profile with an overlay bind (exit 2), "
+                         "and no other bind is used in its place" % clean(why)))
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------- verify-environment
@@ -643,11 +756,12 @@ def main(argv):
     if project is False:
         print("qargi doctor: no stored project '%s'" % names[0], file=sys.stderr)
         return 2
-    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_git(), check_gitleaks(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     warns = sum(1 for c in checks if c["status"] == "warn")
-    code = 1 if strict and warns else 0
+    fails = sum(1 for c in checks if c["status"] == "fail")
+    code = 1 if fails or (strict and warns) else 0
     if as_json:
-        print(json.dumps({"project": project or None, "checks": checks, "warnings": warns, "strict": strict, "exit": code}, indent=2))
+        print(json.dumps({"project": project or None, "checks": checks, "warnings": warns, "failures": fails, "strict": strict, "exit": code}, indent=2))
     else:
         print(render(checks))
     return code

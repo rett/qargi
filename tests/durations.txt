@@ -78,10 +78,10 @@
 27 bash tests/test_release_assets.sh
 21 bash tests/test_release_after_steps.sh
 40 python3 tests/test_home.py
-48 bash tests/test_review.sh apply
-41 bash tests/test_review.sh author
-62 bash tests/test_review.sh scrub
-54 bash tests/test_review.sh project
+339 bash tests/test_review.sh apply
+136 bash tests/test_review.sh author
+311 bash tests/test_review.sh scrub
+184 bash tests/test_review.sh project
 20 bash tests/test_tier_hook.sh
 38 python3 tests/test_lead_usage.py
 56 bash tests/test_adopt.sh
@@ -223,3 +223,30 @@
 70 bash tests/test_instruction_budget.sh
 3 python3 tests/test_review_check_red.py
 60 bash tests/test_expect_tree.sh
+4 python3 tests/test_gate_sandbox.py
+8 python3 tests/test_gate_refs.py
+26 python3 tests/test_check_record.py
+32 python3 tests/test_check_record_verifier.py
+14 bash tests/test_gate.sh
+15 bash tests/test_check_record_conformance.sh C
+11 bash tests/test_check_record_conformance.sh D
+9 bash tests/test_check_record_conformance.sh K
+42 bash tests/test_check_record_conformance.sh R
+5 bash tests/test_check_record_conformance.sh P
+18 bash tests/test_check_record_conformance.sh W
+14 bash tests/test_check_record_conformance.sh G
+30 bash tests/test_check_record_conformance.sh L
+12 bash tests/test_check_record_conformance.sh S
+23 bash tests/test_check_record_conformance.sh T
+53 bash tests/test_check_record_conformance.sh Z
+30 bash tests/test_check_record_conformance.sh N
+68 bash tests/test_check_record_conformance.sh O
+4 bash tests/test_check_record_conformance.sh Y
+26 bash tests/test_check_record_conformance.sh V
+45 bash tests/test_check_record_conformance.sh M
+9 bash tests/test_check_record_conformance.sh X
+13 bash tests/test_check_record_conformance.sh Q
+0 bash tests/test_check_record_conformance.sh second
+7 python3 tests/test_secret_scan.py
+57 bash tests/test_finish_secret_scan.sh
+17 bash tests/test_push_secret_scan.sh

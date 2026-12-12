@@ -142,6 +142,13 @@ jq -nc --arg d0 "$dv" --arg m "$fh" --arg h "$fh" '{schema:1, verb:"feature:fini
 dry $F finish fa --dry-run
 [ "$rc" = 0 ] && grep -q "finish feature fa of fin was cut off" "$T/do" && grep -q "^invalidated by: record$" "$T/do" && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && [ ! -e "$T/s/finish-intent/fin-feature-fa.json.run" ] \
   && ok "a finish that was cut off: the dry run shows what finishing it does, takes no lock and leaves the record as it is" || no "finish dry run, cut off: rc=$rc $(cat "$T/do" "$T/de")"
+# with the token of its plan the dry run does what the completion checks first, the tree gate included (feat_resume_checks, finish_tree_gate): every git it reaches
+# there reads and is on the allow-list, so it reports that the apply would go on, and no defect (exit 70)
+ct=$($F finish fa 2>&1 | tok)
+dry $F finish fa --dry-run --plan "$ct"
+[ -n "$ct" ] && [ "$rc" = 0 ] && grep -q "the plan $ct is the one shown: the apply of finish would go on" "$T/do" && ! grep -q 'defect' "$T/de" && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] \
+  && [ "$s0" = "$s1" ] && [ -f "$T/s/finish-intent/fin-feature-fa.json" ] \
+  && ok "a finish that was cut off, with the token of its plan: the dry run passes the tree gate, says the apply would go on, 0 would refuse, nothing changed" || no "finish dry run, cut off with the token: rc=$rc $(cat "$T/do" "$T/de")"
 rm -f "$T/s/finish-intent/fin-feature-fa.json"
 out=$($F status fa --dry-run 2>&1); rc=$?
 [ "$rc" = 2 ] && grep -q "belongs to feature finish" <<<"$out" && ok "--dry-run belongs to feature finish: another feature verb refuses it" || no "--dry-run on status: rc=$rc $out"

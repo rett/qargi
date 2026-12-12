@@ -3763,7 +3763,7 @@ class ProviderHook(HookCase):
             self.assertIn("under the read-only class", self.denied_md(self.md(tool, args, "--class", "read-only")))
         self.assertEqual(self.md("create_file", {"target": os.path.join(self.out, "report.md")}, "--class", "read-only").stdout, "")
         os.makedirs(os.path.join(self.conf, "credentials"))
-        key = os.path.join(self.conf, "credentials", "marshal_ed25519")
+        key = os.path.join(self.conf, "credentials/marshal_ed25519")
         open(key, "w").close()
         for tool, args in (("open_file", {"target": key}), ("grep_tree", {"target": os.path.dirname(key)}), ("run_shell", {"cmd": "cat " + key})):
             self.assertIn("signing key", self.denied_md(self.md(tool, args)))
@@ -3781,7 +3781,7 @@ class ProviderHook(HookCase):
         self.assertEqual(self.cli("put", {"src": lib}).stdout, "")
         self.assertEqual(self.cli("get", {"src": "src/a.go", "dir": lib}).stdout, "")
         os.makedirs(os.path.join(self.conf, "credentials"))
-        open(os.path.join(self.conf, "credentials", "marshal_ed25519"), "w").close()
+        open(os.path.join(self.conf, "credentials/marshal_ed25519"), "w").close()
         self.assertIn("signing key", self.cli("find_in", {"dir": os.path.join(self.conf, "credentials")}).stdout)
         self.assertEqual(self.cli("get", {"dir": os.path.join(self.conf, "credentials")}).stdout, "")      # get is not a search: a directory is not the key
 
@@ -4451,7 +4451,7 @@ class TrimmedExpansions(HookCase):
         value built from another) are read before a later word is judged; so are a cd to the variable, and a string handed to eval or a shell."""
         cred = self.credentials()
         os.makedirs(os.path.join(self.home, ".qargi", "config", "credentials"))
-        with open(os.path.join(self.home, ".qargi", "config", "credentials", "marshal_ed25519"), "w") as f:
+        with open(os.path.join(self.home, ".qargi", "config", "credentials/marshal_ed25519"), "w") as f:
             f.write("x\n")
         for c in ("d=%s; cat $d/marshal_ed25519", "d=%s; cat $d/m*", 'd=%s; cat "$d"/*', "d=%s; cat ${d}/marshal_ed25519", "d=%s; cd $d; cat *", "d=%s; cd $d && cat m*",
                   "d=%s; pushd $d; cat *", "d=%s; cp -r $d /tmp/o", "d=%s; tar cf x.tar $d", "d=%s; grep -r . $d", "d=%s; cat <$d/marshal_ed25519", "d=%s; cat --opt=$d/marshal_ed25519 x",
@@ -7671,7 +7671,7 @@ class ThirdReview(HookCase):
                            ("state/features/proj-f.json", "{}\n")):
             with open(os.path.join(self.t, name), "w") as f:
                 f.write(text)
-        self.key = os.path.join(self.conf, "credentials", "marshal_ed25519")
+        self.key = os.path.join(self.conf, "credentials/marshal_ed25519")
         self.targets = {"skills": os.path.join(self.home, ".claude/skills/x/SKILL.md"), "agents": os.path.join(self.home, ".claude/agents/m.md"),
                         "plugins": os.path.join(self.home, ".claude/plugins/p/f"), "packs": os.path.join(self.conf, "packs/x/SKILL.md"),
                         "credentials": os.path.join(self.conf, "credentials/c"), "features": os.path.join(self.state, "features/f.json"),

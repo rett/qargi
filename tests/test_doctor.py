@@ -85,6 +85,17 @@ class Base(unittest.TestCase):
         if os.path.exists(p):
             os.remove(p)
 
+    def farm(self, leave_out):
+        """A PATH of links to every program of the usual bin directories except those named, so the doctor can run without them."""
+        d = os.path.join(self.t, "farm-" + "-".join(sorted(leave_out)))
+        os.makedirs(d, exist_ok=True)
+        for bindir in ("/usr/bin", "/bin"):
+            if os.path.isdir(bindir):
+                for n in os.listdir(bindir):
+                    if n not in leave_out and not os.path.lexists(os.path.join(d, n)):
+                        os.symlink(os.path.join(bindir, n), os.path.join(d, n))
+        return d
+
     def doctor(self, *args, **env):
         e = dict(self.env, **env)
         r = subprocess.run([BIN, "doctor", *args], capture_output=True, text=True, env=e, stdin=subprocess.DEVNULL)
@@ -542,17 +553,6 @@ class ProjectEnv(Base):
 class Tools(Base):
     """flock and timeout: a host without one is told so, since the locks of the finishing verbs and the bound on a remote question depend on them."""
 
-    def farm(self, leave_out):
-        """A PATH of links to every program of the usual bin directories except those named, so the doctor can run without them."""
-        d = os.path.join(self.t, "farm-" + "-".join(sorted(leave_out)))
-        os.makedirs(d, exist_ok=True)
-        for bindir in ("/usr/bin", "/bin"):
-            if os.path.isdir(bindir):
-                for n in os.listdir(bindir):
-                    if n not in leave_out and not os.path.lexists(os.path.join(d, n)):
-                        os.symlink(os.path.join(bindir, n), os.path.join(d, n))
-        return d
-
     def test_both_found_is_ok(self):
         rc, out, err = self.doctor()
         self.assertEqual(self.lines(out)["tools"][0], "ok", out)
@@ -577,6 +577,197 @@ class Tools(Base):
         self.assertEqual(c["status"], "warn")
         self.assertIn("flock is not on PATH", c["detail"])
         self.assertIn("timeout is not on PATH", c["detail"])
+
+
+UNSET_VERSION_GITLEAKS = '#!/bin/sh\necho "version is set by build process"\n'      # what some builds print for `gitleaks version`
+
+
+class Gitleaks(Base):
+    """gitleaks, the secret scanner: a missing one fails (exit 1 without --strict, never a warning or expected), a build that does not know its version is still found,
+    and its version is the package manager's, else `present, version unknown`. PATH is a farm of the system bin directories without the programs a
+    case leaves out, in front of it a directory of fakes."""
+    PKG = ("pacman", "dpkg-query", "rpm")
+
+    def run_doctor(self, gone, *args):
+        e = dict(self.env, PATH=self.fakes + os.pathsep + self.farm(set(gone)))
+        r = subprocess.run([BIN, "doctor", *args], capture_output=True, text=True, env=e, stdin=subprocess.DEVNULL)
+        return r.returncode, r.stdout
+
+    def found(self, gone, **fakes):
+        """The gitleaks check of a run in which the programs `gone` are not there and each fake (name -> script text) is."""
+        for n, text in fakes.items():
+            script(os.path.join(self.fakes, n), text)
+        rc, out = self.run_doctor(gone, "--json")
+        return [c for c in json.loads(out)["checks"] if c["name"] == "gitleaks"][0]
+
+    def test_found_with_its_version(self):
+        c = self.found(("gitleaks",) + self.PKG, gitleaks='#!/bin/sh\necho "gitleaks version 8.30.1"\n')
+        self.assertEqual((c["status"], c["fix"]), ("ok", []), c)
+        self.assertRegex(c["detail"], r"^8\.30\.1 \(/")
+
+    def test_a_build_that_does_not_know_its_version_is_found_and_reports_the_package_version(self):
+        c = self.found(("gitleaks",) + self.PKG, gitleaks=UNSET_VERSION_GITLEAKS, pacman='#!/bin/sh\necho "gitleaks 8.1.2-3"\n')
+        self.assertEqual(c["status"], "ok", c)
+        self.assertRegex(c["detail"], r"^8\.1\.2 \(/")
+
+    def test_a_build_without_a_version_and_no_package_is_present_with_the_version_unknown(self):
+        c = self.found(("gitleaks",) + self.PKG, gitleaks=UNSET_VERSION_GITLEAKS)
+        self.assertEqual((c["status"], c["fix"]), ("ok", []), c)
+        self.assertRegex(c["detail"], r"^present, version unknown \(/")
+
+    def test_a_package_manager_that_does_not_have_it_is_not_believed(self):
+        c = self.found(("gitleaks",) + self.PKG, gitleaks=UNSET_VERSION_GITLEAKS, pacman='#!/bin/sh\necho "error: package was not found" >&2\nexit 1\n')
+        self.assertRegex(c["detail"], r"^present, version unknown")
+
+    def test_missing_fails_without_strict_and_is_never_a_warning(self):
+        rc, out = self.run_doctor(("gitleaks",))
+        status, line = self.lines(out)["gitleaks"]
+        self.assertEqual(status, "fail", out)
+        self.assertIn("gitleaks is not on PATH", line)
+        self.assertIn("failed check", line)
+        self.assertIn("make bootstrap installs it", out)
+        self.assertEqual(rc, 1, "a missing gitleaks fails the doctor")
+        self.assertEqual(self.run_doctor(("gitleaks",), "--strict")[0], 1)
+        rc, out = self.run_doctor(("gitleaks",), "--json")
+        doc = json.loads(out)
+        self.assertEqual((rc, doc["exit"], doc["failures"]), (1, 1, 1))
+        rc, out = self.run_doctor(self.PKG, "--json")                  # with it: no failure, and the exit status of the other checks
+        self.assertEqual(json.loads(out)["failures"], 0)
+
+    def test_check_unit(self):
+        with mock.patch.object(D.shutil, "which", return_value=None):
+            c = D.check_gitleaks()
+        self.assertEqual(c["status"], "fail")
+        with mock.patch.object(D.shutil, "which", side_effect=lambda n, **k: "/x/gitleaks" if n == "gitleaks" else None), \
+                mock.patch.object(D, "run", return_value=(0, "gitleaks version 9.8.7\n", "")):
+            c = D.check_gitleaks()
+        self.assertEqual((c["status"], c["detail"]), ("ok", "9.8.7 (/x/gitleaks)"))
+
+    def test_the_package_managers_are_asked_in_turn(self):
+        asked = []
+
+        def fake_run(argv, **k):
+            asked.append(os.path.basename(argv[0]))
+            return (0, "version is set by build process\n", "") if argv[1:] == ["version"] else (1, "", "") if argv[0] == "pacman" else (0, "1:8.16.0-1\n", "")
+        with mock.patch.object(D.shutil, "which", return_value="/x/prog"), mock.patch.object(D, "run", side_effect=fake_run):
+            self.assertEqual(D.gitleaks_version("/x/gitleaks"), "8.16.0")
+        self.assertEqual(asked, ["gitleaks", "pacman", "dpkg-query"])
+
+
+def versioned_git(answer):
+    """A git that answers its version command with answer and passes every other call to the real git."""
+    return "#!/bin/sh\ncase \"$1\" in version|--version) echo '%s'; exit 0;; esac\nexec %s \"$@\"\n" % (answer, shutil.which("git"))
+
+
+class Git(Base):
+    """git and the version the secret scan needs (secret_scan.GIT_MIN, 2.36: git log --diff-merges=remerge): an older git, one whose version
+    cannot be read and a missing one fail (exit 1 without --strict, never a warning or expected); 2.36 and newer are ok."""
+
+    def git_check(self, answer, *args):
+        script(os.path.join(self.fakes, "git"), versioned_git(answer))
+        rc, out, _ = self.doctor(*args)
+        return rc, out
+
+    def test_an_older_git_fails_and_the_doctor_exits_1(self):
+        rc, out = self.git_check("git version 2.34.1")
+        status, text = self.lines(out)["git"]
+        self.assertEqual((status, rc), ("fail", 1), out)
+        self.assertIn("git 2.34.1 (%s) is older than 2.36" % os.path.join(self.fakes, "git"), text)
+        self.assertIn("--diff-merges=remerge", text)
+        self.assertIn("    fix: install git 2.36 or newer", text)
+        rc, out = self.git_check("git version 2.35.9", "--json")
+        doc = json.loads(out)
+        self.assertEqual((rc, doc["exit"], doc["failures"]), (1, 1, 1))
+        self.assertEqual(self.git_check("no version here")[0], 1, "a version that cannot be read fails")
+
+    def test_the_version_the_scan_needs_and_newer_are_ok(self):
+        for answer, shown in (("git version 2.36.0", "2.36.0"), ("git version 2.56.1", "2.56.1"), ("git version 3.0.0", "3.0.0")):
+            rc, out = self.git_check(answer, "--json")
+            c = [c for c in json.loads(out)["checks"] if c["name"] == "git"][0]
+            self.assertEqual((c["status"], c["fix"]), ("ok", []), c)
+            self.assertEqual(c["detail"], "%s (%s), at least the 2.36 the secret scan needs" % (shown, os.path.join(self.fakes, "git")))
+            self.assertEqual((rc, json.loads(out)["failures"]), (0, 0), answer)
+
+    def test_check_unit(self):
+        import secret_scan as SS
+        self.assertEqual(SS.GIT_MIN, (2, 36))
+        with mock.patch.object(D.shutil, "which", return_value=None):
+            self.assertEqual(D.check_git()["status"], "fail")
+        with mock.patch.object(D.shutil, "which", return_value="/x/git"), mock.patch.object(D, "run", return_value=(0, "git version 2.35.1\n", "")):
+            c = D.check_git()
+        self.assertEqual(c["status"], "fail")
+        self.assertTrue(c["detail"].startswith("git 2.35.1 (/x/git) is older than 2.36: "), c)
+        with mock.patch.object(D.shutil, "which", return_value="/x/git"), mock.patch.object(D, "run", return_value=(None, "", "/x/git cannot be run")):
+            self.assertEqual(D.check_git()["status"], "fail")
+
+
+FAILING_BWRAP = """#!/bin/sh
+if [ "$1" = --version ]; then echo "bubblewrap 0.9.0"; exit 0; fi
+echo "bwrap: setting up uid map: Permission denied" >&2
+exit 1
+"""
+
+
+def sandbox_works():
+    import gate_sandbox as GS
+    return GS.probe_namespaces()
+
+
+class Sandbox(Base):
+    """bwrap and what the step sandbox can do here, found by probe (lib/gate_sandbox.py). A missing bwrap warns; a sandbox or an overlay that
+    cannot be made is expected (a known limit, not a warning: --strict does not fail on it). QARGI_BWRAP names a fake; the overlay probe is
+    forced off with QARGI_GATE_TEST_NO_OVERLAY=1."""
+
+    def test_a_missing_bwrap_warns_and_names_the_package(self):
+        rc, out, _ = self.doctor(QARGI_BWRAP=os.path.join(self.t, "no-bwrap"))
+        found = self.lines(out)
+        self.assertEqual(found["bwrap"][0], "warn", out)
+        self.assertIn("bubblewrap", found["bwrap"][1])
+        self.assertIn("make bootstrap", found["bwrap"][1])
+        self.assertEqual((found["sandbox"][0], found["sandbox-overlay"][0]), ("unknown", "unknown"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.doctor("--strict", QARGI_BWRAP=os.path.join(self.t, "no-bwrap"))[0], 1)
+
+    def test_namespaces_that_cannot_be_made_are_expected_with_the_probes_reason(self):
+        fake = script(os.path.join(self.fakes, "bwrap-fails"), FAILING_BWRAP)
+        rc, out, _ = self.doctor("--strict", QARGI_BWRAP=fake)
+        found = self.lines(out)
+        self.assertEqual(found["bwrap"], ("ok", "ok  bwrap: 0.9.0 (%s)" % fake), out)
+        self.assertEqual(found["sandbox"][0], "expected", out)
+        self.assertIn("probe: bwrap: setting up uid map: Permission denied", found["sandbox"][1])
+        self.assertIn("refuses every profile but none", found["sandbox"][1])
+        self.assertEqual(found["sandbox-overlay"][0], "unknown")
+        self.assertEqual(rc, 0, "an expected line is not a warning: --strict passes")
+        doc = json.loads(self.doctor("--json", QARGI_BWRAP=fake)[1])
+        self.assertEqual(doc["warnings"], 0)
+        self.assertEqual([c["status"] for c in doc["checks"] if c["name"] == "sandbox"], ["expected"])
+
+    def test_overlay_forced_off_is_expected(self):
+        ok, why = sandbox_works()
+        if not ok:
+            self.skipTest("the sandbox cannot be set up here (probe: %s)" % why)
+        rc, out, _ = self.doctor("--strict", QARGI_GATE_TEST_NO_OVERLAY="1")
+        found = self.lines(out)
+        self.assertEqual(found["bwrap"][0], "ok")
+        self.assertEqual(found["sandbox"][0], "ok", out)
+        self.assertEqual(found["sandbox-overlay"][0], "expected", out)
+        self.assertIn("probe: forced off by QARGI_GATE_TEST_NO_OVERLAY=1", found["sandbox-overlay"][1])
+        self.assertIn("refuses a profile with an overlay bind", found["sandbox-overlay"][1])
+        self.assertEqual(rc, 0)
+
+    def test_a_host_that_can_is_ok_and_the_probe_leaves_nothing(self):
+        import gate_sandbox as GS
+        ok, why = sandbox_works()
+        if not ok:
+            self.skipTest("the sandbox cannot be set up here (probe: %s)" % why)
+        tmp = os.path.join(self.t, "tmp")
+        os.makedirs(tmp)
+        rc, out, _ = self.doctor(TMPDIR=tmp)
+        found = self.lines(out)
+        self.assertRegex(found["bwrap"][1], r"^ok  bwrap: [0-9]+(\.[0-9]+)+ \(/")
+        self.assertEqual(found["sandbox"][0], "ok", out)
+        self.assertEqual(found["sandbox-overlay"][0], "ok" if GS.probe_overlay(self.t)[0] else "expected", out)
+        self.assertEqual(os.listdir(tmp), [], "the overlay probe removes its directory")
 
 
 SYSTEMD_RUN = """#!/bin/sh
@@ -932,6 +1123,8 @@ class Checkout(unittest.TestCase):
 
     def test_flock_and_timeout_are_in_the_makefile_the_bootstrap_and_agents_md(self):
         tools = self.tools()
+        self.assertIn("bwrap", tools)
+        self.assertIn("gitleaks", tools)
         for t, _ in D.TOOLS:
             self.assertIn(t, tools)
         with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
@@ -942,25 +1135,89 @@ class Checkout(unittest.TestCase):
             installs = [l for l in f if l.startswith("INSTALL :=")]
         self.assertEqual(len(installs), 3)
         for l in installs:
+            self.assertIn("bubblewrap", l)
+            self.assertRegex(l, r"\bgitleaks\b")
             self.assertIn("util-linux", l)
             self.assertIn("coreutils", l)
 
     @unittest.skipUnless(shutil.which("make"), "make is not installed")
     def test_make_doctor_has_a_line_for_each(self):
         r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        for t, _ in D.TOOLS:
+        for t in [t for t, _ in D.TOOLS] + ["bwrap", "gitleaks"]:
             self.assertRegex(r.stdout, r"(?m)^(ok|missing): %s\b" % t)
+
+    @unittest.skipUnless(shutil.which("make"), "make is not installed")
+    def test_make_doctor_finds_gitleaks_whose_build_has_no_version_and_fails_without_it(self):
+        t = tempfile.mkdtemp(prefix="doctor-make.")
+        self.addCleanup(shutil.rmtree, t, True)
+
+        def farm(leave_out, fakes):
+            d = tempfile.mkdtemp(prefix="bin.", dir=t)
+            for bindir in ("/usr/bin", "/bin"):
+                for n in os.listdir(bindir) if os.path.isdir(bindir) else ():
+                    if n not in leave_out and n not in fakes and not os.path.lexists(os.path.join(d, n)):
+                        os.symlink(os.path.join(bindir, n), os.path.join(d, n))
+            for n, text in fakes.items():
+                script(os.path.join(d, n), text)
+            return d
+        gone = {"gitleaks", "pacman", "dpkg-query", "rpm"}
+        unset = farm(gone, {"gitleaks": UNSET_VERSION_GITLEAKS})
+        r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=unset))
+        self.assertRegex(r.stdout, r"(?m)^ok: gitleaks present, version unknown$")
+        withpkg = farm(gone - {"pacman"}, {"gitleaks": UNSET_VERSION_GITLEAKS, "pacman": '#!/bin/sh\necho "gitleaks 8.1.2-3"\n'})
+        r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=withpkg))
+        self.assertRegex(r.stdout, r"(?m)^ok: gitleaks 8\.1\.2$")
+        absent = farm(gone, {})
+        r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=absent))
+        self.assertRegex(r.stdout, r"(?m)^missing: gitleaks is not installed$")
+        self.assertNotRegex(r.stdout, r"(?m)^expected: gitleaks")
+        self.assertNotEqual(r.returncode, 0, "a missing scanner fails make doctor")
+
+    def test_the_git_minimum_is_the_scans_in_the_makefile_and_agents_md(self):
+        import secret_scan as SS
+        with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertRegex(text, r"(?m)^GIT_MIN := %d\.%d$" % SS.GIT_MIN)
+        self.assertIn("git >= $(GIT_MIN)", text, "the bootstrap's message for an unknown distribution names it")
+        with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
+            prereq = next(l for l in f if l.startswith("- Prerequisites:"))
+        self.assertIn("git (%d.%d or newer" % SS.GIT_MIN, prereq)
+
+    @unittest.skipUnless(shutil.which("make"), "make is not installed")
+    def test_make_doctor_fails_a_git_older_than_the_scan_needs(self):
+        t = tempfile.mkdtemp(prefix="doctor-make.")
+        self.addCleanup(shutil.rmtree, t, True)
+        for answer, want, fails in (("git version 2.34.1", "fail: git 2.34.1 is older than 2.36: ", True), ("git version 2.36.0", "ok: git 2.36.0", False),
+                                    ("git version 2.100.2", "ok: git 2.100.2", False)):
+            d = tempfile.mkdtemp(prefix="bin.", dir=t)
+            script(os.path.join(d, "git"), versioned_git(answer))
+            r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               env=dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"]))
+            line = [l for l in r.stdout.splitlines() if re.match(r"^[a-z]+: git ", l)]
+            self.assertEqual(len(line), 1, r.stdout)
+            self.assertTrue(line[0].startswith(want), (answer, line))
+            if fails:
+                self.assertNotEqual(r.returncode, 0, "an older git fails make doctor")
+
+    @unittest.skipUnless(shutil.which("make"), "make is not installed")
+    def test_make_doctor_says_expected_when_the_overlay_probe_fails(self):
+        ok, why = sandbox_works()
+        if not ok:
+            self.skipTest("the sandbox cannot be set up here (probe: %s)" % why)
+        r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, QARGI_GATE_TEST_NO_OVERLAY="1"))
+        self.assertRegex(r.stdout, r"(?m)^expected: bwrap cannot overlay here \(probe: forced off by QARGI_GATE_TEST_NO_OVERLAY=1")
 
 
 class Command(Base):
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
         rc, out, err = self.doctor()
         self.assertEqual(rc, 0, err)
-        for name in ("remove-ipc", "guard", "user-agents", "shm", "tools", "install", "window-source", "project-env"):
+        for name in ("remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source", "project-env"):
             self.assertIn(name, self.lines(out))
         for line in out.splitlines():
             if not line.startswith("    "):
-                self.assertRegex(line, r"^(ok|warn|unknown)  [a-z-]+: ")
+                self.assertRegex(line, r"^(ok|warn|unknown|expected)  [a-z-]+: ")
 
     def test_strict_exits_one_on_a_warning_only(self):
         self.assertEqual(self.doctor("--strict")[0], 0)
@@ -971,7 +1228,8 @@ class Command(Base):
         rc, out, _ = self.doctor("--json", "--strict", FAKE_IPC="true")
         doc = json.loads(out)
         self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1, True))
-        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "install", "window-source", "verify-environment", "project-env"])
+        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source",
+                                                             "verify-environment", "project-env"])
         ipc = doc["checks"][0]
         self.assertEqual(ipc["status"], "warn")
         self.assertTrue(any("RemoveIPC=no" in line for line in ipc["fix"]))

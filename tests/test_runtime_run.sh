@@ -350,7 +350,7 @@ collect() { # RUN BASE: the series the member made, collected by hand as a membe
   mkdir -p "$1/out/patches"
   $LC -C "$1/clone" format-patch -q -o "$1/out/patches" "$2..HEAD"
   git -C "$1/clone" log --reverse --format='%H%x09%s' "$2..HEAD" | jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t") | {sha: .[0], subject: .[1]}] as $c
-    | {status: "DONE", commits: $c, commit_advice: ($c | map(. + {why_separate: "x", depends_on: [], builds_alone: true})), patch_groups: [{name: "stub", why: "one change", commits: ($c | map(.sha))}]}' > "$1/out/manifest.json"
+    | {status: "DONE", commits: $c, gates: [{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice: ($c | map(. + {why_separate: "x", depends_on: [], builds_alone: true})), patch_groups: [{name: "stub", why: "one change", commits: ($c | map(.sha))}]}' > "$1/out/manifest.json"
   echo "# series" > "$1/out/series.md"
 }
 mkseries() { # SLUG [prepare options]: prepare a build run in project inv<last letter of the slug>, start it and collect what the stub committed: RUN

@@ -7,6 +7,12 @@ set by review.sh from the lead's registry), else the manifest's scope[]; a patch
 A patch file that git am would not read as a mail in mbox format (am_format: an StGit series, which names other files, a Mercurial patch) fails.
 The DONE line that ends RUN/task.md is the check the lead set: a manifest whose done.command is another command fails (a missing done.command is a warning, except in a report-only run, whose manifest the lead writes with an empty one), and so does a task block that does not end with a DONE line (an older or hand-written layout: re-prepare the run), whether the run returns patches, no commits or a report.
 No review or judge overrides a failed check: a manifest whose status is not BLOCKED and whose done.exit_code is present and not exactly 0 or "0", or with a gates[] entry whose result is `fail`, fails (one reason line each; a BLOCKED manifest may report a red check, and one with no done.exit_code is read as before).
+A missing or skipped secret scan is a failed check: a secret-scan gate (named `secret-scan`, `secret scan` or `gitleaks`) that is not a pass of `qargi secret-scan`
+(result `pass`, exit_code 0 when given, a verdict_line that starts `secret-scan pass `) fails, `not run` included.
+A manifest of a write run (RUN/class is not read-only and RUN/ability is not review; a run with no class file is a write run) that returns patches or no
+commits, under any status but BLOCKED, with no secret-scan gate at all fails as well: a missing secret scan is a failed check. A report-only run is not held to it.
+The gate is a claim: a series with patches of a prepared run (RUN/refs.before), under any status but BLOCKED, is applied on the run's base commit in a throw-away clone and scanned by this check
+itself (rescan_problems); a scan that fails or cannot run fails the check.
 A series whose manifest does not say status DONE is checked as any other (a BLOCKED one with a NOTE, a status that is no known one with a WARN), and review apply never applies it.
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
@@ -82,24 +88,251 @@ def done_problem(man, out):
 def clean_text(t):
     return re.sub(r"[\x00-\x1f\x7f]", " ", str(t))[:80]
 
+GATE_RESULTS = ("pass", "not run")   # contract/write.md: gates[] {result pass|fail|not run}; only these two claim no failure
+SECRET_SCAN_NAME = re.compile(r"(?:qargi )?(?:secret scan(?:ner)?|gitleaks)(?: .*)?")   # the name of a secret-scan gate, read by secret_scan_gate
+SECRET_SCAN_PASS = "secret-scan pass "   # how the verdict line of a pass of `qargi secret-scan` starts (lib/secret_scan.py)
+
+def secret_scan_gate(g):
+    """True for a gates[] entry that reports the secret scan: its name, in lower case with each run of `-`, `_` and blanks read as one blank, is `secret scan`,
+    `secret scanner` or `gitleaks`, alone or before other words (`secret-scan`, `Secret scan (gitleaks)`, `qargi secret-scan`). A check whose name only holds the
+    words (`tests/test_secret_scan.py`) is not one."""
+    name = g.get("name") if isinstance(g, dict) else None
+    return isinstance(name, str) and bool(SECRET_SCAN_NAME.fullmatch(re.sub(r"[-_\s]+", " ", name.strip().lower())))
+
+def read_only_run(out):
+    """True when the run beside OUT is read-only: RUN/class says read-only, or RUN/ability says review (the guard reads a run's class the same way).
+    A run with no class file, or one that cannot be read, is a write run: it commits, so it reports its secret scan."""
+    run_dir = os.path.dirname(os.path.abspath(out))
+    def word(name):
+        try:
+            with open(os.path.join(run_dir, name)) as f:
+                return f.read(200).strip()
+        except (OSError, UnicodeDecodeError):
+            return ""
+    return word("class") == "read-only" or word("ability") == "review"
+
+def missing_scan_problems(man, out):
+    """The reason (one line) a manifest of a write run (read_only_run is False: build, write or test, or a run with no class file) that reports a result of
+    its series, under any status but BLOCKED, has no secret-scan gate at all (secret_scan_gate): a missing secret scan is a failed check, never a pass or a
+    skip. A gate that is there is judged by red_problems."""
+    if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED" or read_only_run(out):
+        return []
+    gates = man.get("gates")
+    if isinstance(gates, list) and any(secret_scan_gate(g) for g in gates):
+        return []
+    st = man.get("status")
+    st = clean_text(st) if isinstance(st, str) and st.strip() else "(none)"
+    return ["the manifest of a write run reports status %s with no secret-scan gate in gates[]: a missing secret scan is a failed check; run `qargi secret-scan "
+            "--project PROJECT --range BASE_SHA..HEAD` and report its verdict line as the gate secret-scan, or report BLOCKED instead of DONE" % st]
+
+def task_field(out, key):
+    """The value of the first `KEY: VALUE` line of the run's task block (RUN/task.md, beside OUT; the guard keeps a member from writing it), or None."""
+    try:
+        text = open(os.path.join(os.path.dirname(os.path.abspath(out)), "task.md"), errors="replace").read()
+    except OSError:
+        return None
+    m = re.search(r"(?m)^%s:[ \t]*(\S+)[ \t]*$" % re.escape(key), text)
+    return m.group(1) if m else None
+
+def registry_line(out):
+    """The lead's registry line of the run beside OUT (STATE/local-runs.jsonl, the last line that names it), found by the real path of the run directory, or
+    for a saved copy (STATE/runs/ID) by its id; {} when there is none or the registry cannot be read. It is only read, never written, in a member's check too."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import paths
+    rd = os.path.realpath(os.path.dirname(os.path.abspath(out)))
+    st = paths.state()
+    saved = os.path.dirname(rd) == os.path.realpath(os.path.join(st, "runs"))
+    found = {}
+    try:
+        with open(os.path.join(st, "local-runs.jsonl"), errors="replace") as f:
+            for line in f:
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                r = o.get("run") if isinstance(o, dict) else None
+                if isinstance(r, str) and r and (os.path.realpath(r) == rd or (saved and os.path.basename(r.rstrip("/")) == os.path.basename(rd))):
+                    found = o
+    except OSError:
+        return {}
+    return found
+
+def run_base(out, reg, man):
+    """The commit the series of the run beside OUT is applied on: BASE_SHA of the task block; for a run with no task block, the commit RUN/refs.before
+    (written by prepare: `local REF SHA` for a run of a local repository, `remote SHA REF` for a run of a URL) records for the base branch the lead's
+    registry names, else for the branch the manifest's base.branch names. None when none is known."""
+    sha = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+    b = task_field(out, "BASE_SHA")
+    if b:
+        return b if sha.fullmatch(b) else None
+    names = [x for x in (reg.get("base"), (man.get("base") or {}).get("branch") if isinstance(man.get("base"), dict) else None) if isinstance(x, str) and x]
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(out)), "refs.before"), errors="replace") as f:
+            words = [line.split() for line in f]
+        refs = {w[2]: w[1] for w in words if len(w) == 3 and w[0] == "remote"}
+        refs.update({w[1]: w[2] for w in words if len(w) == 3 and w[0] == "local"})
+    except OSError:
+        return None
+    for name in names:
+        if sha.fullmatch(refs.get("refs/heads/" + name, "")):
+            return refs["refs/heads/" + name]
+    return None
+
+def project_repo(project):
+    """[repo.path of the stored answers of project (CONF/projects/PROJECT.json)], or [] (a run of a URL is applied to its project's repository)."""
+    if not project or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", project):
+        return []
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import paths
+    try:
+        with open(os.path.join(paths.conf(), "projects", project + ".json"), encoding="utf-8") as f:
+            rp = (json.load(f).get("repo") or {}).get("path")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [rp] if isinstance(rp, str) and rp else []
+
+def url_project(url):
+    """The one stored project whose answers record url as repo.url (compared as review apply compares two URLs: without a trailing / and .git), or None:
+    a run of a URL that records no project is applied to that project."""
+    if not isinstance(url, str) or not url:
+        return None
+    same = lambda u: re.sub(r"/$", "", re.sub(r"\.git$", "", u.rstrip("/")))
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import paths
+    d = os.path.join(paths.conf(), "projects")
+    found = []
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+    except OSError:
+        return None
+    for n in names:
+        try:
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                u = (json.load(f).get("repo") or {}).get("url")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(u, str) and u and same(u) == same(url):
+            found.append(n[:-len(".json")])
+    return found[0] if len(found) == 1 else None
+
+def rescan_problems(out, patches, man):
+    """The reason (one line) the secret scan this check runs itself on the returned series did not pass. The member's secret-scan gate is a claim: the series
+    (the patches of OUT/patches, in the order review apply takes them) is applied with git am --3way --keep-cr on the run's base commit in a throw-away
+    shared clone (hooks off, a fixed committer, as the scrub applies it) and the commits it makes, BASE_SHA..HEAD, are scanned with qargi secret-scan
+    (lib/secret_scan.py: the pinned rules, the allowlist of the run's project). Any series with patches of a run qargi local prepare made (RUN/refs.before
+    beside OUT, as review apply requires; a saved copy has it too) is scanned, under any status but BLOCKED (whose patches review apply never applies); an
+    OUT beside no such run gets a NOTE that no scan ran, since review apply refuses it. The base is run_base: BASE_SHA of the task block (for a run with none, RUN/refs.before); the repository the one the lead's registry names for the run, else
+    the repo.path of its project's answers (a run of a URL), else the run's RUN/bare.git, else RUN/repo.path, the first that holds that commit (the base tree is all it gives: what is scanned is what the patches add); the project PROJECT of the task block, else the registry's, else for a run of a URL the one stored project whose repo.url it is, else the stored
+    project of that repository. A scan that fails, and one that cannot be run (no base commit, no repository that holds the base, a patch
+    that does not apply, gitleaks missing), fails the check: what is scanned is what review apply would apply, whatever the manifest says. A pinned finding
+    (an allowlist entry `finding COMMIT:...`) names a commit of the project's history, and the commits made here are new ones, so a returned series is
+    allowed only by key entries."""
+    if not patches or not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED":
+        return []
+    pre = "the secret scan this check runs on the returned series "
+    rd = os.path.dirname(os.path.abspath(out))
+    if not os.path.lexists(os.path.join(rd, "refs.before")):
+        # no run qargi local prepare made (nor its saved copy): review apply refuses such a directory (it needs RUN/refs.before), so nothing of it is applied
+        N("%s is not beside a run qargi local prepare made (no RUN/refs.before), so this check runs no secret scan of its series; review apply takes in "
+          "only a prepared run, and its check scans the series" % out)
+        return []
+    reg = registry_line(out)
+    base = run_base(out, reg, man)
+    if not base:
+        return [pre + "cannot run: the run gives no base commit to apply the patches on (no BASE_SHA in its task block, RUN/task.md, and no entry of its "
+                "base branch in RUN/refs.before), and a scan that cannot run is a failed check"]
+    project = task_field(out, "PROJECT") or (reg.get("project") if isinstance(reg.get("project"), str) and reg.get("project") else None) \
+        or url_project(reg.get("url"))
+    cands = ([reg["repo"]] if isinstance(reg.get("repo"), str) and reg.get("repo") else []) + project_repo(project) + [os.path.join(rd, "bare.git")]
+    try:
+        with open(os.path.join(rd, "repo.path"), errors="replace") as f:
+            cands.append(f.readline().strip())
+    except OSError:
+        pass
+    repo = None
+    for c in cands:
+        c = os.path.expanduser(c) if c else c
+        if c and os.path.isdir(c):
+            r, why = git(["-C", c, "cat-file", "-e", base + "^{commit}"])
+            if not why and r.returncode == 0:
+                repo = c
+                break
+    if not repo:
+        return [pre + "cannot run: no repository of the run (the registry's, its project's, RUN/bare.git, RUN/repo.path) holds its base commit %s, and a scan that "
+                "cannot run is a failed check" % base[:12]]
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import secret_scan, tempfile
+    project = project or secret_scan.project_of(repo)
+    t = os.path.join(tempfile.mkdtemp(dir=git_dir()), "t")
+    r, why = git("clone -q --shared --no-checkout --".split() + [repo, t])
+    if not why and r.returncode == 0:
+        r, why = git(["-C", t] + "-c advice.detachedHead=false checkout -q --detach".split() + [base])
+    if why or r.returncode:
+        return [pre + "cannot run: %s" % (why or git_error(r, "a temporary checkout of %s" % base[:12]))]
+    am = ("-c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=qargi-review-check -c user.email=review-check@localhost "
+          "am -q --3way --keep-cr --patch-format=mbox").split()
+    for p in patches:
+        r, why = git(["-C", t] + am + [os.path.abspath(p)])
+        if why or r.returncode:
+            return [pre + "cannot run: %s does not apply on %s (%s)" % (os.path.basename(p), base[:12], why or git_error(r, "git am"))]
+    res = secret_scan.scan(t, range=base + "..HEAD", project=project if project and secret_scan.PROJECT_RE.match(project) else None)
+    if res.ok:
+        print("secret scan of the returned series (project %s): %s" % (project or "none: an empty allowlist", res.line()))
+        return []
+    return [pre + "did not pass (project %s): %s; the gate in the manifest is a claim, and this scan decides: take the secret out of the series, or report "
+            "BLOCKED" % (project or "none: an empty allowlist", res.line())]
+
+def exactly_zero(code):
+    """True when an exit code is exactly the number 0 or the string "0" (0.5, 0.0, true, false, "00", " 0" are not: a value that only reads as 0 after a
+    conversion proves no green check)."""
+    return (type(code) is int and code == 0) or (type(code) is str and code == "0")
+
 def red_problems(man):
-    """The reasons (one line each) a manifest reports a red check of its own as a finished task: a done.exit_code that is present and is not exactly the number 0
-    or the string "0" (1, "1", 0.5, true, "00 " are red: a value that only reads as 0 after a conversion proves no green DONE), and every gate whose result is
-    `fail`. No review or judge overrides a failed check: a member's own red check stops the take-in, and the member reports BLOCKED instead of DONE. The check
-    holds for every status but BLOCKED (DONE, and a status that is no known one, which claims no failure). A manifest with no done.exit_code (or a null one)
-    claims no result for its DONE (as before); a BLOCKED manifest reports its red check honestly and is not failed for it."""
+    """The reasons (one line each) a manifest reports a red check of its own, or a malformed one, as a finished task: a done.exit_code that is present and is not
+    exactly 0 (exactly_zero), a `done` that is present and not an object, a `gates` that is present and not a list, and every gate that is not an object whose
+    result is exactly `pass` or `not run` (contract/write.md) and whose exit_code, when present, is exactly 0 (`failed`, `error`, `PASS`, no result, `pass`
+    with exit code 1 are red: a malformed value proves no green check). No review or judge overrides a failed check: a member's own red check stops the take-in,
+    and the member reports BLOCKED instead of DONE. The check holds for every status but BLOCKED (DONE, and a status that is no known one, which claims no
+    failure). A manifest with no done, no done.exit_code or no gates (or a null one) claims no result for it (as before); a BLOCKED manifest reports its red
+    check honestly and is not failed for it.
+    A missing or skipped secret scan is a failed check, never a pass or a skip: a secret-scan gate (secret_scan_gate) is green only as a pass of `qargi
+    secret-scan` (result exactly `pass`, its exit_code 0 when given, a verdict_line that starts with SECRET_SCAN_PASS), so `not run`, `skip` and `error` are
+    red for it."""
     if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED":
         return []
     reasons = []
+    status = man.get("status")
+    st = clean_text(status) if isinstance(status, str) and status.strip() else "(none)"
     d = man.get("done")
+    if d is not None and not isinstance(d, dict):
+        reasons.append("the manifest reports status %s, but its done is %s, not an object: a malformed DONE proves no green check; report BLOCKED instead of DONE"
+                       % (st, clean_text(json.dumps(d))))
     code = d.get("exit_code") if isinstance(d, dict) else None
-    if code is not None and not ((type(code) is int and code == 0) or (type(code) is str and code == "0")):
-        status = man.get("status")
+    if code is not None and not exactly_zero(code):
         reasons.append("the manifest reports status %s, but its done.exit_code is %s (not 0): a member's own red DONE stops the take-in; report BLOCKED instead of DONE"
-                       % (clean_text(status) if isinstance(status, str) and status.strip() else "(none)", clean_text(json.dumps(code))))
-    for g in man.get("gates") if isinstance(man.get("gates"), list) else []:
-        if isinstance(g, dict) and str(g.get("result", "")).strip().lower() == "fail":
-            reasons.append("the gate `%s` failed (result fail, exit_code %s): a member's own red gate stops the take-in; report BLOCKED instead of DONE" % (clean_text(g.get("name", "?")), clean_text(g.get("exit_code", "?"))))
+                       % (st, clean_text(json.dumps(code))))
+    gates = man.get("gates")
+    if gates is not None and not isinstance(gates, list):
+        reasons.append("the manifest reports status %s, but its gates is %s, not a list: a malformed gate list proves no green check; report BLOCKED instead of DONE"
+                       % (st, clean_text(json.dumps(gates))))
+    for i, g in enumerate(gates if isinstance(gates, list) else []):
+        if not isinstance(g, dict):
+            reasons.append("the gate %d is %s, not an object: a malformed gate proves no green check; report BLOCKED instead of DONE" % (i, clean_text(json.dumps(g))))
+            continue
+        result, gcode = g.get("result"), g.get("exit_code")
+        if secret_scan_gate(g):
+            verdict = g.get("verdict_line")
+            if result == "pass" and (gcode is None or exactly_zero(gcode)) and isinstance(verdict, str) and verdict.startswith(SECRET_SCAN_PASS):
+                continue
+            reasons.append("the secret-scan gate `%s` is no pass of qargi secret-scan (result %s, exit_code %s, verdict_line %s): a missing, skipped or failed secret scan "
+                           "is a failed check; run `qargi secret-scan --project PROJECT --range BASE_SHA..HEAD` and quote its verdict line, or report BLOCKED instead of DONE"
+                           % (clean_text(g.get("name")), clean_text(json.dumps(result)), clean_text(json.dumps(gcode)), clean_text(json.dumps(verdict))))
+            continue
+        if result in GATE_RESULTS and (gcode is None or exactly_zero(gcode)):
+            continue
+        what = "failed" if result == "fail" else "is red"
+        reasons.append("the gate `%s` %s (result %s, exit_code %s; a green gate is result pass or not run, its exit_code 0 when given): a member's own red gate stops the take-in; report BLOCKED instead of DONE"
+                       % (clean_text(g.get("name", "?")), what, clean_text(json.dumps(result)), clean_text(json.dumps(gcode))))
     return reasons
 
 # a run directory (RUN_DIR) was given where OUT (RUN_DIR/out) is meant: use its out directory, unless the directory is an OUT itself
@@ -243,6 +476,8 @@ if not patches:
         if dp and dp[0] == "FAIL":
             F(dp[1])
         for why in red_problems(m0):
+            F(why)
+        for why in missing_scan_problems(m0, run):
             F(why)
         uncommitted(run, m0.get("status"))
         if fails:
@@ -586,7 +821,7 @@ if scope:
 dp = done_problem(man, run) if man else None
 if dp:
     (F if dp[0] == "FAIL" else W)(dp[1])
-for why in red_problems(man):
+for why in red_problems(man) + (missing_scan_problems(man, run) if man else []) + rescan_problems(run, patches, man):
     F(why)
 # review apply takes in only a series whose verified manifest says status DONE (that string): a BLOCKED run passes this check as the record of a failed task, and
 # its patches are never applied; a status that is no known one is a warning, as apply refuses that series too
