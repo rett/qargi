@@ -2,16 +2,19 @@
 """lib/run_evidence.py: the verdict of one run from a bundle of its files, on synthetic event streams and a fixture bundle. Offline: no
 client, no model, no sign-in, no run directory; every secret, nonce and path is made up (the values start with qargi-test-).
 
-The fixture bundle (tests/fixtures/run-evidence/bundle) and its definition (tests/fixtures/run-evidence/definition.json, a runtime with an
-evidence rule and nothing else) are what build_bundle() below writes; a test checks that they still are. To write them again after a
-change of the builder: python3 tests/test_run_evidence.py --write-fixture tests/fixtures/run-evidence/bundle
+The evidence rule is the shipped one: the tests read lib/providers/codex.json itself, and the fixture bundle
+(tests/fixtures/run-evidence/bundle) holds a definition.json whose dispatch.output.commands is a copy of that rule (a runtime with an
+evidence rule and nothing else). The bundle is what build_bundle() below writes; a test checks that it still is, so a change of the
+shipped rule shows here. To write it again after a change of the builder or of the rule:
+python3 tests/test_run_evidence.py --write-fixture tests/fixtures/run-evidence/bundle
 Run: python3 tests/test_run_evidence.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "tests", "fixtures", "run-evidence")
-DEFINITION = os.path.join(FIX, "definition.json")
+DEFINITION = os.path.join(ROOT, "lib", "providers", "codex.json")    # the shipped definition whose evidence rule is read
 BUNDLE = os.path.join(FIX, "bundle")
 SCRIPT = os.path.join(ROOT, "lib", "run_evidence.py")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
@@ -25,9 +28,21 @@ def h(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def rule():
+def shipped():
     with open(DEFINITION, encoding="utf-8") as f:
-        return E.evidence_rule(json.load(f))
+        return json.load(f)
+
+
+def rule():
+    return E.evidence_rule(shipped())
+
+
+def fixture_definition():
+    """The definition.json of the fixture bundle: a runtime with the shipped evidence rule, copied, and nothing else that is read."""
+    return {"schema": 2, "kind": "provider", "provider": "fixture-cmd", "surface": "local",
+            "description": "A fixture for tests/test_run_evidence.py: a command runtime whose JSON-lines event stream records each command the "
+                           "member ran; its evidence rule (dispatch.output.commands) is a copy of the one of lib/providers/codex.json, and only it is read",
+            "dispatch": {"mode": "command", "output": {"format": "jsonl", "commands": shipped()["dispatch"]["output"]["commands"]}}}
 
 
 def wrap(inner):
@@ -151,7 +166,8 @@ def grep_instead(a):
 def build_bundle(root):
     """The fixture bundle: arm A (an inconclusive attempt, then a pass), arm B (the control) and arm C (the checkout link)."""
     os.makedirs(root)
-    shutil.copyfile(DEFINITION, os.path.join(root, "definition.json"))
+    with open(os.path.join(root, "definition.json"), "wb") as f:
+        f.write(dump(fixture_definition()))
     materialize(grep_instead(attempt("A", 1)), os.path.join(root, "A", "1"), verdict=True)
     materialize(attempt("A", 2), os.path.join(root, "A", "2"), verdict=True)
     materialize(attempt("B", 1, "none"), os.path.join(root, "B", "1"), verdict=True)
@@ -225,8 +241,14 @@ class SyntheticCases(Case):
         b["events"][5:7] = cmd("c2", wrap("cat " + path), b["part"].decode(), 1)
         self.assertEqual(self.judged(b)["l3"], "unobserved")
         b = copy.deepcopy(a)                                 # a command the client ran without its wrapper is taken as written
-        b["events"][5:7] = cmd("c2", ["cat", "--", path], b["part"].decode())
+        b["events"][5:7] = cmd("c2", shlex.join(["cat", "--", path]), b["part"].decode())
         self.assertEqual(self.judged(b)["l3"], "read-by-command")
+        b = copy.deepcopy(a)                                 # the rule's command is a text: a list of words is no command
+        b["events"][5:7] = cmd("c2", ["cat", "--", path], b["part"].decode())
+        self.assertEqual(self.judged(b)["l3"], "unobserved")
+        b = copy.deepcopy(a)                                 # a wrapper of another form (a flag the rule does not list) is taken as written
+        b["events"][5:7] = cmd("c2", shlex.join(["/bin/bash", "-c", "cat " + path]), b["part"].decode())
+        self.assertEqual(self.judged(b)["l3"], "unobserved")
 
     def test_04_l2_read_internally_with_only_the_digest_printed(self):
         a = attempt()
@@ -390,23 +412,43 @@ class SyntheticCases(Case):
 
 
 class TheRule(Case):
-    """The evidence rule comes from the definition."""
+    """The evidence rule is the definition's, read as lib/provider.py validates and reads it."""
 
     def definition(self):
-        with open(DEFINITION, encoding="utf-8") as f:
-            return json.load(f)
+        return shipped()
+
+    def test_the_shipped_rule_is_read_as_it_stands(self):
+        d = self.definition()
+        self.assertEqual(E.evidence_rule(d), d["dispatch"]["output"]["commands"])
+        self.assertEqual(sorted(E.evidence_rule(d)), ["command", "exit", "note", "output", "select", "status", "wrapper"])
 
     def test_a_malformed_rule_is_refused_naming_the_key(self):
-        for key, value, named in (("select", {}, "select"), ("command", "item/command", "command"), ("status", None, "status"),
-                                  ("shell_wrapper", {"split": "posix", "prefixes": [[]]}, "shell_wrapper"), ("extra", 1, "extra")):
+        for key, value, named in (("select", {}, "select"), ("select", {"type": "item.completed"}, "select"),
+                                  ("command", "item/command", "command"), ("output", 1, "output"), ("exit", None, "exit"),
+                                  ("status", None, "status"), ("status", {"/item/status": "completed", "/item/exit_code": 0}, "status"),
+                                  ("wrapper", {"split": "posix", "shells": ["bash"]}, "flags"),
+                                  ("wrapper", {"split": "posix", "shells": ["/usr/bin/bash"], "flags": ["-lc"]}, "wrapper.shells"),
+                                  ("wrapper", {"split": "posix", "prefixes": [["bash", "-lc"]], "shells": ["bash"], "flags": ["-lc"]}, "prefixes"),
+                                  ("shell_wrapper", {"split": "posix", "prefixes": [["bash", "-lc"]]}, "shell_wrapper"),
+                                  ("note", "", "note"), ("extra", 1, "extra")):
             d = self.definition()
             if value is None:
                 del d["dispatch"]["output"]["commands"][key]
             else:
                 d["dispatch"]["output"]["commands"][key] = value
-            with self.assertRaises(E.Malformed) as cm:
+            with self.assertRaises(E.Malformed, msg=key) as cm:
                 E.evidence_rule(d)
-            self.assertIn("dispatch.output.commands.%s:" % named, str(cm.exception))
+            self.assertTrue(str(cm.exception).startswith("dispatch.output.commands"), str(cm.exception))
+            self.assertIn(named, str(cm.exception))
+        d = self.definition()                                # the commands are read from JSON lines only
+        d["dispatch"]["output"]["format"] = "text"
+        with self.assertRaisesRegex(E.Malformed, "format must be jsonl"):
+            E.evidence_rule(d)
+        for value in ([], "rule"):
+            d = self.definition()
+            d["dispatch"]["output"]["commands"] = value
+            with self.assertRaisesRegex(E.Malformed, r"^dispatch\.output\.commands: "):
+                E.evidence_rule(d)
         d = self.definition()
         del d["dispatch"]["output"]["commands"]
         with self.assertRaisesRegex(E.Malformed, "no evidence rule"):
@@ -424,12 +466,31 @@ class TheRule(Case):
         adir = os.path.join(self.tmp, "a")
         materialize(attempt(), adir)
         d = self.definition()
-        d["dispatch"]["output"]["commands"]["shell_wrapper"]["prefixes"] = [["/bin/sh", "-c"]]
+        d["dispatch"]["output"]["commands"]["wrapper"] = {"split": "posix", "shells": ["sh"], "flags": ["-c"]}
         v = E.judge(adir, E.evidence_rule(d))
         self.assertEqual((v["verdict"], v["l3"]), ("inconclusive", "unobserved"))
+        d = self.definition()                                # no wrapper: every text is the command as it stands
+        del d["dispatch"]["output"]["commands"]["wrapper"]
+        v = E.judge(adir, E.evidence_rule(d))
+        self.assertEqual((v["verdict"], v["l2"], v["l3"]), ("inconclusive", "used; acquisition unobserved", "unobserved"))
         d = self.definition()
         d["dispatch"]["output"]["commands"]["status"] = {"/item/status": "done"}
         self.assertEqual(E.judge(adir, E.evidence_rule(d))["digest"], "absent")
+        d = self.definition()                                # a select that picks no line: no command at all
+        d["dispatch"]["output"]["commands"]["select"] = {"/type": "item.completed", "/item/type": "exec"}
+        v = E.judge(adir, E.evidence_rule(d))
+        self.assertEqual((v["l2"], v["l3"], v["digest"]), ("used; acquisition unobserved", "unobserved", "absent"))
+
+    def test_the_commands_are_read_by_the_provider_library(self):
+        """No second reader: the command records are lib/provider.py's command_events, with the rule as the definition holds it."""
+        adir = os.path.join(self.tmp, "a")
+        materialize(attempt(), adir)
+        r = rule()
+        with mock.patch.object(E.provider, "command_events", wraps=E.provider.command_events) as seen:
+            self.assertEqual(E.judge(adir, r)["verdict"], "pass")
+        self.assertEqual(seen.call_count, 1)
+        self.assertEqual(seen.call_args[0][0], r)
+        self.assertFalse(hasattr(E, "STREAM") and any(k in E.STREAM for k in ("command", "output", "exit", "status", "wrapper")))
 
     def test_the_command_line(self):
         adir = os.path.join(self.tmp, "a")
@@ -454,6 +515,12 @@ class Bundles(Case):
         dst = os.path.join(tempfile.mkdtemp(dir=self.tmp), "bundle")
         shutil.copytree(BUNDLE, dst, symlinks=True)
         return dst
+
+    def test_the_bundles_rule_is_the_shipped_one(self):
+        with open(os.path.join(BUNDLE, "definition.json"), encoding="utf-8") as f:
+            got = json.load(f)["dispatch"]["output"]["commands"]
+        self.assertEqual(got, shipped()["dispatch"]["output"]["commands"],
+                         "the shipped evidence rule changed: python3 tests/test_run_evidence.py --write-fixture " + os.path.relpath(BUNDLE, ROOT))
 
     def test_check_reproduces_the_fixture_bundle(self):
         r = self.run_script("check", BUNDLE)
