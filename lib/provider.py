@@ -86,8 +86,9 @@ Usage: provider.py list
                                          provided each capability
        provider.py check NAME            exit 1 on a failure, 0 otherwise (warnings do not fail); the adapter, when the
                                          descriptor names one, must exist and be executable
-       provider.py accept NAME --surface S --no-barrier [--project P] --asked W [--approved W] [--plan T]
-                                         lib/provider.sh does it: plan first, then the token and the approval
+       provider.py accept NAME --surface S --no-barrier|--reads [--project P] --asked W [--approved W] [--plan T]
+                                         lib/provider.sh does it: plan first, then the token and the approval; --reads (the local
+                                         surface) records the owner's acknowledgement of read exposure (models.reads_ack.local.NAME)
        provider.py require-barrier PROVIDER SURFACE [--project P]
                                          exit 0 when a read-only role may run there (a partial barrier prints its note to
                                          stderr), 2 with the qargi provider accept command when it may not, 4 when PROVIDER is
@@ -97,6 +98,9 @@ Usage: provider.py list
                                          an extra runtime for one project (models.extra_runtimes.local of its answers): lib/provider.sh makes the
                                          plan (runtime_plan: the runtime, its link sources, barrier, reads, tool packs), the token and the
                                          approval; a runtime that does not confine reads needs approval words that carry "reads are not confined"
+       provider.py reads-ack PROJECT RUNTIME
+                                         not-needed, acknowledged, missing or unknown (reads_ack_state); exit 0 for the first two. reads_acknowledged()
+                                         is the same question in Python
        provider.py runtime-info PROJECT NAME enable|disable
                                          the plan of that verb as one JSON object (what provider.sh reads)
        provider.py enable|disable PROJECT --runtime NAME --option OPT [--asked W] [--plan T --approved W]
@@ -2939,6 +2943,93 @@ def cmd_reads_warning(args):
     return 0
 
 
+# ---- the owner's acknowledgement of read exposure: models.reads_ack.local.RUNTIME = {by, at} -----------------------------------------
+# The sandbox holds a member's shell writes and shell network, not its reads. A command runtime whose definition does not confine reads (reads_warning) is
+# one the owner states and acknowledges once per project and runtime. Only the gated flows write the record (provider enable --runtime NAME, provider accept
+# NAME --surface local --reads); qargi project set, unset and init refuse the key. The statement is reads_warning(), in both flows, as one line.
+
+def reads_ack_record(project, runtime, conf=None):
+    """The project's models.reads_ack.local.RUNTIME record {by, at}, or None. A record that is not exactly that (a hand edit) is no acknowledgement."""
+    models = (project_answers(project, conf) or {}).get("models")
+    ra = models.get("reads_ack") if isinstance(models, dict) else None
+    loc = ra.get("local") if isinstance(ra, dict) else None
+    rec = loc.get(runtime) if isinstance(loc, dict) and isinstance(runtime, str) else None
+    if isinstance(rec, dict) and set(rec) == {"by", "at"} and all(isinstance(v, str) and v.strip() for v in rec.values()):
+        return rec
+    return None
+
+
+def reads_ack_state(project, runtime, conf=None, root=None, library=None):
+    """not-needed (the runtime confines reads or works in the session: nothing to acknowledge), acknowledged (the project holds the record for it),
+    missing (reads are not confined and the project has no record) or unknown (the runtime cannot be resolved: nothing is assumed in its favour)."""
+    try:
+        r = resolve_runtime(str(runtime).strip(), "local", root, library)
+        warn = reads_warning(r, definition(r, "local", root, library))
+    except (ProviderError, AttributeError):
+        return "unknown"
+    if warn is None:
+        return "not-needed"
+    return "acknowledged" if reads_ack_record(project, r, conf) else "missing"
+
+
+def reads_acknowledged(project, runtime, conf=None, root=None, library=None):
+    """Are reads acknowledged for (project, runtime)? True when the runtime needs no acknowledgement or the project holds one; False when it is missing
+    or the runtime is unknown. What the delivery of member skills and the review checks on a runtime ask."""
+    return reads_ack_state(project, runtime, conf, root, library) in ("not-needed", "acknowledged")
+
+
+def reads_ack_command(runtime, project=None):
+    return 'qargi provider accept %s --surface local --reads --project %s --asked "<your words>"' % (runtime, project or "PROJECT")
+
+
+def reads_ack_info(project, name, conf=None, root=None, library=None):
+    """The facts of `qargi provider accept NAME --surface local --reads` as {runtime, refusal, nothing, statement, phrase}: runtime is the resolved name,
+    refusal a message (exit 2) when NAME is not a command runtime of the project's own or extra runtimes, nothing says there is none to acknowledge or it
+    is acknowledged already, statement is reads_warning() (the line the extra-runtime plan prints) and phrase the words the approval must carry."""
+    out = {"runtime": None, "refusal": None, "nothing": None, "statement": None, "phrase": READS_PHRASE}
+    try:
+        runtime = resolve_runtime(name.strip(), "local", None, None)
+    except ProviderError as e:
+        out["refusal"] = str(e)
+        return out
+    out["runtime"] = runtime
+    try:
+        primary, extra = local_runtimes_of(project, conf)
+    except ProviderError as e:
+        out["refusal"] = "project %s names no local runtime (%s)" % (project, e)
+        return out
+    if runtime not in [primary] + extra:
+        out["refusal"] = "%s is not a runtime of project %s (its own is %s%s): enable it first (qargi provider enable %s --runtime %s)" % (
+            runtime, project, primary, "".join(", extra " + x for x in extra), project, runtime)
+        return out
+    out["statement"] = reads_warning(runtime, definition(runtime, "local"))
+    if out["statement"] is None:
+        out["nothing"] = "nothing to acknowledge: %s confines reads, or works in the session, on the local surface" % runtime
+        return out
+    rec = reads_ack_record(project, runtime, conf)
+    if rec:
+        out["nothing"] = "nothing to do: project %s acknowledged the read exposure of %s already (by %s at %s)" % (project, runtime, rec["by"], rec["at"])
+    return out
+
+
+def cmd_reads_info(args):
+    """reads-info PROJECT NAME: reads_ack_info() as JSON, for provider.sh."""
+    if len(args) != 2:
+        raise Unsupported("usage: provider.py reads-info PROJECT NAME")
+    sys.stdout.write(json.dumps(reads_ack_info(args[0], args[1])) + "\n")
+    return 0
+
+
+def cmd_reads_ack(args):
+    """reads-ack PROJECT RUNTIME: the word of reads_ack_state() (not-needed, acknowledged, missing or unknown); exit 0 when reads are acknowledged or need
+    no acknowledgement, 1 otherwise. The one question the prepare of a run, the delivery of member skills and the review checks ask."""
+    if len(args) != 2:
+        raise Unsupported("usage: provider.py reads-ack PROJECT RUNTIME")
+    state = reads_ack_state(args[0], args[1])
+    print(state)
+    return 0 if state in ("not-needed", "acknowledged") else 1
+
+
 # ---- the runtimes a project runs members on: the enabled set --------------------------------------------------------------
 
 def extra_runtimes_of(answers):
@@ -3313,6 +3404,8 @@ def runtime_plan(project, name, verb, conf=None, root=None, library=None):
         return out
     if name in cur:
         out["nothing"] = "nothing to do: %s is enabled for %s already" % (name, project)
+        if reads_ack_state(project, name, conf, root, library) == "missing":
+            out["nothing"] += "; its read exposure is not acknowledged yet: " + reads_ack_command(name, project)
         return out
     out["verdict"] = runtime_verdict(project, name, conf, root, library)
     if out["verdict"] != "ok":
@@ -3350,6 +3443,7 @@ def runtime_plan(project, name, verb, conf=None, root=None, library=None):
         out["needs_phrase"] = True
         lines.append("reads: " + warn)
         lines.append("the owner's approval words must contain: \"%s\"" % READS_PHRASE)
+        lines.append("applied, it also records the owner's acknowledgement of this exposure: models.reads_ack.local.%s of project %s = {by, at}" % (name, project))
     else:
         lines.append("reads: confined, as the definition of %s claims (qargi has not verified it)" % name)
     packs = role_tool_packs(project, conf)
@@ -4230,8 +4324,8 @@ def cmd_of(args, if_set=False):
 
 def main(argv):
     usage = ("usage: qargi provider list | show NAME [--project P] [--json] | effective RUNTIME SURFACE CAP [--project P] | check NAME|DIR [--project P] | new NAME [--kind K] [--from F] | import SOURCE [--name N] | seal NAME | remove NAME "
-             "| enable|disable PROJECT EXT | attest NAME CAP --asked W ... | accept NAME --surface S --no-barrier [--project P] --asked WORDS "
-             "[--approved WORDS] [--plan TOKEN] | layout NAME [FIELD] [--project P] | require-skills NAME [--project P] | launch NAME RENDER [--project P] | adapter-run NAME SURFACE VERB [--check] | addenda NAME SURFACE | hides NAME SURFACE PATH [--project P] | notes [TOPIC] [--project P] | model NAME SURFACE TIER | of PROJECT [--surface S] | of-if-set PROJECT --surface S | runtimes PROJECT | reads-warning NAME | enable|disable PROJECT --runtime NAME [--option OPT]")
+             "| enable|disable PROJECT EXT | attest NAME CAP --asked W ... | accept NAME --surface S --no-barrier|--reads [--project P] --asked WORDS "
+             "[--approved WORDS] [--plan TOKEN] | layout NAME [FIELD] [--project P] | require-skills NAME [--project P] | launch NAME RENDER [--project P] | adapter-run NAME SURFACE VERB [--check] | addenda NAME SURFACE | hides NAME SURFACE PATH [--project P] | notes [TOPIC] [--project P] | model NAME SURFACE TIER | of PROJECT [--surface S] | of-if-set PROJECT --surface S | runtimes PROJECT | reads-warning NAME | reads-ack PROJECT RUNTIME | enable|disable PROJECT --runtime NAME [--option OPT]")
     if not argv:
         print(usage, file=sys.stderr)
         return 2
@@ -4293,6 +4387,10 @@ def main(argv):
             return cmd_runtime_info(rest)
         if verb == "reads-warning":
             return cmd_reads_warning(rest)
+        if verb == "reads-info":
+            return cmd_reads_info(rest)
+        if verb == "reads-ack":
+            return cmd_reads_ack(rest)
         if verb == "runtimes" and len(rest) == 1:
             return cmd_runtimes(rest)
         if verb == "model":

@@ -261,6 +261,18 @@ chkm "accept_no_barrier extra field" ".models.accept_no_barrier.cloud=($ACC + {e
 chkm "accept_no_barrier empty by"   ".models.accept_no_barrier.cloud=($ACC | .by=\"\")" 'models.accept_no_barrier.cloud.by: '
 chkm "accept_no_barrier bad time"   ".models.accept_no_barrier.cloud=($ACC | .at=\"yesterday\")" 'models.accept_no_barrier.cloud.at: '
 chkm "accept_no_barrier empty reason" ".models.accept_no_barrier.cloud=($ACC | .reason=\"\")" 'models.accept_no_barrier.cloud.reason: '
+# models.reads_ack.local.RUNTIME: the owner's acknowledgement of read exposure, exactly {by, at}, local only (written by the accept --reads and the extra-runtime enable)
+RACK='{by:"rett",at:"2026-12-12T12:00:00Z"}'
+chk  "reads_ack recorded"           0 ".models.reads_ack.local.codex=$RACK"
+chk  "reads_ack, two runtimes"      0 ".models.reads_ack.local={codex:$RACK,\"other-cx\":$RACK}"
+chkm "reads_ack not an object"      '.models.reads_ack="yes"' 'models.reads_ack: '
+chkm "reads_ack unknown surface"    ".models.reads_ack.cloud.codex=$RACK" 'models.reads_ack: '
+chkm "reads_ack local not an object" '.models.reads_ack.local="yes"' 'models.reads_ack.local: '
+chkm "reads_ack record is a string" '.models.reads_ack.local.codex="yes"' 'models.reads_ack.local.codex: '
+chkm "reads_ack bad runtime name"   ".models.reads_ack.local.\"Bad Name\"=$RACK" 'models.reads_ack.local.Bad Name: a runtime name'
+chkm "reads_ack extra field"        ".models.reads_ack.local.codex=($RACK + {reason:\"x\"})" 'models.reads_ack.local.codex: exactly {by, at}'
+chkm "reads_ack empty by"           ".models.reads_ack.local.codex=($RACK | .by=\"\")" 'models.reads_ack.local.codex.by: '
+chkm "reads_ack bad time"           ".models.reads_ack.local.codex=($RACK | .at=\"yesterday\")" 'models.reads_ack.local.codex.at: '
 # models.provider: the template has it, empty (there is no default provider); validate reports an empty or missing one as a finding
 # line and still exits 0, so storing and every flow after it work as before
 jq -e '.models.provider == ""' <<<"$base" >/dev/null && echo "ok   the template has models.provider as an empty string" || { echo "FAIL template models.provider"; fail=1; }
@@ -356,7 +368,9 @@ done
 # models.extensions and models.accept_no_barrier.* take a plan token and an approval through provider enable and provider accept: project set is not a way around them
 cp $T/c/projects/demo.json $T/before.json
 for kv in 'models.extensions|["x"]|provider enable' 'models.extensions.0|"x"|provider enable' 'models.accept_no_barrier.local|{"by":"a","at":"t","reason":"r"}|provider accept' \
-          'models.accept_no_barrier|{"local":{"by":"a","at":"t","reason":"r"}}|provider accept' 'models|{"extensions":["x"]}|provider enable' 'models|{"accept_no_barrier":{}}|provider accept'; do
+          'models.accept_no_barrier|{"local":{"by":"a","at":"t","reason":"r"}}|provider accept' 'models|{"extensions":["x"]}|provider enable' 'models|{"accept_no_barrier":{}}|provider accept' \
+          'models.reads_ack.local.codex|{"by":"a","at":"2026-12-12T12:00:00Z"}|provider accept' 'models.reads_ack|{"local":{"codex":{"by":"a","at":"2026-12-12T12:00:00Z"}}}|provider accept' \
+          'models|{"reads_ack":{}}|provider accept'; do
   IFS='|' read -r k v want <<<"$kv"
   msg=$($DA project set demo "$k" "$v" 2>&1); rc=$?
   { [ $rc = 2 ] && grep -q "qargi $want" <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   set refuses $k ($v) with exit 2 and points to qargi $want" || { echo "FAIL set $k $v (rc=$rc): $msg"; fail=1; }
@@ -469,8 +483,9 @@ done
 # the same gated paths as set, for every caller; and the marshal backend
 $DA project set demo marshal.lease_minutes 20 >/dev/null 2>&1; cp $T/c/projects/demo.json $T/before.json
 msg=$(project_unset demo marshal.backend 2>&1); rc=$?; { [ $rc != 0 ] && grep -q 'marshal enable' <<<"$msg"; } && echo "ok   unset refuses marshal.backend and points to the marshal verbs" || { echo "FAIL unset marshal.backend (rc=$rc): $msg"; fail=1; }
-jq '.models.extensions=["x"] | .models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' $T/c/projects/demo.json > $T/gated.json; cp $T/gated.json $T/c/projects/demo.json
-for kw in 'models.extensions|provider enable' 'models.extensions.0|provider enable' 'models.accept_no_barrier.local|provider accept' 'models.accept_no_barrier|provider accept' 'models|provider enable'; do
+jq '.models.extensions=["x"] | .models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}} | .models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' $T/c/projects/demo.json > $T/gated.json; cp $T/gated.json $T/c/projects/demo.json
+for kw in 'models.extensions|provider enable' 'models.extensions.0|provider enable' 'models.accept_no_barrier.local|provider accept' 'models.accept_no_barrier|provider accept' 'models|provider enable' \
+          'models.reads_ack.local.codex|provider accept' 'models.reads_ack|provider accept'; do
   IFS='|' read -r k want <<<"$kw"
   msg=$(project_unset demo "$k" 2>&1); rc=$?
   { [ $rc = 2 ] && grep -q "qargi $want" <<<"$msg" && cmp -s $T/gated.json $T/c/projects/demo.json; } && echo "ok   unset refuses $k with exit 2 and points to qargi $want" || { echo "FAIL unset $k (rc=$rc): $msg"; fail=1; }
@@ -491,18 +506,21 @@ project_unset demo backlog.file >/dev/null 2>&1; cp $T/before.json $T/c/projects
 # the store the gated verbs use (provider enable|disable|accept) takes only those two keys, and only what the answers' own validation accepts
 GA="python3 -I lib/gated_answers.py"; cp $T/c/projects/demo.json $T/before.json
 for kv in 'budget_cents|5' 'models.provider.local|"claude"' 'models|{}' 'roles.build.effort|"low"' 'models.accept_no_barrier.moon|{"by":"a","at":"2026-11-02T00:00:00Z","reason":"r"}' \
-          'models.accept_no_barrier.local|{"by":"a"}'; do
+          'models.accept_no_barrier.local|{"by":"a"}' 'models.reads_ack|{"local":{}}' 'models.reads_ack.local|{}' 'models.reads_ack.cloud.codex|{"by":"a","at":"2026-12-12T12:00:00Z"}' \
+          'models.reads_ack.local.codex|{"by":"a"}' 'models.reads_ack.local.codex|{"by":"a","at":"2026-12-12T12:00:00Z","reason":"r"}' 'models.reads_ack.local.Codex|{"by":"a","at":"2026-12-12T12:00:00Z"}'; do
   IFS='|' read -r k v <<<"$kv"
   msg=$($GA store demo "$k" "$v" 2>&1); rc=$?
   { [ $rc != 0 ] && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   gated_answers stores nothing for $k=$v" || { echo "FAIL gated_answers $k=$v (rc=$rc): $msg"; fail=1; }
 done
 $GA store demo models.extensions '["x"]' >/dev/null 2>&1 && [ "$(jq -c .models.extensions $T/c/projects/demo.json)" = '["x"]' ] && [ "$(stat -c %a $T/c/projects/demo.json)" = 600 ] \
   && echo "ok   gated_answers stores models.extensions" || { echo "FAIL gated_answers models.extensions"; fail=1; }
+$GA store demo models.reads_ack.local.codex '{"by":"a","at":"2026-12-12T12:00:00Z"}' >/dev/null 2>&1 && [ "$(jq -c .models.reads_ack $T/c/projects/demo.json)" = '{"local":{"codex":{"by":"a","at":"2026-12-12T12:00:00Z"}}}' ] \
+  && echo "ok   gated_answers stores models.reads_ack.local.RUNTIME" || { echo "FAIL gated_answers models.reads_ack.local.codex"; fail=1; }
 cp $T/before.json $T/c/projects/demo.json
 # project init writes the whole answers file, so it is a route to the same keys: a file that carries models.extensions or models.accept_no_barrier is
 # refused when it would add or change them (a fresh init: when it has them at all); the file is stored only if it leaves them as they are
-GATEKEYS='.models.extensions=["x"]|.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}'
-for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}'; do
+GATEKEYS='.models.extensions=["x"]|.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}|.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}'
+for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' '.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}'; do
   jq "$f | .project=\"fresh\"" <<<"$base" > $T/g.json
   msg=$($DA project init fresh --answers $T/g.json 2>&1); rc=$?
   { [ $rc != 0 ] && [ ! -e $T/c/projects/fresh.json ] && grep -q "qargi provider" <<<"$msg"; } && echo "ok   init of a new project refuses $f and names the verbs" || { echo "FAIL fresh init $f (rc=$rc): $msg"; fail=1; }
@@ -511,7 +529,7 @@ jq '.models.extensions=[] | .models.accept_no_barrier={} | .project="fresh"' <<<
 $DA project init fresh --answers $T/g.json >/dev/null 2>&1 && echo "ok   init takes empty gated keys (a project whose extensions were all disabled)" || { echo "FAIL init refused empty gated keys"; fail=1; }
 rm -f $T/c/projects/fresh.json
 cp $T/c/projects/demo.json $T/before.json
-for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}'; do
+for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' '.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}'; do
   jq "$f | .project=\"demo\"" <<<"$base" > $T/g.json
   msg=$($DA project init demo --answers $T/g.json --force 2>&1); rc=$?
   { [ $rc != 0 ] && cmp -s $T/before.json $T/c/projects/demo.json && grep -q "qargi provider" <<<"$msg"; } && echo "ok   init --force refuses to add $f" || { echo "FAIL init --force $f (rc=$rc): $msg"; fail=1; }
@@ -522,7 +540,7 @@ jq '.budget_cents = 777' $T/before.json > $T/g.json
 $DA project init demo --answers $T/g.json --force >/dev/null 2>&1 && [ "$(jq .budget_cents $T/c/projects/demo.json)" = 777 ] && [ "$(jq -c .models.extensions $T/c/projects/demo.json)" = '["x"]' ] \
   && echo "ok   init --force with the gated keys unchanged stores the rest" || { echo "FAIL init --force with the gated keys unchanged"; fail=1; }
 cp $T/c/projects/demo.json $T/before.json
-for f in '.models.extensions=["x","y"]' '.models.accept_no_barrier.local.reason="other"'; do
+for f in '.models.extensions=["x","y"]' '.models.accept_no_barrier.local.reason="other"' '.models.reads_ack.local.codex.at="2026-12-13T12:00:00Z"'; do
   jq "$f" $T/before.json > $T/g.json
   msg=$($DA project init demo --answers $T/g.json --force 2>&1); rc=$?
   { [ $rc != 0 ] && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   init --force refuses to change the stored keys ($f)" || { echo "FAIL init --force $f (rc=$rc): $msg"; fail=1; }

@@ -405,6 +405,45 @@ class Barrier(Tree):
         self.answers("alpha", {"accept_no_barrier": "all"})
         self.assertIsNone(P.accepted("alpha", "cloud", self.conf))
 
+    def reads_tree(self):
+        """The shipped codex (its reads are not confined) and claude-code (a runtime of the session) in the tree, and a project on codex."""
+        self.put_claude()
+        os.makedirs(os.path.join(self.root, "catalogs"), exist_ok=True)
+        with open(os.path.join(self.root, "catalogs", "openai.json"), "w") as f:
+            json.dump(shipped("catalogs/openai.json"), f)
+        cx = shipped("codex.json")
+        cx["resources"].pop("contract_addenda", None)
+        self.put("codex", cx)
+
+    RACK = {"by": "me", "at": "2026-12-12T12:00:00Z"}
+
+    def test_reads_are_acknowledged_per_project_and_runtime(self):
+        self.reads_tree()
+        st = lambda proj, rt: P.reads_ack_state(proj, rt, self.conf, self.root)        # noqa: E731
+        self.answers("alpha", {"provider": {"local": "codex"}})
+        self.assertEqual(st("alpha", "codex"), "missing")                              # reads are not confined and nothing was recorded
+        self.assertFalse(P.reads_acknowledged("alpha", "codex", self.conf, self.root))
+        self.assertEqual(st("alpha", "claude-code"), "not-needed")                      # a runtime that works in the session has none to acknowledge
+        self.assertTrue(P.reads_acknowledged("alpha", "claude-code", self.conf, self.root))
+        self.assertEqual(st("alpha", "nosuch"), "unknown")                              # nothing is assumed in the favour of a runtime that cannot be resolved
+        self.assertFalse(P.reads_acknowledged("alpha", "nosuch", self.conf, self.root))
+        self.answers("alpha", {"provider": {"local": "codex"}, "reads_ack": {"local": {"codex": self.RACK}}})
+        self.assertEqual(st("alpha", "codex"), "acknowledged")
+        self.assertTrue(P.reads_acknowledged("alpha", "codex", self.conf, self.root))
+        self.assertEqual(st("beta", "codex"), "missing")                                # another project holds none
+        self.answers("beta", {"provider": {"local": "codex"}, "reads_ack": {"local": {"other": self.RACK}}})
+        self.assertEqual(st("beta", "codex"), "missing")                                # nor does another runtime's record count
+
+    def test_a_malformed_reads_acknowledgement_is_none(self):
+        self.reads_tree()
+        for rec in ({"by": "me"}, "yes", {**self.RACK, "extra": 1}, {**self.RACK, "by": ""}, {"by": "me", "at": 3}):
+            self.answers("alpha", {"provider": {"local": "codex"}, "reads_ack": {"local": {"codex": rec}}})
+            self.assertIsNone(P.reads_ack_record("alpha", "codex", self.conf), rec)
+            self.assertEqual(P.reads_ack_state("alpha", "codex", self.conf, self.root), "missing", rec)
+        for ra in ("all", {"cloud": {"codex": self.RACK}}, {"local": "all"}):
+            self.answers("alpha", {"provider": {"local": "codex"}, "reads_ack": ra})
+            self.assertIsNone(P.reads_ack_record("alpha", "codex", self.conf), ra)
+
     def test_a_verified_yes_passes_silently(self):
         d = descriptor()
         d["provider"] = "solid"
