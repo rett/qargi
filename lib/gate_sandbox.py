@@ -314,13 +314,15 @@ def overlay_binds(profile):
 
 
 def protected_paths(key_file=None, ledger=None, profiles_dir=None, private_dir=None, repo_worktree=None, common_git_dir=None,
-                    xdg_runtime_dir=None, state_dirs=()):
+                    xdg_runtime_dir=None, state_dirs=(), main_worktree=None):
     """The protected paths of spec 6.4: the directory holding the signing key, the ledger, the profiles directory, the implementation's state and
-    configuration directories, the private directory, the real repository's working tree and common git directory, $XDG_RUNTIME_DIR. Absolute,
-    normalised; empty values are left out."""
+    configuration directories, the private directory, the real repository's working tree and common git directory, $XDG_RUNTIME_DIR, and the
+    main working tree (main_worktree) when --repo is a linked worktree: the main working tree lies beside the common git directory, outside the
+    linked one, and is hidden like it wherever it lies (each protected path gets a tmpfs of its own in the view unless a hidden area holds it).
+    Absolute, normalised; empty values are left out."""
     out = []
-    for p in [os.path.dirname(os.path.abspath(key_file)) if key_file else None, ledger, profiles_dir, private_dir, repo_worktree, common_git_dir,
-              xdg_runtime_dir, *state_dirs]:
+    for p in [os.path.dirname(os.path.abspath(key_file)) if key_file else None, ledger, profiles_dir, private_dir, repo_worktree, main_worktree,
+              common_git_dir, xdg_runtime_dir, *state_dirs]:
         if p:
             p = os.path.normpath(os.path.abspath(p))
             if p not in out:

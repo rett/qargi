@@ -31,7 +31,8 @@ The order (spec 12):
      tree(N) = T and parents exactly (O, F): `merged`, exit 0. Anything else is `mismatch`, exit 1: the branch holds an ungated tree.
 
 Refs under refs/check-record/ of the real repository never take part in the re-check or the confirm (spec 6.2): only the two branch
-refs are read. Every git command on the real repository runs with every GIT_* variable removed and core.hooksPath=/dev/null (gate.git).
+refs are read. Every git command on the real repository runs with every GIT_* variable removed, --no-replace-objects and
+core.hooksPath=/dev/null (gate.git): the preview merges and the confirm reads the commits as stored, never a replacement.
 A gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal with no status line; the preview ref and the worktree are removed,
 and the gate phase leaves what run leaves (its pending record, which a later run turns into an interrupted fail)."""
 import os, shutil, subprocess, sys, tempfile  # noqa: E401

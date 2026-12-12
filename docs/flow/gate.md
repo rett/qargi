@@ -34,6 +34,8 @@ A record belongs to one key, `(tree, base, checks digest, env)`:
 
 The commit id, the branch names, the time, the host and the sandbox profile are not part of the key.
 
+The tree, the base and the trust set are read from the objects as stored. Every git command of the gate runs with `--no-replace-objects` (the caller's `GIT_*` variables are removed first), so a replace ref (`git replace`) never puts another commit, tree or blob in place of the subject's. A graft file changes the parents git reads whatever that setting says, so every verb refuses a repository whose graft file (`.git/info/grafts`) is not empty, with exit 2 and nothing written, as `qargi feature finish` does.
+
 ## The checks file
 
 One step per line, `NAME COMMAND`, with `#` comment lines and `!ignored PATH` lines. The file is printable ASCII and LF only, at most 65536 bytes, with at least one step and unique step names. A step runs as `bash -e -o pipefail -c COMMAND` (`sh -e -c COMMAND` where there is no bash), with its working directory at the root of a private clone. The shell's `-e` does not apply inside `if`, `&&` and the like, so a check that needs certainty is a script that tests each status itself.
@@ -71,10 +73,12 @@ A project whose records go to CI lists `default` and its own profiles in `sandbo
 
 Every step runs in a private clone of the repository (`git clone --shared`), never in the repository or one of its worktrees, with an environment built from an allowlist: `PATH` of the caller, a private empty `HOME` and `TMPDIR`, the `env.set` and `env.pass` entries of the profile, and `GATE_COMMIT`, `GATE_TREE`, `GATE_BASE`, `GATE_FROM`, `GATE_PINS`, `GATE_ENV` and `GATE_STEP`. After each step the gate checks that no process of the step is left, that the tracked and untracked files and the index are unchanged, that no ignored file lies outside the declared paths and that the clone's own configuration, hooks and refs are unchanged. The first check that fails ends the run and gives the step's reason (`exit`, `left-processes`, `worktree-changed`, `ignored-outside`, `ignored-special`, `repo-changed`, `no-containment` or `error`).
 
+Those checks run git outside the sandbox, with the gate's rights, in a working tree the step could write. For a submodule git status would go into the nested repository at its path and run git there with that repository's configuration, so the gate refuses a tree that holds a gitlink (a submodule entry, mode 160000): `run` and `merge` exit 2 and write nothing.
+
 Under every profile but `none` a step runs in bubblewrap, in new user, mount, pid and network namespaces, and sees this:
 
 - `/` read-only, a new `/proc` and a minimal `/dev`.
-- An empty tmpfs over `$HOME`, `/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/var/run`, `/run/user` and `$XDG_RUNTIME_DIR` (when set), and over the signing key's directory, the ledger, the profiles directory, qargi's state and configuration, the private directory and the repository's working tree and git directory. Only the paths a profile lists in `expose` come back, read-only.
+- An empty tmpfs over `$HOME`, `/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/var/run`, `/run/user` and `$XDG_RUNTIME_DIR` (when set), and over the signing key's directory, the ledger, the profiles directory, qargi's state and configuration, the private directory and the repository's working tree and git directory, wherever each lies. When `--repo` is a linked worktree, the main working tree beside the common git directory is hidden as well. Only the paths a profile lists in `expose` come back, read-only.
 - The repository's object directories, read-only, and the private clone: its working tree writable and its `.git` read-only.
 - The run's private `HOME` and `TMPDIR`, the pins read-only at `$GATE_PINS`, and the profile's `ro` and `overlay` binds.
 
@@ -108,7 +112,7 @@ LEDGER/check-record-1/
         0001.pass.json     0001.pass.json.sig
 ```
 
-- A run writes a signed pending record before it makes the clone, and a signed `pass` or `fail` record at its end. An infrastructure error before the first step writes an `aborted` record, which is no verdict, and the key starts again. A gate stopped by SIGTERM, SIGINT or SIGHUP leaves its pending record, which the next run of the key turns into a fail with the reason `interrupted`.
+- A run writes a signed pending record before it makes the clone, and a signed `pass` or `fail` record at its end. Any error between the pending record and the first step (the log, the clone, its clean check, the view of the sandbox, a defect of the gate itself) writes an `aborted` record, which is no verdict, and the key starts again. An error after the first step has started is a final fail. A gate stopped by SIGTERM, SIGINT or SIGHUP leaves its pending record, which the next run of the key turns into a fail with the reason `interrupted`.
 - A record file is never overwritten or removed. Every record also names the previous record of the whole ledger (`ledger_seq` and `ledger_prev`, with `HEAD` naming the last), and the previous record of its tree (`tree_prev`), so a deleted record shows when a later one names it.
 - A run holds an exclusive lock on the key directory, so two runs of one key never run together (`busy`), and the wait for the ledger-wide append lock is bounded at 60 seconds.
 - `check` reads the ledger and verifies every record (canonical form, fields, chains, signature against the trusted signers, the profile and env on their allowlists, the subject and the digest). It writes nothing, not even a lock file.
@@ -189,3 +193,4 @@ GATE_SECOND_IMPL='sh /abs/path/gate.sh' bash tests/run.sh --only 'check_record_c
 - The cpu part of `verify.environment` runs in a systemd scope, which cannot run inside the sandbox.
 - A machine fault that stops the sandbox from being set up after the availability check passed is a final fail with the reason `no-containment`, and the lead needs a new commit.
 - The private clone runs no filter driver, so a tree whose files need a smudge filter is checked as stored.
+- A tree with a submodule cannot be gated.

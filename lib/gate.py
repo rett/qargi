@@ -34,10 +34,13 @@ merge verb is lib/gate_merge.py (spec 12), which runs its gate phase through Gat
 
 The order of a run is spec 6.1, steps 1 to 14 (Gate.configure for 1 to 3, Gate.execute for 4 to 14). Each git command on the private
 clone runs with every GIT_* variable removed, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and the -c settings of CLONE_CONFIG; each
-on the real repository with every GIT_* variable removed and core.hooksPath=/dev/null. A fresh clone is checked with the clean check of
-spec 6.5, never by the exit status of git checkout (which can report success for a blob it could not read). bwrap is started from this
-process's main thread (no thread is ever made), since its --die-with-parent follows the thread that started it. There is no step timeout
-(spec 14).
+on the real repository with every GIT_* variable removed and core.hooksPath=/dev/null. Every git command of the gate, of
+lib/check_record.py and of lib/gate_refs.py also has --no-replace-objects (git passes it on to the git processes it starts): a replace ref
+never makes git read another object for a commit, so the key, the subject and the trust set are those of the objects as stored. A
+repository with a graft file that is not empty (which changes the parents git reads, replace objects off or on) is refused with exit 2
+by every verb, as `feature finish` refuses it. A fresh clone is checked with the clean check of spec 6.5, never by the exit status of git
+checkout (which can report success for a blob it could not read). bwrap is started from this process's main thread (no thread is ever
+made), since its --die-with-parent follows the thread that started it. There is no step timeout (spec 14).
 
 Switches (tests only): QARGI_GATE_TEST_NO_OVERLAY=1 makes the overlay probe of lib/gate_sandbox.py fail, so a profile with an overlay bind
 is refused with exit 2 (no other bind is used in its place); QARGI_BWRAP names the bwrap to run."""
@@ -168,14 +171,15 @@ def kill_children():
 # ---- git ------------------------------------------------------------------------------------------------------------------------------
 
 def git(cwd, *args, clone=False, data=None):
-    """git with an argument list, every GIT_* variable removed; on the private clone also no global or system configuration and the -c
-    settings of spec 6.2, on the real repository core.hooksPath=/dev/null. -> (exit status, stdout bytes, stderr text)."""
+    """git with an argument list, every GIT_* variable removed and --no-replace-objects (the objects as stored); on the private
+    clone also no global or system configuration and the -c settings of spec 6.2, on the real repository core.hooksPath=/dev/null.
+    -> (exit status, stdout bytes, stderr text)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     env['LC_ALL'] = 'C'
     if clone:
         env['GIT_CONFIG_GLOBAL'] = '/dev/null'
         env['GIT_CONFIG_NOSYSTEM'] = '1'
-    argv = ['git', '-C', cwd] + (CLONE_CONFIG if clone else REAL_CONFIG) + list(args)
+    argv = ['git', '-C', cwd, '--no-replace-objects'] + (CLONE_CONFIG if clone else REAL_CONFIG) + list(args)
     try:
         p = subprocess.run(argv, input=data, stdin=None if data is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, env=env)
@@ -192,8 +196,11 @@ def git_ok(cwd, *args, clone=False):
 
 
 class Repo:
-    """The real repository named by --repo (spec 2): its working tree (None when bare), its common git directory, its object directory, and a
-    read-only GitRepo of lib/check_record.py over it."""
+    """The real repository named by --repo (spec 2): its working tree (None when bare), its main working tree (main_top: the first entry of
+    git worktree list, beside the common git directory; None when the repository is bare; another directory than top when --repo is a
+    linked worktree), its common git directory, its object directory, and a read-only GitRepo of lib/check_record.py over it. Usage
+    (exit 2, nothing written) for a repository with a graft file that is not empty: a graft changes the parents git reads for a commit
+    even with replace objects off, so the base and the trust set it would give are not the stored commit's."""
 
     def __init__(self, path):
         if not path or not os.path.isdir(path):
@@ -213,8 +220,30 @@ class Repo:
         rc, out, err = git(self.path, 'rev-parse', '--path-format=absolute', '--git-path', 'objects')
         self.objects = os.path.normpath(out.decode('utf-8', 'surrogateescape').strip()) if rc == 0 and out.strip() \
             else os.path.join(self.common, 'objects')
+        self.main_top = self._main_worktree()
         self.source = self.top or self.common        # what the private clone is made from
         self.gr = CR.GitRepo(self.path)
+        try:
+            graft = self.gr.graft_file()
+        except CR.UsageError as e:
+            raise Usage(str(e))
+        if graft:
+            raise Usage('%s has a graft file that is not empty (%s): a graft changes the parents git reads for a commit, so this '
+                        'repository cannot be gated; remove the graft file (git replace --convert-graft-file turns it into replace '
+                        'refs, which the gate does not follow)' % (path, graft))
+
+    def _main_worktree(self):
+        """The main working tree, from the first entry of `git worktree list --porcelain -z` (git's own answer: the directory the common
+        git directory lies in), or None when that entry is bare. Usage when it cannot be listed: a step's view must hide it (it is a
+        protected path wherever it lies), so the gate does not run without knowing it."""
+        rc, out, err = git(self.path, 'worktree', 'list', '--porcelain', '-z')
+        first = out.split(b'\0\0', 1)[0].split(b'\0') if rc == 0 else []
+        if not first or not first[0].startswith(b'worktree ') or len(first[0]) <= len(b'worktree '):
+            why = (err or 'exit status %d' % rc) if rc else 'no main worktree in the list'
+            raise Usage('the worktrees of %s cannot be listed: %s' % (self.path, why))
+        if b'bare' in first[1:]:
+            return None
+        return os.path.normpath(os.fsdecode(first[0][len(b'worktree '):]))
 
     def commit(self, rev):
         c = self.gr.commit(rev) if rev and not rev.startswith('-') else None
@@ -276,6 +305,25 @@ def remote_push(repo, remote, ledger, tree, report=None):
 
 
 # ---- the clean check and the snapshot (spec 6.5, 6.6) -----------------------------------------------------------------------------------
+
+def refuse_gitlinks(repo, tree):
+    """Usage (exit 2, nothing written) when TREE holds a gitlink (mode 160000, a submodule). The clean check after a step runs git status
+    in the private clone with the gate's own rights, outside the sandbox; for a gitlink in the index git status goes into the nested
+    repository at that path and runs git there with that repository's configuration, and the step can write that repository (the clone's
+    working tree is writable to it). A tree with no gitlink gives an index with none (the clone's .git, index included, is read-only to
+    a step), so git status never runs git in a nested repository: an untracked one is only listed. Refusing the tree, rather than
+    checking for a nested git directory before git status runs (which a race could defeat) or running the post-step commands in the
+    step's view (another sandbox per step, and the gate's checks would then depend on what the step could change), is the rule that
+    needs no inspection of what a step left."""
+    try:
+        links = repo.gr.gitlinks(tree)
+    except CR.UsageError as e:
+        raise Usage('the tree %s cannot be listed: %s' % (tree, e))
+    if links:
+        shown = ', '.join(links[:5]) + (', ...' if len(links) > 5 else '')
+        raise Usage('the tree %s holds %d gitlink(s) (submodules: %s): the gate refuses such a tree, since its check after each step '
+                    'would run git in a nested repository that the step can write' % (tree, len(links), shown))
+
 
 def _printable(b):
     return all(0x20 <= c <= 0x7e for c in b)
@@ -457,7 +505,8 @@ class Gate:
     def configure(self, commit=None, base=None, tree=None):
         """Steps 1 to 3 on the subject COMMIT (default: --commit), whose first parent is the base and the trusted revision; or, given
         BASE and TREE and no commit, on the key (TREE, BASE) with BASE as the trusted revision and no subject (commit, fmt and parents
-        None). Raises Usage, check_record.UsageError or gate_sandbox.Refused (exit 2); call close() then."""
+        None). A tree that holds a gitlink is refused (refuse_gitlinks). Raises Usage, check_record.UsageError or gate_sandbox.Refused
+        (exit 2); call close() then."""
         o = self.o
         self.repo = Repo(o['--repo'])
         if commit is None and base is not None:
@@ -467,9 +516,10 @@ class Gate:
             self.commit = commit or self.repo.commit(o['--commit'])
             self.fmt, self.tree, self.parents = self.repo.subject(self.commit)
             self.base = self.parents[0] if self.parents else None
+        refuse_gitlinks(self.repo, self.tree)
         self.ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
         root = CR.private_root(o.get('--private-root'))
-        self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.common])
+        self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.main_top, self.repo.common])
         self.priv = CR.make_private(root, o['--checks'], o.get('--pin', []))
         # spec 6.1 step 3: the configuration
         self.keyfile = CR.key_path(o.get('--key'), default=default_key())
@@ -491,8 +541,8 @@ class Gate:
         self.trust.require_profile(self.profile['id'], self.profile_sha)
         self.xdg = os.environ.get('XDG_RUNTIME_DIR') or None
         self.protected = GS.protected_paths(key_file=self.keyfile, ledger=self.ledger_root, profiles_dir=self.profiles_dir,
-                                            private_dir=self.priv.dir, repo_worktree=self.repo.top, common_git_dir=self.repo.common,
-                                            xdg_runtime_dir=self.xdg, state_dirs=GS.qargi_state_dirs())
+                                            private_dir=self.priv.dir, repo_worktree=self.repo.top, main_worktree=self.repo.main_top,
+                                            common_git_dir=self.repo.common, xdg_runtime_dir=self.xdg, state_dirs=GS.qargi_state_dirs())
         GS.check_bind_paths(self.profile, os.environ.get('HOME'), self.protected, self.xdg or '')
         GS.check_binds_exist(self.profile)
         GS.refuse_root(self.profile)
@@ -590,16 +640,20 @@ class Gate:
             raise Stop('error', key, 'the pending record cannot be written or signed: %s' % e)
         self.pending, self.pending_sha = CR.strict_load(data), sha
         self.pending_name = os.path.basename(rel)
-        # step 9: the private clone, its clean check and the first snapshot
-        self.log_path = self.ledger.log_path(key, seq)
+        # step 9: the log, the private clone, its clean check and the first snapshot. No step has run: any error here (an OSError,
+        # a Refused or ValueError of the view, a defect) is an aborted run, which is no verdict, never a pending record left to count
+        # as a fail (spec 6.9). A signal (Terminated) is not an error: it leaves the pending record, as everywhere else.
         try:
-            self.log_fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        except OSError as e:
-            return self._aborted('the log %s cannot be opened: %s' % (self.log_path, e.strerror or e))
-        try:
+            self.log_path = self.ledger.log_path(key, seq)
+            try:
+                self.log_fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            except OSError as e:
+                return self._aborted('the log %s cannot be opened: %s' % (self.log_path, e.strerror or e))
             self._make_clone()
         except OSError as e:
             return self._aborted(str(e))
+        except Exception as e:
+            return self._aborted('%s: %s' % (e.__class__.__name__, e))
         # step 10: the steps
         return self._steps()
 
@@ -886,7 +940,7 @@ def verb_check(o):
     _, tree, parents = repo.subject(commit)
     base = parents[0] if parents else None
     ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
-    root = CR.check_private_root(CR.private_root(o.get('--private-root')), [ledger_root, repo.top, repo.common])
+    root = CR.check_private_root(CR.private_root(o.get('--private-root')), [ledger_root, repo.top, repo.main_top, repo.common])
     priv = CR.make_private(root, o['--checks'], o.get('--pin', []))
     try:
         d = CR.trust_dir(o.get('--trust'))

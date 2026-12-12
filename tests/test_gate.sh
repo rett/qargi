@@ -147,6 +147,83 @@ last=$(find "$L/check-record-1/$TREE_S2" -name "[0-9][0-9][0-9][0-9].*.json" | s
 { [ "$(jq -r .result "$last")" = aborted ] && [ "$(jq -r .reason "$last")" = infrastructure ]; } \
   && ok "the aborted record has reason infrastructure" || no "aborted record: $(jq -c '{result,reason}' "$last")"
 
+# --- 9b. the objects as stored: a replace ref of the subject is never followed, by run or check; a graft file that is not empty is
+# refused by every verb with exit 2 and nothing written (an empty one grafts nothing)
+X=$(g commit-tree "$(g rev-parse "$B0^{tree}")" -m 'a replacement with another tree and no parent')
+g replace "$S1" "$X"
+[ "$(g rev-parse "$S1^{tree}")" != "$TREE_S1" ] || no "the replace ref is not in force for plain git"
+run env GIT_NO_REPLACE_OBJECTS= "$Q" gate check --repo "$R" --ledger "$L" --private-root "$PR" --commit "$S1" --checks "$T/pass"
+{ [ "$RC" = 0 ] && word pass && [[ $LAST == *" tree=$TREE_S1 base=$B0 "* ]]; } \
+  && ok "check reads the stored subject under a replace ref: the pass of its own tree and base" || { no "check under a replace ref (rc=$RC)"; shown; }
+printf 'a test -f one.txt\nb true\n' > "$T/rep"
+run runner --commit "$S1" --checks "$T/rep" --sandbox none
+want=$(sha256sum < "$T/rep" | cut -d' ' -f1); rec=''
+while IFS= read -r f; do [ "$(jq -r .checks.file_sha256 "$f")" = "$want" ] && rec=$f; done < <(find "$L/check-record-1/$TREE_S1/$B0" -name '0000.pending.json')
+{ [ "$RC" = 0 ] && word pass && [[ $LAST == *" tree=$TREE_S1 base=$B0 "* ]] && [ -n "$rec" ] \
+    && [ "$(jq -r '.subject.parents | join(" ")' "$rec")" = "$B0" ]; } \
+  && ok "run keys and records the stored subject under a replace ref, and its steps see the stored tree" || { no "run under a replace ref (rc=$RC)"; shown; }
+g replace -d "$S1" >/dev/null
+before=$(records)
+printf '%s\n' "$S1" > "$R/.git/info/grafts"
+for v in run check; do
+  if [ "$v" = run ]; then run runner --commit "$S1" --checks "$T/other" --sandbox none; else run std check --commit "$S1" --checks "$T/pass"; fi
+  { [ "$RC" = 2 ] && grep -q 'graft file' "$T/e" && [ "$(records)" = "$before" ] && ! grep -q '^check-record/1' "$T/o"; } \
+    && ok "gate $v refuses a repository with a graft file: exit 2, nothing written" || { no "gate $v with a graft file (rc=$RC)"; shown; }
+done
+: > "$R/.git/info/grafts"
+run std check --commit "$S1" --checks "$T/pass"
+{ [ "$RC" = 0 ] && word pass; } && ok "an empty graft file is no graft" || { no "check with an empty graft file (rc=$RC)"; shown; }
+rm -f "$R/.git/info/grafts"
+
+# --- 9c. a subject tree that holds a gitlink is refused, exit 2 and nothing written: the clean check after a step would run git status,
+# with the gate's rights, in a nested repository at that path that the step can write
+gi=$T/gitlink.idx; rm -f "$gi"
+GIT_INDEX_FILE=$gi g read-tree "$S1"
+GIT_INDEX_FILE=$gi g update-index --add --cacheinfo "160000,$B0,sub"
+SG=$(g commit-tree "$(GIT_INDEX_FILE=$gi g write-tree)" -p "$S1" -m 'a subject with a gitlink')
+before=$(records)
+run runner --commit "$SG" --checks "$T/pass" --sandbox none
+{ [ "$RC" = 2 ] && grep -q 'gitlink' "$T/e" && [ "$(records)" = "$before" ] && [ "$(subjects)" = 0 ] && ! grep -q '^check-record/1' "$T/o"; } \
+  && ok "a subject tree with a gitlink is refused: exit 2, nothing written" || { no "gitlink subject (rc=$RC)"; shown; }
+
+# --- 9d. an error between the pending record and the first step that is not an OSError (a ValueError planted in the making of the
+# private clone) is an aborted run as well: error, exit 1, an aborted record, so the key has no verdict and the next run passes
+printf 'a true\nb true\n' > "$T/abort"
+planted() {
+  python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import gate
+def planted(self):
+    raise ValueError("planted before the first step")
+gate.Gate._make_clone = planted
+sys.exit(gate.main(sys.argv[2:]))' "$ROOT/lib" run --repo "$R" --ledger "$L" --private-root "$PR" --key "$KEY" --profiles "$P" "$@"
+}
+run planted --commit "$S1" --checks "$T/abort" --sandbox none
+want=$(sha256sum < "$T/abort" | cut -d' ' -f1); kd=''
+while IFS= read -r f; do [ "$(jq -r .checks.file_sha256 "$f")" = "$want" ] && kd=$(dirname "$f"); done < <(find "$L/check-record-1/$TREE_S1/$B0" -name '0000.pending.json')
+{ [ "$RC" = 1 ] && word error && grep -q 'planted before the first step' "$T/e" && [ -n "$kd" ] && [ -f "$kd/0001.aborted.json" ] \
+    && [ "$(jq -r .reason "$kd/0001.aborted.json")" = infrastructure ]; } \
+  && ok "a ValueError before the first step writes the aborted record: error, exit 1" || { no "planted ValueError (rc=$RC) [$(ls "$kd" 2>/dev/null | tr '\n' ' ')]"; shown; }
+run std check --commit "$S1" --checks "$T/abort"
+{ [ "$RC" = 1 ] && word none; } && ok "after the aborted run the key has no verdict (none), not a fail" || { no "check after the planted error (rc=$RC)"; shown; }
+run runner --commit "$S1" --checks "$T/abort" --sandbox none
+{ [ "$RC" = 0 ] && word pass && [ -f "$kd/0003.pass.json" ]; } && ok "the next run of the key passes" || { no "run after the planted error (rc=$RC)"; shown; }
+
+# --- 9e. --repo a linked worktree: the run passes, and the main working tree beside the common git directory is a protected path
+# wherever it lies, so a profile that binds a directory inside it is refused (exit 2, nothing written) before any probe of the sandbox
+WT=$T/wt
+g worktree add -q --detach "$WT" "$S1"
+run gate run --repo "$WT" --ledger "$T/LW" --private-root "$PR" --key "$KEY" --profiles "$P" --commit "$S1" --checks "$T/pass" --sandbox none
+{ [ "$RC" = 0 ] && word pass && [[ $LAST == *" tree=$TREE_S1 base=$B0 "* ]]; } && ok "a run with --repo a linked worktree passes" || { no "run in a linked worktree (rc=$RC)"; shown; }
+mkdir -p "$R/bindme" "$T/trust2"
+SHA_WB=$(python3 -I "$CRD/profile.py" write wb --dir "$P" --bind "ro:$R/bindme")
+cp "$R/.check-record/allowed_signers" "$R/.check-record/envs" "$T/trust2/"
+printf 'none %s\ndefault %s\nwb %s\n' "$SHA_NONE" "$SHA_DEFAULT" "$SHA_WB" > "$T/trust2/sandbox_profiles"
+run gate run --repo "$WT" --ledger "$T/LW2" --private-root "$PR" --key "$KEY" --profiles "$P" --trust "$T/trust2" --commit "$S1" --checks "$T/pass" --sandbox wb
+{ [ "$RC" = 2 ] && grep -q "lies inside the protected path .*/r$" "$T/e" && [ ! -e "$T/LW2" ]; } \
+  && ok "the main working tree of a linked worktree is protected: a bind inside it is refused, exit 2, nothing written" || { no "bind inside the main working tree (rc=$RC)"; shown; }
+g worktree remove --force "$WT"; rm -rf "$R/bindme" "$P/wb.json"
+
 # --- 10. sandboxed runs, where unprivileged namespaces work
 if command -v bwrap >/dev/null && bwrap --unshare-user --unshare-pid --dev-bind / / true 2>/dev/null; then
   run runner --commit "$S1" --checks "$T/other" --sandbox default

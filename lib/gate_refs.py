@@ -8,7 +8,8 @@ time, without asking; record refs only, never a branch or a tag, and never a for
 delete. The git runner refuses any other push argv before git starts (ForbiddenPush), so a later edit cannot slip one in.
 
 Every git command runs in the real repository with `-c core.hooksPath=/dev/null` and with every GIT_* variable of the caller's
-environment removed (spec 6.2), with LC_ALL=C, no terminal (a new session, stdin closed: a credential prompt fails instead of
+environment removed (spec 6.2), with --no-replace-objects (a replace ref never stands in for a stored object; git passes the setting on
+to the git processes it starts), with LC_ALL=C, no terminal (a new session, stdin closed: a credential prompt fails instead of
 waiting), a timeout that kills the whole process group, and no tag, submodule, FETCH_HEAD, remote-tracking ref or automatic gc
 side effect. The user's git configuration stays in force for the remote (its URL, its credentials). The refs this module writes in
 the real repository all lie under refs/check-record/, which every check of qargi's ignores (spec 6.2): a private fetch ref
@@ -151,7 +152,8 @@ def _git(repo, args, data=None, timeout=TIMEOUT):
     if args and args[0] == 'push':
         _push_guard(args)
     try:
-        p = subprocess.Popen(['git', '-C', repo] + CONFIG + args, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+        p = subprocess.Popen(['git', '-C', repo, '--no-replace-objects'] + CONFIG + args,
+                             stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env(), start_new_session=True)
     except OSError as e:
         return 127, b'', 'cannot run git: %s' % e
