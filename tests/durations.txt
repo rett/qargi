@@ -79,9 +79,9 @@
 21 bash tests/test_release_after_steps.sh
 40 python3 tests/test_home.py
 339 bash tests/test_review.sh apply
-41 bash tests/test_review.sh author
-62 bash tests/test_review.sh scrub
-54 bash tests/test_review.sh project
+136 bash tests/test_review.sh author
+311 bash tests/test_review.sh scrub
+184 bash tests/test_review.sh project
 20 bash tests/test_tier_hook.sh
 38 python3 tests/test_lead_usage.py
 56 bash tests/test_adopt.sh
