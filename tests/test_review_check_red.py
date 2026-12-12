@@ -6,7 +6,8 @@ result), and one whose done or gates is of the wrong type, each with its own rea
 as before, and a BLOCKED manifest may report a red or malformed check, with a NOTE that review apply refuses its patches (a status that is no known one: a
 WARN). A missing or skipped secret scan is a failed check: a secret-scan gate that is no pass of `qargi secret-scan` fails (`not run`, a skip, an
 error, a pass whose verdict line is no pass), in any run, and a write run (RUN/class not read-only, RUN/ability not review, or no class
-file) whose manifest has no secret-scan gate at all fails. Offline.
+file) whose manifest has no secret-scan gate at all fails. The gate is a claim: the check applies the series on BASE_SHA of the task block and runs the
+secret scan itself (SeriesRescan), and a scan that fails or cannot run fails the check whatever the manifest says. Offline (gitleaks runs locally).
 Run: python3 tests/test_review_check_red.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, json, os, shutil, subprocess, sys, tempfile, unittest
@@ -20,6 +21,18 @@ SCAN_PASS = {"name": "secret-scan", "command": "qargi secret-scan --project PROJ
 
 def git(cwd, *args):
     return subprocess.run(GIT + list(args), cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def place(run, repo, base, task=None):
+    """The files of a run that the checker reads beside OUT: the task block (RUN/task.md, with BASE_SHA and the DONE the manifests report, or task as
+    given) and RUN/repo.path, the repository whose commit base the series is applied on."""
+    os.makedirs(run, exist_ok=True)
+    with open(os.path.join(run, "task.md"), "w") as f:
+        f.write(task if task is not None else "BASE: main\nBASE_SHA: %s\nSCOPE: none\n\nTASK:\nx\nDONE: true\n" % base)
+    with open(os.path.join(run, "repo.path"), "w") as f:
+        f.write(repo + "\n")
+    with open(os.path.join(run, "refs.before"), "w") as f:   # what marks a run prepare made (review apply requires it)
+        f.write("")
 
 
 class RedCheck(unittest.TestCase):
@@ -41,7 +54,9 @@ class RedCheck(unittest.TestCase):
         cls.patches = os.path.join(cls.tmp, "patches")
         git(repo, "format-patch", "-q", "-o", cls.patches, base + "..HEAD")
         cls.commit = {"sha": git(repo, "rev-parse", "HEAD"), "subject": "a: add a line"}
+        cls.repo, cls.base = repo, base
         cls.n = 0
+        place(cls.tmp, repo, base)   # RedCheck's OUTs are cls.tmp/outN: the run directory is cls.tmp
 
     @classmethod
     def tearDownClass(cls):
@@ -258,6 +273,7 @@ class SecretScanGate(unittest.TestCase):
         type(self).n += 1
         run = os.path.join(self.tmp, "run%d" % self.n)
         out = os.path.join(run, "out")
+        place(run, self.repo, self.base)
         shutil.copytree(self.patches, os.path.join(out, "patches"))
         with open(os.path.join(out, "manifest.json"), "w") as f:
             json.dump(man, f)
@@ -377,6 +393,7 @@ class SecretScanGate(unittest.TestCase):
         self.assertNotIn("FAIL", out)
         type(self).n += 1
         run = os.path.join(self.tmp, "run%d" % self.n)
+        place(run, self.repo, self.base)
         shutil.copytree(self.patches, os.path.join(run, "out", "patches"))
         with open(os.path.join(run, "out", "manifest.json"), "w") as f:
             json.dump(self.unscanned(), f)
@@ -396,6 +413,135 @@ class SecretScanGate(unittest.TestCase):
         rc, out = self.check_run(man, "write")
         self.assertEqual(rc, 0, out)
         self.assertNotIn("FAIL", out)
+
+
+class SeriesRescan(unittest.TestCase):
+    """The member's secret-scan gate is a claim: review check applies the series (OUT/patches) on BASE_SHA of the task block in a throw-away clone of the run's
+    repository and scans the commits it makes itself. A scan that finds a secret fails the check with its verdict line (rule, file, line; never the value),
+    whatever the manifest's gate says; so does a scan that cannot run (no BASE_SHA, a patch that does not apply, gitleaks missing). A BLOCKED series, which
+    review apply never applies, is not scanned."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="rescan.")
+        cls.repo = repo = os.path.join(cls.tmp, "repo")
+        os.makedirs(repo)
+        git(repo, "init", "-q", "-b", "main")
+        with open(os.path.join(repo, "a.txt"), "w") as f:
+            f.write("a\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "base")
+        cls.base = git(repo, "rev-parse", "HEAD")
+        # a series that adds a private key made now (this file holds none), and a clean one
+        k = os.path.join(cls.tmp, "k")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", k], check=True, stdin=subprocess.DEVNULL)
+        with open(k) as f:
+            cls.secret = f.read().splitlines()[1]
+        shutil.copy(k, os.path.join(repo, "id_member"))
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "add a key", "-m", "The commit a member returns with a private key in it.")
+        cls.keyed = os.path.join(cls.tmp, "keyed")
+        git(repo, "format-patch", "-q", "-o", cls.keyed, cls.base + "..HEAD")
+        cls.keyed_commit = {"sha": git(repo, "rev-parse", "HEAD"), "subject": "add a key"}
+        git(repo, "checkout", "-q", "-b", "clean", cls.base)
+        with open(os.path.join(repo, "a.txt"), "a") as f:
+            f.write("b\n")
+        git(repo, "commit", "-q", "-am", "a: add a line", "-m", "A line with no secret in it.")
+        cls.clean = os.path.join(cls.tmp, "clean")
+        git(repo, "format-patch", "-q", "-o", cls.clean, cls.base + "..HEAD")
+        cls.clean_commit = {"sha": git(repo, "rev-parse", "HEAD"), "subject": "a: add a line"}
+        # a base on which the clean patch does not apply: a.txt says something else there
+        git(repo, "checkout", "-q", "-b", "other", cls.base)
+        with open(os.path.join(repo, "a.txt"), "w") as f:
+            f.write("z\n")
+        git(repo, "commit", "-q", "-am", "other")
+        cls.other = git(repo, "rev-parse", "HEAD")
+        cls.n = 0
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, True)
+
+    def check(self, patches, commit, status="DONE", task=None, base=None, env=None, refs=None):
+        """(exit status, output) of the checker on RUN/out holding patches, a manifest of commit whose gates claim a passing scan, and the run's files
+        (RUN/refs.before holding refs when it is given)."""
+        type(self).n += 1
+        run = os.path.join(self.tmp, "run%d" % self.n)
+        out = os.path.join(run, "out")
+        place(run, self.repo, base or self.base, task)
+        if refs is not None:
+            with open(os.path.join(run, "refs.before"), "w") as f:
+                f.write(refs)
+        shutil.copytree(patches, os.path.join(out, "patches"))
+        man = {"status": status, "base": {"branch": "main", "sha": self.base}, "done": {"command": "true", "exit_code": 0, "output_tail": "ok"},
+               "gates": [dict(SCAN_PASS)], "commits": [commit], "scope": [], "touched_paths": []}
+        with open(os.path.join(out, "manifest.json"), "w") as f:
+            json.dump(man, f)
+        r = subprocess.run([sys.executable, "-I", CHECK, out], capture_output=True, text=True, env=env)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_a_clean_series_is_scanned_and_passes(self):
+        rc, out = self.check(self.clean, self.clean_commit)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("secret scan of the returned series", out)
+        self.assertIn("secret-scan pass 1 commits, 0 allowed", out)
+
+    def test_a_secret_in_the_series_fails_whatever_the_gate_claims(self):
+        rc, out = self.check(self.keyed, self.keyed_commit)
+        self.assertEqual(rc, 1, out)
+        lines = [l for l in out.splitlines() if l.startswith("FAIL ") and "the secret scan this check runs on the returned series did not pass" in l]
+        self.assertEqual(len(lines), 1, out)
+        self.assertIn("secret-scan fail 1 commits, 0 allowed, 1 not allowed: private-key id_member ", lines[0])
+        self.assertIn("the gate in the manifest is a claim", lines[0])
+        self.assertNotIn(self.secret, out)
+
+    def test_a_run_with_no_task_block_is_applied_on_the_base_its_refs_record(self):
+        no_sha = "BASE: main\nSCOPE: none\n\nTASK:\nx\nDONE: true\n"
+        rc, out = self.check(self.keyed, self.keyed_commit, task=no_sha, refs="local refs/heads/main %s\nlocal refs/heads/other %s\n" % (self.base, self.other))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("private-key id_member ", out)
+        # a run of a URL: prepare records origin's refs as `remote SHA REF`
+        rc, out = self.check(self.clean, self.clean_commit, task=no_sha, refs="remote %s\trefs/heads/main\n" % self.base)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("secret-scan pass 1 commits, 0 allowed", out)
+
+    def test_an_out_beside_no_prepared_run_is_not_scanned_and_says_so(self):
+        type(self).n += 1
+        out = os.path.join(self.tmp, "bare%d" % self.n, "out")
+        shutil.copytree(self.keyed, os.path.join(out, "patches"))
+        with open(os.path.join(out, "manifest.json"), "w") as f:
+            json.dump({"status": "DONE", "done": {"command": "true", "exit_code": 0}, "gates": [dict(SCAN_PASS)], "commits": [self.keyed_commit],
+                       "scope": [], "touched_paths": []}, f)
+        r = subprocess.run([sys.executable, "-I", CHECK, out], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("is not beside a run qargi local prepare made (no RUN/refs.before), so this check runs no secret scan", r.stdout)
+
+    def test_a_blocked_series_is_not_scanned(self):
+        rc, out = self.check(self.keyed, self.keyed_commit, status="BLOCKED")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("secret scan of the returned series", out)
+        self.assertNotIn("FAIL", out)
+
+    def test_a_scan_that_cannot_run_fails(self):
+        # no BASE_SHA in the task block
+        rc, out = self.check(self.clean, self.clean_commit, task="BASE: main\nSCOPE: none\n\nTASK:\nx\nDONE: true\n")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("the secret scan this check runs on the returned series cannot run: the run gives no base commit", out)
+        # a patch that does not apply on the base
+        rc, out = self.check(self.clean, self.clean_commit, base=self.other)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("cannot run: 0001-a-add-a-line.patch does not apply on %s" % self.other[:12], out)
+        # a base that no repository of the run holds
+        rc, out = self.check(self.clean, self.clean_commit, base="1" * 40)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("cannot run: no repository of the run", out)
+        # gitleaks missing: a PATH with git and nothing else
+        b = tempfile.mkdtemp(dir=self.tmp)
+        os.symlink(shutil.which("git"), os.path.join(b, "git"))
+        rc, out = self.check(self.clean, self.clean_commit, env=dict(os.environ, PATH=b))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("the secret scan this check runs on the returned series did not pass", out)
+        self.assertIn("secret-scan fail: ", out)
 
 
 if __name__ == "__main__":

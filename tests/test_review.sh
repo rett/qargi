@@ -1366,7 +1366,10 @@ out=$($DA review check "$R36/out" 2>&1); rc=$?
 # a series that does not apply on the base fails the scrub
 R37=$(newrun scrubnoapply); sed -i 's/^ a$/ zzz/' "$R37"/out/patches/0002-*.patch
 out=$($DA review check "$R37/out" 2>&1); rc=$?
-{ [ $rc = 1 ] && grep -q '^scrub: FAIL 0002-.* does not apply on ' <<<"$out"; } && ok "a series that does not apply fails the scrub and names the patch" || no "scrub noapply: rc=$rc $out"
+# the check's own secret scan applies the series first (review_check.py rescan_problems): it fails and names the patch, and the scrub, which runs only
+# on a series that passed the check, says it did not run
+{ [ $rc = 1 ] && grep -q '^FAIL the secret scan this check runs on the returned series cannot run: 0002-.* does not apply on ' <<<"$out" \
+  && grep -qx 'scrub: not run (the series check failed)' <<<"$out"; } && ok "a series that does not apply fails the check, which names the patch, and is not scrubbed" || no "scrub noapply: rc=$rc $out"
 # review.trailer_policy reject: a co-author or generated-with trailer in any commit fails; none (the default) lets it pass
 setans '.review.trailer_policy = "reject"'
 R38=$(newrun trailok)
