@@ -1,0 +1,25 @@
+{
+  "arm": "A",
+  "attempt": 1,
+  "client": {
+    "path": "/usr/local/bin/fixture-client",
+    "version": "fixture-client 1.0.0"
+  },
+  "delivery": "managed",
+  "digest": "computed-and-reported",
+  "kind": "qargi-run-evidence-attempt",
+  "l1": "listed",
+  "l2": "used; acquisition unobserved",
+  "l3": "unobserved",
+  "readable_copies": [
+    "/srv/qargi-test/runs/qargi.A1/home/.client/skills/qargi-test-probe-a1/SKILL.md",
+    "/srv/qargi-test/runs/qargi.A1/home/.client/skills/qargi-test-probe-a1/ref/part.txt",
+    "/srv/qargi-test/state/runs/a1/skills/qargi-test-probe-a1/SKILL.md",
+    "/srv/qargi-test/state/runs/a1/skills/qargi-test-probe-a1/ref/part.txt"
+  ],
+  "reasons": [
+    "no direct read of ref/part.txt"
+  ],
+  "signin_paths": "none named",
+  "verdict": "inconclusive"
+}
