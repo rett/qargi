@@ -3,6 +3,7 @@
 import hermetic  # noqa: F401
 import json
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -848,6 +849,99 @@ class MemberSkills(unittest.TestCase):
         self.assertFalse((Path(self.store.path) / MS.DELIVERY_RECORD).exists())
         self.cmd('local', 'run', self.run, '--again')
         self.cmd('local', 'verify', self.run)
+
+    def versioned(self, version='exit0'):
+        """The command runtime of the fixture asked for its version: dispatch.version_argv is --version, and the stub prints a version line (exit0), prints
+        nothing and exits 1 (exit1) or prints nothing (empty) when it is given that argument; any other call is the member as before."""
+        doc = self.definitions['cmdone']
+        doc['dispatch']['version_argv'] = ['--version']
+        self.install('cmdone', doc)
+        exe = self.bin / doc['dispatch']['argv'][0]
+        body = exe.read_text().split('\n', 1)[1]
+        stub = {'exit0': 'print("qfake 3.1.4 (fixture)\\n\\n")', 'exit1': 'print("broken", file=sys.stderr); sys.exit(1)', 'empty': 'pass'}[version]
+        exe.write_text('#!/usr/bin/env python3\nimport sys\nif sys.argv[1:] == ["--version"]:\n ' + stub + '\n sys.exit(0)\n' + body)
+        return exe
+
+    @staticmethod
+    def digest(path):
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    def dispatch_record(self):
+        return json.loads((self.run / 'dispatch.json').read_text())
+
+    def test_dispatch_records_the_skills_the_client_and_the_hashes_of_the_run(self):
+        self.configure()
+        pack = self.pack('fixture')
+        exe = self.versioned()
+        self.prepare('--role', 'review')
+        self.cmd('local', 'run', self.run)
+        record = self.dispatch_record()
+        approved = json.loads((pack / '.pack.json').read_text())['sha256']
+        self.assertEqual(record['skills'], dict(destination=os.path.join(os.path.realpath(self.run), 'home/.fake/skills'),
+                                                manifest_sha256=self.ref()['sha256'], skills=[dict(name='fixture', approved=approved)]))
+        self.assertEqual(self.digest(Path(self.store.path) / 'skills.json'), record['skills']['manifest_sha256'])
+        self.assertEqual(record['client'], dict(executable=os.path.realpath(exe), argv=['--version'], version='qfake 3.1.4 (fixture)'))
+        self.assertEqual(record['catalog_settings'], 'unset')
+        self.assertEqual(record['transcript_sha256'], self.digest(self.run / 'out/transcript'))
+        self.assertEqual(record['report_sha256'], self.digest(self.run / 'out/report.md'))
+        self.assertNotIn('Read the supporting reference', json.dumps(record))      # names and hashes, never a content
+        self.cmd('local', 'verify', self.run)
+
+    def test_a_run_without_delivery_has_no_skills_key_and_no_client_without_a_version_argv(self):
+        self.configure(on=False)
+        self.pack('fixture')
+        self.prepare('--role', 'review')
+        self.cmd('local', 'run', self.run)
+        record = self.dispatch_record()
+        self.assertNotIn('skills', record)                       # absent, not an empty list
+        self.assertNotIn('client', record)
+        self.assertEqual(record['catalog_settings'], 'unset')
+        self.assertEqual(record['transcript_sha256'], self.digest(self.run / 'out/transcript'))
+
+    def test_a_client_that_cannot_tell_its_version_is_recorded_null_with_the_reason_and_the_run_goes_on(self):
+        self.configure()
+        self.pack('fixture')
+        for how, reason in (('exit1', 'exited with status 1'), ('empty', 'printed no version')):
+            with self.subTest(how=how):
+                exe = self.versioned(how)
+                self.prepare('--role', 'review')
+                self.cmd('local', 'run', self.run)
+                record = self.dispatch_record()
+                self.assertEqual(record['outcome'], 'ok')
+                self.assertEqual(record['client']['version'], None)
+                self.assertIn(reason, record['client']['reason'])
+                self.assertEqual(record['client']['executable'], os.path.realpath(exe))
+                self.assertIn('skills', record)
+                self.cmd('local', 'verify', self.run)
+
+    def test_verify_names_a_transcript_or_a_report_changed_after_the_run(self):
+        self.configure()
+        self.pack('fixture')
+        self.prepare('--role', 'review')
+        self.cmd('local', 'run', self.run)
+        for name in ('transcript', 'report.md'):
+            path = self.run / 'out' / name
+            kept = path.read_bytes()
+            path.write_bytes(kept + b'changed after the run\n')
+            said = self.cmd('local', 'verify', self.run, code=1)
+            self.assertIn(f'{path} changed after the run', said)
+            path.write_bytes(kept)
+            self.cmd('local', 'verify', self.run)
+        (self.run / 'out/report.md').unlink()                     # a report the run recorded, gone
+        self.assertIn('out/report.md is missing', self.cmd('local', 'verify', self.run, code=1))
+
+    def test_a_run_from_before_the_hashes_were_recorded_is_noted_and_not_failed(self):
+        self.configure()
+        self.pack('fixture')
+        self.prepare('--role', 'review')
+        self.cmd('local', 'run', self.run)
+        record = self.dispatch_record()
+        for key in ('transcript_sha256', 'report_sha256'):
+            del record[key]
+        (self.run / 'dispatch.json').write_text(json.dumps(record))
+        (self.run / 'out/transcript').write_text('anything\n')
+        said = self.cmd('local', 'verify', self.run)
+        self.assertEqual(said.count('records no transcript or report hash'), 1)
 
     def test_tmp_replaced_during_delivery_is_refused_before_the_member_starts(self):
         self.configure()

@@ -1922,7 +1922,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
             "timeout_s": to, "timeout_from": "timeout-option" if timeout is not None else "definition" if "timeout_s" in disp else "default", "env_pass": passed, "env": child_env(run, tmp, passed, home), "exit": ex, "model": mname, "effort_native": native,
             "home": home, "skills": skills, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
             "output_format": (disp.get("output") or {}).get("format", "text"), "usage": (disp.get("output") or {}).get("usage"), "run_config": rcfg,
-            "options_line": options_line, "final": final, "package": package, "git_watch": watched}
+            "options_line": options_line, "final": final, "package": package, "git_watch": watched, "version_argv": disp.get("version_argv")}
 
 
 def home_notes(home):
@@ -2985,6 +2985,109 @@ def run_owned_lane(plan, run, pending, sig, pre):
         # The foundation deliberately refuses recovery of that unknown window.
 
 
+CLIENT_VERSION_TIMEOUT = 20      # seconds the client may take to print its version; past it the version is recorded as unknown
+CLIENT_VERSION_MAX = 200         # characters of the version line kept in dispatch.json
+
+
+def skills_record(plan, run):
+    """What dispatch.json says of the managed member skills a run received (names and approval hashes, the sha256 of the delivered snapshot manifest and the
+    directory they went to; never a content), or None when none were delivered: a run without delivery has no skills key."""
+    if plan.get("skills") is None:
+        return None
+    facts = plan["skills"]["facts"]
+    return {"destination": os.path.join(run, facts["destination"]), "manifest_sha256": plan["prepared"]["skills"]["sha256"],
+            "skills": [{"name": p["name"], "approved": p["approved"]} for p in facts["packs"] if p["included"]]}
+
+
+def client_record(plan):
+    """What dispatch.json says of the runtime's client: {executable, version, argv} once the runtime's own command (plan["exe"], the resolution the run
+    starts) has been asked its version with dispatch.version_argv, or None when the definition declares none. A failure of any kind records version null and
+    the reason (reason): asking never fails the run. Run once, in the member's environment and directory, with no standard input and a bound."""
+    va = plan.get("version_argv")
+    if not va:
+        return None
+    argv = [plan["exe"]] + list(va)
+    rec = {"executable": plan["exe"], "argv": list(va), "version": None}
+    try:
+        r = subprocess.run(argv, cwd=plan["cwd"], env=plan["env"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           shell=False, start_new_session=True, close_fds=True, timeout=CLIENT_VERSION_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        rec["reason"] = "no version after %d seconds" % CLIENT_VERSION_TIMEOUT
+        return rec
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        rec["reason"] = "could not start: %s" % (getattr(e, "strerror", None) or e)
+        return rec
+    if r.returncode != 0:
+        rec["reason"] = "exited with status %d" % r.returncode
+        return rec
+    line = next((l.strip() for l in r.stdout.decode("utf-8", "replace").splitlines() if l.strip()), "")
+    line = "".join(c for c in line if c.isprintable())[:CLIENT_VERSION_MAX]
+    if line:
+        rec["version"] = line
+    else:
+        rec["reason"] = "printed no version on its standard output"
+    return rec
+
+
+def file_sha256(path):
+    """The sha256 of the regular file at path (a link is not followed), or None when it is not one: the file as the run left it."""
+    import hashlib
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        h = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+        return h.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def hash_check(run):
+    """(status, messages) of the hashes dispatch.json binds the run's transcript and report with (transcript_sha256, report_sha256), recomputed from
+    RUN/out/transcript and RUN/out/report.md: status 1 with a message naming each file that no longer matches (changed after the run, or gone), else 0.
+    A run with no dispatch.json is not one of qargi local run (0, nothing said); one whose record holds neither hash (made before they were recorded, or one
+    that did not run to its end) gets a note, and is not failed for that alone."""
+    path = os.path.join(run, "dispatch.json")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return 0, []
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return 0, []
+        data = os.read(fd, 8 << 20)
+    finally:
+        os.close(fd)
+    try:
+        rec = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return 0, []
+    if not isinstance(rec, dict):
+        return 0, []
+    keys = [(k, f) for k, f in (("transcript_sha256", "transcript"), ("report_sha256", REPORT)) if k in rec]
+    if not keys:
+        return 0, ["note: dispatch.json records no transcript or report hash (a run made before they were recorded, or one that did not run to its end): "
+                   "the transcript and the report are not checked against the run"]
+    bad = []
+    for key, name in keys:
+        want, have = rec[key], file_sha256(os.path.join(run, "out", name))
+        if not isinstance(want, str) or not re.fullmatch(r"[0-9a-f]{64}", want):
+            bad.append("%s: dispatch.json holds no valid %s" % (os.path.join(run, "out", name), key))
+        elif have is None:
+            bad.append("%s is missing or is not a plain file, but the run recorded it (%s %s): it changed after the run" % (os.path.join(run, "out", name), key, want))
+        elif have != want:
+            bad.append("%s changed after the run: its sha256 is %s, the run recorded %s (%s in dispatch.json)" % (os.path.join(run, "out", name), have, want, key))
+    return (1 if bad else 0), bad
+
+
 def run_started(plan, run, store, dispatch_state, sig, pre=None):
     out = os.path.join(run, "out")
     dispatch = os.path.join(run, "dispatch.json")
@@ -2997,7 +3100,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
         home["recorded"] = True                          # the attempt is begun: a wait for the lock of a refresh that is needed only now has no bound (lock_one)
     head = {"runtime": plan["runtime"], "class": plan["class"], "argv": plan["argv"], "command_from": plan["exe_from"], "cwd": plan["cwd"],
             "command": plan["exe"] if plan["exe_from"] == "on PATH" else None,
-            "model": plan["model"], "effort_native": plan["effort_native"], "prompt_via": plan["via"], "timeout_s": plan["timeout_s"]}
+            "model": plan["model"], "effort_native": plan["effort_native"], "prompt_via": plan["via"], "timeout_s": plan["timeout_s"],
+            "catalog_settings": "unset"}      # qargi sets no client feature that changes what the skills catalog shows
     started = time.time()
     # the start record: an earlier run's outcome never stays, and a runner killed with SIGKILL leaves "running" with its process and the member's, and
     # the links the run home will hold (qargi local list and verify name the ones left)
@@ -3029,6 +3133,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     git0 = git_state(os.path.join(run, "clone")) if plan["git_watch"] else None   # before the member starts: what git in the clone would run
     proc = code = error = outcome = left = drifted = None
     timed_out, stop_code = False, 2
+    opened = False                                       # the transcript of this run was made (an earlier run's file is not this run's)
     unexpected = None
     previous = prev_manifest = False
     try:
@@ -3046,6 +3151,12 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             if plan.get('skills') is not None:
                 MS.current(store, plan['prepared'], plan['prepared']['request']['project'], plan['runtime'])
                 MS.deliver(store, plan['prepared'])
+                begun["skills"] = skills_record(plan, run)
+            client = client_record(plan)
+            if client is not None:
+                begun["client"] = client
+            if "skills" in begun or client is not None:
+                write_private(dispatch, json.dumps(begun, indent=2, sort_keys=True) + "\n")
             sig.check()
             if plan["run_config"]:
                 put_run_config(run, plan["run_config"], home)
@@ -3053,6 +3164,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             try:
                 with os.fdopen(open_own(os.path.join(out, "transcript"), "the transcript"), "wb") as so, \
                         os.fdopen(open_own(os.path.join(out, "transcript.err"), "the error transcript"), "wb") as se:
+                    opened = True
                     if fin:                              # the last moment before the member starts: nothing of an earlier run is left as this run's
                         ofd = sub_fd(run, "out")
                         try:
@@ -3207,6 +3319,13 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             rec["home"]["private"] = private_record(home)
     if plan["usage"] and proc is not None:
         rec["usage"] = read_usage(rec["transcript"], plan["usage"])
+    # what binds the run's record to its transcript and report: qargi local verify recomputes both, so a file changed after the run is named
+    th = file_sha256(rec["transcript"]) if opened else None
+    if th:
+        rec["transcript_sha256"] = th
+    rh = file_sha256(os.path.join(out, REPORT))
+    if rh:
+        rec["report_sha256"] = rh
     rc = plan["run_config"]
     if rc:                                                 # names only, never the file
         rec["run_config"] = {"file": rc["path"] if rc["data"] is not None else None, "role": rc["role"], "tools": rc["tools"]}

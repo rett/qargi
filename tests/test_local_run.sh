@@ -242,6 +242,24 @@ grep -q "^MEMBERMARK=$RUN\$" "$tr" && ok "it carries the member mark QARGI_MEMBE
 [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -r '.argv | join(" ")' "$RUN/dispatch.json")" = "fakellm run --model fake-m-1 --effort h --clone $CLONE --out $OUT" ] && ! grep -q 'envval-k1' "$RUN/dispatch.json" \
   && ok "dispatch.json records the argv and the outcome, not an environment value" || no "dispatch.json: $(jq -c . "$RUN/dispatch.json" 2>&1) (wanted outcome ok, argv: fakellm run --model fake-m-1 --clone $CLONE --out $OUT)"
 $DA local verify "$RUN" >/dev/null 2>&1 && ok "verify passes after the run" || no "verify after run"
+# dispatch.json binds the run's transcript and report by hash; a run with no managed skills and no version_argv has neither a skills nor a client key
+{ [ "$(jq -r .transcript_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$tr" | cut -c1-64)" ] && [ "$(jq -r .report_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$OUT/report.md" | cut -c1-64)" ] \
+  && [ "$(jq -r .catalog_settings "$RUN/dispatch.json")" = unset ] && [ "$(jq 'has("skills") or has("client")' "$RUN/dispatch.json")" = false ]; } \
+  && ok "dispatch.json holds the sha256 of the transcript and of the report, catalog_settings unset, and no skills or client key when none applies" || no "hashes: $(jq -c . "$RUN/dispatch.json")"
+for what in transcript report.md; do
+  cp -- "$OUT/$what" "$T/hash.keep"; echo changed-after-the-run >> "$OUT/$what"
+  vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+  { [ "$vrc" = 1 ] && grep -qF "$OUT/$what changed after the run" <<<"$vout" && ! grep -q Traceback <<<"$vout"; } \
+    && ok "a $what changed after the run fails verify, named" || no "changed $what: rc=$vrc $vout"
+  cp -- "$T/hash.keep" "$OUT/$what"
+done
+$DA local verify "$RUN" >/dev/null 2>&1 && ok "verify passes again once they are as the run left them" || no "verify after restoring"
+cp -- "$RUN/dispatch.json" "$T/dispatch.hashes"; cp -- "$OUT/transcript" "$T/transcript.keep"; jq 'del(.transcript_sha256, .report_sha256)' "$T/dispatch.hashes" > "$RUN/dispatch.json"; echo changed-too >> "$OUT/transcript"
+vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+{ [ "$vrc" = 0 ] && [ "$(grep -c 'records no transcript or report hash' <<<"$vout")" = 1 ]; } \
+  && ok "a run from before the hashes were recorded is not failed for that alone: verify says so on one line" || no "legacy record: rc=$vrc $vout"
+cp -- "$T/dispatch.hashes" "$RUN/dispatch.json"; cp -- "$T/transcript.keep" "$OUT/transcript"
+$DA local verify "$RUN" >/dev/null 2>&1 && ok "and verify passes once the record and the transcript are the run's own again" || no "verify after the legacy case"
 out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 2 ] && grep -q 'has been run already' <<<"$out" && ok "a second run is refused" || no "second run: rc=$rc $out"
 out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^KEY=k2$' "$tr" && ok "--again runs it again and replaces the transcript" || no "again: rc=$rc $out"
 
