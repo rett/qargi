@@ -1,0 +1,22 @@
+{
+ "purpose": "Secret-scan follow-ups: go.sum checksum exception, sign-off lows (grafts, unreadable tree files, multi-URL origin, new-branch finish range), finish callers pass the branch, refusal texts",
+ "started": "2026-12-12T19:50:17Z",
+ "goal": "Secret-scan follow-ups: go.sum checksum exception, sign-off lows (grafts, unreadable tree files, multi-URL origin, new-branch finish range), finish callers pass the branch, refusal texts",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-12T19:50:17Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-12T19:50:17Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-12T19:50:17Z",
+ "feature": "secret-scan-followups",
+ "project": "qargi"
+}
