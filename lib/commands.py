@@ -2174,7 +2174,7 @@ COMMANDS = {
                  "rules of lib/secret-scan/gitleaks.toml alone (the default rules of gitleaks 8.30.1 without gitleaks' global allowlist, which skips lock files, "
                  "images, node_modules and vendored directories, and without the per-rule allowlists by path or by an open pattern; the file says what "
                  "was kept and why; a .gitleaks.toml of the repository and the built-in default are not read), with one exception added: the rule generic-api-key "
-                 "ignores a line only when it is exactly a Go module checksum line (module version[/go.mod] h1:<44 base64 characters>=) in a file named go.sum, in any directory. "
+                 "ignores a line only when it is exactly a Go module checksum line (module version[/go.mod] h1:<43 base64 characters>=, the base64 of a sha256) in a file named go.sum, in any directory. "
                  "Anything else in a go.sum is still scanned, a checksum line in a file of another name is too, and every other rule reads a go.sum whole. "
                  "--ignore-gitleaks-allow (an inline gitleaks:allow allows nothing) "
                  "and its JSON report in a private temporary directory (mode 700, removed afterwards). Every git the scan runs reads with replace refs off "
