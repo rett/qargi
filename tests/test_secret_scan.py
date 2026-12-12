@@ -467,6 +467,41 @@ class Scan(Base):
                              "what only they add cannot be scanned; nothing was scanned" % octo[:12], args)
         self.assertEqual(S._git_env().get("GIT_NO_REPLACE_OBJECTS"), "1")
 
+    def test_a_graft_file_does_not_hide_an_octopus_merge(self):
+        """The case of the third sign-off review (R1): an octopus merge that adds a key, with a line of .git/info/grafts giving it two parents.
+        GIT_NO_REPLACE_OBJECTS does not turn grafts off, so the octopus check read two parents, gitleaks read the stored octopus in the private
+        clone (no graft there, no remerge diff of an octopus) and the scan passed. A repository with a graft file that is not empty now fails
+        the scan of commits without one, in range and commit mode, naming the file; an empty graft file is no graft, and a tree is not read
+        through git."""
+        key, _ = self.keypair()
+        for b in ("o1", "o2", "o3"):
+            self.git("checkout", "-q", "-b", b, self.base)
+            self.put(b + ".txt", b"o\n")
+            self.commit(b)
+        self.git("merge", "-q", "--no-ff", "--no-commit", "o1", "o2")
+        self.put("id_key", key)
+        self.git("add", "id_key")
+        octo = self.commit("octopus with a key")
+        grafts = os.path.join(self.repo, ".git", "info", "grafts")
+        os.makedirs(os.path.dirname(grafts), exist_ok=True)
+        self.put(grafts, ("%s %s %s\n" % (octo, self.git("rev-parse", octo + "^1"), self.git("rev-parse", octo + "^2"))).encode())
+        self.assertEqual(len(self.git("rev-list", "--parents", "-n", "1", octo).split()), 3, "git reads the grafted parents")
+        for args in (["--range", "%s..o3" % self.base], ["--commit", "o3"]):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout))
+            last = r.stdout.splitlines()[-1]
+            self.assertTrue(last.startswith("secret-scan fail: %s has a graft file that is not empty (%s): " % (self.repo, grafts)), (args, last))
+            self.assertTrue(last.endswith("which the scan does not follow)"), last)
+            self.assertNotIn("pass", last)
+        r = self.run_cli("--tree", os.path.join(self.repo))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("private-key id_key - 1", r.stdout.splitlines()[-1])
+        self.put(grafts, b"")
+        for args in (["--range", "%s..o3" % self.base], ["--commit", "o3"]):
+            r = self.run_cli(*args)
+            self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail: 1 octopus merge(s) (%s), whose own changes git shows no remerge diff of, so "
+                             "what only they add cannot be scanned; nothing was scanned" % octo[:12], args)
+
     def test_no_file_name_or_directory_is_skipped(self):
         """gitleaks' default configuration skips lock files, images, go.sum and node_modules without reading them (its global allowlist): the
         pinned rules have none, so a key in each of them fails, in a tree and in a commit, as it does in a plain file."""

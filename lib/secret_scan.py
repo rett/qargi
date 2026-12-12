@@ -33,7 +33,8 @@ directory whatever it is told, so a tree that has one fails without a scan (and 
 is read as its remerge diff (git 2.36 or later, GIT_MIN; an older git, or one whose version cannot be read, fails the scan of commits): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file
 added while the merge was open, so content that exists only in the merge is scanned; the commits it brings in are scanned in a range that holds
 them, so a pinned finding of one of them is not found again at the merge. git shows no remerge diff for an octopus merge (three parents or
-more): a range or a commit that holds one fails without a scan. gitleaks reads the file of a conflicted path in a remerge diff as b/PATH; a
+more): a range or a commit that holds one fails without a scan, and so does any range or commit of a repository with a graft
+file that is not empty (info/grafts: git reads grafted parents with replace refs off too, so a graft could hide an octopus). gitleaks reads the file of a conflicted path in a remerge diff as b/PATH; a
 finding at a merge whose file is not in the merge's tree while the name without b/ is, is reported with that name (its fingerprint as gitleaks
 gives it).
 A finding is never printed with its secret: only rule, file, commit and line, and its gitleaks fingerprint in the JSON document; a report
@@ -76,6 +77,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -279,6 +281,24 @@ def _resolve(repo, rev):
     return sha
 
 
+def _graft_file(repo):
+    """The repository's graft file (git rev-parse --git-path info/grafts, the common git directory's: no GIT_GRAFT_FILE reaches git) when it
+    is there and is not an empty regular file, else None. GIT_NO_REPLACE_OBJECTS does not turn grafts off: git reads the grafted parents in
+    the repository while gitleaks reads the stored ones in the private clone, so a graft could show a stored octopus merge as a merge of two
+    parents and hide it from the octopus refusal, as a replace ref could. A place that cannot be read is reported as the graft file."""
+    r = _git(repo, *"rev-parse --path-format=absolute --git-path info/grafts".split(), check=False)
+    path = r.stdout.decode("utf-8", "surrogateescape").strip()
+    if r.returncode != 0 or not path:
+        raise _GitError("where the graft file is cannot be read: %s" % (_last_line(r.stderr) or "exit status %d" % r.returncode))
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return path
+    return None if stat.S_ISREG(st.st_mode) and st.st_size == 0 else path
+
+
 def _common_dir(where):
     """The real path of the git common directory of the repository around where (a linked worktree's is its main repository's), or None."""
     r = subprocess.run(["git", "-C", where] + "rev-parse --path-format=absolute --git-common-dir".split(), capture_output=True, env=_git_env(),
@@ -384,6 +404,13 @@ def _scan(repo, mode, target, allow_path, project):
         res.commits = 1
     else:
         revs, octopus = [], []
+    if mode != "tree":
+        graft = _graft_file(repo)
+        if graft:
+            res.reason = ("%s has a graft file that is not empty (%s): a graft changes the parents git reads for a commit, so an octopus merge "
+                          "or a commit of the range could be hidden from the scan; nothing was scanned (remove the graft file: git replace "
+                          "--convert-graft-file turns it into replace refs, which the scan does not follow)" % (repo, graft))
+            return res
     if mode != "tree":   # the octopus merges among the scanned commits: git shows no remerge diff for them
         walk = ("rev-list --min-parents=3 " + (log_opts if mode == "range" else "--no-walk " + c)).split()
         octopus = _git(repo, *walk).stdout.decode().split()
