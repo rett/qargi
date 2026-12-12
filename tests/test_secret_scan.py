@@ -317,6 +317,65 @@ class Scan(Base):
         self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail tree, 0 allowed, 1 not allowed: private-key keys/k - 1")
         self.assertTrue(S.scan(self.repo, tree=tree, allow_path=al).findings)
 
+    def test_what_only_a_merge_commit_adds_is_scanned(self):
+        """The case of the sign-off review: base, a feat and a task branch, a --no-ff --no-commit merge of task into feat with a key added before
+        the merge commit is made. git log -p shows no diff for a merge, so the range and the commit passed; the remerge diff shows the key. So
+        does a conflict resolution that holds a key (reported with the path the merge has), and an octopus merge fails without a scan."""
+        key, _ = self.keypair()
+        self.git("checkout", "-q", "-b", "feat")
+        self.put("f.txt", b"f\n")
+        self.commit("f")
+        self.git("checkout", "-q", "-b", "task", self.base)
+        self.put("t.txt", b"t\n")
+        self.commit("t")
+        self.git("checkout", "-q", "feat")
+        self.git("merge", "-q", "--no-ff", "--no-commit", "task")
+        self.put("id_key", key)
+        self.git("add", "id_key")
+        merge = self.commit("merge task")
+        r = self.run_cli("--range", "%s..feat" % self.base)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail 3 commits, 0 allowed, 1 not allowed: private-key id_key %s 1" % merge)
+        r = self.run_cli("--commit", "feat")
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail 1 commits, 0 allowed, 1 not allowed: private-key id_key %s 1" % merge)
+        self.assertNotIn(key.decode().splitlines()[1], r.stdout + r.stderr)
+        # a conflict resolved with a key in the resolution: found at the merge, with the path the merge has
+        self.git("checkout", "-q", "-b", "c1", self.base)
+        self.put("README", b"one\n")
+        self.commit("c1")
+        self.git("checkout", "-q", "-b", "c2", self.base)
+        self.put("README", b"two\n")
+        self.commit("c2")
+        subprocess.run(["git"] + IDENT + ["-C", self.repo, "merge", "-q", "c1"], capture_output=True)
+        self.put("README", b"resolved\n" + key)
+        resolved = self.commit("merge c1, resolved")
+        r = self.run_cli("--range", "%s..c2" % self.base)
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail 3 commits, 0 allowed, 1 not allowed: private-key README %s 2" % resolved, r.stdout)
+        # a merge that brings in a pinned finding of a commit in the range finds it once, at that commit: the pin still holds
+        self.git("checkout", "-q", "-b", "pinned", self.base)
+        self.put("conf.py", ("aws_key = '%s'\n" % token()).encode())
+        tok = self.commit("token")
+        self.git("checkout", "-q", "-b", "into", self.base)
+        self.put("other.txt", b"x\n")
+        self.commit("other")
+        self.git("merge", "-q", "--no-ff", "-m", "merge pinned", "pinned")
+        al = self.allow("finding %s:conf.py:aws-access-token:1\n" % tok)
+        r = self.run_cli("--range", "%s..into" % self.base, "--allow", al)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 3 commits, 1 allowed"), r.stdout)
+        # an octopus merge: git shows no remerge diff of it, so the scan fails without one
+        for b in ("o1", "o2", "o3"):
+            self.git("checkout", "-q", "-b", b, self.base)
+            self.put(b + ".txt", b"o\n")
+            self.commit(b)
+        self.git("merge", "-q", "--no-ff", "--no-commit", "o1", "o2")
+        octo = self.commit("octopus")
+        for args in (["--range", "%s..o3" % self.base], ["--commit", "o3"]):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout))
+            self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail: 1 octopus merge(s) (%s), whose own changes git shows no remerge diff of, so "
+                             "what only they add cannot be scanned; nothing was scanned" % octo[:12], args)
+        self.assertTrue(self.run_cli("--range", "%s..o1" % self.base).returncode == 0)
+
     def test_no_file_name_or_directory_is_skipped(self):
         """gitleaks' default configuration skips lock files, images, go.sum and node_modules without reading them (its global allowlist): the
         pinned rules have none, so a key in each of them fails, in a tree and in a commit, as it does in a plain file."""

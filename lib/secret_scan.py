@@ -21,10 +21,15 @@ extended, so a .gitleaks.toml of the repository, GITLEAKS_CONFIG and the built-i
 fails the scan), --ignore-gitleaks-allow (an inline gitleaks:allow comment allows nothing), an empty --gitleaks-ignore-path,
 and every GIT_* and GITLEAKS_* variable removed (git reads no global or system configuration). Commits (--range, --commit) are scanned in a
 bare clone of the repository made with --shared in that directory, so no file of a work tree (a .gitleaksignore, a .gitleaks.toml) and no
-configuration of the repository takes part, with the log options --text --no-textconv --no-ext-diff and the resolved commit ids only
+configuration of the repository takes part, with the log options --text --no-textconv --no-ext-diff --diff-merges=remerge and the resolved commit ids only
 (A..B, or --max-count=1 C). A tree (--tree DIR) is scanned in place, from DIR; gitleaks reads a .gitleaksignore at the top of the scanned
 directory whatever it is told, so a tree that has one fails without a scan (and fails when one appears during the scan). A merge commit
-adds only what its own diff in git log -p shows, which is none by default: the commits it brings in are scanned in a range that holds them.
+is read as its remerge diff (git 2.36 or later): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file
+added while the merge was open, so content that exists only in the merge is scanned; the commits it brings in are scanned in a range that holds
+them, so a pinned finding of one of them is not found again at the merge. git shows no remerge diff for an octopus merge (three parents or
+more): a range or a commit that holds one fails without a scan. gitleaks reads the file of a conflicted path in a remerge diff as b/PATH; a
+finding at a merge whose file is not in the merge's tree while the name without b/ is, is reported with that name (its fingerprint as gitleaks
+gives it).
 A finding is never printed with its secret: only rule, file, commit and line, and its gitleaks fingerprint in the JSON document; a report
 whose secret field is not redacted fails the scan.
 
@@ -317,7 +322,10 @@ def _scan(repo, mode, target, allow_path, project):
         log_opts, revs = "--max-count=1 %s" % c, [c + "^!"]
         res.commits = 1
     else:
-        revs = []
+        revs, octopus = [], []
+    if mode != "tree":   # the octopus merges among the scanned commits: git shows no remerge diff for them
+        walk = [log_opts] if mode == "range" else ["--no-walk", c]
+        octopus = _git(repo, *"rev-list --min-parents=3".split(), *walk).stdout.decode().split()
     gitleaks = shutil.which("gitleaks")
     if not gitleaks:
         res.reason = "gitleaks is not on PATH, so nothing was scanned (a scan that did not run fails)"
@@ -329,6 +337,10 @@ def _scan(repo, mode, target, allow_path, project):
         return res
     if tree and os.path.lexists(os.path.join(tree, ".gitleaksignore")):
         res.reason = "%s has a .gitleaksignore, which gitleaks would honour; remove it (only the allowlist allows a finding)" % tree
+        return res
+    if octopus:
+        res.reason = ("%d octopus merge(s) (%s), whose own changes git shows no remerge diff of, so what only they add cannot be scanned; "
+                      "nothing was scanned" % (len(octopus), ", ".join(o[:12] for o in octopus[:3]) + (" ..." if len(octopus) > 3 else "")))
         return res
     private = tempfile.mkdtemp(prefix="qargi-secret-scan.")
     try:
@@ -358,7 +370,7 @@ def _scan(repo, mode, target, allow_path, project):
             except _GitError as e:
                 res.reason = "the private clone for the scan could not be made: %s" % e
                 return res
-            argv, cwd = [gitleaks, "git", source] + common + ["--log-opts=--text --no-textconv --no-ext-diff " + log_opts], private
+            argv, cwd = [gitleaks, "git", source] + common + ["--log-opts=--text --no-textconv --no-ext-diff --diff-merges=remerge " + log_opts], private
         env = _git_env()
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", NO_COLOR="1")
         try:
@@ -389,7 +401,9 @@ def _scan(repo, mode, target, allow_path, project):
         if any(x.get("Secret") != "REDACTED" for x in raw):
             res.reason = "the gitleaks report holds a secret that is not redacted"
             return res
+        merges = {}
         for fd in found:
+            _merge_path(fd, repo, merges)
             by = _allowed_by(fd, allow, repo, tree, private)
             if by:
                 fd.by = by
@@ -412,6 +426,21 @@ def _finding(x):
     if file.startswith("./"):
         file = file[2:]
     return Finding(rule, file, commit, line, fp)
+
+
+def _merge_path(fd, repo, merges):
+    """The path of a finding at a merge commit, which gitleaks reads from the remerge diff of a conflicted path as b/PATH: when FILE is not in the
+    merge's tree and FILE without its b/ is, the finding gets that name. merges caches whether each commit is a merge."""
+    if not fd.commit or not fd.file.startswith("b/"):
+        return
+    if fd.commit not in merges:
+        r = _git(repo, *"rev-list --parents --max-count=1".split(), fd.commit, check=False)
+        merges[fd.commit] = r.returncode == 0 and len(r.stdout.split()) > 2
+    if not merges[fd.commit]:
+        return
+    has = lambda p: _git(repo, "cat-file", "-e", "%s:%s" % (fd.commit, p), check=False).returncode == 0
+    if not has(fd.file) and has(fd.file[2:]):
+        fd.file = fd.file[2:]
 
 
 def _allowed_by(fd, allow, repo, tree, private):

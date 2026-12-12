@@ -76,6 +76,21 @@ t=$($F finish nogl 2>&1 | tok); out=$(PATH=$PATH_NOGL $F finish nogl --plan "$t"
 out=$(fin nogl); rc=$?
 [ $rc = 0 ] && [ "$(rev "$O" develop)" = "$(rev "$R" develop)" ] && ok "and with gitleaks back the same feature finishes" || no "nogl again: rc=$rc $out"
 
+# 3b. a key that only a merge commit on the feature adds (a merge left open, a key added, then committed): git log -p shows no diff for a merge,
+# so the scan reads the merge's remerge diff, and the finish is refused with the merge commit named
+feat evil
+task "$R" side develop side
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/evil
+git -C "$w" merge -q --no-ff --no-commit side
+ssh-keygen -q -t ed25519 -N '' -C test -f "$T/key.$$" </dev/null && mv "$T/key.$$" "$w/id_merge" && rm -f "$T/key.$$.pub"
+git -C "$w" add id_merge; git -C "$w" commit -q -m "merge side"; evil=$(git -C "$w" rev-parse HEAD); git -C "$R" worktree remove --force "$w"
+$F verify evil >/dev/null 2>&1
+before=$(refs)
+out=$(fin evil); rc=$?
+[ $rc = 1 ] && refused finish-secret-scan "feature finish" "$out" && grep -q "did not pass: secret-scan fail [0-9]* commits, 0 allowed, 1 not allowed: private-key id_merge $evil 1" <<<"$out" \
+  && [ "$(refs)" = "$before" ] && nokey "$out" \
+  && ok "feature finish: a key that only a merge commit on the feature adds is found (its remerge diff) and refused, nothing moved" || no "merge key: rc=$rc $out"
+
 # 4. a finish without a push (branches.push_develop false): the range is develop before the merge..the merge
 jq '.branches = {push_develop: false}' "$T/c/projects/app.json" > "$T/p.json" && mv "$T/p.json" "$T/c/projects/app.json"
 feat local1 id_local
