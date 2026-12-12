@@ -1169,9 +1169,27 @@ class MemberSkills(unittest.TestCase):
         self.cmd('local', 'run', self.run, '--again')
         self.assertFalse(owner.exists())
 
+    def shown_scratch(self, runtime):
+        """A scratch directory for a run of the shipped runtime that its sandbox does not hide from the member (dispatch.hidden_paths: /dev
+        for codex, which refuses a read-only run there). The test's root lies under TMPDIR, which may be such a place (a tmpfs under /dev); then a
+        directory under the test's HOME, when that is not hidden either; else the test is skipped, saying why."""
+        with open(ROOT / 'lib/providers' / (runtime + '.json'), encoding='utf-8') as f:
+            disp = json.load(f)['dispatch']
+        if P.hidden_prefix_of(disp, str(self.root)) is None:
+            return self.root
+        home = os.environ['HOME']
+        hidden = P.hidden_prefix_of(disp, home)
+        if hidden is not None:
+            self.skipTest('the sandbox of %s hides %s, and both the scratch %s (under TMPDIR) and HOME %s lie there: no place to prepare '
+                          'its run; run the test with TMPDIR elsewhere' % (runtime, hidden, self.root, home))
+        scratch = Path(tempfile.mkdtemp(prefix='scratch.', dir=home))
+        self.addCleanup(shutil.rmtree, scratch, True)
+        return scratch
+
     def test_shipped_codex_skills_auth_refresh_and_in_home_config(self):
         self.configure('codex')
         self.pack('fixture')
+        self.root = self.shown_scratch('codex')                 # prepare() makes the run under self.root (--scratch)
         user_home = self.root / 'user-home'
         auth = user_home / '.codex-members/auth.json'          # the members' sign-in the shipped definition copies, never ~/.codex
         auth.parent.mkdir(parents=True)

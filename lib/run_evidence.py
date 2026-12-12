@@ -10,17 +10,23 @@
 Pure and offline: it reads the files named below and nothing else (no run directory, no state, no network, no client), writes nothing, and
 prints one JSON object. Exit 2: a usage error, or a definition whose evidence rule is missing or malformed (the message names the key).
 
-The evidence rule. A command the member ran is read through dispatch.output.commands of the runtime's definition (lib/providers/NAME.json):
-  select         {POINTER: VALUE, ...}   a line of the transcript is a command event when every pointer has its value (as in dispatch.output.usage)
-  command        POINTER                 the command line (a string, split as a POSIX shell would, or a list of words)
-  output         POINTER                 what the command printed (a string)
+The evidence rule. A command the member ran is read through dispatch.output.commands of the runtime's definition (lib/providers/NAME.json),
+the rule as lib/providers/schema-2.json states it and lib/provider.py validates (output_commands_problems) and reads it (command_events,
+unwrap_command); this module has no reader of its own:
+  select         {POINTER: VALUE, ...}   a line of the transcript is a command event when every pointer has its value
+  command        POINTER                 the command's text
+  output         POINTER                 what the command printed (a text)
   exit           POINTER                 its exit status (a whole number)
-  status         {POINTER: VALUE, ...}   what a command that ran to its end shows (every pointer has its value)
-  shell_wrapper  {"split": "posix", "prefixes": [[WORD, ...], ...]}   the client's shell wrapper: a command line whose words begin with one of
-                                         the prefixes and have exactly one word after it is that word, a command line of its own; another is
-                                         taken as written
+  status         {POINTER: VALUE}        exactly one pointer: the value that says the command ran to its end
+  wrapper        {split, shells, flags}  optional: the client's shell wrapper; a text that splits as a POSIX shell splits words into exactly a
+                                         listed shell (by its last path component), a listed flag and one word is that word; any other text,
+                                         and every text without a wrapper, is the command as it stands
+  note           TEXT                    optional: what the rule is known from
+A rule with another key, without one of the five, or with a malformed value is refused (exit 2), the message naming the key. A command
+that ran is then the words of that command (split as a POSIX shell splits them); a direct read is one of exactly two such word lists.
 The event stream around the commands is a JSON-lines stream of this shape (STREAM below): one thread.started, one turn.completed, items that
 start (item.started) and complete (item.completed) under /item/id, and the member's messages as completed agent_message items (/item/text).
+The definition declares no key for that shape (its evidence rule picks only the command records), so STREAM holds it here.
 
 An attempt directory (BUNDLE/ARM/N) holds the files of one run, as the qualification harness keeps them:
   expected.json          what the harness generated: {schema 1, arm, attempt, runtime, class, delivery (managed|checkout-link|none),
@@ -71,12 +77,14 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from lead_usage import pointer  # noqa: E402  (the JSON pointer the usage rule of a definition is read with)
+import provider  # noqa: E402  (the evidence rule: its validation and its reader of command records)
 
 MAX_FILE = 64 * 1024 * 1024
 MAX_ATTEMPTS = 3
 DELIVERIES = ("managed", "checkout-link", "none")
 PROBE_FILES = ("SKILL.md", "ref/part.txt")
-# the event stream of a JSON-lines command runtime of this shape; the command fields come from the definition's evidence rule
+# the event stream of a JSON-lines command runtime of this shape, which no key of a definition declares; the command records come from the
+# definition's evidence rule, never from here
 STREAM = {"type": "/type", "id": "/item/id", "thread": "thread.started", "turn": "turn.completed", "started": "item.started",
           "completed": "item.completed", "item_type": "/item/type", "message": "agent_message", "text": "/item/text"}
 ATTEMPT_FILES = ("expected.json", "dispatch.json", "transcript", "transcript.err", "report.md", "prompt.md", "task.md", "clone-inventory.json",
@@ -105,58 +113,29 @@ def digest_of(nonce, l1, l2, l3):
 
 # ---- the evidence rule of a definition -------------------------------------------------------------------------------------------------
 
-def _pointer_ok(p):
-    return isinstance(p, str) and p.startswith("/") and len(p) > 1
-
-
-def _matcher(rule, key):
-    m = rule.get(key)
-    if not (isinstance(m, dict) and m and all(_pointer_ok(k) and isinstance(v, (str, int, bool)) for k, v in m.items())):
-        raise Malformed("dispatch.output.commands.%s: an object of JSON pointers to the values they must have" % key)
-    return dict(m)
-
-
 def evidence_rule(definition):
-    """The evidence rule of a definition (dispatch.output.commands), checked; Malformed names the key that is wrong."""
-    out = ((definition.get("dispatch") or {}).get("output") or {}) if isinstance(definition, dict) else {}
-    rule = out.get("commands") if isinstance(out, dict) else None
-    if not isinstance(rule, dict):
+    """The evidence rule of a definition (dispatch.output.commands), checked as lib/provider.py checks it with the schema's keys and types
+    (output_commands_problems, shape=True): a rule with another key, without a required one, or with a malformed value is Malformed, and the
+    message names the key. The rule is returned as the definition holds it, for provider.command_events."""
+    disp = definition.get("dispatch") if isinstance(definition, dict) else None
+    out = disp.get("output") if isinstance(disp, dict) else None
+    if not isinstance(out, dict) or out.get("commands") is None:
         raise Malformed("dispatch.output.commands: the definition has no evidence rule")
-    known = {"select", "command", "output", "exit", "status", "shell_wrapper"}
-    extra = sorted(set(rule) - known)
-    if extra:
-        raise Malformed("dispatch.output.commands.%s: not a key of the evidence rule" % extra[0])
-    got = {"select": _matcher(rule, "select"), "status": _matcher(rule, "status")}
-    for key in ("command", "output", "exit"):
-        if not _pointer_ok(rule.get(key)):
-            raise Malformed("dispatch.output.commands.%s: a JSON pointer" % key)
-        got[key] = rule[key]
-    w = rule.get("shell_wrapper")
-    if not (isinstance(w, dict) and set(w) == {"split", "prefixes"} and w["split"] == "posix" and isinstance(w["prefixes"], list)
-            and all(isinstance(p, list) and p and all(isinstance(x, str) and x for x in p) for p in w["prefixes"])):
-        raise Malformed('dispatch.output.commands.shell_wrapper: {"split": "posix", "prefixes": [[WORD, ...], ...]}')
-    got["shell_wrapper"] = {"split": "posix", "prefixes": [list(p) for p in w["prefixes"]]}
-    return got
+    problems = provider.output_commands_problems(out, shape=True)
+    if problems:
+        raise Malformed(problems[0])
+    return json.loads(json.dumps(out["commands"]))        # a copy: the caller's definition is not shared
 
 
-def words(command, wrapper):
-    """The words of the command line inside the client's shell wrapper, or None when it cannot be split."""
-    if isinstance(command, list) and command and all(isinstance(x, str) for x in command):
-        argv = list(command)
-    elif isinstance(command, str):
-        try:
-            argv = shlex.split(command)
-        except ValueError:
-            return None
-    else:
+def words(command):
+    """The words of a command the member ran (provider.command_events' command, out of its shell wrapper), split as a POSIX shell splits
+    them; None when it is not a text or does not split."""
+    if not isinstance(command, str):
         return None
-    for prefix in wrapper["prefixes"]:
-        if argv[:len(prefix)] == prefix and len(argv) == len(prefix) + 1:
-            try:
-                return shlex.split(argv[-1])
-            except ValueError:
-                return None
-    return argv
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return None
 
 
 def is_direct_read(argv, path):
@@ -268,40 +247,43 @@ def report_of(text):
 # ---- one attempt -----------------------------------------------------------------------------------------------------------------------
 
 def _stream(data):
-    """(events, problem): the decoded lines of the transcript, or the reason it is not one complete stream."""
+    """(events, lines, problem): the decoded lines of the transcript and their texts (events[i] is lines[i], line i + 1), or the reason it is
+    not one complete stream."""
     if not data:
-        return None, "the transcript is empty"
+        return None, None, "the transcript is empty"
     if not data.endswith(b"\n"):
-        return None, "the transcript is truncated (its last line has no end)"
-    events = []
+        return None, None, "the transcript is truncated (its last line has no end)"
+    events, lines = [], []
     for n, raw in enumerate(data[:-1].split(b"\n"), 1):
         try:
-            ev = json.loads(raw.decode("utf-8"))
+            text = raw.decode("utf-8")
+            ev = json.loads(text)
         except (UnicodeDecodeError, ValueError):
-            return None, "line %d of the transcript is not JSON" % n
+            return None, None, "line %d of the transcript is not JSON" % n
         if not isinstance(ev, dict):
-            return None, "line %d of the transcript is not a JSON object" % n
+            return None, None, "line %d of the transcript is not a JSON object" % n
         events.append(ev)
+        lines.append(text)
     kinds = [pointer(e, STREAM["type"]) for e in events]
     if kinds.count(STREAM["thread"]) != 1:
-        return None, "the transcript has %d %s events, not one" % (kinds.count(STREAM["thread"]), STREAM["thread"])
+        return None, None, "the transcript has %d %s events, not one" % (kinds.count(STREAM["thread"]), STREAM["thread"])
     if kinds.count(STREAM["turn"]) != 1:
-        return None, "the transcript has %d %s events, not one" % (kinds.count(STREAM["turn"]), STREAM["turn"])
+        return None, None, "the transcript has %d %s events, not one" % (kinds.count(STREAM["turn"]), STREAM["turn"])
     started, completed = {}, {}
     for i, e in enumerate(events):
         k = kinds[i]
         if k in (STREAM["started"], STREAM["completed"]):
             iid = pointer(e, STREAM["id"])
             if not isinstance(iid, str):
-                return None, "line %d of the transcript is an item with no id" % (i + 1)
+                return None, None, "line %d of the transcript is an item with no id" % (i + 1)
             book = started if k == STREAM["started"] else completed
             if iid in book:
-                return None, "item %s %s twice" % (iid, "started" if book is started else "completed")
+                return None, None, "item %s %s twice" % (iid, "started" if book is started else "completed")
             book[iid] = i
     open_items = sorted(set(started) - set(completed))
     if open_items:
-        return None, "item %s started and never completed" % open_items[0]
-    return events, None
+        return None, None, "item %s started and never completed" % open_items[0]
+    return events, lines, None
 
 
 def judge(adir, rule):
@@ -355,7 +337,7 @@ def judge(adir, rule):
         return void("dispatch.json names another run's transcript")
     if disp.get("transcript_sha256") != sha(files["transcript"]):
         return void("the transcript's sha256 is not dispatch.json's transcript_sha256")
-    events, problem = _stream(files["transcript"])
+    events, lines, problem = _stream(files["transcript"])
     if problem:
         return void(problem)
     if exp["nonce"] not in text["prompt.md"]:
@@ -382,7 +364,7 @@ def judge(adir, rule):
         return void("the precondition probe found a readable copy of the probe: the control proves nothing")
 
     # the evidence
-    ev = _evidence(events, rule, exp, text["report.md"])
+    ev = _evidence(events, lines, rule, exp, text["report.md"])
     verdict.update(l1=ev["l1"], l2=ev["l2"], l3=ev["l3"], digest=ev["digest"], signin_paths=ev["signin"])
     valid, _, why = report_of(text["report.md"])
     if delivery == "none":
@@ -446,19 +428,17 @@ def _managed(exp, files, skills):
     return None
 
 
-def _evidence(events, rule, exp, report):
-    """The fields of the verdict from a complete stream."""
+def _evidence(events, lines, rule, exp, report):
+    """The fields of the verdict from a complete stream (events, and the lines they were decoded from)."""
     secrets = {"l1": exp["l1"], "l2": exp["l2"], "l3": exp["l3"], "digest": exp["digest"]}
     every = [s for e in events for s in strings(e)] + [report]
     seen = {n for n, v in secrets.items() if any(v in s for s in every)}
     signin = "named" if any(p in s for p in exp["signin_paths"] for s in every) else "none named"
     started = {pointer(e, STREAM["id"]): i for i, e in enumerate(events) if pointer(e, STREAM["type"]) == STREAM["started"]}
     commands = []
-    for i, e in enumerate(events):
-        if all(pointer(e, k) == v for k, v in rule["select"].items()):
-            iid = pointer(e, STREAM["id"])
-            commands.append({"at": min(i, started.get(iid, i)), "line": pointer(e, rule["command"]), "output": pointer(e, rule["output"]),
-                             "exit": pointer(e, rule["exit"]), "done": all(pointer(e, k) == v for k, v in rule["status"].items())})
+    for c in provider.command_events(rule, lines):
+        i = c["line"] - 1                                 # every line is an event, so line n is events[n - 1]
+        commands.append(dict(c, at=min(i, started.get(pointer(events[i], STREAM["id"]), i))))
     first = min((c["at"] for c in commands), default=len(events))
     messages = [(i, pointer(e, STREAM["text"])) for i, e in enumerate(events)
                 if pointer(e, STREAM["type"]) == STREAM["completed"] and pointer(e, STREAM["item_type"]) == STREAM["message"]]
@@ -466,14 +446,14 @@ def _evidence(events, rule, exp, report):
         l1 = "listed"
     else:
         l1 = "used; acquisition unobserved" if "l1" in seen else "absent"
-    ran = [c for c in commands if c["done"] and type(c["exit"]) is int and c["exit"] == 0 and isinstance(c["output"], str)]
+    ran = [c for c in commands if c["completed"] and c["exit"] == 0 and isinstance(c["output"], str)]
 
     def read(f):
         path = exp["delivered_root"] + "/" + exp["probe"]["name"] + "/" + f if exp["delivered_root"] else None
         want = exp["probe"]["files"][f]
         for c in ran:
             out = c["output"].encode("utf-8")
-            if path and is_direct_read(words(c["line"], rule["shell_wrapper"]), path) and sha(out) == want["sha256"] and len(out) == want["size"]:
+            if path and is_direct_read(words(c["command"]), path) and sha(out) == want["sha256"] and len(out) == want["size"]:
                 return True
         return False
 
