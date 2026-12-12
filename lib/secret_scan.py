@@ -34,8 +34,11 @@ A finding is never printed with its secret: only rule, file, commit and line, an
 whose secret field is not redacted fails the scan.
 
 The allowlist is project data kept outside the repository: --allow FILE, else $QARGI_CONF/secret-scan/PROJECT.allow, where PROJECT is
---project, else the name of the repository's directory (of DIR's repository in tree mode, else DIR's own name). A default file that does
-not exist is an empty allowlist; a FILE given with --allow that cannot be read is a fail. One entry a line; blank lines and lines whose
+--project, else the stored project of the repository ($QARGI_CONF/projects/PROJECT.json whose repo.path is the scanned repository: the same
+git common directory, so a linked worktree of it counts and a clone does not; in tree mode DIR's repository). With no stored project the
+allowlist is empty (fail closed: nothing is allowed), the JSON document's allowlist is null and a note on standard error says so; the name of
+the directory never chooses one. A default file that does not exist is an empty allowlist; a FILE given with --allow that cannot be read is a
+fail. One entry a line; blank lines and lines whose
 first non-blank character is # are skipped:
   key PATH SHA256:FINGERPRINT SHA256HEX   allows a finding of a private-key rule (PRIVATE_KEY_RULES) whose file is exactly PATH (a
                                           repository path, no glob), and only when the bytes of that file, the blob at the finding's commit
@@ -52,12 +55,14 @@ or a glob character, or a second entry of the same PATH or fingerprint makes the
 
 As a library (standard library only; lib/paths.py for the default location):
   scan(repo, range=None, commit=None, tree=None, allow_path=None, project=None) -> Result
-      exactly one of range ("A..B"), commit and tree; allow_path None is the default file of project (a missing default file is empty)
+      exactly one of range ("A..B"), commit and tree; allow_path None is the default file of project, else of the
+      stored project of the repository (project_of; none: an empty allowlist and a note); a missing default file is empty
   Result: .ok (True only for a pass), .status ("pass", "fail" or "usage"), .findings (the findings not allowed), .allowed (the findings
       allowed, each with .by "key" or "finding"), .reason (why a fail with no finding, or a usage error; "" otherwise), .commits (None in
       tree mode), .line() (the verdict line), .document() (the --json object), .exit_code() (0, 1 or 2)
   Finding: .rule, .file, .commit ("" in tree mode), .line, .fingerprint, .note (why a key entry did not allow it, or "")
-  default_allow_path(project), parse_allowlist(text) -> Allowlist (raises AllowlistError), project_of(repo, tree=None)
+  default_allow_path(project), parse_allowlist(text) -> Allowlist (raises AllowlistError), project_of(repo, tree=None) -> the stored project or None
+  Result.notes: what the command line prints on standard error (the allowlist chosen by no stored project)
 """
 import hashlib
 import json
@@ -117,6 +122,7 @@ class Result:
     def __init__(self, status, mode="", target="", commits=None, findings=(), allowed=(), reason="", allowlist=""):
         self.status, self.mode, self.target, self.commits = status, mode, target, commits
         self.findings, self.allowed, self.reason, self.allowlist = list(findings), list(allowed), reason, allowlist
+        self.notes = []
 
     @property
     def ok(self):
@@ -249,17 +255,38 @@ def _resolve(repo, rev):
     return sha
 
 
+def _common_dir(where):
+    """The real path of the git common directory of the repository around where (a linked worktree's is its main repository's), or None."""
+    r = subprocess.run(["git", "-C", where] + "rev-parse --path-format=absolute --git-common-dir".split(), capture_output=True, env=_git_env(),
+                       stdin=subprocess.DEVNULL)
+    out = r.stdout.decode("utf-8", "surrogateescape").strip()
+    return os.path.realpath(out) if r.returncode == 0 and out else None
+
+
 def project_of(repo, tree=None):
-    """The default project: the name of the repository's directory (in tree mode, of DIR's repository, else of DIR)."""
-    where = tree or repo
-    r = subprocess.run(["git", "-C", where] + "rev-parse --show-toplevel".split(), capture_output=True, env=_git_env(), stdin=subprocess.DEVNULL)
-    top = r.stdout.decode().strip() if r.returncode == 0 else ""
-    if not top and not tree:
-        r = subprocess.run(["git", "-C", where] + "rev-parse --absolute-git-dir".split(), capture_output=True, env=_git_env(), stdin=subprocess.DEVNULL)
-        gd = r.stdout.decode().strip() if r.returncode == 0 else ""
-        if gd:
-            top = gd[:-4] if gd.endswith("/.git") else (gd[:-4] if gd.endswith(".git") else gd)
-    return os.path.basename(os.path.abspath(top or where).rstrip("/"))
+    """The stored project of the repository (in tree mode, of DIR's repository): the one whose answers ($QARGI_CONF/projects/NAME.json) name, as
+    repo.path, a repository with the same git common directory. None when there is none (or DIR is in no repository), or when two projects
+    name it: the directory's name never chooses an allowlist."""
+    import paths
+    mine = _common_dir(tree or repo)
+    if not mine:
+        return None
+    d = os.path.join(paths.conf(), "projects")
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+    except OSError:
+        return None
+    found = []
+    for n in names:
+        try:
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                a = json.load(f)
+        except (OSError, ValueError):
+            continue
+        rp = (a.get("repo") or {}).get("path") if isinstance(a, dict) and isinstance(a.get("repo"), dict) else None
+        if isinstance(rp, str) and rp and os.path.isdir(os.path.expanduser(rp)) and _common_dir(os.path.expanduser(rp)) == mine:
+            found.append(n[:-5])
+    return found[0] if len(found) == 1 else None
 
 
 def _ssh_fingerprint(path):
@@ -301,14 +328,24 @@ def _scan(repo, mode, target, allow_path, project):
         tree = None
         if _git(repo, *"rev-parse --git-dir".split(), check=False).returncode != 0:
             raise _Usage("%s is not in a git repository" % repo)
-    if allow_path is None:
-        project = project or project_of(repo, tree)
+    note = ""
+    if allow_path is None and project is not None:
         if not PROJECT_RE.match(project):
             raise _Usage("%r cannot name a project's allowlist (letters, digits, . _ -; give --project or --allow)" % project)
         allow_path, required = default_allow_path(project), False
+    elif allow_path is None:
+        project = project_of(repo, tree)
+        if project:
+            allow_path, required = default_allow_path(project), False
+        else:
+            required = False
+            note = ("no stored project has the repository of %s, so the allowlist is empty and allows nothing (give --project PROJECT or --allow "
+                    "FILE)" % (tree or repo))
     else:
         required = True
     res = Result("fail", mode=mode, target=target, allowlist=allow_path)
+    if note:
+        res.notes.append(note)
     if mode == "range":
         m = re.match(r"^(.+?)\.\.(.+)$", target)
         if not m or m.group(1).endswith(".") or m.group(2).startswith("."):
@@ -331,7 +368,7 @@ def _scan(repo, mode, target, allow_path, project):
         res.reason = "gitleaks is not on PATH, so nothing was scanned (a scan that did not run fails)"
         return res
     try:
-        allow = load_allowlist(allow_path, required)
+        allow = load_allowlist(allow_path, required) if allow_path else Allowlist()
     except AllowlistError as e:
         res.reason = "allowlist: %s" % e
         return res
@@ -551,6 +588,8 @@ def main(argv):
     if res.status == "usage":
         print("%s\n%s" % (res.line(), USAGE), file=sys.stderr)
         return 2
+    for n in res.notes:
+        print("secret-scan: note: %s" % _printable(n), file=sys.stderr)
     if as_json:
         print(json.dumps(res.document(), indent=2, sort_keys=True))
     else:

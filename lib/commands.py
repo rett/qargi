@@ -2161,7 +2161,9 @@ COMMANDS = {
                  "and a pinned finding of one of them is not found again at the merge. A range or a commit that holds an octopus merge fails without a scan "
                  "(git shows no remerge diff for one). "
                  "The allowlist is project data kept outside the repository: --allow FILE, else CONF/secret-scan/PROJECT.allow, where PROJECT is --project, else the "
-                 "name of the repository's directory. A default file that does not exist is an empty allowlist; a FILE named with --allow must exist. One entry a "
+                 "stored project of the repository (the one whose repo.path is the scanned repository or a linked worktree of it; in tree mode DIR's "
+                 "repository). With no stored project the allowlist is empty, so nothing is allowed, and a note on standard error says so: the name of "
+                 "the directory never chooses an allowlist. A default file that does not exist is an empty allowlist; a FILE named with --allow must exist. One entry a "
                  "line, # comments: 'key PATH SHA256:FINGERPRINT SHA256HEX' allows a finding of the private-key rule in exactly that repository path, and only "
                  "when the bytes of the file (the blob at the finding's commit, or the file in DIR) hash to SHA256HEX and ssh-keygen -lf prints FINGERPRINT for "
                  "them, checked every time; each key entry is also checked when gitleaks finds nothing (it sees only the lines a commit adds, so a key changed in place "
@@ -2177,7 +2179,7 @@ COMMANDS = {
                  "directory that does not exist). It only reads: a member may run it; a member's guard refuses a write in CONF/secret-scan, so a member cannot allow its own finding."),
         "scripts": ["secret_scan.py"],
         "usage": [],
-        "opts": [opt("--project", "the project whose allowlist is read (default: the name of the repository's directory)", "PROJECT", "project"),
+        "opts": [opt("--project", "the project whose allowlist is read (default: the stored project of the repository; none: an empty allowlist)", "PROJECT", "project"),
                  opt("--range", "scan the commits of A..B, both resolved to commit ids first", "A..B"),
                  opt("--commit", "scan one commit", "REV"),
                  opt("--tree", "scan the files of a directory instead of commits", "DIR", "dir"),

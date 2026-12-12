@@ -42,6 +42,7 @@ class Base(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.t, ignore_errors=True)
         shutil.rmtree(os.path.join(self.conf, "secret-scan"), ignore_errors=True)
+        shutil.rmtree(os.path.join(self.conf, "projects"), ignore_errors=True)
 
     def git(self, *args):
         r = subprocess.run(["git"] + IDENT + ["-C", self.repo] + list(args), capture_output=True, text=True)
@@ -268,23 +269,52 @@ class Scan(Base):
         self.assertEqual(self.run_cli("--commit", head, "--allow", ok).returncode, 0)
 
     def test_the_default_allowlist_is_outside_the_repository_and_named_by_the_project(self):
+        """Without --project the allowlist is the stored project's (CONF/projects/NAME.json whose repo.path is the repository, a linked worktree of
+        it too), never the one the directory's name gives; with no stored project it is empty (fail closed) and a note on standard error says so."""
         self.put("conf.py", ("aws_key = '%s'\n" % token()).encode())
         head = self.commit("token")
         pin = "finding %s:conf.py:aws-access-token:1\n" % head
-        r = self.run_cli("--commit", head)                              # no file yet: an empty allowlist
-        self.assertEqual(r.returncode, 1)
-        self.put("proj.allow", pin.encode(), where=os.path.join(self.conf, "secret-scan"))
-        r = self.run_cli("--commit", head)                              # the repository's directory name, proj
+        allows = os.path.join(self.conf, "secret-scan")
+        self.put("proj.allow", pin.encode(), where=allows)           # the directory's name: never read without --project
+        r = self.run_cli("--commit", head)                              # no stored project: an empty allowlist, and a note
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("secret-scan: note: no stored project has the repository of %s, so the allowlist is empty and allows nothing" % self.repo, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail 1 commits, 0 allowed, 1 not allowed: aws-access-token conf.py %s 1" % head)
+        r = self.run_cli("--commit", head, "--json")
+        self.assertIsNone(json.loads(r.stdout)["allowlist"])
+        self.assertIn("secret-scan: note: no stored project", r.stderr)
+        self.assertIsNone(S.project_of(self.repo))
+        self.put("acme.json", json.dumps({"schema": 1, "project": "acme", "repo": {"path": self.repo}}).encode(), where=os.path.join(self.conf, "projects"))
+        self.put("other.json", json.dumps({"schema": 1, "project": "other", "repo": {"path": self.t}}).encode(), where=os.path.join(self.conf, "projects"))
+        self.assertEqual(S.project_of(self.repo), "acme")
+        r = self.run_cli("--commit", head)                              # the stored project acme, whose allowlist does not exist yet: empty
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(r.stderr, "")
+        self.put("acme.allow", pin.encode(), where=allows)
+        r = self.run_cli("--commit", head)
         self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 1 commits, 1 allowed"), r.stdout)
         r = self.run_cli("--commit", head, "--json")
-        self.assertEqual(json.loads(r.stdout)["allowlist"], os.path.join(self.conf, "secret-scan", "proj.allow"))
+        self.assertEqual(json.loads(r.stdout)["allowlist"], os.path.join(allows, "acme.allow"))
+        wt = os.path.join(self.t, "clone")                              # a linked worktree named clone: still acme's repository
+        self.git("worktree", "add", "-q", "--detach", wt, head)
+        r = self.run_cli("--commit", head, cwd=wt)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass 1 commits, 1 allowed"), r.stdout)
+        r = self.run_cli("--tree", wt)                                  # a tree in it: acme's allowlist, whose pin never matches in tree mode
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr, "")
         r = self.run_cli("--commit", head, "--project", "other")
         self.assertEqual(r.returncode, 1)
-        self.put("other.allow", b"nonsense\n", where=os.path.join(self.conf, "secret-scan"))
+        self.put("other.allow", b"nonsense\n", where=allows)
         r = self.run_cli("--commit", head, "--project", "other")
         self.assertIn("secret-scan fail: allowlist: ", r.stdout)
         self.assertEqual(self.run_cli("--commit", head, "--project", "../x").returncode, 2)
         self.assertEqual(S.default_allow_path("p"), os.path.join(self.conf, "secret-scan", "p.allow"))
+        # two stored projects that name the repository: no allowlist is guessed
+        self.put("twin.json", json.dumps({"repo": {"path": wt}}).encode(), where=os.path.join(self.conf, "projects"))
+        self.assertIsNone(S.project_of(self.repo))
+        r = self.run_cli("--commit", head)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("secret-scan: note: no stored project", r.stderr)
 
     def test_the_repositorys_gitleaks_files_and_inline_allows_allow_nothing(self):
         self.put("conf.py", ("aws_key = '%s'  # gitleaks:allow\n" % token()).encode())
