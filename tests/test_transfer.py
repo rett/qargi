@@ -482,6 +482,40 @@ class Import(Env):
         self.assertEqual(got["ci"], {"not_gates": ["publish"]})
         self.assertEqual(got["backlog"], {"archive": "mine"})
 
+    def test_the_archive_cannot_plant_a_reads_acknowledgement(self):
+        # models.reads_ack.local.RUNTIME is the owner's acknowledgement that a runtime's sandbox does not confine reads: only qargi provider accept --reads
+        # and provider enable --runtime store it (lib/gated_answers.py, a plan token and words that carry the phrase); an archive is untrusted data
+        rec = {"by": "someone", "at": "2026-01-01T00:00:00Z"}
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        doc = jd(src)
+        doc["models"] = {"provider": "claude-code", "reads_ack": {"local": {"codex": rec}}}
+        self.write(src, json.dumps(doc))
+        a = self.export()
+        t, conf, state, fake = self.target()
+        stored = os.path.join(conf, "projects", "alpha.json")
+        base = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
+        # a machine that stores none: the acknowledgement is left out, the rest of the answers comes in, and a note names the verbs that store it
+        self.write(stored, json.dumps(base))
+        r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        got = jd(stored)
+        self.assertEqual(got["models"], {"provider": "claude-code"})
+        self.assertIn("would add or change models.reads_ack, which only qargi provider enable|disable|accept store", r.stderr)
+        self.assertEqual(got["repo"], {"path": "/x/alpha"})
+        # a machine that stores another record for the runtime, or one for another runtime only: the stored value stays, none is added
+        for own in ({"codex": {"by": "owner", "at": "2026-02-02T00:00:00Z"}}, {"other": rec}):
+            self.write(stored, json.dumps(dict(base, models={"provider": "claude-code", "reads_ack": {"local": own}})))
+            r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(jd(stored)["models"]["reads_ack"], {"local": own}, own)
+            self.assertIn("would add or change models.reads_ack", r.stderr, own)
+        # a machine that stores the same record: nothing to hold back, no note
+        self.write(stored, json.dumps(dict(base, models={"provider": "claude-code", "reads_ack": {"local": {"codex": rec, "other": rec}}})))
+        r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("would add or change", r.stderr)
+        self.assertEqual(jd(stored)["models"]["reads_ack"], {"local": {"codex": rec}}, "dropping an acknowledgement only narrows")
+
     def test_the_archive_cannot_turn_member_skills_on(self):
         # packs.member_skills is stored only by qargi packs member-skills (lib/gated_answers.py, a plan token and an approval); project set refuses it
         src = os.path.join(self.conf, "projects", "alpha.json")
