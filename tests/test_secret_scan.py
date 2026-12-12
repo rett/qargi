@@ -37,11 +37,12 @@ def _stopwords():
 
 
 def generic(make):
-    """A value made now by make() that holds none of generic-api-key's stopwords, so the rule reports it wherever it stands."""
+    """A value made now by make() that starts with a letter or a digit (the value of generic-api-key does) and holds none of the rule's
+    stopwords, so the rule reports it wherever it stands."""
     words = _stopwords()
     while True:
         v = make()
-        if not any(w in v.lower() for w in words):
+        if v[:1].isalnum() and not any(w in v.lower() for w in words):
             return v
 
 
