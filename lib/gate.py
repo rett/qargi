@@ -196,10 +196,11 @@ def git_ok(cwd, *args, clone=False):
 
 
 class Repo:
-    """The real repository named by --repo (spec 2): its working tree (None when bare), its common git directory, its object directory, and a
-    read-only GitRepo of lib/check_record.py over it. Usage (exit 2, nothing written) for a repository with a graft file that is not
-    empty: a graft changes the parents git reads for a commit even with replace objects off, so the base and the trust set it would give
-    are not the stored commit's."""
+    """The real repository named by --repo (spec 2): its working tree (None when bare), its main working tree (main_top: the first entry of
+    git worktree list, beside the common git directory; None when the repository is bare; another directory than top when --repo is a
+    linked worktree), its common git directory, its object directory, and a read-only GitRepo of lib/check_record.py over it. Usage
+    (exit 2, nothing written) for a repository with a graft file that is not empty: a graft changes the parents git reads for a commit
+    even with replace objects off, so the base and the trust set it would give are not the stored commit's."""
 
     def __init__(self, path):
         if not path or not os.path.isdir(path):
@@ -219,6 +220,7 @@ class Repo:
         rc, out, err = git(self.path, 'rev-parse', '--path-format=absolute', '--git-path', 'objects')
         self.objects = os.path.normpath(out.decode('utf-8', 'surrogateescape').strip()) if rc == 0 and out.strip() \
             else os.path.join(self.common, 'objects')
+        self.main_top = self._main_worktree()
         self.source = self.top or self.common        # what the private clone is made from
         self.gr = CR.GitRepo(self.path)
         try:
@@ -229,6 +231,19 @@ class Repo:
             raise Usage('%s has a graft file that is not empty (%s): a graft changes the parents git reads for a commit, so this '
                         'repository cannot be gated; remove the graft file (git replace --convert-graft-file turns it into replace '
                         'refs, which the gate does not follow)' % (path, graft))
+
+    def _main_worktree(self):
+        """The main working tree, from the first entry of `git worktree list --porcelain -z` (git's own answer: the directory the common
+        git directory lies in), or None when that entry is bare. Usage when it cannot be listed: a step's view must hide it (it is a
+        protected path wherever it lies), so the gate does not run without knowing it."""
+        rc, out, err = git(self.path, 'worktree', 'list', '--porcelain', '-z')
+        first = out.split(b'\0\0', 1)[0].split(b'\0') if rc == 0 else []
+        if not first or not first[0].startswith(b'worktree ') or len(first[0]) <= len(b'worktree '):
+            why = (err or 'exit status %d' % rc) if rc else 'no main worktree in the list'
+            raise Usage('the worktrees of %s cannot be listed: %s' % (self.path, why))
+        if b'bare' in first[1:]:
+            return None
+        return os.path.normpath(os.fsdecode(first[0][len(b'worktree '):]))
 
     def commit(self, rev):
         c = self.gr.commit(rev) if rev and not rev.startswith('-') else None
@@ -504,7 +519,7 @@ class Gate:
         refuse_gitlinks(self.repo, self.tree)
         self.ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
         root = CR.private_root(o.get('--private-root'))
-        self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.common])
+        self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.main_top, self.repo.common])
         self.priv = CR.make_private(root, o['--checks'], o.get('--pin', []))
         # spec 6.1 step 3: the configuration
         self.keyfile = CR.key_path(o.get('--key'), default=default_key())
@@ -526,8 +541,8 @@ class Gate:
         self.trust.require_profile(self.profile['id'], self.profile_sha)
         self.xdg = os.environ.get('XDG_RUNTIME_DIR') or None
         self.protected = GS.protected_paths(key_file=self.keyfile, ledger=self.ledger_root, profiles_dir=self.profiles_dir,
-                                            private_dir=self.priv.dir, repo_worktree=self.repo.top, common_git_dir=self.repo.common,
-                                            xdg_runtime_dir=self.xdg, state_dirs=GS.qargi_state_dirs())
+                                            private_dir=self.priv.dir, repo_worktree=self.repo.top, main_worktree=self.repo.main_top,
+                                            common_git_dir=self.repo.common, xdg_runtime_dir=self.xdg, state_dirs=GS.qargi_state_dirs())
         GS.check_bind_paths(self.profile, os.environ.get('HOME'), self.protected, self.xdg or '')
         GS.check_binds_exist(self.profile)
         GS.refuse_root(self.profile)
@@ -925,7 +940,7 @@ def verb_check(o):
     _, tree, parents = repo.subject(commit)
     base = parents[0] if parents else None
     ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
-    root = CR.check_private_root(CR.private_root(o.get('--private-root')), [ledger_root, repo.top, repo.common])
+    root = CR.check_private_root(CR.private_root(o.get('--private-root')), [ledger_root, repo.top, repo.main_top, repo.common])
     priv = CR.make_private(root, o['--checks'], o.get('--pin', []))
     try:
         d = CR.trust_dir(o.get('--trust'))

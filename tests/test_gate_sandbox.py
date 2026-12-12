@@ -368,6 +368,68 @@ class RunChecks(unittest.TestCase):
         self.assertTrue(why, why)
 
 
+class LinkedWorktree(unittest.TestCase):
+    """--repo a linked worktree (L6): the main working tree beside the common git directory is a protected path, hidden in the view by a
+    tmpfs of its own wherever it lies, and no bind may lie inside it. gate.Repo finds it with git worktree list; a bare main has none."""
+
+    def setUp(self):
+        self.d = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d)
+        self.main, self.wt = os.path.join(self.d, "main"), os.path.join(self.d, "wt")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null"]
+        subprocess.run(git + ["init", "-q", self.main], check=True)
+        subprocess.run(git + ["-C", self.main, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+        subprocess.run(git + ["-C", self.main, "worktree", "add", "-q", "--detach", self.wt], check=True)
+        self.bare, self.bwt = os.path.join(self.d, "bare.git"), os.path.join(self.d, "bwt")
+        subprocess.run(git + ["clone", "-q", "--bare", self.main, self.bare], check=True)
+        subprocess.run(git + ["-C", self.bare, "worktree", "add", "-q", "--detach", self.bwt], check=True)
+        for n in ("home", "priv/clone/.git", "priv/home", "priv/tmp", "priv/pins"):
+            os.makedirs(os.path.join(self.d, n))
+        import gate
+        self.gate = gate
+
+    def test_repo_finds_the_main_working_tree(self):
+        r = self.gate.Repo(self.wt)
+        self.assertEqual((r.top, r.main_top, r.common), (self.wt, self.main, os.path.join(self.main, ".git")))
+        r = self.gate.Repo(self.main)
+        self.assertEqual((r.top, r.main_top), (self.main, self.main))
+        r = self.gate.Repo(self.bwt)
+        self.assertEqual((r.top, r.main_top, r.common), (self.bwt, None, self.bare))
+        self.assertIsNone(self.gate.Repo(self.bare).main_top)
+
+    def protected(self, main_worktree):
+        return G.protected_paths(private_dir=os.path.join(self.d, "priv"), repo_worktree=self.wt, common_git_dir=os.path.join(self.main, ".git"),
+                                 main_worktree=main_worktree)
+
+    def test_the_main_working_tree_is_protected(self):
+        prot = self.protected(self.main)
+        self.assertIn(self.main, prot)
+        os.makedirs(os.path.join(self.main, "tool"))
+        with self.assertRaises(G.Refused) as c:
+            G.check_bind_paths(G.parse_profile(prof(binds=[("ro", os.path.join(self.main, "tool"))])), os.path.join(self.d, "home"), prot)
+        self.assertIn("protected path %s" % self.main, str(c.exception))
+        self.assertEqual(self.protected(self.wt), self.protected(None))           # not a linked worktree: nothing more
+
+    def test_the_view_hides_it_wherever_it_lies(self):
+        """With no shared area and no home above it (mocked: where the test directory lies would otherwise hide it), the main working
+        tree gets a tmpfs of its own; without main_worktree it would stay visible."""
+        priv = os.path.join(self.d, "priv")
+        pw = mock.Mock(pw_dir=os.path.join(self.d, "home"))
+
+        def hidden(main_worktree):
+            view = G.View(os.path.join(priv, "clone"), os.path.join(priv, "home"), os.path.join(priv, "tmp"), os.path.join(priv, "pins"),
+                          protected=self.protected(main_worktree), home=os.path.join(self.d, "home"), xdg_runtime_dir="")
+            with mock.patch.object(G, "SHARED_TMP", ()), mock.patch.object(G.pwd, "getpwuid", return_value=pw):
+                return G._hidden_areas(view), G.bwrap_argv("/usr/bin/bwrap", G.parse_profile(prof()), view, ["cmd"])
+        areas, argv = hidden(self.main)
+        self.assertIn(self.main, areas)
+        self.assertIn(self.wt, areas)
+        i = argv.index(self.main)
+        self.assertEqual(argv[i - 1], "--tmpfs")
+        areas, _ = hidden(None)
+        self.assertFalse(any(self.main == a or G.inside(self.main, a) for a in areas), areas)
+
+
 class Environment(unittest.TestCase):
     def test_the_allowlist(self):
         p = G.parse_profile(prof(passed=["Y", "Z"], sets=[("LANG", "C"), ("X", "1")]))

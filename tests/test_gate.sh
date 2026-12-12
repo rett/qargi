@@ -209,6 +209,21 @@ run std check --commit "$S1" --checks "$T/abort"
 run runner --commit "$S1" --checks "$T/abort" --sandbox none
 { [ "$RC" = 0 ] && word pass && [ -f "$kd/0003.pass.json" ]; } && ok "the next run of the key passes" || { no "run after the planted error (rc=$RC)"; shown; }
 
+# --- 9e. --repo a linked worktree: the run passes, and the main working tree beside the common git directory is a protected path
+# wherever it lies, so a profile that binds a directory inside it is refused (exit 2, nothing written) before any probe of the sandbox
+WT=$T/wt
+g worktree add -q --detach "$WT" "$S1"
+run gate run --repo "$WT" --ledger "$T/LW" --private-root "$PR" --key "$KEY" --profiles "$P" --commit "$S1" --checks "$T/pass" --sandbox none
+{ [ "$RC" = 0 ] && word pass && [[ $LAST == *" tree=$TREE_S1 base=$B0 "* ]]; } && ok "a run with --repo a linked worktree passes" || { no "run in a linked worktree (rc=$RC)"; shown; }
+mkdir -p "$R/bindme" "$T/trust2"
+SHA_WB=$(python3 -I "$CRD/profile.py" write wb --dir "$P" --bind "ro:$R/bindme")
+cp "$R/.check-record/allowed_signers" "$R/.check-record/envs" "$T/trust2/"
+printf 'none %s\ndefault %s\nwb %s\n' "$SHA_NONE" "$SHA_DEFAULT" "$SHA_WB" > "$T/trust2/sandbox_profiles"
+run gate run --repo "$WT" --ledger "$T/LW2" --private-root "$PR" --key "$KEY" --profiles "$P" --trust "$T/trust2" --commit "$S1" --checks "$T/pass" --sandbox wb
+{ [ "$RC" = 2 ] && grep -q "lies inside the protected path .*/r$" "$T/e" && [ ! -e "$T/LW2" ]; } \
+  && ok "the main working tree of a linked worktree is protected: a bind inside it is refused, exit 2, nothing written" || { no "bind inside the main working tree (rc=$RC)"; shown; }
+g worktree remove --force "$WT"; rm -rf "$R/bindme" "$P/wb.json"
+
 # --- 10. sandboxed runs, where unprivileged namespaces work
 if command -v bwrap >/dev/null && bwrap --unshare-user --unshare-pid --dev-bind / / true 2>/dev/null; then
   run runner --commit "$S1" --checks "$T/other" --sandbox default

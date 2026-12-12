@@ -78,7 +78,7 @@ Those checks run git outside the sandbox, with the gate's rights, in a working t
 Under every profile but `none` a step runs in bubblewrap, in new user, mount, pid and network namespaces, and sees this:
 
 - `/` read-only, a new `/proc` and a minimal `/dev`.
-- An empty tmpfs over `$HOME`, `/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/var/run`, `/run/user` and `$XDG_RUNTIME_DIR` (when set), and over the signing key's directory, the ledger, the profiles directory, qargi's state and configuration, the private directory and the repository's working tree and git directory. Only the paths a profile lists in `expose` come back, read-only.
+- An empty tmpfs over `$HOME`, `/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/var/run`, `/run/user` and `$XDG_RUNTIME_DIR` (when set), and over the signing key's directory, the ledger, the profiles directory, qargi's state and configuration, the private directory and the repository's working tree and git directory, wherever each lies. When `--repo` is a linked worktree, the main working tree beside the common git directory is hidden as well. Only the paths a profile lists in `expose` come back, read-only.
 - The repository's object directories, read-only, and the private clone: its working tree writable and its `.git` read-only.
 - The run's private `HOME` and `TMPDIR`, the pins read-only at `$GATE_PINS`, and the profile's `ro` and `overlay` binds.
 
