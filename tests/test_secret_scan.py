@@ -29,6 +29,33 @@ def token():
     return "AKIA" + "".join(random.SystemRandom().choice(string.ascii_uppercase + "234567") for _ in range(16))
 
 
+def _stopwords():
+    import tomllib
+    with open(S.RULES, "rb") as f:
+        rule = [r for r in tomllib.load(f)["rules"] if r["id"] == "generic-api-key"][0]
+    return [w for a in rule["allowlists"] for w in a.get("stopwords", [])]
+
+
+def generic(make):
+    """A value made now by make() that holds none of generic-api-key's stopwords, so the rule reports it wherever it stands."""
+    words = _stopwords()
+    while True:
+        v = make()
+        if not any(w in v.lower() for w in words):
+            return v
+
+
+def h1():
+    """The h1: field of a Go checksum line made now: the base64 of 32 random bytes (44 characters, its last the one = of padding)."""
+    import base64
+    return "h1:" + generic(lambda: base64.b64encode(os.urandom(32)).decode())
+
+
+def api_value():
+    """A generic secret value made now: 32 random letters and digits."""
+    return generic(lambda: "".join(random.SystemRandom().choice(string.ascii_letters + string.digits) for _ in range(32)))
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())
@@ -457,9 +484,58 @@ class Scan(Base):
                 self.assertIn("private-key %s %s 1" % (n, commit), last, (args, n))
             self.assertNotIn(key.decode().splitlines()[1], r.stdout + r.stderr)
 
+    def test_a_go_checksum_line_passes_only_in_a_go_sum(self):
+        """The owner's exact-shape exception (2026-12-12): generic-api-key reads a Go checksum line whose module path ends in a key-like word as
+        a key with a value, and the rules ignore a line that is exactly MODULE VERSION[/go.mod] h1:HASH in a file named go.sum, in any directory,
+        and nothing else. Such lines pass in tree, commit and range mode, a line added in the middle of a go.sum included; a private key, a
+        generic key=value secret and a checksum line with anything after it in a go.sum still fail; the same checksum lines in a file of any
+        other name are still reported by the rule."""
+        mods = ("github.com/example/credentials", "example.com/x/apikey", "golang.org/x/oauth2token")
+        sums = lambda: "".join("%s v1.4.2 %s\n%s v1.4.2/go.mod %s\n%s v0.0.0-20200101000000-abcdef123456+incompatible %s\n"
+                               % (m, h1(), m, h1(), m, h1()) for m in mods).encode()
+        self.put("go.sum", sums())
+        self.put("tools/sub/go.sum", sums())
+        first = self.commit("go.sum")
+        with open(os.path.join(self.repo, "go.sum"), "rb") as f:
+            old = f.read().splitlines(keepends=True)
+        self.put("go.sum", b"".join(old[:2]) + b"github.com/example/token v2.0.1 " + h1().encode() + b"\n" + b"".join(old[2:]))
+        head = self.commit("a line in the middle")
+        for args in (["--tree", self.repo], ["--commit", first], ["--commit", head], ["--range", "%s..%s" % (self.base, head)]):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 0, (args, r.stdout, r.stderr))
+            self.assertTrue(r.stdout.splitlines()[-1].startswith("secret-scan pass "), (args, r.stdout))
+        # a private key, a generic secret and a checksum line with more on it, in a go.sum: still found
+        key, _ = self.keypair()
+        tail = "github.com/example/credentials v1.4.3 %s // indirect\n" % h1()
+        self.put("go.sum", b"".join(old) + ("api_key = \"%s\"\n" % api_value()).encode() + tail.encode() + key)
+        leak = self.commit("secrets in go.sum")
+        n = len(old)
+        want = ["generic-api-key go.sum %%s %d" % (n + 1), "generic-api-key go.sum %%s %d" % (n + 2), "private-key go.sum %%s %d" % (n + 3)]
+        for args, commit in ((["--tree", self.repo], "-"), (["--commit", leak], leak), (["--range", "%s..%s" % (head, leak)], leak)):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
+            last = r.stdout.splitlines()[-1]
+            self.assertIn(" 3 not allowed: ", last, args)
+            for w in want:
+                self.assertIn(w % commit, last, args)
+            self.assertNotIn(key.decode().splitlines()[1], r.stdout + r.stderr)
+        # the same checksum lines in a file of another name: the exception does not hold there
+        self.put("go.sum", b"".join(old))
+        for name in ("deps.txt", "notgo.sum", "go.sum.orig", "vendor/go.sums"):
+            self.put(name, b"github.com/example/credentials v1.4.2 " + h1().encode() + b"\n")
+        other = self.commit("checksum lines elsewhere")
+        for args, commit in ((["--tree", self.repo], "-"), (["--commit", other], other), (["--range", "%s..%s" % (leak, other)], other)):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
+            last = r.stdout.splitlines()[-1]
+            self.assertIn(" 4 not allowed: ", last, args)
+            for name in ("deps.txt", "notgo.sum", "go.sum.orig", "vendor/go.sums"):
+                self.assertIn("generic-api-key %s %s 1" % (name, commit), last, (args, name))
+
     def test_the_rules_are_the_pinned_default_without_its_allowlists(self):
-        """RULES is the default configuration of GITLEAKS_VERSION with no global allowlist, no per-rule allowlist by path and only the per-rule
-        allowlists the file names as kept; it holds no match of its own rules; one that cannot be read fails the scan."""
+        """RULES is the default configuration of GITLEAKS_VERSION with no global allowlist, no per-rule allowlist by path but the one go.sum
+        exception of generic-api-key (an anchored line shape in a file named go.sum, both required) and only the per-rule allowlists the file
+        names as kept; it holds no match of its own rules; one that cannot be read fails the scan."""
         import tomllib
         with open(S.RULES, "rb") as f:
             text = f.read()
@@ -473,9 +549,14 @@ class Scan(Base):
         self.assertTrue({"private-key", "aws-access-token", "github-pat", "generic-api-key"} <= set(ids))
         kept = {r["id"] for r in conf["rules"] if r.get("allowlists")}
         self.assertEqual(kept, {"aws-access-token", "gcp-api-key", "generic-api-key", "kubernetes-secret-yaml", "nuget-config-password"})
-        for r in conf["rules"]:
-            for a in r.get("allowlists", []):
-                self.assertNotIn("paths", a, r["id"])
+        by_path = [(r["id"], a) for r in conf["rules"] for a in r.get("allowlists", []) if "paths" in a]
+        self.assertEqual(len(by_path), 1, "only the go.sum exception names a path")   # the owner's exact-shape exception, nothing broader
+        rid, a = by_path[0]
+        self.assertEqual((rid, a.get("condition"), a["paths"], a.get("regexTarget")),
+                         ("generic-api-key", "AND", [r"(?:^|/)go\.sum$"], "line"))
+        self.assertEqual(len(a["regexes"]), 1)
+        self.assertNotIn("stopwords", a)
+        self.assertTrue(a["regexes"][0].startswith("^") and a["regexes"][0].endswith("$"), "the checksum shape is anchored at both ends")
         tree = os.path.join(self.t, "rules")
         self.put("gitleaks.toml", text, where=tree)
         r = self.run_cli("--tree", tree)

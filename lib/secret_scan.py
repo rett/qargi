@@ -17,7 +17,8 @@ a project name that cannot be a file name). A scan that did not run is a fail, n
 The scan. gitleaks runs in a private temporary directory (mode 700, removed afterwards) with --redact=100 always, a JSON report in that
 directory, the rules of lib/secret-scan/gitleaks.toml only (RULES: the default rules of the gitleaks release qargi requires, GITLEAKS_VERSION,
 with gitleaks' global allowlist and the per-rule allowlists that allow by path or by an open pattern removed, so no lock file, image, vendored
-directory or value shape is skipped; the file says what was kept and why. It is copied into that directory and given with --config, never
+directory or value shape is skipped; the file says what was kept and why, and the one shape it adds: generic-api-key ignores a line that is
+exactly a Go checksum line, MODULE VERSION[/go.mod] h1:HASH, in a file named go.sum, and nothing else. It is copied into that directory and given with --config, never
 extended, so a .gitleaks.toml of the repository, GITLEAKS_CONFIG and the built-in default are never read; a rules file that cannot be read
 fails the scan), --ignore-gitleaks-allow (an inline gitleaks:allow comment allows nothing), an empty --gitleaks-ignore-path,
 and every GIT_* and GITLEAKS_* variable removed (git reads no global or system configuration); every git the scan runs, gitleaks' own
