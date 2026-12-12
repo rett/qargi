@@ -78,7 +78,7 @@
 27 bash tests/test_release_assets.sh
 21 bash tests/test_release_after_steps.sh
 40 python3 tests/test_home.py
-48 bash tests/test_review.sh apply
+339 bash tests/test_review.sh apply
 41 bash tests/test_review.sh author
 62 bash tests/test_review.sh scrub
 54 bash tests/test_review.sh project

@@ -49,6 +49,15 @@ class Base(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()
 
+    def git_replacing(self, *args):
+        """git as a plain user runs it, with replace refs on whatever the caller's environment says: GIT_NO_REPLACE_OBJECTS dropped (qargi
+        feature verify sets it for the whole suite, and git cannot turn it back on from the command line) and core.useReplaceRefs=true."""
+        env = {k: v for k, v in os.environ.items() if k != "GIT_NO_REPLACE_OBJECTS"}
+        r = subprocess.run(["git", "-c", "core.useReplaceRefs=true"] + IDENT + ["-C", self.repo] + list(args), capture_output=True, text=True,
+                           env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
     def put(self, path, data, where=None):
         full = os.path.join(where or self.repo, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -73,8 +82,8 @@ class Base(unittest.TestCase):
     def allow(self, text, name="allow.txt"):
         return self.put(name, text.encode(), where=self.t)
 
-    def run_cli(self, *args, env=None, cwd=None):
-        e = dict(os.environ, **(env or {}))
+    def run_cli(self, *args, env=None, cwd=None, drop=()):
+        e = {k: v for k, v in dict(os.environ, **(env or {})).items() if k not in drop}
         return subprocess.run([BIN, "secret-scan"] + list(args), capture_output=True, text=True, cwd=cwd or self.repo, env=e,
                               stdin=subprocess.DEVNULL)
 
@@ -409,7 +418,9 @@ class Scan(Base):
     def test_a_replace_ref_does_not_hide_an_octopus_merge(self):
         """The case of the second sign-off review (N2): an octopus merge that adds a key, with git replace pointing it at a merge of two parents
         of the same tree. The octopus check read the replacement and found no octopus, gitleaks read the stored octopus (no remerge diff), and
-        the scan passed. Every git of the scan reads with replace refs off, so the octopus is refused in range and commit mode."""
+        the scan passed. Every git of the scan reads with replace refs off, so the octopus is refused in range and commit mode. Plain git and the
+        scan both run with replace refs on in the caller's environment (no GIT_NO_REPLACE_OBJECTS, which the suite may set), so the scan is
+        shown to turn them off itself."""
         key, _ = self.keypair()
         for b in ("o1", "o2", "o3"):
             self.git("checkout", "-q", "-b", b, self.base)
@@ -421,9 +432,9 @@ class Scan(Base):
         octo = self.commit("octopus with a key")
         fake = self.git("commit-tree", octo + "^{tree}", "-p", octo + "^1", "-p", octo + "^2", "-m", "two parents")
         self.git("replace", octo, fake)
-        self.assertEqual(len(self.git("rev-list", "--parents", "-n", "1", octo).split()), 3, "git shows the replacement")
+        self.assertEqual(len(self.git_replacing("rev-list", "--parents", "-n", "1", octo).split()), 3, "git shows the replacement")
         for args in (["--range", "%s..o3" % self.base], ["--commit", "o3"]):
-            r = self.run_cli(*args)
+            r = self.run_cli(*args, drop=("GIT_NO_REPLACE_OBJECTS",))
             self.assertEqual(r.returncode, 1, (args, r.stdout))
             self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail: 1 octopus merge(s) (%s), whose own changes git shows no remerge diff of, so "
                              "what only they add cannot be scanned; nothing was scanned" % octo[:12], args)
