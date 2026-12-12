@@ -139,6 +139,13 @@ o1=$(rev "$O" develop); d1=$(rev "$R" develop)
 [ "$(sb found "$o1" "$d1" develop)" = "$p0" ] && [ -z "$(sb found "$o1" "$d1")" ] \
   && ok "secret_scan_base asks the push address for the branch it is given, and gives the whole history without one" || no "secret_scan_base with pushurl: '$(sb found "$o1" "$d1" develop)' '$(sb found "$o1" "$d1")' want $p0"
 git -C "$R" config --unset remote.origin.pushurl
+# a second url and no pushurl (git remote set-url --add): the push goes to both and the fetch address is the first only, so both are asked and
+# the range starts where both have develop (the second's tip, which the first's descends from), not at the first's tip
+git -C "$R" remote set-url --add origin "$P"
+[ "$(sb found "$o1" "$d1" develop)" = "$p0" ] && [ -z "$(sb found "$o1" "$d1")" ] \
+  && ok "secret_scan_base with a second url asks both urls for the branch (the start both have), and gives the whole history without one" \
+  || no "secret_scan_base with a second url: '$(sb found "$o1" "$d1" develop)' want $p0"
+git -C "$R" remote set-url --delete origin "$P"
 [ "$(sb found "$o1" "$d1" develop)" = "$o1" ] && [ "$(sb found "$o1" "$d1")" = "$o1" ] && [ "$(sb absent '' "$d1")" = "$d1" ] \
   && ok "and without a push address of its own it is the tip origin has, else the branch before the merge, as before" || no "secret_scan_base without pushurl"
 
