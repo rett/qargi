@@ -361,8 +361,8 @@ def _scan(repo, mode, target, allow_path, project):
     else:
         revs, octopus = [], []
     if mode != "tree":   # the octopus merges among the scanned commits: git shows no remerge diff for them
-        walk = [log_opts] if mode == "range" else ["--no-walk", c]
-        octopus = _git(repo, *"rev-list --min-parents=3".split(), *walk).stdout.decode().split()
+        walk = ("rev-list --min-parents=3 " + (log_opts if mode == "range" else "--no-walk " + c)).split()
+        octopus = _git(repo, *walk).stdout.decode().split()
     gitleaks = shutil.which("gitleaks")
     if not gitleaks:
         res.reason = "gitleaks is not on PATH, so nothing was scanned (a scan that did not run fails)"
