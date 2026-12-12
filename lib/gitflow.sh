@@ -310,18 +310,20 @@ remote_tip() {
   RTIP=$(printf '%s\n' "$out" | awk -v r="refs/heads/$1" '$2 == r {print $1; exit}')
   if [ -n "$RTIP" ]; then RSTATE=found; else RSTATE=absent; fi
 }
-# origin_push_differs -> 0 when a push to origin goes elsewhere than its fetch: the push addresses (git remote get-url --push --all origin:
-# remote.origin.pushurl, url.X.pushInsteadOf) are not its fetch addresses (git remote get-url --all origin), as sets; 1 when they are, or without an origin.
+# origin_push_differs -> 0 when a push to origin goes elsewhere than its fetch: the push addresses (git remote get-url --push --all origin, every
+# address git push sends to: remote.origin.pushurl, url.X.pushInsteadOf, else every remote.origin.url) are not exactly the one fetch address (git
+# remote get-url origin: the first remote.origin.url, the only one git fetch and git ls-remote ask). An origin with a second url and no pushurl
+# (git remote set-url --add) pushes to both and is asked at the first only, so it differs. 1 when they are the same, or without an origin.
 origin_push_differs() {
   local f p
   g remote get-url origin >/dev/null 2>&1 || return 1
-  f=$(g remote get-url --all origin 2>/dev/null | LC_ALL=C sort -u); p=$(g remote get-url --push --all origin 2>/dev/null | LC_ALL=C sort -u)
+  f=$(g remote get-url origin 2>/dev/null); p=$(g remote get-url --push --all origin 2>/dev/null | LC_ALL=C sort -u)
   [ "$f" != "$p" ]
 }
 # push_tip BRANCH -> RSTATE, RTIP and RWHY as remote_tip sets them, for the repositories a push to origin goes to. When origin pushes where it fetches
 # (origin_push_differs fails), it is remote_tip. Otherwise each push address is asked live (git ls-remote, bounded like remote_tip) through a remote that
 # only that command knows, defined in the environment of a subshell (GIT_CONFIG_COUNT, set with export), so the address and its credentials are in no
-# process's argument list; the fetch address is not asked, since the push does not go there. RSTATE is found when every push address has
+# process's argument list; the fetch address is asked only when it is a push address too (a second url), since the push goes nowhere else. RSTATE is found when every push address has
 # refs/heads/BRANCH, and RTIP is then the tip they agree on, else their common ancestor (git merge-base --octopus) when this repository has every tip
 # (else a tip it lacks, which the caller does not find here): nothing reachable from RTIP is sent to any of them. absent when one has no BRANCH, or
 # their tips have no common ancestor; unchecked (RWHY) when one cannot be asked: no answer, an error, or url.X.insteadOf rewriting the address once
@@ -1296,10 +1298,13 @@ merge_draft_gate() {
   REFUSE_MORE=''
 }
 
-# secret_scan_base TIP_STATE TIP BEFORE [BRANCH] -> the first commit of the range a finish scans for a branch it pushes: the tip origin has (TIP_STATE found, asked
-# live with remote_tip right before, never fetched), when this repository has it; else BEFORE, the branch here before the merge (no origin, origin has
-# no such branch, or its tip is not here, when the push that would follow is refused anyway because origin holds a commit the merge does not).
-# When origin pushes elsewhere than it fetches (origin_push_differs: remote.origin.pushurl, url.X.pushInsteadOf), the tip the fetch address reports
+# secret_scan_base TIP_STATE TIP BEFORE [BRANCH [NEW]] -> the first commit of the range a finish scans for a branch it pushes, the new tip NEW: the tip
+# origin has (TIP_STATE found, asked live with remote_tip right before, never fetched), when this repository has it; BEFORE, the branch here before the
+# merge, when its tip is not here (the push that would follow is refused anyway, because origin holds a commit the merge does not) or there is no origin.
+# When origin has no such branch (absent) the push creates it with every commit of NEW that origin has on no ref, not only the merge: the start is
+# then sent_base NEW, from the refs origin has, asked live (empty without NEW). When origin cannot be asked (unchecked) what it has cannot be known,
+# and the start is empty. An empty start makes the range the whole history of NEW (secret_scan_check), a superset of what the push sends.
+# When origin pushes elsewhere than it fetches (origin_push_differs: remote.origin.pushurl, url.X.pushInsteadOf, a second url), the tip the fetch address reports
 # says nothing of the repository the push goes to: with BRANCH the tip is asked there (push_tip) and used when every push address has it and this
 # repository has it; otherwise (no BRANCH, or a push address that lacks the branch or cannot be asked) it is empty, so the range is the whole
 # history of the new tip (secret_scan_check), a superset of what the push sends.
@@ -1310,7 +1315,31 @@ secret_scan_base() {
     if [ "$RSTATE" = found ] && g cat-file -e "$RTIP^{commit}" 2>/dev/null; then printf '%s\n' "$RTIP"; else printf '\n'; fi
     return 0
   fi
-  if [ "$1" = found ] && g cat-file -e "$2^{commit}" 2>/dev/null; then printf '%s\n' "$2"; else printf '%s\n' "$3"; fi
+  case $1 in
+    found) if g cat-file -e "$2^{commit}" 2>/dev/null; then printf '%s\n' "$2"; else printf '%s\n' "$3"; fi;;
+    absent) sent_base "${5:-}";;
+    none) printf '%s\n' "$3";;
+    *) printf '\n';;
+  esac
+}
+# sent_base TIP -> the start of a range that holds every commit a push of TIP to origin sends, for a branch origin does not have: origin is asked live
+# (git ls-remote origin, bounded like remote_tip) for every ref it has. Of those whose commit is here, git merge-base --all TIP REF... gives the best
+# common ancestors of TIP and any of them, each of which origin has with its whole history, and the one that leaves the fewest commits to TIP is
+# printed: a push sends no commit that a ref of origin reaches, so the range is a superset of what it sends. Empty, the whole history of TIP, when
+# there is no TIP, origin cannot be asked, or none of its refs is here and shares history with TIP. Replace objects are off, as in the scan.
+sent_base() {
+  local out sha n least='' best=''
+  local -a have=()
+  { [ -n "${1:-}" ] && command -v timeout >/dev/null 2>&1; } || { printf '\n'; return 0; }
+  out=$(GIT_TERMINAL_PROMPT=0 timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote origin 2>/dev/null </dev/null) || { printf '\n'; return 0; }
+  mapfile -t have < <(printf '%s\n' "$out" | awk '$1 ~ /^[0-9a-f]+$/ {print $1}' | LC_ALL=C sort -u \
+                      | GIT_NO_REPLACE_OBJECTS=1 g cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "commit" {print $1}')
+  [ "${#have[@]}" -gt 0 ] || { printf '\n'; return 0; }
+  while read -r sha; do
+    n=$(GIT_NO_REPLACE_OBJECTS=1 g rev-list --count "$sha..$1" 2>/dev/null) || continue
+    if [ -z "$least" ] || [ "$n" -lt "$least" ]; then least=$n best=$sha; fi
+  done < <(GIT_NO_REPLACE_OBJECTS=1 g merge-base --all "$1" "${have[@]}" 2>/dev/null)
+  printf '%s\n' "$best"
 }
 # secret_scan_gate VERB LEFT BRANCH=A..B... -> refuses (finish-secret-scan, exit 1) unless the secret scan of each range passes: qargi secret-scan
 # (lib/secret_scan.py over gitleaks, with the project's allowlist, $QARGI_CONF/secret-scan/PROJ.allow) of A..B, the commits the finish is about to put
@@ -1323,7 +1352,7 @@ secret_scan_base() {
 secret_scan_gate() { secret_scan_check finish-secret-scan "$@"; }
 # push_scan_range BRANCH TIP FALLBACK... -> PSR, the range push_secret_scan scans for a push of TIP to BRANCH on origin: from the tip origin has for
 # BRANCH, asked live (push_tip, never fetched) where the push goes: at the push addresses when origin has a push address that is not its fetch address
-# (remote.origin.pushurl, url.X.pushInsteadOf), else at origin. That tip is used when this repository has that commit; else origin's tip of the first
+# (remote.origin.pushurl, url.X.pushInsteadOf, a second url), else at origin. That tip is used when this repository has that commit; else origin's tip of the first
 # FALLBACK (the branch BRANCH was cut from: develop for a feature, master for a release or a hotfix) that this repository has, asked the same way; else
 # the whole history of TIP (..TIP: origin has none of the branches, their tips are not here, or a push address cannot be asked). Each is a superset of
 # what the push sends, which is every commit of TIP that the repository pushed to has on no ref. RSTATE, RTIP and RWHY of the caller are left as they were.

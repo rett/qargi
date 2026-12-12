@@ -17,7 +17,8 @@ a project name that cannot be a file name). A scan that did not run is a fail, n
 The scan. gitleaks runs in a private temporary directory (mode 700, removed afterwards) with --redact=100 always, a JSON report in that
 directory, the rules of lib/secret-scan/gitleaks.toml only (RULES: the default rules of the gitleaks release qargi requires, GITLEAKS_VERSION,
 with gitleaks' global allowlist and the per-rule allowlists that allow by path or by an open pattern removed, so no lock file, image, vendored
-directory or value shape is skipped; the file says what was kept and why. It is copied into that directory and given with --config, never
+directory or value shape is skipped; the file says what was kept and why, and the one shape it adds: generic-api-key ignores a line that is
+exactly a Go checksum line, MODULE VERSION[/go.mod] h1:HASH, in a file named go.sum, and nothing else. It is copied into that directory and given with --config, never
 extended, so a .gitleaks.toml of the repository, GITLEAKS_CONFIG and the built-in default are never read; a rules file that cannot be read
 fails the scan), --ignore-gitleaks-allow (an inline gitleaks:allow comment allows nothing), an empty --gitleaks-ignore-path,
 and every GIT_* and GITLEAKS_* variable removed (git reads no global or system configuration); every git the scan runs, gitleaks' own
@@ -28,11 +29,14 @@ configuration of the repository takes part, with the log options --text --no-tex
 commit fails the scan in its own words, since gitleaks only logs a git log that fails, on standard error, and reports nothing found with
 exit 0. For the same reason anything gitleaks writes on standard error (it is run with --log-level=error, and a clean run writes nothing
 there) fails the scan, in every mode. A tree (--tree DIR) is scanned in place, from DIR; gitleaks reads a .gitleaksignore at the top of the scanned
-directory whatever it is told, so a tree that has one fails without a scan (and fails when one appears during the scan). A merge commit
+directory whatever it is told, so a tree that has one fails without a scan (and fails when one appears during the scan); gitleaks passes
+over a file or directory it cannot open with a warning only, so a tree with one (a directory that cannot be listed, a regular file that cannot
+be opened for reading; symbolic links are not followed, as gitleaks does not) fails without a scan, naming it. A merge commit
 is read as its remerge diff (git 2.36 or later, GIT_MIN; an older git, or one whose version cannot be read, fails the scan of commits): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file
 added while the merge was open, so content that exists only in the merge is scanned; the commits it brings in are scanned in a range that holds
 them, so a pinned finding of one of them is not found again at the merge. git shows no remerge diff for an octopus merge (three parents or
-more): a range or a commit that holds one fails without a scan. gitleaks reads the file of a conflicted path in a remerge diff as b/PATH; a
+more): a range or a commit that holds one fails without a scan, and so does any range or commit of a repository with a graft
+file that is not empty (info/grafts: git reads grafted parents with replace refs off too, so a graft could hide an octopus). gitleaks reads the file of a conflicted path in a remerge diff as b/PATH; a
 finding at a merge whose file is not in the merge's tree while the name without b/ is, is reported with that name (its fingerprint as gitleaks
 gives it).
 A finding is never printed with its secret: only rule, file, commit and line, and its gitleaks fingerprint in the JSON document; a report
@@ -75,6 +79,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -278,6 +283,24 @@ def _resolve(repo, rev):
     return sha
 
 
+def _graft_file(repo):
+    """The repository's graft file (git rev-parse --git-path info/grafts, the common git directory's: no GIT_GRAFT_FILE reaches git) when it
+    is there and is not an empty regular file, else None. GIT_NO_REPLACE_OBJECTS does not turn grafts off: git reads the grafted parents in
+    the repository while gitleaks reads the stored ones in the private clone, so a graft could show a stored octopus merge as a merge of two
+    parents and hide it from the octopus refusal, as a replace ref could. A place that cannot be read is reported as the graft file."""
+    r = _git(repo, *"rev-parse --path-format=absolute --git-path info/grafts".split(), check=False)
+    path = r.stdout.decode("utf-8", "surrogateescape").strip()
+    if r.returncode != 0 or not path:
+        raise _GitError("where the graft file is cannot be read: %s" % (_last_line(r.stderr) or "exit status %d" % r.returncode))
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return path
+    return None if stat.S_ISREG(st.st_mode) and st.st_size == 0 else path
+
+
 def _common_dir(where):
     """The real path of the git common directory of the repository around where (a linked worktree's is its main repository's), or None."""
     r = subprocess.run(["git", "-C", where] + "rev-parse --path-format=absolute --git-common-dir".split(), capture_output=True, env=_git_env(),
@@ -383,6 +406,13 @@ def _scan(repo, mode, target, allow_path, project):
         res.commits = 1
     else:
         revs, octopus = [], []
+    if mode != "tree":
+        graft = _graft_file(repo)
+        if graft:
+            res.reason = ("%s has a graft file that is not empty (%s): a graft changes the parents git reads for a commit, so an octopus merge "
+                          "or a commit of the range could be hidden from the scan; nothing was scanned (remove the graft file: git replace "
+                          "--convert-graft-file turns it into replace refs, which the scan does not follow)" % (repo, graft))
+            return res
     if mode != "tree":   # the octopus merges among the scanned commits: git shows no remerge diff for them
         walk = ("rev-list --min-parents=3 " + (log_opts if mode == "range" else "--no-walk " + c)).split()
         octopus = _git(repo, *walk).stdout.decode().split()
@@ -404,6 +434,12 @@ def _scan(repo, mode, target, allow_path, project):
     if tree and os.path.lexists(os.path.join(tree, ".gitleaksignore")):
         res.reason = "%s has a .gitleaksignore, which gitleaks would honour; remove it (only the allowlist allows a finding)" % tree
         return res
+    if tree:
+        bad = _unreadable(tree)
+        if bad:
+            res.reason = ("%s cannot be read (%s), and gitleaks passes over a file or directory it cannot open with no error, so the tree would "
+                          "not be scanned whole; nothing was scanned" % bad)
+            return res
     if octopus:
         res.reason = ("%d octopus merge(s) (%s), whose own changes git shows no remerge diff of, so what only they add cannot be scanned; "
                       "nothing was scanned" % (len(octopus), ", ".join(o[:12] for o in octopus[:3]) + (" ..." if len(octopus) > 3 else "")))
@@ -492,6 +528,34 @@ def _scan(repo, mode, target, allow_path, project):
         shutil.rmtree(private, ignore_errors=True)
     res.status = "fail" if res.findings else "pass"
     return res
+
+
+def _unreadable(tree):
+    """(path, why) of the first entry under tree that gitleaks dir could not read, or None: a directory that cannot be listed, an entry
+    whose kind cannot be read, or a regular file that cannot be opened for reading. gitleaks skips such an entry with a warning only, which
+    --log-level=error hides, and exits 0. Symbolic links are not followed and other kinds (fifo, socket, device) are not opened, as gitleaks
+    reads neither; .git is walked, as gitleaks walks it."""
+    todo = [tree]
+    while todo:
+        d = todo.pop()
+        try:
+            with os.scandir(d) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as e:
+            return d, e.strerror or type(e).__name__
+        for e in entries:
+            try:
+                st = os.lstat(e.path)
+            except OSError as err:
+                return e.path, err.strerror or type(err).__name__
+            if stat.S_ISDIR(st.st_mode):
+                todo.append(e.path)
+            elif stat.S_ISREG(st.st_mode):
+                try:
+                    os.close(os.open(e.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK))
+                except OSError as err:
+                    return e.path, err.strerror or type(err).__name__
+    return None
 
 
 def _finding(x):
