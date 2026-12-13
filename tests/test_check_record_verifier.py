@@ -3,10 +3,13 @@
 signed with the suite's test-only keys: every verdict row of spec 11.2, the record checks of spec 11.1, the ledger audit (11.5),
 every item of CI acceptance (11.4) with forks and late roots, and the bootstrap rule (10.4). The records are built here from the
 spec's field table, never by qargi. Offline; skips when ssh-keygen or git is not installed.
-skforge.py, the suite's test-only security-key signer, is checked against ssh-keygen.
+The policy mode `bootstrap --policy qargi-owner` (ERRATA.md E2) is compared with qargi's lib/owner_sig.py, which this test (never the
+verifier) imports: its fixed vectors (tests/fixtures/owner-sig/) give the same outcome and the same refusal code in both, and so do
+mutated signatures, signers files of the refusal matrix and the key distinctness rule; commits signed by skforge.py's test-only sk
+credentials are accepted or refused end to end, in sha1 and sha256 repositories.
 Run: python3 tests/test_check_record_verifier.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import base64, fcntl, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
+import base64, datetime, fcntl, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUITE = os.path.join(HERE, 'conformance', 'check-record')
@@ -344,7 +347,7 @@ class Pure(unittest.TestCase):
         with open(VERIFY) as f:
             src = f.read()
         self.assertNotIn('sys.path', src)
-        for word in ('check_record', 'marshal_sign', "'lib'", '"lib"', '/lib/', 'skforge'):
+        for word in ('check_record', 'marshal_sign', "'lib'", '"lib"', '/lib/', 'import owner_sig', 'skforge'):
             self.assertNotIn(word, src)
         with open(SKFORGE) as f:
             src = f.read()
@@ -1260,6 +1263,405 @@ class Forge(unittest.TestCase):
         self.assertNotEqual(forge('pub', 'sk-ed25519', 'ssh:qargi-owner'), forge('pub', 'sk-ed25519', 'ssh:qargi-grant'))
         a = forge('sign', 'sk-ecdsa', 'a', 'git', '5', '1', data=b'x')
         self.assertEqual(a, forge('sign', 'sk-ecdsa', 'a', 'git', '5', '1', data=b'x'))
+
+
+# ======================================================================================================== policy qargi-owner
+
+sys.path.insert(0, os.path.join(HERE, '..', 'lib'))
+import owner_sig as O  # noqa: E402  (the test compares the verifier with it; the verifier never imports it)
+
+with open(os.path.join(HERE, 'fixtures', 'owner-sig', 'vectors.json')) as _f:
+    OVEC = json.load(_f)
+OMSG = OVEC['message'].encode('ascii')
+OPRINCIPAL = OVEC['principal']
+OKEYS = OVEC['keys']
+OAPP = OVEC['applications']
+ONOW = datetime.datetime(2026, 12, 12, 12, 0, 0, tzinfo=datetime.timezone.utc)
+
+
+def oapp(ns):
+    return OAPP['grant'] if ns == O.NS_GRANT else OAPP['owner']
+
+
+def oline(key, ns=None, principal=None, extra=''):
+    k = OKEYS[key]
+    if ns is None:
+        ns = 'git,qargi-release-file/1' if k['type'] == O.ED else 'git,qargi-release-file/1,qargi-grant/1'
+    return '%s namespaces="%s"%s %s %s' % (principal or OPRINCIPAL, ns, extra, k['public'], key)
+
+
+def osigners(lines=None):
+    return ('\n'.join([oline(k) for k in sorted(OKEYS)] if lines is None else lines) + '\n').encode('ascii')
+
+
+def oarmor(blob):
+    t = base64.b64encode(blob).decode('ascii')
+    return '-----BEGIN SSH SIGNATURE-----\n%s\n-----END SSH SIGNATURE-----\n' % '\n'.join(t[i:i + 70] for i in range(0, len(t), 70))
+
+
+def oblob(armored):
+    return base64.b64decode(''.join(armored.strip().split('\n')[1:-1]))
+
+
+class OwnerPolicy(unittest.TestCase):
+    """The verifier's reading of the owner rules against qargi's: same outcome, same code (the messages may differ)."""
+
+    def setUp(self):
+        self.v = load_verifier()
+        self.tmp = tempfile.mkdtemp(prefix='crv-owner.')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    # -- the two readings
+    def theirs(self, armored, ns, data=None, message=OMSG, now=ONOW, principal=OPRINCIPAL, application=AUTO):
+        data = osigners() if data is None else data
+        try:
+            snap = O.Signers('owner_signers', True, data, O.parse_signers(data))
+            r = O.verify(message, armored, signers=snap, principal=principal, namespace=ns, now=now, git_object=(ns == O.NS_GIT),
+                         application=oapp(ns) if application is AUTO else application)
+        except O.OwnerSigError as e:
+            return e.code, None
+        return 'accept', r
+
+    def mine(self, armored, ns, data=None, message=OMSG, now=ONOW, principal=OPRINCIPAL, application=AUTO, allowed=None):
+        data = osigners() if data is None else data
+        try:
+            r = self.v.owner_check(data, principal, oapp(ns) if application is AUTO else application, ns, message, armored, self.tmp,
+                                   now=now, allowed_signers=allowed)
+        except self.v.OwnerRefusal as e:
+            return e.code, None
+        return 'accept', r
+
+    def same(self, armored, ns, **kv):
+        (a, ra), (b, rb) = self.mine(armored, ns, **kv), self.theirs(armored, ns, **kv)
+        self.assertEqual(a, b, 'verifier %s, owner_sig %s' % (a, b))
+        if a == 'accept':
+            for k in ('principal', 'namespace', 'key_fingerprint', 'key_type', 'flags', 'software_key', 'note', 'line', 'signers_sha256'):
+                self.assertEqual(ra[k], rb[k], k)
+        return a
+
+    def parse_same(self, armored):
+        """ow_signature and O.parse_signature: both refuse with one code, or both read the same fields."""
+        try:
+            m = self.v.ow_signature(armored)
+        except self.v.OwnerRefusal as e:
+            m = e.code
+        try:
+            t = O.parse_signature(armored)
+            t = {'key_blob': t.key.blob, 'type': t.key.type, 'app': t.key.application, 'namespace': t.namespace, 'flags': t.flags,
+                 'counter': t.counter, 'blob': t.blob}
+        except O.OwnerSigError as e:
+            t = e.code
+        self.assertEqual(m, t)
+        return m
+
+    def grammar_same(self, data):
+        if isinstance(data, str):
+            data = data.encode('utf-8')
+        try:
+            m = [(e['lineno'], e['principal'], e['namespaces'], e['valid_before'], e['blob']) for e in self.v.ow_signers(data)]
+        except self.v.OwnerRefusal as e:
+            m = (e.code, str(e).split(': ')[1])
+        try:
+            t = [(e.lineno, e.principal, e.namespaces, e.valid_before, e.key.blob) for e in O.parse_signers(data)]
+        except O.OwnerSigError as e:
+            t = (e.code, str(e).split(': ')[1])
+        self.assertEqual(m, t, data[:300])
+        return m
+
+    # -- the fixed vectors
+    def test_every_vector_gives_its_outcome_in_both(self):
+        """Every vector of tests/fixtures/owner-sig in its own namespace (git, release file, grant): the recorded outcome."""
+        self.assertEqual(len(OVEC['vectors']), 33)
+        for v in OVEC['vectors']:
+            with self.subTest(v['name']):
+                self.assertEqual(self.same(v['armored'], v['namespace']), v['expect'])
+
+    def test_every_vector_as_a_bootstrap_signature(self):
+        """In namespace git, as the bootstrap reads it: only the git vectors with touch and PIN, and the software one, pass."""
+        for v in OVEC['vectors']:
+            with self.subTest(v['name']):
+                got = self.same(v['armored'], 'git')
+                if v['namespace'] != 'git':
+                    self.assertEqual(got, 'sig-namespace')
+                else:
+                    self.assertEqual(got, v['expect'])
+
+    def test_mismatches(self):
+        g, f = OVEC['vectors'][0], next(v for v in OVEC['vectors'] if v['name'] == 'ed-owner-git')
+        self.assertEqual(g['name'], 'ske-owner-git-05')
+        cases = [
+            ('sig-principal', dict(principal='other@test.invalid')),
+            ('sig-application', dict(application='ssh:other')),
+            ('sig-application', dict(application='')),
+            ('sig-invalid', dict(message=OMSG + b'x')),
+            ('sig-key', dict(data=osigners([oline('skp-owner')]))),
+            ('sig-namespace', dict(data=osigners([oline('ske-owner', ns='qargi-release-file/1')]))),
+            ('sig-expired', dict(data=osigners([oline('ske-owner', extra=',valid-before="20261212"')]))),
+            ('accept', dict(data=osigners([oline('ske-owner', extra=',valid-before="20261213"')]))),
+            ('accept', dict(data=osigners([oline('ske-owner', extra=',valid-before="20261212"')]),
+                            now=ONOW.replace(day=11, hour=23, minute=59, second=59))),
+        ]
+        for code, kv in cases:
+            with self.subTest(code=code, kv=sorted(kv)):
+                self.assertEqual(self.same(g['armored'], 'git', **kv), code)
+        self.assertEqual(self.same(f['armored'], 'git', application=''), 'accept')    # a software key has no application
+
+    # -- the wire, mutated
+    def test_truncations_and_trailing_bytes(self):
+        for name in ('ske-owner-git-05', 'skp-owner-file-05-r33-s33', 'skp-owner-file-05-s-short', 'ed-owner-git'):
+            blob = oblob(next(v for v in OVEC['vectors'] if v['name'] == name)['armored'])
+            with self.subTest(name):
+                self.assertNotIsInstance(self.parse_same(oarmor(blob)), str)
+                for n in range(len(blob)):
+                    self.assertIsInstance(self.parse_same(oarmor(blob[:n])), str)
+                for tail in (b'\0', b'\0\0\0\0'):
+                    self.assertEqual(self.parse_same(oarmor(blob + tail)), 'sig-malformed')
+
+    def test_every_byte_changed(self):
+        """Each byte of three signatures replaced by two other values: the same code or the same fields from both readers."""
+        for name in ('ske-owner-git-05', 'skp-owner-file-05-r-short', 'ed-owner-git'):
+            blob = oblob(next(v for v in OVEC['vectors'] if v['name'] == name)['armored'])
+            with self.subTest(name):
+                for i in range(len(blob)):
+                    for x in (0xff, 0x80):
+                        self.parse_same(oarmor(blob[:i] + bytes([blob[i] ^ x]) + blob[i + 1:]))
+
+    def test_inner_signatures(self):
+        """The signature string of an sk-ecdsa vector rebuilt: kinds, algorithm and key type, mpints, flags and counter."""
+        v = next(v for v in OVEC['vectors'] if v['name'] == 'skp-owner-git-05')
+        blob = oblob(v['armored'])
+        r = self.v.OwWire(blob[6:], 'x')
+        r.u32()
+        key, ns, res, h, sig = (r.string(9999) for _ in range(5))
+        s = self.v.OwWire(sig, 'x')
+        alg, data, flags, counter = s.name(), s.string(9999), s.take(1), s.take(4)
+        d = self.v.OwWire(data, 'x')
+        rr, ss = d.string(99), d.string(99)
+
+        def st(b):
+            return len(b).to_bytes(4, 'big') + b
+
+        def build(alg=alg.encode(), data=data, tail=flags + counter, key=key):
+            return oarmor(b'SSHSIG\0\0\0\1' + st(key) + st(ns) + st(res) + st(h) + st(st(alg) + st(data) + tail))
+        cases = [
+            ('sig-kind', build(alg=b'webauthn-sk-ecdsa-sha2-nistp256@openssh.com')),
+            ('sig-kind', build(alg=b'sk-ecdsa-sha2-nistp256-cert-v01@openssh.com')),
+            ('sig-kind', build(alg=b'ecdsa-sha2-nistp256')),
+            ('sig-mismatch', build(alg=b'sk-ssh-ed25519@openssh.com')),
+            ('sig-kind', build(key=st(b'sk-ecdsa-sha2-nistp256-cert-v01@openssh.com') + key[38:])),
+            ('sig-malformed', build(tail=flags)),
+            ('sig-malformed', build(tail=flags + counter + b'\0')),
+            ('sig-malformed', build(data=st(rr) + st(ss) + st(b'\1'))),
+            ('sig-malformed', build(data=st(b'\0' + rr) + st(ss))),
+            ('sig-malformed', build(data=st(b'\0' * 33) + st(ss))),
+            ('sig-malformed', build(data=st(rr))),
+            ('sig-malformed', build(data=st(b'\xff' * 32) + st(ss))),
+        ]
+        for code, armored in cases:
+            with self.subTest(code=code):
+                self.assertEqual(self.parse_same(armored), code)
+
+    def test_the_armour(self):
+        a = OVEC['vectors'][0]['armored']
+        for text in (a.replace('\n', '\r\n'), a.replace('SSH SIGNATURE', 'PGP SIGNATURE'), a[:-30] + '\n' + a[-29:],
+                     a.replace('-----END SSH SIGNATURE-----\n', ''), 'x', '', a.replace('A', 'é', 1), a + 'x\n',
+                     '\n'.join(a.split('\n')[:1] + [''.join(a.split('\n')[1:-2])] + a.split('\n')[-2:])):
+            with self.subTest(text=text[:50]):
+                self.assertIsInstance(self.parse_same(text), str)
+
+    # -- the signers file
+    def test_the_grammar_matrix(self):
+        pub = OKEYS['ske-owner']['public']
+        good = oline('ske-owner')
+        texts = ['', '# nothing\n\n', good, good + '\n' + good, good + '\r\n', good + '\x00', good.encode() + b' \xc3\xa9',
+                 'x' * 5000, b'#' * 65537, '%s namespaces="git" %s' % (OPRINCIPAL, O.SK_ED), '%s %s' % (OPRINCIPAL, pub),
+                 '\t%s\tnamespaces="git"\t%s  a comment' % (OPRINCIPAL, pub),
+                 '\n'.join([oline('ske-owner', ns='git'), oline('ske-owner', ns='qargi-release-file/1')]),
+                 '\n'.join([oline('ske-owner'), oline('ske-owner', principal='other@test.invalid')]),
+                 oline('ed-owner', ns='qargi-grant/1'), oline('ed-owner', ns='git,qargi-grant/1'), '\n'.join(oline(k) for k in OKEYS)]
+        for p in ('*', 'owner*', 'own?r@test.invalid', '!owner@test.invalid', 'a,b', '-owner', 'oé', 'x' * 129):
+            texts.append('%s namespaces="git" %s' % (p, pub))
+        for ns in ('*', 'qargi-*', '!git', 'gi?', 'Git', 'git,git', '', 'file', 'qargi-release-file/2', 'git,', ',git', 'a b',
+                   'check-record/1', 'git,qargi-grant/1'):
+            texts.append('%s namespaces="%s" %s' % (OPRINCIPAL, ns, pub))
+        for opts in ('cert-authority', 'cert-authority,namespaces="git"', 'namespaces="git",cert-authority',
+                     'namespaces="git",valid-after="20200101"', 'namespaces="git",verify-required', 'namespaces="git",no-touch-required',
+                     'namespaces="git",foo="x"', 'Namespaces="git"', 'namespaces=git', 'namespaces', 'namespaces="git",namespaces="git"',
+                     'namespaces="git",valid-before="20991231",valid-before="20991231"', 'valid-before="20991231"', 'namespaces="git",,',
+                     'namespaces="git"x', 'namespaces="g\\"it"', 'namespaces="git";valid-before="20991231"',
+                     'valid-before="20991231",namespaces="git"', 'namespaces="git" valid-before="20991231"',
+                     'namespaces="git" cert-authority', 'namespaces="git", valid-before="20991231"'):
+            texts.append('%s %s %s' % (OPRINCIPAL, opts, pub))
+        for d in ('20270230', '20271301', '20270000', '2027010', '202701011', '2027-01-01', '19691231', '19700101', '20280229',
+                  'abcdefgh', '99991231'):
+            texts.append('%s namespaces="git",valid-before="%s" %s' % (OPRINCIPAL, d, pub))
+        ske, ed = pub.split()[1], OKEYS['ed-owner']['public'].split()[1]
+        for t, b in (('sk-ssh-ed25519-cert-v01@openssh.com', ske), (O.WEBAUTHN, ske), ('ssh-rsa', ske), ('ecdsa-sha2-nistp256', ske),
+                     (O.SK_EC, ske), (O.SK_ED, ed), (O.SK_ED, ske[:-4]), (O.SK_ED, ske + 'AAAA'), (O.SK_ED, '!!!!'),
+                     (O.SK_ED, ske[:-1] + ('B' if ske[-1] == 'A' else 'A'))):
+            texts.append('%s namespaces="git" %s %s' % (OPRINCIPAL, t, b))
+        accepted = 0
+        for text in texts:
+            with self.subTest(text=str(text)[:80]):
+                accepted += isinstance(self.grammar_same(text), list)
+        self.assertGreaterEqual(accepted, 5)
+
+    def test_every_character_of_a_line_removed(self):
+        good = oline('skp-owner', extra=',valid-before="20991231"')
+        for i in range(len(good)):
+            self.grammar_same(good[:i] + good[i + 1:])
+
+    def test_distinct_keys(self):
+        """An owner key that is a key of the trust set's allowed_signers, also the same Ed25519 key under the other type."""
+        ed = OKEYS['ed-owner']['public']
+        raw = base64.b64decode(OKEYS['ske-owner']['public'].split()[1])[34:66]
+        as_ed = base64.b64encode(b'\0\0\0\x0bssh-ed25519\0\0\0\x20' + raw).decode()
+        for allowed, code in ((b'a namespaces="check-record/1" ' + ed.encode() + b'\n', 'signers-not-distinct'),
+                              (('a namespaces="check-record/1" ssh-ed25519 %s\n' % as_ed).encode(), 'signers-not-distinct'),
+                              (('a namespaces="check-record/1" ssh-ed25519 %s\n' % self.v_pub(A)).encode(), 'accept')):
+            with self.subTest(code=code):
+                got = self.mine(OVEC['vectors'][0]['armored'], 'git', allowed=allowed)[0]
+                self.assertEqual(got, code)
+                try:
+                    O.check_distinct(O.parse_signers(osigners()), [allowed.decode()])
+                    theirs = 'accept'
+                except O.OwnerSigError as e:
+                    theirs = e.code
+                self.assertEqual(theirs, code)
+
+    def v_pub(self, principal):
+        with open(os.path.join(KEYS, {A: 'k-good', B: 'k-other'}[principal] + '.pub')) as f:
+            return f.read().split()[1]
+
+    # -- the forge
+
+
+class OwnerBootstrap(unittest.TestCase):
+    """bootstrap --policy qargi-owner end to end: commits signed by the forge's credentials and by keys/owner."""
+
+    def setUp(self):
+        self.w = World(self)
+        self.repo = self.w.repo
+        self.signers = os.path.join(self.w.tmp, 'owner.signers')
+
+    def write_signers(self, *lines):
+        with open(self.signers, 'w') as f:
+            f.write(''.join(line + '\n' for line in lines))
+
+    def sk_line(self, kind, app='ssh:qargi-owner', principal=OWNER, opts='namespaces="git"'):
+        return '%s %s %s' % (principal, opts, forge('pub', kind, app).decode().strip())
+
+    @staticmethod
+    def owner_line():
+        """The line of keys/owner.signers: keys/owner (software ssh-ed25519) for namespace git."""
+        with open(os.path.join(KEYS, 'owner.signers')) as f:
+            return f.read().strip()
+
+    def commit(self, repo=None, kind=None, flags='0x05', app='ssh:qargi-owner', signer=OWNER, files=None, parents=None):
+        """A commit on R0 adding the three valid trust files (or FILES, on PARENTS), signed by the forge's credential KIND, or by
+        SIGNER's ssh key."""
+        repo = repo or self.repo
+        if files is None:
+            files = {'tracked.txt': b'tracked\n'}
+            files.update({'.check-record/' + k: v for k, v in trust_files(self.w.keys).items()})
+        head = b'tree %s\n' % repo.tree(files).encode()
+        for p in parents or [repo.r0]:
+            head += b'parent %s\n' % p.encode()
+        head += b'author T <t@example.invalid> %s\ncommitter T <t@example.invalid> %s\n' % (DATE.encode(), DATE.encode())
+        body = b'\nAdd the trust set\n'
+        if kind:
+            sig = forge('sign', kind, app, 'git', flags, '3', data=head + body)
+        else:
+            sig = self.w.keys.sign(signer, head + body, ns='git')
+        lines = sig.rstrip(b'\n').split(b'\n')
+        name = b'gpgsig' if repo.fmt == 'sha1' else b'gpgsig-sha256'
+        obj = head + name + b' ' + b'\n '.join(lines) + b'\n' + body
+        return git(repo.path, 'hash-object', '-t', 'commit', '-w', '--stdin', data=obj)
+
+    def boot(self, c, repo=None, policy=True, principal=OWNER, application='ssh:qargi-owner'):
+        args = ['bootstrap', '--repo', (repo or self.repo).path, '--commit', c, '--owner-signers', self.signers]
+        if policy:
+            args += ['--policy', 'qargi-owner', '--principal', principal, '--application', application]
+        rc, out, err = self.w.verify(*args)
+        return rc, out + err
+
+    def test_three_types_accepted(self):
+        self.write_signers(self.sk_line('sk-ed25519'), self.sk_line('sk-ecdsa'),
+                           self.owner_line())
+        for kind, want in (('sk-ed25519', 'type=sk-ssh-ed25519@openssh.com'), ('sk-ecdsa', 'type=sk-ecdsa-sha2-nistp256@openssh.com'),
+                           (None, 'type=ssh-ed25519')):
+            with self.subTest(kind=kind):
+                rc, out = self.boot(self.commit(kind=kind))
+                self.assertEqual(rc, 0, out)
+                self.assertIn('bootstrap accepted signer=%s policy=qargi-owner %s ' % (OWNER, want), out)
+                self.assertIn('(software key: no touch or PIN)' if kind is None else 'flags=0x05', out)
+
+    def test_sha256_repository(self):
+        repo = Repo(self.w.tmp, self.w.keys, 'sha256')
+        self.write_signers(self.sk_line('sk-ecdsa'))
+        rc, out = self.boot(self.commit(repo, kind='sk-ecdsa'), repo)
+        self.assertEqual(rc, 0, out)
+        rc, out = self.boot(self.commit(repo, kind='sk-ecdsa', flags='0x01'), repo)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('item 3: policy qargi-owner: sig-flags: ', out)
+
+    def test_refusals_and_the_default_mode(self):
+        """Commits the spec's mode accepts and the policy refuses; the policy accepts nothing the spec's mode refuses."""
+        ec, ed = self.sk_line('sk-ecdsa'), self.sk_line('sk-ed25519')
+        for lines, kind, flags, app, code in (([ec], 'sk-ecdsa', '0x01', 'ssh:qargi-owner', 'sig-flags'),
+                                              ([ec], 'sk-ecdsa', '0x04', 'ssh:qargi-owner', 'sig-flags'),
+                                              ([self.sk_line('sk-ed25519', principal='someone-else')], 'sk-ed25519', '0x05',
+                                               'ssh:qargi-owner', 'sig-principal'),
+                                              ([ec, self.sk_line('sk-ed25519', app='ssh:qargi-grant')], 'sk-ed25519', '0x05',
+                                               'ssh:qargi-grant', 'sig-application'),
+                                              ([ec, ed.replace('"git"', '"git",valid-before="20200101"')], 'sk-ed25519', '0x05',
+                                               'ssh:qargi-owner', 'sig-expired')):
+            with self.subTest(kind=kind, flags=flags, app=app, code=code):
+                self.write_signers(*lines)
+                c = self.commit(kind=kind, flags=flags, app=app)
+                rc, out = self.boot(c)
+                self.assertEqual(rc, 1, out)
+                self.assertIn('bootstrap rejected: item 3: policy qargi-owner: %s: ' % code, out)
+                rc, out = self.boot(c, policy=False)
+                self.assertEqual(rc, 0 if code != 'sig-expired' else 1, out)
+        self.write_signers(ec)
+        c = self.commit(kind='sk-ecdsa')
+        self.assertEqual(self.boot(c)[0], 0)
+        self.assertEqual(self.boot(c, principal='someone-else')[0], 1)
+        self.assertEqual(self.boot(c, application='ssh:qargi-grant')[0], 1)
+
+    def test_items_1_and_2_hold_under_the_policy(self):
+        self.write_signers(self.sk_line('sk-ed25519'))
+        files = {'tracked.txt': b'changed\n'}
+        files.update({'.check-record/' + k: v for k, v in trust_files(self.w.keys).items()})
+        rc, out = self.boot(self.commit(kind='sk-ed25519', files=files))
+        self.assertEqual(rc, 1, out)
+        self.assertIn('item 2', out)
+        rc, out = self.boot(self.commit(kind='sk-ed25519', parents=[self.repo.r0, self.repo.b0]))
+        self.assertEqual(rc, 1, out)
+        self.assertIn('item 1', out)
+        rc, out = self.boot(self.commit(kind='sk-ed25519', files=self.repo.b0_files, parents=[self.repo.b0]))
+        self.assertEqual(rc, 1, out)
+        self.assertIn('item 1', out)
+
+    def test_usage(self):
+        self.write_signers(self.owner_line())
+        c = self.commit()
+        base = ['bootstrap', '--repo', self.repo.path, '--owner-signers', self.signers]
+        pol = ['--policy', 'qargi-owner', '--principal', OWNER, '--application', 'ssh:qargi-owner']
+        self.assertEqual(self.w.verify(*base, '--commit', c, *pol)[0], 0)
+        for extra in (['--commit', c, '--policy', 'other', '--principal', OWNER, '--application', 'a'],
+                      ['--commit', c, '--principal', OWNER], ['--commit', c, '--application', 'a'],
+                      ['--commit', c, '--policy', 'qargi-owner', '--principal', OWNER],
+                      ['--commit', c, '--policy', 'qargi-owner', '--application', 'a'],
+                      ['--commit', c, '--policy', 'qargi-owner', '--principal', 'own*', '--application', 'a'],
+                      ['--commit', c, '--policy', 'qargi-owner', '--principal', OWNER, '--application', 'é'],
+                      ['--commit', c[:12]] + pol, ['--commit', 'HEAD'] + pol,
+                      ['--commit', c, '--owner-signers', os.path.join(self.w.tmp, 'absent')] + pol):
+            with self.subTest(extra=extra):
+                rc, out, err = self.w.verify(*base, *extra)
+                self.assertEqual(rc, 2, out + err)
+                self.assertNotIn('bootstrap ', out)
 
 
 if __name__ == '__main__':

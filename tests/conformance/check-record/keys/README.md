@@ -18,3 +18,7 @@ They are committed because the conformance fixtures need fixed keys: the fixture
 - The private keys have no passphrase. git keeps them at mode 0644; a fixture copies a key and sets the copy to mode 0600 before
   it is used (spec 10.1 refuses a key with group or other permission bits).
 - The reference verifier (`../verify-record.py`) and its tests (`tests/test_check_record_verifier.py`) use the same keys.
+- The policy fixtures of group Y (Y08 to Y24, `../ERRATA.md` E2) also sign as hardware security keys: `../skforge.py` derives two
+  test-only credentials (`sk-ssh-ed25519@openssh.com` and `sk-ecdsa-sha2-nistp256@openssh.com`) from fixed public labels, so no
+  private key of them is stored here and anyone can sign with them. The same rule holds: never list one of them in an owner
+  signers file that guards a real repository.
