@@ -1606,7 +1606,7 @@
     "member-skills-name-collision": {
       "rule": "A run's managed member skills share no name with a skill its checkout commits",
       "why": "a client such as codex loads the skills a checkout commits under .agents/skills on its own, beside the managed skills qargi delivers; with two skills of one name, which one the model followed cannot be told, so the approved source of what the member read would be ambiguous",
-      "class": "packs",
+      "class": "project-rule",
       "exit": 1,
       "status": "live",
       "fields": {"names": "name-list"},
