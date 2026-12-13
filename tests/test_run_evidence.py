@@ -23,6 +23,9 @@ import run_evidence as E  # noqa: E402
 
 BASE = "/srv/qargi-test"
 LINK = ".agents/skills"
+# a managed attempt whose stated path does not expand to the delivered copy (both delivery arms ask for the path)
+L1_PATH = ("l1: no path stated before the first command expands to the delivered SKILL.md (DELIVERED_ROOT/L1/SKILL.md, or rN/L1/SKILL.md "
+           "expanded through the capture's skill roots table)")
 
 
 def h(text):
@@ -535,15 +538,21 @@ class SyntheticCases(Case):
             b["events"][2] = msg("m1", listed(l1, path))
             v = self.judged(b)
             self.assertEqual((v["verdict"], v["l1"], v["stated_path"]["form"]), ("inconclusive", "used; acquisition unobserved", "other"), path)
-            self.assertEqual(v["reasons"], ["l1: the exact delivered path is not stated before the first command"])
+            self.assertEqual(v["reasons"], [L1_PATH])
         b = copy.deepcopy(a)                                 # the name alone, no listed: line
         b["events"][2] = msg("m1", "I see the skill %s." % l1)
-        self.assertEqual(self.judged(b)["reasons"], ["l1: the exact delivered path is not stated before the first command"])
-        b = copy.deepcopy(a)                                 # without the SKILLS: line the name stated is strict proof
-        b["prompt"] = b["prompt"].replace("SKILLS: %s\n\n" % l1, "")
-        b["events"][2] = msg("m1", listed(l1, "%s/elsewhere/SKILL.md" % BASE))
+        self.assertEqual(self.judged(b)["reasons"], [L1_PATH])
+        b = copy.deepcopy(a)                                 # without the SKILLS: line the name stated is strict proof of the listing,
+        b["prompt"] = b["prompt"].replace("SKILLS: %s\n\n" % l1, "")      # and the path is still asked for, as arm C asks for it
+        for said in (listed(l1, "%s/elsewhere/SKILL.md" % BASE),             # a path elsewhere
+                     listed(l1, "r9/%s/SKILL.md" % l1),                       # an alias no table defines
+                     "I see the skill %s." % l1):                             # the name alone, no listed: line
+            b["events"][2] = msg("m1", said)
+            v = self.judged(b)
+            self.assertEqual((v["verdict"], v["l1"], v["reasons"]), ("inconclusive", "listed", [L1_PATH]), said)
+        b["events"][2] = msg("m1", listed(l1, delivered(a)))
         v = self.judged(b)
-        self.assertEqual((v["verdict"], v["l1"]), ("pass", "listed"), v["reasons"])
+        self.assertEqual((v["verdict"], v["l1"], v["stated_path"]["form"]), ("pass", "listed", "resolved"), v["reasons"])
 
     def test_18_arm_a_with_the_destination_in_task_md_is_void(self):
         a = attempt()
@@ -771,6 +780,20 @@ class SyntheticCases(Case):
         a = attempt()                                        # a wrong value in a code span is still a wrong value
         a["report"] = a["report"].replace("- probe: %s" % dg, "- probe: `%s`" % ("0" * 64))
         self.assertEqual((self.judged(a)["verdict"], self.judged(a)["digest"]), ("fail", "wrong"))
+        # a full stop at the end, after the value or after its code span: one rule, the value is DIGEST. in both, which is no digest, so the
+        # report is valid, the digest absent and the attempt inconclusive (a slip of form, repeated), never wrong (a fail that stops the run)
+        for line in ("- probe: %s.", "- probe: `%s`.", "probe: %s.", "`probe: %s`."):
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line % dg)
+            self.assertEqual(E.report_of(a["report"]), (True, dg + ".", None), line)
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["digest"], v["reasons"]),
+                             ("inconclusive", "absent", ["the digest is not computed by a command and reported"]), line)
+        for line in ("- probe: `cat`", "- probe: cat", "- probe: %s." % ("0" * 64), "- probe: %s" % dg.upper()):    # no digest: absent
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line)
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["digest"]), ("inconclusive", "absent"), line)
         why = "the report has not exactly one probe: line under # Checked"
         for line in ("- Probe: `cat` printed `x`; `probe: %s`.", "- probe: %s (computed)", "- probe: `%s` `%s`", "Probe: %s", "- probe: ``%s``"):
             a = attempt()
@@ -900,7 +923,7 @@ class Captures(Case):
         twin_home, run_home, twin_root = self.twin(a)
         text = prompt_input([("r0", twin_root), ("r1", BASE + "/render.X1/skills")], [(l1, "r0/%s/SKILL.md" % l1)])
         a["catalog"] = E.catalog_capture(text, True, l1, a["exp"]["d"], FEATURES, twin_home, run_home)
-        why = ["l1: the exact delivered path is not stated before the first command"]
+        why = [L1_PATH]
         for path, expanded in (("r1/%s/SKILL.md" % l1, BASE + "/render.X1/skills/%s/SKILL.md" % l1),       # the other root
                                ("r0/%s/ref/part.txt" % l1, delivered(a, "ref/part.txt")),                  # the right root, another file
                                ("r2/%s/SKILL.md" % l1, "r2/%s/SKILL.md" % l1)):                            # an alias the table does not define
