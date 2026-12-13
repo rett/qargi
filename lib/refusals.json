@@ -432,13 +432,13 @@
       "next": {"lead": "fold them in the fix worktree, commit, then run qargi release fix VER --record", "host": "fold them in the fix worktree, commit, then run qargi release fix VER --record"}
     },
     "tag-foreign": {
-      "rule": "An owner-signed release uses only the tag object its finish signed and recorded",
-      "why": "a tag of the release's name at another object (made by hand, by another run, or a lightweight one on the same commit) is not the one the owner signed, and deleting it could lose someone's work",
+      "rule": "An owner-signed release uses only the tag object its finish signed and recorded, here and at the publication repository",
+      "why": "a tag of the release's name at another object (made by hand, by another run, or a lightweight one on the same commit), here or at the publication repository where publish creates the release, is not the one the owner signed: the steps after finish (assets, sign, site, publish) would build, sign or publish another tag, and deleting it could lose someone's work",
       "class": "release",
       "exit": 1,
       "status": "live",
       "fields": {"verb": "verb", "tag": "name"},
-      "message": "the tag {tag} here is not the object this finish signed and recorded: it is neither used nor deleted",
+      "message": "the tag {tag} is not the object the owner signed and the release recorded: it is neither used nor deleted",
       "next": {"lead": "look at the tag (git show {tag}); when it is not wanted remove it yourself, then run {verb} again; nothing was changed", "host": "look at the tag (git show {tag}); when it is not wanted remove it yourself, then run {verb} again; nothing was changed"}
     },
     "push-dest-multiple": {
