@@ -20,7 +20,11 @@ the projection has every field the gate compares, a spool envelope names its tra
 envelope has a size limit and the store a file for it or the statement that intake keeps no copy, the archive of open runs
 opens regular files only and has a limit for a transfer, what the broker may read below a role's state root is the registry
 of its open runs and the run folders, only while no unit of the role exists, and the claim that nothing that authorizes is
-carried is about what qargi writes, lead-stated text never being read as an approval.
+carried is about what qargi writes, lead-stated text never being read as an approval. Since the owner's ruling on R101 it also
+holds the page to that ruling: a key is in a sandbox only when nothing outside acts on its signature alone (the grantee key
+allowed, the marshal key, the relay's key, any key of a trust set and any hosting token barred), and a managed lead pushes by a
+request that the relay checks outside every sandbox, with the request, the result, the exits of a verb that waits and the relay's
+checks written out.
 Offline. Run: python3 tests/test_seat_contract.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import json, os, re, unittest
@@ -53,6 +57,10 @@ NOT_PRODUCED_PARTS = ("the render manifest (3.9)", "the module interfaces (3.11)
 
 RULE = re.compile(r"^\*\*R(\d+)\*\*", re.M)
 SCHEMA_ID = re.compile(r"^qargi[.-][a-z-]+/\d+$")
+# Names with a slash that are no location on a host, so no root applies to them: a ref of the repository (refs/heads/develop,
+# refs/qargi/*), the record format and ssh namespace check-record/1, and the trust file .check-record/allowed_signers, which git
+# reads from a commit of the repository and nobody opens by a path. The rules of a push request (R104 to R108) name all three.
+NOT_A_PATH = re.compile(r"^(refs/[\w./*-]+|check-record/\d+|\.check-record/allowed_signers)$")
 REPO_FILE = re.compile(r"^(lib|bin|tests|docs)/[\w./-]+$")
 FENCE = re.compile(r"^```.*?^```[ \t]*$", re.M | re.S)
 OPEN_HEADING = "## Open points"
@@ -143,7 +151,7 @@ def named_paths(text):
 def outside_the_roots(word, not_produced=()):
     """Why a named path is outside the roots, or None when it is inside (or is no path: a schema id, a file of this repository).
     NOT_PRODUCED names the files of this repository that the text may name although they do not exist."""
-    if SCHEMA_ID.match(word):
+    if SCHEMA_ID.match(word) or NOT_A_PATH.match(word):
         return None
     if REPO_FILE.match(word):
         return None if os.path.exists(os.path.join(ROOT, word)) or word in not_produced else "names a file this repository does not have"
@@ -512,13 +520,16 @@ class Contract(unittest.TestCase):
         # every kind of spool envelope that R32 lists has a size limit in R18: the review found none for the caretaker request
         kinds = re.search(r"with `kind` one of ((?:`[\w-]+`(?:, )?)+)\.", blocks[32])
         self.assertIsNotNone(kinds, "R32 lists the kinds of spool envelope")
-        self.assertEqual(re.findall(r"`([\w-]+)`", kinds.group(1)), ["state", "readback", "caretaker-request"])
+        self.assertEqual(re.findall(r"`([\w-]+)`", kinds.group(1)), ["state", "readback", "caretaker-request", "push-request"])
         limits = re.search(r"Size limits: (.*?)\. Refusal:", blocks[18])
         self.assertIsNotNone(limits, "R18 lists the size limits")
         for kind, words in (("state", "spool state 16 KiB"), ("readback", "read-back 64 KiB"),
-                            ("caretaker-request", "caretaker request 8 KiB")):
+                            ("caretaker-request", "caretaker request 8 KiB"), ("push-request", "push request 16 KiB")):
             with self.subTest(kind=kind):
                 self.assertIn(words, limits.group(1))
+        # intake keeps no copy of a push request either, and the store says so (R9, R32)
+        self.assertIn("Nor has it one for a `push-request` envelope (R105)", blocks[9])
+        self.assertIn("Intake does the same for a `push-request`, keeps no copy of it either", blocks[32])
         # the store has a file for the content of the two kinds that intake keeps, and R9 says outright that it has none for the
         # third; no file for it hides elsewhere on the page
         self.assertIn("/state.json", blocks[9])
@@ -603,7 +614,7 @@ class Contract(unittest.TestCase):
 
     def test_the_trace_has_a_row_for_each_change_that_the_review_of_revision_3_required(self):
         head = squash(self.text.split("\n## Terms", 1)[0])
-        self.assertIn("This is revision 4 of the page", head)
+        self.assertIn("This is revision 5 of the page", head)
         self.assertIn("those that the review of revision 3 required", head)
         # the reading guide says that R101 and R102 come with the checks of the layer's qualification
         self.assertIn("the checks that the layer's qualification of a sandbox makes", head)
@@ -619,6 +630,127 @@ class Contract(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertRegex(traced, r"\b%s\b" % rule)
 
+    def test_the_trace_has_a_row_for_each_change_that_the_owners_ruling_on_R101_required(self):
+        head = squash(self.text.split("\n## Terms", 1)[0])
+        self.assertIn("and the owner's ruling of 2026-12-13 on what a managed lead's sandbox holds and how it pushes", head)
+        self.assertIn("R108 (the checks of the relay that pushes for a lead, outside every sandbox)", head)
+        self.assertEqual(self.text.count("\n### The owner's ruling on R101\n"), 1, "the trace has a part for the owner's ruling")
+        part = subsection(self.text, "### The owner's ruling on R101")
+        # the owner's own words, as the owner gave them
+        for words in ('"R101: relay pushes (Recommended)"', '"No token (Recommended)"'):
+            self.assertIn(words, squash(part))
+        rows = [ln for ln in part.splitlines() if re.match(r"\| \d+ \|", ln)]
+        self.assertEqual([int(re.match(r"\| (\d+) \|", ln).group(1)) for ln in rows], list(range(1, 8)), "seven required changes")
+        for row in rows:
+            with self.subTest(row=row.split("|")[1].strip()):
+                self.assertRegex(row, r"\bR\d+\b", "each row names the rules it changed")
+        traced = "".join(rows)
+        for rule in ("R101", "R104", "R105", "R106", "R107", "R108", "R10", "R33", "R76", "R77", "R89", "R102", "R32", "R96",
+                     "R66", "R70", "O19", "F7"):
+            with self.subTest(rule=rule):
+                self.assertRegex(traced, r"\b%s\b" % rule)
+        # the terms the new rules use
+        terms = section(self.text, "## Terms")
+        for term in ("- **Relay**:", "- **Push request**:"):
+            self.assertIn(term, terms)
+
+    def test_a_key_is_in_a_sandbox_only_when_nothing_outside_acts_on_its_signature_alone(self):
+        r101 = squash(rule_blocks(self.text)[101])
+        # what is barred: the relay's key and every way to make it push but a request; every key that a trust set lists; any token
+        for words in ("the key with which the relay pushes for a lead (R108)", "other than by a request of R105",
+                      "every private key whose public half a trust set of the authority side lists", "the broker's signers file",
+                      "the owner signers file", "`.check-record/allowed_signers` of the repository",
+                      "A token of a hosting service is barred whatever it can do, one that can only read included"):
+            with self.subTest(words=words):
+                self.assertIn(words, r101)
+        # the one test for every other key, and what it gives for the lead's own keys, the marshal key and the key of check-record/1
+        for words in ("a key may be there only when nothing outside the sandbox acts on its signature alone",
+                      "The lead's grantee key is allowed", "lives below the state root and is new at every epoch",
+                      "verified and kept where the push is made (R108), never by the lead's own records",
+                      "A marshal key is never present",
+                      "A key of the namespace `check-record/1` whose principal `.check-record/allowed_signers` lists is never present",
+                      "a push credential by another road"):
+            with self.subTest(words=words):
+                self.assertIn(words, r101)
+        # the qualification checks are extended to the trust sets, the lead's keys and the relay's key
+        for words in ("or any other key that a trust set of the authority side lists", "not the relay's key and not a token that can "
+                      "only read", "4. no private key that can be read has its public half in a trust set of the authority side",
+                      "no marshal key can be read", "is not a key of an earlier epoch",
+                      "gets from the relay no more than the relay's checks allow (R108)"):
+            with self.subTest(words=words):
+                self.assertIn(words, r101)
+        doc = seat_doc(101)
+        for words in ("trust set", "grantee key", "marshal key", "relay's key", "only reads"):
+            with self.subTest(observable=words):
+                self.assertIn(words, doc)
+
+    def test_a_managed_lead_pushes_by_request_and_the_relay_checks_outside_every_sandbox(self):
+        blocks = rule_blocks(self.text)
+        flat = {n: squash(b) for n, b in blocks.items()}
+        pushes = section(self.text, "## Pushes by request")
+        for n in (104, 105, 106, 107):
+            self.assertIn("**R%d**" % n, pushes, "R%d stands in the section of its subject" % n)
+        self.assertIn("**R108**", section(self.text, "## Conditions of the supervising layer"))
+        # R104: no push and no call to a hosting service from the lead side; what a token would read is published instead
+        r104 = flat[104]
+        for words in ("no lead-side verb runs a push or calls a hosting service, to write or to read", "`push request REF`",
+                      "`OWNER_SIGNERS`", "not even one that can only read (R101)", "the owner runs `qargi host feature finish`"):
+            with self.subTest(rule=104, words=words):
+                self.assertIn(words, r104)
+        # R105: the request, its fields, a stable id and grant ids only
+        request = fenced_json(blocks[105])
+        self.assertEqual(request["schema"], "qargi.push-request/1")
+        self.assertEqual(list(request), ["schema", "id", "verb", "updates", "atomic", "scan", "gate", "authority", "by", "at"])
+        for words in ("at most 16 KiB (R18)", "the time of the verb's intent record, taken when the request is first written",
+                      "writes the same request, byte for byte, with the same `id`", "the ids of the grants, never a copy of a grant",
+                      "The relay takes neither as evidence (R108)", "no approval words and no plan token"):
+            with self.subTest(rule=105, words=words):
+                self.assertIn(words, flat[105])
+        # R106: the result, where it lies, unsigned in phase 1
+        result = fenced_json(blocks[106])
+        self.assertEqual(result["schema"], "qargi.push-result/1")
+        self.assertIn("`<projection_dir>/<project>/push/<id>.json`", flat[106])
+        self.assertIn("Phase 1 does not sign it", flat[106])
+        ids = flat[106].split("`checks` has the form of R49", 1)[1].split(" and reasons")[0]
+        self.assertEqual(set(re.findall(r"`([a-z-]+)`", ids)),
+                         {"seat", "policy", "objects", "lease", "secret-scan", "gate", "grant"})
+        # R107: the exits of a verb that waits, the bound, and the codes that R66 and R70 gain
+        rows = [ln for ln in blocks[107].splitlines() if ln.startswith("| ") and not ln.startswith(("| ---", "| Result"))]
+        exits = [ln.rsplit("|", 2)[1].strip() for ln in rows]
+        self.assertEqual(exits, ["0", "1", "3", "4", "70", "77"])
+        self.assertIn("for at most 10 minutes by default", flat[107])
+        self.assertIn("4 a push request whose result has not come within the bound (R107)", flat[66])
+        self.assertIn("`push-remote-unreachable`", flat[66])
+        # R70 names push-refused; its row comes with the code in the catalogue, whose seat-door codes are the rows of R70
+        self.assertIn("One more exit-1 code comes with the push request: `push-refused`", flat[70])
+        self.assertIn("It joins this table in the change that adds it to the catalogue of refusals, `lib/refusals.json`", flat[70])
+        # R108: six checks, none of which takes a field of the request as evidence
+        r108 = flat[108]
+        self.assertEqual(re.findall(r"^(\d)\. ([A-Z][\w ]*?)[:,]", blocks[108], re.M),
+                         [("1", "Seat"), ("2", "Policy"), ("3", "Objects"), ("4", "Secret scan"), ("5", "Gate"), ("6", "Grant")])
+        for words in ("takes no field of the request as evidence of a check", "only a merge commit made with `--no-ff` whose first "
+                      "parent is the old tip of develop", "an update that merely descends from the old tip is refused",
+                      "fetching exactly the object ids of `new` from the lead's clone",
+                      "hooks, filters, alternates and repository configuration ignored", "`git fsck`",
+                      "from the destination's current tip to `new`", "looks up by its key", "never takes from the request",
+                      "a dedicated gate user", "where the owner imported them, never from the request",
+                      "Until grants exist the relay refuses every update of develop",
+                      "fetches from the mirror and not from the project's remote", "Phase 1 does not sign a result"):
+            with self.subTest(rule=108, words=words):
+                self.assertIn(words, r108)
+        # the three points of the policy, and how the relay fits the rules of the authority side
+        for words in ("`refs/qargi/*` has nothing to push on a seated project, so it is refused",
+                      "`refs/check-record/1/*` is in the policy", "Marshal records signed by the broker's key are not R47"):
+            with self.subTest(rule=108, words=words):
+                self.assertIn(words, r108)
+        for rule in ("R9", "R10", "R33", "R89", "R101", "R102"):
+            with self.subTest(fit=rule):
+                self.assertRegex(r108, r"\b%s\b" % rule)
+        for n in (10, 76, 77):
+            with self.subTest(rule=n):
+                self.assertRegex(flat[n], r"\bR10[48]\b")
+        self.assertIn("what the relay checks outside it, hold (R101, R108)", squash(section(self.text, "## Limits of phase 1")))
+
     def test_the_path_reader_finds_what_it_must(self):
         # the check above is only as good as its reader: it must see a path in a code span, over a line break, and in a fenced block
         sample = "a `$STATE/x.json` b `/srv/a/b`, `$OTHER/y` and `marshal broker\nrun ../z/q` c\n```json\n{\"clone\": \"/srv/c\", \"s\": \"qargi.seat/1\"}\n```\n"
@@ -632,6 +764,14 @@ class Contract(unittest.TestCase):
         self.assertIsNone(outside_the_roots("<clone>/.git/info/exclude"))
         self.assertIsNotNone(outside_the_roots("<clone>/.git/config"))
         self.assertIsNotNone(outside_the_roots("<state_root>/runs"))
+        # a ref, the format check-record/1 and its trust file are no location; a path that only looks like one of them still is
+        for word in ("refs/heads/develop", "refs/check-record/1/*", "refs/qargi/*", "check-record/1", ".check-record/allowed_signers"):
+            with self.subTest(word=word):
+                self.assertIsNone(outside_the_roots(word))
+        for word in ("/refs/heads/develop", "<clone>/refs/heads/x", "$OTHER/refs/x", "check-record/x", ".check-record/sandbox_profiles",
+                     ".git/refs/heads/x", "refs"):
+            with self.subTest(word=word):
+                self.assertIsNotNone(outside_the_roots(word))
 
     def test_the_rule_reader_finds_what_it_must(self):
         # the same for the rules: a rule is a paragraph that starts with its number, wherever it stands; a withdrawn one says so
@@ -720,17 +860,18 @@ class Seat(unittest.TestCase):
     def test_R9_store_layout(self):
         """R9: the store of a project holds the seat, the history, the door copies by epoch and the files of each transfer, among
         them the archive of open runs where there were any or the registry was unreadable; beside the projects the host audit,
-        the broker key and the signers; the reserved names are not created; no file holds a caretaker request, which intake
-        keeps no copy of.
+        the broker key and the signers; the reserved names are not created; no file holds a caretaker request or a push request,
+        which intake keeps no copy of, and the relay's results lie below the projection directory.
         Observable: after a whole transfer the store holds exactly the named files (an orphans directory with manifest.json
         and one archive file for each run inside the state root only when runs were archived or the registry was unreadable),
         the tx name has its form, the read-back and result files are numbered from 1 and never beyond 3, and no delegations
-        directory or dormancy file exists; after broker intake accepted a caretaker-request envelope the store holds no file
-        that it did not hold before, but one line more of the host audit."""
+        directory or dormancy file exists; after broker intake accepted a caretaker-request envelope, and after it accepted a
+        push-request envelope, the store holds no file that it did not hold before, but one line more of the host audit."""
 
     @unbuilt(10)
     def test_R10_only_the_broker_writes_the_store(self):
-        """R10: only the broker and qargi host write below the authority root; lead-side code never opens it.
+        """R10: only the broker and qargi host write below the authority root; lead-side code never opens it, a verb that pushes
+        by request (R104) included.
         Observable: every lead-side verb gives the same output and exit status with the authority root absent; no lead-side
         verb changes a file of it."""
 
@@ -787,8 +928,9 @@ class Seat(unittest.TestCase):
     def test_R18_record_form_and_size_limits(self):
         """R18: a record is a UTF-8 JSON object without floats, control characters or unknown fields (the reserved fields and
         the content of a state envelope, whose fields O10 leaves open, excepted; a caretaker-request content has exactly the fields
-        runtime and note that R75 names); closed lists accept only their values; limits
-        8 KiB (assignment, fence and caretaker request), 16 KiB (spool state), 64 KiB (read-back) and 16 KiB (note text).
+        runtime and note that R75 names, a push-request content is the record of R105); closed lists accept only their values;
+        limits 8 KiB (assignment, fence and caretaker request), 16 KiB (spool state), 16 KiB (push request), 64 KiB (read-back)
+        and 16 KiB (note text).
         Observable: each violation at the door exits 1 with content-too-large, assignment-invalid or content-invalid as the
         rule says, and the store is unchanged; a state content with a field of its own is accepted; a caretaker-request
         envelope whose content is over 8 KiB exits 1 with content-too-large, one of 8 KiB is accepted, and one whose content
@@ -895,11 +1037,13 @@ class Seat(unittest.TestCase):
     @unbuilt(32)
     def test_R32_spool_envelope(self):
         """R32: lead content reaches the authority side as a spool envelope {schema, project, epoch, tx, kind, sha256, bytes},
-        every field mandatory, followed by the content, written by one of the verbs of R96 (which take project, epoch and tx from
-        the projection) and passed through broker intake, which takes it only when project, epoch and tx are the seat record's,
-        stores the content of a state and of a readback envelope and keeps no copy of a caretaker-request.
+        every field mandatory, followed by the content, written by one of the verbs of R96 or R104 (which take project, epoch and
+        tx from the projection) and passed through broker intake, which takes it only when project, epoch and tx are the seat
+        record's, stores the content of a state and of a readback envelope and keeps no copy of a caretaker-request or of a
+        push-request, which it takes only while the seat is held by a lead.
         Observable: a valid state or readback envelope is stored; a valid caretaker-request envelope is accepted (exit 0) and
-        stores nothing but its audit line; one over the limit of its kind exits 1 with content-too-large; a malformed
+        stores nothing but its audit line, and so is a valid push-request envelope while the seat is held by a lead; one over
+        the limit of its kind exits 1 with content-too-large; a malformed
         one, a missing or null field, a wrong digest or length, another project, another epoch and another tx (the envelope of
         an aborted transfer, for one) exit 1 with content-invalid; the store is unchanged."""
 
@@ -1151,10 +1295,11 @@ class Seat(unittest.TestCase):
 
     @unbuilt(66)
     def test_R66_exit_statuses(self):
-        """R66: 0 done, 1 refused, 2 usage, 3 a refusal that a retry may cure (the remote could not be asked), 70 a defect,
+        """R66: 0 done, 1 refused, 2 usage, 3 a refusal that a retry may cure (the remote could not be asked; on a seated project
+        also push-remote-unreachable), 4 a push request whose result has not come within the bound (R107), 70 a defect,
         77 a lead refusal; a verb that gets 77 from a verb it runs exits 77 and passes the line on.
         Observable: a flow verb whose inner marshal question is refused by the gate exits 77 and its standard error holds
-        the inner refusal line once."""
+        the inner refusal line once; a verb that waits for a push result that does not come exits 4 (R107)."""
 
     @unbuilt(67)
     def test_R67_the_preamble_decides(self):
@@ -1225,7 +1370,7 @@ class Seat(unittest.TestCase):
     def test_R76_no_approval_from_inside(self):
         """R76: on a seated project a verb given --approved is refused before it does anything, unless a qargi host call that
         passed the outside proof runs it; a guard rail against a mistaken or stale lead, not a hostile one (a lead that runs code
-        of its own or presents roots of its own is not stopped by it, which R101, R102 and R89 bound instead).
+        of its own or presents roots of its own is not stopped by it, which R101, R102, R108 and R89 bound instead).
         Observable: typed without qargi host, each verb that takes --approved exits 1 with approval-refused and leaves no file
         changed, with the true store present and with every variable of a qargi host call set by hand too; under qargi host
         with the true store it is accepted; under qargi host with a store the caller made the call exits 1 with
@@ -1460,16 +1605,22 @@ class Seat(unittest.TestCase):
     @unbuilt(101)
     def test_R101_what_a_sandbox_never_holds(self):
         """R101: the supervising layer binds none of $AUTH, the broker's private key or a copy of it, an agent socket or other
-        service that holds or signs with the key, or a credential with which an approved verb makes a remote act into the
-        sandbox of a unit; qargi keeps every lead-side verb independent of all of it, reads the key on the authority side only
-        and refuses a qargi host call that cannot read it.
+        service that holds or signs with the key, a credential with which an approved verb makes a remote act, any token of a
+        hosting service (one that only reads included), the relay's key or a way to make the relay push but a request, a marshal
+        key, or a private key that a trust set of the authority side lists into the sandbox of a unit; a key may be there only
+        when nothing outside acts on its signature alone, so the lead's grantee key, below its state root and new at every epoch,
+        is allowed; qargi keeps every lead-side verb independent of all of it, reads the key on the authority side only and
+        refuses a qargi host call that cannot read it.
         Observable: every lead-side verb gives the same output and exit status with $AUTH, the key, every agent socket and
         every remote credential absent as with them present, and opens no path below $AUTH; qargi host, called where none of
         them is readable, exits 1 with host-in-sandbox and the verb did not run. What the supervising layer binds is not
         observable by qargi: its own qualification of a sandbox shows it, by these checks run from inside the sandbox of a
         unit: a stat of $AUTH (at the path where the authority side resolves it) and a stat of $CONF/credentials/ both fail; no
-        agent socket that the sandbox can reach offers a key that is in the signers line of the projection; no push credential,
-        no token of a hosting service and no login of a cloud service that the layer knows of can be read."""
+        agent socket that the sandbox can reach offers a key that is in the signers line of the projection or another trust set;
+        no push credential, no token of a hosting service and no login of a cloud service that the layer knows of can be read,
+        the relay's key and a token that only reads among them; no private key that can be read has its public half in a trust
+        set of the authority side (the broker's signers, the owner signers, .check-record/allowed_signers), no marshal key can be
+        read, and the grantee key lies below the state root and is not a key of an earlier epoch."""
 
     @unbuilt(102)
     def test_R102_a_sandbox_writes_the_two_declared_places_and_no_other(self):
@@ -1500,6 +1651,68 @@ class Seat(unittest.TestCase):
         same way; with HOME a scratch directory, every variable naming a path below it and a store that the test made whole, step 1
         passes and the proof decides (R33); a switch set to 0, to the empty string or to true is no switch; in a dev run with the
         switch set it exits 1 with host-in-sandbox; no verb but qargi host answers differently with the switch set."""
+
+    # ---- rules added in revision 5 of the contract (in the page each stands in the section of its subject)
+
+    @unbuilt(104)
+    def test_R104_a_managed_lead_pushes_by_request(self):
+        """R104: on a seated project no lead-side verb runs a push or calls a hosting service, to write or to read; feature start,
+        merge and sync, feature finish and push request REF write one push request and read its result; gate run and gate merge
+        push no record; the marshal verbs that pushed change nothing (R27); the owner's verbs run through qargi host; what a token
+        would read (the checks of a pull request, OWNER_SIGNERS) is read below the projection directory, where the authority side
+        publishes it.
+        Observable: with git and the hosting client replaced by programs that record every call, no verb of the table on a seated
+        project makes a push or a call of the hosting client, and each of the first three rows leaves exactly one push-request
+        envelope in the spool; the same verbs on an unseated project push as before; a verb that reads the checks of a pull
+        request or OWNER_SIGNERS on a seated project reads the published record and nothing else; in accepted a verb of the
+        table exits 77 with transfer-in-progress and writes no envelope."""
+
+    @unbuilt(105)
+    def test_R105_the_push_request(self):
+        """R105: a push request is a spool envelope of kind push-request, at most 16 KiB, whose content is the record
+        qargi.push-request/1 {schema, id, verb, updates, atomic, scan, gate, authority, by, at}; id is the sha256 of the content
+        without it; at is the time of the verb's intent record; authority is none or the ids of the grants and the use statement,
+        never a copied chain; it has no address, force option, approval words, plan token or object.
+        Observable: the envelope has the projection's project, epoch and tx; its content parses as the record with exactly these
+        fields and its id is the sha256 of the content without id; the same verb run twice writes the same bytes; a record of
+        more than 16 KiB exits 1 at intake with content-too-large, one with another field, a chain of grants or a force option
+        with content-invalid; with marker strings as the owner's words and a plan token in the session, neither occurs in the
+        request."""
+
+    @unbuilt(106)
+    def test_R106_the_push_result(self):
+        """R106: the relay answers each request that intake took with one record qargi.push-result/1 at
+        <projection_dir>/<project>/push/<id>.json, created exclusively and renamed inside that directory; state is pushed,
+        refused or unreachable; checks have the form of R49 with the ids seat, policy, objects, lease, secret-scan, gate and grant;
+        no approval text and no token; unsigned in phase 1.
+        Observable: the lead side reads a result only at that path, with no-follow on every component (R88), and finds it by
+        the request's id; a result with another state, a check id outside the list or an unknown field is not read as pushed."""
+
+    @unbuilt(107)
+    def test_R107_what_the_verb_waits_for_and_reports(self):
+        """R107: the verb records the request's id in its intent record; a feature branch push does not wait; feature finish and
+        push request wait for the result for at most 10 minutes by default, reading the projection directory only, and exit 0
+        on pushed with refs equal to the updates, 1 with push-refused on refused, 3 with push-remote-unreachable on
+        unreachable, 4 with nothing within the bound, 70 on pushed with other refs, 77 when the gate refuses.
+        Observable: with a result of each kind placed in the projection directory the verb exits 0, 1, 3, 70 as the table says
+        and moves its local branches only on 0; without a result it exits 4 after the bound, the request stays, and the same
+        command run again writes the same request and exits 0 once a pushed result is placed; the refusal line of a refused
+        result names push-refused and the failed check ids and none of the result's own text."""
+
+    @unbuilt(108)
+    def test_R108_what_the_relay_does_and_checks(self):
+        """R108: a condition of the supervising layer: the relay pushes only when the seat (held by a lead, the request's
+        project, epoch and tx, checked by broker intake), the closed policy (feature and agent branches create or fast-forward;
+        develop only a --no-ff merge onto its old tip with a grant; refs/check-record/1 only for the authority side's own gate;
+        refs/qargi, master and tags refused), the objects (exact ids fetched from the clone with hooks, filters, alternates and
+        config ignored, then fsck), its own secret scan from the destination's tip, the gate record of develop looked up by key
+        and made by a gate user whose key is in no sandbox, and grants read from the authority side's import all pass; it takes
+        no field of the request as evidence; a managed lead fetches from the mirror; results are unsigned in phase 1; until grants
+        exist the owner's qargi host feature finish moves develop.
+        Observable: what the relay does is not observable by qargi; on qargi's side broker intake refuses a push-request whose
+        project, epoch or tx is not the seat record's with exit 1 and content-invalid (R32), takes none while the seat is not
+        held by a lead, and appends its audit line either way; the relay's own conformance shows the rest, by a request for each row of
+        the policy and a request whose scan and gate fields name a range and a record that do not exist."""
 
 
 if __name__ == "__main__":
