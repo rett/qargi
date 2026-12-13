@@ -52,7 +52,9 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
   6. the attempt directory BUNDLE/ARM/N in the layout of lib/run_evidence.py (expected.json schema 2, dispatch.json, transcript, transcript.err,
      report.md, prompt.md, task.md (the task text given to prepare), clone-inventory.json with its links, precondition.json, client.json {before,
      after}, catalog.json, and for A skills.json and skills-delivery.json), its verdict from `run_evidence.py verdict`, and beside the bundle
-     OUT/harness/ARM/N: features.txt, prompt-input.txt, twin.json (the sha256 of the twin's config.toml and of the run's) and the log; the twin is
+     OUT/harness/ARM/N: features.txt, prompt-input.txt, catalog.json, twin.json (the sha256 of the twin's config.toml and of the run's) and the
+     log; when the twin's config.toml is not the run's the capture is not of this run, so the attempt directory gets no catalog.json (the bundle
+     alone then judges the attempt inconclusive, catalog not captured) and the qualification stops; the twin is
      removed and the run cleaned (`qargi local clean RUN --discard`); a run that cannot be cleaned stops the qualification after its attempt, so
      nothing later (the name sweep before B) meets a run home left with its copy of the members' sign-in.
 An attempt that passes ends its arm. One that is inconclusive is repeated with new secrets (A and C, at most three attempts), unless it is so
@@ -779,7 +781,9 @@ class Harness:
         after = reading(self.defn, self.exe)
         run_config = read_nofollow(os.path.join(run_home, ".codex", "config.toml"))
         twin_doc = {"twin_config_sha256": twin_config, "run_config_sha256": sha(run_config) if run_config is not None else None}
+        twin_ok = twin_doc["twin_config_sha256"] == twin_doc["run_config_sha256"]
         write_json(os.path.join(hdir, "twin.json"), twin_doc, 0o644)
+        write_json(os.path.join(hdir, "catalog.json"), catalog, 0o644)
         # the attempt directory
         adir = os.path.join(self.bundle, arm, str(n))
         os.makedirs(adir, mode=0o755)
@@ -807,7 +811,10 @@ class Harness:
         write_json(os.path.join(adir, "clone-inventory.json"), inventory(clone), 0o644)
         write_json(os.path.join(adir, "precondition.json"), pre, 0o644)
         write_json(os.path.join(adir, "client.json"), {"before": before, "after": after}, 0o644)
-        write_json(os.path.join(adir, "catalog.json"), catalog, 0o644)
+        if twin_ok:
+            # a twin that is not the run's captured another configuration: no catalog of this run, so the bundle has none (the checker then
+            # judges the attempt inconclusive, catalog not captured) and the capture stays beside the bundle, in OUT/harness/ARM/N
+            write_json(os.path.join(adir, "catalog.json"), catalog, 0o644)
         p = subprocess.run([sys.executable, "-I", EVIDENCE, "verdict", adir, "--definition", DEFINITION], capture_output=True, text=True,
                            timeout=120)
         try:
@@ -819,8 +826,8 @@ class Harness:
         shutil.copytree(hdir, os.path.join(self.out, "harness", arm, str(n)))
         self.log("attempt %s/%d" % (arm, n), json.dumps(verdict, sort_keys=True))
         stop = []
-        if twin_doc["twin_config_sha256"] != twin_doc["run_config_sha256"]:
-            stop.append("the twin's config.toml is not the run's")
+        if not twin_ok:
+            stop.append("the twin's config.toml is not the run's: its capture is not of this run, and the bundle holds no catalog.json for it")
         if not cleaned:
             stop.append("the run %s could not be cleaned: no attempt follows, so no later step (the name sweep before B) meets what it left, "
                         "its home with the copy of the members' sign-in among it" % run)

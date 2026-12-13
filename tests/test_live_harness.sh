@@ -10,7 +10,7 @@
 # the probe before any command, reads SKILL.md and ref/part.txt with cat at the exact path it listed (never one it was not shown), computes the
 # digest with a command and reports it, as JSON lines of the shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json
 # beside it: version, describe, hold (exec waits until a file release appears, having written its pid to held), selfupdate (exec changes the
-# stub's own file) and checkout_paths: how a checkout skill is listed, resolved (the default: the render path the link resolves to) or link
+# stub's own file), rewrite_config (exec changes the run's config.toml, so the twin is not the run's) and checkout_paths: how a checkout skill is listed, resolved (the default: the render path the link resolves to) or link
 # (through the clone's .agents/skills). The whole qualification lists the render path, for lib/run_evidence.py counts a direct read of a
 # checkout skill only at the delivered root (the render) today; step zero is also run with link, to see the harness tell the two forms apart.
 #
@@ -18,7 +18,8 @@
 # run configuration or argv holds omit_skill_descriptions or compress_skill_paths) and the pin exit 2 before anything starts; --plan prints the
 # pin and the sentence on descriptions and makes nothing; step zero; a whole qualification (A, C, B) whose bundle `lib/run_evidence.py check`
 # accepts, scanned, with the record, no sign-in in it and nothing left behind (`qargi local list` names no run and no residue); descriptions shown
-# stop it after one attempt; a client that changes during a run voids the attempt; a scan that fails leaves only the stub verdict; a run that
+# stop it after one attempt; a client that changes during a run voids the attempt; a twin whose config.toml is not the run's leaves no
+# catalog.json in the bundle and stops it; a scan that fails leaves only the stub verdict; a run that
 # cannot be cleaned stops the qualification after its attempt; the name sweep opens no home directory and no auth.json; a harness killed during
 # a run is cleaned up by --recover, which removes nothing a journal names unless the harness made it; the runner's group is signalled only while
 # its leader has the journalled start token.
@@ -113,6 +114,9 @@ if CONF.get("hold"):
 if CONF.get("selfupdate"):
     with open(os.path.realpath(__file__), "a") as f:
         f.write("# updated during the run\n")
+if CONF.get("rewrite_config"):
+    with open(os.path.join(os.environ["CODEX_HOME"], "config.toml"), "a") as f:
+        f.write("# changed during the run\n")
 time.sleep(CONF.get("delay", 1.0))     # the session's start: the harness reads the delivery record meanwhile
 seq = [0]
 
@@ -306,6 +310,21 @@ out=$(QA "$H" --arm B --disk "$T/d4" --shm "$HID" 2>&1); rc=$?
 OUT=$(value OUT "$out")
 { [ "$rc" = 1 ] && jq -e '.verdict == "void" and (.reasons[0] | contains("changed across the run")) and .client.before.sha256 != .client.after.sha256' \
     "$OUT/bundle/B/1/verdict.json" >/dev/null; } && ok "a client changed during the run voids the attempt (exit 1)" || no "selfupdate: rc=$rc $out"
+
+# --- a twin whose config.toml is not the run's: its capture is not of the run, so the bundle holds no catalog.json and the bundle alone judges
+# the attempt inconclusive (catalog not captured); the capture stays beside the bundle and the qualification stops
+mkstub '{"rewrite_config": true}'
+out=$(QA "$H" --arm B --disk "$T/d9" --shm "$HID" 2>&1); rc=$?
+OUT=$(value OUT "$out"); B=$OUT/bundle
+check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
+{ [ "$rc" = 1 ] && [ "$crc" != 0 ] && [ -f "$B/B/1/verdict.json" ] && [ ! -e "$B/B/1/catalog.json" ] && [ -f "$OUT/harness/B/1/catalog.json" ] \
+  && jq -e '.twin_config_sha256 != .run_config_sha256 and .run_config_sha256 != null' "$OUT/harness/B/1/twin.json" >/dev/null \
+  && jq -e '.verdict == "inconclusive" and (.reasons | index("catalog not captured"))' "$B/B/1/verdict.json" >/dev/null \
+  && jq -e '.verdict == "fail" and .arms.B.verdict == "inconclusive" and .arms.B.attempts[0].reproduced' <<<"$check" >/dev/null \
+  && grep -q "^stopped: B/1: the twin's config.toml is not the run's" <<<"$out" \
+  && jq -e '.stopped | contains("config.toml is not the run")' "$OUT/record.json" >/dev/null; } \
+  && ok "a twin unlike the run: no catalog.json in the bundle, which alone judges B/1 inconclusive; the capture kept beside it; stopped (exit 1)" \
+  || no "twin mismatch: rc=$rc $out $check $(ls "$B/B/1" "$OUT/harness/B/1" 2>&1)"
 
 # --- a scan that fails: the content of the result is removed and only the stub verdict stays
 mkstub
