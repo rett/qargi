@@ -137,6 +137,7 @@
 4 python3 tests/test_marshal_sign_unit.py
 1 python3 tests/test_owner_sig.py
 4 python3 tests/test_owner_sign.py
+2 python3 tests/test_owner_object.py
 87 python3 tests/test_owner_answers.py
 1 bash tests/test_tool_copy.sh
 16 shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh

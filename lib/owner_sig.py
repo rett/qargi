@@ -27,6 +27,27 @@ own parsers, which refuse sk types.
       application is APPLICATION; `ssh-keygen -Y verify` authenticates the same bytes against the same snapshot at the same time
       (-O verify-time); and then the flags the parser read hold the row's mask. require_uv=True adds user verification (0x04) to the mask; it
       can only raise the requirement (a software key, which has no flags, is then refused).
+  verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None)
+      -> receipt (dict)
+      The owner's signature on a Git object named by its id (design section 5): KIND "tag", a signed release tag (TAG_NAME and TARGET
+      required), or "commit", the signed bootstrap commit. OID is a full object id, never a ref, a name or an abbreviation. git (from
+      the fixed list of system_git(), never from PATH) reads the object of the repository GIT_DIR with replacement objects off
+      (--no-replace-objects and GIT_NO_REPLACE_OBJECTS=1), in an environment built from nothing (no GIT_* variable of the caller, no
+      system or global configuration, no lazy fetch, no protocol allowed), from a private directory; a grafts file that is not empty
+      refuses (object-grafts). The object id is recomputed from the type, the length and the raw bytes git returned and must be OID
+      (object-id), so whatever configuration, alternate, helper or replacement of the subject repository supplied the bytes, a
+      substitution does not pass; its length must name the repository's object format (sha1 or sha256). A tag must be an annotated tag
+      object (object-type) whose header is exactly `object TARGET`, `type commit`, `tag TAG_NAME`, `tagger ...` (object-shape,
+      object-target, object-tag-name); its message holds exactly one signature block, an SSH signature, the last bytes of the object;
+      the payload is every byte before it (object-sig). A commit's header is tree, parents, author, committer, at most one encoding and
+      exactly one signature header of its object format (gpgsig; gpgsig-sha256 in a sha256 repository), no other (mergetag among them);
+      its message holds no signature block; the payload is the commit without that header, as git defines it. The signature is then
+      checked by verify() in namespace git with git_object=True. SIGNERS, PRINCIPAL and APPLICATION are the caller's; the signers file,
+      the key tool and git may not lie inside the subject repository or its work tree (object-trust). The receipt is verify()'s with
+      object_id (OID, the id every consumer then uses: ref creation, push, publication), object_type, object_format, tag_name and target
+      (tags), tree and parents (commits).
+  system_git(candidates=SYSTEM_GIT, root_uid=0) -> path    git for verify_object(), under the rules of system_keygen(); git-missing,
+      git-unsafe
   check_distinct(entries, automated)      refuses (signers-not-distinct) an owner key that is also an automated signer's key
   automated_keys(conf=None, state=None, repo=None, extra=()) -> [(source, key)]   the automated signers' keys qargi knows on this host
   fingerprint(blob) -> "SHA256:..."       the OpenSSH fingerprint of a key blob
@@ -97,6 +118,7 @@ Refusal codes (OwnerSigError.code):
   sig-armor sig-malformed sig-kind sig-mismatch sig-namespace sig-reserved sig-type sig-principal sig-key sig-expired sig-application
   sig-invalid sig-flags keygen-missing keygen-unsafe usage
   sign-checkout sign-terminal sign-context sign-payload sign-failed owner-key owner-key-unprotected
+  object-read object-id object-grafts object-type object-shape object-target object-tag-name object-sig object-trust git-missing git-unsafe
 """
 import base64
 import datetime
@@ -176,43 +198,58 @@ class OwnerSigError(Exception):
 SYSTEM_KEYGEN = ("/usr/bin/ssh-keygen", "/bin/ssh-keygen")
 
 
-def _root_owned(path, what, uid):
-    """OwnerSigError keygen-unsafe unless PATH (stat follows links) is owned by UID and not writable by group or others."""
+SYSTEM_GIT = ("/usr/bin/git", "/bin/git")
+
+
+def _root_owned(path, what, uid, code="keygen-unsafe"):
+    """OwnerSigError CODE unless PATH (stat follows links) is owned by UID and not writable by group or others."""
     try:
         st = os.stat(path)
     except OSError as e:
-        raise OwnerSigError("keygen-unsafe", "%s %s: cannot stat: %s" % (what, path, e.strerror or e)) from None
+        raise OwnerSigError(code, "%s %s: cannot stat: %s" % (what, path, e.strerror or e)) from None
     if st.st_uid != uid:
-        raise OwnerSigError("keygen-unsafe", "%s %s is owned by uid %d, not %d" % (what, path, st.st_uid, uid))
+        raise OwnerSigError(code, "%s %s is owned by uid %d, not %d" % (what, path, st.st_uid, uid))
     if st.st_mode & 0o022:
-        raise OwnerSigError("keygen-unsafe", "%s %s is writable by group or others (mode %o)" % (what, path, stat.S_IMODE(st.st_mode)))
+        raise OwnerSigError(code, "%s %s is writable by group or others (mode %o)" % (what, path, stat.S_IMODE(st.st_mode)))
     return st
 
 
-def system_keygen(candidates=SYSTEM_KEYGEN, root_uid=0):
-    """The real path of the key tool, as the module's header says; OwnerSigError keygen-missing or keygen-unsafe. CANDIDATES and ROOT_UID
-    are arguments for tests only."""
+def _system_tool(candidates, root_uid, what, name, missing, unsafe):
+    """The real path of the first of CANDIDATES that exists, when it and every directory to it are ROOT_UID's and not writable by group
+    or others; OwnerSigError MISSING (none exists) or UNSAFE (the first that exists is not safe: no fallback to the next)."""
     for cand in candidates:
         if not (isinstance(cand, str) and os.path.isabs(cand) and os.path.normpath(cand) == cand):
-            raise OwnerSigError("usage", "a key tool candidate is an absolute normal path, not %r" % (cand,))
+            raise OwnerSigError("usage", "a %s candidate is an absolute normal path, not %r" % (what, cand))
         if not os.path.lexists(cand):
             continue
         real = os.path.realpath(cand)
         for p in (cand, real):
             d = os.path.dirname(p)
             while True:
-                _root_owned(d, "the directory", root_uid)
+                _root_owned(d, "the directory", root_uid, unsafe)
                 if d == os.path.dirname(d):
                     break
                 d = os.path.dirname(d)
-        st = _root_owned(real, "the key tool", root_uid)
+        st = _root_owned(real, "the " + what, root_uid, unsafe)
         if not stat.S_ISREG(st.st_mode):
-            raise OwnerSigError("keygen-unsafe", "the key tool %s is not a regular file" % real)
+            raise OwnerSigError(unsafe, "the %s %s is not a regular file" % (what, real))
         if not st.st_mode & 0o111:
-            raise OwnerSigError("keygen-unsafe", "the key tool %s is not executable" % real)
+            raise OwnerSigError(unsafe, "the %s %s is not executable" % (what, real))
         return real
-    raise OwnerSigError("keygen-missing", "no ssh-keygen at %s (the key tool is taken from this fixed list, never from PATH)"
-                        % " or ".join(candidates))
+    raise OwnerSigError(missing, "no %s at %s (the %s is taken from this fixed list, never from PATH)"
+                        % (name, " or ".join(candidates), what))
+
+
+def system_keygen(candidates=SYSTEM_KEYGEN, root_uid=0):
+    """The real path of the key tool, as the module's header says; OwnerSigError keygen-missing or keygen-unsafe. CANDIDATES and ROOT_UID
+    are arguments for tests only."""
+    return _system_tool(candidates, root_uid, "key tool", "ssh-keygen", "keygen-missing", "keygen-unsafe")
+
+
+def system_git(candidates=SYSTEM_GIT, root_uid=0):
+    """The real path of git for verify_object(), under the rules of system_keygen(); OwnerSigError git-missing or git-unsafe. CANDIDATES
+    and ROOT_UID are arguments for tests only."""
+    return _system_tool(candidates, root_uid, "git tool", "git", "git-missing", "git-unsafe")
 
 
 def _resolve_keygen():
@@ -965,6 +1002,270 @@ def _rearmor(sig):
 def _flag_words(flags):
     words = [w for bit, w in ((FLAG_UP, "touch"), (FLAG_UV, "PIN")) if flags & bit]
     return " and ".join(words) if words else "no touch or PIN"
+
+
+# ---- Git objects by identity (design section 5) -------------------------------------------------------------------
+
+GIT_TIMEOUT = 30
+MAX_OBJECT = 1024 * 1024          # bytes of a tag or commit object
+OBJECT_KINDS = ("tag", "commit")
+_HASHES = {"sha1": 40, "sha256": 64}
+_SIG_HEADERS = {"sha1": b"gpgsig", "sha256": b"gpgsig-sha256"}     # the commit signature header of each object format, as git names it
+_OID_TEXT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?\Z")
+_TAG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+@/-]{0,254}\Z")
+_PERSON = re.compile(rb"[^<>\n]*<[^<>\n]*> [0-9]{1,20} [+-][0-9]{4}\Z")
+_SIG_BEGIN = b"-----BEGIN "       # every armour git knows (PGP, X.509, SSH) starts so; one, SSH, is allowed, once, at the end
+
+
+def _object_error(code, oid, why):
+    raise OwnerSigError(code, "object %s: %s" % (oid, why))
+
+
+def _git_env(home):
+    """The environment of every git call of verify_object(), built from nothing: no GIT_* variable of the caller (GIT_DIR,
+    GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_REPLACE_REF_BASE, GIT_CONFIG_* and the rest) reaches git; no system or
+    global configuration; replacement objects off; no lazy fetch from a promisor remote (that would run a transport of the subject
+    repository's configuration)."""
+    return {"PATH": "/usr/bin:/bin", "HOME": home, "LANG": "C", "LC_ALL": "C", "TZ": "UTC",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1",
+            "GIT_TERMINAL_PROMPT": "0", "GIT_ATTR_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0"}
+
+
+def _git_read(git, git_dir, args, stdin, home, oid):
+    """The stdout (bytes) of `git ARGS` on GIT_DIR with STDIN, run with _git_env() from the private directory HOME, written to a file
+    there and read back bounded (at most MAX_OBJECT and a header line); OwnerSigError object-read when git fails or says more."""
+    out_path = os.path.join(home, "out")
+    argv = [git, "--no-replace-objects", "-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "--git-dir=" + git_dir] + args
+    fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            p = subprocess.run(argv, input=stdin, stdout=fd, stderr=subprocess.PIPE, env=_git_env(home), cwd=home,
+                               timeout=GIT_TIMEOUT, start_new_session=True)
+        except subprocess.TimeoutExpired:
+            _object_error("object-read", oid, "git did not answer within %d s" % GIT_TIMEOUT)
+        except OSError as e:
+            raise OwnerSigError("git-missing", "cannot run %s: %s" % (git, e.strerror or e)) from None
+    finally:
+        os.close(fd)
+    if p.returncode != 0:
+        err = p.stderr.decode("utf-8", "replace").strip().splitlines()
+        _object_error("object-read", oid, "git %s exited %d: %s" % (args[0], p.returncode,
+                      "".join(c for c in (err[0] if err else "") if " " <= c <= "~")[:200]))
+    with open(out_path, "rb") as f:
+        data = f.read(MAX_OBJECT + 256)
+        if f.read(1):
+            _object_error("object-read", oid, "git said more than %d bytes" % (MAX_OBJECT + 256))
+    return data
+
+
+def _read_object(git, git_dir, oid, home):
+    """(object format, type, raw bytes) of the object OID of GIT_DIR, read by git with replacement objects off, and checked: the object
+    format is the one OID's length names, the grafts file is absent or empty, and the id recomputed from type, length and bytes is OID."""
+    lines = _git_read(git, git_dir, ["rev-parse", "--show-object-format", "--git-path", "info/grafts"], b"", home, oid).split(b"\n")
+    if len(lines) != 3 or lines[2] != b"":
+        _object_error("object-read", oid, "git rev-parse did not answer with the object format and the grafts path")
+    fmt, grafts = lines[0].decode("ascii", "replace"), os.fsdecode(lines[1])
+    if fmt not in _HASHES:
+        _object_error("object-read", oid, "the repository's object format %r is not sha1 or sha256" % fmt)
+    if len(oid) != _HASHES[fmt]:
+        _object_error("object-id", oid, "not a full %s object id (%d hexadecimal digits) of this %s repository" % (fmt, _HASHES[fmt], fmt))
+    grafts = grafts if os.path.isabs(grafts) else os.path.join(home, grafts)
+    try:
+        st = os.lstat(grafts)
+    except FileNotFoundError:
+        st = None
+    except OSError as e:
+        _object_error("object-grafts", oid, "cannot read the grafts file %s: %s" % (grafts, e.strerror or e))
+    if st is not None and (not stat.S_ISREG(st.st_mode) or st.st_size):
+        _object_error("object-grafts", oid, "the repository has a grafts file (%s): its history is rewritten; refused" % grafts)
+
+    head = _git_read(git, git_dir, ["cat-file", "--batch-check"], oid.encode("ascii") + b"\n", home, oid)
+    fields = head.rstrip(b"\n").split(b" ")
+    if not head.endswith(b"\n") or head.count(b"\n") != 1 or len(fields) != 3 or fields[0] != oid.encode("ascii"):
+        _object_error("object-read", oid, "git cannot read it (%s)" % _show(head.strip()))
+    otype, size = fields[1], fields[2]
+    if otype not in (b"tag", b"commit", b"tree", b"blob") or not size.isdigit():
+        _object_error("object-read", oid, "git answered %s" % _show(head.strip()))
+    if int(size) > MAX_OBJECT:
+        _object_error("object-shape", oid, "%d bytes, over %d" % (int(size), MAX_OBJECT))
+    raw = _git_read(git, git_dir, ["cat-file", "--batch"], oid.encode("ascii") + b"\n", home, oid)
+    first, nl, rest = raw.partition(b"\n")
+    if not nl or first.split(b" ") != fields or len(rest) != int(size) + 1 or not rest.endswith(b"\n"):
+        _object_error("object-read", oid, "git's answer is not the object it described")
+    content = rest[:-1]
+    h = hashlib.new(fmt, b"%s %d\x00" % (otype, len(content)) + content).hexdigest()
+    if h != oid:
+        _object_error("object-id", oid, "the bytes git read are the %s object %s: a substitution (a replaced, altered or foreign object) "
+                      "is refused" % (otype.decode("ascii"), h))
+    return fmt, otype.decode("ascii"), content
+
+
+def _no_other_armour(lines, oid, where):
+    if any(ln.startswith(_SIG_BEGIN) for ln in lines):
+        _object_error("object-sig", oid, "%s holds a signature block: one signature, in its place, is allowed" % where)
+
+
+def _tag_parts(content, oid, fmt, tag_name, target):
+    """(payload, armoured signature) of the annotated tag CONTENT: the header is exactly `object TARGET`, `type commit`, `tag TAG_NAME`
+    and a tagger; the message holds one SSH signature, the last thing in the object; the payload is every byte before it."""
+    header, sep, body = content.partition(b"\n\n")
+    if not sep:
+        _object_error("object-shape", oid, "a tag object has a header, an empty line and a message")
+    fields = header.split(b"\n")
+    names = [f.split(b" ", 1)[0] for f in fields]
+    if names != [b"object", b"type", b"tag", b"tagger"] or any(b" " not in f for f in fields):
+        _object_error("object-shape", oid, "a tag's header is exactly object, type, tag and tagger, in that order (found %s)"
+                      % _show(b", ".join(names)))
+    values = [f.split(b" ", 1)[1] for f in fields]
+    if not re.fullmatch(rb"[0-9a-f]{%d}" % _HASHES[fmt], values[0]):
+        _object_error("object-shape", oid, "the tag's object is not a full object id")
+    if values[1] != b"commit":
+        _object_error("object-target", oid, "the tag is of type %s, not commit" % _show(values[1]))
+    if values[0] != target.encode("ascii"):
+        _object_error("object-target", oid, "the tag points at %s, not at %s" % (_show(values[0]), target))
+    if values[2] != tag_name.encode("ascii"):
+        _object_error("object-tag-name", oid, "the tag is named %s, not %s" % (_show(values[2]), tag_name))
+    if not _PERSON.match(values[3]):
+        _object_error("object-shape", oid, "the tagger is not NAME <EMAIL> SECONDS ZONE")
+    lines = body.split(b"\n")
+    starts = [i for i, ln in enumerate(lines) if ln.startswith(_SIG_BEGIN)]
+    if not starts:
+        _object_error("object-sig", oid, "the tag is not signed")
+    if len(starts) != 1:
+        _object_error("object-sig", oid, "the tag holds %d signature blocks: one is allowed" % len(starts))
+    if lines[starts[0]] != BEGIN.encode("ascii"):
+        _object_error("object-sig", oid, "the tag's signature is not an SSH signature (%s)" % _show(lines[starts[0]]))
+    sig = b"\n".join(lines[starts[0]:])
+    if not sig.endswith(b"\n" + END.encode("ascii") + b"\n") or sig.count(END.encode("ascii")) != 1:
+        _object_error("object-sig", oid, "the SSH signature is not the last thing in the tag object")
+    payload = content[:len(content) - len(sig)]
+    return payload, sig
+
+
+def _commit_parts(content, oid, fmt):
+    """(payload, armoured signature, tree, parents) of the signed commit CONTENT: tree, parents, author and committer in git's order,
+    then at most one encoding and exactly one signature header of this object format (gpgsig, or gpgsig-sha256 in a sha256 repository);
+    no other header (mergetag, the other format's signature, any unknown one). The payload is the commit without that header, as git
+    defines it; the message holds no signature block."""
+    header, sep, body = content.partition(b"\n\n")
+    if not sep:
+        _object_error("object-shape", oid, "a commit object has a header, an empty line and a message")
+    entries = []                                               # [name, value, continuation lines]
+    for ln in header.split(b"\n"):
+        if ln.startswith(b" "):
+            if not entries:
+                _object_error("object-shape", oid, "the header starts with a continuation line")
+            entries[-1][2].append(ln[1:])
+            continue
+        name, space, value = ln.partition(b" ")
+        if not space or not name:
+            _object_error("object-shape", oid, "a header line is not NAME VALUE")
+        entries.append([name, value, []])
+    names = [e[0] for e in entries]
+    n_parents = 0
+    while 1 + n_parents < len(names) and names[1 + n_parents] == b"parent":
+        n_parents += 1
+    core = [b"tree"] + [b"parent"] * n_parents + [b"author", b"committer"]
+    if names[:len(core)] != core:
+        _object_error("object-shape", oid, "a commit's header is tree, parents, author and committer, in that order")
+    oid_re = rb"[0-9a-f]{%d}" % _HASHES[fmt]
+    for name, value, cont in entries[:len(core)]:
+        if cont:
+            _object_error("object-shape", oid, "the %s header has continuation lines" % name.decode("ascii"))
+        if name in (b"tree", b"parent") and not re.fullmatch(oid_re, value):
+            _object_error("object-shape", oid, "the %s is not a full object id" % name.decode("ascii"))
+        if name in (b"author", b"committer") and not _PERSON.match(value):
+            _object_error("object-shape", oid, "the %s is not NAME <EMAIL> SECONDS ZONE" % name.decode("ascii"))
+    sig_name = _SIG_HEADERS[fmt]
+    rest = entries[len(core):]
+    for name, value, cont in rest:
+        if name == b"encoding":
+            if cont:
+                _object_error("object-shape", oid, "the encoding header has continuation lines")
+        elif name != sig_name:
+            _object_error("object-shape", oid, "the header %s is refused in a signed bootstrap commit of this %s repository (only encoding "
+                          "and %s)" % (_show(name), fmt, sig_name.decode("ascii")))
+    if [e[0] for e in rest].count(b"encoding") > 1:
+        _object_error("object-shape", oid, "the encoding header is given twice")
+    sigs = [e for e in rest if e[0] == sig_name]
+    if not sigs:
+        _object_error("object-sig", oid, "the commit is not signed (no %s header)" % sig_name.decode("ascii"))
+    if len(sigs) != 1:
+        _object_error("object-sig", oid, "the commit has %d %s headers: one is allowed" % (len(sigs), sig_name.decode("ascii")))
+    _, first, cont = sigs[0]
+    if first != BEGIN.encode("ascii"):
+        _object_error("object-sig", oid, "the commit's signature is not an SSH signature (%s)" % _show(first))
+    _no_other_armour(body.split(b"\n"), oid, "the commit's message")
+    sig = b"\n".join([first] + cont) + b"\n"
+    kept, in_sig = [], False
+    for ln in header.split(b"\n"):                             # git's payload: the header without the signature header and its lines
+        if ln.startswith(sig_name + b" "):
+            in_sig = True
+        elif not (in_sig and ln.startswith(b" ")):
+            in_sig = False
+            kept.append(ln)
+    payload = b"\n".join(kept) + b"\n\n" + body
+    return payload, sig, entries[0][1].decode("ascii"), [v.decode("ascii") for n, v, _ in entries[1:1 + n_parents]]
+
+
+def _inside(path, roots):
+    real = os.path.realpath(path)
+    return any(real == r or real.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None):
+    """The receipt (dict) of the owner's signature on the Git object OID of the repository GIT_DIR, KIND "tag" (a signed release tag) or
+    "commit" (the signed bootstrap commit), as the module's header says; OwnerSigError otherwise. TAG_NAME and TARGET (a full commit id)
+    are required for a tag and refused for a commit. SIGNERS (Signers), PRINCIPAL and APPLICATION are the caller's, never the subject
+    repository's (a signers file, key tool or git below it is refused, object-trust). NOW is the verification time (verify()'s). KEYGEN
+    and GIT: absolute paths for tests; the defaults are the key tool found at import and system_git()."""
+    if not isinstance(git_dir, str) or not os.path.isabs(git_dir) or os.path.normpath(git_dir) != git_dir:
+        raise OwnerSigError("usage", "the git directory is an absolute normal path, not %r" % (git_dir,))
+    if not isinstance(oid, str) or not _OID_TEXT.match(oid):
+        raise OwnerSigError("usage", "the object is named by its full object id (40 or 64 lower-case hexadecimal digits), never by a ref, "
+                            "a name or an abbreviation: %r" % (oid,))
+    if kind not in OBJECT_KINDS:
+        raise OwnerSigError("usage", "kind is tag or commit, not %r" % (kind,))
+    if kind == "tag":
+        if not isinstance(tag_name, str) or not _TAG_NAME.match(tag_name) or ".." in tag_name:
+            raise OwnerSigError("usage", "a tag is verified with its exact name (tag_name=), not %r" % (tag_name,))
+        if not isinstance(target, str) or not _OID_TEXT.match(target):
+            raise OwnerSigError("usage", "a tag is verified with the full id of the commit it must point at (target=), not %r" % (target,))
+    elif tag_name is not None or target is not None:
+        raise OwnerSigError("usage", "tag_name and target are for a tag, not for a commit")
+    if not isinstance(signers, Signers):
+        raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
+    keygen = KEYGEN if keygen is None else keygen
+    git = system_git() if git is None else git
+    if not isinstance(git, str) or not os.path.isabs(git):
+        raise OwnerSigError("usage", "the git tool is an absolute path, not %r" % (git,))
+    subject = [os.path.realpath(git_dir)]
+    if os.path.basename(subject[0]) == ".git":
+        subject.append(os.path.dirname(subject[0]))            # the work tree of a repository's .git directory
+    for what, path in (("the owner signers file", signers.path), ("the key tool", keygen), ("the git tool", git)):
+        if isinstance(path, str) and os.path.isabs(path) and _inside(path, subject):
+            raise OwnerSigError("object-trust", "%s %s is inside the repository being verified: signers, principal, application and "
+                                "executables never come from it" % (what, path))
+
+    home = tempfile.mkdtemp(prefix="owner-object.")
+    try:
+        os.chmod(home, 0o700)
+        fmt, otype, content = _read_object(git, git_dir, oid, home)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    if otype != kind:
+        _object_error("object-type", oid, "a %s object, not a %s%s" % (otype, kind, " (an annotated tag is required)" if kind == "tag" else ""))
+    if kind == "tag":
+        if len(target) != _HASHES[fmt]:
+            raise OwnerSigError("usage", "the target %s is not a full %s object id" % (target, fmt))
+        payload, sig = _tag_parts(content, oid, fmt, tag_name, target)
+        tree, parents = None, None
+    else:
+        payload, sig, tree, parents = _commit_parts(content, oid, fmt)
+    receipt = verify(payload, sig, signers=signers, principal=principal, namespace=NS_GIT, application=application, now=now,
+                     keygen=keygen, git_object=True)
+    receipt.update(object_id=oid, object_type=otype, object_format=fmt, tag_name=tag_name, target=target, tree=tree, parents=parents)
+    return receipt
 
 
 # ---- signing ------------------------------------------------------------------------------------------------------

@@ -227,6 +227,10 @@ fast | par | 300 | 1 | python3 tests/test_owner_sig.py | lib/owner_sig.py tests/
 # before signing, sk key files answered from the fixed vectors, and a passphrase typed on a pseudo-terminal to the real ssh-keygen: 4.0s on this
 # host (not the reference machine; most of it the bcrypt of the encrypted test keys); budget ceil(4.0 * 1.10) = 5s.
 fast | par | 300 | 5 | python3 tests/test_owner_sign.py | lib/owner_sig.py tests/owner_sig_harness.py tests/fixtures/owner-sig/*
+# Owner signatures on Git objects (lib/owner_sig.py verify_object()): signed tags and bootstrap commits by object id in scratch repositories,
+# replace refs, substituted bytes, grafts, the caller's GIT_* variables, tag and commit shape, one terminal signature, the sk flags (signed by
+# tests/conformance/check-record/skforge.py): 1.8s on this host (3.0s under load; not the reference machine); budget ceil(3.0 * 1.10) = 4s.
+fast | par | 300 | 4 | python3 tests/test_owner_object.py | lib/owner_sig.py tests/owner_sig_harness.py tests/conformance/check-record/skforge.py
 # Owner answers (lib/gated_answers.py OWNER_ANSWERS): owner.principal, owner.application, owner.grant_application, release.tag_sign and grants.*
 # validated, and every change of their meaning gated at leaf, parent and whole-file writes, also when nothing was stored: 87s as its builder
 # measured; budget 90s.
