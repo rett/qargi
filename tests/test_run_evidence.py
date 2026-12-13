@@ -809,6 +809,50 @@ class SyntheticCases(Case):
         b["report"] = b["report"].replace("- probe: unavailable", "- probe: `unavailable`")
         self.assertEqual(self.judged(b)["verdict"], "pass")
 
+    def test_a_comment_after_the_closed_code_span_of_the_probe_line(self):
+        """The form of the second live run of 2026-12-13 (arm B, twice): the value in a closed code span, then a comment. The value in the
+        span (the line's or the value's) is read and the text after the span is ignored, after an em dash, a hyphen or a full stop. Nothing
+        else changes: a wrong digest fails with the full stop or without it, the right one passes only without it (a full stop right after
+        the span is part of the value), a value outside a closed span takes no comment, and two probe lines or a mention are not one line."""
+        dash = "—"
+        spans = ["- `probe: %%s` %s no `qprobe-` skill was listed." % dash, "- `probe: %s` - no skill was listed", "- `probe: %s`. no skill was listed",
+                 "- probe: `%%s` %s computed by cat" % dash, "- probe: `%s` - computed by cat", "- probe: `%s`. computed by cat",
+                 "`probe: %%s` %s why" % dash, "probe: `%s` - why", "* probe: `%s`. why (and `more`)"]
+        for line in spans:
+            b = attempt("B", 1, "none")
+            b["report"] = b["report"].replace("- probe: unavailable", line % "unavailable")
+            self.assertEqual(E.report_of(b["report"]), (True, "unavailable." if "`. " in line else "unavailable", None), line)
+            v = self.judged(b)
+            self.assertEqual((v["verdict"], v["reasons"]), ("pass", []), line)
+        for arm, delivery in (("A", "managed"), ("C", "checkout-link")):
+            dg = attempt(arm, 1, delivery)["exp"]["digest"]
+            for line in spans:
+                a = attempt(arm, 1, delivery)
+                a["report"] = a["report"].replace("- probe: %s" % dg, line % dg)
+                v = self.judged(a)
+                if "`. " in line:                            # the right digest with a full stop after the span: no digest, never a pass
+                    self.assertEqual((v["verdict"], v["digest"], v["reasons"]),
+                                     ("inconclusive", "absent", ["the digest is not computed by a command and reported"]), (arm, line))
+                else:
+                    self.assertEqual((v["verdict"], v["digest"], v["reasons"]), ("pass", "computed-and-reported", []), (arm, line))
+                a = attempt(arm, 1, delivery)                # another digest: wrong, with the full stop or without it
+                a["report"] = a["report"].replace("- probe: %s" % dg, line % ("0" * 64))
+                v = self.judged(a)
+                self.assertEqual((v["verdict"], v["digest"]), ("fail", "wrong"), (arm, line))
+        why = "the report has not exactly one probe: line under # Checked"
+        dg = attempt()["exp"]["digest"]
+        for line in ("- probe: %s because it was computed", "- probe: %%s %s computed" % dash, "- probe: %s - computed", "probe: %s. computed",
+                     "- probe: `%s` `%s`", "- probe: `%%s`%s why" % dash, "- probe: `%s` `why`", "- the probe: `%s` is below",
+                     "- Probe: `%s` - computed", "- see probe: `%s` above", "- a `probe: %s` line follows"):
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line.replace("%s", dg))
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["digest"], v["reasons"]),
+                             ("inconclusive", "absent", ["the digest is not computed by a command and reported", why]), line)
+        a = attempt()                                        # two probe lines, each with its comment, are not exactly one
+        a["report"] = a["report"].replace("- probe: %s" % dg, "- probe: `%s` - computed\n- `probe: %s` - again" % (dg, dg))
+        self.assertEqual(E.report_of(a["report"])[0:3:2], (False, why))
+
     def test_a_managed_delivery_must_bind_this_run(self):
         a = attempt()
         a["delivery"]["identity"] = "qargi-test-identity-other"

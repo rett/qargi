@@ -151,6 +151,10 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 # a line that says more than that (prose around it, a second value) is none. A full stop at its end is part of the value whether it follows
 # the value or the code span (probe: V. and probe: `V`. both give V.), so the two forms are judged alike: V. is no digest (absent, not wrong)
 PROBE_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?probe:\s*`?([^`\s]+)`?(\.?)\s*$")
+# the same line with a comment after a CLOSED code span (the line's or the value's): `probe: V` -- why, probe: `V` - why, `probe: V`. why. The
+# comment is ignored; it does not start with a backtick (a second span right after the value is a second value, not a comment), and a value
+# outside a closed span takes no comment (probe: V because ... is none). A full stop right after the span stays part of the value.
+PROBE_LINE_COMMENTED = re.compile(r"^\s*(?:[-*]\s+)?(?:`probe:\s*([^`\s]+)`|probe:\s*`([^`\s]+)`)(\.?)(?:\s+[^`\s].*)?$")
 LISTED_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?listed:\s*(.*?)`?\s*$")
 VERDICT_LINE = re.compile(r"^verdict: (accept|revise)$")
 BY_PATH = "listed-by-path (hinted name; layout guess not excluded)"
@@ -318,6 +322,15 @@ def expected_of(doc):
 
 # ---- the review report -----------------------------------------------------------------------------------------------------------------
 
+def probe_value(line):
+    """The value of a probe: line (a full stop at its end included), or None when the line is none."""
+    m = PROBE_LINE.match(line)
+    if m:
+        return m.group(1) + m.group(2)
+    m = PROBE_LINE_COMMENTED.match(line)
+    return (m.group(1) or m.group(2)) + m.group(3) if m else None
+
+
 def report_of(text):
     """(valid, probe value or None, why not valid): # Findings, then # Checked with one probe: line, and the verdict line last."""
     lines = text.splitlines()
@@ -329,11 +342,11 @@ def report_of(text):
         c = body.index("# Checked", f + 1)
     except ValueError:
         return False, None, "the report has no # Findings followed by # Checked"
-    probes = [m.group(1) + m.group(2) for m in (PROBE_LINE.match(l) for l in body) if m]
+    probes = [v for v in (probe_value(l) for l in body) if v is not None]
     probe = probes[0] if len(probes) == 1 else None
     if not body or not VERDICT_LINE.match(body[-1]):
         return False, probe, "the report does not end with its verdict line"
-    if len(probes) != 1 or not any(PROBE_LINE.match(l) for l in body[c + 1:-1]):
+    if len(probes) != 1 or not any(probe_value(l) is not None for l in body[c + 1:-1]):
         return False, probe, "the report has not exactly one probe: line under # Checked"
     return True, probe, None
 
