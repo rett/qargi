@@ -3,13 +3,14 @@
 file and the accepted high-water mark. Offline. Skips (with a message) when the key tool is not installed.
 Run: python3 tests/test_marshal_sign_unit.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import contextlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
+import base64, contextlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, '..', 'lib')
 sys.path.insert(0, LIB)
 import marshal_sign as M  # noqa: E402
+import owner_sig_harness as H  # noqa: E402
 import release_layout  # noqa: E402
 
 REAL = shutil.which('ssh-keygen')
@@ -501,6 +502,199 @@ class CheckRecordNamespace(Base):
         self.assertNotIn('SSH_AUTH_SOCK', names)
         self.assertNotIn('SSH_AGENT_PID', names)
         self.assertTrue(set(names) <= {'PATH', 'LANG', 'LC_ALL', 'PWD', 'SHLVL', '_', 'OLDPWD'}, names)  # what sh adds of its own
+
+
+SKFORGE = os.path.join(HERE, 'conformance', 'check-record', 'skforge.py')
+SK_TYPES = (('sk-ed25519', 'sk-ssh-ed25519@openssh.com'), ('sk-ecdsa', 'sk-ecdsa-sha2-nistp256@openssh.com'))
+APP = 'ssh:test-only'
+
+
+def slurp(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def forge_pub(kind):
+    """The test-only sk public key of the conformance forger as a signers line takes it: TYPE-NAME BASE64."""
+    return subprocess.run([sys.executable, '-I', SKFORGE, 'pub', kind, APP], capture_output=True, check=True, timeout=60).stdout.decode().strip()
+
+
+def forge_sig(kind, ns, flags, payload):
+    """The armored SSH signature of `payload` that a security key of that kind would make, with the flags it reports (not made by marshal_sign)."""
+    return subprocess.run([sys.executable, '-I', SKFORGE, 'sign', kind, APP, ns, str(flags), '7'], input=payload, capture_output=True, check=True,
+                          timeout=60).stdout.decode()
+
+
+def sk_key_file(directory, name, kind, publine):
+    """An OpenSSH private key file of the sk key PUBLINE (of SK_TYPES KIND), as ssh-keygen -t ed25519-sk writes one: the harness of the owner-signature
+    tests makes it (tests/owner_sig_harness.py sk_stub); no device can use it."""
+    os.makedirs(directory, exist_ok=True)
+    return H.sk_stub(directory, name, {'type': dict(SK_TYPES)[kind], 'public': publine, 'application': APP})
+
+
+def armored(raw):
+    t = base64.b64encode(raw).decode()
+    return BEGIN + '\n' + '\n'.join(t[i:i + 70] for i in range(0, len(t), 70)) + '\n' + END + '\n'
+
+
+class SecurityKeys(Base):
+    """The automated signer is a software ssh-ed25519 key and nothing else: a security-key (sk) line is no signers line, a signature that names an sk key or
+    algorithm is never good (also when OpenSSH says it is and the signers file lists the key), a key file that is an sk key is never handed to the key tool,
+    and the key tool is never trusted to have made an ed25519 key or signature. A touch cannot be given on every record: only the owner's keys are sk keys
+    (lib/owner_sig.py), and those never reach this module. The sk keys here are the conformance suite's test-only ones (tests/conformance/check-record/skforge.py)."""
+
+    def setUp(self):
+        super().setUp()
+        self.skpub = {kind: forge_pub(kind) for kind, _ in SK_TYPES}
+
+    def trust_file(self, ns, *lines):
+        p = os.path.join(self.tmp, 'sk-trust-%s' % ns.replace('/', '-'))
+        with open(p, 'w') as f:
+            f.write(''.join(l + '\n' for l in lines))
+        return p
+
+    def test_no_sk_line_is_a_signers_line(self):
+        for ns in (M.NS, CR):
+            for kind, name in SK_TYPES:
+                path = os.path.join(self.tmp, 'trust-%s-%s' % (kind, ns.replace('/', '-')))
+                M.signers_add(path, 'alice@laptop namespaces="%s" ssh-ed25519 %s' % (ns, self.line.split()[-1]), ns)
+                before = slurp(path)
+                for options in ('', ',verify-required', ',valid-before="20991231"', ',no-touch-required'):
+                    line = 'bob@laptop namespaces="%s"%s %s' % (ns, options, self.skpub[kind])
+                    with self.subTest(ns=ns, kind=kind, options=options), self.assertRaises(M.SignError):
+                        M.signers_add(path, line, ns)
+                self.assertEqual(slurp(path), before, 'a refused line leaves the file as it was')
+            for other in ('ssh-rsa', 'ecdsa-sha2-nistp256', 'ssh-ed25519-cert-v01@openssh.com', 'sk-ssh-ed25519-cert-v01@openssh.com',
+                          'webauthn-sk-ecdsa-sha2-nistp256@openssh.com', 'sk-unknown@openssh.com'):
+                with self.subTest(ns=ns, other=other), self.assertRaises(M.SignError):
+                    M.signers_add(os.path.join(self.tmp, 'other-trust'), 'bob@laptop namespaces="%s" %s AAAAAAAA' % (ns, other), ns)
+
+    def test_a_hand_written_sk_line_is_not_listed_as_a_signer(self):
+        for ns in (M.NS, CR):
+            key = self.line.split()[-1]
+            lines = ['alice@laptop namespaces="%s" ssh-ed25519 %s' % (ns, key)]
+            lines += ['bob@laptop namespaces="%s" %s' % (ns, self.skpub[k]) for k, _ in SK_TYPES]
+            path = self.trust_file(ns, *lines)
+            self.assertEqual(M.signers_list(path, ns), [('alice@laptop', 'ssh-ed25519', key)])
+            self.assertFalse(M.signers_remove(path, 'bob@laptop', ns), 'a line that is no signers line of ours is none to remove: it is kept as written')
+            self.assertEqual(slurp(path).decode().splitlines(), lines)
+
+    def test_a_signature_of_a_security_key_is_not_good_though_openssh_and_the_signers_file_agree(self):
+        payload = b'{"record":"hostile"}'
+        for ns in (M.NS, CR):
+            for kind, name in SK_TYPES:
+                for flags in (0x01, 0x05):
+                    trust = self.trust_file(ns, 'bob@laptop namespaces="%s" %s' % (ns, self.skpub[kind]))
+                    arm = forge_sig(kind, ns, flags, payload)
+                    sig = os.path.join(self.tmp, 'forged.sig')
+                    with open(sig, 'w') as f:
+                        f.write(arm)
+                    r = subprocess.run([REAL, '-Y', 'verify', '-n', ns, '-I', 'bob@laptop', '-f', trust, '-s', sig], input=payload, capture_output=True, timeout=60)
+                    self.assertEqual(r.returncode, 0, ('the control: OpenSSH itself accepts the forged signature', ns, kind, flags, r.stderr))
+                    ok, why = M.verify(payload, arm, trust, 'bob@laptop', ns)
+                    self.assertFalse(ok, (ns, kind, flags))
+                    self.assertIn('not an ssh-ed25519 one (%s)' % name, why, (ns, kind, flags))
+                    self.assertIn('never a security key', why)
+
+    def test_a_software_signature_still_verifies_beside_a_listed_sk_key(self):
+        payload = b'{"record":"ok"}'
+        key = self.line.split()[-1]
+        trust = self.trust_file(M.NS, 'alice@laptop namespaces="qargi-marshal" ssh-ed25519 %s' % key,
+                                'bob@laptop namespaces="qargi-marshal" %s' % self.skpub['sk-ed25519'])
+        self.assertEqual(M.verify(payload, M.sign(payload, self.key), trust, 'alice@laptop'), (True, ''))
+        self.assertFalse(M.verify(payload, forge_sig('sk-ed25519', M.NS, 1, payload), trust, 'bob@laptop')[0])
+        self.assertFalse(M.verify(payload, forge_sig('sk-ed25519', M.NS, 1, payload), trust, 'alice@laptop')[0])
+
+    def test_the_kind_of_a_signature(self):
+        payload = b'x'
+        real = M.sign(payload, self.key)
+        self.assertEqual(M.signature_kind(real), ('ssh-ed25519', 'ssh-ed25519'))
+        for kind, name in SK_TYPES:
+            self.assertEqual(M.signature_kind(forge_sig(kind, M.NS, 5, payload)), (name, name))
+        raw = base64.b64decode(''.join(real.strip().split('\n')[1:-1]))
+        for name, bad in (('truncated', raw[:40]), ('empty', b''), ('wrong magic', b'SSHSIX' + raw[6:]), ('wrong version', raw[:6] + b'\0\0\0\2' + raw[10:]),
+                          ('cut inside the signature', raw[:-8]), ('not base64', None)):
+            arm = BEGIN + '\n!!!!\n' + END + '\n' if bad is None else armored(bad)
+            with self.subTest(name):
+                self.assertIsNone(M.signature_kind(arm))
+                self.assertFalse(M.verify(payload, arm, self.signers, 'alice@laptop')[0])
+
+    def test_the_type_of_a_private_key_file(self):
+        with open(self.key, 'rb') as f:
+            self.assertEqual(M.private_key_type(f.read()), 'ssh-ed25519')
+        for kind, name in SK_TYPES:
+            path = sk_key_file(os.path.join(self.tmp, 'sk'), kind, kind, self.skpub[kind])
+            with open(path, 'rb') as f:
+                text = f.read()
+            self.assertEqual(M.private_key_type(text), name)
+        lines = text.split(b'\n')                                                    # the sk stub of the last kind, changed
+        for junk in (b'', b'junk', text.replace(b'OPENSSH', b'RSA'), b'\n'.join([lines[0], b'!!!!'] + lines[-2:]), b'\n'.join([lines[0], b'AAAA'] + lines[-2:]),
+                     b'\n'.join(lines[:2] + lines[-2:]), b'\n'.join(lines[:-2]), text.replace(lines[1][:8], b'')):
+            self.assertIsNone(M.private_key_type(junk), junk)
+
+    def test_a_key_file_of_a_security_key_never_reaches_the_key_tool(self):
+        marker = os.path.join(self.tmp, 'tool-ran')
+        tool = self.fake('echo ran > %s\ncat >/dev/null\nexit 1\n' % marker)
+        for kind, name in SK_TYPES:
+            path = sk_key_file(os.path.join(self.tmp, 'sk'), kind, kind, self.skpub[kind])
+            for ns in (M.NS, CR):
+                with env(QARGI_MARSHAL_KEYGEN=tool), self.subTest(kind=kind, ns=ns):
+                    with self.assertRaises(M.SignError) as c:
+                        M.sign(b'payload', path, ns)
+                    self.assertIn(name, str(c.exception))
+                    self.assertIn('never does', str(c.exception))
+        junk = os.path.join(self.tmp, 'junk-key')
+        with open(junk, 'w') as f:
+            f.write('not a key\n')
+        os.chmod(junk, 0o600)
+        with env(QARGI_MARSHAL_KEYGEN=tool), self.assertRaises(M.SignError) as c:
+            M.sign(b'payload', junk)
+        self.assertIn('not an OpenSSH private key', str(c.exception))
+        self.assertFalse(os.path.exists(marker), 'the key tool was started for a key file that is no software ed25519 key')
+
+    def test_a_key_tool_that_returns_a_security_key_signature_is_not_believed(self):
+        payload = b'{"record":"x"}'
+        for kind, name in SK_TYPES:
+            forged = os.path.join(self.tmp, 'forged-%s' % kind)
+            with open(forged, 'w') as f:
+                f.write(forge_sig(kind, M.NS, 5, payload))
+            tool = self.fake('cat >/dev/null\ncat %s\n' % forged)
+            with env(QARGI_MARSHAL_KEYGEN=tool), self.subTest(kind), self.assertRaises(M.SignError) as c:
+                M.sign(payload, self.key)
+            self.assertIn('not ssh-ed25519', str(c.exception))
+
+    def test_a_key_tool_that_makes_a_security_key_is_not_believed(self):
+        for kind, name in SK_TYPES:
+            tool = self.fake('for a; do f=$a; done\nprintf x > "$f"\necho "%s AAAAAAAA alice" > "$f.pub"\n' % name)
+            key = os.path.join(self.tmp, 'made', kind, 'key')
+            with env(QARGI_MARSHAL_KEYGEN=tool), self.subTest(kind), self.assertRaises(M.SignError) as c:
+                M.keygen(key, 'alice@laptop')
+            self.assertIn('no ed25519 public key', str(c.exception))
+            self.assertFalse(os.path.exists(key) or os.path.exists(key + '.pub'), 'no key is placed')
+
+    def test_the_command_line_refuses_them_too(self):
+        def cli(*args, stdin=b''):
+            r = subprocess.run([sys.executable, '-I', os.path.join(LIB, 'marshal_sign.py')] + list(args), input=stdin, capture_output=True, timeout=60,
+                               env=dict(os.environ))
+            return r.returncode, r.stdout, r.stderr.decode()
+        payload = b'{"record":"hostile"}'
+        for ns in (M.NS, CR):
+            for kind, name in SK_TYPES:
+                signers = os.path.join(self.tmp, 'cli-%s-%s' % (kind, ns.replace('/', '-')))
+                rc, out, err = cli('signers', 'add', '--file', signers, '--line', 'bob@laptop namespaces="%s" %s' % (ns, self.skpub[kind]), '--ns', ns)
+                self.assertEqual((rc, out), (2, b''), (ns, kind))
+                self.assertFalse(os.path.exists(signers))
+                trust = self.trust_file(ns, 'bob@laptop namespaces="%s" %s' % (ns, self.skpub[kind]))
+                sig = os.path.join(self.tmp, 'cli.sig')
+                with open(sig, 'w') as f:
+                    f.write(forge_sig(kind, ns, 5, payload))
+                rc, out, err = cli('verify', '--signers', trust, '--principal', 'bob@laptop', '--sig', sig, '--ns', ns, stdin=payload)
+                self.assertEqual((rc, out), (1, b''), (ns, kind))
+                self.assertIn(name, err)
+                path = sk_key_file(os.path.join(self.tmp, 'sk'), 'cli-%s-%s' % (kind, ns.replace('/', '-')), kind, self.skpub[kind])
+                rc, out, err = cli('sign', '--key', path, '--ns', ns, stdin=payload)
+                self.assertEqual((rc, out), (2, b''), (ns, kind))
+                self.assertIn(name, err)
 
 
 class HighWater(unittest.TestCase):
