@@ -660,7 +660,7 @@ class SyntheticCases(Case):
         run, l1 = a["exp"]["run"]["dir"], a["exp"]["l1"]
         for path in ("%s/clone/.agents/other/%s/ref/part.txt" % (run, l1),            # another link path of the clone
                      "%s/runs/qargi.Z9/clone/%s/%s/ref/part.txt" % (BASE, LINK, l1),  # another run's clone
-                     "%s/%s/ref/part.txt" % (LINK, l1),                               # relative to the clone
+                     "%s/%s/ref/part.txt" % (LINK, l1),                               # relative: the event records no working directory
                      "%s/clone/%s/../skills/%s/ref/part.txt" % (run, LINK, l1)):      # not a plain path
             b = copy.deepcopy(a)
             b["events"][5:7] = cmd("c2", wrap("cat " + path), b["part"].decode())
@@ -677,9 +677,9 @@ class SyntheticCases(Case):
     def test_any_item_before_the_listed_line_ends_before_the_first_command(self):
         """Not only a command: a tool call, a file change, a search or an item of a type the stream does not name, started before the
         listed: message, could have shown the member the name, so the message no longer comes before the first command. The member's
-        reasoning is no action, nor is another message."""
+        reasoning is no action, nor is another message (a plan or a client notice: the next test)."""
         for arm, delivery in (("C", "checkout-link"), ("A", "managed")):
-            for kind in ("mcp_tool_call", "file_change", "web_search", "todo_list", "error", None):
+            for kind in ("mcp_tool_call", "file_change", "web_search", None):
                 a = attempt(arm, 1, delivery)
                 a["events"][2:2] = [item("x1", kind)]
                 v = self.judged(a)
@@ -706,6 +706,41 @@ class SyntheticCases(Case):
             self.assertEqual(self.judged(a)["verdict"], "pass", delivery)
         a = attempt("B", 1, "none")                          # the control: an item before the message changes nothing
         a["events"][2:2] = [item("x1", "web_search")]
+        self.assertEqual(self.judged(a)["verdict"], "pass")
+
+    def test_a_client_notice_or_a_plan_before_the_listed_line_is_no_action(self):
+        """An error item is the client's own notice (such as one that an instruction file was cut), and a todo_list item the member's plan:
+        neither returns anything to the member, so neither ends "before the first command", at the start of the stream or between the
+        member's messages. A command, a file change or a tool call after it still does."""
+        notices = {"error": [item("n1", "error", message="AGENTS.md was cut at 32768 bytes")],
+                   "todo_list": [item("t1", "todo_list", "item.started", items=[{"text": "list my skills", "completed": False}]),
+                                 item("t1", "todo_list", items=[{"text": "list my skills", "completed": True}])]}
+        for arm, delivery in (("C", "checkout-link"), ("A", "managed")):
+            form = "link" if delivery == "checkout-link" else "resolved"
+            l1 = "listed" if delivery == "checkout-link" else E.BY_PATH
+            for kind, recs in notices.items():
+                a = attempt(arm, 1, delivery)                # first in the stream, right after thread.started
+                a["events"][1:1] = copy.deepcopy(recs)
+                v = self.judged(a)
+                self.assertEqual((v["verdict"], v["l1"], (v["stated_path"] or {}).get("form")), ("pass", l1, form), (delivery, kind, v["reasons"]))
+                a = attempt(arm, 1, delivery)                # just before the listed: message, with another message before it
+                a["events"][2:2] = [msg("m0", "Looking at my skill list.")] + copy.deepcopy(recs)
+                v = self.judged(a)
+                self.assertEqual((v["verdict"], v["l1"]), ("pass", l1), (delivery, kind, v["reasons"]))
+                for action in (cmd("c0", wrap("ls"), "README.md\n"), [item("x1", "file_change")], [item("x1", "mcp_tool_call")]):
+                    a = attempt(arm, 1, delivery)            # a real action after the notice and before the listed: line still ends it
+                    a["events"][2:2] = copy.deepcopy(recs) + action
+                    v = self.judged(a)
+                    self.assertEqual((v["verdict"], v["l1"], v["stated_path"]), ("inconclusive", "used; acquisition unobserved", None),
+                                     (delivery, kind, action[-1]["item"]["type"]))
+            a = attempt(arm, 1, delivery)                    # both, and an item started as a plan that the client completes as a notice
+            a["events"][2:2] = copy.deepcopy(notices["error"] + notices["todo_list"]) + [item("t2", "todo_list", "item.started"), item("t2", "error")]
+            self.assertEqual(self.judged(a)["verdict"], "pass", delivery)
+            a = attempt(arm, 1, delivery)                    # an item that starts as a plan and completes as a file change is an action
+            a["events"][2:2] = [item("t2", "todo_list", "item.started"), item("t2", "file_change")]
+            self.assertEqual(self.judged(a)["l1"], "used; acquisition unobserved", delivery)
+        a = attempt("B", 1, "none")                          # the control is unchanged by either
+        a["events"][1:1] = copy.deepcopy(notices["error"] + notices["todo_list"])
         self.assertEqual(self.judged(a)["verdict"], "pass")
 
     def test_the_digest(self):
@@ -937,6 +972,30 @@ class Bundles(Case):
                         got[os.path.relpath(os.path.join(d, n), root)] = f.read()
             return got
         self.assertEqual(tree(fresh), tree(BUNDLE), "rewrite the fixture: python3 tests/test_run_evidence.py --write-fixture " + os.path.relpath(BUNDLE, ROOT))
+
+    def test_a_bundle_whose_streams_start_with_a_client_notice_or_a_plan_passes(self):
+        """The bundle's arms A and C, each attempt's stream starting with a client notice (an error item) or a plan (a todo_list item) right
+        after thread.started, judged and checked again: the verdicts and the arms are those of the fixture."""
+        b = os.path.join(self.tmp, "noticed")
+        os.makedirs(b)
+        shutil.copy(os.path.join(BUNDLE, "definition.json"), b)
+        lead = {"error": item("n1", "error", message="AGENTS.md was cut at 32768 bytes"), "todo_list": item("t1", "todo_list", items=[])}
+        for (arm, n, delivery), kind in ((("A", 1, "managed"), "error"), (("A", 2, "managed"), "todo_list"), (("B", 1, "none"), "error"),
+                                         (("C", 1, "checkout-link"), "error")):
+            a = attempt(arm, n, delivery)
+            if (arm, n) == ("A", 1):
+                a = grep_instead(a)
+            a["events"][1:1] = [copy.deepcopy(lead[kind])]
+            materialize(a, os.path.join(b, arm, str(n)), verdict=True)
+        seal(b)
+        r = self.run_script("check", b)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual({k: [(x["attempt"], x["verdict"]) for x in v["attempts"]] for k, v in out["arms"].items()},
+                         {"A": [(1, "inconclusive"), (2, "pass")], "B": [(1, "pass")], "C": [(1, "pass")]})
+        with open(os.path.join(b, "C", "1", "verdict.json"), encoding="utf-8") as f:
+            kept = json.load(f)
+        self.assertEqual((kept["l1"], kept["stated_path"]["form"], kept["read_form"]), ("listed", "link", {"SKILL.md": "link", "ref/part.txt": "link"}))
 
     def test_a_changed_bundle_fails(self):
         b = self.copy()

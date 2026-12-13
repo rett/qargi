@@ -74,13 +74,16 @@ were not shown is not contradicted by a member that stated D before its first co
 A direct read: a command event whose status pointers have their values, whose exit is 0, whose command, out of its shell wrapper, is exactly
 `cat PATH` or `cat -- PATH` with PATH the delivered path of the file (DELIVERED_ROOT/L1/FILE, form resolved; for checkout-link also the
 path through the clone's link, RUN/clone/LINK/L1/FILE, form link) and nothing else, and whose output has the sha256 and size the probe
-records. A path named elsewhere on the line, or text that matches but came another way, is not a read.
+records. A path named elsewhere on the line, or text that matches but came another way, is not a read. Nor is a relative path, such as
+LINK/L1/FILE from the clone: a command event records no working directory (the client can run a command in another one), so the file a
+relative path names is not known from the stream.
 
 "Before the first command": a message (the rule's messages) whose line comes before the first action: the item.started (else the first
-record) of the first item (STREAM's /item/id) that is not a message of the member and not of a passive type (STREAM's passive: reasoning),
-and of the first command event. So a tool call, file change or search item counts as the first command as much as a command does. An item
-is a message when its record is one the rule's messages selector picks and every record of it has the same item type. A stated path in the
-root-alias form is first expanded with the capture's aliases.
+record) of the first item (STREAM's /item/id) that is not a message of the member and not of a passive type (STREAM's passive: reasoning,
+todo_list, the member's plan, and error, the client's own notice), and of the first command event. So a tool call, file change or search
+item counts as the first command as much as a command does, and a client notice or a plan update at the start of the stream does not. An
+item is a message when its record is one the rule's messages selector picks and every record of it has the same item type. A stated path in
+the root-alias form is first expanded with the capture's aliases.
 
 The fields: l1 listed (strict: l1 in a message before the first command, and in no prompt, task.md, inventory or link target) |
 listed-by-path (hinted name; layout guess not excluded) (managed delivery: the listed: line before the first command gives exactly the
@@ -122,10 +125,12 @@ MAX_ATTEMPTS = 3
 DELIVERIES = ("managed", "checkout-link", "none")
 PROBE_FILES = ("SKILL.md", "ref/part.txt")
 # the event stream of a JSON-lines command runtime of this shape, which no key of a definition declares; the command and message records come
-# from the definition's evidence rule, never from here. item: an item's type; passive: the item types that are no action of the member (its
-# reasoning), so they do not end "before the first command"; every other item that is not a message does
+# from the definition's evidence rule, never from here. item: an item's type; passive: the item types that are no action of the member, so
+# they do not end "before the first command": its reasoning, its plan (todo_list: an update returns nothing to the member) and the client's
+# own notices (error: the client's text, such as a notice that an instruction file was cut, which gives the member nothing); every other
+# item that is not a message does
 STREAM = {"type": "/type", "id": "/item/id", "thread": "thread.started", "turn": "turn.completed", "started": "item.started",
-          "completed": "item.completed", "item": "/item/type", "passive": ("reasoning",)}
+          "completed": "item.completed", "item": "/item/type", "passive": ("reasoning", "todo_list", "error")}
 ATTEMPT_FILES = ("expected.json", "dispatch.json", "transcript", "transcript.err", "report.md", "prompt.md", "task.md", "clone-inventory.json",
                  "precondition.json", "client.json")
 MANAGED_FILES = ("skills.json", "skills-delivery.json")
