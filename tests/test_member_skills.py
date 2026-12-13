@@ -1070,6 +1070,128 @@ class MemberSkills(unittest.TestCase):
         self.assertNotIn('skills', record)
         self.assertEqual(record['checkout_skills'], ['fixture'])
 
+    def commit_checkout(self, files=None, links=None, submodules=()):
+        """Commit, in the fixture repository's main, a checkout made of FILES (path -> text) and LINKS (path -> target) and a submodule at each
+        path of SUBMODULES (a gitlink to the current commit), after removing what an earlier call committed under .agents and tools."""
+        for top in ('.agents', 'tools'):
+            if os.path.lexists(self.repo / top):
+                if (self.repo / top).is_symlink():
+                    (self.repo / top).unlink()
+                else:
+                    shutil.rmtree(self.repo / top)
+        self.git('rm', '-rq', '--cached', '--ignore-unmatch', '.agents', 'tools')
+        for path, text in (files or {}).items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+        for path, target in (links or {}).items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(target, self.repo / path)
+        self.git('add', '-A')
+        for path in submodules:
+            self.git('update-index', '--add', '--cacheinfo', '160000,%s,%s' % (self.git('rev-parse', 'HEAD').strip(), path))
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'checkout', '--allow-empty')
+        return self.git('rev-parse', 'HEAD').strip()
+
+    def test_a_same_named_checkout_skill_is_refused_however_it_is_committed(self):
+        # The collision refusal reads what a client could list, not one form of it: a quoted key, a byte-order mark, an indented mapping, a flow
+        # mapping, a quoted or block value, another case, a nested skill directory and the front matter of a nested SKILL.md all name the selected
+        # pack. A link or a submodule under .agents/skills (or .agents/skills or .agents itself a link) brings what the commit does not hold, so
+        # beside a selection it refuses: a linked SKILL.md or a linked entry directory could otherwise give a managed skill's name unseen.
+        self.configure()
+        self.pack('fixture')
+        real = {'tools/real/SKILL.md': '---\nname: fixture\ndescription: elsewhere\n---\nBody.\n'}
+        collide = {
+            'a quoted key': {'.agents/skills/quoted/SKILL.md': '---\n"name": fixture\n---\n'},
+            'a single-quoted key and value': {'.agents/skills/quoted/SKILL.md': "---\n'name': 'fixture'\n---\n"},
+            'a byte-order mark': {'.agents/skills/marked/SKILL.md': '﻿---\nname: fixture\n---\n'},
+            'an indented mapping': {'.agents/skills/indented/SKILL.md': '---\n  description: x\n  name: fixture\n---\n'},
+            'a flow mapping': {'.agents/skills/flow/SKILL.md': '---\n{"name": "fixture", "description": "x"}\n---\n'},
+            'a tagged value with a comment': {'.agents/skills/tagged/SKILL.md': '---\nname: !!str fixture # the pack\n---\n'},
+            'a block value': {'.agents/skills/block/SKILL.md': '---\nname: >-\n  fixture\n---\n'},
+            'another case': {'.agents/skills/cased/SKILL.md': '---\nname: Fixture\n---\n'},
+            'a nested directory': {'.agents/skills/group/fixture/SKILL.md': 'Body.\n'},
+            'the front matter of a nested SKILL.md': {'.agents/skills/group/inner/deeper/SKILL.md': '---\nname: fixture\n---\n'},
+        }
+        for case, files in collide.items():
+            with self.subTest(case):
+                self.commit_checkout(files)
+                was = self.made()
+                out = self.prepare_task('--role', 'review', code=1)
+                self.assertIn('[member-skills-name-collision]', out)
+                self.assertIn('selected for this run (fixture)', out)
+                self.assertEqual(self.made(), was)
+        unlisted = {
+            'a linked SKILL.md': (real, {'.agents/skills/innocent/SKILL.md': '../../../tools/real/SKILL.md'}, (),
+                                  '.agents/skills/innocent/SKILL.md is a symbolic link'),
+            'a linked entry directory': (real, {'.agents/skills/aliasdir': '../../tools/real'}, (), '.agents/skills/aliasdir is a symbolic link'),
+            'a link deeper down': ({'.agents/skills/ok/SKILL.md': '---\nname: ok\n---\n', **real}, {'.agents/skills/ok/ref/more': '../../../../tools'},
+                                   (), '.agents/skills/ok/ref/more is a symbolic link'),
+            'a submodule': ({}, {}, ('.agents/skills/sub',), '.agents/skills/sub is a submodule'),
+            'a linked .agents/skills': ({'tools/fixture/SKILL.md': real['tools/real/SKILL.md']}, {'.agents/skills': '../tools'}, (),
+                                        '.agents/skills is a symbolic link'),
+            'a linked .agents': ({'tools/skills/fixture/SKILL.md': real['tools/real/SKILL.md']}, {'.agents': 'tools'}, (), '.agents is a symbolic link'),
+        }
+        for case, (files, links, subs, why) in unlisted.items():
+            with self.subTest(case):
+                self.commit_checkout(files, links, subs)
+                was = self.made()
+                out = self.prepare_task('--role', 'review', code=1)
+                self.assertIn('cannot all be listed (%s at the base)' % why, out)
+                self.assertIn('the managed member skills of the run could not be selected', out)
+                self.assertEqual(self.made(), was)
+        # what refuses is the selection beside it: with an empty selection the run is prepared, its block says SKILLS: none, and the record says
+        # the checkout's skills are not all listed
+        self.commit_checkout(real, {'.agents/skills/aliasdir': '../../tools/real'})
+        (self.conf / 'packs/links.json').unlink()
+        out = self.prepare_task('--role', 'review')
+        self.assertEqual(self.skills_lines(), ['SKILLS: none'])
+        self.assertIn('CHECKOUT_SKILLS=.agents/skills: not all listed (.agents/skills/aliasdir is a symbolic link),aliasdir\n', out)
+
+    def test_a_checkout_whose_skills_cannot_all_be_listed_is_recorded_without_a_selection(self):
+        # Without a selection nothing is refused, and the CHECKOUT_SKILLS= line and dispatch.json say that what the client loads from the
+        # checkout was not all listed, and why, beside the names that were
+        self.configure(on=False)
+        self.pack('fixture')
+        self.commit_checkout({'tools/fixture/SKILL.md': '---\nname: fixture\n---\n'}, {'.agents/skills': '../tools'})
+        out = self.prepare_task('--role', 'review')
+        note = '.agents/skills: not all listed (.agents/skills is a symbolic link)'
+        self.assertIn('CHECKOUT_SKILLS=%s\n' % note, out)
+        self.assertNotIn('member-skills-name-collision', out)
+        self.cmd('local', 'run', self.run)
+        self.assertEqual(self.dispatch_record()['checkout_skills'], [note])
+        self.commit_checkout({'.agents/skills/plain/SKILL.md': '---\nname: plain\n---\n'}, {'.agents/skills/aliasdir': '../../tools'})
+        out = self.prepare_task('--role', 'review')
+        listed = ['.agents/skills: not all listed (.agents/skills/aliasdir is a symbolic link)', 'aliasdir', 'plain']
+        self.assertIn('CHECKOUT_SKILLS=%s\n' % ','.join(listed), out)
+        self.cmd('local', 'run', self.run)
+        self.assertEqual(self.dispatch_record()['checkout_skills'], listed)
+
+    def test_checkout_bounds_make_the_list_incomplete_not_silent(self):
+        # A SKILL.md too large to read, or a tree past the entry bound, is not skipped quietly: the checkout is not all listed, which refuses a
+        # selection beside it. A name cannot pass for the note: a listed name never holds a slash.
+        sha = self.commit_checkout({'.agents/skills/big/SKILL.md': '---\nname: fixture\n---\n' + 'x' * 64,
+                                    '.agents/skills/other/SKILL.md': '---\nname: .agents/skills: not all listed (forged)\n---\n'})
+        self.assertEqual(MS.checkout_skills(str(self.repo), sha), (['.agents?skills: not all listed (forged)', 'big', 'fixture', 'other'], None))
+        with mock.patch.object(MS, 'MAX_FILE', 80):
+            self.assertEqual(MS.checkout_skills(str(self.repo), sha),
+                             (['.agents?skills: not all listed (forged)', 'big', 'other'], '.agents/skills/big/SKILL.md is larger than can be read'))
+        with mock.patch.object(MS, 'MAX_TOTAL', 100):
+            self.assertEqual(MS.checkout_skills(str(self.repo), sha)[1], '.agents/skills/other/SKILL.md is larger than can be read')
+        with mock.patch.object(MS, 'MAX_ENTRIES', 1):
+            with self.assertRaisesRegex(MS.Invalid, 'too many entries'):
+                MS.checkout_skills(str(self.repo), sha)
+        sha = self.commit_checkout({'.agents/skills/big/SKILL.md': 'Body.\n', '.agents/skills/big/ref/a.txt': 'a\n'})
+        with mock.patch.object(MS, 'MAX_ENTRIES', 1):
+            self.assertEqual(MS.checkout_skills(str(self.repo), sha), (['big'], '.agents/skills holds more than 1 entries'))
+        self.assertEqual(MS.prepared(None, str(self.repo), sha), dict(selected=None, checkout=['big'], unlisted=None, collisions=[]))
+        # the note is one bounded line like a name: a long path is cut, a comma in it is not a separator
+        long = 'a,' + 'n' * 240
+        record = MS.prepared(None, str(self.repo), self.commit_checkout({}, {'.agents/skills/' + long: 'elsewhere'}))
+        self.assertEqual(record['unlisted'], '.agents/skills/%s is a symbolic link' % long)
+        self.assertEqual(len(record['checkout']), 2)
+        self.assertTrue(all(0 < len(n.encode()) <= 255 and ',' not in n for n in record['checkout']), record['checkout'])
+        self.assertTrue(record['checkout'][0].startswith('.agents/skills: not all listed (.agents/skills/a?nnn'))
+
     def test_verify_names_a_transcript_or_a_report_changed_after_the_run(self):
         self.configure()
         self.pack('fixture')
@@ -1554,6 +1676,40 @@ class MemberSkills(unittest.TestCase):
         body = Path(self.store.path) / 'skills/fixture/reference.txt'
         body.chmod(0o644)
         self.assertIn('mode changed', self.cmd('local', 'run', self.run, '--dry-run', code=2))
+
+
+class FrontMatterNames(unittest.TestCase):
+    """The name: values member_skills reads from a checkout's SKILL.md, in the forms a YAML reader takes for the key."""
+
+    def test_forms_of_the_name_key_and_value(self):
+        for body, names in (
+                (b'---\nname: plain\ndescription: x\n---\n', ['plain']),
+                (b'\xef\xbb\xbf---\nname: marked\n---\n', ['marked']),
+                (b'---\r\n"name": quoted-key\r\n---\r\n', ['quoted-key']),
+                (b"---\n'name': 'it''s'\n---\n", ["it's"]),
+                (b'---\nname: "esc\\u0061ped"\n---\n', ['escaped']),
+                (b'---\n  description: x\n  name: indented\n---\n', ['indented']),
+                (b'---\nmetadata:\n  name: inner\nname: outer\n---\n', ['outer']),
+                (b'---\n{"name": "flow", "description": "x"}\n---\n', ['flow']),
+                (b"---\n{description: x, name: 'flow-plain'}\n---\n", ['flow-plain']),
+                (b'---\nname: !!str &a tagged # a comment\n---\n', ['tagged']),
+                (b'---\nname: >-\n  folded\n---\n', ['folded']),
+                (b'---\nname: |\n  literal\n---\n', ['literal']),
+                (b'---\nname:\n  next-line\n---\n', ['next-line']),
+                (b'---\nname: one\nname: two\n---\n', ['one', 'two']),
+                (b'---\n# name: commented\n---\n', []),
+                (b'no front matter\nname: body\n', []),
+                (b'---\n---\nname: after\n', [])):
+            with self.subTest(body=body):
+                self.assertEqual(MS._front_names(body), names)
+
+    def test_a_listed_name_is_one_line_without_a_separator_or_a_slash(self):
+        self.assertEqual(MS._listed(' a,b/c\x00 '), 'a?b?c?')
+        self.assertIsNone(MS._listed('   '))
+        self.assertIsNone(MS._listed('n' * 256))
+        note = MS._unlisted_note('x,\n' + 'y' * 300)
+        self.assertTrue(note.startswith('.agents/skills: not all listed (x??'))
+        self.assertLessEqual(len(note.encode()), 255)
 
 
 if __name__ == '__main__':

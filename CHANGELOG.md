@@ -36,6 +36,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local verify` and `qargi local clean` leave the refs under `refs/check-record/` out of their ref snapshots and comparisons, as they leave out `refs/qargi/` (a ref under `refs/check-record-x/` is still compared), because the gate keeps its subject, preview and record refs there. The help of both says so.
 
 ### Fixed
+- The refusal of a checkout skill that has the name of a selected managed skill (`member-skills-name-collision`) can no longer be got round: prepare reads the whole tree under `.agents/skills` of the base commit (a skill nested below the top level, a quoted `name` key, a `SKILL.md` or an entry directory that is a symbolic link), compares names in one case and Unicode form, and refuses a selection beside a list that is not complete (a link, a submodule, a file or tree too large); `CHECKOUT_SKILLS=` and `checkout_skills` carry the entry `.agents/skills: not all listed (REASON)` in that case.
 - A member run's managed skills are selected by the runtime the run is on: each linked pack's `compatible_providers` is matched against that runtime, not the project's own.
 
 ### Security
