@@ -30,6 +30,42 @@ own parsers, which refuse sk types.
   check_distinct(entries, automated)      refuses (signers-not-distinct) an owner key that is also an automated signer's key
   automated_keys(conf=None, state=None, repo=None, extra=()) -> [(source, key)]   the automated signers' keys qargi knows on this host
   fingerprint(blob) -> "SHA256:..."       the OpenSSH fingerprint of a key blob
+  system_keygen(candidates=SYSTEM_KEYGEN, root_uid=0) -> path
+      The key tool: the first of a fixed list of system paths that exists (never a PATH lookup), as its real path, when the file and every
+      directory to it (the path as written and its real path) are owned by ROOT_UID and not writable by group or others; OwnerSigError
+      keygen-missing (none exists) or keygen-unsafe (the first that exists is not root's: no fallback to the next). KEYGEN, the default
+      of verify(), is its answer at import (None when it refused). No environment variable names another tool.
+  sign(key, namespace, payload, *, signers, principal, automated, environ, application=None, name=None, lines=(), git_object=False,
+       now=None, context=None) -> (signature, receipt)
+      The owner's signature (the armoured bytes ssh-keygen wrote) over PAYLOAD (bytes) with the private key file KEY in NAMESPACE, and
+      the receipt verify() gives for it: one helper for release sign-tag, release file signing and grant issue. In order, before the
+      device or the passphrase is asked: not in a member run, nor with QARGI_NESTED or QARGI_ACTOR in ENVIRON (sign-context); the code
+      runs from the installed tool root (paths.installed_tool_root()), never from a checkout (sign-checkout); stdin is a terminal and the
+      process has one (sign-terminal); the key tool is system_keygen()'s; the key file is an OpenSSH private key of an owner type
+      (owner-key), its public key listed for PRINCIPAL and NAMESPACE in the snapshot SIGNERS and live at NOW, an sk key's application
+      APPLICATION (the refusals of verify()), and not a key of AUTOMATED (as read_signers() takes it); a software key (R13) also
+      passphrase-encrypted (its cipher is not none), a regular file of this user with one link and mode 0600 or stricter, outside every
+      git work tree and repository, every member run directory and every qargi directory (home, config, state, the tool roots), else
+      owner-key-unprotected. Then it prints what is signed, from the exact bytes (describe()), and runs `ssh-keygen -Y sign` on private
+      copies of the key file and the payload (the bytes checked are the bytes signed) with an environment built from nothing
+      (PATH=/usr/bin:/bin, HOME a private directory, TERM when it is a plain name, LANG=C, LC_ALL=C, TZ=UTC: no agent socket, askpass,
+      security key provider or helper, LD_*, GIT_* or DISPLAY variable), on the caller's terminal: the PIN or passphrase prompt is
+      ssh-keygen's own (sign-failed when it fails or times out). The signature must be by that key and is verified at once (verify(),
+      with GIT_OBJECT); a signature that lacks the row's flags is refused (sig-flags), never returned.
+      These checks prevent mistakes and substituted helpers; they do not authenticate the person (one OS user runs members, the lead
+      and the owner's shell): the device's touch and PIN do, and a software key has only its passphrase.
+      ENVIRON is the caller's environment (every caller passes its process environment): QARGI_NESTED and QARGI_ACTOR refuse, TERM is
+      passed on when it is a plain name, nothing else of it is read. It is an argument because this module reads no environment of its
+      own: its behaviour follows from its arguments, and no variable relocates or loosens anything.
+      CONTEXT (SignContext) is for tests only (tests/owner_sig_harness.py injects the key tool, the terminal, the run and the roots
+      through it); every other caller leaves it None, which reads the live process.
+  describe(namespace, payload, *, key, principal, name=None, lines=(), key_file=None) -> [str]
+      The display sign() prints before it signs: the namespace, the key (and KEY_FILE), the payload's size and sha256, and from the
+      bytes: a tag's object, type, tag and tagger, a commit's tree, parents, author and committer (git; any other payload is refused,
+      sign-payload), the file NAME (release files; required), the record's text (grants); then the caller's LINES (project, version,
+      merge parents, push destinations, the grant in words). Every character outside printable ASCII, and the backslash, is shown
+      escaped (\\xNN).
+  parse_private_key(data) -> (cipher, Key)   the clear header of an OpenSSH private key file (openssh-key-v1, one key); nothing decrypted
 
 POLICY (design section 3; R2: PIN for release, touch for grants; R3: a software key never signs a grant):
   git                    tag objects and the bootstrap commit   sk-ed25519, sk-ecdsa, ssh-ed25519   sk: flags & 0x05 == 0x05
@@ -59,7 +95,8 @@ other kind are refused by name.
 Refusal codes (OwnerSigError.code):
   signers-missing signers-unsafe signers-grammar signers-not-distinct
   sig-armor sig-malformed sig-kind sig-mismatch sig-namespace sig-reserved sig-type sig-principal sig-key sig-expired sig-application
-  sig-invalid sig-flags keygen-missing usage
+  sig-invalid sig-flags keygen-missing keygen-unsafe usage
+  sign-checkout sign-terminal sign-context sign-payload sign-failed owner-key owner-key-unprotected
 """
 import base64
 import datetime
@@ -71,6 +108,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 
 NS_GIT = "git"
@@ -133,12 +171,58 @@ class OwnerSigError(Exception):
         super().__init__("%s: %s" % (code, message))
 
 
+# ---- the key tool ---------------------------------------------------------------------------------------------------
+
+SYSTEM_KEYGEN = ("/usr/bin/ssh-keygen", "/bin/ssh-keygen")
+
+
+def _root_owned(path, what, uid):
+    """OwnerSigError keygen-unsafe unless PATH (stat follows links) is owned by UID and not writable by group or others."""
+    try:
+        st = os.stat(path)
+    except OSError as e:
+        raise OwnerSigError("keygen-unsafe", "%s %s: cannot stat: %s" % (what, path, e.strerror or e)) from None
+    if st.st_uid != uid:
+        raise OwnerSigError("keygen-unsafe", "%s %s is owned by uid %d, not %d" % (what, path, st.st_uid, uid))
+    if st.st_mode & 0o022:
+        raise OwnerSigError("keygen-unsafe", "%s %s is writable by group or others (mode %o)" % (what, path, stat.S_IMODE(st.st_mode)))
+    return st
+
+
+def system_keygen(candidates=SYSTEM_KEYGEN, root_uid=0):
+    """The real path of the key tool, as the module's header says; OwnerSigError keygen-missing or keygen-unsafe. CANDIDATES and ROOT_UID
+    are arguments for tests only."""
+    for cand in candidates:
+        if not (isinstance(cand, str) and os.path.isabs(cand) and os.path.normpath(cand) == cand):
+            raise OwnerSigError("usage", "a key tool candidate is an absolute normal path, not %r" % (cand,))
+        if not os.path.lexists(cand):
+            continue
+        real = os.path.realpath(cand)
+        for p in (cand, real):
+            d = os.path.dirname(p)
+            while True:
+                _root_owned(d, "the directory", root_uid)
+                if d == os.path.dirname(d):
+                    break
+                d = os.path.dirname(d)
+        st = _root_owned(real, "the key tool", root_uid)
+        if not stat.S_ISREG(st.st_mode):
+            raise OwnerSigError("keygen-unsafe", "the key tool %s is not a regular file" % real)
+        if not st.st_mode & 0o111:
+            raise OwnerSigError("keygen-unsafe", "the key tool %s is not executable" % real)
+        return real
+    raise OwnerSigError("keygen-missing", "no ssh-keygen at %s (the key tool is taken from this fixed list, never from PATH)"
+                        % " or ".join(candidates))
+
+
 def _resolve_keygen():
-    found = shutil.which("ssh-keygen")
-    return os.path.realpath(found) if found else None
+    try:
+        return system_keygen(), None
+    except OwnerSigError as e:
+        return None, e
 
 
-KEYGEN = _resolve_keygen()        # resolved once, at import; verify(keygen=) passes another absolute path
+KEYGEN, KEYGEN_REFUSAL = _resolve_keygen()   # resolved once, at import; verify(keygen=) and SignContext(keygen=) pass another (tests)
 
 
 # ---- wire --------------------------------------------------------------------------------------------------------
@@ -823,7 +907,8 @@ def verify(message, armored, *, signers, principal, namespace, application=None,
         raise OwnerSigError("usage", "require_uv is True or False")
     keygen = KEYGEN if keygen is None else keygen
     if not keygen:
-        raise OwnerSigError("keygen-missing", "ssh-keygen was not found when owner_sig was imported")
+        e = KEYGEN_REFUSAL
+        raise OwnerSigError(e.code if e else "keygen-missing", "at import: %s" % (str(e).split(": ", 1)[-1] if e else "no ssh-keygen"))
     if not os.path.isabs(keygen):
         raise OwnerSigError("usage", "the key tool is an absolute path, not %r" % keygen)
     when = _utc(now)
@@ -880,3 +965,367 @@ def _rearmor(sig):
 def _flag_words(flags):
     words = [w for bit, w in ((FLAG_UP, "touch"), (FLAG_UV, "PIN")) if flags & bit]
     return " and ".join(words) if words else "no touch or PIN"
+
+
+# ---- signing ------------------------------------------------------------------------------------------------------
+
+SIGN_TIMEOUT = 300        # seconds ssh-keygen may wait for the touch, the PIN or the passphrase
+MAX_KEY_FILE = 16 * 1024  # bytes of a private key file (an sk key's file holds a handle, not the key)
+MAX_SHOW = 200            # characters of one displayed value
+MAX_SHOW_LINES = 60       # lines of a grant record shown
+PRIVATE_BEGIN = "-----BEGIN OPENSSH PRIVATE KEY-----"
+PRIVATE_END = "-----END OPENSSH PRIVATE KEY-----"
+PRIVATE_MAGIC = b"openssh-key-v1\x00"
+_TERM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z")
+_HEX_OID = re.compile(rb"([0-9a-f]{40}|[0-9a-f]{64})\Z")
+
+
+class SignContext:
+    """What sign() reads of the process it runs in: TOOL_ROOT (the real tool root of this code), INSTALLED_ROOT (the one install.sh
+    recorded, or None), TERMINAL (stdin is a terminal and the process has one), MEMBER_RUN (lib/marshal_refs.py's rule, shared with the
+    guard), KEYGEN (None: system_keygen() at the call), QARGI_DIRS (the directories a software owner key may not be below), UID and OUT
+    (where the display is written). live() reads the process; only tests build one (tests/owner_sig_harness.py)."""
+
+    FIELDS = ("tool_root", "installed_root", "terminal", "member_run", "keygen", "qargi_dirs", "uid", "out")
+
+    def __init__(self, **kv):
+        if set(kv) != set(self.FIELDS):
+            raise OwnerSigError("usage", "a sign context has exactly the fields %s" % ", ".join(self.FIELDS))
+        for k, v in kv.items():
+            setattr(self, k, v)
+
+    @classmethod
+    def live(cls):
+        import marshal_refs                                    # the member-run rule of lib/guard.py (lib/marshal_refs.py)
+        import paths                                           # the qargi locations (lib/paths.py)
+        tool_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        installed = paths.installed_tool_root()
+        dirs = [paths.root(), paths.conf(), paths.state(), paths.live_root(), paths.live_conf(), paths.tool_root(), tool_root, installed]
+        return cls(tool_root=tool_root, installed_root=installed, terminal=_has_terminal(), member_run=marshal_refs.in_member_run(),
+                   keygen=None, qargi_dirs=[d for d in dirs if d], uid=os.geteuid(), out=sys.stderr)
+
+
+def _has_terminal():
+    if not os.isatty(0):
+        return False
+    try:
+        fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY | os.O_CLOEXEC)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
+
+
+def _owner_context(ctx, environ):
+    """OwnerSigError sign-context, sign-checkout or sign-terminal unless CTX and the caller's ENVIRON are the owner's own signing context
+    (design section 4). These refusals prevent mistakes; they do not authenticate anyone."""
+    if ctx.member_run:
+        raise OwnerSigError("sign-context", "a member run cannot sign with an owner key: the owner signs at their own terminal")
+    if environ.get("QARGI_NESTED"):
+        raise OwnerSigError("sign-context", "QARGI_NESTED is set: a nested call cannot sign with an owner key")
+    if environ.get("QARGI_ACTOR"):
+        raise OwnerSigError("sign-context", "QARGI_ACTOR is set: a coordinator session cannot sign with an owner key")
+    tool = os.path.realpath(ctx.tool_root) if ctx.tool_root else None
+    installed = os.path.realpath(ctx.installed_root) if ctx.installed_root else None
+    if installed is None:
+        raise OwnerSigError("sign-checkout", "no installed tool root is recorded (install.sh --user records it): owner signing runs only "
+                            "from the installed copy of qargi")
+    if tool != installed:
+        raise OwnerSigError("sign-checkout", "this code runs from %s, not from the installed tool root %s: owner signing never runs "
+                            "from a checkout" % (tool, installed))
+    if not ctx.terminal:
+        raise OwnerSigError("sign-terminal", "stdin is not a terminal: the owner signs at their own terminal (ssh-keygen asks there)")
+
+
+def _owner_key(msg):
+    raise OwnerSigError("owner-key", msg)
+
+
+def _read_key_file(path, uid):
+    """(bytes, real path, stat) of the private key file PATH: a regular file of UID, opened by its real path without following a link."""
+    real = os.path.realpath(path)
+    try:
+        fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
+    except OSError as e:
+        _owner_key("%s: cannot open: %s" % (path, e.strerror or e))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            _owner_key("%s is not a regular file" % path)
+        if st.st_uid != uid:
+            _owner_key("%s is owned by uid %d, not this user (%d)" % (path, st.st_uid, uid))
+        data = os.read(fd, MAX_KEY_FILE + 1)
+        if len(data) > MAX_KEY_FILE:
+            _owner_key("%s is over %d bytes: not a private key file" % (path, MAX_KEY_FILE))
+        return data, real, st
+    finally:
+        os.close(fd)
+
+
+def parse_private_key(data, what="the key file"):
+    """(cipher name, Key) of an OpenSSH private key file DATA (openssh-key-v1, one key): the public key is read from the file's clear
+    header, nothing is decrypted. OwnerSigError owner-key when it is not such a file or its key is not an owner type."""
+    try:
+        text = bytes(data).decode("ascii")
+    except UnicodeDecodeError:
+        _owner_key("%s is not ASCII: not an OpenSSH private key" % what)
+    lines = [ln.strip() for ln in text.strip().splitlines()]
+    if len(lines) < 3 or lines[0] != PRIVATE_BEGIN or lines[-1] != PRIVATE_END:
+        _owner_key("%s is not an OpenSSH private key (%s)" % (what, PRIVATE_BEGIN))
+    try:
+        blob = base64.b64decode("".join(lines[1:-1]), validate=True)
+    except ValueError:
+        _owner_key("%s: the key is not base64" % what)
+    if not blob.startswith(PRIVATE_MAGIC):
+        _owner_key("%s is not in the openssh-key-v1 format" % what)
+    try:
+        r = _Reader(blob[len(PRIVATE_MAGIC):], what)
+        cipher, kdf = r.name(), r.name()
+        r.string(MAX_KEY_FILE)                                 # kdf options
+        n = r.u32()
+        if n != 1:
+            _owner_key("%s holds %d keys, not one" % (what, n))
+        pub = r.string(MAX_KEY_BLOB)
+        r.string(MAX_KEY_FILE)                                 # the private section (encrypted unless the cipher is none)
+        r.end()
+        key = parse_key_blob(pub, "the key of %s" % what)
+    except OwnerSigError as e:
+        if e.code == "owner-key":
+            raise
+        _owner_key(str(e).split(": ", 1)[1])
+    if (cipher == "none") != (kdf == "none"):
+        _owner_key("%s: the cipher %s and the kdf %s do not go together" % (what, cipher, kdf))
+    return cipher, key
+
+
+def _below(path, root):
+    root = os.path.realpath(root)
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def _git_dir(p):
+    """True when P is what git takes for a repository: a directory with HEAD, objects and refs, or a `gitdir:` file (a linked work tree
+    or a submodule). An empty directory named .git is not one."""
+    if os.path.isfile(p):
+        try:
+            with open(p, "rb") as f:
+                return f.read(8) == b"gitdir: "
+        except OSError:
+            return False
+    return os.path.isdir(p) and os.path.isfile(os.path.join(p, "HEAD")) and all(
+        os.path.isdir(os.path.join(p, n)) for n in ("objects", "refs"))
+
+
+def _software_rules(path, real, st, cipher, ctx):
+    """OwnerSigError owner-key-unprotected unless the software owner key file PATH (real path REAL, stat ST) keeps R13's rules."""
+    def no(why):
+        raise OwnerSigError("owner-key-unprotected", "the software owner key %s %s (R13: passphrase-encrypted, mode 0600, outside every "
+                            "work tree, run directory and qargi directory)" % (path, why))
+    if cipher == "none":
+        no("is not passphrase-encrypted")
+    if st.st_mode & 0o077:
+        no("has mode %o: group or others can reach it" % stat.S_IMODE(st.st_mode))
+    if st.st_nlink != 1:
+        no("has %d links, not one" % st.st_nlink)
+    d = os.path.dirname(real)
+    while True:
+        if _git_dir(os.path.join(d, ".git")):
+            no("is inside the git work tree %s" % d)
+        if _git_dir(d):
+            no("is inside the git repository %s" % d)
+        if os.path.isfile(os.path.join(d, "ability")) and os.path.isfile(os.path.join(d, "refs.before")):
+            no("is inside the member run directory %s" % d)
+        if d == os.path.dirname(d):
+            break
+        d = os.path.dirname(d)
+    for q in ctx.qargi_dirs:
+        if _below(real, q):
+            no("is inside the qargi directory %s" % q)
+
+
+def _show(value):
+    """VALUE (bytes or text) as printable ASCII: every other byte (and the backslash) escaped as \\xNN, at most MAX_SHOW characters."""
+    b = value if isinstance(value, (bytes, bytearray)) else str(value).encode("utf-8", "replace")
+    out = "".join(chr(c) if 0x20 <= c <= 0x7E and c != 0x5C else "\\x%02x" % c for c in b)
+    return out if len(out) <= MAX_SHOW else out[:MAX_SHOW] + "... (%d characters)" % len(out)
+
+
+def _payload(why):
+    raise OwnerSigError("sign-payload", why)
+
+
+def _describe_git(payload):
+    header, sep, body = payload.partition(b"\n\n")
+    if not sep:
+        _payload("the git namespace signs a tag or commit object; this payload has no header and message")
+    fields = header.split(b"\n")
+    msg = body.split(b"\n")
+    if fields[0].startswith(b"object "):
+        names = [f.split(b" ", 1)[0] for f in fields]
+        if names != [b"object", b"type", b"tag", b"tagger"] or any(b" " not in f for f in fields):
+            _payload("a tag object's header is object, type, tag and tagger, in that order")
+        if not _HEX_OID.match(fields[0].split(b" ", 1)[1]):
+            _payload("the tag's object is not a full object id")
+        out = ["  tag object"]
+        out += ["    %-9s %s" % (n.decode("ascii"), _show(f.split(b" ", 1)[1])) for n, f in zip(names, fields)]
+    elif fields[0].startswith(b"tree "):
+        out, seen, other = ["  commit object"], [], []
+        for f in fields:
+            if f.startswith(b" "):
+                continue                                       # the continuation of a multi-line header
+            n, _, v = f.partition(b" ")
+            if n in (b"tree", b"parent", b"author", b"committer"):
+                seen.append(n)
+                out.append("    %-9s %s" % (n.decode("ascii"), _show(v)))
+            else:
+                other.append(_show(n))
+        if seen.count(b"tree") != 1 or seen.count(b"author") != 1 or seen.count(b"committer") != 1:
+            _payload("a commit object's header has one tree, one author and one committer")
+        if other:
+            out.append("    other     %s" % ", ".join(other))
+    else:
+        _payload("the git namespace signs a tag or commit object; this payload is neither")
+    count = len(msg) - (1 if msg[-1] == b"" else 0)
+    out.append("    message   %s (%d lines)" % (_show(msg[0]) if msg[0] else "(empty first line)", count))
+    return out
+
+
+def describe(namespace, payload, *, key, principal, name=None, lines=(), key_file=None):
+    """The lines sign() prints before it signs (the module's header); OwnerSigError sign-payload when PAYLOAD is not what NAMESPACE
+    signs."""
+    if namespace not in POLICY:
+        raise OwnerSigError("sig-namespace", "%r is not an owner namespace (%s)" % (namespace, ", ".join(POLICY)))
+    payload = bytes(payload)
+    if key.software:
+        kind = SOFTWARE_NOTE + "; ssh-keygen asks for its passphrase"
+    else:
+        kind = "application %s; the device asks for %s" % (_show(key.application), _flag_words(POLICY[namespace]["sk_flags"]))
+    out = ["qargi: an owner signature is asked for; check what is signed before you touch the key or type the passphrase",
+           "  namespace   %s (%s)" % (namespace, POLICY[namespace]["use"]),
+           "  principal   %s" % _show(principal),
+           "  key         %s %s (%s)" % (key.type, key.fingerprint, kind)]
+    if key_file:
+        out.append("  key file    %s (ssh-keygen is given a private copy of it)" % _show(key_file))
+    out.append("  payload     %d bytes, sha256 %s" % (len(payload), hashlib.sha256(payload).hexdigest()))
+    if namespace == NS_GIT:
+        out += _describe_git(payload)
+    elif namespace == NS_FILE:
+        if not isinstance(name, str) or not name:
+            _payload("a release file is signed with its name: pass name=")
+        out.append("  file        %s" % _show(name))
+    else:
+        text = payload.split(b"\n")
+        if text and text[-1] == b"":
+            text.pop()
+        out.append("  record")
+        out += ["    %s" % _show(t) for t in text[:MAX_SHOW_LINES]]
+        if len(text) > MAX_SHOW_LINES:
+            out.append("    ... %d more lines" % (len(text) - MAX_SHOW_LINES))
+    if isinstance(lines, (str, bytes)):
+        lines = [lines]
+    if lines:
+        out.append("  context")
+        out += ["    %s" % _show(t) for t in lines]
+    return out
+
+
+def _sign_env(environ, home):
+    term = environ.get("TERM", "")
+    return {"PATH": "/usr/bin:/bin", "HOME": home, "TERM": term if _TERM.match(term) else "dumb", "LANG": "C", "LC_ALL": "C", "TZ": "UTC"}
+
+
+def _private_write(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
+def _keygen_sign(keygen, key_data, payload, namespace, environ):
+    """The armoured signature `ssh-keygen -Y sign` writes for PAYLOAD with the key file bytes KEY_DATA, both copied into a fresh private
+    directory (the bytes that were checked are the bytes signed), with the environment of _sign_env and the caller's terminal."""
+    d = tempfile.mkdtemp(prefix="owner-sign.")
+    try:
+        os.chmod(d, 0o700)
+        kf, pf = os.path.join(d, "key"), os.path.join(d, "payload")
+        _private_write(kf, key_data)
+        _private_write(pf, payload)
+        args = [keygen, "-Y", "sign", "-f", kf, "-n", namespace, pf]
+        try:
+            p = subprocess.Popen(args, env=_sign_env(environ, d), cwd=d, close_fds=True)    # stdin, stdout and stderr: the caller's terminal
+        except OSError as e:
+            raise OwnerSigError("keygen-missing", "cannot run %s: %s" % (keygen, e.strerror or e)) from None
+        try:
+            rc = p.wait(timeout=SIGN_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            raise OwnerSigError("sign-failed", "ssh-keygen did not sign within %d s" % SIGN_TIMEOUT) from None
+        if rc != 0:
+            raise OwnerSigError("sign-failed", "ssh-keygen -Y sign exited %d: nothing was signed" % rc)
+        try:
+            fd = os.open(pf + ".sig", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        except OSError as e:
+            raise OwnerSigError("sign-failed", "ssh-keygen wrote no signature: %s" % (e.strerror or e)) from None
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OwnerSigError("sign-failed", "the signature ssh-keygen wrote is not a regular file")
+            out = os.read(fd, MAX_ARMOR + 1)
+        finally:
+            os.close(fd)
+        if len(out) > MAX_ARMOR:
+            raise OwnerSigError("sign-failed", "the signature ssh-keygen wrote is over %d bytes" % MAX_ARMOR)
+        return out
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def sign(key, namespace, payload, *, signers, principal, automated, environ, application=None, name=None, lines=(), git_object=False,
+         now=None, context=None):
+    """(signature bytes, receipt) of the owner's signature over PAYLOAD with the private key file KEY in NAMESPACE, as the module's header
+    says; OwnerSigError otherwise. Nothing is asked of the device or the person until every check before signing has passed."""
+    if not isinstance(signers, Signers):
+        raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
+    if not isinstance(payload, (bytes, bytearray)):
+        raise OwnerSigError("usage", "the payload is bytes")
+    payload = bytes(payload)
+    if namespace not in POLICY:
+        raise OwnerSigError("sig-namespace", "%r is not an owner namespace (%s)" % (namespace, ", ".join(POLICY)))
+    if namespace == NS_GIT and git_object is not True:
+        raise OwnerSigError("sig-reserved", "the git namespace is reserved for signed tag and commit objects; release files use %s"
+                            % NS_FILE)
+    if not isinstance(principal, str) or set(principal) & _PATTERN_CHARS or not _PRINCIPAL.match(principal):
+        raise OwnerSigError("usage", "the principal %r is not a literal principal" % (principal,))
+    if not isinstance(key, str) or not os.path.isabs(key):
+        raise OwnerSigError("usage", "the key file is an absolute path, not %r" % (key,))
+    if not hasattr(environ, "get"):
+        raise OwnerSigError("usage", "environ is the caller's environment (a mapping: its process environment)")
+    ctx = SignContext.live() if context is None else context
+    if not isinstance(ctx, SignContext):
+        raise OwnerSigError("usage", "context is a SignContext")
+    _owner_context(ctx, environ)
+    keygen = system_keygen() if ctx.keygen is None else ctx.keygen
+    if not isinstance(keygen, str) or not os.path.isabs(keygen):
+        raise OwnerSigError("usage", "the key tool is an absolute path, not %r" % (keygen,))
+    when = _utc(now)
+
+    data, real, st = _read_key_file(key, ctx.uid)
+    cipher, owner = parse_private_key(data, key)
+    _listed(signers, principal, namespace, owner, when, application)
+    source = _automated_source(owner, _known_automated(automated))
+    if source is not None:
+        raise OwnerSigError("owner-key-unprotected" if owner.software else "signers-not-distinct",
+                            "the owner key %s is also a key of %s: an owner key is never an automated signer's key"
+                            % (owner.fingerprint, source))
+    if owner.software:
+        _software_rules(key, real, st, cipher, ctx)
+    shown = describe(namespace, payload, key=owner, principal=principal, name=name, lines=lines, key_file=key)
+    ctx.out.write("\n".join(shown) + "\n")
+    ctx.out.flush()
+
+    armored = _keygen_sign(keygen, data, payload, namespace, environ)
+    sig = parse_signature(armored)
+    if sig.key.blob != owner.blob:
+        raise OwnerSigError("sign-failed", "the signature is by the key %s, not by %s" % (sig.key.fingerprint, owner.fingerprint))
+    receipt = verify(payload, armored, signers=signers, principal=principal, namespace=namespace, application=application, now=when,
+                     keygen=keygen, git_object=git_object)
+    return armored, receipt
