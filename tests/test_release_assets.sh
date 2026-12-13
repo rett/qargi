@@ -167,7 +167,7 @@ sys.exit(release_sign.main(sys.argv[3:], trust=trust, sign_context=ctx))
 PY
 cat > "$T/fakebin/python3" <<P
 #!/bin/sh
-if [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ] && [ "\${3:-}" = sign-files ]; then exec "$PYREAL" -I "$T/driver.py" "\$@"; fi
+if [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ] && { [ "\${3:-}" = sign-files ] || [ "\${3:-}" = check ]; }; then exec "$PYREAL" -I "$T/driver.py" "\$@"; fi
 exec "$PYREAL" "\$@"
 P
 chmod +x "$T/fakebin/python3"; PATH=$T/fakebin:$PATH

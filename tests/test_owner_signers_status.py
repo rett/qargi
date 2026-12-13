@@ -12,7 +12,7 @@
 The signers files are snapshots made in scratch directories (the harness), or built in memory; the real /etc/qargi and the real home are
 never read: main is driven with read_signers replaced by a snapshot. Offline; needs the real ssh-keygen. Run: python3 tests/test_owner_signers_status.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import contextlib, datetime, io, json, os, shutil, stat, subprocess, sys, tempfile, unittest
+import base64, contextlib, datetime, io, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -309,8 +309,8 @@ class Probe(unittest.TestCase):
     def test_a_key_tool_that_verifies_one_type_only(self):
         # accepts a signature of sk-ssh-ed25519 and refuses the other, by what it was asked: its input is the signature file given with -s
         text = ("#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -s) sig=$2;; -I) who=$2;; -n) ns=$2;; esac; shift; done\n"
-                "if grep -q 'c2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20' \"$sig\"; then echo \"Good \\\"$ns\\\" signature for $who with ED25519-SK key SHA256:x\"; exit 0; fi\n"
-                "exit 255\n")
+                "if grep -q 'c2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20' \"$sig\"; then echo \"Good \\\"$ns\\\" signature for $who with ED25519-SK key %s\"; exit 0; fi\n"
+                "exit 255\n") % O.fingerprint(base64.b64decode(O.SK_PROBES[0][1].split()[1]))   # the key the probe's signature carries
         got = dict(O.sk_probe(script(os.path.join(self.t, "ssh-keygen"), text)))
         self.assertIsNone(got[O.SK_ED], got)                       # the stand-in says Good, and qargi read the flags from the signature itself
         self.assertIn("sig-invalid", got[O.SK_EC])
