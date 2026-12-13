@@ -69,7 +69,7 @@ if [ "$verb" = note ]; then
   . "$(dirname "$0")/gitflow.sh"
   project_load
   jf=$DA_STATE/ref-journal.jsonl
-  rp=$(readlink -f "$REPO" 2>/dev/null) || rp=$REPO
+  rp=$(git_common "$REPO") || fail "cannot resolve the common git directory of $REPO"
   journal_warn_bad "$jf"   # a line that is not JSON is skipped by the read below; this says so once
   uk=''; if g remote get-url origin >/dev/null 2>&1; then uk=$(url_key "$(g remote get-url origin)"); fi
   bad=0

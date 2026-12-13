@@ -574,8 +574,9 @@ class Check(Base):
         self.assertEqual(self.check()[0], 1)
 
     def journal_rewrite(self, old, new, repo=None, verb="ref:rewrite"):
+        common = os.path.join(repo or self.repo, ".git")
         with open(os.path.join(self.state, "ref-journal.jsonl"), "a") as f:
-            f.write(json.dumps({"at": "x", "epoch": 1, "verb": verb, "project": "app", "repo": repo or self.repo, "ref": "refs/heads/agent/x", "old": old, "new": new, "by": "t"}) + "\n")
+            f.write(json.dumps({"at": "x", "epoch": 1, "verb": verb, "project": "app", "repo": common, "ref": "refs/heads/agent/x", "old": old, "new": new, "by": "t"}) + "\n")
 
     def test_a_rewritten_and_merged_run_is_settled_here_as_in_local_list_and_clean(self):
         """merged is one test (lib/merged.py) for local list, local clean and compact-check: a tip the lead rewrote (qargi ref record --rewrite,
