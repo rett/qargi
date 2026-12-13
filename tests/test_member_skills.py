@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import shlex
 import subprocess
@@ -1710,6 +1711,31 @@ class FrontMatterNames(unittest.TestCase):
         note = MS._unlisted_note('x,\n' + 'y' * 300)
         self.assertTrue(note.startswith('.agents/skills: not all listed (x??'))
         self.assertLessEqual(len(note.encode()), 255)
+
+
+class OwnAnswersInAMemberRun(unittest.TestCase):
+    """gated_answers.store() itself refuses the owner's own answers in a member run, whatever the guard lets through: packs.member_skills and
+    models.reads_ack with every path under it, before the path is checked or a project read."""
+
+    def test_reads_ack_and_member_skills_are_refused_in_a_member_run(self):
+        import gated_answers as G
+        ack = {'by': 'owner', 'at': '2026-12-01T00:00:00Z'}
+        with tempfile.TemporaryDirectory() as conf:
+            paths = ('models.reads_ack.local.codex', 'models.reads_ack.local', 'models.reads_ack', 'models.reads_ack.cloud.codex',
+                     'packs.member_skills', 'packs.member_skills.x')
+            with mock.patch.dict(os.environ, QARGI_MEMBER_RUN='fixture'):
+                for path in paths:
+                    with self.subTest(path=path):
+                        own = '.'.join(path.split('.')[:2])
+                        with self.assertRaisesRegex(G.Refused, r'^%s is not stored in a member run$' % re.escape(own)):
+                            G.store('demo', path, ack, conf=conf)
+            # outside a member run the same store goes on to the project, which this conf does not have; a near name is not under the key
+            with mock.patch('marshal_refs.in_member_run', return_value=False):
+                with self.assertRaisesRegex(G.Refused, 'no readable stored answers'):
+                    G.store('demo', 'models.reads_ack.local.codex', ack, conf=conf)
+            with mock.patch.dict(os.environ, QARGI_MEMBER_RUN='fixture'):
+                with self.assertRaisesRegex(G.Refused, r'^models\.reads_acks is not stored here'):
+                    G.store('demo', 'models.reads_acks', ack, conf=conf)
 
 
 if __name__ == '__main__':
