@@ -882,11 +882,13 @@ class Catalogue(unittest.TestCase):
                 e = self.catalogue[code]
                 self.assertEqual(e["status"], "live")
                 self.assertTrue(e["sites"] and all(s["verbs"] for s in e["sites"]), "a code that no refuse call raises lists the verbs that print it")
-                # a refusal that exits 2 is a guard's (a member run or a nested call cannot sign); every other one exits 1
-                self.assertEqual((e["class"], e["exit"]), ("guard", 2) if code == "sign-context" else ("owner-signature", 1))
+                # sign-context exits 2 in a class of its own (a member run, a nested call or a coordinator session cannot sign; the signing
+                # verb refuses it, not a member's guard, so it is not of class guard); every other one exits 1
+                self.assertEqual((e["class"], e["exit"]), ("owner-context", 2) if code == "sign-context" else ("owner-signature", 1))
 
     def test_the_class_holds_the_codes_of_the_module_and_no_other(self):
         self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-signature"), sorted(self.raised - {"sign-context"}))
+        self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-context"), ["sign-context"])
 
 
 if __name__ == "__main__":
