@@ -302,12 +302,27 @@ def delivered(project, runtime):
     return enabled(project) and not P.is_extra(runtime, project)
 
 
-def freeze(store, request):
+def chosen(facts):
+    """[[name, approval hash]] of the packs a selection includes, in its order: what the approval plan, the frozen snapshot, the task block's SKILLS:
+    line (the names) and dispatch.json say of a run."""
+    return [[p['name'], p['approved']] for p in facts['packs'] if p['included']]
+
+
+def digest(facts):
+    """The digest of a selection over its included names and their approval hashes: prepare hands it to the lifecycle init, whose freeze compares it."""
+    return sha(encode(chosen(facts)))
+
+
+def freeze(store, request, expected=None):
     """Init owns store.path exclusively and removes that tree on any failure. A run on an extra runtime of the project (models.extra_runtimes.local)
-    is given no managed skills: they are delivered to the project's own runtime only."""
+    is given no managed skills: they are delivered to the project's own runtime only. EXPECTED is the digest of the selection prepare made and
+    wrote the task block's SKILLS: line from (None when it selected none): freeze makes its own selection and refuses one that differs, so the
+    line, the snapshot and the run record never name two selections."""
     if not delivered(request['project'], request['runtime']):
+        need(expected is None, 'prepare selected managed skills and the lifecycle selects none (the opt-in or the runtime changed between the two reads); re-prepare')
         return None
     facts, files, dirs = selection(request['project'], request['role'], request['runtime'])
+    need(expected == digest(facts), 'the selection changed between prepare and the freeze (a link, an exclusion, a compatibility or an approval); re-prepare')
     root = store.path + '/skills'
     os.mkdir(root, 0o700)
     put_tree(root, files, dirs)
@@ -797,19 +812,132 @@ def effective(project, role, runtime):
     return names, skipped, 'selection for runtime %s (%s); member skills: %s' % (runtime, place, state)
 
 
+CHECKOUT_DIR = '.agents/skills'      # a client (Codex) loads the skills a checkout commits here on its own
+CHECKOUT_MAX_NAME = 255
+GIT_TIMEOUT = 60
+
+
+def _listed(name):
+    """A checkout's skill name as it is listed: control characters and commas as '?', so that one line holds the list; None for one that is empty or too long."""
+    name = re.sub(r'[\x00-\x1f\x7f,]', '?', name.strip())
+    return name if name and len(name.encode('utf-8')) <= CHECKOUT_MAX_NAME else None
+
+
+def _front_names(data):
+    """The name: values of the front matter of a SKILL.md (as packs_render.check_front_matter reads them), none for a body without one."""
+    lines = data.decode('utf-8', 'replace').replace('\r\n', '\n').replace('\r', '\n').split('\n')
+    if not lines or lines[0].strip() != '---':
+        return []
+    names = []
+    for ln in lines[1:]:
+        if ln.strip() == '---':
+            break
+        m = re.match(r'^name\s*:\s*(.*?)\s*$', ln)
+        if m:
+            names.append(m.group(1).strip("'\""))
+    return names
+
+
+def checkout_skills(clone, base_sha):
+    """(the skill names the checkout CLONE commits under .agents/skills at BASE_SHA, sorted, linked): each entry there that is not a plain file (a
+    directory, a link or a submodule) by its name, and the name: of a directory's SKILL.md front matter when it says another (the name a client shows).
+    linked is True when .agents or .agents/skills is itself a symbolic link at the base: what it points at is not listed. Read only: git reads the
+    objects of the commit, never the work tree."""
+    need(isinstance(base_sha, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', base_sha), 'invalid base commit')
+
+    def git(args, data=None):
+        p = subprocess.run(['git', '-C', clone, *args], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=GIT_TIMEOUT, env=dict(os.environ, GIT_OPTIONAL_LOCKS='0'))
+        need(p.returncode == 0, 'could not read %s of the checkout at the base' % CHECKOUT_DIR)
+        return p.stdout
+
+    def entries(data):
+        out = []
+        for row in data.split(b'\0'):
+            if row:
+                meta, _, path = row.partition(b'\t')
+                mode, kind, obj = meta.split(b' ')
+                out.append((mode.decode(), kind.decode(), obj.decode(), path.decode('utf-8', 'replace')))
+        return out
+
+    tree = base_sha
+    for part in CHECKOUT_DIR.split('/'):                    # one level at a time: each step names the one entry it reads
+        found = [e for e in entries(git(['ls-tree', '-z', tree, '--', part])) if e[3] == part]
+        if not found:
+            return [], False
+        mode, kind, tree, _ = found[0]
+        if mode == '120000':
+            return [], True
+        if kind != 'tree':
+            return [], False
+    rows = entries(git(['ls-tree', '-z', tree]))
+    need(len(rows) <= MAX_ENTRIES, 'too many entries in %s of the checkout' % CHECKOUT_DIR)
+    names, trees = set(), []
+    for mode, kind, obj, path in rows:
+        if mode in ('100644', '100755'):
+            continue                                        # a plain file there is no skill
+        name = _listed(path)
+        if name:
+            names.add(name)
+        if kind == 'tree':
+            trees.append(obj)
+    if trees:
+        # one batch: the size of each SKILL.md first, then the bodies of the ones within the bound (a body is never read past MAX_FILE)
+        asks = ''.join('%s:SKILL.md\n' % t for t in trees).encode()
+        sizes = git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], asks).decode('utf-8', 'replace').splitlines()
+        small = [line.split()[0] for line in sizes if len(line.split()) == 3 and line.split()[1] == 'blob' and int(line.split()[2]) <= MAX_FILE]
+        if small:
+            out = git(['cat-file', '--batch'], ''.join(o + '\n' for o in small).encode())
+            at = 0
+            for _ in small:
+                head_end = out.index(b'\n', at)
+                size = int(out[at:head_end].split()[2])
+                body = out[head_end + 1:head_end + 1 + size]
+                at = head_end + 1 + size + 1
+                for value in _front_names(body):
+                    name = _listed(value)
+                    if name:
+                        names.add(name)
+    return sorted(names), False
+
+
+def prepared(request, clone, base_sha):
+    """What prepare binds of a run's skills, before the task block is written and the lifecycle initialized: {selected: None for a run that is given
+    none (no command request, the opt-in off, an extra runtime), else {names, digest} of the one selection the SKILLS: line is written from and the
+    freeze compares; checkout: the names the clone commits under .agents/skills at the base (checkout_skills); collisions: the selected names the
+    checkout also commits}. A selection that cannot be read, or a linked .agents/skills beside a selection, refuses (Invalid)."""
+    selected = None
+    if request is not None:
+        import prepared_request
+        prepared_request.validate(request)
+        if delivered(request['project'], request['runtime']):
+            facts, _, _ = selection(request['project'], request['role'], request['runtime'])
+            selected = dict(names=[n for n, _ in chosen(facts)], digest=digest(facts))
+    checkout, linked = checkout_skills(clone, base_sha)
+    need(not (linked and selected and selected['names']),
+         '%s or .agents is a symbolic link at the base, so the skills a client loads beside the managed ones cannot be listed' % CHECKOUT_DIR)
+    collisions = sorted(set(checkout) & set(selected['names'])) if selected else []
+    return dict(selected=selected, checkout=checkout, collisions=collisions)
+
+
 def main(argv):
     import attempts as A
     try:
+        if len(argv) == 3 and argv[0] == 'prepare':
+            data = sys.stdin.buffer.read(MAX_MANIFEST + 1)
+            need(len(data) <= MAX_MANIFEST, 'oversized request')
+            print(encode(prepared(A.decode(data), argv[1], argv[2])).decode(), end='')
+            return 0
         if len(argv) == 4 and argv[0] == 'effective':
             names, skipped, note = effective(*argv[1:])
             print(note, file=sys.stderr)
             print(''.join(n + '\n' for n in names) + ''.join('skipped skill %s: %s\n' % s for s in skipped), end='')
             return 0
         need(len(argv) == 3 and argv[0] == 'plan' and argv[2] in ('enable', 'disable', 'status'),
-             'usage: plan PROJECT enable|disable|status | effective PROJECT ROLE RUNTIME')
+             'usage: plan PROJECT enable|disable|status | effective PROJECT ROLE RUNTIME | prepare CLONE BASE_SHA < REQUEST')
         print(encode(gate(argv[1], {'enable': True, 'disable': False, 'status': None}[argv[2]])).decode(), end='')
         return 0
-    except (Invalid, A.Refuse, M.McpError, P.ProviderError, OSError, ValueError) as e:
+    except (Invalid, A.Refuse, M.McpError, P.ProviderError, OSError, ValueError, subprocess.TimeoutExpired) as e:
         print('qargi: ' + str(e)[:1000], file=sys.stderr)
         return 2
 

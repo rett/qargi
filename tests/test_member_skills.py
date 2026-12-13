@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import prepared_request_cases
@@ -815,8 +816,9 @@ class MemberSkills(unittest.TestCase):
                 self.store.end('not-started')
         self.assertFalse((home / 'skills').exists())
         self.assertFalse((Path(self.store.path) / 'skills-delivery.json').exists())
+        selected = MS.digest(MS.selection('demo', 'review', 'cmdone')[0])
         with mock.patch.object(MS, 'MAX_MANIFEST', 10):
-            with self.assertRaises(MS.Invalid): MS.freeze(self.store, prepared['request'])
+            with self.assertRaises(MS.Invalid): MS.freeze(self.store, prepared['request'], selected)
 
     def test_public_init_failure_cleans_exclusive_private_state(self):
         self.configure()
@@ -913,6 +915,132 @@ class MemberSkills(unittest.TestCase):
                 self.assertEqual(record['client']['executable'], os.path.realpath(exe))
                 self.assertIn('skills', record)
                 self.cmd('local', 'verify', self.run)
+
+    def prepare_task(self, *args, code=0):
+        """local prepare with a task block (--task-file, --done true), which the run keeps as prepare wrote it: the output; the run on success."""
+        self.sequence += 1
+        task = self.root / 'task.txt'
+        task.write_text('Offline fixture task.\n')
+        out = self.cmd('local', 'prepare', '--repo', self.repo, '--base', 'main', '--slug', 'task-' + str(self.sequence),
+                       '--scratch', self.root, '--task-file', task, '--done', 'true', *args, code=code)
+        if code == 0:
+            self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith('RUN=')))
+            self.store = A.Store(self.run)
+        return out
+
+    def skills_lines(self):
+        return [l for l in (self.run / 'task.md').read_text().splitlines() if l.startswith('SKILLS:')]
+
+    def made(self):
+        """What prepare leaves of its runs: the lines of the lead's registry, the lifecycle stores and the run directories."""
+        registry = self.state / 'local-runs.jsonl'
+        return (registry.read_text().count('\n') if registry.exists() else 0,
+                sorted(p.name for p in (self.state / 'attempts').glob('qargi.*')), sorted(p.name for p in self.root.glob('qargi.??????')))
+
+    def commit_checkout_skills(self, names):
+        """Commit, in the fixture repository's main, the skills NAMES maps to under .agents/skills: directory -> the name of its front matter
+        (none: no .agents at all)."""
+        top = self.repo / '.agents'
+        if top.exists():
+            shutil.rmtree(top)
+        for directory, name in (names or {}).items():
+            body = self.repo / '.agents/skills' / directory / 'SKILL.md'
+            body.parent.mkdir(parents=True, exist_ok=True)
+            body.write_text(f'---\nname: {name}\ndescription: Offline fixture of a committed skill\n---\nBody.\n')
+        self.git('add', '-A')
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'checkout skills', '--allow-empty')
+
+    def test_one_selection_in_the_plan_the_snapshot_the_task_block_and_dispatch(self):
+        # The approval plan, the frozen snapshot, the SKILLS: line and dispatch.json name the same skills with the same approval hashes.
+        self.configure()
+        packs = {name: self.pack(name) for name in ('second', 'fixture')}
+        self.pack('other-client', compatible=['cmdtwo'])          # linked, not compatible with the run's runtime: in none of the four
+        approved = {name: json.loads((p / '.pack.json').read_text())['sha256'] for name, p in packs.items()}
+        plan = next(r for r in MS.gate('demo', True)['roles'] if r['role'] == 'review')
+        in_plan = MS.chosen(plan)
+        self.assertEqual(sorted(in_plan), sorted([n, approved[n]] for n in packs))
+        self.prepare_task('--role', 'review')
+        self.assertEqual(self.skills_lines(), ['SKILLS: ' + ', '.join(n for n, _ in in_plan)])
+        snapshot = json.loads((Path(self.store.path) / 'skills.json').read_text())
+        self.assertEqual(MS.chosen(snapshot['facts']), in_plan)
+        self.cmd('local', 'run', self.run)
+        self.assertEqual([[s['name'], s['approved']] for s in self.dispatch_record()['skills']['skills']], in_plan)
+        self.assertNotIn('checkout_skills', self.dispatch_record())   # the clone commits no skill
+        # an empty selection says so; a selection is the run's, never another run's
+        (self.conf / 'packs/links.json').unlink()
+        self.prepare_task('--role', 'review')
+        self.assertEqual(self.skills_lines(), ['SKILLS: none'])
+        self.assertEqual(MS.chosen(json.loads((Path(self.store.path) / 'skills.json').read_text())['facts']), [])
+
+    def test_a_link_changed_between_prepares_selection_and_the_freeze_fails_prepare_and_registers_nothing(self):
+        self.configure()
+        self.pack('fixture')
+        links = self.conf / 'packs/links.json'
+        only_fixture = links.read_bytes()
+        self.pack('late')
+        both = links.read_bytes()
+        shim = self.bin / 'python3'
+        for name, before, after in (('a link added', only_fixture, both), ('a link removed', both, only_fixture)):
+            with self.subTest(name):
+                links.write_bytes(before)
+                (self.root / 'links-after.json').write_bytes(after)
+                # the lifecycle init (lc init) is the freeze's read; prepare's own selection was made before it
+                shim.write_text('#!/bin/bash\ncase "$*" in *"attempts.py init "*) cp ' + shlex.quote(str(self.root / 'links-after.json')) + ' '
+                                + shlex.quote(str(links)) + ';; esac\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
+                shim.chmod(0o755)
+                was = self.made()
+                out = self.prepare_task('--role', 'review', code=1)
+                self.assertIn('the selection changed between prepare and the freeze', out)
+                self.assertIn('cannot initialize prepared authority', out)
+                self.assertEqual(self.made(), was)
+                shim.unlink()
+                self.prepare_task('--role', 'review')                 # the same links twice: one selection
+                self.assertEqual(self.skills_lines(), ['SKILLS: ' + ', '.join(n for n, _ in MS.chosen(
+                    json.loads((Path(self.store.path) / 'skills.json').read_text())['facts']))])
+        # the freeze refuses a selection prepare did not make, and one prepare made when it selects none
+        request = self.store.show()['prepared']['request']
+        facts = MS.selection('demo', 'review', 'cmdone')[0]
+        for expected in (None, 'f' * 64):
+            with self.assertRaisesRegex(MS.Invalid, 'selection changed'):
+                MS.freeze(SimpleNamespace(path=str(self.root / 'unused')), request, expected)
+        self.assertNotEqual(MS.digest(facts), 'f' * 64)
+        self.configure(on=False)
+        with self.assertRaisesRegex(MS.Invalid, 'selects none'):
+            MS.freeze(SimpleNamespace(path=str(self.root / 'unused')), request, MS.digest(facts))
+
+    def test_a_committed_skill_with_the_name_of_a_selected_pack_refuses_prepare(self):
+        self.configure()
+        self.pack('fixture')
+        for case, names in (('by its directory', {'fixture': 'fixture'}), ('by its front matter', {'elsewhere': 'fixture'})):
+            with self.subTest(case):
+                self.commit_checkout_skills(names)
+                was = self.made()
+                out = self.prepare_task('--role', 'review', code=1)
+                self.assertIn('[member-skills-name-collision]', out)
+                self.assertIn('qargi-refusal/1', out)
+                self.assertEqual(self.made(), was)
+        # a committed skill of another name is listed and goes with the run's record; the managed one is still delivered
+        self.commit_checkout_skills({'unrelated': 'unrelated'})
+        out = self.prepare_task('--role', 'review')
+        self.assertIn('CHECKOUT_SKILLS=unrelated\n', out)
+        self.assertEqual(self.skills_lines(), ['SKILLS: fixture'])
+        self.cmd('local', 'run', self.run)
+        record = self.dispatch_record()
+        self.assertEqual(record['checkout_skills'], ['unrelated'])
+        self.assertEqual([s['name'] for s in record['skills']['skills']], ['fixture'])
+
+    def test_a_run_without_delivery_has_no_skills_line_and_no_collision(self):
+        self.configure(on=False)
+        self.pack('fixture')
+        self.commit_checkout_skills({'fixture': 'fixture'})
+        out = self.prepare_task('--role', 'review')
+        self.assertIn('CHECKOUT_SKILLS=fixture\n', out)
+        self.assertNotIn('member-skills-name-collision', out)
+        self.assertEqual(self.skills_lines(), [])
+        self.cmd('local', 'run', self.run)
+        record = self.dispatch_record()
+        self.assertNotIn('skills', record)
+        self.assertEqual(record['checkout_skills'], ['fixture'])
 
     def test_verify_names_a_transcript_or_a_report_changed_after_the_run(self):
         self.configure()

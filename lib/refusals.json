@@ -1603,6 +1603,16 @@
         {"verbs": ["medium check", "medium judge", "local prepare"], "text": "qargi: refused [medium-unapproved] VERB: the medium pack NAME is APPROVAL: its content is not the content its record approves; nothing was run"}
       ]
     },
+    "member-skills-name-collision": {
+      "rule": "A run's managed member skills share no name with a skill its checkout commits",
+      "why": "a client such as codex loads the skills a checkout commits under .agents/skills on its own, beside the managed skills qargi delivers; with two skills of one name, which one the model followed cannot be told, so the approved source of what the member read would be ambiguous",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"names": "name-list"},
+      "message": "the clone commits a skill under .agents/skills at the base with the name of a managed member skill selected for this run ({names}): the run was not made, prepare removed what it made, and nothing was registered",
+      "next": {"lead": "the skill that the repository commits under .agents/skills at the base takes another name (rename or remove it there, on a commit of the base branch), or the role's selection leaves that pack out (qargi skill effective PROJECT ROLE --runtime RUNTIME shows the selection; a link removed with qargi packs, or the role's packs_off), then run qargi local prepare again", "host": "the skill that the repository commits under .agents/skills at the base takes another name (rename or remove it there, on a commit of the base branch), or the role's selection leaves that pack out (qargi skill effective PROJECT ROLE --runtime RUNTIME shows the selection; a link removed with qargi packs, or the role's packs_off), then run qargi local prepare again"}
+    },
     "medium-member-exec": {
       "rule": "A member's run checks no medium that declares an executable check",
       "why": "a member's run reads the library of a configuration the member can choose and fill, so the record that approves a pack there vouches for itself; an executable check is code, and only the lead's own library may say which code is approved",

@@ -285,4 +285,24 @@ for to in '' $'Another task, which no check read.\n'; do
   fi
 done
 
+# --- SKILLS: and CHECKOUT_SKILLS=. A run given no managed member skills (here the opt-in is off) has no SKILLS line, and a clone that commits nothing under
+# .agents/skills prints no CHECKOUT_SKILLS line. A clone that commits skills there at the base is listed (each entry that is not a plain file, and the name its
+# SKILL.md front matter gives when that differs), and with nothing selected there is no collision to refuse
+! grep -q '^SKILLS:' "$G1/task.md" && ok "a run given no managed member skills has no SKILLS line in its task block" || no "SKILLS line without delivery: $(grep '^SKILLS:' "$G1/task.md")"
+prep --slug nockskills --role build --task-file "$T/task.txt" --done 'bash tests/check.sh' || no "prepare of a run whose clone commits no skills failed"
+! grep -q '^CHECKOUT_SKILLS=' <<<"$PREP" && ok "a clone that commits no skills under .agents/skills prints no CHECKOUT_SKILLS line" || no "CHECKOUT_SKILLS without skills: $PREP"
+git -C "$R" checkout -q -b with-skills
+mkdir -p "$R/.agents/skills/quiet-flag" "$R/.agents/skills/plain"
+printf -- '---\nname: quiet-flag\ndescription: Offline fixture\n---\nBody.\n' > "$R/.agents/skills/quiet-flag/SKILL.md"
+printf -- '---\nname: renamed-skill\ndescription: Offline fixture\n---\nBody.\n' > "$R/.agents/skills/plain/SKILL.md"
+printf 'Not a skill.\n' > "$R/.agents/skills/README.md"
+git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@example.net commit -q -m skills && git -C "$R" checkout -q main
+if prep --slug ckskills --base with-skills --role build --task-file "$T/task.txt" --done 'bash tests/check.sh'; then
+  grep -qx 'CHECKOUT_SKILLS=plain,quiet-flag,renamed-skill' <<<"$PREP" && ok "prepare lists the skills the clone commits under .agents/skills at the base (CHECKOUT_SKILLS=), front-matter names included" \
+    || no "CHECKOUT_SKILLS line: $(grep '^CHECKOUT_SKILLS' <<<"$PREP")"
+  ! grep -q '^SKILLS:' "$RUN/task.md" && ok "with no managed skills selected, a committed skill refuses nothing and the block has no SKILLS line" || no "SKILLS line: $(grep '^SKILLS:' "$RUN/task.md")"
+  jq -e '.prepared.checkout_skills == ["plain","quiet-flag","renamed-skill"]' "$T/s/attempts/${RUN##*/}/state.json" >/dev/null \
+    && ok "the lifecycle record of the run holds the listed names (dispatch.json repeats them)" || no "checkout_skills in the record: $(jq -c .prepared "$T/s/attempts/${RUN##*/}/state.json" 2>&1)"
+else no "prepare of a run whose clone commits skills, with none selected, failed"; fi
+
 exit $fail
