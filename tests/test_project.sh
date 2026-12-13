@@ -157,6 +157,18 @@ chk "release.sign: no namespace"    1 ".release={sign:($SIGN|del(.namespace))}"
 chk "release.sign: a file outside"  1 ".release={sign:($SIGN|.files=[\"../SHA256SUMS\"])}"
 chk "release.sign: absolute file"   1 ".release={sign:($SIGN|.files=[\"/etc/passwd\"])}"
 chk "release.sign: verify is text"  1 ".release={sign:($SIGN|.verify_command=\"make release-verify\")}"
+OWN='{principal:"owner@example.org",application:"ssh:demo-owner",grant_application:"ssh:demo-grant"}'
+chk "owner answers"                 0 ".owner=$OWN | .release={tag_sign:true} | .grants={enabled:true,epoch:2}"
+chk "owner.principal: a pattern"    1 ".owner=($OWN|.principal=\"own*\")"
+chk "owner.application: no ssh:"    1 ".owner=($OWN|.application=\"demo-owner\")"
+chk "owner: one application twice" 1 ".owner=($OWN|.grant_application=\"ssh:demo-owner\")"
+chk "owner.signers: not an answer"  1 ".owner=($OWN|.signers=\"/etc/qargi/owner_signers\")"
+chk "release.tag_sign: not a bool"  1 ".owner=$OWN | .release={tag_sign:\"yes\"}"
+chk "release.tag_sign: no owner"    1 '.release={tag_sign:true}'
+chk "release.tag_sign: false alone" 0 '.release={tag_sign:false}'
+chk "grants.epoch: negative"        1 '.grants={epoch:-1}'
+chk "grants.enabled: no owner"      1 '.grants={enabled:true}'
+chk "grants: unknown key"           1 '.grants={caps:{}}'
 chk "release.assets: a label (#)"   1 '.release={assets:["a.tar.gz#label"]}'
 chk "release.notes_file: absolute"  1 '.release={notes_file:"/srv/notes.md"}'
 chk "release layout answers"        0 '.release={version_file:"none", changelog:{unreleased:"## {version} (unreleased)", released:"## {version} ({date})"}, man_pages:["docs/acme.1"], test_command:["make","check"], preflight:["make","check-release","{version}"]}'
