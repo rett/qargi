@@ -1179,6 +1179,35 @@ PY
 )
 [ "$got" = '[{"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": false, "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": "unset", "omit_skill_descriptions": "unset"}]' ] \
   && ok "a configuration file that does not parse gives unparsed, not unset; an argv override still shows; another -c key changes nothing" || no "catalog_settings unparsed file: $got"
+# the edges: a features table in -c (what it leaves out and the file set is not known, as the client may replace the table or merge into it; what nothing set stays
+# unset), and a profile (no shipped definition uses one, so what a profile sets, or a profile the run selects, is unparsed, over any later top-level setting)
+got=$(python3 -I - "$T/tool/lib" <<'PY' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import local_run as L
+t = {"data": b"[features]\nomit_skill_descriptions = true\n", "format": "toml"}
+p = {"data": b"[profiles.x.features]\ncompress_skill_paths = true\n", "format": "toml"}
+P = lambda *a: {"data": b"profile = 'x'\n[profiles.x]\nmodel = 'm'\n", "format": "toml"}
+print(json.dumps([
+    L.catalog_settings(None, ["x", "-c", "features={compress_skill_paths=true}"]),
+    L.catalog_settings(t, ["x", "-c", "features={compress_skill_paths=true}"]),
+    L.catalog_settings(t, ["x", "-c", "features={omit_skill_descriptions=false}"]),
+    L.catalog_settings(None, ["x", "-c", "features={omit_skill_descriptions=true, compress_skill_paths=false}"]),
+    L.catalog_settings(None, ["x", "-c", "features={omit_skill_descriptions=}"]),
+    L.catalog_settings(p),
+    L.catalog_settings(p, ["x", "-c", "features.compress_skill_paths=false"]),
+    L.catalog_settings(None, ["x", "-c", "profiles.q.features.omit_skill_descriptions=true"]),
+    L.catalog_settings(None, ["x", "-c", "profiles.q.model=\"m\""]),
+    L.catalog_settings(None, ["x", "--profile", "q"]),
+    L.catalog_settings(None, ["x", "-p", "q"]),
+    L.catalog_settings(None, ["x", "-c", "profile=\"q\""]),
+    L.catalog_settings(P()),
+], sort_keys=True))
+PY
+)
+U='{"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}'; N='{"compress_skill_paths": "unset", "omit_skill_descriptions": "unset"}'
+[ "$got" = "[{\"compress_skill_paths\": true, \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": true, \"omit_skill_descriptions\": \"unparsed\"}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": false}, {\"compress_skill_paths\": false, \"omit_skill_descriptions\": true}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": \"unparsed\"}, {\"compress_skill_paths\": \"unparsed\", \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": \"unparsed\", \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": \"unparsed\"}, $N, $U, $U, $U, $U]" ] \
+  && ok "catalog_settings: a -c features table gives what it names (what the file set and it leaves out is unparsed), and a profile's feature, or a selected profile, is unparsed" || no "catalog_settings edges: $got"
 rm -f "$T/bin/codex"
 # without the fake, the first codex on PATH is the stub of tests/hermetic.sh: a real codex installed on the machine never runs in a test
 out=$(codex exec 2>&1); rc=$?
@@ -1650,7 +1679,7 @@ SH
 chmod 755 "$T/bin/codex"
 if ir_start; then
   kill -KILL "$(jq -r .runner "$RUN/dispatch.json")"; wait_until '[ -s "$T/ir.rc" ]' 30
-  { [ "$(jq -r .outcome "$RUN/dispatch.json")" = running ] && [ -L "$LINK" ] && ! gone "$(cat "$T/ir-member")"; } && ok "SIGKILL: the start record stays (running), the link stays, the member runs on" || no "sigkill state: $(jq -c . "$RUN/dispatch.json")"
+  { [ "$(jq -r .outcome "$RUN/dispatch.json")" = running ] && [ -L "$LINK" ] && ! gone "$(cat "$T/ir-member")"; } && ok "SIGKILL: the start record stays (running), the link stays, a member that prints nothing runs on" || no "sigkill state: $(jq -c . "$RUN/dispatch.json")"
   out=$($DA local run "$RUN" --again 2>&1); rc=$?
   { [ "$rc" = 2 ] && grep -q "member process group is busy" <<<"$out"; } \
     && ok "the next start refuses while the recorded member group of the killed runner still runs" || no "sigkill member alive: rc=$rc $out"
@@ -1678,6 +1707,30 @@ if ir_start; then
   { [ "$rc" = 0 ] && [ ! -e "$ir2" ] && grep -qF "removed with the run what its run home held: $LINK (a link a start" <<<"$out" && [ "$(sha256sum < "$MEM/auth.json")" = "$ISUM" ]; } \
     && ok "local clean --discard removes a SIGKILLed run with its link (the link only: the sign-in file is untouched)" || no "sigkill clean: rc=$rc $out"
 else no "SIGKILL 2: the member did not start: $(cat "$T/ir.out")"; fi
+# a member that keeps printing ends with its runner: the runner reads the member's output, and the member's next write after the SIGKILL gets SIGPIPE.
+# The start record and the link stay, the start refuses nothing (no process left), and --again ends the run clean
+cat > "$T/bin/codex" <<SH
+#!/usr/bin/env bash
+cat > /dev/null
+[ "\$(cat "$T/ir-mode" 2>/dev/null)" = quick ] && exit 0
+echo \$\$ > "$T/ir-member"; echo \$\$ > "$T/ir-child"
+while :; do echo '{"type":"item.completed"}'; sleep 0.1; done
+SH
+chmod 755 "$T/bin/codex"
+prep "$T/r" ir3; task; LINK=$RUN/home/.codex/auth.json
+if IR_MODE=print ir_start; then
+  kill -KILL "$(jq -r .runner "$RUN/dispatch.json")"; wait_until '[ -s "$T/ir.rc" ]' 30
+  wait_until 'gone "$(cat "$T/ir-member")"' 10 \
+    && ok "SIGKILL of the runner: a member that keeps printing is gone at its next write (SIGPIPE), with no one to stop it" || no "sigpipe: the member still runs"
+  { [ "$(jq -r .outcome "$RUN/dispatch.json")" = running ] && [ -L "$LINK" ] && [ "$(jq -r '.transcript_sha256 // "none"' "$RUN/dispatch.json")" = none ]; } \
+    && ok "and the start record stays (running, no transcript_sha256) and so does the link" || no "sigpipe state: $(jq -c . "$RUN/dispatch.json")"
+  [ -s "$OUT/transcript" ] && ok "and the transcript holds what the runner copied before it was killed" || no "sigpipe transcript: $(ls -l "$OUT")"
+  echo quick > "$T/ir-mode"
+  out=$($DA local run "$RUN" --again 2>&1); rc=$?
+  { [ "$rc" = 0 ] && [ ! -L "$LINK" ] && [ ! -e "$LINK" ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ]; } \
+    && ok "--again after it replaces the link and ends the run clean" || no "sigpipe again: rc=$rc $out"
+else no "SIGKILL 3: the member did not start: $(cat "$T/ir.out")"; fi
+for p in "$T/ir-member" "$T/ir-child"; do [ ! -s "$p" ] || kill -KILL "$(cat "$p")" 2>/dev/null; done
 rm -f "$T/ir-child" "$T/ir-member" "$T/ir.rc" "$T/ir.out" "$T/ir-mode" "$T/bin/codex"; rm -rf "$MEM"
 fi
 
