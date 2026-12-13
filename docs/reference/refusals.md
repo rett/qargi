@@ -121,6 +121,7 @@ compares them with that page.
 | [`sig-expired`](#sig-expired) | owner-signature | 1 | live | The line of the key in the owner signers file has not passed its valid-before date |
 | [`sig-application`](#sig-application) | owner-signature | 1 | live | A security key's application is the one the project's owner answer names |
 | [`sig-invalid`](#sig-invalid) | owner-signature | 1 | live | ssh-keygen verifies the signature against the same signers at the same time |
+| [`sig-tool-key`](#sig-tool-key) | owner-signature | 1 | live | The key ssh-keygen names as the one it verified with is the key the signature carries |
 | [`sig-flags`](#sig-flags) | owner-signature | 1 | live | A security key's signature reports the touch and the PIN its namespace needs |
 | [`keygen-missing`](#keygen-missing) | owner-signature | 1 | live | A system ssh-keygen exists at one of its fixed paths |
 | [`keygen-unsafe`](#keygen-unsafe) | owner-signature | 1 | live | The system ssh-keygen and every directory to it are owned by root and cannot be written by group or others |
@@ -971,6 +972,16 @@ compares them with that page.
 - Fields: none.
 - Message: `ssh-keygen does not verify the signature`
 - Next, for a lead: sign again over the exact bytes; the reason is ssh-keygen's own
+- Printed at 1 site; the catalogue lists them.
+
+### sig-tool-key
+
+- Rule: The key ssh-keygen names as the one it verified with is the key the signature carries.
+- Why: the receipt reports the key qargi's own parser read; a key tool that verifies with another key (another listed key of the same principal) would make the receipt name a key that did not sign.
+- Exit 1, live.
+- Fields: none.
+- Message: `ssh-keygen verified the signature with another key than the one the signature carries`
+- Next, for a lead: check the system ssh-keygen (qargi doctor, owner-sk) and the owner signers file; sign again with the listed key
 - Printed at 1 site; the catalogue lists them.
 
 ### sig-flags

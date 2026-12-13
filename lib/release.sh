@@ -381,6 +381,15 @@ suite_verdict() {
 # The signing of a release (lib/release_sign.py holds the answers' checks and the record). The record of VER is a file under STATE/release/.
 RS=$(dirname "$0")/release_sign.py
 SIGNREC=$DA_STATE/release/$PROJ-$VER.sign.json
+# signers_warn RECEIPT: once per command, when a verification of an owner signature (its receipt, JSON with signers_path and unprotected) read the
+# fallback owner signers file of the qargi home rather than /etc/qargi/owner_signers, the warning line that says so. Every release verb that verifies
+# an owner signature calls it: sign-tag, finish (the plan of the push), sign, publish, status, and assets and site under release.tag_sign
+SIGNERS_WARNED=''
+signers_warn() {
+  [ -z "$SIGNERS_WARNED" ] && [ "$(jq -r '.unprotected // false' <<<"${1:-null}" 2>/dev/null)" = true ] || return 0
+  SIGNERS_WARNED=1
+  echo "warning: the owner signers file $(jq -r '.signers_path // empty' <<<"$1") is unprotected: not protected from this user (the file of the qargi home, which anything that runs as this user can rewrite; /etc/qargi/owner_signers, owned by root, is the protected place)"
+}
 sign_configured() { jq -e '(.release // {}) | has("sign")' "$af" >/dev/null 2>&1; }
 # The release asset worktree: `assets` builds the release files in a clean detached worktree of the tag, under the state directory, and records it
 # in ASSETREC. While it is there at the tag, `sign` and `publish` take the files from it (relative names) instead of the repository.
@@ -444,14 +453,23 @@ after_steps_list() {
   jq -r "$AFTER_LINES" <<<"$st" 2>/dev/null || true
 }
 # sign_status: for a tag that exists in a project that signs its releases (and has no GitHub release yet), whether the signature of VER is recorded
-# and still true; if not, "awaiting signature" and either that the release is ready for signing or what stands in the way. Read-only.
+# and still true, and the owner's signature of each signed file verifies now (release_sign.py check); if not, "awaiting signature" and either that the
+# release is ready for signing or what stands in the way. Read-only.
+# check_receipt -> CHKRCPT, a path for the receipt file of release_sign.py check (--receipt, a new file), in the verb's scratch directory (ftmp, removed at exit)
+check_receipt() {
+  [ -n "$ftmp" ] || ftmp=$(mktemp -d) || fail "could not make a temporary directory"
+  CHKRCPT=$ftmp/check-receipt.json; rm -f "$CHKRCPT"
+}
 sign_status() {
   local tc s
   sign_configured || return 0
   tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || return 0
   [ "${GHS:-}" != found ] || return 0
   python3 -I "$RS" config "$af" >/dev/null 2>&1 || { echo "warning: the release answers of $PROJ are not valid (qargi project validate $PROJ), so the signature of $VER was not checked"; return 0; }
-  if s=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc"); then echo "signature: $s"; return 0; fi
+  check_receipt
+  if s=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc" --receipt "$CHKRCPT"); then
+    signers_warn "$(cat "$CHKRCPT" 2>/dev/null)"; echo "signature: $s"; return 0
+  fi
   echo "awaiting signature: $s"
   sign_gate
   if [ -z "$SG_WHY" ]; then echo "$VER is ready for signing: qargi release sign $VER"; else echo "  not ready for signing: $SG_WHY"; fi
@@ -1973,7 +1991,8 @@ ts_verify() {
   e=$(mktemp) || fail "could not make a temporary file"
   TS_RCPT=$(python3 -I "$RS" verify-tag --af "$af" --repo "$REPO" --git-dir "$(ts_gitdir)" --oid "$1" --tag "$VER" --target "$nm" 2>"$e") || rc=$?
   TS_VWHY=$(sed -n '1s/^qargi: //p' "$e"); rm -f "$e"
-  [ "$rc" = 0 ] && [ -n "$TS_RCPT" ]
+  [ "$rc" = 0 ] && [ -n "$TS_RCPT" ] || return 1
+  signers_warn "$TS_RCPT"
 }
 ts_rcpt() { jq -r "$1 // empty" <<<"$TS_RCPT"; }
 # ts_receipt VERB -> the owner receipt of the release, $STATE/release/PROJECT-VERSION.owner.json: the tag (name, object id, target) and, by verb (sign-tag, finish),
@@ -3034,6 +3053,7 @@ case $verb in
     signrc=0
     python3 -I "$RS" sign-files --af "$af" --repo "$REPO" --root "$sroot" --key "$key" --lines "$ftmp/lines" --out "$ftmp/signed" || signrc=$?
     [ "$signrc" != 2 ] || exit 2
+    [ "$signrc" != 0 ] || signers_warn "$(jq -c '.receipt' "$ftmp/signed" 2>/dev/null)"
     vrc=none
     if [ "$signrc" = 0 ] && jq -e '.release.sign.verify_command' "$af" >/dev/null 2>&1; then
       mapfile -d '' -t vcmd < <(jq -j '.release.sign.verify_command[] | ., "\u0000"' "$af")
@@ -3108,11 +3128,14 @@ case $verb in
         *) echo "note: could not ask the publication repository $(repo_slug) which object its tag $VER is (${PT_WHY:-no answer}); applying needs it" >&2;;
       esac
     fi
-    # when the project signs its releases, nothing is published before the signature of this tag is recorded ok and the signed files are as signed
+    # when the project signs its releases, nothing is published before the signature of this tag is recorded ok, the signed files are as signed and
+    # the owner's signature of each verifies now (release_sign.py check: owner_sig verify() of the snapshot's copies, against the signers file as it is now)
     signline=''; stok=''
     if sign_configured; then
-      signline=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc" --upload "$UPSNAP") \
+      check_receipt
+      signline=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc" --upload "$UPSNAP" --receipt "$CHKRCPT") \
         || die "awaiting signature: $signline. Sign $VER first (qargi release sign $VER, in your terminal); nothing was published"
+      signers_warn "$(cat "$CHKRCPT")"
       stok=$(sha256sum < "$SIGNREC")
     fi
     # the lines: project, version, tag commit, notes hash, title, one line for each asset (ahash ends in a newline, so the line it leaves is empty: one more), the signature record's hash

@@ -137,8 +137,9 @@ $REL publish 0.1.0 --asset dist/b.zip --plan "$t" --approved go >/dev/null 2>&1 
 mode missing
 # the signature gate. release sign signs through lib/owner_sig.py sign() with the owner's key: here a software ed25519 test key (passphrase-encrypted;
 # the stand-in key tool of tests/owner_sig_harness.py signs with an unencrypted copy), listed for qargi-release-file/1 in an owner signers file below a
-# scratch root. A python3 first on PATH runs release_sign.py sign-files through a driver that calls its main() with the harness's sign context (a
-# terminal, this checkout as the installed code) and the scratch trust root, by function argument: no variable of qargi relocates anything.
+# scratch root. A python3 first on PATH runs release_sign.py sign-files and check (the owner's signature of each file verified again by status and
+# publish) through a driver that calls its main() with the harness's sign context (a terminal, this checkout as the installed code) and the scratch
+# trust root, by function argument: no variable of qargi relocates anything.
 PYREAL=$(command -v python3); mkdir -p "$T/standin"
 "$PYREAL" -I - "$ROOT" "$T" <<'PY' || no "(setup) the owner's test key and signers file"
 import os, sys
@@ -149,7 +150,8 @@ k = os.path.join(T, "keys")
 os.makedirs(k, mode=0o700)
 priv, pub = H.software_key(k)
 H.decrypted_copy(priv, os.path.join(k, "owner.plain"))
-H.software_key(k, name="stranger")
+stranger, _ = H.software_key(k, name="stranger")
+H.decrypted_copy(stranger, os.path.join(k, "stranger.plain"))
 H.signers(os.path.join(T, "root"), ['owner@test.invalid namespaces="qargi-release-file/1" ' + pub])
 PY
 cat > "$T/driver.py" <<PY
@@ -166,7 +168,7 @@ sys.exit(release_sign.main(sys.argv[3:], trust=trust, sign_context=ctx))
 PY
 cat > "$T/fakebin/python3" <<P
 #!/bin/sh
-if [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ] && [ "\${3:-}" = sign-files ]; then exec "$PYREAL" -I "$T/driver.py" "\$@"; fi
+if [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ] && { [ "\${3:-}" = sign-files ] || [ "\${3:-}" = check ]; }; then exec "$PYREAL" -I "$T/driver.py" "\$@"; fi
 exec "$PYREAL" "\$@"
 P
 chmod +x "$T/fakebin/python3"; PATH=$T/fakebin:$PATH
@@ -196,6 +198,80 @@ out=$($REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS 2>&1); t=$(t
 grep -q "^signature: signed and verified at .*dist/SHA256SUMS" <<<"$out" && grep -q "note: dist/SHA256SUMS.sig is not among the assets" <<<"$out" && ok "the plan shows the signature and warns about an unattached .sig" || no "signed plan: $out"
 $REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig --plan "$(tok <<<"$($REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig)")" --approved go > "$T/o" 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -q "[^ ]*/\.release-upload\.[^/ ]*/b.zip [^ ]*/\.release-upload\.[^/ ]*/SHA256SUMS [^ ]*/\.release-upload\.[^/ ]*/SHA256SUMS.sig\$" "$T/gh.log" && ok "signed: publish attaches the files and the signature" || no "signed apply: rc=$rc $(cat "$T/o") $(cat "$T/gh.log")"
+# publish (and status) verify the owner's signature of every signed file again, now, from what is uploaded (lib/owner_sig.py verify(), namespace
+# qargi-release-file/1, the owner signers file read at that moment): the record and matching digests are not enough. forge FILE SIG|none puts FILE and
+# SIG in place of the signed file and its signature and rewrites the record to their digests, as anything that runs as this user could
+SG=$T/root/qargi-home/owner_signers; keep=$T/keep; mkdir -p "$keep" "$T/forge"
+# the owner signers file here is the fallback of the qargi home (the harness's scratch root has no etc/qargi/owner_signers): sign, status and publish say,
+# once each, that it is unprotected
+UNPROT="^warning: the owner signers file $SG is unprotected: not protected from this user (the file of the qargi home"
+out=$($SIGN 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "release sign says once that the owner signers file is unprotected" || no "sign unprotected: rc=$rc $out"
+out=$($REL status 0.1.0 2>&1)
+grep -q "^signature: signed and verified at" <<<"$out" && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "release status says once that the owner signers file is unprotected" || no "status unprotected: $out"
+mode missing; out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "the publish plan says once that the owner signers file is unprotected" || no "publish unprotected: rc=$rc $out"
+t=$(tok <<<"$out"); out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -q "$UNPROT" <<<"$out" && ok "the publish apply says it too, and publishes" || no "publish apply unprotected: rc=$rc $out"
+cp -p "$R/dist/SHA256SUMS" "$R/dist/SHA256SUMS.sig" "$rec" "$SG" "$keep/"
+forge() {
+  local s=null
+  cp "$1" "$R/dist/SHA256SUMS"
+  if [ "$2" = none ]; then rm -f "$R/dist/SHA256SUMS.sig"; else cp "$2" "$R/dist/SHA256SUMS.sig"; s="\"$(sha256sum < "$2" | cut -d' ' -f1)\""; fi
+  jq --arg h "$(sha256sum < "$1" | cut -d' ' -f1)" --argjson s "$s" '.files["dist/SHA256SUMS"] = {sha256: $h, sig_sha256: $s}' "$keep/${rec##*/}" > "$rec"
+}
+unforge() { cp "$keep/SHA256SUMS" "$keep/SHA256SUMS.sig" "$R/dist/"; cp "$keep/${rec##*/}" "$rec"; cat "$keep/owner_signers" > "$SG"; setans '.owner.application="ssh:relpub-owner"'; }
+keysign() { # KEY NAMESPACE FILE: a signature by the plain test key KEY over FILE in NAMESPACE, made with the real ssh-keygen (no agent); prints FILE.sig
+  rm -f "$3.sig"; ssh-keygen -q -Y sign -f "$1" -n "$2" "$3" >/dev/null 2>&1 && echo "$3.sig"
+}
+refused_publish() { # WHAT PATTERN [ASSET...]: publish refuses with PATTERN in its words, before any plan token, and nothing is uploaded
+  local what=$1 pat=$2; shift 2
+  mode missing; out=$($REL publish 0.1.0 "$@" 2>&1); rc=$?
+  [ $rc = 1 ] && grep -q "awaiting signature: .*$pat" <<<"$out" && grep -q "nothing was published" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(creates)" = 0 ] \
+    && ok "publish refuses $what: nothing is uploaded" || no "$what: rc=$rc $out"
+}
+mode missing; out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); rc=$?
+fp=$(ssh-keygen -l -f "$T/keys/owner.pub" | cut -d' ' -f2)
+[ $rc = 0 ] && grep -qF "the owner signature of each verified now: ssh-ed25519 $fp (software key: no touch or PIN), against $SG (sha256 $(sha256sum < "$SG" | cut -d' ' -f1))" <<<"$out" \
+  && ok "the publish plan says the owner signature of the file was verified now, by which key, against which signers file" || no "verified now: rc=$rc $out"
+cp "$keep/SHA256SUMS" "$T/forge/sums"
+forge "$T/forge/sums" none
+refused_publish "a signed file whose signature is missing (the record says there is none)" "dist/SHA256SUMS.sig is missing" --asset dist/b.zip
+out=$($REL status 0.1.0 2>&1); grep -q "^awaiting signature: the owner signature is not verified: dist/SHA256SUMS.sig is missing" <<<"$out" && ok "status says awaiting signature when the signature is missing" || no "status missing sig: $out"
+echo "other bytes" > "$T/forge/other"; forge "$T/forge/sums" "$(keysign "$T/keys/owner.plain" qargi-release-file/1 "$T/forge/other")"
+refused_publish "a forged signature (the owner key's signature over other bytes)" "dist/SHA256SUMS: the owner signature is refused \[sig-invalid\]" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
+printf 'not a signature\n' > "$T/forge/junk.sig"; forge "$T/forge/sums" "$T/forge/junk.sig"
+refused_publish "a signature file that is no SSH signature" "dist/SHA256SUMS: the owner signature is refused \[sig-armor\]" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
+forge "$T/forge/sums" "$(keysign "$T/keys/owner.plain" git "$T/forge/sums")"
+refused_publish "a signature of the owner key in another namespace (git)" "dist/SHA256SUMS: the owner signature is refused \[sig-namespace\]" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
+forge "$T/forge/sums" "$(keysign "$T/keys/stranger.plain" qargi-release-file/1 "$T/forge/sums")"
+refused_publish "a signature by a key the owner signers file does not list" "dist/SHA256SUMS: the owner signature is refused \[sig-key\]" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
+unforge
+printf 'owner@test.invalid namespaces="qargi-release-file/1" %s\n' "$(cut -d' ' -f1,2 "$T/keys/stranger.pub")" > "$SG"
+refused_publish "the owner's own signature once its key's line is removed from the signers file (the file is read at publish)" "\[sig-key\]: the key $fp is not listed" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
+out=$($REL status 0.1.0 2>&1); grep -q "^awaiting signature: dist/SHA256SUMS: the owner signature is refused \[sig-key\]" <<<"$out" && ok "status says awaiting signature when the key is no longer listed" || no "status unlisted: $out"
+unforge
+# a security key's signature of a release file must report the touch and the PIN: the fixed vectors of tests/fixtures/owner-sig (the file is their message)
+"$PYREAL" -I - "$ROOT/tests/fixtures/owner-sig/vectors.json" "$T/forge" <<'PY' || no "(setup) the security key vectors"
+import json, os, sys
+v = json.load(open(sys.argv[1]))
+d = sys.argv[2]
+open(os.path.join(d, "message"), "w").write(v["message"])
+open(os.path.join(d, "ske.line"), "w").write('%s namespaces="qargi-release-file/1" %s\n' % (v["principal"], v["keys"]["ske-owner"]["public"]))
+open(os.path.join(d, "application"), "w").write(v["applications"]["owner"])
+for x in v["vectors"]:
+    if x["name"] in ("ske-owner-file-00", "ske-owner-file-05"):
+        open(os.path.join(d, x["name"] + ".sig"), "w").write(x["armored"])
+PY
+cat "$T/forge/ske.line" > "$SG"; setans ".owner.application=\"$(cat "$T/forge/application")\""
+forge "$T/forge/message" "$T/forge/ske-owner-file-05.sig"
+mode missing; out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "the owner signature of each verified now: sk-ssh-ed25519@openssh.com SHA256:[^ ]* (touch and PIN)" <<<"$out" && ok "a security key's signature with the touch and the PIN verifies" || no "sk 05: rc=$rc $out"
+forge "$T/forge/message" "$T/forge/ske-owner-file-00.sig"
+refused_publish "a security key's signature without the touch and the PIN (no flag)" "dist/SHA256SUMS: the owner signature is refused \[sig-flags\]" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
+unforge
+mode missing; out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "plan token" <<<"$out" && ok "with the signature as it was made, publish plans again" || no "restored: rc=$rc $out"
 mode missing
 echo "tampered" >> "$R/dist/SHA256SUMS"
 out=$($REL publish 0.1.0 --asset dist/b.zip 2>&1); rc=$?

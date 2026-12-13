@@ -184,6 +184,11 @@ out=$(REL finish 0.2.0 2>&1); rc=$?; t2=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t2" ] && [ "$t2" != "$t1" ] && grep -q "the push of the owner-signed tag (release.tag_sign), state signed" <<<"$out" && grep -q "tag 0.2.0: the object $tg on $nm, signed by owner@test.invalid with ssh-ed25519" <<<"$out" \
   && grep -q "push: one atomic push to origin at '$O' of master, develop and the tag 0.2.0, each leased: master at $om0, develop at $od0, the tag absent" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] \
   && ok "finish after the signature shows the plan of the push, with a token of its own" || no "resume plan: rc=$rc $out"
+# the owner signers file here is the fallback of the qargi home (the harness's scratch root has no etc/qargi/owner_signers): the plan says it is unprotected, once
+UNPROT="^warning: the owner signers file $T/root/qargi-home/owner_signers is unprotected: not protected from this user"
+[ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && [ "$(grep -n "$UNPROT" <<<"$out" | cut -d: -f1)" -lt "$(grep -n "^  push: " <<<"$out" | cut -d: -f1)" ] \
+  && ok "the plan of the push says once, before the push line, that the owner signers file is the unprotected one of the qargi home" || no "push plan unprotected warning: $out"
+grep -q "$UNPROT" <<<"$sout" && ok "sign-tag says that the owner signers file is unprotected" || no "sign-tag unprotected warning: $sout"
 out=$(REL finish 0.2.0 --plan "$t1" --approved "push it" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '"code":"plan-stale"' <<<"$out" && grep -q "is the token of the preparation" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
   && ok "the preparation token is refused for the push: nothing pushed" || no "preparation token for the push: rc=$rc $out"
@@ -208,13 +213,14 @@ out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
 out=$(REL finish 0.2.0 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "no branch release/0.2.0" <<<"$out" && [ ! -e "$(rec release-0.2.0)" ] && [ "$(rev "$R" refs/tags/0.2.0)" = "$tg" ] && ok "finish of a completed release is refused and changes nothing" || no "finish again: rc=$rc $out"
 out=$(REL status 0.2.0 2>&1)
-grep -qF "tag_sign: the tag 0.2.0 ($tg) verifies by its id as the owner's signed tag (owner@test.invalid, ssh-ed25519" <<<"$out" && grep -q "tag 0.2.0 has no GitHub release" <<<"$out" \
-  && ok "status of the released tag: it verifies by its id as the owner's, and its release is missing" || no "status completed: $out"
+grep -qF "tag_sign: the tag 0.2.0 ($tg) verifies by its id as the owner's signed tag (owner@test.invalid, ssh-ed25519" <<<"$out" && grep -q "tag 0.2.0 has no GitHub release" <<<"$out" && grep -q "$UNPROT" <<<"$out" \
+  && ok "status of the released tag: it verifies by its id as the owner's (against the unprotected signers file, it says), and its release is missing" || no "status completed: $out"
 out=$(REL publish 0.2.0 2>&1); rc=$?; tp=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$tp" ] && grep -q "the tag 0.2.0 is the owner's signed tag object $tg (release.tag_sign), verified by its id just now (owner@test.invalid" <<<"$out" \
   && grep -q "the publication repository acme/app holds the same object for its tag 0.2.0 (asked just now)" <<<"$out" \
   && [ "$(PS "$tp" --json | jq -r '.lines[-1] | .label + ":" + .value')" = "tag-object:$tg" ] \
   && ok "the plan of publish names the owner's signed tag object, the same at the publication repository, and its token covers the object id" || no "publish plan: rc=$rc $out"
+[ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "the plan of publish says once that the owner signers file is unprotected" || no "publish unprotected warning: $out"
 out=$(REL publish 0.2.0 --plan "$tp" --approved "publish it" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "release create 0.2.0 --verify-tag" "$T/gh.log" && [ "$(jq -r '.receipts.publish.object_id' "$rcp")" = "$tg" ] && [ "$(jq -r '.receipts.publish.publication_repository' "$rcp")" = acme/app ] \
   && [ "$(jq -r '.receipts.finish.object_id' "$rcp")" = "$tg" ] && grep -q '"verb":"release:publish".*tag object '"$tg" "$T/s/audit.log" \
