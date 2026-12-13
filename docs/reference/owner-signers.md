@@ -4,7 +4,7 @@ The file of the owner's public keys, the verb that shows it and the codes of the
 
 ## The file
 
-`/etc/qargi/owner_signers` when it exists (root-owned, with every directory above it), else `owner_signers` in the qargi home (unprotected). One line per key; blank lines and lines starting with `#` are skipped:
+`/etc/qargi/owner_signers` when it exists (root-owned, with every directory above it), else `owner_signers` in the qargi home (unprotected). No answer and no variable moves `/etc/qargi/owner_signers`; the fallback follows the qargi home, which is `QARGI_HOME` when that variable is set (else `~/.qargi`), so `QARGI_HOME` moves it. One line per key; blank lines and lines starting with `#` are skipped:
 
 ```
 PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
@@ -14,7 +14,7 @@ PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
 - A namespace is `git`, `qargi-release-file/1` or `qargi-grant/1`. `qargi-grant/1` takes only security keys.
 - `TYPE` is `sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com` or `ssh-ed25519`. A certificate, `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` and any other type are refused.
 - `valid-before` is a calendar date and means 00:00:00 UTC of that day. A key removed from the file is `currently unlisted` whatever its date.
-- Refused, and with it the whole file: `cert-authority`, any other option or an option twice, a key on two lines, non-ASCII or control characters, and a key that is also a key of the marshal, the gate or a render signer.
+- Refused, and with it the whole file: `cert-authority`, any other option or an option twice, a key on two lines, non-ASCII or control characters, and a key that is also a key of an automated signer qargi reads on this host: a public key under `credentials/` of the configuration (`*.pub`: the marshal's key, a grantee's key), a key of a marshal allowed signers file (`marshal/*.signers` of the state) and, where a repository is known (the project's repository for the release verbs, the work tree around the working directory for `owner signers status`), a key of its `.check-record/allowed_signers` (the gate's signers). The render signers (the `render.owner` pin and the render gate's own key) are not compared.
 
 ## The repository variables
 
