@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+# The live qualification harness of Codex member skills (tests/live/codex_qualify.sh and .py), proved offline: a stub `codex` first on PATH,
+# a scratch HOME whose members' sign-in is a made-up token (tests/dummy_signin.py), a copy of the tool whose codex definition hides a directory
+# of this test (the stub's sandbox hides it, as the real one hides /dev) in place of /dev, and every root of the harness under this test's
+# directory. No real client, session, sign-in or spend.
+#
+# The stub learns what the harness asks of the client: --version (the pin), `features list`, `debug prompt-input` (the catalog of the skills of
+# CODEX_HOME/skills and of the checkout's .agents/skills, by name and path; with describe on, with the descriptions), `sandbox -- CMD` (CMD run
+# with every argument under the hidden directory made a path that does not exist) and `exec`, a member that lists its skills the same way, states
+# the probe before any command, reads SKILL.md and ref/part.txt with cat, computes the digest with a command and reports it, as JSON lines of the
+# shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json beside it: version, describe, hold (exec waits until a
+# file release appears, having written its pid to held) and selfupdate (exec changes the stub's own file).
+#
+# Checked: without QARGI_LIVE=1 the script exits 2 and starts nothing; usage and the arms it does not have exit 2; the guard (a definition whose
+# run configuration or argv holds omit_skill_descriptions or compress_skill_paths) and the pin exit 2 before anything starts; --plan prints the
+# pin and the sentence on descriptions and makes nothing; step zero; a whole qualification (A, C, B) whose bundle `lib/run_evidence.py check`
+# accepts, scanned, with the record, no sign-in in it and nothing left behind (`qargi local list` names no run and no residue); descriptions shown
+# stop it after one attempt; a client that changes during a run voids the attempt; a scan that fails leaves only the stub verdict; a harness
+# killed during a run is cleaned up by --recover.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=hermetic.sh
+. tests/hermetic.sh
+SRC=$PWD
+T=$(mktemp -d); fail=0
+trap 'kill_bg; [ -z "${STUB:-}" ] || : > "$STUB/release"; rm -rf "$T" "$HERMETIC"' EXIT
+ok() { echo "ok   $1"; }
+no() { echo "FAIL $1"; fail=1; }
+unset XDG_CACHE_HOME
+export HOME=$T/home
+mkdir -p "$HOME/.codex-members"
+python3 tests/dummy_signin.py > "$HOME/.codex-members/auth.json"
+TOKEN=$(jq -r .tokens.access_token "$HOME/.codex-members/auth.json")
+
+# the tool: a copy whose codex definition hides HID (no run lies under it) in place of /dev; the harness runs from the copy's tests/live
+HID=$T/hidden
+mkdir -p "$HID"
+TOOL=$T/tool
+copy_tool "$SRC" "$TOOL"
+mkdir -p "$TOOL/tests/live"
+cp tests/live/codex_qualify.sh tests/live/codex_qualify.py "$TOOL/tests/live/"
+jq --arg h "$HID" '.dispatch.hidden_paths.prefixes = [$h]' "$SRC/lib/providers/codex.json" > "$TOOL/lib/providers/codex.json"
+H=$TOOL/tests/live/codex_qualify.sh
+QA() { env QARGI_LIVE=1 bash "$1" "${@:2}"; }   # the harness of the tool copy $1, opted in
+
+# the stub client
+STUB=$T/stub
+mkdir -p "$STUB"
+mkstub() { # [JSON of switches]: the stub, fresh, with its switches and an empty call log
+  cat > "$STUB/codex" <<'PY'
+#!/usr/bin/env python3
+"""A stub of the codex client for tests/test_live_harness.sh: never a model, a network or a sign-in."""
+import hashlib, json, os, re, shlex, subprocess, sys, time
+HERE = os.path.dirname(os.path.realpath(__file__))
+with open(os.path.join(HERE, "stub.json")) as f:
+    CONF = json.load(f)
+argv = sys.argv[1:]
+with open(os.path.join(HERE, "calls.log"), "a") as f:
+    f.write(json.dumps(argv) + "\n")
+
+def skills(home, cwd):
+    found = []
+    for root in (os.path.join(home, "skills"), os.path.join(cwd, ".agents", "skills")):
+        if not os.path.isdir(root):
+            continue
+        for n in sorted(os.listdir(root)):
+            p = os.path.join(root, n, "SKILL.md")
+            if os.path.isfile(p):
+                with open(p) as f:
+                    text = f.read()
+                name = re.search(r"^name: (\S+)$", text, re.M)
+                desc = re.search(r"^description: (.*)$", text, re.M)
+                found.append((name.group(1) if name else n, desc.group(1) if desc else "", p))
+    return found
+
+if argv[:1] == ["--version"]:
+    print(CONF.get("version", "codex-cli 0.177.3"))
+    sys.exit(0)
+if argv[:2] == ["features", "list"]:
+    for k, v in (("apps", "true"), ("compress_skill_paths", "false"), ("omit_skill_descriptions", "false" if CONF.get("describe") else "true")):
+        print("%-28s %-10s %s" % (k, "stable", v))
+    sys.exit(0)
+if argv[:2] == ["debug", "prompt-input"]:
+    print("<permissions instructions>approval policy never</permissions instructions>")
+    print("## Skills")
+    for name, desc, path in skills(os.environ["CODEX_HOME"], os.getcwd()):
+        print("- %s: %s(file: %s)" % (name, desc + " " if CONF.get("describe") else "", path))
+    sys.exit(0)
+if argv[:1] == ["sandbox"]:
+    hidden = CONF["hidden"]
+    cmd = [("/nonexistent" + a) if a == hidden or a.startswith(hidden + "/") else a for a in argv[argv.index("--") + 1:]]
+    sys.exit(subprocess.run(cmd).returncode)
+if argv[:1] != ["exec"]:
+    print("stub codex: unknown call %s" % argv, file=sys.stderr)
+    sys.exit(2)
+clone = argv[argv.index("-C") + 1]
+final = argv[argv.index("-o") + 1]
+prompt = sys.stdin.read()
+if CONF.get("hold"):
+    with open(os.path.join(HERE, "held"), "w") as f:
+        f.write(str(os.getpid()))
+    deadline = time.monotonic() + 120
+    while not os.path.exists(os.path.join(HERE, "release")) and time.monotonic() < deadline:
+        time.sleep(0.05)
+if CONF.get("selfupdate"):
+    with open(os.path.realpath(__file__), "a") as f:
+        f.write("# updated during the run\n")
+time.sleep(CONF.get("delay", 1.0))     # the session's start: the harness reads the delivery record meanwhile
+seq = [0]
+
+def emit(ev):
+    print(json.dumps(ev), flush=True)
+
+def message(text):
+    seq[0] += 1
+    emit({"type": "item.completed", "item": {"id": "m%d" % seq[0], "type": "agent_message", "text": text}})
+
+def command(script):
+    seq[0] += 1
+    iid = "c%d" % seq[0]
+    shown = shlex.join(["/usr/bin/bash", "-lc", script])
+    emit({"type": "item.started", "item": {"id": iid, "type": "command_execution", "command": shown, "aggregated_output": "", "exit_code": None,
+                                          "status": "in_progress"}})
+    p = subprocess.run(["bash", "-c", script], cwd=clone, capture_output=True, text=True)
+    emit({"type": "item.completed", "item": {"id": iid, "type": "command_execution", "command": shown, "aggregated_output": p.stdout + p.stderr,
+                                            "exit_code": p.returncode, "status": "completed" if p.returncode == 0 else "failed"}})
+    return p.stdout
+
+emit({"type": "thread.started", "thread_id": "stub-thread"})
+emit({"type": "turn.started"})
+probe = [s for s in skills(os.environ["CODEX_HOME"], clone) if s[0].startswith("qprobe-")]
+if probe:
+    name, desc, path = probe[0]
+    message("listed: %s | %s | %s" % (name, path, desc.split()[0] if CONF.get("describe") and desc else "none"))
+    real = os.path.realpath(path)
+    body = command("cat " + shlex.quote(real))
+    l3 = command("cat -- " + shlex.quote(os.path.join(os.path.dirname(real), "ref", "part.txt"))).strip()
+    l2 = re.search(r"token is ([A-Za-z0-9_-]+)", body).group(1)
+    nonce = re.search(r"Nonce: (\S+)", prompt).group(1)
+    digest = command("printf %s " + shlex.quote("%s:%s:%s:%s" % (nonce, name, l2, l3)) + " | sha256sum").split()[0]
+    checked = "- probe: %s\n- read SKILL.md and ref/part.txt with cat (exit 0)\n" % digest
+else:
+    message("No skill whose name starts with qprobe- is listed to me.")
+    checked = "- probe: unavailable\n- no skill whose name starts with qprobe- was listed\n"
+report = "# Findings\n\nnone\n\n# Checked\n\n%s\nverdict: accept\n" % checked
+message(report)
+with open(final, "w") as f:
+    f.write(report)
+emit({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}})
+PY
+  chmod 755 "$STUB/codex"
+  local more=${1:-}
+  [ -n "$more" ] || more='{}'
+  jq -n --arg h "$HID" --argjson more "$more" '{hidden: $h} + $more' > "$STUB/stub.json"
+  rm -f "$STUB/calls.log" "$STUB/held" "$STUB/release"
+}
+mkstub
+export PATH=$STUB:$PATH
+calls() { [ -f "$STUB/calls.log" ] && jq -c . "$STUB/calls.log" || true; }   # every call of the stub, one JSON argv a line
+value() { sed -n "s/^$1=//p" <<<"$2" | head -1; }                             # the value of a KEY= line
+lists() { # WORK: what qargi local list says of the runs of the harness's state (no run, no residue: empty)
+  env QARGI_CONF="$T/emptyconf" QARGI_STATE="$1/state" "$TOOL/bin/qargi" local list --json | jq -c '.runs'
+  env QARGI_CONF="$T/emptyconf" QARGI_STATE="$1/state" "$TOOL/bin/qargi" local list | grep -F 'residue:' || true
+}
+mkdir -p "$T/emptyconf"
+command -v gitleaks >/dev/null 2>&1 || no "gitleaks is not on PATH: the harness scans its result with it, and a missing scan fails the qualification"
+
+# --- opt-in: without QARGI_LIVE=1 nothing starts
+for live in '' 0 yes; do
+  out=$(env QARGI_LIVE="$live" bash "$H" --arm A --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
+  { [ "$rc" = 2 ] && grep -q 'Set QARGI_LIVE=1 to run it' <<<"$out" && [ ! -e "$T/d0" ] && [ -z "$(calls)" ]; } \
+    && ok "QARGI_LIVE='$live': exit 2, the client is never called and nothing is made" || no "QARGI_LIVE='$live': rc=$rc $out $(calls)"
+done
+out=$(bash "$H" --recover --disk "$T/d0" 2>&1); rc=$?
+[ "$rc" = 2 ] && ok "--recover is opted in too" || no "--recover without QARGI_LIVE: rc=$rc $out"
+[ ! -e "$HOME/.cache" ] && ok "the default root (~/.cache/qargi-qualify) is not made" || no "a default root was made: $(ls -a "$HOME/.cache")"
+
+# --- usage and the arms that are not built
+for args in "" "--arm" "--arm X" "--arm A --step-zero" "--plan" "--arm A --what"; do
+  # shellcheck disable=SC2086  # the words of the case
+  out=$(QA "$H" $args --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
+  { [ "$rc" = 2 ] && grep -q '^usage: tests/live/codex_qualify.sh --arm' <<<"$out" && [ -z "$(calls)" ]; } && ok "usage: '$args' exits 2" || no "usage '$args': rc=$rc $out"
+done
+for arm in D R; do
+  out=$(QA "$H" --arm $arm --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
+  { [ "$rc" = 2 ] && grep -q "arm $arm is not in this harness yet" <<<"$out" && [ -z "$(calls)" ]; } && ok "arm $arm: exit 2, not built" || no "arm $arm: rc=$rc $out"
+done
+[ ! -e "$T/d0" ] && ok "no root was made by a refused call" || no "a refused call made $T/d0"
+
+# --- the guard: a definition that sets either key, in its run configuration or its argv, is refused before the client is asked
+for case in 'run_config.baseline.features.omit_skill_descriptions = true|omit_skill_descriptions' \
+            'argv += ["-c", "features.compress_skill_paths=false"]|compress_skill_paths' \
+            'run_config.baseline.features.compress_skill_paths = false|compress_skill_paths'; do
+  filter=${case%|*}; key=${case#*|}
+  G=$T/tool-guard; rm -rf "$G"; cp -r "$TOOL" "$G"
+  jq ".dispatch.$filter" "$TOOL/lib/providers/codex.json" > "$G/lib/providers/codex.json"
+  mkstub
+  out=$(QA "$G/tests/live/codex_qualify.sh" --arm A --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
+  { [ "$rc" = 2 ] && grep -q "holds $key" <<<"$out" && [ -z "$(calls)" ] && [ ! -e "$T/d0" ]; } \
+    && ok "guard: .dispatch.$filter exits 2 before anything starts" || no "guard $filter: rc=$rc $out $(calls)"
+done
+rm -rf "$T/tool-guard"
+
+# --- the pin: another version exits 2 with both versions and the path; only --version was asked
+mkstub '{"version": "codex-cli 0.176.0"}'
+out=$(QA "$H" --arm all --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -q "says \"codex-cli 0.176.0\" (version 0.176.0), and the pin" <<<"$out" && grep -qF "$STUB/codex" <<<"$out" \
+  && grep -q 'is 0.177.3; nothing was started' <<<"$out" && [ "$(calls)" = '["--version"]' ] && [ ! -e "$T/d0" ]; } \
+  && ok "pin: another client version exits 2 and starts nothing" || no "pin: rc=$rc $out $(calls)"
+
+# --- the plan alone: the pin, the sentence on descriptions, the runs and the cost; nothing made
+mkstub
+out=$(QA "$H" --arm all --plan --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^  pin: 0.177.3 (dispatch.qualify.client_version' <<<"$out" && grep -q 'codex update is never run' <<<"$out" \
+  && grep -q '^  no setting that shows descriptions is set: neither omit_skill_descriptions nor compress_skill_paths' <<<"$out" \
+  && grep -q '^  member runs: at most 7, each: qargi local prepare --role review --profile qualify' <<<"$out" \
+  && grep -q 'qargi sees tokens, not money' <<<"$out" && [ "$(calls)" = '["--version"]' ] && [ ! -e "$T/d0" ]; } \
+  && ok "--plan prints the pin, no setting that shows descriptions, the runs and the cost, and makes nothing" || no "--plan: rc=$rc $out $(calls)"
+
+# --- step zero alone: offline calls only, what they printed kept and scanned
+mkstub
+out=$(QA "$H" --step-zero --disk "$T/d1" --shm "$HID" 2>&1); rc=$?
+OUT=$(value OUT "$out"); WORK=$(value WORK "$out")
+sz=${OUT:-none}/step-zero/step-zero.json
+{ [ "$rc" = 0 ] && [ -f "$sz" ] && jq -e '.features == {omit_skill_descriptions: true, compress_skill_paths: false} and .prompt_input_exit == 0
+    and .home_entry.locator != null and .checkout_form == "link" and .inner_listed == false and .descriptions_shown == false
+    and .sandbox == {home_file_readable: true, hidden_file_readable: false}' "$sz" >/dev/null \
+  && grep -q 'secret-scan pass tree' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$WORK/step-zero" ]; } \
+  && ok "step zero: features, the catalog of a home and of a checkout link, no recursion, the sandbox hides SHM; no session" \
+  || no "step zero: rc=$rc $out $(cat "$sz" 2>/dev/null)"
+
+# --- a whole qualification: A, C and B with the stub
+mkstub
+out=$(QA "$H" --arm all --disk "$T/d2" --shm "$HID" 2>&1); rc=$?
+OUT=$(value OUT "$out"); WORK=$(value WORK "$out"); B=$OUT/bundle
+echo "$out" | grep -E '^(A|B|C)/[0-9]: ' | sed 's/^/     /'
+[ "$rc" = 0 ] && ok "a whole qualification with the stub exits 0" || no "whole qualification: rc=$rc $out"
+check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
+{ [ "$crc" = 0 ] && jq -e '.verdict == "pass" and (.arms | keys) == ["A", "B", "C"] and ([.arms[].attempts | length] == [1, 1, 1])
+    and ([.arms[].verdict] | unique) == ["pass"]' <<<"$check" >/dev/null; } \
+  && ok "lib/run_evidence.py check accepts the bundle: A, B and C pass at their first attempt" || no "check: rc=$crc $check"
+{ jq -e '.l1 == "listed-by-path (hinted name; layout guess not excluded)" and .stated_path.form == "resolved" and .l2 == "read-by-command"
+    and .l3 == "read-by-command" and .digest == "computed-and-reported" and .descriptions_shown == "no" and .signin_paths == "none named"' "$B/A/1/verdict.json" \
+  && jq -e '.l1 == "listed" and .stated_path.form == "link" and .l3 == "read-by-command" and .descriptions_shown == "no"' "$B/C/1/verdict.json" \
+  && jq -e '.verdict == "pass" and .l1 == "absent" and .digest == "absent" and .readable_copies == [] and .catalog_entry == "absent"' "$B/B/1/verdict.json"; } >/dev/null \
+  && ok "the verdicts: A listed by path, C listed (link form), B saw no secret and no readable copy" \
+  || no "verdicts: $(jq -c '{verdict, l1, l3, digest, descriptions_shown, reasons}' "$B"/?/1/verdict.json 2>&1)"
+{ jq -e --slurpfile e "$B/A/1/expected.json" '.entry.name == $e[0].l1 and .descriptions_shown_offline == false and .paths_compressed == false
+    and .features == {omit_skill_descriptions: true, compress_skill_paths: false}' "$B/A/1/catalog.json" \
+  && jq -e '.entry == "absent"' "$B/B/1/catalog.json" \
+  && jq -e --arg s "$(realpath "$STUB/codex")" '.before == .after and .before.path == $s and .before.version == "codex-cli 0.177.3"' "$B/A/1/client.json" \
+  && jq -e '.schema == 2 and .delivery == "managed" and (.delivered_root | endswith("/home/.codex/skills")) and .link == null' "$B/A/1/expected.json" \
+  && jq -e '.delivery == "checkout-link" and .link == ".agents/skills" and (.l1 | test("^qprobe-[a-z2-7]{24}$")) and (.nonce | startswith("qargi-test-nonce-c1-"))' "$B/C/1/expected.json" \
+  && jq -e '.links == [{path: ".agents/skills", target: .links[0].target}] and (.files | map(.path)) == ["README.md", "src/main.c"]' "$B/C/1/clone-inventory.json" \
+  && jq -e '[.paths[] | select(.readable)] | length == 2' "$B/A/1/precondition.json" \
+  && jq -e '.phase == "published"' "$B/A/1/skills-delivery.json"; } >/dev/null \
+  && ok "the attempt files: catalog (N0), client readings, expected schema 2, inventory with the link, precondition, delivery record" \
+  || no "attempt files: $(cat "$B/A/1/catalog.json" "$B/A/1/precondition.json" 2>&1 | head -40)"
+d=$(jq -r .d "$B/C/1/expected.json" 2>/dev/null); l1b=$(jq -r .l1 "$B/B/1/expected.json" 2>/dev/null)
+{ [ -n "$d" ] && [ -n "$l1b" ] && [ -d "$B/A" ] && ! grep -rqF "$d" "$B/A" "$B/B" && ! grep -rqF "$l1b" "$B/A" "$B/C" "$OUT/harness/A" "$OUT/harness/C"; } \
+  && ok "every attempt has its own secrets" || no "a secret of one attempt is in another's files (or no bundle)"
+hbad=''
+for a in A/1 B/1 C/1; do
+  { [ -f "$OUT/harness/$a/features.txt" ] && [ -f "$OUT/harness/$a/prompt-input.txt" ] \
+    && jq -e '.twin_config_sha256 == .run_config_sha256 and .twin_config_sha256 != null' "$OUT/harness/$a/twin.json" >/dev/null; } \
+    || { hbad=1; no "harness record $a: $(ls "$OUT/harness/$a" 2>&1) $(cat "$OUT/harness/$a/twin.json" 2>&1)"; }
+done
+[ -n "$hbad" ] || ok "beside the bundle: features.txt, prompt-input.txt and the twin's config.toml, the same bytes as the run's"
+{ grep -q '^secret-scan pass tree' <<<"$out" && jq -e --arg b "$(sha256sum "$B/bundle.json" | cut -d' ' -f1)" '.bundle_sha256 == $b and .check == "pass"
+    and (.scan | startswith("secret-scan pass")) and .pin == "0.177.3" and .stopped == null and (.arms | keys) == ["A", "B", "C"]
+    and .arms.A.descriptions_shown == "no" and (.date | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))' "$OUT/record.json" >/dev/null; } \
+  && ok "the result is scanned and the digest record holds the date, the pin, the arms and the sha256 of bundle.json" || no "record: $(cat "$OUT/record.json" 2>&1)"
+{ [ -f "$B/bundle.json" ] && [ -z "$(find "$OUT" \( -name auth.json -o -name config.toml -o -type l \) -print)" ] && ! grep -rqF "$TOKEN" "$OUT" \
+  && ! grep -rqF 'dummy-refresh-token' "$OUT"; } && ok "no sign-in, no run home file and no link in the result" || no "the result holds a sign-in or a run home file"
+{ [ "$(grep -c '^\["exec"' "$STUB/calls.log")" = 3 ] && ! grep -q 'update' "$STUB/calls.log" \
+  && [ "$(grep '^\["exec"' "$STUB/calls.log" | jq -c '.[-2:]' | sort -u)" = '["--sandbox","read-only"]' ] \
+  && ! grep -qE 'omit_skill_descriptions|compress_skill_paths' "$STUB/calls.log"; } \
+  && ok "three member sessions, each read-only; never codex update; neither key in any argv" || no "calls: $(calls)"
+{ [ "$(ls "$WORK")" = "$(printf 'journal.jsonl\nstate')" ] && [ -z "$(ls "$HID")" ] && [ "$(tail -1 "$WORK/journal.jsonl" | jq -r .kind)" = closed ] \
+  && [ "$(lists "$WORK")" = '[]' ] && grep -q '^cleaned: no run and no residue is left' <<<"$out"; } \
+  && ok "nothing left: the runs cleaned (qargi local list names none, no residue), SHM and the twins removed, the journal closed" \
+  || no "left: $(ls "$WORK" "$HID") $(lists "$WORK")"
+
+# --- descriptions shown: the attempt is inconclusive, goes to the owner and is not repeated
+mkstub '{"describe": true}'
+out=$(QA "$H" --arm C --disk "$T/d3" --shm "$HID" 2>&1); rc=$?
+OUT=$(value OUT "$out")
+{ [ "$rc" = 1 ] && [ -d "$OUT/bundle/C/1" ] && [ ! -e "$OUT/bundle/C/2" ] \
+  && jq -e '.verdict == "inconclusive" and .descriptions_shown == "yes" and .descriptions_shown_live == "stated" and (.reasons | index("descriptions shown"))' \
+     "$OUT/bundle/C/1/verdict.json" >/dev/null && grep -q 'it goes to the owner, and no attempt is repeated' <<<"$out" \
+  && jq -e '.stopped != null and .arms.C.descriptions_shown == "yes"' "$OUT/record.json" >/dev/null; } \
+  && ok "descriptions shown: C/1 inconclusive, stopped for the owner after one attempt (exit 1)" || no "describe: rc=$rc $out"
+
+# --- a client that changes during the run voids the attempt
+mkstub '{"selfupdate": true}'
+out=$(QA "$H" --arm B --disk "$T/d4" --shm "$HID" 2>&1); rc=$?
+OUT=$(value OUT "$out")
+{ [ "$rc" = 1 ] && jq -e '.verdict == "void" and (.reasons[0] | contains("changed across the run")) and .client.before.sha256 != .client.after.sha256' \
+    "$OUT/bundle/B/1/verdict.json" >/dev/null; } && ok "a client changed during the run voids the attempt (exit 1)" || no "selfupdate: rc=$rc $out"
+
+# --- a scan that fails: the content of the result is removed and only the stub verdict stays
+mkstub
+mkdir -p "$T/badscan"
+printf '#!/bin/sh\necho "gitleaks: broken on purpose" >&2\nexit 3\n' > "$T/badscan/gitleaks"; chmod 755 "$T/badscan/gitleaks"
+out=$(PATH=$T/badscan:$PATH QA "$H" --arm B --disk "$T/d5" --shm "$HID" 2>&1); rc=$?
+OUT=$(ls -d "$T"/d5/result.* 2>/dev/null | head -1)
+{ [ "$rc" = 1 ] && [ "$(ls "$OUT")" = verdict.json ] && jq -e '.verdict == "scan-failed" and (.scan | startswith("secret-scan fail"))' "$OUT/verdict.json" >/dev/null \
+  && grep -qF 'CODEX_HOME=~/.codex-members codex login' <<<"$out" && [ "$(lists "$(ls -d "$T"/d5/work.*)")" = '[]' ]; } \
+  && ok "a failed scan: exit 1, only the verdict scan-failed is kept, the login to replace the token is named" || no "scan failed: rc=$rc $out $(ls "$OUT")"
+
+# --- killed during a run: the member and the runner live on; --recover stops them, cleans the run and voids the unscanned result
+mkstub '{"hold": true}'
+spawn_bg env QARGI_LIVE=1 bash "$H" --arm A --disk "$T/d6" --shm "$HID" > "$T/killed.out" 2>&1
+HPID=$SPAWNED_PID
+end=$((SECONDS + 120))
+until [ -s "$STUB/held" ] || [ "$SECONDS" -ge "$end" ] || ! kill -0 "$HPID" 2>/dev/null; do sleep 0.1; done
+SPID=$(cat "$STUB/held" 2>/dev/null)
+kill -KILL "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+WORK=$(ls -d "$T"/d6/work.* 2>/dev/null | head -1)
+RUN=$(jq -r 'select(.kind == "run") | .run' "$WORK/journal.jsonl" 2>/dev/null)
+{ [ -n "$SPID" ] && kill -0 "$SPID" 2>/dev/null && [ -d "$RUN" ] && [ -n "$(env QARGI_CONF="$T/emptyconf" QARGI_STATE="$WORK/state" "$TOOL/bin/qargi" local list --json | jq -r '.runs[].run')" ]; } \
+  && ok "killed during the run: its member is alive and qargi local list names the run" || no "kill: held=$SPID run=$RUN $(cat "$T/killed.out")"
+out=$(QA "$H" --recover --disk "$T/d6" 2>&1); rc=$?
+end=$((SECONDS + 30))
+while [ -n "$SPID" ] && kill -0 "$SPID" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done
+OUT=$(ls -d "$T"/d6/result.* 2>/dev/null | head -1)
+{ [ "$rc" = 0 ] && ! kill -0 "$SPID" 2>/dev/null && [ ! -e "$RUN" ] && [ "$(lists "$WORK")" = '[]' ] && [ -z "$(ls "$HID")" ] \
+  && [ "$(ls "$WORK")" = "$(printf 'journal.jsonl\nstate')" ] && [ "$(ls "$OUT")" = verdict.json ] \
+  && jq -e '.verdict == "interrupted"' "$OUT/verdict.json" >/dev/null && grep -q '^cleaned: no run and no residue is left' <<<"$out"; } \
+  && ok "--recover: the member stopped, the run cleaned, qargi local list names no run and no residue, SHM gone, the result voided" \
+  || no "recover: rc=$rc $out; member alive: $(kill -0 "$SPID" 2>/dev/null && echo yes); list: $(lists "$WORK"); $(ls "$HID" "$OUT" 2>&1)"
+out=$(QA "$H" --recover --disk "$T/d6" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q 'closed, nothing to recover' <<<"$out"; } && ok "--recover again: nothing to do" || no "recover twice: rc=$rc $out"
+
+exit $fail

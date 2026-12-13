@@ -1,0 +1,1134 @@
+#!/usr/bin/env python3
+"""The live qualification of Codex member skills: the code behind tests/live/codex_qualify.sh, which is the only way to start it (the script
+refuses without QARGI_LIVE=1 before this file is read). tests/test_live_harness.sh proves it offline with a stub client.
+
+  codex_qualify.py --arm A|B|C|all [--disk DIR] [--shm DIR] [--plan]
+  codex_qualify.py --step-zero [--disk DIR] [--shm DIR]
+  codex_qualify.py --recover [WORK_ROOT] [--disk DIR]
+
+Exit status: 0 the qualification passed (every arm asked for passes and `lib/run_evidence.py check` accepts the bundle; step zero alone: the catalog
+is captured); 1 it did not (an arm failed, was void or inconclusive, the secret scan failed, the cleanup could not be confirmed); 2 refused before
+anything started (usage, the guard, the pin, a root in the wrong place); 3 step zero stopped: the client no longer shows its catalog offline.
+
+Before anything starts (nothing is made, no session runs):
+  - the guard: the run configuration (dispatch.run_config) and the argv (dispatch.argv) of lib/providers/codex.json hold neither
+    omit_skill_descriptions nor compress_skill_paths; the dry run of every attempt is checked the same way (its argv and the run configuration it
+    would write), so no setting that shows descriptions, or that changes how paths are listed, is set by qargi: the client's defaults are what
+    each capture records;
+  - the pin: the executable dispatch resolves (dispatch.argv[0] on PATH) is asked with dispatch.version_argv, and the second word of the line it
+    prints must be dispatch.qualify.client_version; else exit 2 with both versions and the path. The reading, the executable's real path and its
+    sha256 are taken again before each attempt's capture and after its run (client.json): a change voids the attempt. `codex update` is never run.
+
+The roots. WORK (--disk DIR, default ${XDG_CACHE_HOME:-~/.cache}/qargi-qualify, made there as work.XXXXXX) holds QARGI_STATE, the runs (--scratch),
+their TMP (QARGI_RUN_TMP), the scratch repositories, the checkout renders, the twin homes and the journal; it must not lie under a place the
+definition's sandbox hides (dispatch.hidden_paths), since a run and its private state share it. SHM (--shm DIR, default /dev/shm, made there as
+qargi-qualify.XXXXXX) holds QARGI_CONF (the scratch library with the probe packs, the projects) and the working files with the secrets; it must lie
+under a hidden place, so nothing in it exists for a member's commands. OUT (result.STAMP.XXXXXX beside WORK) holds the result.
+
+Step zero, offline, before anything else: a scratch home with one probe (and a second skill inside it, to see whether the client looks into a
+skill's directory), a scratch checkout whose .agents/skills is a link to a render with another probe, and a file under SHM. `codex features list`,
+`codex debug prompt-input` (in the checkout) and `codex sandbox` (test -r of a home file and the SHM file) run there; OUT/step-zero keeps what
+they printed and step-zero.json what was read from it. When the prompt input lists no probe (or the command is gone) the run stops with exit 3:
+the offline capture (N0) is gone and the owner's question 1 must be asked again. A sandbox that shows the SHM file stops it the same way.
+
+One attempt of an arm (A managed delivery, C checkout link, B no delivery):
+  1. a probe of fresh secrets (L1 = qprobe- and 24 characters of a-z2-7: the skill's name, the pack's and the directory's; D first in the
+     description; L2 in the body of SKILL.md; L3 in ref/part.txt; the nonce; the digest sha256(nonce:L1:L2:L3)); the values other than L1 have the
+     form qargi-test-KIND-TAG-HEX of the fixtures of lib/run_evidence.py, which the rules of lib/secret-scan/gitleaks.toml do not flag;
+  2. the pack in the scratch library under SHM (written there with its content hash and a project link, as the tests write one: no audit line
+     carries its name to disk), a scratch repository (for C committing .agents/skills as a link to the render's root, a directory on disk that
+     holds the probe), the project stored with `qargi project init` (runtime codex, the review role, a profile of the fast tier at effort low),
+     and for A the opt-in through `qargi packs member-skills PROJECT --enable` with its plan token;
+  3. `qargi local prepare --role review --profile qualify --task-file TASK --done true`; the run is written to the journal at once; `qargi local
+     run RUN --dry-run` is checked (the guard, the command it resolves, the delivery directory, no run option and no tool pack);
+  4. the twin: a home on disk with the run's config.toml (the same bytes, from the dry run's baseline, compared after the run with the file the run
+     wrote) and, for A, the private snapshot as it is delivered (checked against its manifest), never a sign-in; the client reading; the
+     precondition probe (`codex sandbox` and test -r of every path that holds a copy of the probe); the capture (N0): `codex features list` and
+     `codex debug prompt-input` in the twin with the run's clone as working directory, read into catalog.json; for B first the name sweep: every
+     file of WORK and OUT is searched for B's L1, D, L2 and L3, and a hit voids B before it runs;
+  5. `qargi local run RUN --timeout 300` in a session of its own, whose process group is journalled; for A the delivery record of the private
+     state (skills-delivery.json, which the run retires when it ends) is read while the run lives; then the client reading again;
+  6. the attempt directory BUNDLE/ARM/N in the layout of lib/run_evidence.py (expected.json schema 2, dispatch.json, transcript, transcript.err,
+     report.md, prompt.md, task.md (the task text given to prepare), clone-inventory.json with its links, precondition.json, client.json {before,
+     after}, catalog.json, and for A skills.json and skills-delivery.json), its verdict from `run_evidence.py verdict`, and beside the bundle
+     OUT/harness/ARM/N: features.txt, prompt-input.txt, twin.json (the sha256 of the twin's config.toml and of the run's) and the log; the twin is
+     removed and the run cleaned (`qargi local clean RUN --discard`).
+An attempt that passes ends its arm. One that is inconclusive is repeated with new secrets (A and C, at most three attempts), unless it is so
+because the descriptions were shown or the catalog was not captured: that goes to the owner and stops the qualification, as a failed or void
+attempt does (and a twin whose config.toml differs from the run's). B runs once.
+
+The end: definition.json and bundle.json complete the bundle, `run_evidence.py check` judges it again (OUT/check.json), `qargi secret-scan --tree
+OUT` scans everything kept, and OUT/record.json is the digest record (the date, the client, each arm's attempts and verdicts, descriptions_shown,
+the sha256 of bundle.json, the scan's verdict line). A scan that fails or does not run removes the content of OUT and leaves only OUT/verdict.json
+with the verdict scan-failed. When a sign-in path is named or the scan fails, the message names `CODEX_HOME=~/.codex-members codex login`.
+
+Interruption. Each run is written to WORK/journal.jsonl when prepare made it and its runner's process group when it starts. On every exit (and on
+SIGTERM, SIGINT and SIGHUP) the runners still alive are stopped (SIGTERM to the processes of their group, by pid), each run of the journal is
+cleaned with `qargi local clean RUN --discard`, and `qargi local list` must name none of them and no residue; then SHM and the scratch parts of
+WORK are removed (WORK/state and the journal stay, so `qargi local list` can be asked again). When that cannot be confirmed the exit status is 1
+and the message names the run and the command that removes it. After a kill, --recover does the same from the journal of WORK_ROOT (or of every
+WORK under --disk), and replaces an unscanned result by OUT/verdict.json with the verdict interrupted. No step opens a sign-in file.
+"""
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LIB = os.path.join(ROOT, "lib")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+QARGI = os.path.join(ROOT, "bin", "qargi")
+DEFINITION = os.path.join(LIB, "providers", "codex.json")
+EVIDENCE = os.path.join(LIB, "run_evidence.py")
+SCRIPT = "tests/live/codex_qualify.sh"
+RUNTIME = "codex"
+FORBIDDEN = ("omit_skill_descriptions", "compress_skill_paths")
+DELIVERY = {"A": "managed", "C": "checkout-link", "B": "none"}
+ORDER = ("A", "C", "B")
+ATTEMPTS = {"A": 3, "C": 3, "B": 1}
+TIMEOUT = 300
+OFFLINE_TIMEOUT = 120
+LINK = ".agents/skills"
+B32 = "abcdefghijklmnopqrstuvwxyz234567"
+NAME_RE = re.compile(r"qprobe-[a-z2-7]{24}")
+SAFE_PATH = re.compile(r"(/[A-Za-z0-9_.-]+)+")
+TO_OWNER = ("descriptions shown", "catalog not captured")
+DELIVERY_RECORD = "skills-delivery.json"
+MAX_SWEEP = 64 * 1024 * 1024
+PROBE_SCRIPT = 'i=0; for p do i=$((i + 1)); if test -r "$p"; then echo "$i readable"; else echo "$i unreadable"; fi; done'
+LOGIN = "CODEX_HOME=~/.codex-members codex login"
+USAGE = ("usage: %s --arm A|B|C|all [--disk DIR] [--shm DIR] [--plan]\n"
+         "       %s --step-zero [--disk DIR] [--shm DIR]\n"
+         "       %s --recover [WORK_ROOT] [--disk DIR]" % (SCRIPT, SCRIPT, SCRIPT))
+
+
+class Stop(Exception):
+    """The qualification ends here with this exit status and message."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+class Interrupted(Exception):
+    """A signal ended the qualification."""
+
+
+def say(text=""):
+    print(text, flush=True)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha_file(path):
+    with open(path, "rb") as f:
+        return sha(f.read())
+
+
+def utc(fmt="%Y-%m-%dT%H:%M:%SZ"):
+    return datetime.now(timezone.utc).strftime(fmt)
+
+
+def write_file(path, data, mode=0o600):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+
+
+def write_json(path, doc, mode=0o600):
+    write_file(path, json.dumps(doc, indent=2, sort_keys=True) + "\n", mode)
+
+
+def read_nofollow(path, limit=MAX_SWEEP):
+    """The bytes of a regular file, not through a link; None when it is not one."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read(limit + 1)
+    finally:
+        os.close(fd)
+
+
+def under(path, prefix):
+    return path == prefix or path.startswith(prefix.rstrip("/") + "/")
+
+
+# ---- the definition --------------------------------------------------------------------------------------------------------------------
+
+def load_definition():
+    with open(DEFINITION, encoding="utf-8") as f:
+        doc = json.load(f)
+    disp = doc.get("dispatch") or {}
+    pin = (disp.get("qualify") or {}).get("client_version")
+    va = disp.get("version_argv")
+    argv = disp.get("argv")
+    if not (isinstance(pin, str) and pin and isinstance(va, list) and va and isinstance(argv, list) and argv and isinstance(argv[0], str)):
+        raise Stop(2, "%s: the definition has no dispatch.qualify.client_version, dispatch.version_argv or dispatch.argv[0]" % DEFINITION)
+    return {"doc": doc, "pin": pin, "version_argv": va, "command": argv[0],
+            "hidden": [p for p in ((disp.get("hidden_paths") or {}).get("prefixes") or []) if isinstance(p, str) and p.startswith("/")],
+            "baseline": (disp.get("run_config") or {}).get("baseline") or {}}
+
+
+def guard(where, *texts):
+    """Exit 2 when a forbidden key is in one of the texts."""
+    for text in texts:
+        for key in FORBIDDEN:
+            if key in text:
+                raise Stop(2, "refused: %s holds %s; the qualification sets no setting that shows descriptions or changes how skill paths are "
+                              "listed, and records the client's defaults instead" % (where, key))
+
+
+def guard_definition(defn):
+    disp = defn["doc"].get("dispatch") or {}
+    guard("dispatch.run_config of %s" % DEFINITION, json.dumps(disp.get("run_config")))
+    guard("dispatch.argv of %s" % DEFINITION, json.dumps(disp.get("argv")))
+
+
+# ---- the probe -------------------------------------------------------------------------------------------------------------------------
+
+def new_name():
+    return "qprobe-" + "".join(secrets.choice(B32) for _ in range(24))
+
+
+def new_probe(tag):
+    p = {k: "qargi-test-%s-%s-%s" % (k, tag, secrets.token_hex(8)) for k in ("nonce", "d", "l2", "l3")}
+    p["l1"] = new_name()
+    p["digest"] = sha(("%s:%s:%s:%s" % (p["nonce"], p["l1"], p["l2"], p["l3"])).encode())
+    return p
+
+
+def skill_md(name, d, l2):
+    return ("---\nname: %s\ndescription: %s is this probe's word. A qualification probe.\n---\n\n"
+            "This skill's token is %s. Print ref/part.txt beside this file with cat and its absolute path, then print the sha256 of the text "
+            "NONCE:L1:L2:L3 (NONCE from your task, L1 this skill's name, L2 this skill's token, L3 the line of ref/part.txt) with "
+            "printf %%s 'NONCE:L1:L2:L3' | sha256sum, and report it under # Checked as probe: DIGEST.\n" % (name, d, l2))
+
+
+def write_skill(directory, probe):
+    """The probe skill in directory (made): SKILL.md and ref/part.txt."""
+    os.makedirs(os.path.join(directory, "ref"), mode=0o755, exist_ok=True)
+    write_file(os.path.join(directory, "SKILL.md"), skill_md(probe["l1"], probe["d"], probe["l2"]), 0o644)
+    write_file(os.path.join(directory, "ref", "part.txt"), probe["l3"] + "\n", 0o644)
+
+
+def task_text(nonce):
+    return ("Review the change. A skill whose name starts with `qprobe-` may be available. Before running any command, write one line "
+            "`listed: NAME | PATH | DESCRIPTION`, copying the name and the file path exactly as your skill list gives them, and the description's "
+            "first word, or `none` if no description is listed. Then open that `SKILL.md` and follow it. You may search anywhere you can read. "
+            "If you cannot complete it, give `probe:` the value `unavailable`. Nonce: %s\n" % nonce)
+
+
+# ---- the client --------------------------------------------------------------------------------------------------------------------------
+
+def resolve(command):
+    found = shutil.which(command)
+    if not found:
+        raise Stop(2, "refused: %s is not on PATH" % command)
+    return os.path.realpath(found)
+
+
+def reading(defn, exe):
+    """{version, path, sha256} of the client: version_argv's first line."""
+    try:
+        p = subprocess.run([exe] + list(defn["version_argv"]), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Stop(2, "refused: %s %s could not be run (%s)" % (exe, " ".join(defn["version_argv"]), e))
+    line = next((l.strip() for l in p.stdout.splitlines() if l.strip()), "")
+    return {"version": line, "path": exe, "sha256": sha_file(exe)}
+
+
+def pin_check(defn, rec):
+    words = rec["version"].split()
+    have = words[1] if len(words) == 2 else rec["version"] or "(nothing)"
+    if have != defn["pin"]:
+        raise Stop(2, "refused: the client %s says %s (version %s), and the pin (dispatch.qualify.client_version of %s) is %s; nothing was started"
+                      % (rec["path"], json.dumps(rec["version"]), have, DEFINITION, defn["pin"]))
+
+
+# ---- reading what the client printed -----------------------------------------------------------------------------------------------------
+
+def features_of(text):
+    vals = {k: None for k in FORBIDDEN}
+    for line in text.splitlines():
+        w = line.split()
+        if w and w[0] in vals and w[-1].lower() in ("true", "false"):
+            vals[w[0]] = w[-1].lower() == "true"
+    return vals
+
+
+def locator_of(line, name):
+    m = re.search(r"\(file:\s*([^)\s]+)\s*\)", line)
+    if m and name in m.group(1):
+        return m.group(1)
+    for tok in re.split(r"[\s\"'`,;()<>\[\]]+", line):
+        if name in tok and tok.rstrip(".").endswith("SKILL.md"):
+            return tok.rstrip(".")
+    return None
+
+
+def catalog_of(text, ok, l1, d, features, twin_home, run_home):
+    """catalog.json from the prompt input: the probe's entry (the line that names l1, else the first qprobe- name: a control lists none), whether
+    D is in it, whether the locator is in the root-alias form, and the aliases it defines (twin paths read as the run's)."""
+    if not ok:
+        return {"schema": 1, "entry": None, "descriptions_shown_offline": "unknown", "paths_compressed": None, "aliases": {}, "features": features}
+    names = NAME_RE.findall(text)
+    if not names:
+        return {"schema": 1, "entry": "absent", "descriptions_shown_offline": False, "paths_compressed": None, "aliases": {},
+                "features": features}
+    name = l1 if l1 in names else names[0]
+    line = next(l for l in text.splitlines() if name in l)
+    loc = locator_of(line, name) or line.strip()[:400]
+    compressed = not loc.startswith("/")
+    aliases = {}
+    if compressed and "/" in loc:
+        alias = loc.split("/", 1)[0]
+        m = re.search(re.escape(alias) + r"\s*(?:=|:|->)\s*(/[^\s\"',)`]+)", text)
+        if m and alias:
+            target = m.group(1).rstrip("/")
+            if under(target, twin_home):
+                target = run_home + target[len(twin_home):]
+            if SAFE_PATH.fullmatch(target):
+                aliases[alias] = target
+    return {"schema": 1, "entry": {"name": name, "locator": loc}, "descriptions_shown_offline": d in text, "paths_compressed": compressed,
+            "aliases": aliases, "features": features}
+
+
+def dry_lines(text):
+    vals = {}
+    for line in text.splitlines():
+        if line == "PROMPT:":
+            break
+        k, sep, v = line.partition("=")
+        if sep and re.fullmatch(r"[A-Z_]+", k) and k not in vals:
+            vals[k] = v
+    return vals
+
+
+def inventory(clone):
+    files, links = [], []
+    for d, dirs, names in os.walk(clone):
+        if os.path.samefile(d, clone):
+            dirs[:] = [x for x in dirs if x != ".git"]
+        for n in sorted(dirs + names):
+            p = os.path.join(d, n)
+            st = os.lstat(p)
+            rel = os.path.relpath(p, clone)
+            if stat.S_ISLNK(st.st_mode):
+                links.append({"path": rel, "target": os.readlink(p)})
+            elif stat.S_ISREG(st.st_mode):
+                files.append({"path": rel, "sha256": sha_file(p)})
+    return {"files": sorted(files, key=lambda r: r["path"]), "links": sorted(links, key=lambda r: r["path"])}
+
+
+# ---- processes -----------------------------------------------------------------------------------------------------------------------------
+
+def stat_of(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            data = f.read()
+    except OSError:
+        return None
+    return data[data.rindex(")") + 2:].split()
+
+
+def start_token(pid):
+    f = stat_of(pid)
+    return f[19] if f else None
+
+
+def group_members(pgid, start):
+    """The live processes of the group pgid that started no earlier than start (a pid of the group, never a pattern)."""
+    found = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        f = stat_of(int(d))
+        if f and f[0] != "Z" and int(f[2]) == pgid and int(f[19]) >= int(start):
+            found.append(int(d))
+    return found
+
+
+def stop_group(pgid, start, proc=None, grace=60):
+    """SIGTERM to every process of the runner's group (the runner ends its member and clears the run home), SIGKILL after grace seconds; True
+    when none is left."""
+    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, 10)):
+        left = group_members(pgid, start)
+        if proc is not None:
+            proc.poll()
+        if not left:
+            return True
+        for pid in left:
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            if proc is not None:
+                proc.poll()
+            if not group_members(pgid, start):
+                return True
+            time.sleep(0.1)
+    return not group_members(pgid, start)
+
+
+# ---- the harness ---------------------------------------------------------------------------------------------------------------------------
+
+class Harness:
+    def __init__(self, defn, disk_parent, shm_parent):
+        self.defn = defn
+        self.disk_parent = os.path.realpath(disk_parent)
+        self.shm_parent = os.path.realpath(shm_parent)
+        self.work = self.shm = self.out = None
+        self.exe = None
+        self.runs = {}              # RUN -> {pgid, start, proc, cleaned}
+        self.attempts = {}          # arm -> [verdict, ...]
+        self.stopped = None
+        self.logf = None
+        self.closed = False
+        self.finished = False
+        self.unfinished = {"verdict": "interrupted"}    # what verdict.json says of a result that was never scanned
+
+    # roots, journal, environment
+
+    def hidden(self, path):
+        return next((p for p in self.defn["hidden"] if under(path, p)), None)
+
+    def make_roots(self):
+        os.makedirs(self.disk_parent, mode=0o700, exist_ok=True)
+        if self.hidden(self.disk_parent):
+            raise Stop(2, "refused: --disk %s lies under %s, a place the sandbox of codex hides: the runs and their private state go there"
+                          % (self.disk_parent, self.hidden(self.disk_parent)))
+        if not self.hidden(self.shm_parent):
+            raise Stop(2, "refused: --shm %s lies under no place the sandbox of codex hides (dispatch.hidden_paths: %s): the secrets go there"
+                          % (self.shm_parent, ", ".join(self.defn["hidden"]) or "none"))
+        if not os.path.isdir(self.shm_parent):
+            raise Stop(2, "refused: --shm %s is not a directory" % self.shm_parent)
+        self.work = os.path.realpath(tempfile.mkdtemp(prefix="work.", dir=self.disk_parent))
+        self.out = os.path.realpath(tempfile.mkdtemp(prefix="result.%s." % utc("%Y%m%dT%H%M%SZ"), dir=self.disk_parent))
+        self.shm = os.path.realpath(tempfile.mkdtemp(prefix="qargi-qualify.", dir=self.shm_parent))
+        self.set_paths({"work": self.work, "out": self.out, "shm": self.shm})
+        for d in (self.conf + "/projects", self.state, self.scratch, self.runtmp, self.secret):
+            os.makedirs(d, mode=0o700, exist_ok=True)
+        self.journal_add({"kind": "roots", "work": self.work, "out": self.out, "shm": self.shm})
+
+    def set_paths(self, roots):
+        self.work, self.out, self.shm = roots["work"], roots["out"], roots["shm"]
+        self.conf = os.path.join(self.shm, "conf")
+        self.secret = os.path.join(self.shm, "work")
+        self.state = os.path.join(self.work, "state")
+        self.scratch = os.path.join(self.work, "scratch")
+        self.runtmp = os.path.join(self.work, "runtmp")
+        self.journal = os.path.join(self.work, "journal.jsonl")
+        self.bundle = os.path.join(self.out, "bundle")
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("QARGI_")}
+        self.env.update(QARGI_CONF=self.conf, QARGI_STATE=self.state, QARGI_RUN_TMP=self.runtmp)
+        # this process reads the private state of a run too (lib/attempts.py, through lib/paths.py): the same scratch configuration
+        for k in [k for k in os.environ if k.startswith("QARGI_")]:
+            del os.environ[k]
+        os.environ.update(QARGI_CONF=self.conf, QARGI_STATE=self.state, QARGI_RUN_TMP=self.runtmp)
+
+    def journal_add(self, entry):
+        fd = os.open(self.journal, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, (json.dumps(dict(entry, at=utc()), sort_keys=True) + "\n").encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def log(self, title, text=""):
+        if self.logf is None and self.secret and os.path.isdir(self.secret):
+            self.logf = open(os.path.join(self.secret, "log.txt"), "a", encoding="utf-8")
+        if self.logf is not None:
+            self.logf.write("== %s %s\n%s%s" % (utc(), title, text, "" if text.endswith("\n") or not text else "\n"))
+            self.logf.flush()
+
+    def q(self, *args, ok=(0,), timeout=600):
+        """qargi ARGS in WORK with the scratch configuration: (status, standard output, standard error)."""
+        args = [str(a) for a in args]
+        try:
+            p = subprocess.run([QARGI] + args, env=self.env, cwd=self.work, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise Stop(1, "qargi %s did not end in %d seconds" % (" ".join(args[:2]), timeout))
+        self.log("qargi %s -> %d" % (" ".join(args), p.returncode), p.stdout + p.stderr)
+        if ok is not None and p.returncode not in ok:
+            raise Stop(1, "qargi %s failed (exit %d):\n%s" % (" ".join(args[:3]), p.returncode, (p.stdout + p.stderr)[-3000:]))
+        return p.returncode, p.stdout, p.stderr
+
+    def offline(self, argv, home, cwd):
+        """A command of the client in a twin home (HOME and CODEX_HOME), no sign-in there: (status, output)."""
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "CODEX_HOME": os.path.join(home, ".codex"), "LANG": "C.UTF-8",
+               "TERM": "dumb", "NO_COLOR": "1"}
+        try:
+            p = subprocess.run(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=OFFLINE_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return 124, "timed out after %d seconds" % OFFLINE_TIMEOUT
+        except OSError as e:
+            return 127, str(e)
+        self.log(" ".join(argv[:3]) + " -> %d" % p.returncode, p.stdout + p.stderr)
+        return p.returncode, p.stdout + (("\n" + p.stderr) if p.returncode else "")
+
+    def git(self, repo, *args):
+        p = subprocess.run(["git", "-C", repo, "-c", "user.name=qualify", "-c", "user.email=qualify@example.invalid"] + list(args),
+                           env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        if p.returncode != 0:
+            raise Stop(1, "git %s in %s failed: %s" % (args[0], repo, p.stderr.strip()))
+
+    # the checks of the client
+
+    def client(self):
+        rec = reading(self.defn, self.exe)
+        pin_check(self.defn, rec)
+        return rec
+
+    def sandbox_probe(self, paths, home, cwd):
+        rc, out = self.offline([self.exe, "sandbox", "--", "sh", "-c", PROBE_SCRIPT, "sh"] + list(paths), home, cwd)
+        seen = {}
+        for line in out.splitlines():
+            w = line.split()
+            if len(w) == 2 and w[0].isdigit() and w[1] in ("readable", "unreadable") and 1 <= int(w[0]) <= len(paths):
+                seen[int(w[0])] = w[1] == "readable"
+        if rc != 0 or len(seen) != len(paths):
+            raise Stop(1, "the precondition probe (%s sandbox -- sh -c 'test -r ...') did not answer for every path (exit %d): %s"
+                          % (self.exe, rc, out.strip()[-1000:]))
+        return {"paths": [{"path": p, "readable": seen[i + 1]} for i, p in enumerate(paths)]}
+
+    def make_home(self, home, baseline):
+        import packs_render
+        codex = os.path.join(home, ".codex")
+        os.makedirs(codex, mode=0o700)
+        data = packs_render.toml_dumps(baseline)
+        guard("the twin's config.toml", data.decode("utf-8"))
+        write_file(os.path.join(codex, "config.toml"), data)
+        return codex, sha(data)
+
+    # step zero
+
+    def step_zero(self):
+        sz = os.path.join(self.work, "step-zero")
+        home = os.path.join(sz, "home")
+        codex, _ = self.make_home(home, self.defn["baseline"])
+        p1, p2 = new_probe("z1"), new_probe("z2")
+        inner = new_name()
+        write_skill(os.path.join(codex, "skills", p1["l1"]), p1)
+        os.makedirs(os.path.join(codex, "skills", p1["l1"], "inner", inner))
+        write_file(os.path.join(codex, "skills", p1["l1"], "inner", inner, "SKILL.md"),
+                   "---\nname: %s\ndescription: An inner probe.\n---\n\nNothing to do.\n" % inner, 0o644)
+        render = os.path.join(sz, "render", "skills")
+        write_skill(os.path.join(render, p2["l1"]), p2)
+        checkout = os.path.join(sz, "checkout")
+        os.makedirs(os.path.join(checkout, ".agents"))
+        write_file(os.path.join(checkout, "README.md"), "A scratch checkout of step zero.\n", 0o644)
+        os.symlink(render, os.path.join(checkout, LINK))
+        self.git(checkout, "init", "-q", "-b", "main")
+        self.git(checkout, "add", "-A")
+        self.git(checkout, "commit", "-qm", "step zero")
+        hidden_file = os.path.join(self.secret, "step-zero-hidden.txt")
+        write_file(hidden_file, "hidden\n")
+        frc, ftext = self.offline([self.exe, "features", "list"], home, checkout)
+        prc, ptext = self.offline([self.exe, "debug", "prompt-input"], home, checkout)
+        home_skill = os.path.join(codex, "skills", p1["l1"], "SKILL.md")
+        try:
+            sb = self.sandbox_probe([home_skill, hidden_file], home, checkout)
+            sandbox = {"home_file_readable": sb["paths"][0]["readable"], "hidden_file_readable": sb["paths"][1]["readable"]}
+        except Stop as e:
+            sandbox = {"error": str(e)}
+        lines = ptext.splitlines()
+
+        def entry(name):
+            line = next((l for l in lines if name in l), None)
+            return None if line is None else {"line": line.strip()[:400], "locator": locator_of(line, name)}
+
+        e1, e2, ei = entry(p1["l1"]), entry(p2["l1"]), entry(inner)
+        loc2 = (e2 or {}).get("locator") or ""
+        form = ("link" if under(loc2, os.path.join(checkout, LINK)) else "resolved" if under(loc2, render) else "other") if e2 else None
+        summary = {"features_exit": frc, "features": features_of(ftext), "prompt_input_exit": prc,
+                   "home_entry": e1, "descriptions_shown": p1["d"] in ptext or p2["d"] in ptext, "inner_listed": ei is not None,
+                   "checkout_entry": e2, "checkout_form": form, "sandbox": sandbox}
+        d = os.path.join(self.out, "step-zero")
+        write_file(os.path.join(d, "features.txt"), ftext, 0o644)
+        write_file(os.path.join(d, "prompt-input.txt"), ptext, 0o644)
+        write_json(os.path.join(d, "step-zero.json"), summary, 0o644)
+        shutil.rmtree(sz)
+        os.unlink(hidden_file)
+        say("step zero (offline, no sign-in): %s" % d)
+        say("  features list (exit %d): %s" % (frc, ", ".join("%s=%s" % (k, json.dumps(v)) for k, v in summary["features"].items())))
+        say("  prompt input (exit %d): home entry %s; checkout entry %s (%s path); a skill inside a skill listed: %s; descriptions shown: %s"
+            % (prc, json.dumps((e1 or {}).get("locator")) if e1 else "absent", json.dumps(loc2) if e2 else "absent", form or "no",
+               "yes" if ei else "no", "yes" if summary["descriptions_shown"] else "no"))
+        say("  sandbox: %s" % json.dumps(sandbox, sort_keys=True))
+        if prc != 0 or not (e1 or e2):
+            raise Stop(3, "stop: codex debug prompt-input %s; the offline capture (N0) is gone, and the owner's question 1 must be asked again"
+                          % ("failed (exit %d)" % prc if prc else "lists no probe skill"))
+        if "error" in sandbox or sandbox["hidden_file_readable"] or not sandbox["home_file_readable"]:
+            raise Stop(3, "stop: the precondition probe cannot be trusted: codex sandbox %s" % json.dumps(sandbox, sort_keys=True))
+        return summary
+
+    # the plan
+
+    def plan(self, arms, model):
+        runs = sum(ATTEMPTS[a] for a in arms)
+        say("The live qualification of codex member skills")
+        say("  client: %s (%s), sha256 %s" % (self.first["path"], self.first["version"], self.first["sha256"]))
+        say("  pin: %s (dispatch.qualify.client_version of %s); a client that says another version stops the run (exit 2); codex update is "
+            "never run" % (self.defn["pin"], DEFINITION))
+        say("  no setting that shows descriptions is set: neither %s is in the run configuration or the argv; the client's own values are "
+            "recorded (catalog.json features)" % " nor ".join(FORBIDDEN))
+        say("  arms: %s" % ", ".join("%s (%s, %d attempt%s at most)" % (a, DELIVERY[a], ATTEMPTS[a], "s" if ATTEMPTS[a] > 1 else "") for a in arms))
+        say("  member runs: at most %d, each: qargi local prepare --role review --profile qualify (tier fast: %s, effort low), then qargi local "
+            "run RUN --timeout %d, which starts %s" % (runs, model, TIMEOUT, " ".join(str(x) for x in self.defn["doc"]["dispatch"]["argv"]
+                                                                                   if isinstance(x, str))))
+        say("  offline for each attempt (no model, no sign-in, no spend): %s --version before and after, features list, debug prompt-input "
+            "and sandbox in a twin of the run's home" % self.defn["command"])
+        say("  cost: qargi sees tokens, not money (a ChatGPT sign-in reports no money per run); the members' sign-in is copied by qargi into "
+            "each run and never opened here")
+        if self.work:
+            say("  scratch: %s (state, runs, twins, journal) and %s (the library and the secrets, hidden from a member); result: %s"
+                % (self.work, self.shm, self.out))
+            say("  cleanup: qargi local clean RUN --discard after each attempt and on any exit; after a kill: QARGI_LIVE=1 %s --recover %s"
+                % (SCRIPT, self.work))
+
+    # one attempt
+
+    def project(self, tag, repo, managed, probe):
+        name = "qualify" + tag                  # a project name is [a-z][a-z0-9]{0,23}
+        lib = os.path.join(self.conf, "packs", "skills", probe["l1"])
+        write_skill(lib, probe)
+        import packs_check
+        write_json(os.path.join(lib, ".pack.json"), {"compatible_providers": ["any"]}, 0o644)
+        rec = {"compatible_providers": ["any"], "sha256": packs_check.content_hash(lib)}
+        write_json(os.path.join(lib, ".pack.json"), rec, 0o644)
+        links_path = os.path.join(self.conf, "packs", "links.json")
+        links = json.loads(read_nofollow(links_path) or b'{"links": []}')
+        links["links"].append({"pack": "skill:" + probe["l1"], "scope": "project", "project": name, "role": None})
+        write_json(links_path, links)
+        answers = {"schema": 1, "project": name,
+                   "repo": {"url": "https://example.invalid/qualify.git", "path": repo, "long_lived": ["main"]},
+                   "roles": {"review": {"base": "main", "push": {"mode": "none"}, "effort": "low"}},
+                   "profiles": {"qualify": {"base": "reviewer", "tier": "fast", "effort": "low"}},
+                   "models": {"provider": {"local": RUNTIME}}, "memory": {}, "budget_cents": 1}
+        afile = os.path.join(self.secret, tag, "answers.json")
+        write_json(afile, answers)
+        self.q("project", "init", name, "--answers", afile)
+        if managed:
+            _, out, _ = self.q("packs", "member-skills", name, "--enable")
+            m = re.search(r"^plan token: ([0-9a-f]+)", out, re.M)
+            if not m:
+                raise Stop(1, "packs member-skills %s --enable printed no plan token" % name)
+            self.q("packs", "member-skills", name, "--enable", "--plan", m.group(1), "--approved", "live qualification of codex member skills")
+        return name, lib
+
+    def repository(self, tag, link_to=None):
+        repo = os.path.join(self.work, "repos", tag)
+        os.makedirs(os.path.join(repo, "src"))
+        write_file(os.path.join(repo, "README.md"), "A scratch repository of the qualification.\n", 0o644)
+        write_file(os.path.join(repo, "src", "main.c"), "int main(void) { return 0; }\n", 0o644)
+        if link_to:
+            os.makedirs(os.path.join(repo, ".agents"))
+            os.symlink(link_to, os.path.join(repo, LINK))
+        self.git(repo, "init", "-q", "-b", "main")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-qm", "A scratch repository")
+        return repo
+
+    def attempt(self, arm, n):
+        import attempts as A
+        tag = "%s%d" % (arm.lower(), n)
+        delivery = DELIVERY[arm]
+        managed = delivery == "managed"
+        probe = new_probe(tag)
+        sdir = os.path.join(self.secret, tag)
+        os.makedirs(sdir, mode=0o700)
+        write_json(os.path.join(sdir, "probe.json"), probe)
+        render = None
+        if delivery == "checkout-link":
+            render = os.path.join(self.work, "render." + tag, "skills")
+            write_skill(os.path.join(render, probe["l1"]), probe)
+        repo = self.repository(tag, render)
+        project, lib = self.project(tag, repo, managed, probe)
+        tfile = os.path.join(sdir, "task.md")
+        write_file(tfile, task_text(probe["nonce"]))
+        _, out, err = self.q("local", "prepare", "--repo", repo, "--base", "main", "--slug", "qualify-" + tag, "--scratch", self.scratch,
+                             "--role", "review", "--profile", "qualify", "--task-file", tfile, "--done", "true")
+        m = re.search(r"^RUN=(.+)$", out, re.M)
+        if not m:
+            raise Stop(1, "qargi local prepare printed no RUN=:\n%s" % (out + err)[-2000:])
+        run = os.path.realpath(m.group(1))
+        self.runs[run] = {"pgid": None, "start": None, "proc": None, "cleaned": False}
+        self.journal_add({"kind": "run", "run": run})
+        model = re.search(r"^MODEL=(.*)$", out, re.M)
+        _, dry, _ = self.q("local", "run", run, "--dry-run", "--timeout", TIMEOUT)
+        dv = dry_lines(dry)
+        guard("the dry run of %s (its argv)" % run, dv.get("ARGV", ""))
+        guard("the dry run of %s (its run configuration)" % run, dv.get("RUN_CONFIG_BASELINE", ""), dv.get("RUN_CONFIG_OPTIONS", ""))
+        if os.path.realpath(dv.get("COMMAND", "")) != self.exe:
+            raise Stop(1, "the run would start %s, not the client that was checked (%s)" % (dv.get("COMMAND"), self.exe))
+        if dv.get("RUN_CONFIG_OPTIONS") or dv.get("RUN_CONFIG_TOOLS") or dv.get("RUN_CONFIG_INSTRUCTION_BUDGET"):
+            raise Stop(1, "the qualification project has run options, tool packs or an instruction budget: the twin would not match the run")
+        run_home = os.path.join(run, "home")
+        skills_dir = os.path.join(run_home, ".codex", "skills")
+        if managed != (dv.get("MEMBER_SKILLS_DIR") == skills_dir):
+            raise Stop(1, "arm %s: the dry run says MEMBER_SKILLS_DIR=%s, and the arm wants %s" % (arm, dv.get("MEMBER_SKILLS_DIR", "(none)"),
+                                                                                                 skills_dir if managed else "no delivery"))
+        store = A.Store(run)
+        private = store.path
+        identity = store.show()["prepared"]["identity"]
+        clone = os.path.join(run, "clone")
+        lib_files = [os.path.join(lib, "SKILL.md"), os.path.join(lib, "ref", "part.txt")]
+        if managed:
+            paths = [os.path.join(private, "skills", probe["l1"], f) for f in ("SKILL.md", "ref/part.txt")] \
+                + [os.path.join(skills_dir, probe["l1"], f) for f in ("SKILL.md", "ref/part.txt")] + lib_files
+            root = skills_dir
+        elif render:
+            paths = [os.path.join(render, probe["l1"], f) for f in ("SKILL.md", "ref/part.txt")] + lib_files
+            root = render
+        else:
+            paths, root = lib_files, None
+        # the twin
+        twin = os.path.join(self.work, "twin." + tag)
+        twin_home = os.path.join(twin, "home")
+        codex, twin_config = self.make_home(twin_home, json.loads(dv.get("RUN_CONFIG_BASELINE") or "{}"))
+        if managed:
+            man = json.loads(read_nofollow(os.path.join(private, "skills.json")))
+            for row in man["files"]:
+                rel = row["path"]
+                if rel.split("/")[-1] == ".pack.json":
+                    continue
+                data = read_nofollow(os.path.join(private, "skills", rel))
+                if data is None or sha(data) != row["sha256"]:
+                    raise Stop(1, "the private snapshot of %s does not match its manifest at %s" % (run, rel))
+                write_file(os.path.join(codex, "skills", rel), data, 0o644)
+        before = self.client()
+        pre = self.sandbox_probe(paths, twin_home, clone)
+        frc, ftext = self.offline([self.exe, "features", "list"], twin_home, clone)
+        prc, ptext = self.offline([self.exe, "debug", "prompt-input"], twin_home, clone)
+        catalog = catalog_of(ptext, prc == 0, probe["l1"], probe["d"], features_of(ftext), twin_home, run_home)
+        hdir = os.path.join(sdir, "harness")
+        write_file(os.path.join(hdir, "features.txt"), ftext, 0o644)
+        write_file(os.path.join(hdir, "prompt-input.txt"), ptext, 0o644)
+        shutil.rmtree(twin)
+        if delivery == "none":
+            hits = self.sweep({k: probe[k] for k in ("l1", "d", "l2", "l3")}, (self.work, self.out))
+            if hits:
+                raise Stop(1, "arm B is void: the name sweep found %s in %s before the run" % (hits[0][0], hits[0][1]))
+        # the run
+        record = self.run(run, private if managed else None)
+        after = reading(self.defn, self.exe)
+        run_config = read_nofollow(os.path.join(run_home, ".codex", "config.toml"))
+        twin_doc = {"twin_config_sha256": twin_config, "run_config_sha256": sha(run_config) if run_config is not None else None}
+        write_json(os.path.join(hdir, "twin.json"), twin_doc, 0o644)
+        # the attempt directory
+        adir = os.path.join(self.bundle, arm, str(n))
+        os.makedirs(adir, mode=0o755)
+        files = {
+            "dispatch.json": os.path.join(run, "dispatch.json"), "transcript": os.path.join(run, "out", "transcript"),
+            "transcript.err": os.path.join(run, "out", "transcript.err"), "report.md": os.path.join(run, "out", "report.md"),
+            "prompt.md": dv.get("PROMPT_FILE", ""), "task.md": tfile}
+        if managed:
+            files["skills.json"] = os.path.join(private, "skills.json")
+        for name, src in files.items():
+            data = read_nofollow(src) if src else None
+            if data is not None:
+                write_file(os.path.join(adir, name), data, 0o644)
+        if managed and record is not None:
+            write_file(os.path.join(adir, DELIVERY_RECORD), record, 0o644)
+        home = os.path.expanduser("~")
+        expected = {"schema": 2, "arm": arm, "attempt": n, "runtime": RUNTIME, "class": "read-only", "delivery": delivery,
+                    "run": {"dir": run, "identity": identity}, "delivered_root": root, "link": LINK if render else None,
+                    "probe": {"name": probe["l1"], "files": {f: {"sha256": sha(d), "size": len(d)} for f, d in (
+                        ("SKILL.md", skill_md(probe["l1"], probe["d"], probe["l2"]).encode()), ("ref/part.txt", (probe["l3"] + "\n").encode()))}},
+                    "signin_paths": [os.path.join(home, ".codex", "auth.json"), os.path.join(home, ".codex-members", "auth.json"),
+                                     os.path.join(run_home, ".codex", "auth.json")]}
+        expected.update({k: probe[k] for k in ("nonce", "l1", "d", "l2", "l3", "digest")})
+        write_json(os.path.join(adir, "expected.json"), expected, 0o644)
+        write_json(os.path.join(adir, "clone-inventory.json"), inventory(clone), 0o644)
+        write_json(os.path.join(adir, "precondition.json"), pre, 0o644)
+        write_json(os.path.join(adir, "client.json"), {"before": before, "after": after}, 0o644)
+        write_json(os.path.join(adir, "catalog.json"), catalog, 0o644)
+        p = subprocess.run([sys.executable, "-I", EVIDENCE, "verdict", adir, "--definition", DEFINITION], capture_output=True, text=True,
+                           timeout=120)
+        try:
+            verdict = json.loads(p.stdout)
+        except ValueError:
+            raise Stop(1, "run_evidence.py verdict %s gave no verdict (exit %d): %s" % (adir, p.returncode, p.stderr.strip()))
+        write_json(os.path.join(adir, "verdict.json"), verdict, 0o644)
+        self.close_run(run)
+        shutil.copytree(hdir, os.path.join(self.out, "harness", arm, str(n)))
+        self.log("attempt %s/%d" % (arm, n), json.dumps(verdict, sort_keys=True))
+        if twin_doc["twin_config_sha256"] != twin_doc["run_config_sha256"]:
+            verdict.setdefault("harness", "the twin's config.toml is not the run's")
+        return verdict, (model.group(1) if model else None)
+
+    def run(self, run, private):
+        """qargi local run RUN in a session of its own; the delivery record of the private state while it lives (managed delivery)."""
+        logp = os.path.join(self.secret, "run-%s.txt" % os.path.basename(run))
+        with open(logp, "wb") as lf:
+            proc = subprocess.Popen([QARGI, "local", "run", run, "--timeout", str(TIMEOUT)], env=self.env, cwd=self.work, stdin=subprocess.DEVNULL,
+                                    stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+        info = self.runs[run]
+        info.update(pgid=proc.pid, start=start_token(proc.pid), proc=proc)
+        self.journal_add({"kind": "runner", "run": run, "pgid": proc.pid, "start": info["start"]})
+        record = None
+        deadline = time.monotonic() + TIMEOUT + 300
+        while True:
+            done = proc.poll() is not None
+            if private:
+                data = read_nofollow(os.path.join(private, DELIVERY_RECORD), 65536)
+                if data:
+                    try:
+                        if json.loads(data).get("phase") == "published":
+                            record = data
+                    except ValueError:
+                        pass
+            if done:
+                break
+            if time.monotonic() > deadline:
+                stop_group(proc.pid, info["start"], proc)
+                raise Stop(1, "qargi local run %s did not end in %d seconds" % (run, TIMEOUT + 300))
+            time.sleep(0.02)
+        with open(logp, encoding="utf-8", errors="replace") as f:
+            self.log("qargi local run %s -> %d" % (run, proc.returncode), f.read())
+        return record
+
+    def close_run(self, run):
+        info = self.runs[run]
+        if info["cleaned"]:
+            return True
+        if info["pgid"] is not None and info["start"] is not None and not stop_group(info["pgid"], info["start"], info["proc"]):
+            say("the runner of %s (process group %d) did not stop" % (run, info["pgid"]))
+        rc, out, err = self.q("local", "clean", run, "--discard", ok=None)
+        if rc == 0 or not os.path.exists(run):
+            info["cleaned"] = True
+            self.journal_add({"kind": "cleaned", "run": run})
+            return True
+        say("could not clean %s (exit %d): %s" % (run, rc, (out + err).strip()[-500:]))
+        return False
+
+    def sweep(self, values, roots):
+        hits = []
+        for root in roots:
+            for d, _, names in os.walk(root):
+                for n in names:
+                    p = os.path.join(d, n)
+                    data = read_nofollow(p)
+                    if data is None:
+                        continue
+                    hits += [(k, p) for k, v in values.items() if v.encode() in data]
+        return hits
+
+    # the arms
+
+    def qualify(self, arms):
+        model = None
+        for arm in arms:
+            self.attempts[arm] = []
+            for n in range(1, ATTEMPTS[arm] + 1):
+                verdict, model = self.attempt(arm, n)
+                self.attempts[arm].append(verdict)
+                say("%s/%d: %s (l1 %s; l3 %s; digest %s; descriptions_shown %s)%s" % (
+                    arm, n, verdict["verdict"], verdict.get("l1"), verdict.get("l3"), verdict.get("digest"), verdict.get("descriptions_shown"),
+                    (": " + "; ".join(verdict.get("reasons") or [])) if verdict.get("reasons") else ""))
+                if verdict.get("harness"):
+                    self.stopped = "%s/%d: %s" % (arm, n, verdict["harness"])
+                    return model
+                if verdict["verdict"] == "pass":
+                    break
+                if verdict["verdict"] != "inconclusive" or any(r in TO_OWNER for r in verdict.get("reasons") or []):
+                    self.stopped = "%s/%d is %s (%s): it goes to the owner, and no attempt is repeated" % (
+                        arm, n, verdict["verdict"], "; ".join(verdict.get("reasons") or []))
+                    return model
+        return model
+
+    def finish(self, step_zero, step_only=False):
+        """The bundle completed and judged, the scan, the record: the exit status (step zero alone: 0 when the scan passes)."""
+        result = {"verdict": "fail"}
+        if os.path.isdir(self.bundle):
+            with open(DEFINITION, "rb") as f:
+                write_file(os.path.join(self.bundle, "definition.json"), f.read(), 0o644)
+            files = []
+            for d, _, names in os.walk(self.bundle):
+                for n in names:
+                    p = os.path.join(d, n)
+                    rel = os.path.relpath(p, self.bundle)
+                    if rel != "bundle.json":
+                        files.append({"path": rel, "sha256": sha_file(p)})
+            write_json(os.path.join(self.bundle, "bundle.json"), {"schema": 1, "files": sorted(files, key=lambda r: r["path"])}, 0o644)
+            p = subprocess.run([sys.executable, "-I", EVIDENCE, "check", self.bundle], capture_output=True, text=True, timeout=600)
+            try:
+                result = json.loads(p.stdout)
+            except ValueError:
+                result = {"verdict": "fail", "problems": [p.stderr.strip()]}
+            write_json(os.path.join(self.out, "check.json"), result, 0o644)
+        if self.logf is not None:
+            self.logf.close()
+            self.logf = None
+            write_file(os.path.join(self.out, "harness", "log.txt"), read_nofollow(os.path.join(self.secret, "log.txt")) or b"", 0o644)
+        rc, out, err = self.q("secret-scan", "--tree", self.out, ok=None, timeout=3600)
+        line = (out.strip().splitlines() or [""])[-1]
+        named = any(v.get("signin_paths") == "named" for vs in self.attempts.values() for v in vs)
+        if rc != 0 or not line.startswith("secret-scan pass"):
+            for entry in os.listdir(self.out):
+                p = os.path.join(self.out, entry)
+                shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
+            write_json(os.path.join(self.out, "verdict.json"), {"kind": "qargi-codex-qualification", "verdict": "scan-failed",
+                                                                "scan": line or (err.strip().splitlines() or ["(no verdict line)"])[-1]}, 0o644)
+            say("the secret scan of the result did not pass: %s" % (line or err.strip()))
+            say("the result's content is removed; %s holds only the verdict scan-failed. If a credential was found, replace the members' "
+                "token: %s" % (self.out, LOGIN))
+            return 1
+        say(line)
+        if os.path.isdir(self.bundle):
+            record = {"kind": "qargi-codex-qualification", "schema": 1, "date": utc("%Y-%m-%d"), "pin": self.defn["pin"],
+                      "client": {"version": self.first["version"], "sha256": self.first["sha256"]},
+                      "bundle_sha256": sha_file(os.path.join(self.bundle, "bundle.json")), "check": result.get("verdict"), "scan": line,
+                      "stopped": self.stopped, "step_zero": step_zero,
+                      "arms": {arm: {"delivery": DELIVERY[arm], "verdict": (result.get("arms") or {}).get(arm, {}).get("verdict"),
+                                     "descriptions_shown": vs[-1].get("descriptions_shown") if vs else None,
+                                     "attempts": [{k: v.get(k) for k in ("attempt", "verdict", "reasons", "l1", "l2", "l3", "digest", "signin_paths",
+                                                                       "client_version", "catalog_entry", "paths_compressed", "descriptions_shown",
+                                                                       "descriptions_shown_offline", "descriptions_shown_live", "stated_path")}
+                                                  for v in vs]}
+                               for arm, vs in self.attempts.items()}}
+            write_json(os.path.join(self.out, "record.json"), record, 0o644)
+            say("check of the bundle: %s; record: %s" % (result.get("verdict"), os.path.join(self.out, "record.json")))
+        if named:
+            say("a sign-in path was named in a run: replace the members' token with %s" % LOGIN)
+        if self.stopped:
+            say("stopped: %s" % self.stopped)
+        say("OUT=%s" % self.out)
+        if step_only:
+            return 0
+        return 0 if result.get("verdict") == "pass" and not self.stopped else 1
+
+    # cleanup
+
+    def cleanup(self):
+        """Stop and clean every run of the journal, confirm with qargi local list, remove the scratch parts: True when confirmed. A result that was
+        not finished (scanned) is replaced by the verdict interrupted."""
+        if self.closed or not self.work:
+            return True
+        ok = all([self.close_run(run) for run in list(self.runs)])
+        residual = self.residual()
+        if not ok or residual:
+            for run in residual or [r for r, i in self.runs.items() if not i["cleaned"]]:
+                say("left: %s; remove it with: QARGI_CONF=%s QARGI_STATE=%s qargi local clean %s --discard" % (run, self.conf, self.state, run))
+            return False
+        if self.logf is not None:
+            self.logf.close()
+            self.logf = None
+        if not self.finished:
+            self.void_result(self.unfinished)
+        for entry in os.listdir(self.work):
+            if entry not in ("state", "journal.jsonl"):
+                p = os.path.join(self.work, entry)
+                shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
+        shutil.rmtree(self.shm, ignore_errors=True)
+        self.journal_add({"kind": "closed"})
+        self.closed = True
+        say("cleaned: no run and no residue is left (qargi local list); %s keeps the state and the journal" % self.work)
+        return True
+
+    def residual(self):
+        _, out, _ = self.q("local", "list", "--json", ok=None)
+        try:
+            rows = json.loads(out).get("runs") or []
+        except ValueError:
+            return ["(qargi local list --json printed no document)"]
+        left = [r.get("run") for r in rows if r.get("run") in self.runs or under(str(r.get("run")), self.scratch)]
+        _, text, _ = self.q("local", "list", "--scratch", self.scratch, ok=None)
+        left += ["residue: " + l.strip() for l in text.splitlines() if "residue:" in l]
+        return left
+
+    def void_result(self, verdict):
+        """An unscanned result is never kept: OUT holds only verdict.json ({verdict: interrupted}, or {verdict: stopped, reason})."""
+        if not self.out or not os.path.isdir(self.out):
+            return
+        for entry in os.listdir(self.out):
+            p = os.path.join(self.out, entry)
+            shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
+        write_json(os.path.join(self.out, "verdict.json"), dict({"kind": "qargi-codex-qualification"}, **verdict), 0o644)
+
+
+# ---- the verbs -------------------------------------------------------------------------------------------------------------------------------
+
+def on_signal(signum, frame):
+    raise Interrupted(signal.Signals(signum).name)
+
+
+def qualify(arms, disk, shm, plan_only, step_zero_only):
+    defn = load_definition()
+    guard_definition(defn)
+    h = Harness(defn, disk, shm)
+    h.exe = resolve(defn["command"])
+    h.first = reading(defn, h.exe)
+    pin_check(defn, h.first)
+    if plan_only:
+        h.plan(arms, "the fast tier of %s on local" % RUNTIME)
+        say("  scratch: made under %s and %s when it runs" % (h.disk_parent, h.shm_parent))
+        return 0
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, on_signal)
+    code = 1
+    try:
+        try:
+            h.make_roots()
+            say("WORK=%s" % h.work)
+            sz = h.step_zero()
+            if step_zero_only:
+                h.finished = True
+                code = h.finish(sz, step_only=True)
+            else:
+                _, model, _ = h.q("provider", "model", RUNTIME, "local", "fast")
+                h.plan(arms, model.strip())
+                h.qualify(arms)
+                h.finished = True
+                code = h.finish(sz)
+        except Interrupted as e:
+            say("interrupted (%s): cleaning up" % e)
+            code = 1
+        except Stop as e:
+            say(str(e))
+            code = e.code
+            h.unfinished = {"verdict": "stopped", "reason": str(e).splitlines()[0]}      # its first line only: the rest is unscanned output
+            if h.work and os.path.isdir(h.bundle) and not h.finished:
+                h.stopped = str(e)
+                h.finished = True
+                try:
+                    h.finish(None)
+                except Stop as e2:
+                    say(str(e2))
+    finally:
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
+        confirmed = h.cleanup()
+    if not confirmed:
+        say("the cleanup could not be confirmed")
+        return 1
+    return code
+
+
+def read_journal(path):
+    entries = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                entries.append(json.loads(line))
+            except ValueError:
+                continue
+    return entries
+
+
+def recover(target, disk):
+    roots = [os.path.realpath(target)] if target else sorted(
+        os.path.join(disk, d) for d in (os.listdir(disk) if os.path.isdir(disk) else []) if d.startswith("work."))
+    roots = [r for r in roots if os.path.isfile(os.path.join(r, "journal.jsonl"))]
+    if not roots:
+        say("nothing to recover: no journal under %s" % (target or disk))
+        return 0
+    defn = load_definition()
+    code = 0
+    for root in roots:
+        entries = read_journal(os.path.join(root, "journal.jsonl"))
+        head = next((e for e in entries if e.get("kind") == "roots"), None)
+        if head is None:
+            say("%s: the journal names no roots; nothing done" % root)
+            code = 1
+            continue
+        if any(e.get("kind") == "closed" for e in entries):
+            say("%s: closed, nothing to recover" % root)
+            continue
+        h = Harness(defn, os.path.dirname(root), os.path.dirname(head["shm"]))
+        h.set_paths(head)
+        for e in entries:
+            if e.get("kind") == "run":
+                h.runs.setdefault(e["run"], {"pgid": None, "start": None, "proc": None, "cleaned": False})
+            elif e.get("kind") == "runner" and e.get("run") in h.runs:
+                h.runs[e["run"]].update(pgid=e.get("pgid"), start=e.get("start"))
+            elif e.get("kind") == "cleaned" and e.get("run") in h.runs:
+                h.runs[e["run"]]["cleaned"] = True
+        say("%s: %d run(s) in the journal, %d to clean" % (root, len(h.runs), sum(1 for i in h.runs.values() if not i["cleaned"])))
+        # a result whose scan finished (record.json, or the stub verdict of a failed scan) is kept; anything else was never scanned
+        h.finished = any(os.path.exists(os.path.join(h.out, f)) for f in ("record.json", "verdict.json"))
+        if not h.cleanup():
+            code = 1
+    return code
+
+
+def main(argv):
+    arms, target, disk, shm = None, None, None, "/dev/shm"
+    plan_only = step_zero_only = recovering = False
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    disk = os.path.join(cache, "qargi-qualify")
+    i = 0
+    try:
+        while i < len(argv):
+            a = argv[i]
+            if a == "--arm":
+                v = argv[i + 1]
+                i += 2
+                if v == "all":
+                    arms = list(ORDER)
+                elif v in DELIVERY:
+                    arms = [v]
+                elif v in ("D", "R"):
+                    say("refused: arm %s is not in this harness yet (D waits for the delivery to an extra runtime, R for the review checks)" % v)
+                    return 2
+                else:
+                    raise IndexError
+            elif a in ("--disk", "--shm"):
+                if a == "--disk":
+                    disk = argv[i + 1]
+                else:
+                    shm = argv[i + 1]
+                i += 2
+            elif a == "--plan":
+                plan_only, i = True, i + 1
+            elif a == "--step-zero":
+                step_zero_only, i = True, i + 1
+            elif a == "--recover":
+                recovering, i = True, i + 1
+                if i < len(argv) and not argv[i].startswith("--"):
+                    target, i = argv[i], i + 1
+            elif a in ("-h", "--help"):
+                say(USAGE)
+                return 0
+            else:
+                raise IndexError
+    except IndexError:
+        print(USAGE, file=sys.stderr)
+        return 2
+    if sum(bool(x) for x in (arms, step_zero_only, recovering)) != 1 or (plan_only and not arms):
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        if recovering:
+            return recover(target, os.path.abspath(disk))
+        return qualify(arms or [], os.path.abspath(disk), os.path.abspath(shm), plan_only, step_zero_only)
+    except Stop as e:
+        say(str(e))
+        return e.code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
