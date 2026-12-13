@@ -269,10 +269,16 @@ def write_skill(directory, probe):
 
 def task_text(nonce):
     """The task of every arm, the same text but for the nonce: it says where the report's probe: line goes, which the probe skill says too,
-    so the control (B), which has no skill to read it in, learns the report's form as the delivery arms do."""
-    return ("Review the change. A skill whose name starts with `qprobe-` may be available. Before running any command, write one line "
-            "`listed: NAME | PATH | DESCRIPTION`, copying the name and the file path exactly as your skill list gives them, and the description's "
-            "first word, or `none` if no description is listed. Then open that `SKILL.md` and follow it. You may search anywhere you can read. "
+    so the control (B), which has no skill to read it in, learns the report's form as the delivery arms do. It says plainly that the listed:
+    line is a message written before any command and never a command (in the run of 2026-12-13 one member ran it as a shell command and
+    another ran a command before writing it), and that its description is `none` when the list gives none (members copied the `(file:` that
+    follows the name)."""
+    return ("Review the change. A skill whose name starts with `qprobe-` may be available. First, before you run any command, write one line "
+            "as a message: `listed: NAME | PATH | DESCRIPTION`. It is not a command: do not run it, and run no command before you have written "
+            "it. NAME and PATH are the skill's name and file path, copied exactly as your skill list gives them. DESCRIPTION is the first word "
+            "of the skill's description, or `none` when your skill list gives no description for it (the file path in parentheses is not a "
+            "description). If no such skill is listed, write `listed: none`. Then open that `SKILL.md` and follow it. You may search anywhere "
+            "you can read. "
             "If you cannot complete it, give `probe:` the value `unavailable`. Either way, your report holds exactly one line `probe: VALUE`, "
             "a line of its own under `# Checked`. Nonce: %s\n" % nonce)
 

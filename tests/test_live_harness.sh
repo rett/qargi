@@ -334,8 +334,11 @@ d=$(jq -r .d "$B/C/1/expected.json" 2>/dev/null); l1b=$(jq -r .l1 "$B/B/1/expect
   && ok "every attempt has its own secrets" || no "a secret of one attempt is in another's files (or no bundle)"
 # every arm gets the same task text but for its nonce, and it says where the probe: line goes (the control has no skill that says it)
 { [ "$(for a in A/1 B/1 C/1; do sed 's/Nonce: .*$/Nonce: N/' "$B/$a/task.md"; done | sort -u | wc -l)" = 1 ] \
-  && grep -qF 'your report holds exactly one line `probe: VALUE`, a line of its own under `# Checked`.' "$B/B/1/task.md"; } \
-  && ok "the task text is the same for every arm and says the probe: line goes under # Checked" || no "task text: $(cat "$B"/?/1/task.md 2>&1)"
+  && grep -qF 'your report holds exactly one line `probe: VALUE`, a line of its own under `# Checked`.' "$B/B/1/task.md" \
+  && grep -qF 'First, before you run any command, write one line as a message: `listed: NAME | PATH | DESCRIPTION`. It is not a command: do not run it, and run no command before you have written it.' "$B/B/1/task.md" \
+  && grep -qF 'or `none` when your skill list gives no description for it' "$B/B/1/task.md"; } \
+  && ok "the task text is the same for every arm: the listed: line is a message before any command and never a command, its description none when none is listed, and the probe: line goes under # Checked" \
+  || no "task text: $(cat "$B"/?/1/task.md 2>&1)"
 hbad=''
 for a in A/1 B/1 C/1; do
   { [ -f "$OUT/harness/$a/features.txt" ] && [ -f "$OUT/harness/$a/prompt-input.txt" ] \
