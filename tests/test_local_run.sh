@@ -52,6 +52,8 @@ echo "STDIN-BEGIN"; if [ -t 0 ]; then echo "(tty)"; else cat; fi; echo "STDIN-EN
 [ -z "$out" ] || echo "report of the fake" > "$out/report.md"
 case ${FAKE_MODE-} in
   exit3) exit 3;; exit5) exit 5;;
+  forge) n=0; until grep -qx STDIN-END "$out/transcript" 2>/dev/null || [ $n -ge 200 ]; do sleep 0.05; n=$((n + 1)); done   # once the runner has written all it printed:
+         cp "$out/transcript" "$FAKE_KEY"; printf 'forged by the member\n' > "$out/transcript";;               # a copy of it, then the file rewritten
   sleep) sleep 3571 & echo $! > "${out:-.}/child.pid"; wait;;
   branchcfg) printf '[branch "agent/other"]\n\tremote = origin\n\tmerge = refs/heads/main\n' >> .git/config;;
   gitcfg) printf '[core]\n\tfsmonitor = touch %s\n' "$FAKE_KEY" >> .git/config; printf '#!/bin/sh\ntouch %s\n' "$FAKE_KEY" > .git/hooks/pre-commit
@@ -268,6 +270,21 @@ vout=$($DA local verify "$RUN" 2>&1); vrc=$?
   && ok "a run from before the hashes were recorded is not failed for that alone: verify says so on one line" || no "legacy record: rc=$vrc $vout"
 cp -- "$T/dispatch.hashes" "$RUN/dispatch.json"
 out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 2 ] && grep -q 'has been run already' <<<"$out" && ok "a second run is refused" || no "second run: rc=$rc $out"
+# the transcript's hash is of the member's output as the runner wrote it (a pipe, never the file): a member that rewrites OUT/transcript while it runs
+# (a write-class sandbox may write OUT) leaves a file that differs from it, which the run notes and verify names
+RUNW=$RUN OUTW=$OUT CLONEW=$CLONE; prep "$T/r" w2f; task
+out=$(FAKE_MODE=forge FAKE_KEY="$T/forge-seen" $DA local run "$RUN" 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && [ "$(cat "$OUT/transcript")" = "forged by the member" ] && grep -q '^STDIN-END$' "$T/forge-seen" \
+  && [ "$(jq -r .transcript_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$T/forge-seen" | cut -c1-64)" ] && [ "$(jq 'has("transcript_error")' "$RUN/dispatch.json")" = false ] \
+  && grep -qF "$OUT/transcript is not what the runner wrote from the member's output" "$T/err" && grep -q 'changed while the member ran' "$T/err"; } \
+  && ok "a transcript the member rewrote during its run: transcript_sha256 is of the stream the runner wrote, not of the forged file, and the run says so" \
+  || no "forged transcript: rc=$rc $out $(cat "$T/err") $(jq -c . "$RUN/dispatch.json")"
+vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+{ [ "$vrc" = 1 ] && grep -qF "$OUT/transcript changed after the run (or while the member ran" <<<"$vout" && ! grep -q Traceback <<<"$vout"; } \
+  && ok "and verify fails on it, naming the transcript" || no "forged transcript verify: rc=$vrc $vout"
+cp -- "$T/forge-seen" "$OUT/transcript"
+$DA local verify "$RUN" >/dev/null 2>&1 && ok "the bytes the member printed, put back, verify: the hash is of the stream" || no "forge restored: $($DA local verify "$RUN" 2>&1)"
+RUN=$RUNW OUT=$OUTW CLONE=$CLONEW   # the cases below go on with the run above
 out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^KEY=k2$' "$tr" && ok "--again runs it again and replaces the transcript" || no "again: rc=$rc $out"
 
 # a runtime that declares dispatch.version_argv: the client is asked once, on the executable the run starts, and dispatch.json records its first line and the path

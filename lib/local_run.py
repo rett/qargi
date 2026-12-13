@@ -149,13 +149,15 @@ exists, passes through no link, or the run is refused: a sandbox may be told to 
 The process gets the environment of the run's git wrapper (RUN/git: HOME is RUN/home, no global git configuration, no ssh, no prompts,
 the author qargi) and TMPDIR of the run, plus QARGI_MEMBER_RUN (the run directory: the mark that tells the marshal a member is running, wherever the
 member changes to), PATH, the env_pass names and the variable of dispatch.home. It runs in its own session without a shell, its standard output goes
-to OUT/transcript and its standard error to OUT/transcript.err, and a process group that outlives the bound is stopped (kill_group). A record of what ran is
+into a pipe the runner copies to OUT/transcript, hashing it as it writes (transcript_sha256 in dispatch.json, so a transcript rewritten while the member
+ran is told from the stream: TranscriptCopy), its standard error to OUT/transcript.err, and a process group that outlives the bound is stopped (kill_group). A record of what ran is
 written to RUN/dispatch.json (argv, class, model, outcome; never an environment value): when the run starts (outcome running, with the process ids of
 the runner and its start token, and, once started, of the member), and again when it ends, whatever ended it: the member's exit, the bound, a run home, configuration file or
 transcript that cannot be made (refused, with the error), a command that cannot be started (transport), or SIGINT, SIGTERM or SIGHUP to the runner
 (interrupted, with the signal: the member's process group gets TERM, is watched for 5 seconds, then KILL for what is left of it, and the run
 home's links are removed; the output says the group was stopped only when the kernel reports it absent, and otherwise that it remains busy or unknown). SIGKILL leaves the start
-record: the next start of the run refuses while that runner or its member still runs (the member is found by QARGI_MEMBER_RUN in its environment),
+record (and takes the reader of the member's output with it: the member's next write to its standard output ends it, SIGPIPE, and the transcript
+stops where the runner stopped, with no transcript_sha256): the next start of the run refuses while that runner or its member still runs (the member is found by QARGI_MEMBER_RUN in its environment),
 and otherwise needs --again, which replaces the links left in the run home and removes the stale last-message directories; qargi local clean
 removes the run with them, and qargi local list and verify name the links left. A run home a member moved or replaced is searched for the links
 qargi made, which are removed where found and named where not. When the member could write the clone's .git (git_watch: the argv names it, or the
@@ -3073,9 +3075,96 @@ def file_sha256(path):
         os.close(fd)
 
 
+TRANSCRIPT_DRAIN_S = 5    # seconds the copy of the member's output goes on once the member's group has ended, for what a process outside the group still writes
+
+
+class TranscriptCopy:
+    """The member's standard output, copied by the runner into OUT/transcript and hashed as it is written: the member writes into a pipe, never into
+    the file, so the sha256 dispatch.json records (transcript_sha256) is of the bytes the runner wrote, and a member that rewrites OUT/transcript while
+    it runs (a write-class sandbox may write OUT) leaves a file that differs from it, which qargi local verify names. A thread reads the pipe, so the
+    member never blocks on it; it ends at the end of the stream, or, once finish is called (the member's group has ended), when the pipe has been quiet
+    for a moment or after TRANSCRIPT_DRAIN_S seconds, whichever is first (a process that left the group may hold the pipe open). A write to the file that
+    fails is recorded (error) and what follows is read and dropped: the hash covers the bytes the file was given."""
+
+    def __init__(self, fd):
+        import hashlib
+        import threading
+        self.out = os.dup(fd)                            # the copy's own descriptor: the file may be closed by the caller before the copy ends
+        self.h = hashlib.sha256()
+        self.error = None
+        self.r = None
+        self.thread = None
+        self.stop = threading.Event()
+        self.deadline = None
+        self.threading = threading
+
+    def pipe(self):
+        """The write end of a new pipe, for the member's standard output (the caller closes it once the member has it)."""
+        self.r, w = os.pipe()
+        return w
+
+    def start(self):
+        self.thread = self.threading.Thread(target=self._run, name="transcript", daemon=True)
+        self.thread.start()
+
+    def _put(self, chunk):
+        view = memoryview(chunk)
+        while view and self.error is None:
+            try:
+                n = os.write(self.out, view)
+            except InterruptedError:
+                continue
+            except OSError as e:
+                self.error = "the transcript could not be written: %s" % (e.strerror or e)
+                return
+            self.h.update(view[:n])
+            view = view[n:]
+
+    def _run(self):
+        import select
+        try:
+            p = select.poll()
+            p.register(self.r, select.POLLIN | select.POLLHUP | select.POLLERR)
+            while True:
+                stopping = self.stop.is_set()
+                if stopping and time.monotonic() >= self.deadline:
+                    return
+                if not p.poll(100 if stopping else 250):
+                    if stopping:                         # the member's group has ended and nothing more is waiting
+                        return
+                    continue
+                chunk = os.read(self.r, 1 << 16)
+                if not chunk:
+                    return
+                self._put(chunk)
+        except BaseException as e:                       # noqa: BLE001  (the copy records why it ended; the run goes on)
+            if self.error is None:
+                self.error = "the transcript copy stopped: %s" % (getattr(e, "strerror", None) or e or type(e).__name__)
+
+    def finish(self):
+        """End the copy (after the member's group has ended) and close its descriptors. Returns the sha256 of what was written, or None when the copy did
+        not end within its bound (error says so; its descriptors are then left to the process's end)."""
+        if self.thread is not None:
+            self.deadline = time.monotonic() + TRANSCRIPT_DRAIN_S
+            self.stop.set()
+            self.thread.join(TRANSCRIPT_DRAIN_S + 5)
+            if self.thread.is_alive():
+                self.error = self.error or "the transcript copy did not end within %d seconds" % (TRANSCRIPT_DRAIN_S + 5)
+                return None
+        for fd in (self.r, self.out):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        self.r = self.out = None
+        return self.h.hexdigest()
+
+
 def hash_check(run):
     """(status, messages) of the hashes dispatch.json binds the run's transcript and report with (transcript_sha256, report_sha256), recomputed from
-    RUN/out/transcript and RUN/out/report.md: status 1 with a message naming each file that no longer matches (changed after the run, or gone), else 0.
+    RUN/out/transcript and RUN/out/report.md: status 1 with a message naming each file that no longer matches (changed after the run, or gone; the
+    transcript's hash is of the member's output as the runner wrote it, so a transcript changed while the member ran is named too), else 0.
     A run with no dispatch.json is not one of qargi local run (0, nothing said); one whose record holds neither hash (made before they were recorded, or one
     that did not run to its end) gets a note, and is not failed for that alone."""
     path = os.path.join(run, "dispatch.json")
@@ -3107,7 +3196,9 @@ def hash_check(run):
         elif have is None:
             bad.append("%s is missing or is not a plain file, but the run recorded it (%s %s): it changed after the run" % (os.path.join(run, "out", name), key, want))
         elif have != want:
-            bad.append("%s changed after the run: its sha256 is %s, the run recorded %s (%s in dispatch.json)" % (os.path.join(run, "out", name), have, want, key))
+            bad.append("%s changed after the run%s: its sha256 is %s, the run recorded %s (%s in dispatch.json)"
+                       % (os.path.join(run, "out", name), " (or while the member ran: the runner hashed the member's output as it wrote it)" if key == "transcript_sha256" else "",
+                          have, want, key))
     return (1 if bad else 0), bad
 
 
@@ -3160,6 +3251,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     proc = code = error = outcome = left = drifted = None
     timed_out, stop_code = False, 2
     opened = False                                       # the transcript of this run was made (an earlier run's file is not this run's)
+    copy = None                                          # the member's output, written into the transcript and hashed by the runner (TranscriptCopy)
     unexpected = None
     previous = prev_manifest = False
     try:
@@ -3191,6 +3283,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
                 with os.fdopen(open_own(os.path.join(out, "transcript"), "the transcript"), "wb") as so, \
                         os.fdopen(open_own(os.path.join(out, "transcript.err"), "the error transcript"), "wb") as se:
                     opened = True
+                    copy = TranscriptCopy(so.fileno())
                     if fin:                              # the last moment before the member starts: nothing of an earlier run is left as this run's
                         ofd = sub_fd(run, "out")
                         try:
@@ -3207,11 +3300,16 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
                     if launch_tmp(store, run) != plan["env"]["TMPDIR"]:   # the last moment, after any wait for the lane and the delivery: TMP is still the directory prepare made (a real launch needs its record), or the run is refused
                         fail("the TMP of %s is not the one this launch was made for; nothing is given to a runtime" % run)
                     try:
-                        proc = subprocess.Popen(argv, cwd=plan["cwd"], env=plan["env"], stdin=sin, stdout=so, stderr=se, shell=False, start_new_session=True, close_fds=True,
-                                                pass_fds=tuple(locks))   # the member keeps the lane: the lock descriptors go to it, so a runner killed with SIGKILL leaves them held until the member's group ends
+                        pw = copy.pipe()                 # the member writes into a pipe the runner copies into the transcript, never into the file itself
+                        try:
+                            proc = subprocess.Popen(argv, cwd=plan["cwd"], env=plan["env"], stdin=sin, stdout=pw, stderr=se, shell=False, start_new_session=True,
+                                                    close_fds=True, pass_fds=tuple(locks))   # the member keeps the lane: the lock descriptors go to it, so a runner killed with SIGKILL leaves them held until the member's group ends
+                        finally:
+                            os.close(pw)
                     except OSError as e:
                         outcome, error = "transport", "could not start %s: %s" % (plan["argv"][0], e.strerror or e)
                     if proc is not None:
+                        copy.start()
                         dispatch_state["spawned"] = True
                         for lp in (home.get("locked") or ()) if home else ():     # the lane record names the member too
                             LN.set_member(os.path.dirname(lp), proc.pid)
@@ -3270,6 +3368,13 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             code = proc.returncode
     finally:
         sig.armed = False
+        transcript_sha = None
+        if copy is not None:                             # after the member's group was stopped: what is left in the pipe is written, then the copy ends
+            try:
+                transcript_sha = copy.finish()
+            except BaseException as e:
+                copy.error = copy.error or "the transcript copy failed: %s" % (e or type(e).__name__)
+                unexpected = unexpected or e
         if plan.get('skills') is not None:
             try:
                 MS.clear(store, plan['skills']['facts']['delivery_root'], dispatch_state)
@@ -3345,10 +3450,14 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             rec["home"]["private"] = private_record(home)
     if plan["usage"] and proc is not None:
         rec["usage"] = read_usage(rec["transcript"], plan["usage"])
-    # what binds the run's record to its transcript and report: qargi local verify recomputes both, so a file changed after the run is named
-    th = file_sha256(rec["transcript"]) if opened else None
+    # what binds the run's record to its transcript and report: qargi local verify recomputes both, so a file changed after the run is named. The
+    # transcript's is of the stream as the runner wrote it (TranscriptCopy), so a member that rewrote OUT/transcript while it ran is named too.
+    th = transcript_sha if opened else None
     if th:
         rec["transcript_sha256"] = th
+    if copy is not None and copy.error:
+        rec["transcript_error"] = copy.error
+    forged = bool(th) and file_sha256(rec["transcript"]) != th
     rh = file_sha256(os.path.join(out, REPORT))
     if rh:
         rec["report_sha256"] = rh
@@ -3398,6 +3507,12 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     for n in (home["residue"] if home else []):
         print("HOME_RESIDUE=%s (the runtime replaced the link with a file of its own; qargi did not write it to your file: compare it with yours and "
               "reconcile it yourself)" % os.path.join(home["path"], n))
+    if copy is not None and copy.error:
+        print("qargi: note: %s; transcript_sha256 covers what was written" % copy.error if th else "qargi: note: %s; no transcript_sha256 is recorded" % copy.error,
+              file=sys.stderr)
+    if forged:
+        print("qargi: note: %s is not what the runner wrote from the member's output (transcript_sha256 in %s): it was changed while the member ran, "
+              "and qargi local verify fails on it" % (rec["transcript"], dispatch), file=sys.stderr)
     for n in home_left:
         print("qargi: note: " + n, file=sys.stderr)
     if left:
