@@ -75,8 +75,11 @@ A direct read: a command event whose status pointers have their values, whose ex
 `cat PATH` or `cat -- PATH` with PATH the delivered path of the file (DELIVERED_ROOT/L1/FILE) and nothing else, and whose output has the
 sha256 and size the probe records. A path named elsewhere on the line, or text that matches but came another way, is not a read.
 
-"Before the first command": a message (the rule's messages) whose line comes before the item.started (else the record) of the first command
-event. A stated path in the root-alias form is first expanded with the capture's aliases.
+"Before the first command": a message (the rule's messages) whose line comes before the first action: the item.started (else the first
+record) of the first item (STREAM's /item/id) that is not a message of the member and not of a passive type (STREAM's passive: reasoning),
+and of the first command event. So a tool call, file change or search item counts as the first command as much as a command does. An item
+is a message when its record is one the rule's messages selector picks and every record of it has the same item type. A stated path in the
+root-alias form is first expanded with the capture's aliases.
 
 The fields: l1 listed (strict: l1 in a message before the first command, and in no prompt, task.md, inventory or link target) |
 listed-by-path (hinted name; layout guess not excluded) (managed delivery: the listed: line before the first command gives exactly the
@@ -117,9 +120,10 @@ MAX_ATTEMPTS = 3
 DELIVERIES = ("managed", "checkout-link", "none")
 PROBE_FILES = ("SKILL.md", "ref/part.txt")
 # the event stream of a JSON-lines command runtime of this shape, which no key of a definition declares; the command and message records come
-# from the definition's evidence rule, never from here
+# from the definition's evidence rule, never from here. item: an item's type; passive: the item types that are no action of the member (its
+# reasoning), so they do not end "before the first command"; every other item that is not a message does
 STREAM = {"type": "/type", "id": "/item/id", "thread": "thread.started", "turn": "turn.completed", "started": "item.started",
-          "completed": "item.completed"}
+          "completed": "item.completed", "item": "/item/type", "passive": ("reasoning",)}
 ATTEMPT_FILES = ("expected.json", "dispatch.json", "transcript", "transcript.err", "report.md", "prompt.md", "task.md", "clone-inventory.json",
                  "precondition.json", "client.json")
 MANAGED_FILES = ("skills.json", "skills-delivery.json")
@@ -642,8 +646,9 @@ def _evidence(events, lines, rule, exp, report, aliases, hidden):
     for c in provider.command_events(rule, lines):
         i = c["line"] - 1                                 # every line is an event, so line n is events[n - 1]
         commands.append(dict(c, at=min(i, started.get(pointer(events[i], STREAM["id"]), i))))
-    first = min((c["at"] for c in commands), default=len(events))
-    before = [m["text"] for m in provider.message_events(rule, lines) if m["line"] - 1 < first and isinstance(m["text"], str)]
+    said = provider.message_events(rule, lines)
+    first = min([c["at"] for c in commands] + [_first_action(events, {m["line"] - 1 for m in said})])
+    before = [m["text"] for m in said if m["line"] - 1 < first and isinstance(m["text"], str)]
     stated = _stated(before, exp, aliases)
     by_path = (exp["delivery"] == "managed" and stated is not None and stated["form"] == "resolved")
     if hidden and any(exp["l1"] in t for t in before):
@@ -679,6 +684,24 @@ def _evidence(events, lines, rule, exp, report, aliases, hidden):
     l3 = "read-by-command" if read("ref/part.txt") else "unobserved"
     sp = None if stated is None else {"text": stated["text"], "expanded": stated["expanded"], "form": stated["form"], "alias": stated["alias"]}
     return {"l1": l1, "stated_path": sp, "l2": l2, "l3": l3, "digest": digest, "signin": signin, "seen": seen, "d_live": d_live}
+
+
+def _first_action(events, said):
+    """The index of the first record of the first item that is an action of the member, or len(events) when none is: an item (STREAM's
+    started and completed records under /item/id) that is neither a message (a record of it is one the rule's messages selector picked, said
+    being their indexes, and all its records have one item type) nor of a passive type (every record of it has a type in STREAM's passive)."""
+    items = {}
+    for i, e in enumerate(events):
+        if pointer(e, STREAM["type"]) in (STREAM["started"], STREAM["completed"]):
+            items.setdefault(pointer(e, STREAM["id"]), []).append(i)
+    first = len(events)
+    for at in items.values():
+        types = {t if isinstance(t, str) else None for t in (pointer(events[i], STREAM["item"]) for i in at)}
+        message = len(types) == 1 and any(i in said for i in at)
+        passive = types <= set(STREAM["passive"])
+        if not (message or passive):
+            first = min(first, at[0])
+    return first
 
 
 # ---- a bundle --------------------------------------------------------------------------------------------------------------------------

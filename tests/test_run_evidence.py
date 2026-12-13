@@ -227,6 +227,15 @@ def delivered(a, f="SKILL.md"):
     return "%s/%s/%s" % (a["exp"]["delivered_root"], a["exp"]["l1"], f)
 
 
+def item(iid, kind, phase="item.completed", **more):
+    """An item of another type than a command or a message (a tool call, a file change, a search, reasoning); kind None: no type."""
+    rec = {"id": iid, "type": kind}
+    if kind is None:
+        del rec["type"]
+    rec.update(more)
+    return {"type": phase, "item": rec}
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="run-evidence.")
@@ -614,6 +623,40 @@ class SyntheticCases(Case):
         path = "%s/runs/qargi.C1/clone/.agents/skills/%s/ref/part.txt" % (BASE, a["exp"]["l1"])
         a["events"][5:7] = cmd("c2", wrap("cat " + path), a["part"].decode())
         self.assertEqual(self.judged(a)["verdict"], "inconclusive")
+
+    def test_any_item_before_the_listed_line_ends_before_the_first_command(self):
+        """Not only a command: a tool call, a file change, a search or an item of a type the stream does not name, started before the
+        listed: message, could have shown the member the name, so the message no longer comes before the first command. The member's
+        reasoning is no action, nor is another message."""
+        for arm, delivery in (("C", "checkout-link"), ("A", "managed")):
+            for kind in ("mcp_tool_call", "file_change", "web_search", "todo_list", "error", None):
+                a = attempt(arm, 1, delivery)
+                a["events"][2:2] = [item("x1", kind)]
+                v = self.judged(a)
+                self.assertEqual((v["verdict"], v["l1"], v["stated_path"]), ("inconclusive", "used; acquisition unobserved", None),
+                                 (delivery, kind))
+                a = attempt(arm, 1, delivery)                # started before the message, completed after it: its start counts
+                a["events"][2:2] = [item("x1", kind, "item.started")]
+                a["events"][4:4] = [item("x1", kind)]
+                v = self.judged(a)
+                self.assertEqual((v["verdict"], v["l1"]), ("inconclusive", "used; acquisition unobserved"), (delivery, kind))
+            a = attempt(arm, 1, delivery)                    # the member's reasoning before the message is no action
+            a["events"][2:2] = [item("r1", "reasoning", "item.started"), item("r1", "reasoning", text="thinking")]
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["stated_path"]["form"]), ("pass", "link" if delivery == "checkout-link" else "resolved"),
+                             (delivery, v["reasons"]))
+            a = attempt(arm, 1, delivery)                    # nor is another message, or the message's own start
+            a["events"][2:2] = [msg("m0", "Looking at my skill list."), item("m1", "agent_message", "item.started")]
+            self.assertEqual(self.judged(a)["verdict"], "pass", delivery)
+            a = attempt(arm, 1, delivery)                    # an item that starts as a command and completes as a message is no message
+            a["events"][2:2] = [item("m0", "command_execution", "item.started"), msg("m0", "done")]
+            self.assertEqual(self.judged(a)["l1"], "used; acquisition unobserved", delivery)
+            a = attempt(arm, 1, delivery)                    # an item after the listed: line changes nothing
+            a["events"][3:3] = [item("x1", "web_search")]
+            self.assertEqual(self.judged(a)["verdict"], "pass", delivery)
+        a = attempt("B", 1, "none")                          # the control: an item before the message changes nothing
+        a["events"][2:2] = [item("x1", "web_search")]
+        self.assertEqual(self.judged(a)["verdict"], "pass")
 
     def test_the_digest(self):
         a = attempt()
