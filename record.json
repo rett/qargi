@@ -11,12 +11,12 @@
   "since": "2026-12-13T05:56:15Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-13T13:04:03Z",
+ "renewed_at": "2026-12-13T13:34:08Z",
  "finished_at": null,
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 13,
- "updated_at": "2026-12-13T13:04:03Z",
+ "rev": 14,
+ "updated_at": "2026-12-13T13:34:08Z",
  "feature": "owner-hardware-keys",
  "project": "qargi"
 }
