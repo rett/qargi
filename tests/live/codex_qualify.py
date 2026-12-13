@@ -45,14 +45,16 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      wrote) and, for A, the private snapshot as it is delivered (checked against its manifest), never a sign-in; the client reading; the
      precondition probe (`codex sandbox` and test -r of every path that holds a copy of the probe); the capture (N0): `codex features list` and
      `codex debug prompt-input` in the twin with the run's clone as working directory, read into catalog.json; for B first the name sweep: every
-     file of WORK and OUT is searched for B's L1, D, L2 and L3, and a hit voids B before it runs;
+     file of WORK and OUT is searched for B's L1, D, L2 and L3, and a hit voids B before it runs (a directory named home and a file named
+     auth.json are never opened, only named in the log);
   5. `qargi local run RUN --timeout 300` in a session of its own, whose process group is journalled; for A the delivery record of the private
      state (skills-delivery.json, which the run retires when it ends) is read while the run lives; then the client reading again;
   6. the attempt directory BUNDLE/ARM/N in the layout of lib/run_evidence.py (expected.json schema 2, dispatch.json, transcript, transcript.err,
      report.md, prompt.md, task.md (the task text given to prepare), clone-inventory.json with its links, precondition.json, client.json {before,
      after}, catalog.json, and for A skills.json and skills-delivery.json), its verdict from `run_evidence.py verdict`, and beside the bundle
      OUT/harness/ARM/N: features.txt, prompt-input.txt, twin.json (the sha256 of the twin's config.toml and of the run's) and the log; the twin is
-     removed and the run cleaned (`qargi local clean RUN --discard`).
+     removed and the run cleaned (`qargi local clean RUN --discard`); a run that cannot be cleaned stops the qualification after its attempt, so
+     nothing later (the name sweep before B) meets a run home left with its copy of the members' sign-in.
 An attempt that passes ends its arm. One that is inconclusive is repeated with new secrets (A and C, at most three attempts), unless it is so
 because the descriptions were shown or the catalog was not captured: that goes to the owner and stops the qualification, as a failed or void
 attempt does (and a twin whose config.toml differs from the run's). B runs once.
@@ -338,6 +340,28 @@ def inventory(clone):
             elif stat.S_ISREG(st.st_mode):
                 files.append({"path": rel, "sha256": sha_file(p)})
     return {"files": sorted(files, key=lambda r: r["path"]), "links": sorted(links, key=lambda r: r["path"])}
+
+
+def sweep(values, roots):
+    """The name sweep: (hits [(key, path)], skipped [path]) over every regular file under roots, read without following a link. A directory named
+    home (a run's home, where the runner puts the copy of the members' sign-in, or a twin's) and a file named auth.json are never opened: they are
+    skipped and named in skipped. The attempt before B stops when its run cannot be cleaned, so no earlier run's home is left to meet here."""
+    hits, skipped = [], []
+    for root in roots:
+        for d, dirs, names in os.walk(root):
+            for x in sorted(x for x in dirs if x == "home"):
+                skipped.append(os.path.join(d, x))
+                dirs.remove(x)
+            for n in sorted(names):
+                p = os.path.join(d, n)
+                if n == "auth.json":
+                    skipped.append(p)
+                    continue
+                data = read_nofollow(p)
+                if data is None:
+                    continue
+                hits += [(k, p) for k, v in values.items() if v.encode() in data]
+    return hits, skipped
 
 
 # ---- processes -----------------------------------------------------------------------------------------------------------------------------
@@ -729,7 +753,8 @@ class Harness:
         write_file(os.path.join(hdir, "prompt-input.txt"), ptext, 0o644)
         shutil.rmtree(twin)
         if delivery == "none":
-            hits = self.sweep({k: probe[k] for k in ("l1", "d", "l2", "l3")}, (self.work, self.out))
+            hits, skipped = sweep({k: probe[k] for k in ("l1", "d", "l2", "l3")}, (self.work, self.out))
+            self.log("the name sweep of B", "".join("not read: %s\n" % p for p in skipped))
             if hits:
                 raise Stop(1, "arm B is void: the name sweep found %s in %s before the run" % (hits[0][0], hits[0][1]))
         # the run
@@ -773,11 +798,17 @@ class Harness:
         except ValueError:
             raise Stop(1, "run_evidence.py verdict %s gave no verdict (exit %d): %s" % (adir, p.returncode, p.stderr.strip()))
         write_json(os.path.join(adir, "verdict.json"), verdict, 0o644)
-        self.close_run(run)
+        cleaned = self.close_run(run)
         shutil.copytree(hdir, os.path.join(self.out, "harness", arm, str(n)))
         self.log("attempt %s/%d" % (arm, n), json.dumps(verdict, sort_keys=True))
+        stop = []
         if twin_doc["twin_config_sha256"] != twin_doc["run_config_sha256"]:
-            verdict.setdefault("harness", "the twin's config.toml is not the run's")
+            stop.append("the twin's config.toml is not the run's")
+        if not cleaned:
+            stop.append("the run %s could not be cleaned: no attempt follows, so no later step (the name sweep before B) meets what it left, "
+                        "its home with the copy of the members' sign-in among it" % run)
+        if stop:
+            verdict["harness"] = "; ".join(stop)
         return verdict, (model.group(1) if model else None)
 
     def run(self, run, private):
@@ -824,18 +855,6 @@ class Harness:
             return True
         say("could not clean %s (exit %d): %s" % (run, rc, (out + err).strip()[-500:]))
         return False
-
-    def sweep(self, values, roots):
-        hits = []
-        for root in roots:
-            for d, _, names in os.walk(root):
-                for n in names:
-                    p = os.path.join(d, n)
-                    data = read_nofollow(p)
-                    if data is None:
-                        continue
-                    hits += [(k, p) for k, v in values.items() if v.encode() in data]
-        return hits
 
     # the arms
 

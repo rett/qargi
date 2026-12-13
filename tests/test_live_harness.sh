@@ -18,8 +18,9 @@
 # run configuration or argv holds omit_skill_descriptions or compress_skill_paths) and the pin exit 2 before anything starts; --plan prints the
 # pin and the sentence on descriptions and makes nothing; step zero; a whole qualification (A, C, B) whose bundle `lib/run_evidence.py check`
 # accepts, scanned, with the record, no sign-in in it and nothing left behind (`qargi local list` names no run and no residue); descriptions shown
-# stop it after one attempt; a client that changes during a run voids the attempt; a scan that fails leaves only the stub verdict; a harness
-# killed during a run is cleaned up by --recover.
+# stop it after one attempt; a client that changes during a run voids the attempt; a scan that fails leaves only the stub verdict; a run that
+# cannot be cleaned stops the qualification after its attempt; the name sweep opens no home directory and no auth.json; a harness killed during
+# a run is cleaned up by --recover.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -314,6 +315,40 @@ OUT=$(ls -d "$T"/d5/result.* 2>/dev/null | head -1)
 { [ "$rc" = 1 ] && [ "$(ls "$OUT")" = verdict.json ] && jq -e '.verdict == "scan-failed" and (.scan | startswith("secret-scan fail"))' "$OUT/verdict.json" >/dev/null \
   && grep -qF 'CODEX_HOME=~/.codex-members codex login' <<<"$out" && [ "$(lists "$(ls -d "$T"/d5/work.*)")" = '[]' ]; } \
   && ok "a failed scan: exit 1, only the verdict scan-failed is kept, the login to replace the token is named" || no "scan failed: rc=$rc $out $(ls "$OUT")"
+
+# --- a run that cannot be cleaned stops the qualification after its attempt: no other attempt, so no name sweep meets what it left
+NC=$T/tool-noclean; rm -rf "$NC"; cp -r "$TOOL" "$NC"; mv "$NC/bin/qargi" "$NC/bin/qargi.real"
+printf '#!/usr/bin/env bash\n# the tool, but local clean fails\nif [ "${1:-}" = local ] && [ "${2:-}" = clean ]; then echo "clean fails on purpose" >&2; exit 1; fi\nexec "$(dirname "$0")/qargi.real" "$@"\n' > "$NC/bin/qargi"
+chmod 755 "$NC/bin/qargi"
+mkstub
+out=$(QA "$NC/tests/live/codex_qualify.sh" --arm all --disk "$T/d7" --shm "$HID" 2>&1); rc=$?
+OUT=$(value OUT "$out"); WORK=$(ls -d "$T"/d7/work.* 2>/dev/null | head -1)
+RUN=$(jq -r 'select(.kind == "run") | .run' "$WORK/journal.jsonl" 2>/dev/null)
+{ [ "$rc" = 1 ] && [ "$(grep -c '^\["exec"' "$STUB/calls.log")" = 1 ] && [ -d "$OUT/bundle/A/1" ] && [ ! -e "$OUT/bundle/C" ] && [ ! -e "$OUT/bundle/B" ] \
+  && grep -qF "stopped: A/1: the run $RUN could not be cleaned" <<<"$out" && grep -qF "left: $RUN; remove it with:" <<<"$out" \
+  && jq -e --arg r "$RUN" '.stopped | contains("the run " + $r + " could not be cleaned")' "$OUT/record.json" >/dev/null; } \
+  && ok "a run that cannot be cleaned: the qualification stops after A/1 (no C, no B, no sweep), exit 1, the run named" \
+  || no "clean fails: rc=$rc $out $(calls)"
+out=$(QA "$H" --recover "$WORK" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$RUN" ] && [ "$(lists "$WORK")" = '[]' ] && [ -z "$(ls "$HID")" ] && [ -f "$OUT/record.json" ]; } \
+  && ok "--recover with a tool that cleans: the run removed, SHM gone, the scanned result kept" || no "recover after a failed clean: rc=$rc $out"
+rm -rf "$NC"
+
+# --- the name sweep never opens a directory named home (a run's, with its copy of the sign-in) or a file named auth.json
+SW=$T/sweep
+mkdir -p "$SW/work/scratch/r/home/.codex" "$SW/work/x"
+for f in scratch/r/home/.codex/auth.json scratch/r/home/.codex/config.toml x/auth.json x/note.txt; do echo qargi-test-l2-sweep > "$SW/work/$f"; done
+got=$(python3 -I -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import codex_qualify as q
+opened, real = [], q.read_nofollow
+q.read_nofollow = lambda p, *a: (opened.append(p), real(p, *a))[1]
+hits, skipped = q.sweep({"l2": "qargi-test-l2-sweep"}, [sys.argv[2]])
+print(json.dumps({"hits": [p for _, p in hits], "skipped": skipped, "opened": opened}))' "$TOOL/tests/live" "$SW/work" 2>&1)
+jq -e --arg w "$SW/work" '.hits == [$w + "/x/note.txt"] and .opened == [$w + "/x/note.txt"]
+    and (.skipped | sort) == [$w + "/scratch/r/home", $w + "/x/auth.json"]' <<<"$got" >/dev/null \
+  && ok "the name sweep: a home directory and auth.json are skipped and named, never opened" || no "sweep: $got"
 
 # --- killed during a run: the member and the runner live on; --recover stops them, cleans the run and voids the unscanned result
 mkstub '{"hold": true}'
