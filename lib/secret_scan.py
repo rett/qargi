@@ -408,7 +408,11 @@ def _scan(repo, mode, target, allow_path, project):
         res.reason = ("%d octopus merge(s) (%s), whose own changes git shows no remerge diff of, so what only they add cannot be scanned; "
                       "nothing was scanned" % (len(octopus), ", ".join(o[:12] for o in octopus[:3]) + (" ..." if len(octopus) > 3 else "")))
         return res
-    private = tempfile.mkdtemp(prefix="qargi-secret-scan.")
+    try:
+        private = tempfile.mkdtemp(prefix="qargi-secret-scan.")
+    except OSError as e:
+        res.reason = "no private directory for the scan could be made (%s); nothing was scanned" % (e.strerror or e)
+        return res
     try:
         os.chmod(private, 0o700)
         config, empty, report = os.path.join(private, "gitleaks.toml"), os.path.join(private, "ignore"), os.path.join(private, "report.json")
