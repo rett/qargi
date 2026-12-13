@@ -108,6 +108,16 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual(codes["marshal-remote-unreachable"]["exit"], 3, "the remote that cannot be asked keeps exit 3")
         self.assertEqual(len([c for c in codes if c.startswith("marshal-")]), 11, "the four marshal codes, the six new ones and marshal-remote-unreachable")
 
+    def test_it_holds_the_owner_answer_code_as_a_live_code_of_the_project_rule_class_printed_where_a_change_of_an_owner_answer_is_refused(self):
+        e = real()["codes"]["owner-answer-unapproved"]
+        self.assertEqual((e["class"], e["exit"], e["status"]), ("project-rule", 1, "live"))
+        verbs = {v for site in e["sites"] for v in site["verbs"]}
+        self.assertEqual(verbs, {"project set", "project unset", "project init", "project new", "project attach"})
+        with open(os.path.join(LIB, "project.sh"), encoding="utf-8") as f:
+            self.assertIn("qargi: owner-answer-unapproved:", f.read(), "lib/project.sh prints the code the catalogue lists")
+        # the codes of the owner signatures (lib/owner_sig.py) are tested against the module in tests/test_owner_sig.py (class Catalogue)
+        self.assertTrue(any(c["class"] == "owner-signature" for c in real()["codes"].values()))
+
     def test_it_holds_the_project_id_codes_as_live_codes_that_say_what_the_id_is_for(self):
         codes = real()["codes"]
         for c in ("project-id-change", "project-id-taken"):

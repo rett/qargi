@@ -49,16 +49,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The time limit of a job (timeout-minutes), from the time budgets of tests/suite.txt:
-#   a shard plans 2643 s of budgets (the sum of the budgets of its steps; the five shards are within a few seconds of each other);
+#   a shard plans 2883 s of budgets (the sum of the budgets of its steps; the five shards are within a few seconds of each other);
 #   a step over 1.5 times its budget is reported as slow, so a shard that runs its steps one after the other and every one of them
-#     at the slow limit takes 1.5 x 2643 s = 3964.5 s (66.08 min); a shard runs its steps in parallel, so this is a ceiling;
+#     at the slow limit takes 1.5 x 2883 s = 4324.5 s (72.08 min); a shard runs its steps in parallel, so this is a ceiling;
 #   checkout, packages and the git identity take well under 10 min, taken as 10 min;
-#   3964.5 s + 600 s = 4564.5 s = 76.08 min, which is over 75 min; the owner set the limit to 80 min (2026-11-19).
+#   4324.5 s + 600 s = 4924.5 s = 82.08 min, which is over 80 min, so the limit is 85 min (the owner had set 80 min on 2026-11-19, when
+#     the budgets asked for 76.08 min).
 # The pull request job runs at most as much as one shard of the whole suite (the fast tier plus the steps its changed files cover,
-# on a runner with several CPUs), so it has the same 80 min. The first version of this workflow gave the whole suite in one job
-# 30 min, which is less than the budgets add up to (now 13214 s x 1.5 = 330 min one after the other), and the job was cancelled.
+# on a runner with several CPUs), so it has the same 85 min. The first version of this workflow gave the whole suite in one job
+# 30 min, which is less than the budgets add up to (now 14412 s x 1.5 = 360 min one after the other), and the job was cancelled.
 # The smoke job runs the fast tier alone, one step after the other at the slow limit as a ceiling: the fast tier's budgets add up to
-# 1318 s, 1.5 x 1318 s + 600 s of setup = 2577 s = 42.95 min, and the job has 60 min. The carry job reads the list of runs and reads
+# 1439 s, 1.5 x 1439 s + 600 s of setup = 2758.5 s = 45.98 min, and the job has 60 min. The carry job reads the list of runs and reads
 # the git history, a few seconds each, and has 5 min.
 # tests/test_ci.py recomputes the limit from the manifest and fails when the limit here falls below it.
 jobs:
@@ -147,7 +148,7 @@ jobs:
       && !contains(github.event.pull_request.labels.*.name, 'full-suite')
     name: fast tier and changed areas
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -175,7 +176,7 @@ jobs:
       || contains(github.event.pull_request.labels.*.name, 'full-suite'))
     name: shard ${{ matrix.shard }} of 5
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:

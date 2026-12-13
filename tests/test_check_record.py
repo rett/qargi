@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'lib'))
 import check_record as C  # noqa: E402
 import marshal_sign as MS  # noqa: E402
+import owner_sig_harness as H  # noqa: E402
 
 SUITE = os.path.join(HERE, 'conformance', 'check-record')
 VERIFY = os.path.join(SUITE, 'verify-record.py')
@@ -773,6 +774,119 @@ class TrustSet(unittest.TestCase):
             self.assertIsNotNone(t.verify_sig(A, b'x' * 2049, data))
         ok, _ = MS.verify(data, armored, os.path.join(self.w.tmp, 'nosigners'), A, MS.NS)
         self.assertFalse(ok)
+
+
+SKFORGE = os.path.join(SUITE, 'skforge.py')
+SK_TYPES = (('sk-ed25519', 'sk-ssh-ed25519@openssh.com'), ('sk-ecdsa', 'sk-ecdsa-sha2-nistp256@openssh.com'))
+SK_APP = 'ssh:test-only'
+
+
+def forge_pub(kind):
+    """The conformance forger's test-only sk public key as a signers line takes it: TYPE-NAME BASE64."""
+    return subprocess.run([sys.executable, '-I', SKFORGE, 'pub', kind, SK_APP], stdout=subprocess.PIPE, check=True, timeout=60).stdout.decode().strip()
+
+
+def forge_sig(kind, ns, flags, data):
+    """The armored SSH signature a security key of that kind makes over DATA when it reports FLAGS (made by the forger, not by the code under test)."""
+    return subprocess.run([sys.executable, '-I', SKFORGE, 'sign', kind, SK_APP, ns, str(flags), '9'], input=data, stdout=subprocess.PIPE, check=True,
+                          timeout=60).stdout
+
+
+def write_sk_keyfile(directory, kind, publine, principal):
+    """An OpenSSH private key file of an sk key, as ssh-keygen -t ed25519-sk writes one (the harness of the owner-signature tests makes it, no device can
+    use it), and KEY.pub beside it: TYPE BASE64 PRINCIPAL."""
+    os.makedirs(directory, exist_ok=True)
+    path = H.sk_stub(directory, 'k', {'type': dict(SK_TYPES)[kind], 'public': publine, 'application': SK_APP})
+    write(path + '.pub', ('%s %s\n' % (publine, principal)).encode())
+    return path
+
+
+class SecurityKeys(unittest.TestCase):
+    """The gate's runner signs on every record, so its key is a software ssh-ed25519 key and nothing else: a trust set lists no security key (sk-ssh-ed25519 or
+    sk-ecdsa-sha2-nistp256), the signing key is not one, and a signature that names one is never a good signature of a record, also when OpenSSH accepts it
+    and a trust set (here a hand-made file the parser never saw) lists the key. The sk keys are the conformance suite's test-only ones."""
+
+    def setUp(self):
+        self.w = World(self, signers=(A,))
+        self.sk = {k: forge_pub(k) for k, _ in SK_TYPES}
+
+    def test_a_trust_set_lists_no_sk_signer(self):
+        f = self.w.trust_files
+        line_a = self.w.signer[A].signers_line()
+        for kind, name in SK_TYPES:
+            for options in ('', ',verify-required', ',no-touch-required', ',valid-before="20991231"'):
+                bad = '%s namespaces="check-record/1"%s %s\n' % (B, options, self.sk[kind])
+                for label, text in (('alone', bad), ('beside a good line', line_a + '\n' + bad), ('before a good line', bad + line_a + '\n'),
+                                    ('with a comment', bad.rstrip('\n') + ' comment\n')):
+                    with self.subTest(kind=kind, options=options, where=label), self.assertRaises(C.TrustError):
+                        C.Trust(dict(f, allowed_signers=text.encode()))
+        for other in ('ssh-rsa', 'ecdsa-sha2-nistp256', 'ssh-ed25519-cert-v01@openssh.com', 'sk-ssh-ed25519-cert-v01@openssh.com',
+                      'webauthn-sk-ecdsa-sha2-nistp256@openssh.com'):
+            with self.subTest(other=other), self.assertRaises(C.TrustError):
+                C.Trust(dict(f, allowed_signers=('%s namespaces="check-record/1" %s AAAAAAAA\n' % (B, other)).encode()))
+        self.assertEqual(C.Trust(f).signers[A], {line_a.split()[-1]})                      # the good set still loads
+
+    def test_a_trust_set_on_disk_with_an_sk_signer_is_refused(self):
+        d = os.path.join(self.w.tmp, 'trust-sk')
+        for k, v in dict(self.w.trust_files, allowed_signers=('%s namespaces="check-record/1" %s\n' % (B, self.sk['sk-ed25519'])).encode()).items():
+            write(os.path.join(d, k), v)
+        with self.assertRaises(C.TrustError):
+            C.Trust.from_dir(d)
+
+    def test_the_signing_key_is_no_sk_key(self):
+        for kind, name in SK_TYPES:
+            path = write_sk_keyfile(os.path.join(self.w.tmp, 'sk', kind), kind, self.sk[kind], B)
+            with self.subTest(kind), self.assertRaises(C.UsageError) as c:
+                C.Signer(path)
+            self.assertIn('ssh-ed25519 KEY PRINCIPAL', str(c.exception))
+
+    def test_an_sk_private_key_under_a_pub_that_says_ed25519_never_signs(self):
+        """The .pub is only what the file beside the key says: the key file itself is read for its type, and the key tool is not started for an sk key."""
+        for kind, name in SK_TYPES:
+            path = write_sk_keyfile(os.path.join(self.w.tmp, 'lie', kind), kind, self.sk[kind], A)
+            shutil.copy(self.w.keyfile[A] + '.pub', path + '.pub')
+            s = C.Signer(path)                                                            # the claim of the .pub is a good ed25519 public key
+            with self.subTest(kind):
+                with self.assertRaises(MS.SignError) as c:
+                    s.sign(b'{"a":1}')
+                self.assertIn(name, str(c.exception))
+                with self.assertRaises(C.UsageError):
+                    s.probe()
+
+    def test_a_signature_of_a_security_key_is_no_signature_of_a_record(self):
+        data = b'{"a":1}'
+        t = C.Trust(self.w.trust_files)
+        self.addCleanup(t.close)
+        for kind, name in SK_TYPES:
+            for flags in (0x01, 0x05):
+                sig = forge_sig(kind, 'check-record/1', flags, data)
+                self.assertIsNotNone(t.verify_sig(A, sig, data), (kind, flags))              # no listed key made it
+        # a trust set that lists the sk key without the parser having seen it (the file read by the key tool is edited after the parse)
+        path = t.signers_file()
+        with open(path, 'ab') as f:
+            for kind, name in SK_TYPES:
+                f.write(('%s namespaces="check-record/1" %s\n' % (A, self.sk[kind])).encode())
+        for kind, name in SK_TYPES:
+            sig = forge_sig(kind, 'check-record/1', 0x05, data)
+            ctl = os.path.join(self.w.tmp, 'ctl.sig')
+            write(ctl, sig)
+            r = subprocess.run(['ssh-keygen', '-Y', 'verify', '-n', 'check-record/1', '-I', A, '-f', path, '-s', ctl], input=data, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, env=tool_env(), timeout=60)
+            self.assertEqual(r.returncode, 0, ('the control: OpenSSH accepts the forged signature', kind, r.stderr))
+            why = t.verify_sig(A, sig, data)
+            self.assertIsNotNone(why, kind)
+            self.assertIn('not an ssh-ed25519 one (%s)' % name, why)
+        self.assertIsNone(t.verify_sig(A, self.w.signer[A].sign(data).encode(), data))        # the software key of the same trust set still verifies
+
+    def test_a_record_signed_by_a_security_key_is_invalid(self):
+        w = self.w
+        key, out = w.run('pass')
+        name = '0001.pass.json'
+        data = w.load(key, name)
+        write(os.path.join(w.ledger[A].keydir(key), name + '.sig'), forge_sig('sk-ed25519', 'check-record/1', 0x05, data))
+        w.both(key, 'invalid')                                                               # the library's verdict is the reference verifier's
+        res = w.mine(key)
+        self.assertTrue(any('signature' in line or 'principal' in line for line in res.lines()), res.lines())
 
 
 class StoredObjects(unittest.TestCase):

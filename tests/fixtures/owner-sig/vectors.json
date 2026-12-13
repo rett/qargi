@@ -1,0 +1,405 @@
+{
+ "applications": {
+  "grant": "ssh:qargi-grant",
+  "owner": "ssh:qargi-owner"
+ },
+ "keys": {
+  "ed-owner": {
+   "application": null,
+   "public": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBxYs7FWJgpdt6XOpb97lFOGyevkXxQq5JaPPFavEUh5",
+   "type": "ssh-ed25519"
+  },
+  "ske-grant": {
+   "application": "ssh:qargi-grant",
+   "public": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPeAJjsCD7TpExWQk2B/qNfgmWNEAfo8tHgsL7L3irP5AAAAD3NzaDpxYXJnaS1ncmFudA==",
+   "type": "sk-ssh-ed25519@openssh.com"
+  },
+  "ske-owner": {
+   "application": "ssh:qargi-owner",
+   "public": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIK+hekCk4Oto75s9NFXpfEpxpQESOOHotGJWBE362OzIAAAAD3NzaDpxYXJnaS1vd25lcg==",
+   "type": "sk-ssh-ed25519@openssh.com"
+  },
+  "skp-grant": {
+   "application": "ssh:qargi-grant",
+   "public": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB9VDvLhOnZy9o0NhZogkp47xON2k+BdpRwYR7JPURIhlxrYOxwHwam19Xj3G9WcgBEvt84nhFzvVkUCzEpk/xkAAAAPc3NoOnFhcmdpLWdyYW50",
+   "type": "sk-ecdsa-sha2-nistp256@openssh.com"
+  },
+  "skp-owner": {
+   "application": "ssh:qargi-owner",
+   "public": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBNJjHIquA/Tdz5zfIJA9mQXLOJrNOAldaiCupMTHkBy9PEg5KXvzof++lR/gJUACA6F5zDt/1klkuDBIPI4mi48AAAAPc3NoOnFhcmdpLW93bmVy",
+   "type": "sk-ecdsa-sha2-nistp256@openssh.com"
+  }
+ },
+ "made_by": "tests/sk_forge.py",
+ "message": "qargi owner signature test vector\nthe bytes every vector signs\n",
+ "principal": "owner@test.invalid",
+ "schema": "qargi.owner-sig-vectors/1",
+ "vectors": [
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgr6F6QK\nTg62jvmz00Vel8SnGlARI44ei0YlYETfrY7MgAAAAPc3NoOnFhcmdpLW93bmVyAAAAA2dp\ndAAAAAAAAAAGc2hhNTEyAAAAZwAAABpzay1zc2gtZWQyNTUxOUBvcGVuc3NoLmNvbQAAAE\nCZ0OH4wmq+HtwfXT6ywBLIffVjepH7LxCuOmPAL/4bZURjaRaE1D+H7IvpAaBv6Pzx9t19\nsZeKpDaxD2D5v4MMBQAAAGU=\n-----END SSH SIGNATURE-----\n",
+   "counter": 101,
+   "expect": "accept",
+   "flags": 5,
+   "key": "ske-owner",
+   "name": "ske-owner-git-05",
+   "namespace": "git",
+   "note": "touch and PIN, tag namespace"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgr6F6QK\nTg62jvmz00Vel8SnGlARI44ei0YlYETfrY7MgAAAAPc3NoOnFhcmdpLW93bmVyAAAAFHFh\ncmdpLXJlbGVhc2UtZmlsZS8xAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NT\nE5QG9wZW5zc2guY29tAAAAQNwEbfVVEoV6rKvJ8FkqFE7UomRA6Qzpc/V6IVLc+T3czlT0\n9590g9yJ+zibbmZhhiikyLTLuDDqh/IuCkt+rAUFAAAAZg==\n-----END SSH SIGNATURE-----\n",
+   "counter": 102,
+   "expect": "accept",
+   "flags": 5,
+   "key": "ske-owner",
+   "name": "ske-owner-file-05",
+   "namespace": "qargi-release-file/1",
+   "note": "touch and PIN, release file"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgr6F6QK\nTg62jvmz00Vel8SnGlARI44ei0YlYETfrY7MgAAAAPc3NoOnFhcmdpLW93bmVyAAAAFHFh\ncmdpLXJlbGVhc2UtZmlsZS8xAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NT\nE5QG9wZW5zc2guY29tAAAAQP2qs144joTbbgkR9UVtcwjP2v31fI2y9ZPh9z2b0BnR+s9r\n+2+W9WJSxew8J3ROdltbb8fOeob0MFbGoqHHkwMBAAAAZw==\n-----END SSH SIGNATURE-----\n",
+   "counter": 103,
+   "expect": "sig-flags",
+   "flags": 1,
+   "key": "ske-owner",
+   "name": "ske-owner-file-01",
+   "namespace": "qargi-release-file/1",
+   "note": "touch only, release file: no PIN"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgr6F6QK\nTg62jvmz00Vel8SnGlARI44ei0YlYETfrY7MgAAAAPc3NoOnFhcmdpLW93bmVyAAAAFHFh\ncmdpLXJlbGVhc2UtZmlsZS8xAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NT\nE5QG9wZW5zc2guY29tAAAAQJ08YvFAcHCZvHrfJoFcNe6IAyWJSgmIwvx/KQAXBh0rYaMB\nLpf2mtGAT04XpcOYeSk1NrPbdW3lqj/9lVWQlA4EAAAAaA==\n-----END SSH SIGNATURE-----\n",
+   "counter": 104,
+   "expect": "sig-flags",
+   "flags": 4,
+   "key": "ske-owner",
+   "name": "ske-owner-file-04",
+   "namespace": "qargi-release-file/1",
+   "note": "PIN only, release file: no touch"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgr6F6QK\nTg62jvmz00Vel8SnGlARI44ei0YlYETfrY7MgAAAAPc3NoOnFhcmdpLW93bmVyAAAAFHFh\ncmdpLXJlbGVhc2UtZmlsZS8xAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NT\nE5QG9wZW5zc2guY29tAAAAQLqzBhAEOcrdgeuLOpC7KfMElhFZl0sVJtMymGz3lkHvjmdf\nT/G/BFqudBHhhuMqbzY+FrfGsipWs0jhtru6ZQAAAAAAaQ==\n-----END SSH SIGNATURE-----\n",
+   "counter": 105,
+   "expect": "sig-flags",
+   "flags": 0,
+   "key": "ske-owner",
+   "name": "ske-owner-file-00",
+   "namespace": "qargi-release-file/1",
+   "note": "no flag, release file"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgr6F6QK\nTg62jvmz00Vel8SnGlARI44ei0YlYETfrY7MgAAAAPc3NoOnFhcmdpLW93bmVyAAAAA2dp\ndAAAAAAAAAAGc2hhNTEyAAAAZwAAABpzay1zc2gtZWQyNTUxOUBvcGVuc3NoLmNvbQAAAE\nATgAKKpt1hzWma2hEGhVTbh0dy8rhTxZcvw9J1bO5rjmXYH4UsDOM2uQIMl4q8QZQvK/OZ\nzprNknDCf3sFHOcMAQAAAGo=\n-----END SSH SIGNATURE-----\n",
+   "counter": 106,
+   "expect": "sig-flags",
+   "flags": 1,
+   "key": "ske-owner",
+   "name": "ske-owner-git-01",
+   "namespace": "git",
+   "note": "touch only, tag namespace: no PIN"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgr6F6QK\nTg62jvmz00Vel8SnGlARI44ei0YlYETfrY7MgAAAAPc3NoOnFhcmdpLW93bmVyAAAAFHFh\ncmdpLXJlbGVhc2UtZmlsZS8xAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NT\nE5QG9wZW5zc2guY29tAAAAQN6jhpAweFetd54es2IWhG5oQH9zEVF13LBuU4E/NkKXZSjZ\n+7MZihFyj8oefmITF2q7D1xXNI0Kk/HG4KGTJwqFAAAAaw==\n-----END SSH SIGNATURE-----\n",
+   "counter": 107,
+   "expect": "accept",
+   "flags": 133,
+   "key": "ske-owner",
+   "name": "ske-owner-file-85",
+   "namespace": "qargi-release-file/1",
+   "note": "touch, PIN and an unrelated high bit (the mask decides)"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAADZ2\nl0AAAAAAAAAAZzaGE1MTIAAAB5AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNz\naC5jb20AAABKAAAAIQDcmFK1ZfFlMGYO1N6FOpdU2th+uhVx4awGL/eEbSQjjQAAACEAk3\nfZXlNpADhqrCOqqd2/S1/ccYw3KPIp6MQ7beX2+8oFAAAAbA==\n-----END SSH SIGNATURE-----\n",
+   "counter": 108,
+   "expect": "accept",
+   "flags": 5,
+   "key": "skp-owner",
+   "name": "skp-owner-git-05",
+   "namespace": "git",
+   "note": "touch and PIN, tag namespace",
+   "r_len": 33,
+   "s_len": 33
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHcAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEgAAAAgezsFxwUaPIs09zdnQzk7UJNCbxa3EC\nP10ftpuDVUX2gAAAAgMattuxXEuGTg7E8e1k1OUKNhu5kI5Nj5irPRqs2W2EEFAAAAbQ==\n-----END SSH SIGNATURE-----\n",
+   "counter": 109,
+   "expect": "accept",
+   "flags": 5,
+   "key": "skp-owner",
+   "name": "skp-owner-file-05",
+   "namespace": "qargi-release-file/1",
+   "note": "touch and PIN, release file",
+   "r_len": 32,
+   "s_len": 32
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHcAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEgAAAAgT6NfJEjGEHRlQtYK2qRi2YhrZLBpvK\ntjTG0mousmAXsAAAAgAZ1l6ZVcstB8IUhYYSIwaMH2wTqu67eozO/PtPqKw2QBAAAAbg==\n-----END SSH SIGNATURE-----\n",
+   "counter": 110,
+   "expect": "sig-flags",
+   "flags": 1,
+   "key": "skp-owner",
+   "name": "skp-owner-file-01",
+   "namespace": "qargi-release-file/1",
+   "note": "touch only, release file: no PIN",
+   "r_len": 32,
+   "s_len": 32
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHgAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAgCuZ3A6ax6VMeB9p7iYuilJaYn7qKa0\n3ZA5omleArOXwAAAAhAMvJZUCkQSvR2GrvzN+TXmFSRD4kOUGuVtBw9u/FjpHcBAAAAG8=\n-----END SSH SIGNATURE-----\n",
+   "counter": 111,
+   "expect": "sig-flags",
+   "flags": 4,
+   "key": "skp-owner",
+   "name": "skp-owner-file-04",
+   "namespace": "qargi-release-file/1",
+   "note": "PIN only, release file: no touch",
+   "r_len": 32,
+   "s_len": 33
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHgAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAhAOoecEx5ulB+TF/LY5ug4JbiZWykBL\nPpmFBUvtUWt6cGAAAAID8w7PT9iT0Yov1T59BBshllZJi3xZlHRw+gIRe7SKD+AAAAAHA=\n-----END SSH SIGNATURE-----\n",
+   "counter": 112,
+   "expect": "sig-flags",
+   "flags": 0,
+   "key": "skp-owner",
+   "name": "skp-owner-file-00",
+   "namespace": "qargi-release-file/1",
+   "note": "no flag, release file",
+   "r_len": 33,
+   "s_len": 32
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAADZ2\nl0AAAAAAAAAAZzaGE1MTIAAAB4AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNz\naC5jb20AAABJAAAAIQDl11gq+DLq0lhg7ZLPaUadB35DWqOHPsOmej/f46gefAAAACBHXU\n6Wh0oOZdVYPVs1+uPt6cIkzxat2nB0ZQPLBdcxnQEAAABx\n-----END SSH SIGNATURE-----\n",
+   "counter": 113,
+   "expect": "sig-flags",
+   "flags": 1,
+   "key": "skp-owner",
+   "name": "skp-owner-git-01",
+   "namespace": "git",
+   "note": "touch only, tag namespace: no PIN",
+   "r_len": 33,
+   "s_len": 32
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHcAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEgAAAAgbvFtb8iAr/r6f0MBeHFdPrSRovJwMG\n0uPkZOwB/Z8XsAAAAgO9vvqv8MY0xQqgj/u8ASU+p9SNlYRiFsdq8mimbAHh2FAAAAcg==\n-----END SSH SIGNATURE-----\n",
+   "counter": 114,
+   "expect": "accept",
+   "flags": 133,
+   "key": "skp-owner",
+   "name": "skp-owner-file-85",
+   "namespace": "qargi-release-file/1",
+   "note": "touch, PIN and an unrelated high bit (the mask decides)",
+   "r_len": 32,
+   "s_len": 32
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAg94AmOw\nIPtOkTFZCTYH+o1+CZY0QB+jy0eCwvsveKs/kAAAAPc3NoOnFhcmdpLWdyYW50AAAADXFh\ncmdpLWdyYW50LzEAAAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3Blbn\nNzaC5jb20AAABAPm8KZOmzfx2zrkEIEr5SWXD9mTYf0eAzTHgEOgdQvnUM3sfszi0eyhKv\nXH+dygxTy+Xg2kx0p+Ix/wbP6/NnDAEAAABz\n-----END SSH SIGNATURE-----\n",
+   "counter": 115,
+   "expect": "accept",
+   "flags": 1,
+   "key": "ske-grant",
+   "name": "ske-grant-grant-01",
+   "namespace": "qargi-grant/1",
+   "note": "touch, grant"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAg94AmOw\nIPtOkTFZCTYH+o1+CZY0QB+jy0eCwvsveKs/kAAAAPc3NoOnFhcmdpLWdyYW50AAAADXFh\ncmdpLWdyYW50LzEAAAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3Blbn\nNzaC5jb20AAABAeoeh7TSzVBB1jlHvGcRs6S1JM3CvfGkFaCy7cHpviffnp6qLMJikUh5J\nor3jqoMJ+YNzxiFVvj5uIhEQsU4yBAUAAAB0\n-----END SSH SIGNATURE-----\n",
+   "counter": 116,
+   "expect": "accept",
+   "flags": 5,
+   "key": "ske-grant",
+   "name": "ske-grant-grant-05",
+   "namespace": "qargi-grant/1",
+   "note": "touch and PIN, grant"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAg94AmOw\nIPtOkTFZCTYH+o1+CZY0QB+jy0eCwvsveKs/kAAAAPc3NoOnFhcmdpLWdyYW50AAAADXFh\ncmdpLWdyYW50LzEAAAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3Blbn\nNzaC5jb20AAABAvMT6tjiEFCmsxSpZP8z86hRRlTMYKLPSvPWMq109EnYFLbaB41Pv/nUc\n/y2SKlCSEAGBgsCU8S/hN8WK10ytCgQAAAB1\n-----END SSH SIGNATURE-----\n",
+   "counter": 117,
+   "expect": "sig-flags",
+   "flags": 4,
+   "key": "ske-grant",
+   "name": "ske-grant-grant-04",
+   "namespace": "qargi-grant/1",
+   "note": "PIN only, grant: no touch"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAg94AmOw\nIPtOkTFZCTYH+o1+CZY0QB+jy0eCwvsveKs/kAAAAPc3NoOnFhcmdpLWdyYW50AAAADXFh\ncmdpLWdyYW50LzEAAAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3Blbn\nNzaC5jb20AAABAo1hpfl1sEV+ZgzPxv+ZyVsLy5KOGqwURyhoGzCUAFMJfe82R4KgPMjyi\ncg6jaU7nWnfgTnXj+CiPYVwBsWs7BgAAAAB2\n-----END SSH SIGNATURE-----\n",
+   "counter": 118,
+   "expect": "sig-flags",
+   "flags": 0,
+   "key": "ske-grant",
+   "name": "ske-grant-grant-00",
+   "namespace": "qargi-grant/1",
+   "note": "no flag, grant"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAg94AmOw\nIPtOkTFZCTYH+o1+CZY0QB+jy0eCwvsveKs/kAAAAPc3NoOnFhcmdpLWdyYW50AAAAFHFh\ncmdpLXJlbGVhc2UtZmlsZS8xAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NT\nE5QG9wZW5zc2guY29tAAAAQA+JTzbqvboYY/789IDcvZ/cmTFYcL/OgsB3HkxkyPldS+tc\nPTvDnnQpvpfUIPxC/+kksXcflY1feFlfld5vCQQFAAAAdw==\n-----END SSH SIGNATURE-----\n",
+   "counter": 119,
+   "expect": "sig-application",
+   "flags": 5,
+   "key": "ske-grant",
+   "name": "ske-grant-file-05",
+   "namespace": "qargi-release-file/1",
+   "note": "the grant credential signing a release file"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEEH1UO8uE6dnL2jQ2FmiCSnjvE43aT4F2lHBhHsk9REiGXGtg7\nHAfBqbX1ePcb1ZyAES+3zieEXO9WRQLMSmT/GQAAAA9zc2g6cWFyZ2ktZ3JhbnQAAAANcW\nFyZ2ktZ3JhbnQvMQAAAAAAAAAGc2hhNTEyAAAAeAAAACJzay1lY2RzYS1zaGEyLW5pc3Rw\nMjU2QG9wZW5zc2guY29tAAAASQAAACEAu3KfW/OhrjXWZmjD05ydPqjNEknHXl+1vhf7nl\n71gWIAAAAgCaNicbtR0CYhmJZywLDIw1tsL146e854nUNHqidH0o0BAAAAeA==\n-----END SSH SIGNATURE-----\n",
+   "counter": 120,
+   "expect": "accept",
+   "flags": 1,
+   "key": "skp-grant",
+   "name": "skp-grant-grant-01",
+   "namespace": "qargi-grant/1",
+   "note": "touch, grant",
+   "r_len": 33,
+   "s_len": 32
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEEH1UO8uE6dnL2jQ2FmiCSnjvE43aT4F2lHBhHsk9REiGXGtg7\nHAfBqbX1ePcb1ZyAES+3zieEXO9WRQLMSmT/GQAAAA9zc2g6cWFyZ2ktZ3JhbnQAAAANcW\nFyZ2ktZ3JhbnQvMQAAAAAAAAAGc2hhNTEyAAAAeQAAACJzay1lY2RzYS1zaGEyLW5pc3Rw\nMjU2QG9wZW5zc2guY29tAAAASgAAACEAmXILONDdKo4s2diljGZUUzicd1EvIMekbTimnv\n8Jg+QAAAAhAOwLykfIiitzXAdxDJ9v+dLigxe7fL49xTrSjHMdOG5vBQAAAHk=\n-----END SSH SIGNATURE-----\n",
+   "counter": 121,
+   "expect": "accept",
+   "flags": 5,
+   "key": "skp-grant",
+   "name": "skp-grant-grant-05",
+   "namespace": "qargi-grant/1",
+   "note": "touch and PIN, grant",
+   "r_len": 33,
+   "s_len": 33
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEEH1UO8uE6dnL2jQ2FmiCSnjvE43aT4F2lHBhHsk9REiGXGtg7\nHAfBqbX1ePcb1ZyAES+3zieEXO9WRQLMSmT/GQAAAA9zc2g6cWFyZ2ktZ3JhbnQAAAANcW\nFyZ2ktZ3JhbnQvMQAAAAAAAAAGc2hhNTEyAAAAeAAAACJzay1lY2RzYS1zaGEyLW5pc3Rw\nMjU2QG9wZW5zc2guY29tAAAASQAAACAlidi8INNQdNXtra3/rqYHF2BotMtXsHL++aUaOv\n4SEwAAACEAkC8isRcOhDKmXArokfySZjXoeGrXu7nAf/mBPkwxYaYEAAAAeg==\n-----END SSH SIGNATURE-----\n",
+   "counter": 122,
+   "expect": "sig-flags",
+   "flags": 4,
+   "key": "skp-grant",
+   "name": "skp-grant-grant-04",
+   "namespace": "qargi-grant/1",
+   "note": "PIN only, grant: no touch",
+   "r_len": 32,
+   "s_len": 33
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEEH1UO8uE6dnL2jQ2FmiCSnjvE43aT4F2lHBhHsk9REiGXGtg7\nHAfBqbX1ePcb1ZyAES+3zieEXO9WRQLMSmT/GQAAAA9zc2g6cWFyZ2ktZ3JhbnQAAAANcW\nFyZ2ktZ3JhbnQvMQAAAAAAAAAGc2hhNTEyAAAAeQAAACJzay1lY2RzYS1zaGEyLW5pc3Rw\nMjU2QG9wZW5zc2guY29tAAAASgAAACEAhfYuZYONHM1NVIhGCS4gaoYihhll2mqR5w5MOC\nJt1uAAAAAhANXOrbtunO2KXPhHKuRZdsQRvdwJ4nBWzMi/ad56CLOAAAAAAHs=\n-----END SSH SIGNATURE-----\n",
+   "counter": 123,
+   "expect": "sig-flags",
+   "flags": 0,
+   "key": "skp-grant",
+   "name": "skp-grant-grant-00",
+   "namespace": "qargi-grant/1",
+   "note": "no flag, grant",
+   "r_len": 33,
+   "s_len": 33
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEEH1UO8uE6dnL2jQ2FmiCSnjvE43aT4F2lHBhHsk9REiGXGtg7\nHAfBqbX1ePcb1ZyAES+3zieEXO9WRQLMSmT/GQAAAA9zc2g6cWFyZ2ktZ3JhbnQAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHgAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAhAMZiodUEjcXGtANLkRFx/lTFgWcNKc\nwR4DIoiHZ3ZW4nAAAAIHAiQxUDTR0QZ381AQK81BDlQ64GxEB2CWMCoeZdHqZkBQAAAHw=\n-----END SSH SIGNATURE-----\n",
+   "counter": 124,
+   "expect": "sig-application",
+   "flags": 5,
+   "key": "skp-grant",
+   "name": "skp-grant-file-05",
+   "namespace": "qargi-release-file/1",
+   "note": "the grant credential signing a release file",
+   "r_len": 33,
+   "s_len": 32
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgHFizsVYmCl23pc6lv3uUU4bJ6+\nRfFCrklo88Vq8RSHkAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQH0Y4szkNVcvyxdCoDr6JMr3VDUIMAya8kS1GrEaC7MnFDakLFi7oH7ll8rk4qYDwz\nJf4+Tijk4DyClhAkRargs=\n-----END SSH SIGNATURE-----\n",
+   "counter": null,
+   "expect": "accept",
+   "flags": null,
+   "key": "ed-owner",
+   "name": "ed-owner-git",
+   "namespace": "git",
+   "note": "software key, tag namespace"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgHFizsVYmCl23pc6lv3uUU4bJ6+\nRfFCrklo88Vq8RSHkAAAAUcWFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAA\nAFMAAAALc3NoLWVkMjU1MTkAAABAcOswCt32PxKM3RYYe9X6+a5quOLTkhmGlQXzosbR8v\nyDRdfienebXpR3vt5dNn81QiagaeeVudECnc+IW8pECQ==\n-----END SSH SIGNATURE-----\n",
+   "counter": null,
+   "expect": "accept",
+   "flags": null,
+   "key": "ed-owner",
+   "name": "ed-owner-file",
+   "namespace": "qargi-release-file/1",
+   "note": "software key, release file"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgHFizsVYmCl23pc6lv3uUU4bJ6+\nRfFCrklo88Vq8RSHkAAAANcWFyZ2ktZ3JhbnQvMQAAAAAAAAAGc2hhNTEyAAAAUwAAAAtz\nc2gtZWQyNTUxOQAAAEBBXu4iWR/WEgrddcRp/BwhAxcSgbcmE0vo0DuDflpcH1r/ojvRas\nv2ofIu+DPGQcitubAP2sy2MIXml2Yf0usP\n-----END SSH SIGNATURE-----\n",
+   "counter": null,
+   "expect": "sig-type",
+   "flags": null,
+   "key": "ed-owner",
+   "name": "ed-owner-grant",
+   "namespace": "qargi-grant/1",
+   "note": "software key, grant: a software key never signs a grant"
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHcAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEgAAAAgcl8qWG7xCkELWMEAr9yovcXr5csD2z\ny6L+ugnvQ4mboAAAAgHg/SUIzUNshkTgrSWExzavp8ZGu+/sZIgEYxCQUIlgcFAAAAgA==\n-----END SSH SIGNATURE-----\n",
+   "counter": 128,
+   "expect": "accept",
+   "flags": 5,
+   "key": "skp-owner",
+   "name": "skp-owner-file-05-r32-s32",
+   "namespace": "qargi-release-file/1",
+   "note": "P-256 integers of lengths r 32, s 32",
+   "r_len": 32,
+   "s_len": 32
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHgAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAgTTytBy42ztlGKHG4lkwZbkMa+zyIUU\ncDhgN5x9LYoywAAAAhAOuu4WHg2IJ1+wzGbn7HQlr8I9M9jseO7cjiUL1FJ0jBBQAAAIE=\n-----END SSH SIGNATURE-----\n",
+   "counter": 129,
+   "expect": "accept",
+   "flags": 5,
+   "key": "skp-owner",
+   "name": "skp-owner-file-05-r32-s33",
+   "namespace": "qargi-release-file/1",
+   "note": "P-256 integers of lengths r 32, s 33",
+   "r_len": 32,
+   "s_len": 33
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHgAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAhANpI16qiI3o0zGnBM//MN2gA0opafn\nq1MiP33rauR0nyAAAAIAUqmvatkttkj42tNFSIMrYh56NfvUMc18hOucowlSAYBQAAAIQ=\n-----END SSH SIGNATURE-----\n",
+   "counter": 132,
+   "expect": "accept",
+   "flags": 5,
+   "key": "skp-owner",
+   "name": "skp-owner-file-05-r33-s32",
+   "namespace": "qargi-release-file/1",
+   "note": "P-256 integers of lengths r 33, s 32",
+   "r_len": 33,
+   "s_len": 32
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHkAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEoAAAAhAKSDjbvA+BqVbWISTVigkj8P7hohBy\nxJHSaIfC3oAQeBAAAAIQD0IxO/NnYC5m2kLDAWKXwzSvJsEOZEbsUxgZcPJas4XQUAAACF\n-----END SSH SIGNATURE-----\n",
+   "counter": 133,
+   "expect": "accept",
+   "flags": 5,
+   "key": "skp-owner",
+   "name": "skp-owner-file-05-r33-s33",
+   "namespace": "qargi-release-file/1",
+   "note": "P-256 integers of lengths r 33, s 33",
+   "r_len": 33,
+   "s_len": 33
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHcAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEgAAAAfWpHV+6G8rucvPNUhvEqmj8ogPwgMxS\ng10xFEbj3yqwAAACEA421FLgHjgz4beJVZmyccXjH81DCaZNHbk7dGwf/fZSkFAAAA7w==\n-----END SSH SIGNATURE-----\n",
+   "counter": 239,
+   "expect": "accept",
+   "flags": 5,
+   "key": "skp-owner",
+   "name": "skp-owner-file-05-r-short",
+   "namespace": "qargi-release-file/1",
+   "note": "P-256 integers of lengths r 31, s 33",
+   "r_len": 31,
+   "s_len": 33
+  },
+  {
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkp\ne/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAAUcW\nFyZ2ktcmVsZWFzZS1maWxlLzEAAAAAAAAABnNoYTUxMgAAAHYAAAAic2stZWNkc2Etc2hh\nMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEcAAAAgBacLAhbtXRkR34H9yN9dSMx9Amhy9Z\neCRxxl7GXfmpYAAAAfCJgQUlFkwqFOyojgksyRi4YBGR/MzWXeupO9K1ls+QUAAAJ2\n-----END SSH SIGNATURE-----\n",
+   "counter": 630,
+   "expect": "accept",
+   "flags": 5,
+   "key": "skp-owner",
+   "name": "skp-owner-file-05-s-short",
+   "namespace": "qargi-release-file/1",
+   "note": "P-256 integers of lengths r 32, s 31",
+   "r_len": 32,
+   "s_len": 31
+  }
+ ]
+}

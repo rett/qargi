@@ -28,6 +28,12 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
   gitleaks       gitleaks, the secret scanner (qargi secret-scan): `ok` with its version, `fail` when it is missing (exit 1, never a warning and never
                  `expected`): a scan that cannot run counts as a failed check, not a skip, and make bootstrap installs it. Some builds print `version is set by build process` for
                  `gitleaks version`; the version is then the package manager's (pacman, dpkg or rpm), else `present, version unknown`, still `ok`.
+  owner-sk       whether the key tool the owner's signatures are verified with (lib/owner_sig.py: the first of /usr/bin/ssh-keygen and /bin/ssh-keygen, never from PATH) verifies
+                 a security-key signature: its OpenSSH version (read from the ssh next to it, ssh-keygen having no version option) and, for each of the two sk types
+                 (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256), a fixed signature of tests/fixtures/owner-sig/vectors.json (copied into lib/owner_sig.py, since an installed copy of the tool has no
+                 tests directory), run through the verifier qargi uses. `ok` when both verify; `expected` when one does not (OpenSSH 8.2 is the first that verifies sk signatures: an owner key
+                 of that type is then refused, and so is the owner's signed tag, file or grant; a known limit of the host, no warning); a warning when the key tool found is not root's
+                 (keygen-unsafe); `unknown` when there is none. Only that: the owner answers are not read.
   bwrap          bwrap (bubblewrap), which the step sandbox of qargi gate runs on (lib/gate_sandbox.py, found as the gate finds it: QARGI_BWRAP, else
                  /usr/bin:/bin): `ok` with its version, a warning when it is missing (make bootstrap installs it).
   sandbox        whether the step sandbox can be set up here, found by probe: bwrap starts the in-namespace helper in the user, mount, pid, net and ipc
@@ -315,6 +321,34 @@ def check_gitleaks():
         return check(name, "fail", "gitleaks is not on PATH: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, "
                      "never a pass or a skip", ["fix: install the package gitleaks (make bootstrap installs it), or put the directory that has it on PATH"])
     return check(name, "ok", "%s (%s)" % (clean(gitleaks_version(path) or "present, version unknown", 40), clean(path, 160)))
+
+
+# ---------------------------------------------------------------------------------------------------------------- owner-sk
+
+def check_owner_sk():
+    """Whether the key tool of the owner's signatures verifies the fixed sk signatures (lib/owner_sig.py sk_probe), with its OpenSSH version. A tool that
+    does not is `expected`, a known limit of the host (the owner's security keys are refused there), as a sandbox that cannot be set up is. Only reads."""
+    import owner_sig as OS
+    name = "owner-sk"
+    fix = ["fix: install OpenSSH 8.2 or newer (make bootstrap installs the distribution's openssh) as /usr/bin/ssh-keygen or /bin/ssh-keygen, owned by root: "
+           "qargi takes the key tool from that fixed list, never from PATH"]
+    try:
+        keygen = OS.system_keygen()
+    except OS.OwnerSigError as e:
+        return check(name, "unknown" if e.code == "keygen-missing" else "warn",
+                     "no usable ssh-keygen for the owner's signatures, so no owner key, security key or not, is verified: %s" % clean(e, 240), fix)
+    version = clean(OS.keygen_version(keygen) or "of an unknown version", 40)
+    try:
+        probes = OS.sk_probe(keygen)
+    except Exception as e:               # noqa: BLE001  (a check that cannot be made is unknown, never an error)
+        return check(name, "unknown", "ssh-keygen %s (%s): the probe failed: %s" % (version, clean(keygen, 160), clean(e.__class__.__name__)))
+    bad = [(t, why) for t, why in probes if why]
+    if not bad:
+        return check(name, "ok", "ssh-keygen %s (%s) verifies an sk-ssh-ed25519 and an sk-ecdsa-sha2-nistp256 signature (the fixed vectors of tests/fixtures/owner-sig)"
+                     % (version, clean(keygen, 160)))
+    types = " or ".join(t for t, _ in bad)
+    return check(name, "expected", "ssh-keygen %s (%s) does not verify the fixed %s signature%s, so an owner key of %s is refused here: %s"
+                 % (version, clean(keygen, 160), types, "s" if len(bad) > 1 else "", types, clean(bad[0][1], 240)), fix)
 
 
 # ---------------------------------------------------------------------------------------------------------------- bwrap, sandbox, sandbox-overlay
@@ -756,7 +790,7 @@ def main(argv):
     if project is False:
         print("qargi doctor: no stored project '%s'" % names[0], file=sys.stderr)
         return 2
-    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_git(), check_gitleaks(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_git(), check_gitleaks(), check_owner_sk(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     warns = sum(1 for c in checks if c["status"] == "warn")
     fails = sum(1 for c in checks if c["status"] == "fail")
     code = 1 if fails or (strict and warns) else 0
