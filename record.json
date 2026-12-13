@@ -1,0 +1,22 @@
+{
+ "purpose": "Managed lead groundwork (r3 section 10/11 M1-M2): qargi paths --json (kind qargi-paths, with network), doctor --managed, lead state export/import, lead migrate-check",
+ "started": "2026-12-13T19:17:53Z",
+ "goal": "Managed lead groundwork (r3 section 10/11 M1-M2): qargi paths --json (kind qargi-paths, with network), doctor --managed, lead state export/import, lead migrate-check",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-13T19:17:53Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-13T19:17:53Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-13T19:17:53Z",
+ "feature": "managed-lead",
+ "project": "qargi"
+}
