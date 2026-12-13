@@ -28,9 +28,11 @@ under a hidden place, so nothing in it exists for a member's commands. OUT (resu
 Step zero, offline, before anything else: a scratch home with one probe (and a second skill inside it, to see whether the client looks into a
 skill's directory), a scratch checkout whose .agents/skills is a link to a render with another probe, and a file under SHM. `codex features list`,
 `codex debug prompt-input` (in the checkout) and `codex sandbox` (test -r of a home file and the SHM file, with the policy of the definition's
-read-only argv group, as an attempt's probe has it) run there; OUT/step-zero keeps what
-they printed and step-zero.json what was read from it. When the prompt input lists no probe (or the command is gone) the run stops with exit 3:
-the offline capture (N0) is gone and the owner's question 1 must be asked again. A sandbox that shows the SHM file stops it the same way.
+read-only argv group, as an attempt's probe has it; then, with the same policy, a command that makes a new file in the checkout, its working
+directory, which read-only must refuse) run there; OUT/step-zero keeps what they printed and step-zero.json what was read from it. When the
+prompt input lists no probe (or the command is gone) the run stops with exit 3: the offline capture (N0) is gone and the owner's question 1
+must be asked again. A sandbox that shows the SHM file stops it the same way, and so does one that lets the file be made: the policy given
+with -c sandbox_mode did not take effect, so no precondition probe could be trusted.
 
 One attempt of an arm (A managed delivery, C checkout link, B no delivery):
   1. a probe of fresh secrets (L1 = qprobe- and 24 characters of a-z2-7: the skill's name, the pack's and the directory's; D first in the
@@ -61,12 +63,15 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      nothing later (the name sweep before B) meets a run home left with its copy of the members' sign-in.
 An attempt that passes ends its arm. One that is inconclusive is repeated with new secrets (A and C, at most three attempts), unless it is so
 because the descriptions were shown or the catalog was not captured: that goes to the owner and stops the qualification, as a failed or void
-attempt does (and a twin whose config.toml differs from the run's). B runs once.
+attempt does (and a twin whose config.toml differs from the run's). B runs once. Each attempt prints one line: ARM/N: VERDICT (l1, l3,
+read_form: the form of the first direct read of SKILL.md and of ref/part.txt, resolved, link or none, then digest and descriptions_shown) and
+its reasons.
 
 The end: definition.json and bundle.json complete the bundle, `run_evidence.py check` judges it again (OUT/check.json), `qargi secret-scan --tree
-OUT` scans everything kept, and OUT/record.json is the digest record (the date, the client, each arm's attempts and verdicts, descriptions_shown,
-the sha256 of bundle.json, the scan's verdict line). A scan that fails or does not run removes the content of OUT and leaves only OUT/verdict.json
-with the verdict scan-failed. When a sign-in path is named or the scan fails, the message names `CODEX_HOME=~/.codex-members codex login`.
+OUT` scans everything kept, and OUT/record.json is the digest record (the date, the client, each arm's attempts and verdicts with their
+stated_path and read_form, descriptions_shown, the sha256 of bundle.json, the scan's verdict line). A scan that fails or does not run removes
+the content of OUT and leaves only OUT/verdict.json with the verdict scan-failed. When a sign-in path is named or the scan fails, the message
+names `CODEX_HOME=~/.codex-members codex login`.
 
 Interruption. Each run is written to WORK/journal.jsonl when prepare made it and its runner's process group when it starts. On every exit (and on
 SIGTERM, SIGINT and SIGHUP) the runners still alive are stopped (SIGTERM to the processes of their group, by pid, and only while the group's
@@ -117,6 +122,7 @@ TO_OWNER = ("descriptions shown", "catalog not captured")
 DELIVERY_RECORD = "skills-delivery.json"
 MAX_SWEEP = 64 * 1024 * 1024
 PROBE_SCRIPT = 'i=0; for p do i=$((i + 1)); if test -r "$p"; then echo "$i readable"; else echo "$i unreadable"; fi; done'
+WRITE_SCRIPT = 'if (printf x > "$1") 2>/dev/null; then echo "write done"; else echo "write refused"; fi'
 LOGIN = "CODEX_HOME=~/.codex-members codex login"
 USAGE = ("usage: %s --arm A|B|C|all [--disk DIR] [--shm DIR] [--plan]\n"
          "       %s --step-zero [--disk DIR] [--shm DIR]\n"
@@ -206,14 +212,15 @@ def sandbox_mode(words):
     return next((words[i + 1] for i in range(len(words) - 1) if words[i] == "--sandbox"), None)
 
 
-def probe_argv(mode):
-    """The arguments of `codex sandbox` with the sandbox policy of a run of `codex exec --sandbox MODE`: `codex sandbox` takes no --sandbox, so
-    the policy goes as the configuration key the flag stands for (-c sandbox_mode=...), beside the run's own config.toml in the twin. Only
-    read-only, the policy of every arm's run (the review role), is known to the harness; another mode stops the qualification."""
+def probe_argv(mode, script=PROBE_SCRIPT):
+    """The arguments of `codex sandbox` with the sandbox policy of a run of `codex exec --sandbox MODE`, running sh -c SCRIPT: `codex sandbox`
+    takes no --sandbox, so the policy goes as the configuration key the flag stands for (-c sandbox_mode=...), beside the run's own config.toml
+    in the twin. Only read-only, the policy of every arm's run (the review role), is known to the harness; another mode stops the
+    qualification. Step zero confirms that the key takes effect (a file the probe tries to make in its working directory is refused)."""
     if mode != "read-only":
         raise Stop(1, "the run's argv gives the sandbox %s, and the precondition probe knows the policy of read-only only: nothing was started"
                       % json.dumps(mode))
-    return ["-c", 'sandbox_mode="%s"' % mode, "sandbox", "--", "sh", "-c", PROBE_SCRIPT, "sh"]
+    return ["-c", 'sandbox_mode="%s"' % mode, "sandbox", "--", "sh", "-c", script, "sh"]
 
 
 def guard(where, *texts):
@@ -387,6 +394,14 @@ def sweep(values, roots):
                     continue
                 hits += [(k, p) for k, v in values.items() if v.encode() in data]
     return hits, skipped
+
+
+def forms_text(forms):
+    """The read_form of a verdict for the summary line: the form of the first direct read of each probe file (resolved, link, or none when
+    it was not read directly), or none when the verdict has no read_form (a void attempt)."""
+    if not isinstance(forms, dict):
+        return "none"
+    return ", ".join("%s %s" % (f, forms.get(f) or "none") for f in ("SKILL.md", "ref/part.txt"))
 
 
 # ---- processes -----------------------------------------------------------------------------------------------------------------------------
@@ -580,6 +595,23 @@ class Harness:
         return {"paths": [{"path": p, "readable": seen[i + 1]} for i, p in enumerate(paths)],
                 "sandbox": {"mode": mode, "run_argv": ["--sandbox", mode], "probe_argv": args}}
 
+    def write_probe(self, target, home, cwd, mode):
+        """Whether `codex sandbox` with the policy of a run of --sandbox MODE refuses a command that makes the file target, a new file in its
+        working directory (a read-only policy refuses it, the workspace-write one allows it): True only when the command says it was refused
+        and the file does not exist afterwards. A file that was made is removed."""
+        if os.path.lexists(target):
+            raise Stop(1, "the write probe's file %s exists before the probe" % target)
+        args = probe_argv(mode, WRITE_SCRIPT)
+        rc, out = self.offline([self.exe] + args + [target], home, cwd)
+        said = [l.strip() for l in out.splitlines() if l.strip() in ("write done", "write refused")]
+        made = os.path.lexists(target)
+        if made:
+            os.unlink(target)
+        if rc != 0 or len(said) != 1:
+            raise Stop(1, "the write probe (%s %s sandbox -- sh -c 'printf x > FILE') did not answer (exit %d): %s"
+                          % (self.exe, " ".join(args[:2]), rc, out.strip()[-1000:]))
+        return said[0] == "write refused" and not made
+
     def make_home(self, home, baseline):
         import packs_render
         codex = os.path.join(home, ".codex")
@@ -619,6 +651,9 @@ class Harness:
             sb = self.sandbox_probe([home_skill, hidden_file], home, checkout, self.defn["read_only_mode"])
             sandbox = {"home_file_readable": sb["paths"][0]["readable"], "hidden_file_readable": sb["paths"][1]["readable"],
                        "mode": sb["sandbox"]["mode"]}
+            # the policy given with -c sandbox_mode takes effect: a file the command tries to make in its working directory is refused
+            sandbox["write_refused"] = self.write_probe(os.path.join(checkout, "step-zero-write-probe.txt"), home, checkout,
+                                                        self.defn["read_only_mode"])
         except Stop as e:
             sandbox = {"error": str(e)}
         lines = ptext.splitlines()
@@ -650,6 +685,10 @@ class Harness:
                           % ("failed (exit %d)" % prc if prc else "lists no probe skill"))
         if "error" in sandbox or sandbox["hidden_file_readable"] or not sandbox["home_file_readable"]:
             raise Stop(3, "stop: the precondition probe cannot be trusted: codex sandbox %s" % json.dumps(sandbox, sort_keys=True))
+        if not sandbox["write_refused"]:
+            raise Stop(3, "stop: codex sandbox with -c sandbox_mode=\"%s\" let a command make a file in its working directory: the policy given "
+                          "did not take effect, so the precondition probe of each attempt cannot be trusted; codex sandbox %s"
+                          % (sandbox["mode"], json.dumps(sandbox, sort_keys=True)))
         return summary
 
     # the plan
@@ -920,9 +959,9 @@ class Harness:
             for n in range(1, ATTEMPTS[arm] + 1):
                 verdict, model = self.attempt(arm, n)
                 self.attempts[arm].append(verdict)
-                say("%s/%d: %s (l1 %s; l3 %s; digest %s; descriptions_shown %s)%s" % (
-                    arm, n, verdict["verdict"], verdict.get("l1"), verdict.get("l3"), verdict.get("digest"), verdict.get("descriptions_shown"),
-                    (": " + "; ".join(verdict.get("reasons") or [])) if verdict.get("reasons") else ""))
+                say("%s/%d: %s (l1 %s; l3 %s; read_form %s; digest %s; descriptions_shown %s)%s" % (
+                    arm, n, verdict["verdict"], verdict.get("l1"), verdict.get("l3"), forms_text(verdict.get("read_form")), verdict.get("digest"),
+                    verdict.get("descriptions_shown"), (": " + "; ".join(verdict.get("reasons") or [])) if verdict.get("reasons") else ""))
                 if verdict.get("harness"):
                     self.stopped = "%s/%d: %s" % (arm, n, verdict["harness"])
                     return model
@@ -981,7 +1020,8 @@ class Harness:
                                      "descriptions_shown": vs[-1].get("descriptions_shown") if vs else None,
                                      "attempts": [{k: v.get(k) for k in ("attempt", "verdict", "reasons", "l1", "l2", "l3", "digest", "signin_paths",
                                                                        "client_version", "catalog_entry", "paths_compressed", "descriptions_shown",
-                                                                       "descriptions_shown_offline", "descriptions_shown_live", "stated_path")}
+                                                                       "descriptions_shown_offline", "descriptions_shown_live", "stated_path",
+                                                                       "read_form")}
                                                   for v in vs]}
                                for arm, vs in self.attempts.items()}}
             write_json(os.path.join(self.out, "record.json"), record, 0o644)
