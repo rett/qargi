@@ -11,12 +11,12 @@
   "since": "2026-12-12T23:37:20Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-13T01:52:39Z",
+ "renewed_at": "2026-12-13T03:24:11Z",
  "finished_at": null,
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 3,
- "updated_at": "2026-12-13T01:52:39Z",
+ "rev": 4,
+ "updated_at": "2026-12-13T03:24:11Z",
  "feature": "secret-scan-holes",
  "project": "qargi"
 }
