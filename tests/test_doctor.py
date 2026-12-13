@@ -1298,6 +1298,332 @@ class Checkout(unittest.TestCase):
         self.assertRegex(r.stdout, r"(?m)^expected: bwrap cannot overlay here \(probe: forced off by QARGI_GATE_TEST_NO_OVERLAY=1")
 
 
+class FakeAgent:
+    """An ssh agent on a Unix socket that answers SSH2_AGENTC_REQUEST_IDENTITIES with the given key blobs, and nothing else."""
+
+    def __init__(self, path, blobs):
+        import socket as S, struct as T, threading
+        self.path, self.T = path, T
+        self.srv = S.socket(S.AF_UNIX, S.SOCK_STREAM)
+        self.srv.bind(path)
+        self.srv.listen(8)
+        self.answer = T.pack(">BI", 12, len(blobs)) + b"".join(T.pack(">I", len(b)) + b + T.pack(">I", 4) + b"test" for b in blobs)
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        while True:
+            try:
+                c, _ = self.srv.accept()
+            except OSError:
+                return
+            with c:
+                try:
+                    if c.recv(5) == self.T.pack(">IB", 1, 11):
+                        c.sendall(self.T.pack(">I", len(self.answer)) + self.answer)
+                except OSError:
+                    pass
+
+    def close(self):
+        self.srv.close()
+
+
+class Managed(unittest.TestCase):
+    """qargi doctor --managed: the forbidden list of lib/paths_doc.py, checked in the process's own environment. A scratch qargi home and home, the
+    system's paths (/dev, /run, /etc/qargi) below a scratch root that the test owns (sysroot, with root_uid the test's own uid), fake files only:
+    no real key, agent or ~/.ssh is touched."""
+    IDS = ["authority-store", "credentials-directory", "owner-keys", "security-key-device", "agent-sockets", "broker-key-agent", "push-credentials",
+           "hosting-login", "cloud-keys", "trusted-signing-keys", "owner-signers-writable"]
+    VARS = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN",
+            "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN", "GITEA_TOKEN", "CHECK_RECORD_KEY", "QARGI_AUTH", "QARGI_CONF", "QARGI_STATE")
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="m.")
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.q, self.home, self.sys, self.repo = (os.path.join(self.t, n) for n in ("q", "h", "s", "r"))
+        for d in (os.path.join(self.q, "config", "projects"), os.path.join(self.q, "state"), self.home, os.path.join(self.sys, "etc", "qargi")):
+            os.makedirs(d)
+        for rel in (("config", "instances.json"), ("config", "agents.json"), ("state", "sessions.json")):
+            with open(os.path.join(self.q, *rel), "w") as f:
+                f.write("{}\n")
+        self.signers = os.path.join(self.sys, "etc", "qargi", "owner_signers")
+        with open(self.signers, "w") as f:
+            f.write("# no key yet\n")
+        for d in (self.sys, os.path.join(self.sys, "etc"), os.path.join(self.sys, "etc", "qargi")):
+            os.chmod(d, 0o755)
+        os.chmod(self.signers, 0o644)
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        with open(os.path.join(self.q, "config", "projects", "demo.json"), "w") as f:
+            json.dump({"repo": {"path": self.repo}}, f)
+        env = {k: v for k, v in os.environ.items() if k not in self.VARS}
+        env.update(QARGI_HOME=self.q, HOME=self.home, XDG_CONFIG_HOME=os.path.join(self.home, ".config"))
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def keypair(self, path):
+        """A fresh ed25519 key pair made for the test (ssh-keygen), and its public line."""
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", path], check=True, stdin=subprocess.DEVNULL)
+        with open(path + ".pub") as f:
+            return f.read().strip()
+
+    def blob(self, line):
+        import base64
+        return base64.b64decode(line.split()[1])
+
+    def managed(self, *args):
+        """(exit, the checks by id, the text) of doctor --managed, in this process, against the scratch system root."""
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = D.main(["--managed", "--json"] + list(args), sysroot=self.sys, root_uid=os.getuid())
+        doc = json.loads(buf.getvalue())
+        self.assertEqual((doc["exit"], doc["managed"], doc["failures"]), (rc, True, len(doc["failing"])))
+        self.assertEqual([c["name"] for c in doc["checks"]], ["managed:" + i for i in self.IDS])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            D.main(["--managed"] + list(args), sysroot=self.sys, root_uid=os.getuid())
+        return rc, {c["name"][len("managed:"):]: c for c in doc["checks"]}, buf.getvalue()
+
+    def failing(self, *args):
+        rc, checks, text = self.managed(*args)
+        bad = [i for i in self.IDS if checks[i]["status"] == "fail"]
+        self.assertEqual(rc, 1 if bad else 0)
+        if bad:
+            self.assertTrue(text.rstrip().endswith("checks fail: " + ", ".join(bad)), text)
+        return bad, checks, text
+
+    def test_the_clean_case_passes(self):
+        bad, checks, text = self.failing("--project", "demo")
+        self.assertEqual(bad, [], {i: checks[i]["detail"] for i in bad})
+        self.assertEqual({i: c["qualification"] for i, c in checks.items()},
+                         {"authority-store": "R101 check 1", "credentials-directory": "R101 check 1", "owner-keys": None, "security-key-device": None, "agent-sockets": None,
+                          "broker-key-agent": "R101 check 2", "push-credentials": "R101 check 3", "hosting-login": "R101 check 3", "cloud-keys": "R101 check 3",
+                          "trusted-signing-keys": None, "owner-signers-writable": None})
+        self.assertTrue(text.rstrip().endswith("managed: 0 of 11 checks fail"), text)
+        self.assertEqual(self.failing()[0], [], "without a project too")
+
+    def test_the_authority_store_and_the_credentials_directory_fail_when_they_can_be_reached(self):
+        os.makedirs(self.q + "-authority")
+        bad, checks, text = self.failing()
+        self.assertEqual(bad, ["authority-store"])
+        self.assertIn(self.q + "-authority can be reached", checks["authority-store"]["detail"])
+        self.assertIn("fail  managed:authority-store (R101 check 1): ", text)
+        os.rmdir(self.q + "-authority")
+        os.environ["QARGI_AUTH"] = os.path.join(self.t, "auth")
+        os.makedirs(os.environ["QARGI_AUTH"])
+        self.assertEqual(self.failing()[0], ["authority-store"], "QARGI_AUTH names the store (lead-seat R7)")
+        del os.environ["QARGI_AUTH"]
+        os.makedirs(os.path.join(self.q, "config", "credentials"))
+        self.assertEqual(self.failing()[0], ["credentials-directory"])
+
+    def test_an_owner_key_or_a_security_key_stub_in_the_ssh_directory_fails(self):
+        for name in ("id_ed25519", "id_ed25519_sk", "owner_sk"):
+            with self.subTest(name=name):
+                path = os.path.join(self.home, ".ssh", name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    f.write("not a key\n")
+                self.assertEqual(self.failing()[0], ["owner-keys"])
+                os.chmod(path, 0)
+                if not os.access(path, os.R_OK):              # root reads anything: the check is the access
+                    self.assertEqual(self.failing()[0], [], "a stub that cannot be read is not reachable")
+                os.remove(path)
+        with open(os.path.join(self.home, ".ssh", "id_ed25519.pub"), "w") as f:
+            f.write("ssh-ed25519 AAAA test\n")
+        self.assertEqual(self.failing()[0], [], "a public half is no key")
+
+    def test_a_security_key_device_fails(self):
+        dev = os.path.join(self.sys, "dev")
+        os.makedirs(dev)
+        open(os.path.join(dev, "hidraw0"), "w").close()
+        self.assertEqual(self.failing()[0], ["security-key-device"])
+        os.remove(os.path.join(dev, "hidraw0"))
+        os.makedirs(os.path.join(dev, "bus", "usb", "001"))
+        self.assertEqual(self.failing()[0], [], "an empty usb tree holds no device")
+        open(os.path.join(dev, "bus", "usb", "001", "002"), "w").close()
+        self.assertEqual(self.failing()[0], ["security-key-device"])
+
+    def test_an_agent_socket_or_a_variable_that_names_one_fails(self):
+        os.environ["GPG_AGENT_INFO"] = "/nowhere"
+        self.assertEqual(self.failing()[0], ["agent-sockets"])
+        del os.environ["GPG_AGENT_INFO"]
+        d = os.path.join(self.sys, "run", "user", "1000", "gnupg")
+        os.makedirs(d)
+        sock = os.path.join(d, "S.gpg-agent")
+        if len(sock) > 100:
+            self.skipTest("the scratch path is too long for a socket")
+        agent = FakeAgent(sock, [])
+        self.addCleanup(agent.close)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["agent-sockets"])
+        self.assertIn(sock + " accepts a connection", checks["agent-sockets"]["detail"])
+
+    def test_an_agent_that_offers_a_key_of_a_trust_set_fails_broker_key_agent(self):
+        line = self.keypair(os.path.join(self.t, "k", "owner"))
+        sock = os.path.join(self.t, "a.sock")
+        if len(sock) > 100:
+            self.skipTest("the scratch path is too long for a socket")
+        agent = FakeAgent(sock, [self.blob(line)])
+        self.addCleanup(agent.close)
+        os.environ["SSH_AUTH_SOCK"] = sock
+        self.assertEqual(self.failing()[0], ["agent-sockets"], "an agent with a key no trust set lists is only a reachable socket")
+        with open(self.signers, "w") as f:
+            f.write('qargi-owner namespaces="git" %s\n' % line)
+        bad, checks, text = self.failing()
+        self.assertEqual(bad, ["agent-sockets", "broker-key-agent"])
+        self.assertIn("offers a key that %s lists" % self.signers, checks["broker-key-agent"]["detail"])
+        self.assertIn("fail  managed:broker-key-agent (R101 check 2): ", text)
+
+    def test_the_signers_line_of_the_projection_is_a_trust_set(self):
+        line = self.keypair(os.path.join(self.t, "k", "broker"))
+        a, p = os.path.join(self.t, "as"), os.path.join(self.t, "pr")
+        os.makedirs(a)
+        os.makedirs(os.path.join(p, "demo"))
+        with open(os.path.join(a, "demo.json"), "w") as f:
+            json.dump({"mirror": os.path.join(self.t, "mirror"), "clone": self.repo}, f)
+        with open(os.path.join(p, "demo", "projection.json"), "w") as f:
+            json.dump({"signers_line": "qargi-broker namespaces=\"qargi-handoff\" %s" % line}, f)
+        with open(os.path.join(self.q, "config", "projects", "demo.json"), "w") as f:
+            json.dump({"repo": {"path": self.repo}, "marshal": {"seat": {"mode": "managed", "assignment_dir": a, "projection_dir": p}}}, f)
+        sock = os.path.join(self.t, "b.sock")
+        if len(sock) > 100:
+            self.skipTest("the scratch path is too long for a socket")
+        agent = FakeAgent(sock, [self.blob(line)])
+        self.addCleanup(agent.close)
+        os.environ["SSH_AUTH_SOCK"] = sock
+        self.assertEqual(self.failing("--project", "demo")[0], ["agent-sockets", "broker-key-agent"])
+
+    def test_a_push_credential_a_helper_or_a_variable_fails_push_credentials(self):
+        cred = os.path.join(self.home, ".git-credentials")
+        with open(cred, "w") as f:
+            f.write("https://user:token@git.example.org\n")
+        self.assertEqual(self.failing()[0], ["push-credentials"])
+        os.remove(cred)
+        for var in ("GIT_ASKPASS", "GIT_SSH_COMMAND", "SSH_ASKPASS"):
+            with self.subTest(var=var):
+                os.environ[var] = "/bin/true"
+                self.assertEqual(self.failing()[0], ["push-credentials"])
+                del os.environ[var]
+        subprocess.run(["git", "-C", self.repo, "config", "credential.helper", "store"], check=True)
+        bad, checks, _ = self.failing("--project", "demo")
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn("git's configuration names credential.helper", checks["push-credentials"]["detail"])
+        self.assertNotIn("store", checks["push-credentials"]["detail"].replace("credential.helper", ""), "the helper's value is not printed")
+
+    def test_a_hosting_login_fails_whatever_it_can_do(self):
+        hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
+        os.makedirs(os.path.dirname(hosts))
+        with open(hosts, "w") as f:
+            f.write("git.example.org:\n    oauth_token: fake\n")
+        self.assertEqual(self.failing()[0], ["hosting-login"])
+        os.remove(hosts)
+        for var in ("GH_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN"):
+            with self.subTest(var=var):
+                os.environ[var] = "fake-read-only-token"
+                self.assertEqual(self.failing()[0], ["hosting-login"])
+                del os.environ[var]
+
+    def test_the_cloud_clients_logins_fail_cloud_keys(self):
+        os.makedirs(os.path.join(self.home, ".config", "anthropic"))
+        self.assertEqual(self.failing()[0], ["cloud-keys"])
+
+    def test_a_readable_private_key_whose_public_half_a_trust_set_lists_fails(self):
+        key = os.path.join(self.home, ".ssh", "gate")
+        line = self.keypair(key)
+        self.assertEqual(self.failing("--project", "demo")[0], [], "a key that no trust set lists is the lead's own business")
+        os.makedirs(os.path.join(self.repo, ".check-record"))
+        with open(os.path.join(self.repo, ".check-record", "allowed_signers"), "w") as f:
+            f.write('gate@example namespaces="check-record/1" %s\n' % line)
+        bad, checks, _ = self.failing("--project", "demo")
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and its public half is in %s" % (key, os.path.join(self.repo, ".check-record", "allowed_signers")), checks["trusted-signing-keys"]["detail"])
+        # the grantee key below the state root is allowed, unless a trust set lists it too
+        os.remove(key)
+        grantee = os.path.join(self.q, "state", "credentials", "grantee_lead_ed25519")
+        gline = self.keypair(grantee)
+        self.assertEqual(self.failing("--project", "demo")[0], [])
+        with open(self.signers, "a") as f:
+            f.write('qargi-owner namespaces="git" %s\n' % gline)
+        self.assertEqual(self.failing("--project", "demo")[0], ["trusted-signing-keys"])
+
+    def test_a_writable_or_fallback_owner_signers_file_fails(self):
+        os.chmod(self.signers, 0o666)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["owner-signers-writable"])
+        self.assertIn("mode 666", checks["owner-signers-writable"]["detail"])
+        os.chmod(self.signers, 0o644)
+        os.chmod(os.path.join(self.sys, "etc", "qargi"), 0o777)
+        self.assertEqual(self.failing()[0], ["owner-signers-writable"], "a directory above it that others can write")
+        os.chmod(os.path.join(self.sys, "etc", "qargi"), 0o755)
+        os.remove(self.signers)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["owner-signers-writable"])
+        self.assertIn("fallback", checks["owner-signers-writable"]["detail"])
+
+    def test_every_id_at_once_fails_and_the_last_line_names_each(self):
+        os.makedirs(self.q + "-authority")
+        os.makedirs(os.path.join(self.q, "config", "credentials"))
+        os.environ.update(GPG_AGENT_INFO="/x", GH_TOKEN="t", GIT_ASKPASS="/bin/true")
+        os.makedirs(os.path.join(self.home, ".config", "anthropic"))
+        os.chmod(self.signers, 0o666)
+        bad, _, text = self.failing()
+        self.assertEqual(bad, ["authority-store", "credentials-directory", "agent-sockets", "push-credentials", "hosting-login", "cloud-keys", "owner-signers-writable"])
+        self.assertIn("managed: 7 of 11 checks fail: authority-store, credentials-directory, agent-sockets, push-credentials, hosting-login, cloud-keys, owner-signers-writable", text)
+
+    def test_no_credential_file_is_opened(self):
+        """Existence and readability only: the content of a credential file is never opened (an agent is asked for public keys, NAME.pub is read)."""
+        cred = os.path.join(self.home, ".git-credentials")
+        hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
+        key = os.path.join(self.home, ".ssh", "id_ed25519")
+        os.makedirs(os.path.dirname(hosts))
+        for p in (cred, hosts):
+            with open(p, "w") as f:
+                f.write("secret\n")
+        self.keypair(key)
+        opened = []
+        real_open, real_os_open = open, os.open
+
+        def spy_open(f, *a, **k):
+            opened.append(os.fspath(f) if not isinstance(f, int) else f)
+            return real_open(f, *a, **k)
+
+        def spy_os_open(f, *a, **k):
+            opened.append(os.fspath(f))
+            return real_os_open(f, *a, **k)
+        with mock.patch("builtins.open", spy_open), mock.patch("os.open", spy_os_open):
+            bad = self.failing("--project", "demo")[0]
+        self.assertEqual(bad, ["owner-keys", "push-credentials", "hosting-login"])
+        for p in (cred, hosts, key):
+            self.assertNotIn(p, opened)
+        self.assertIn(key + ".pub", opened, "the public half is read to compare it with the trust sets")
+
+    def test_missing_setup_files_are_refused_by_name_and_nothing_is_made(self):
+        os.remove(os.path.join(self.q, "config", "agents.json"))
+        os.remove(os.path.join(self.q, "state", "sessions.json"))
+        before = snapshot(self.q)
+        r = subprocess.run([BIN, "doctor", "--managed"], env=dict(os.environ), capture_output=True, text=True, cwd=self.t)
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertIn("--managed refused: the setup files %s, %s are missing" % (os.path.join(self.q, "config", "agents.json"), os.path.join(self.q, "state", "sessions.json")),
+                      r.stderr)
+        self.assertIn("nothing was checked", r.stderr)
+        self.assertEqual(snapshot(self.q), before, "under --managed the setup makes nothing")
+        empty = os.path.join(self.t, "empty")
+        r = subprocess.run([BIN, "doctor", "--managed", "--json"], env=dict(os.environ, QARGI_HOME=empty), capture_output=True, text=True, cwd=self.t)
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        for name in ("config/instances.json", "config/agents.json", "state/sessions.json"):
+            self.assertIn(os.path.join(empty, name), r.stderr)
+        self.assertFalse(os.path.exists(empty), "nothing was made")
+
+    def test_the_command_line_takes_managed_and_reports_each_id(self):
+        r = subprocess.run([BIN, "doctor", "--managed", "--json"], env=dict(os.environ), capture_output=True, text=True, cwd=self.t)
+        doc = json.loads(r.stdout)
+        self.assertEqual(r.returncode, doc["exit"])
+        self.assertEqual([c["name"] for c in doc["checks"]], ["managed:" + i for i in self.IDS])
+        self.assertEqual(doc["failing"], [c["name"][len("managed:"):] for c in doc["checks"] if c["status"] == "fail"])
+
+
 class Command(Base):
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
         rc, out, err = self.doctor()

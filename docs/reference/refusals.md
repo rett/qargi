@@ -20,7 +20,8 @@ lines only; in `detail` it is a digest of 12 hex digits. A list prints three ite
 its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field
 after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not
 apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that
-could not be asked (the class `marshal-remote`), 77 for a refusal of the lead seat. `notice`
+could not be asked (the class `marshal-remote`) and for a push request whose remote the relay could not ask (the class `seat-push`),
+77 for a refusal of the lead seat. `notice`
 prints `qargi: note [code] ...` and a `next:` line, with no contract line, and exits 0: the verb did its work and names a rule that
 will apply later.
 
@@ -210,6 +211,7 @@ compares them with that page.
 | [`caretaker-not-vacant`](#caretaker-not-vacant) | seat-door | 1 | planned | A caretaker order waits for a vacant seat (R75) |
 | [`host-in-sandbox`](#host-in-sandbox) | seat-door | 1 | planned | qargi host runs only outside every sandbox, with a passed proof (R33, R103) |
 | [`member-sandbox-off`](#member-sandbox-off) | seat-door | 1 | planned | A member is dispatched only into a sandbox (dispatch) |
+| [`push-refused`](#push-refused) | seat-door | 1 | planned | A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107) |
 | [`seat-record-invalid`](#seat-record-invalid) | seat-gate | 77 | planned | The answers file of a seated project is readable and its marker valid (R54) |
 | [`seat-record-missing`](#seat-record-missing) | seat-gate | 77 | planned | A seated project has its assignment file and its projection (R55) |
 | [`records-disagree`](#records-disagree) | seat-gate | 77 | planned | The assignment file and the projection agree on the holder (R56) |
@@ -221,6 +223,7 @@ compares them with that page.
 | [`not-assigned`](#not-assigned) | seat-gate | 77 | planned | A verb of class owner is not run by an assigned lead (R59) |
 | [`caretaker-denied`](#caretaker-denied) | seat-gate | 77 | planned | A caretaker runs no lead verb that writes (R63) |
 | [`gate-error`](#gate-error) | seat-gate | 77 | planned | A gate that cannot answer refuses (R67) |
+| [`push-remote-unreachable`](#push-remote-unreachable) | seat-push | 3 | planned | A push request whose remote the relay could not ask changed nothing and may be tried again (R107) |
 | [`runtime-drift`](#runtime-drift) | state | 1 | live | A run starts on the runtime it was prepared for |
 | [`runtime-signin-expiring`](#runtime-signin-expiring) | state | 1 | live | A member run starts only when its private copy of the sign-in outlasts the run |
 | [`lane-busy`](#lane-busy) | state | 1 | live | A member run that asked for a bounded wait starts only when the lane of its sign-in is free by then |
@@ -1836,6 +1839,15 @@ compares them with that page.
 - Message: `{verb} is refused: the sandbox of the member is off, so the dispatch is refused`
 - Next, for a lead: report it to the owner; do not work round it
 
+### push-refused
+
+- Rule: A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107).
+- Why: the relay pushes for the lead outside every sandbox, so its checks decide what the remote takes; a verb that went on after a refusal would move local branches for a push that never happened.
+- Exit 1, planned.
+- Fields: `verb` (verb), `relay_code` (label), `checks` (label-list).
+- Message: `{verb} is refused: the relay refused the push request ({relay_code}; failed checks: {checks}), so nothing was pushed and nothing local moved`
+- Next, for a lead: read the failed checks, fix what they name and run the verb again, which writes a new request; do not push another way
+
 ## Class seat-gate
 
 ### seat-record-invalid
@@ -1936,6 +1948,17 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `{verb} is refused: the gate of the seat could not answer, so the verb was refused`
 - Next, for a lead: tell the owner: run the verb again, and if it is refused again the gate itself needs a look
+
+## Class seat-push
+
+### push-remote-unreachable
+
+- Rule: A push request whose remote the relay could not ask changed nothing and may be tried again (R107).
+- Why: the relay could not reach the remote, so nothing was pushed; the same command run again writes the same request.
+- Exit 3, planned.
+- Fields: `verb` (verb).
+- Message: `{verb} is refused: the relay could not ask the remote, so nothing was pushed and nothing local moved`
+- Next, for a lead: run the same command again once the remote is reachable; it writes the same request and reads its result
 
 ## Class state
 

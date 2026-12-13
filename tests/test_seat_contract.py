@@ -721,9 +721,10 @@ class Contract(unittest.TestCase):
         self.assertIn("for at most 10 minutes by default", flat[107])
         self.assertIn("4 a push request whose result has not come within the bound (R107)", flat[66])
         self.assertIn("`push-remote-unreachable`", flat[66])
-        # R70 names push-refused; its row comes with the code in the catalogue, whose seat-door codes are the rows of R70
-        self.assertIn("One more exit-1 code comes with the push request: `push-refused`", flat[70])
-        self.assertIn("It joins this table in the change that adds it to the catalogue of refusals, `lib/refusals.json`", flat[70])
+        # R70 has the row of push-refused, now that the catalogue holds the code (its seat-door codes are the rows of R70); the code that
+        # exits 3 is named beside the table, in a class of its own
+        self.assertIn("| `push-refused` | the result of a verb's push request is `refused` (R106, R107) |", blocks[70])
+        self.assertIn("`push-remote-unreachable` (R107), is in the catalogue of refusals, `lib/refusals.json`, in the class `seat-push`", flat[70])
         # R108: six checks, none of which takes a field of the request as evidence
         r108 = flat[108]
         self.assertEqual(re.findall(r"^(\d)\. ([A-Z][\w ]*?)[:,]", blocks[108], re.M),

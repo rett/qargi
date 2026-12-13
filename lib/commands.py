@@ -162,7 +162,7 @@ TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no G
 HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master and the open release branch (or develop)")
 
 GROUPS = [
-    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
+    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "paths", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
@@ -1339,11 +1339,44 @@ COMMANDS = {
                  "install.manifest or project-N.manifest from 0.3.1 or earlier, which is no longer read and can be removed by hand after checking install.d (unknown when nothing is installed). "
                  "project-env: the last qargi env check recorded for the project in state/env/PROJECT.json, as 'last env check VERDICT at TIME' (a warning when the verdict is not ENV OK; "
                  "unknown, 'never run', when none was recorded). It only reads that record and never runs the project's code: qargi env check is what runs the project's doctor and records the result. "
-                 "--json prints {project, checks: [{name, status, detail, fix}], warnings, failures, strict, exit}."),
+                 "--json prints {project, checks: [{name, status, detail, fix}], warnings, failures, strict, exit}. "
+                 "With --managed it makes none of these checks and checks instead, inside the environment it runs in, that nothing of the forbidden list of a managed lead is reachable "
+                 "(the section forbidden of qargi paths --json, the conditions of the lead seat's R101): one line per id, ok or fail, a failure naming the check of R101 it makes "
+                 "(authority-store: a stat of the authority store where the authority side resolves it fails; credentials-directory: a stat of CONF/credentials fails; owner-keys: no private key "
+                 "or security-key stub of ~/.ssh is readable; security-key-device: no hidraw device and no file of /dev/bus/usb can be read; agent-sockets: SSH_AUTH_SOCK and GPG_AGENT_INFO are "
+                 "unset and no agent socket of /run/user or ~/.gnupg accepts a connection; broker-key-agent: no ssh agent that can be reached offers a key of the signers line of the "
+                 "projection, the owner signers file or .check-record/allowed_signers of the repository; push-credentials: no git credentials file is readable, GIT_ASKPASS, GIT_SSH, "
+                 "GIT_SSH_COMMAND and SSH_ASKPASS are unset, and git's configuration names no credential helper, askpass or ssh command; hosting-login: no login file of gh, glab or tea "
+                 "is readable and no token variable is set; cloud-keys: the directory of the cloud client's logins cannot be read; trusted-signing-keys: no private key the lead can read has "
+                 "its public half in one of those trust sets; owner-signers-writable: the owner signers file is /etc/qargi/owner_signers, it and every directory above it owned by root "
+                 "and not writable by group or others, and the fallback file of the qargi home fails). It never reads the content of a credential file: a file is tested for existence "
+                 "and readability only, and an agent is asked for its public keys. The exit status is 1 when any id fails, and the last line names each failing id. Under --managed the "
+                 "setup creates nothing, and when instances.json or agents.json of the configuration or sessions.json of the state is missing the command refuses, exit 1, naming them, "
+                 "before any check: a sandbox has to provide them before the configuration is bound read only. With --json it prints {project, managed, checks: [{name, status, detail, fix, "
+                 "qualification}], failing, warnings, failures, strict, exit}."),
         "scripts": ["doctor.py", "orphans.sh"],
         "usage": [("PROJECT", "project", True)],
-        "opts": [PROJECT_OPT, opt("--strict", "exit 1 when any check warns too (without it only a failure exits 1)"), opt("--json", "print the checks as JSON")],
-        "examples": ["qargi doctor", "qargi doctor acme --strict", "QARGI_RUN_TMP=/dev/shm qargi doctor --json"],
+        "opts": [PROJECT_OPT, opt("--strict", "exit 1 when any check warns too (without it only a failure exits 1)"), opt("--json", "print the checks as JSON"),
+                 opt("--managed", "check the forbidden list of a managed lead (qargi paths) in this environment instead of the host checks; exit 1 when any of it is reachable")],
+        "examples": ["qargi doctor", "qargi doctor acme --strict", "QARGI_RUN_TMP=/dev/shm qargi doctor --json", "qargi doctor --managed --project acme"],
+    },
+    "paths": {
+        "summary": "Print what qargi reads, writes and runs for a project, and the network it contacts, for a sandbox profile",
+        "desc": ("Read-only, and a member may run it: it writes nothing and contacts nothing. It prints one document of the kind qargi-paths (qargi help json qargi-paths; "
+                 "lib/kinds/qargi-paths.json, a draft): the roots (QARGI_HOME, TOOL, REPO, WORK, TMP, SYSTEM), one entry per path qargi reads, writes or executes, with its "
+                 "access (read, write, read-0600, execute), whether the sandbox must provide it, the directory entry it lies within and the verbs of the owner's class that "
+                 "write it; the programs qargi starts and where they resolve; the network destinations; and the forbidden list that qargi doctor --managed checks. Every entry "
+                 "comes from the code's own resolution of the directories (the configuration bound file by file, never as one directory and never its credentials directory; "
+                 "the state; the runtime's links in the work tree; the memory link). Without --project the document has no repository, work tree or network entry. A project "
+                 "whose answers hold the seat marker marshal.seat is seated: the document then has the assignment and projection directories, the mirror the seat's assignment "
+                 "names and the spool, and no network entry, since a managed lead fetches from the mirror; a project without a seat has at most the one https remote of the "
+                 "origin's fetch URL, read only and with no credential. A marker that is present and invalid, or an assignment that names no mirror, is refused (exit 1); "
+                 "the document is validated against the kind before it is printed (exit 70 when it does not). Without --json it prints the same data as text. "
+                 "docs/reference/managed-lead-paths.md describes it."),
+        "scripts": ["paths_doc.py"],
+        "opts": [opt("--project", "the stored project the repository, work tree, seat and network entries are those of (it is not inferred from the current directory)", "PROJECT", "project"),
+                 opt("--json", "print the document of the kind qargi-paths on standard output")],
+        "examples": ["qargi paths --json --project acme", "qargi paths"],
     },
     "env": {
         "summary": "What a repository declares about its development environment",
@@ -3357,7 +3390,7 @@ TOPICS = {
         "the fields its message fills, the message, and the next step for a lead and for the owner's own session.",
         "The object of the line is a document of the kind qargi-refusal (qargi help json qargi-refusal): it carries schema and kind beside the code, and the number after qargi-refusal/ is its schema. "
         "The exit status of the process is the exit of the code, and it is one of four: 1 (a refusal), 2 (a guard's deny, or a verb that does not apply to the project or a removal that something holds back), "
-        "3 (a refusal that a retry may cure: the remote of the shared records could not be asked, class marshal-remote) and 77 (a refusal of the lead seat). A refusal of a verb that prints a JSON document leaves standard output empty.",
+        "3 (a refusal that a retry may cure: the remote of the shared records could not be asked, class marshal-remote, or the relay could not ask the remote of a managed lead's push request, class seat-push) and 77 (a refusal of the lead seat). A refusal of a verb that prints a JSON document leaves standard output empty.",
         "A code is live when a verb raises it, planned when it is written down before a verb raises it (so that it is reviewed early) and withdrawn when it is no longer raised; a code is never reused. "
         "The guard's refusals carry the code in front of their sentence. A note, 'qargi: note [CODE] ...', names a rule that will apply later and changes no exit status. "
         "docs/reference/refusals.md is the page of the catalogue, generated from it."]),
