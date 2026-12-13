@@ -59,6 +59,10 @@ every verb or option that pushes, any command line with `--approved`, `marshal t
 label's is refused, and `local prepare` needs `--base feature/<the label's feature>`. A coordinator may clean any run of its own feature,
 one a stopped predecessor prepared too: the scope is the feature, not the label.
 
+The gate also checks the subcommand of the verbs that dispatch on the word after them: `owner signers` (`status`), `project profile` (`check`),
+`backlog graph` (`check`, `show`, `why`) and `flow plan` (`check`) are allowed for a coordinator with those subcommands only, as the table
+`ACTOR_SUBVERBS` in `lib/commands.py` lists them; the first word after the verb must be one of them, or the command line is refused as an unlisted verb is.
+
 A narrowed verb (`local prepare`, `run`, `verify` and `clean`, `review check`, `feature status` and `verify`) given an option it does not declare in
 `lib/commands.py` is refused too (exit 2), because the verb may read the words after such an option differently than the narrowing does:
 `feature verify --purpose alpha beta` would pass as feature `alpha` and run on `beta`. A few allowed verbs write something small, and are

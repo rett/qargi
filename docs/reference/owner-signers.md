@@ -16,6 +16,13 @@ PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
 - `valid-before` is a calendar date and means 00:00:00 UTC of that day. A key removed from the file is `currently unlisted` whatever its date.
 - Refused, and with it the whole file: `cert-authority`, any other option or an option twice, a key on two lines, non-ASCII or control characters, and a key that is also a key of the marshal, the gate or a render signer.
 
+## The repository variables
+
+The `release` and `owner-trust` workflows of a repository that uses an owner-signed release read two repository variables, as data and never run; [Owner keys](../flow/owner-keys.md) describes how each is set, checked and changed. Only the repository's admins can edit them, and `qargi owner signers status` reads neither.
+
+- `OWNER_SIGNERS`: the text of the signers file (public keys, not a secret), which the workflows verify the owner's tag and bootstrap commit against ([The repository variable OWNER_SIGNERS](../flow/owner-keys.md#the-repository-variable-owner_signers)). A missing, empty or invalid value fails every run (`signers-check`).
+- `OWNER_BOOTSTRAP`: the pins of the bootstrap commits, one full commit id per line (40 lower-case hex digits, 64 in a sha256 repository; blank lines are ignored, unset or empty is no pin). `owner-trust` accepts a pinned commit by its id, whichever key signed it and whether that key is still listed, so that retiring the key that signed the bootstrap does not fail every later run; the commit must still have one parent and add the three trust files and nothing else. A line that is not a full id fails every run (`pins-check`). A signed bootstrap that is not pinned verifies, with a notice (`Pin the owner bootstrap`) that names the id to pin ([Pinning the bootstrap commit](../flow/owner-keys.md#pinning-the-bootstrap-commit)).
+
 ## `qargi owner signers status`
 
 ```
