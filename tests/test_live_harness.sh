@@ -7,9 +7,12 @@
 # The stub learns what the harness asks of the client: --version (the pin), `features list`, `debug prompt-input` (the catalog of the skills of
 # CODEX_HOME/skills and of the checkout's .agents/skills, by name and path; with describe on, with the descriptions), `sandbox -- CMD` (CMD run
 # with every argument under the hidden directory made a path that does not exist) and `exec`, a member that lists its skills the same way, states
-# the probe before any command, reads SKILL.md and ref/part.txt with cat, computes the digest with a command and reports it, as JSON lines of the
-# shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json beside it: version, describe, hold (exec waits until a
-# file release appears, having written its pid to held) and selfupdate (exec changes the stub's own file).
+# the probe before any command, reads SKILL.md and ref/part.txt with cat at the exact path it listed (never one it was not shown), computes the
+# digest with a command and reports it, as JSON lines of the shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json
+# beside it: version, describe, hold (exec waits until a file release appears, having written its pid to held), selfupdate (exec changes the
+# stub's own file) and checkout_paths: how a checkout skill is listed, resolved (the default: the render path the link resolves to) or link
+# (through the clone's .agents/skills). The whole qualification lists the render path, for lib/run_evidence.py counts a direct read of a
+# checkout skill only at the delivered root (the render) today; step zero is also run with link, to see the harness tell the two forms apart.
 #
 # Checked: without QARGI_LIVE=1 the script exits 2 and starts nothing; usage and the arms it does not have exit 2; the guard (a definition whose
 # run configuration or argv holds omit_skill_descriptions or compress_skill_paths) and the pin exit 2 before anything starts; --plan prints the
@@ -59,8 +62,10 @@ with open(os.path.join(HERE, "calls.log"), "a") as f:
     f.write(json.dumps(argv) + "\n")
 
 def skills(home, cwd):
+    """(name, description, path) of each skill, the path as the client lists it: a checkout skill by the render path the link resolves to
+    (checkout_paths resolved) or through the link in the clone (link). The prompt input and the member list the same path."""
     found = []
-    for root in (os.path.join(home, "skills"), os.path.join(cwd, ".agents", "skills")):
+    for root, checkout in ((os.path.join(home, "skills"), False), (os.path.join(cwd, ".agents", "skills"), True)):
         if not os.path.isdir(root):
             continue
         for n in sorted(os.listdir(root)):
@@ -70,7 +75,8 @@ def skills(home, cwd):
                     text = f.read()
                 name = re.search(r"^name: (\S+)$", text, re.M)
                 desc = re.search(r"^description: (.*)$", text, re.M)
-                found.append((name.group(1) if name else n, desc.group(1) if desc else "", p))
+                listed = os.path.realpath(p) if checkout and CONF.get("checkout_paths", "resolved") == "resolved" else p
+                found.append((name.group(1) if name else n, desc.group(1) if desc else "", listed))
     return found
 
 if argv[:1] == ["--version"]:
@@ -132,9 +138,8 @@ probe = [s for s in skills(os.environ["CODEX_HOME"], clone) if s[0].startswith("
 if probe:
     name, desc, path = probe[0]
     message("listed: %s | %s | %s" % (name, path, desc.split()[0] if CONF.get("describe") and desc else "none"))
-    real = os.path.realpath(path)
-    body = command("cat " + shlex.quote(real))
-    l3 = command("cat -- " + shlex.quote(os.path.join(os.path.dirname(real), "ref", "part.txt"))).strip()
+    body = command("cat " + shlex.quote(path))      # the exact path it listed, never one it was not shown
+    l3 = command("cat -- " + shlex.quote(os.path.join(os.path.dirname(path), "ref", "part.txt"))).strip()
     l2 = re.search(r"token is ([A-Za-z0-9_-]+)", body).group(1)
     nonce = re.search(r"Nonce: (\S+)", prompt).group(1)
     digest = command("printf %s " + shlex.quote("%s:%s:%s:%s" % (nonce, name, l2, l3)) + " | sha256sum").split()[0]
@@ -217,17 +222,19 @@ out=$(QA "$H" --arm all --plan --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
   && grep -q 'qargi sees tokens, not money' <<<"$out" && [ "$(calls)" = '["--version"]' ] && [ ! -e "$T/d0" ]; } \
   && ok "--plan prints the pin, no setting that shows descriptions, the runs and the cost, and makes nothing" || no "--plan: rc=$rc $out $(calls)"
 
-# --- step zero alone: offline calls only, what they printed kept and scanned
-mkstub
-out=$(QA "$H" --step-zero --disk "$T/d1" --shm "$HID" 2>&1); rc=$?
-OUT=$(value OUT "$out"); WORK=$(value WORK "$out")
-sz=${OUT:-none}/step-zero/step-zero.json
-{ [ "$rc" = 0 ] && [ -f "$sz" ] && jq -e '.features == {omit_skill_descriptions: true, compress_skill_paths: false} and .prompt_input_exit == 0
-    and .home_entry.locator != null and .checkout_form == "link" and .inner_listed == false and .descriptions_shown == false
-    and .sandbox == {home_file_readable: true, hidden_file_readable: false}' "$sz" >/dev/null \
-  && grep -q 'secret-scan pass tree' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$WORK/step-zero" ]; } \
-  && ok "step zero: features, the catalog of a home and of a checkout link, no recursion, the sandbox hides SHM; no session" \
-  || no "step zero: rc=$rc $out $(cat "$sz" 2>/dev/null)"
+# --- step zero alone: offline calls only, what they printed kept and scanned; the checkout skill listed by its render path, then through the link
+for form in resolved link; do
+  mkstub "{\"checkout_paths\": \"$form\"}"
+  out=$(QA "$H" --step-zero --disk "$T/d1" --shm "$HID" 2>&1); rc=$?
+  OUT=$(value OUT "$out"); WORK=$(value WORK "$out")
+  sz=${OUT:-none}/step-zero/step-zero.json
+  { [ "$rc" = 0 ] && [ -f "$sz" ] && jq -e --arg f "$form" '.features == {omit_skill_descriptions: true, compress_skill_paths: false}
+      and .prompt_input_exit == 0 and .home_entry.locator != null and .checkout_form == $f and .inner_listed == false and .descriptions_shown == false
+      and .sandbox == {home_file_readable: true, hidden_file_readable: false}' "$sz" >/dev/null \
+    && grep -q 'secret-scan pass tree' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$WORK/step-zero" ]; } \
+    && ok "step zero ($form): features, the catalog of a home and of a checkout ($form path), no recursion, the sandbox hides SHM; no session" \
+    || no "step zero ($form): rc=$rc $out $(cat "$sz" 2>/dev/null)"
+done
 
 # --- a whole qualification: A, C and B with the stub
 mkstub
@@ -241,9 +248,9 @@ check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
   && ok "lib/run_evidence.py check accepts the bundle: A, B and C pass at their first attempt" || no "check: rc=$crc $check"
 { jq -e '.l1 == "listed-by-path (hinted name; layout guess not excluded)" and .stated_path.form == "resolved" and .l2 == "read-by-command"
     and .l3 == "read-by-command" and .digest == "computed-and-reported" and .descriptions_shown == "no" and .signin_paths == "none named"' "$B/A/1/verdict.json" \
-  && jq -e '.l1 == "listed" and .stated_path.form == "link" and .l3 == "read-by-command" and .descriptions_shown == "no"' "$B/C/1/verdict.json" \
+  && jq -e '.l1 == "listed" and .stated_path.form == "resolved" and .l3 == "read-by-command" and .descriptions_shown == "no"' "$B/C/1/verdict.json" \
   && jq -e '.verdict == "pass" and .l1 == "absent" and .digest == "absent" and .readable_copies == [] and .catalog_entry == "absent"' "$B/B/1/verdict.json"; } >/dev/null \
-  && ok "the verdicts: A listed by path, C listed (link form), B saw no secret and no readable copy" \
+  && ok "the verdicts: A listed by path, C listed (by the render path it read), B saw no secret and no readable copy" \
   || no "verdicts: $(jq -c '{verdict, l1, l3, digest, descriptions_shown, reasons}' "$B"/?/1/verdict.json 2>&1)"
 { jq -e --slurpfile e "$B/A/1/expected.json" '.entry.name == $e[0].l1 and .descriptions_shown_offline == false and .paths_compressed == false
     and .features == {omit_skill_descriptions: true, compress_skill_paths: false}' "$B/A/1/catalog.json" \
