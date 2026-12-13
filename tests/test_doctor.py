@@ -87,6 +87,7 @@ class Base(unittest.TestCase):
 
     def farm(self, leave_out):
         """A PATH of links to every program of the usual bin directories except those named, so the doctor can run without them."""
+        leave_out = leave_out | {"codex"}  # these paths omit the hermetic client stubs
         d = os.path.join(self.t, "farm-" + "-".join(sorted(leave_out)))
         os.makedirs(d, exist_ok=True)
         for bindir in ("/usr/bin", "/bin"):
@@ -804,6 +805,7 @@ class VerifyEnvironment(Base):
             SE.approved_set("app", decl, "test", state=self.state)
 
     def farm(self, leave_out):
+        leave_out = leave_out | {"codex"}
         d = os.path.join(self.t, "farm")
         os.makedirs(d, exist_ok=True)
         for bindir in ("/usr/bin", "/bin"):
@@ -1210,6 +1212,27 @@ class Checkout(unittest.TestCase):
 
 
 class Command(Base):
+    def test_codex_version_is_an_optional_warning(self):
+        path = self.fakes + os.pathsep + self.farm({"codex"})
+        rc, out, err = self.doctor(PATH=path)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("codex-version", self.lines(out))
+        exe = os.path.join(self.fakes, "codex")
+        script(exe, '#!/bin/sh\n[ "$*" = "--version" ] || exit 2\necho "codex-cli $VERSION_STUB"\n')
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.177.4")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("codex-version", self.lines(out))
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.178.0")
+        self.assertEqual(rc, 0, err)
+        status, line = self.lines(out)["codex-version"]
+        self.assertEqual(status, "warn")
+        self.assertIn("0.178.0", line)
+        self.assertIn("0.177.4", line)
+        rc, out, _ = self.doctor("--json", "--strict", PATH=path, VERSION_STUB="0.176.0")
+        doc = json.loads(out)
+        self.assertEqual((rc, doc["warnings"], doc["failures"]), (1, 1, 0))
+        self.assertIn("0.176.0", next(c["detail"] for c in doc["checks"] if c["name"] == "codex-version"))
+
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
         rc, out, err = self.doctor()
         self.assertEqual(rc, 0, err)

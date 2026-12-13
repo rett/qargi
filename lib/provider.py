@@ -3755,6 +3755,24 @@ def _print_extensions(comp, project):
         print("  none enabled")
 
 
+def codex_version_warning():
+    """Probe only the shipped client, never a command from the library or a project."""
+    try:
+        disp = definition("codex", "local", root=PROVIDERS).get("dispatch")
+    except ProviderError:
+        return None
+    pin = _dict(_dict(disp).get("qualify")).get("client_version")
+    if not isinstance(pin, str) or not QUALIFIED_VERSION.fullmatch(pin) or not disp.get("version_argv") or version_argv_problems(disp):
+        return None
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import codex_version
+    have = codex_version.installed(disp["argv"][0], disp["version_argv"])
+    if have and QUALIFIED_VERSION.fullmatch(have) and have != pin:
+        return "installed codex-cli %s differs from %s qualified for headless member skills" % (have, pin)
+    return None
+
+
 def _show2(name, e, doc, project=None):
     s = doc["surface"]
     comp = compose(name, s, project) if project else None
@@ -3788,6 +3806,10 @@ def _show2(name, e, doc, project=None):
             print("  %-34s %-8s %-30s %s" % (c, cl.get("value"), _backing(name, s, c, cl), cl.get("note", "")))
     if comp and (comp["extensions"] or comp["ignored"]):
         _print_extensions(comp, project)
+    if name == "codex" and e["origin"] == "shipped":
+        warning = codex_version_warning()
+        if warning:
+            print("warn  codex-version: " + warning)
     return 0
 
 

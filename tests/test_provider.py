@@ -3932,6 +3932,32 @@ class VersionAndQualification(unittest.TestCase):
             d["capabilities"] = caps
         return d
 
+    def test_show_warns_only_for_a_different_codex_version_and_keeps_json_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exe = os.path.join(directory, "codex")
+            with open(exe, "w") as f:
+                f.write('#!/bin/sh\necho "$*" >> "$0.calls"\necho\necho "codex-cli $VERSION_STUB"\n')
+            os.chmod(exe, 0o755)
+            env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"])
+
+            def show(name, *args):
+                return subprocess.run([BIN, "provider", "show", name, *args], env=env, capture_output=True, text=True, check=True).stdout
+
+            pin = shipped("codex.json")["dispatch"]["qualify"]["client_version"]
+            for v in ("0.176.0", "0.178.0", pin, "unknown"):
+                env["VERSION_STUB"] = v
+                lines = [line for line in show("codex").splitlines() if line.startswith("warn ")]
+                if v in (pin, "unknown"):
+                    self.assertEqual(lines, [])
+                else:
+                    self.assertEqual(len(lines), 1)
+                    self.assertIn(v, lines[0])
+                    self.assertIn(pin, lines[0])
+            self.assertEqual(json.loads(show("codex", "--json")), shipped("codex.json"))
+            show("claude-code")
+            with open(exe + ".calls") as f:
+                self.assertEqual(f.read().splitlines(), ["--version"] * 4)
+
     def test_codex_asks_its_own_command_for_its_version_pins_it_and_qualifies_the_skills_claim(self):
         cx = shipped("codex.json")
         self.assertEqual(cx["dispatch"]["version_argv"], ["--version"])                     # given to dispatch.argv[0]: codex --version
