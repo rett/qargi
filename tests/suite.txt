@@ -79,6 +79,7 @@ full | par | 300 | 17 | bash tests/test_prompt.sh
 # reduced-concurrency TrimmedExpansions passed in 5.18s. Isolate both guard selections from the pool.
 full | serial | 390 | 127 | python3 tests/test_guard.py | lib/guard.py lib/packs_mcp.py
 fast | serial | 300 | 15 | python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts SubprocessContract McpTools | lib/guard.py lib/packs_mcp.py lib/packs_check.py
+fast | par | 300 | 8 | python3 tests/test_guard_grant.py | lib/guard.py tests/test_guard.py tests/hermetic.py
 # Checkpoint2 8a7a675: agent alone timed out at 678s without assertion failures (137 steps passed);
 # its agent code/test match 408b8ae's passing lead DONE (440.82s). Serial scheduling mitigates
 # contention with a longer serial tail; this establishes neither a root cause nor a performance guarantee.
@@ -102,14 +103,14 @@ fast | par | 300 | 8 | bash tests/test_changelog_renumber.sh | lib/changelog*.sh
 fast | par | 300 | 4 | bash tests/test_verify_env.sh
 full | par | 700 | 105 | bash tests/test_release_preflight.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 30 | bash tests/test_release_publish.sh | lib/release*.sh lib/release*.py
-fast | par | 300 | 22 | bash tests/test_release_gh.sh | lib/release*.sh lib/release*.py
+fast | par | 300 | 22 | bash tests/test_release_gh.sh | lib/release*.sh lib/release*.py lib/owner_sig.py tests/owner_sig_harness.py
 full | par | 300 | 32 | bash tests/test_release_ci.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 fast | par | 300 | 9 | bash tests/test_release_ci_owner.sh | .github/scripts/* .github/workflows/release.yml .github/workflows/owner-trust.yml lib/owner_sig.py lib/changelog_section.sh tests/conformance/check-record/verify-record.py tests/conformance/check-record/skforge.py
 full | par | 300 | 102 | bash tests/test_release_push_dest.sh | lib/release*.sh lib/release*.py lib/feature.sh lib/gitflow.sh
 full | par | 300 | 30 | bash tests/test_release_checks.sh | lib/release*.sh lib/release*.py
 full | par | 300 | 32 | bash tests/test_release_unrelated.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 500 | 59 | bash tests/test_release_master_merge.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
-full | par | 500 | 140 | bash tests/test_release_tag_sign.sh | lib/release*.sh lib/release*.py lib/gitflow.sh lib/owner_sig.py tests/owner_sig_harness.py
+full | par | 500 | 204 | bash tests/test_release_tag_sign.sh | lib/release*.sh lib/release*.py lib/gitflow.sh lib/owner_sig.py tests/owner_sig_harness.py
 full | par | 300 | 9 | bash tests/test_release_snapshot_cycle.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 1100 | 180 | bash tests/test_release_cut.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 600 | 260 | bash tests/test_release_fix_record.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
@@ -221,7 +222,7 @@ full | par | 744 | 197 | bash tests/test_marshal_refs.sh | lib/marshal*.sh lib/m
 full | par | 1476 | 304 | bash tests/test_marshal_sign.sh main | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 27 | bash tests/test_marshal_sign.sh review-a | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 51 | bash tests/test_marshal_sign.sh review-b | lib/marshal*.sh lib/marshal*.py
-fast | par | 300 | 5 | python3 tests/test_marshal_sign_unit.py | lib/marshal*.sh lib/marshal*.py
+fast | par | 300 | 13 | python3 tests/test_marshal_sign_unit.py | lib/marshal*.sh lib/marshal*.py tests/conformance/check-record/skforge.py tests/owner_sig_harness.py lib/owner_sig.py
 # Owner signatures (lib/owner_sig.py): signers file location and safe read, grammar, namespace policy, the SSHSIG wire parser of the three owner key
 # types against the fixed vectors of tests/sk_forge.py, with the real ssh-keygen: 0.6s on this host (not the reference machine); budget ceil(0.6 * 1.10) = 1s.
 fast | par | 300 | 1 | python3 tests/test_owner_sig.py | lib/owner_sig.py tests/sk_forge.py tests/fixtures/owner-sig/*
@@ -340,7 +341,7 @@ full | par | 400 | 60 | bash tests/test_expect_tree.sh | lib/feature.sh lib/gitf
 # check-record/1, the exact-tree gate (docs/flow/gate.md): the sandbox and the record refs (a few seconds each), then the library, the independent verifier and the verbs, then the conformance suite (tests/conformance/check-record) against bin/qargi gate, one step for each group of fixtures; budgets measured at -j 4 on eight CPUs.
 fast | par | 300 | 5 | python3 tests/test_gate_sandbox.py | lib/gate_sandbox.py lib/doctor.py
 fast | par | 300 | 9 | python3 tests/test_gate_refs.py | lib/gate_refs.py lib/check_record.py
-full | par | 300 | 29 | python3 tests/test_check_record.py | lib/check_record.py lib/marshal_sign.py
+full | par | 300 | 35 | python3 tests/test_check_record.py | lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/skforge.py tests/owner_sig_harness.py lib/owner_sig.py
 full | par | 300 | 90 | python3 tests/test_check_record_verifier.py | tests/conformance/check-record/verify-record.py tests/conformance/check-record/keys/* tests/conformance/check-record/skforge.py lib/owner_sig.py tests/fixtures/owner-sig/*
 full | par | 300 | 16 | bash tests/test_gate.sh | lib/gate*.py lib/check_record.py lib/commands.py bin/qargi lib/guard.py
 # The conformance suite, one full-tier step for each group (its fixtures need bwrap and user namespaces; a sandbox fixture that is skipped where bwrap passes its probe fails the step), then the run against a second implementation, which skips and passes while GATE_SECOND_IMPL is unset.
