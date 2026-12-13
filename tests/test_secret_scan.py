@@ -415,6 +415,44 @@ class Scan(Base):
             os.chmod(locked_file, 0o644)
             os.chmod(locked_dir, 0o755)
 
+    def test_a_file_gitleaks_dir_passes_over_unread_fails_the_tree(self):
+        """The case of review M1: gitleaks dir passes over a file it can read, at debug level and with exit 0, when the first bytes of a
+        chunk it reads before any newline are those of an application type (a PDF, a zip, a gzip, ...), whatever the file's name, and when
+        its name holds one an archive format claims (.tar, .zip, .gz, ... anywhere in it), so a key in a text file that starts like a PDF
+        gave a pass. The tree now fails without a scan and names the file; the scan of the commit that holds the same files reads them as
+        text and finds every key. A clean tree passes, and so does one whose magic bytes come after a newline (gitleaks reads that file)."""
+        tree = os.path.join(self.t, "tree")
+        self.put("plain.txt", b"plain\n", where=tree)
+        self.put("later.txt", b"plain\n%PDF-1.4\nPK\x03\x04\n\x1f\x8b\x08\n", where=tree)
+        r = self.run_cli("--tree", tree)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass tree, 0 allowed"), r.stderr)
+        cases = (("pdf.txt", b"%PDF-1.4\n", "its first bytes are those of application/pdf"),
+                 ("zip.txt", b"PK\x03\x04\n", "its first bytes are those of application/zip"),
+                 ("gzip.txt", b"\x1f\x8b\x08\n", "its first bytes are those of application/gzip"),
+                 ("notes.target.txt", b"notes\n", "its name holds .tar"),
+                 ("long.txt", b"a" * (S.CHUNK + S.PEEK) + b"%PDF-1.4\n",
+                  "its bytes at %d, where gitleaks reads a chunk before any newline, are those of application/pdf" % (S.CHUNK + S.PEEK)))
+        for name, head, why in cases:
+            path = self.put(name, head + ('api_key = "%s"\n' % api_value()).encode(), where=tree)
+            r = self.run_cli("--tree", tree)
+            self.assertEqual((r.returncode, r.stdout.splitlines()[-1]),
+                             (1, "secret-scan fail: %s is a file gitleaks dir passes over unread with no error (%s), so the tree would not be "
+                                 "scanned whole; nothing was scanned (the scan of commits, --range or --commit, reads it as text)" % (path, why)), name)
+            res = S.scan(self.repo, tree=tree)
+            self.assertEqual((res.status, res.findings), ("fail", []), name)
+            os.remove(path)
+            self.put(name, head + ('api_key = "%s"\n' % api_value()).encode())
+        head = self.commit("keys in files gitleaks dir passes over")
+        r = self.run_cli("--commit", head)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        last = r.stdout.splitlines()[-1]
+        self.assertIn(" %d not allowed: " % len(cases), last)
+        for name, _, _ in cases:
+            self.assertIn("generic-api-key %s %s " % (name, head), last)
+        self.assertEqual(S._passed_over(tree), None)
+        self.put("empty.tar", b"", where=tree)
+        self.assertEqual(S._passed_over(tree), None, "an empty file holds nothing to scan")
+
     def test_what_only_a_merge_commit_adds_is_scanned(self):
         """The case of the sign-off review: base, a feat and a task branch, a --no-ff --no-commit merge of task into feat with a key added before
         the merge commit is made. git log -p shows no diff for a merge, so the range and the commit passed; the remerge diff shows the key. So
