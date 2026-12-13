@@ -925,13 +925,21 @@ class Contract(unittest.TestCase):
         before, remote = r108.split("8. Remote.", 1)
         self.assertNotIn("until publication of the final result", remote)
         self.assertIn("It keeps the attempt record for as long as the project's mirror exists", remote)
-        self.assertIn("Once it publishes a final result for an attempted push, the relay adds the final `state` "
-                      "(`pushed` or `refused`), `code` and `written_at` to the attempt record under the same lock", remote)
+        self.assertIn("For an attempted push, the relay first writes the final `state` (`pushed` or `refused`), `code` "
+                      "and `written_at` to the durable attempt record under the per-id lock. "
+                      "Only then does it publish the result, still under the lock", remote)
+        self.assertIn("If the relay crashes between the two writes, the next retry re-publishes the kept final state "
+                      "and never returns to step 1", remote)
         replay, recovery = before.split("If the attempt record has no final state", 1)
-        self.assertIn("If the relay collects an id with no result but finds a final state in the project's attempt "
-                      "record, it re-publishes that state without any check", replay)
-        self.assertIn("It reports `pushed` with the recorded updates or `refused` with the same code, "
-                      "logs the re-publication and stops", replay)
+        self.assertIn("If the relay finds no final result for an id but finds a final state in the project's attempt "
+                      "record, it re-publishes that state without repeating any check", replay)
+        self.assertIn("It reports `pushed` with the recorded updates or `refused` with the same code", replay)
+        self.assertIn("It uses a fresh (`written_at`, `by`) pair as R106 requires and rebuilds `checks` to match the kept "
+                      "state and code (R107)", replay)
+        self.assertIn("For `pushed` there is no `ok: false` entry", replay)
+        self.assertIn("For `refused` there is exactly one `ok: false` entry under the code's check id, "
+                      "with the code as `reason`", replay)
+        self.assertIn("logs the re-publication and stops", replay)
         self.assertLess(recovery.index("compares the live remote refs"), recovery.index("1. Seat."))
 
     def test_recovery_requires_an_attempt_and_precedes_intake(self):
@@ -1990,10 +1998,13 @@ class Seat(unittest.TestCase):
         project, epoch or tx is not the seat record's with exit 1 and content-invalid (R32), does the same while the seat is
         not held by a lead, and appends its audit line either way; the relay's own conformance shows the rest, by a request for each row of
         the policy and a request whose scan and gate fields name a range and a record that do not exist. A final result
-        stops work under the lock. The relay durably records id and updates under the lock before pushing. It keeps the
-        record with the published state, code and written_at for the life of the project's mirror. After result removal,
-        even if the seat and refs have changed, it re-publishes pushed or the same refusal code without checks and logs
-        the re-publication. With no final state, the seat changed and every ref at new, it recovers pushed before intake
+        stops work under the lock. The relay durably records id and updates under the lock before pushing. Under the
+        same lock it records final state, code and written_at before publication and keeps the record for the life of
+        the project's mirror. After a crash between those writes or after result removal, even if the seat and refs
+        have changed, it re-publishes pushed or the same refusal code without repeating checks and logs the replay.
+        Each replay has a fresh (written_at, by) pair. Its checks show no failure for pushed or exactly one failure
+        for refused under the kept code's check id.
+        With no final state, the seat changed and every ref at new, it recovers pushed before intake
         without pushing again. With no attempt, matching refs do not suffice.
         The scan uses only the authority side's allowlist and covers commits on
         the mirror's develop absent from the remote. Only pass with exit 0 passes. A finding outside the allowlist gives
