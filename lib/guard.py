@@ -253,6 +253,13 @@ Render gate state: the render gate (lib/render_gate.py) keeps its private key (S
   variables, recursive readers and searches, among them a search that starts at render-gate/ or at a directory above it while the gate's state is there (the
   state, the home directory). Unlike media/, the directory above it is the state itself, so a word with a variable after the state (STATE/$X) is not refused
   for it. The renders in render/ stay readable, and ls, stat and test of the gate's state, and cd into render-gate/ (not below it), stay allowed.
+Owner key files: the owner's keys lie outside qargi's directories, so they are found by what names them (design section 4, reads of owner key stubs):
+  the file release.sign.key of each project's answers names (a ~/ read in HOME and in the account's home), the directory of the first sitting
+  (~/owner-keys, docs/flow/owner-keys-sitting.md) and, wherever it lies, a file named as that page names the handle files (qargi-owner-*, not its .pub; only
+  a file that is there, so the name as text is no read). A read of one is refused as a read below media/judge is, with its own reason (OwnerKeyed): the same
+  words, links, variables, globs, recursive readers and searches; a recursive reader or a search of a directory that holds a handle file by that name is
+  refused too (one level: a handle file of another name deeper down is not seen). The key of `release sign-tag --key FILE` is recorded nowhere: a file of
+  another name in another directory is not seen. A security key's handle file is of no use without the device; a software key is passphrase-encrypted.
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
@@ -4370,10 +4377,20 @@ def below_key_dir(full):
     return any(full == d and has_key_file(d) for d in key_dirs())
 
 
+class _StubNames:
+    """The plain entries named as an owner's handle file (OWNER_STUB, not a .pub), as keep of glob_walk takes a set of names: `cat DIR/qargi-owner-*` finds them."""
+    def __contains__(self, n):
+        return n.startswith(OWNER_STUB) and not n.endswith(".pub")
+
+
+STUB_NAMES = _StubNames()
+
+
 def near_key(real, linked=False):
     """keep of glob_walk for the key checks: every plain entry of a credentials directory or of a directory above one (one of them can be the key, the directory
-    that holds it or one above it), none elsewhere (a plain entry there is no key and holds none; a link there is followed)."""
-    return True if any(inside(d, real) for d in key_dirs()) or near_sealed(real) else None
+    that holds it or one above it); elsewhere only the entries named as an owner's handle file (STUB_NAMES: a plain entry there is no other key and holds none;
+    a link there is followed)."""
+    return True if any(inside(d, real) for d in key_dirs()) or near_sealed(real) else STUB_NAMES
 
 
 def has_key_file(d):
@@ -4465,13 +4482,95 @@ class GateKeyed(Gated):
     FILE = True
 
 
+class OwnerKeyed(Sealed):
+    """A word that reads an owner key file: the private key file a project's answers name (release.sign.key, a software key or a security key's handle file),
+    the directory of the first sitting (~/owner-keys, docs/flow/owner-keys-sitting.md) or a file named as that page names the handle files (qargi-owner-*, not
+    its .pub), wherever it lies (owner_stub)."""
+    WHAT = ("would read an owner key file (the key file release.sign.key of a project's answers names, the directory of the first sitting ~/owner-keys, or a "
+            "security key's handle file named qargi-owner-*), or names a path there the guard cannot read to the end; only the owner signs, at their own terminal "
+            "(a passphrase-encrypted software key read by a member can be guessed offline): report in your task output what you need")
+    FILE = True
+    PARENT = False                     # the directory above is any directory (the home itself for ~/owner-keys): a search there is refused only while the key is there (holds_sealed)
+
+
+class OwnerKeyDir(OwnerKeyed):
+    """A word that reads below the directory of the first sitting (~/owner-keys): the handle files, the public halves and what a recovery wrote."""
+    FILE = False
+
+
+OWNER_STUB = "qargi-owner-"                                 # the name the first sitting gives the owner's handle files (qargi-owner-1, qargi-owner-2), their public halves end in .pub
+OWNER_SITTING = "owner-keys"                                # the directory of the first sitting, below the home
+
+
+def owner_homes():
+    """The home directories a ~/ of the owner's answers and the sitting's ~/owner-keys are read in: HOME, and the home of this user's account entry."""
+    homes = {os.path.expanduser("~")}
+    try:
+        import pwd
+        homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError):
+        pass
+    return {h for h in homes if h and h.startswith("/")}
+
+
+def owner_key_files(P=None):
+    """The real paths of the owner key files the project answers name, release.sign.key of each answers file in every configuration directory (conf_dirs),
+    ~/ read in each of owner_homes(). The key of `release sign-tag --key FILE` is given at the owner's terminal and recorded nowhere: owner_stub and the
+    sitting's directory are what name it."""
+    if P is None:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import paths as P
+    out = set()
+    homes = owner_homes()
+    for c in conf_dirs(P, os.path.expanduser("~")):
+        d = os.path.join(c, "projects")
+        try:
+            names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+        except OSError:
+            continue
+        for n in names:
+            tick()
+            try:
+                with open(os.path.join(d, n), encoding="utf-8") as f:
+                    doc = json.load(f)
+            except (OSError, ValueError):
+                continue
+            rel = doc.get("release") if isinstance(doc, dict) else None
+            sign = rel.get("sign") if isinstance(rel, dict) else None
+            key = sign.get("key") if isinstance(sign, dict) else None
+            if not isinstance(key, str) or "\x00" in key:
+                continue
+            if key.startswith("/"):
+                out.add(os.path.realpath(key))
+            elif key.startswith("~/"):
+                out.update(os.path.realpath(os.path.join(h, key[2:])) for h in homes)
+    return out
+
+
+def owner_stub(full):
+    """True when the real path full is a file named as the first sitting names an owner's handle file (qargi-owner-*, not a .pub): read by no member, wherever
+    it lies. Only a file that is there counts, so a word that is text (grep qargi-owner-1 docs) is no read of one."""
+    b = os.path.basename(full)
+    return b.startswith(OWNER_STUB) and not b.endswith(".pub") and os.path.isfile(full)
+
+
+def holds_stub(full):
+    """True when the real path full is a directory with an owner's handle file in it (owner_stub): a recursive reader or a search named on it reads the file."""
+    try:
+        return os.path.isdir(full) and any(owner_stub(os.path.join(full, n)) for n in os.listdir(full) if n.startswith(OWNER_STUB))
+    except OSError:
+        return False
+
+
 def sealed_dirs():
     """The sealed directories of the state (real paths), each with the class of its reason, the quote text first: research/quotes (the files --quotes writes),
     research/reports (each report keeps its bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), Quoted; and
     media/judge (the judge salt, mode 600, the pending files, each with the nonce and the commitment of a judge's brief, and the judge log), Judged; and
     artifacts (the objects of the artifact store and their index), Stored; and grants/keys (the keys of the grantees), GrantKeyed; and the render gate's state: the file render-gate/gate_ed25519 (its private key,
     GateKeyed, first, so that its reason is the key's) and the directory render-gate (the envelopes, the intent journals and the held receipt chains, Gated).
-    Found like the other state directories (once per call)."""
+    Found like the other state directories (once per call). And the owner's key files, which lie outside qargi's directories: each file release.sign.key of a
+    project's answers names (OwnerKeyed) and the directory of the first sitting, ~/owner-keys (OwnerKeyDir); a handle file named qargi-owner-* elsewhere is
+    found by its name (owner_stub)."""
     if not _SEALED:
         found = {}
         for d in ("quotes", "reports", "cache"):
@@ -4485,27 +4584,31 @@ def sealed_dirs():
         for q in state_sub("render-gate"):
             found.setdefault(os.path.join(q, "gate_ed25519"), GateKeyed)
             found.setdefault(q, Gated)
+        for q in sorted(owner_key_files()):
+            found.setdefault(q, OwnerKeyed)
+        for h in sorted(owner_homes()):
+            found.setdefault(os.path.realpath(os.path.join(h, OWNER_SITTING)), OwnerKeyDir)
         _SEALED.append(found)
     return _SEALED[0]
 
 
 def is_sealed(full):
-    """The reason class (Quoted, Judged, Stored, Gated) when the real path full lies below a sealed directory or is a sealed file, else None (the directory itself
-    holds no text: ls and cd stay allowed)."""
-    return next((k for q, k in sealed_dirs().items() if k.under(full, q)), None)
+    """The reason class (Quoted, Judged, Stored, Gated, OwnerKeyed) when the real path full lies below a sealed directory or is a sealed file, or is an owner's
+    handle file by its name (owner_stub), else None (the directory itself holds no text: ls and cd stay allowed)."""
+    return next((k for q, k in sealed_dirs().items() if k.under(full, q)), None) or (OwnerKeyed if owner_stub(full) else None)
 
 
 def holds_sealed(full):
     """The reason class when the real path full is a sealed directory or file that is there, or a directory above one (a recursive reader named on it carries what it
     holds along), else None."""
-    return next((k for q, k in sealed_dirs().items() if inside(q, full) and k.there(q)), None)
+    return next((k for q, k in sealed_dirs().items() if inside(q, full) and k.there(q)), None) or (OwnerKeyed if holds_stub(full) else None)
 
 
 def below_sealed(full):
     """The reason class when a search that walks down from the real path full reaches a sealed directory from where it starts: the directory itself, a directory
     below one, or the directory right above it (research/, media/; not the state above artifacts/ and render-gate/: PARENT), else None. A search that starts higher (the
     state, the home directory) reaches them too, unlike a search above the key's directory: the recursive checks ask holds_sealed for that."""
-    return next((k for q, k in sealed_dirs().items() if inside(full, q) or (k.PARENT and full == os.path.dirname(q))), None)
+    return next((k for q, k in sealed_dirs().items() if inside(full, q) or (k.PARENT and full == os.path.dirname(q))), None) or (OwnerKeyed if holds_stub(full) else None)
 
 
 def near_sealed(real):

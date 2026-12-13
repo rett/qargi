@@ -4,7 +4,7 @@ The file of the owner's public keys, the verb that shows it and the codes of the
 
 ## The file
 
-`/etc/qargi/owner_signers` when it exists (root-owned, with every directory above it), else `owner_signers` in the qargi home (unprotected). One line per key; blank lines and lines starting with `#` are skipped:
+`/etc/qargi/owner_signers` when it exists (root-owned, with every directory above it), else `owner_signers` in the qargi home (unprotected). No answer and no variable moves `/etc/qargi/owner_signers`; the fallback follows the qargi home, which is `QARGI_HOME` when that variable is set (else `~/.qargi`), so `QARGI_HOME` moves it. One line per key; blank lines and lines starting with `#` are skipped:
 
 ```
 PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
@@ -14,7 +14,7 @@ PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
 - A namespace is `git`, `qargi-release-file/1` or `qargi-grant/1`. `qargi-grant/1` takes only security keys.
 - `TYPE` is `sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com` or `ssh-ed25519`. A certificate, `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` and any other type are refused.
 - `valid-before` is a calendar date and means 00:00:00 UTC of that day. A key removed from the file is `currently unlisted` whatever its date.
-- Refused, and with it the whole file: `cert-authority`, any other option or an option twice, a key on two lines, non-ASCII or control characters, and a key that is also a key of the marshal, the gate or a render signer.
+- Refused, and with it the whole file: `cert-authority`, any other option or an option twice, a key on two lines, non-ASCII or control characters, and a key that is also a key of an automated signer qargi reads on this host: a public key under `credentials/` of the configuration (`*.pub`: the marshal's key, a grantee's key), a key of a marshal allowed signers file (`marshal/*.signers` of the state) and, where a repository is known (the project's repository for the release verbs, the work tree around the working directory for `owner signers status`), a key of its `.check-record/allowed_signers` (the gate's signers). The render signers (the `render.owner` pin and the render gate's own key) are not compared.
 
 ## The repository variables
 
@@ -57,7 +57,7 @@ Exit status: 0 the file was read; 1 it is refused (nothing on standard output; t
 
 ## Codes
 
-The owner signature checks print their code in the message (`qargi owner signers status: refused: CODE: reason`; `the owner signature is refused [CODE]`). Every code, with its rule, why it exists, the verbs that print it and what to do next, is in the catalogue of [Refusals](refusals.md): the class `owner-signature` holds the codes of the signers file (`signers-*`), of a signature (`sig-*`), of signing (`sign-*`, `owner-key`, `owner-key-unprotected`), of the objects that are verified (`object-*`) and of the tools (`keygen-*`, `git-*`); `sign-context`, which exits 2 as a guard's refusal does, is in the class `guard`. The change of an owner answer is refused with `owner-answer-unapproved` (class `project-rule`), and `tag-foreign`, `push-dest-multiple` and `push-uncertain` belong to an owner-signed release finish.
+The owner signature checks print their code in the message (`qargi owner signers status: refused: CODE: reason`; `the owner signature is refused [CODE]`). Every code, with its rule, why it exists, the verbs that print it and what to do next, is in the catalogue of [Refusals](refusals.md): the class `owner-signature` holds the codes of the signers file (`signers-*`), of a signature (`sig-*`), of signing (`sign-*`, `owner-key`, `owner-key-unprotected`), of the objects that are verified (`object-*`) and of the tools (`keygen-*`, `git-*`); `sign-context` (a member run, a nested call or a coordinator session asked for an owner signature), which the signing verb refuses with exit 2, is alone in the class `owner-context`; it is not a member guard's refusal. The change of an owner answer is refused with `owner-answer-unapproved` (class `project-rule`), and `tag-foreign`, `push-dest-multiple` and `push-uncertain` belong to an owner-signed release finish.
 
 A receipt of a verified signature (schema `qargi.owner-sig-receipt/1`) names the principal, the namespace, the key fingerprint and type, the application, the flags it reported and the flags required, the line of the file, the digest of the file, whether it was unprotected and the time. A release's receipt is `PROJECT-VERSION.owner.json` in the state's `release` directory.
 

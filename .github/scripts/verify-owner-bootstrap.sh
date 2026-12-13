@@ -83,6 +83,9 @@ for c in "${transitions[@]}"; do
   out=$(python3 -I "$reference" bootstrap --repo "$OT_REPO" --commit "$c" --owner-signers "$OT_SIGNERS" \
           --policy qargi-owner --principal "$OWNER_PRINCIPAL" --application "$OWNER_APPLICATION" --pins "$OT_PINS" 2>&1 </dev/null)
   rc=$?
+  # the verifier prints the subject's path names escaped (ascii()); its output is echoed as one line all the same, a CR or LF written
+  # out as \r or \n, so that nothing of it starts a line of the log, which the runner would read as its command (::error, ::add-mask)
+  out=${out//$'\r'/\\r}; out=${out//$'\n'/\\n}
   case $rc in
     0) echo "bootstrap transition $c: $out"
        case $out in

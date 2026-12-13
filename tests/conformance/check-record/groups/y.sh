@@ -520,17 +520,22 @@ fx_Y25() {
 }
 
 # Y26 a pin does not lift items 1 and 2: a pinned owner-signed commit that also changes tracked.txt is rejected at item 2, and a pinned
-# owner-signed commit on B0, whose tree already holds a trust set, at item 1.
+# owner-signed commit on B0, whose tree already holds a trust set, at item 1. The path names of item 2's line are the subject's data: one
+# that holds a newline and a runner's command is printed escaped (ascii()), so the rejection stays one line and no line starts with ::.
 fx_Y26() {
-  local c d
+  local c d e nl=$'\n'
   fx_unsandboxed
   y_setup
   c=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}" 'tracked.txt=changed\n')
   d=$(y_commit "$B0" 'bootstrap the trust set again' "$KEYDIR/owner" "${Y_TRUST[@]}" \
     ".check-record/allowed_signers=$(cr_signers_line k-good)\n$(cr_signers_line k-other)\n")
-  y_pins "$c" "$d"
+  e=$(y_commit "$R0" 'bootstrap the trust set, and a name' "$KEYDIR/owner" "${Y_TRUST[@]}" "x$nl::error::forged=y\n")
+  y_pins "$c" "$d" "$e"
   y_pinned "$c"
   [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 2: ' "$Y_OUT" || fail "a pinned commit that changes more: not rejected at item 2 (exit $Y_RC): $(cr_tail "$Y_OUT")"
+  y_pinned "$e"
+  { [ "$Y_RC" = 1 ] && [ "$(wc -l < "$Y_OUT")" = 1 ] && grep -qF "A 'x\\n::error::forged')" "$Y_OUT" && ! grep -q '^::' "$Y_OUT"; } ||
+    fail "a path name with a newline: not rejected at item 2 on one line with the name escaped (exit $Y_RC): $(cr_tail "$Y_OUT")"
   y_pinned "$d"
   [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 1: ' "$Y_OUT" || fail "a pinned commit on a trust set: not rejected at item 1 (exit $Y_RC): $(cr_tail "$Y_OUT")"
 }

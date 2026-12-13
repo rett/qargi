@@ -189,6 +189,18 @@ vb "$SIGNERS" "$S1"
 branch extra; trust; echo x > "$B/other"; git -C "$B" add other; bcommit owner "a trust set and more"; E1=$(git -C "$B" rev-parse HEAD)
 vb "$SIGNERS" "$E1"
 [ $rc = 1 ] && grep -q "bootstrap transition $E1: bootstrap rejected: item 2" "$T/o" && ok "a signed bootstrap commit that adds more than the trust files is refused" || no "extra bootstrap: rc=$rc $(o)"
+# a path name of the subject with a newline and a runner's command in it: printed escaped on the one line of the transition, so that no
+# line of the log is the subject's (::error, ::add-mask); and a verifier whose output has a line break is echoed on one line all the same
+NL=$'\n'
+branch newline; trust; echo x > "$B/x$NL::error::forged"; git -C "$B" add -A; bcommit owner "a trust set and a name"; N1=$(git -C "$B" rev-parse HEAD)
+vb "$SIGNERS" "$N1"
+[ $rc = 1 ] && grep -q "bootstrap transition $N1: bootstrap rejected: item 2" "$T/o" && grep -qF "A 'x\\n::error::forged'" "$T/o" && ! grep -q '^::' "$T/o" \
+  && ok "a path name with a newline is printed escaped: no line of the log is the subject's" || no "newline path: rc=$rc $(o)"
+FV=$T/fakever; mkdir -p "$FV/tests/conformance/check-record"; ln -s "$ROOT/lib" "$FV/lib"
+printf 'import sys\nprint("bootstrap rejected: item 2: (A x\\n::add-mask::forged)")\nsys.exit(1)\n' > "$FV/tests/conformance/check-record/verify-record.py"
+vb "$SIGNERS" "$N1" "$B" "$FV"
+[ $rc = 1 ] && grep -qF "bootstrap transition $N1: bootstrap rejected: item 2: (A x\\n::add-mask::forged)" "$T/o" && ! grep -q '^::' "$T/o" \
+  && ok "the verifier's output is echoed on one line, a line break written out" || no "one line: rc=$rc $(o)"
 # behind a merge: the transition is the signed commit on the merged branch, not the merge
 branch merged; echo m > "$B/m"; git -C "$B" add m; git -C "$B" commit -q -m m; git -C "$B" merge -q --no-edit "$B2"; M=$(git -C "$B" rev-parse HEAD)
 vb "$SIGNERS" "$M"

@@ -236,6 +236,79 @@ class GrantGuard(TG.HookCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class OwnerKeys(GrantGuard):
+    """The owner's key files, which lie outside qargi's directories (design section 4, reads of owner key stubs): the file release.sign.key of a project's
+    answers names (absolute, or ~/ in the home), the directory of the first sitting (~/owner-keys) and a handle file named qargi-owner-* wherever it lies."""
+
+    def setUp(self):
+        super().setUp()
+        self.sitting = os.path.join(self.home, "owner-keys")
+        self.sw, self.ab, self.other = os.path.join(self.home, "sw"), os.path.join(self.t, "abs"), os.path.join(self.t, "elsewhere")
+        for d in (self.sitting, self.sw, self.ab, self.other, os.path.join(self.conf, "projects")):
+            os.makedirs(d, exist_ok=True)
+        for p in (os.path.join(self.sitting, n) for n in ("qargi-owner-1", "qargi-owner-1.pub", "owner_signers.new")):
+            with open(p, "w") as f:
+                f.write("x\n")
+        for d, names in ((self.sw, ("owner_release", "owner_release.pub", "notes")), (self.ab, ("release_key", "other")),
+                         (self.other, ("qargi-owner-2", "qargi-owner-2.pub", "readme"))):
+            for n in names:
+                with open(os.path.join(d, n), "w") as f:
+                    f.write("x\n")
+        for name, key in (("demo", "~/sw/owner_release"), ("abs", os.path.join(self.ab, "release_key"))):
+            with open(os.path.join(self.conf, "projects", name + ".json"), "w") as f:
+                f.write('{"project": "%s", "release": {"sign": {"key": "%s", "files": ["dist/SUMS"]}}}\n' % (name, key))
+        with open(os.path.join(self.conf, "projects", "broken.json"), "w") as f:
+            f.write("{not json\n")
+        os.symlink(os.path.join(self.sw, "owner_release"), os.path.join(self.clone, "to-sw"))
+        os.symlink(self.sitting, os.path.join(self.clone, "to-sitting"))
+        self.swkey, self.abkey = os.path.join(self.sw, "owner_release"), os.path.join(self.ab, "release_key")
+        self.stub, self.stub2 = os.path.join(self.sitting, "qargi-owner-1"), os.path.join(self.other, "qargi-owner-2")
+
+    def owner_refused(self, cmds):
+        self.refused(cmds, "an owner key file")
+
+    def test_the_key_file_the_answers_name_cannot_be_read(self):
+        k, a = self.swkey, self.abkey
+        self.owner_refused(["cat %s" % k, "cat ~/sw/owner_release", "cat $HOME/sw/owner_release", "head -c 40 %s" % k, "base64 %s" % k, "xxd %s" % k,
+                            "ssh-keygen -y -f %s" % k, "cp %s %s/k" % (k, os.path.join(self.t, "run/out")), "cat < %s" % k, "cat to-sw", "cat %s/owner_*" % self.sw,
+                            "cat %s/own*" % self.sw, "cd %s && cat owner_release" % self.sw, "bash -c 'cat %s'" % k, "python3 -c 'print(open(\"%s\").read())'" % k,
+                            "tar cf x.tar %s" % self.sw, "grep -r . %s" % self.sw, "cat %s" % a, "cat %s/*" % self.ab, "dd if=%s of=/dev/null" % a])
+
+    def test_the_sitting_directory_and_a_handle_file_by_its_name_cannot_be_read(self):
+        s, o = self.stub, self.stub2
+        self.owner_refused(["cat %s" % s, "cat ~/owner-keys/qargi-owner-1", "cat ~/owner-keys/qargi-owner-1.pub", "cat ~/owner-keys/owner_signers.new",
+                            "cat ~/owner-keys/*", "cat to-sitting/qargi-owner-1", "cd %s && cat qargi-owner-1" % self.sitting, "cp -r %s %s/x" % (self.sitting, self.t),
+                            "grep -r . %s" % self.sitting, "grep -r . %s" % self.home, "tar cf x.tar %s" % self.home, "cat ~/owner-keys/$X",
+                            "cat %s" % o, "cat %s/qargi-owner-*" % self.other, "cat %s/q*" % self.other, "cd %s; head qargi-owner-2" % self.other,
+                            "grep -r . %s" % self.other, "tar cf x.tar %s" % self.other, "ssh-keygen -y -f %s" % o])
+
+    def test_the_read_tools_are_refused_an_owner_key_file(self):
+        for cls in self.CLASSES:
+            for tool, inp in (("Read", {"file_path": self.swkey}), ("Read", {"file_path": "to-sw"}), ("Read", {"file_path": self.abkey}),
+                              ("Read", {"file_path": self.stub}), ("Read", {"file_path": self.stub2}), ("Read", {"file_path": "to-sitting/qargi-owner-1.pub"}),
+                              ("Grep", {"pattern": "BEGIN", "path": self.sitting}), ("Grep", {"pattern": "BEGIN", "path": self.other}),
+                              ("Grep", {"pattern": "BEGIN", "path": self.swkey})):
+                r = self.call(cls, tool, inp)
+                self.assertEqual(r.returncode, 2, (cls, tool, inp, r.stderr))
+                self.assertIn("an owner key file", r.stderr, (cls, tool, inp))
+
+    def test_the_rest_stays_readable(self):
+        # the public half of a handle file elsewhere, the other files beside a key, the name as text, a file named so that is not there, ls, stat and test
+        self.allowed(["cat %s.pub" % self.stub2, "cat %s/readme" % self.other, "cat %s/notes" % self.sw, "cat %s/other" % self.ab,
+                      "grep -n qargi-owner-1 docs/flow/owner-keys-sitting.md", "echo qargi-owner-1", "cat src/qargi-owner-9", "ls %s" % self.sitting,
+                      "stat %s" % self.swkey, "test -f %s" % self.stub2, "ls -l %s" % self.other, "cat %s/projects/demo.json" % self.conf])
+        for cls in self.CLASSES:
+            for tool, inp in (("Read", {"file_path": self.stub2 + ".pub"}), ("Read", {"file_path": os.path.join(self.sw, "notes")}),
+                              ("Read", {"file_path": os.path.join(self.conf, "projects", "demo.json")})):
+                r = self.call(cls, tool, inp)
+                self.assertEqual(r.returncode, 0, (cls, tool, inp, r.stderr))
+
+    def test_with_no_project_naming_a_key_the_file_is_readable(self):
+        os.remove(os.path.join(self.conf, "projects", "demo.json"))
+        self.allowed(["cat %s" % self.swkey])
+        self.owner_refused(["cat %s" % self.abkey])
+
+
 class SignersAndRoots(TG.HookCase):
     """The guard's own data names the new things: the lists a test of the docs or of the guard reads."""
 

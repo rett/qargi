@@ -2188,8 +2188,8 @@
     },
     "sign-context": {
       "rule": "The owner signs at their own terminal, never in a member run, a nested call or a coordinator session",
-      "why": "an owner key signs what qargi must not do alone; a run that is not the owner's own session cannot sign, and the refusal exits 2 as a guard's does",
-      "class": "guard",
+      "why": "an owner key signs what qargi must not do alone; a run that is not the owner's own session cannot sign; the signing verb refuses it itself (not a member's guard), and it exits 2, as a guard's deny does",
+      "class": "owner-context",
       "exit": 2,
       "status": "live",
       "fields": {},

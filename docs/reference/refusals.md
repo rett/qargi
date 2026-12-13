@@ -18,8 +18,9 @@ qargi: refused [plan-stale] ...
 `detail` is qargi's own text: the typed fields as `key=value`. A value that a lead chose (a ref, a path or a name) appears in the human
 lines only; in `detail` it is a digest of 12 hex digits. A list prints three items and `+N`. The line stays under 4 KiB. The object names
 its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field
-after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny or a verb that does not
-apply, 3 for a remote of the shared records that could not be asked (the class `marshal-remote`), 77 for a refusal of the lead seat. `notice`
+after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not
+apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that
+could not be asked (the class `marshal-remote`), 77 for a refusal of the lead seat. `notice`
 prints `qargi: note [code] ...` and a `next:` line, with no contract line, and exits 0: the verb did its work and names a rule that
 will apply later.
 
@@ -85,7 +86,6 @@ compares them with that page.
 | [`member-push`](#member-push) | guard | 2 | live | A member never pushes |
 | [`member-lead-verb`](#member-lead-verb) | guard | 2 | live | A member does not run the lead's verbs |
 | [`member-run-record`](#member-run-record) | guard | 2 | live | A member does not write the lead's run records |
-| [`sign-context`](#sign-context) | guard | 2 | live | The owner signs at their own terminal, never in a member run, a nested call or a coordinator session |
 | [`origin-none`](#origin-none) | library | 1 | live | An update or an origin check needs a pack whose origin can be fetched again |
 | [`origin-unconfirmed`](#origin-unconfirmed) | library | 1 | live | The origin of a pack is contacted only once the owner confirmed it |
 | [`origin-unreachable`](#origin-unreachable) | library | 1 | live | An origin that does not answer changes nothing and is reported as not known |
@@ -104,6 +104,7 @@ compares them with that page.
 | [`marshal-remote-unfetched`](#marshal-remote-unfetched) | marshal | 1 | live | A verb that fetches nothing answers only from records this machine has fetched from the switch's remote |
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
+| [`sign-context`](#sign-context) | owner-context | 2 | live | The owner signs at their own terminal, never in a member run, a nested call or a coordinator session |
 | [`signers-missing`](#signers-missing) | owner-signature | 1 | live | The owner signers file exists at one of its two fixed places |
 | [`signers-unsafe`](#signers-unsafe) | owner-signature | 1 | live | The owner signers file and every directory above it are owned by root or this user and cannot be written by group or others |
 | [`signers-grammar`](#signers-grammar) | owner-signature | 1 | live | Every line of the owner signers file follows the grammar of the file |
@@ -622,16 +623,6 @@ compares them with that page.
 - Next, for a lead: write your outputs in OUT and report; the lead's registry records the run
 - Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
 
-### sign-context
-
-- Rule: The owner signs at their own terminal, never in a member run, a nested call or a coordinator session.
-- Why: an owner key signs what qargi must not do alone; a run that is not the owner's own session cannot sign, and the refusal exits 2 as a guard's does.
-- Exit 2, live.
-- Fields: none.
-- Message: `a member run, a nested call or a coordinator session cannot sign with an owner key`
-- Next, for a lead: run the verb yourself, at your own terminal, outside qargi's runs
-- Printed at 1 site; `qargi help guard` says what a member's guard refuses.
-
 ## Class library
 
 ### origin-none
@@ -807,6 +798,18 @@ compares them with that page.
 - Fields: `verb` (verb), `methodology` (label).
 - Message: `{verb} is refused: the project follows the {methodology} methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)`
 - Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
+
+## Class owner-context
+
+### sign-context
+
+- Rule: The owner signs at their own terminal, never in a member run, a nested call or a coordinator session.
+- Why: an owner key signs what qargi must not do alone; a run that is not the owner's own session cannot sign; the signing verb refuses it itself (not a member's guard), and it exits 2, as a guard's deny does.
+- Exit 2, live.
+- Fields: none.
+- Message: `a member run, a nested call or a coordinator session cannot sign with an owner key`
+- Next, for a lead: run the verb yourself, at your own terminal, outside qargi's runs
+- Printed at 1 site; the catalogue lists them.
 
 ## Class owner-signature
 
