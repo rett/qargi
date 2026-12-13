@@ -220,6 +220,28 @@ out=$(REL publish 0.2.0 --plan "$tp" --approved "publish it" 2>&1); rc=$?
   && [ "$(jq -r '.receipts.finish.object_id' "$rcp")" = "$tg" ] && grep -q '"verb":"release:publish".*tag object '"$tg" "$T/s/audit.log" \
   && ok "the apply creates the release and records the verification in the owner receipt (receipts.publish)" || no "publish apply: rc=$rc $out"
 
+# --- the owner retires the key that signed 0.2.0 (its line removed, then its valid-before passed): status reads the latest verification of the owner
+# receipt, which records the same tag object, as `verified at T by KEY, currently unlisted`; publish still refuses the tag
+sg=$T/root/qargi-home/owner_signers; cp -p "$sg" "$T/signers.kept"
+ssh-keygen -q -t ed25519 -N '' -C "another key" -f "$T/keys/other" || no "(setup) another key"
+printf 'owner@test.invalid namespaces="git,qargi-release-file/1" %s\n' "$(cut -d' ' -f1,2 "$T/keys/other.pub")" > "$sg"
+at=$(jq -r '[.receipts[] | .verified_at] | sort | last' "$rcp"); fp=$(jq -r '.receipts.publish.key_fingerprint' "$rcp")
+out=$(REL status 0.2.0 2>&1); o2=$(REL publish 0.2.0 2>&1); rc=$?
+[ -n "$at" ] && [ "$at" != null ] && grep -qF "tag_sign: the tag 0.2.0 ($tg) was verified at $at by ssh-ed25519 $fp, currently unlisted (the owner receipt $rcp; now: " <<<"$out" \
+  && grep -qF "[sig-key]" <<<"$out" && ! grep -q "is not the owner's signed tag" <<<"$out" && [ $rc = 1 ] && grep -q "does not verify as the owner's signed tag of 0.2.0" <<<"$o2" \
+  && ok "a released tag whose key was removed: status says when and by which key the receipt verified it, currently unlisted; publish refuses it" || no "status after removal: $out / rc=$rc $o2"
+printf 'owner@test.invalid namespaces="git,qargi-release-file/1",valid-before="20000101" %s\n' "$(cat "$T/keys/owner.line")" > "$sg"
+out=$(REL status 0.2.0 2>&1)
+grep -qF "tag_sign: the tag 0.2.0 ($tg) was verified at $at by ssh-ed25519 $fp, currently unlisted" <<<"$out" && grep -qF "[sig-expired]" <<<"$out" \
+  && ok "a released tag whose key line's valid-before passed: the same, from the receipt" || no "status after valid-before: $out"
+jq '.tag.object = "0000000000000000000000000000000000000000"' "$rcp" > "$T/rcp.other" && cp "$rcp" "$T/rcp.kept" && cp "$T/rcp.other" "$rcp"
+out=$(REL status 0.2.0 2>&1); cp "$T/rcp.kept" "$rcp"
+grep -qF "warning: tag_sign: the tag 0.2.0 ($tg) is not the owner's signed tag: " <<<"$out" && ! grep -q "currently unlisted (the owner receipt" <<<"$out" \
+  && ok "a receipt that records another tag object backs nothing: status warns that the tag is not the owner's" || no "status, receipt of another object: $out"
+cp -p "$T/signers.kept" "$sg"
+out=$(REL status 0.2.0 2>&1)
+grep -qF "tag_sign: the tag 0.2.0 ($tg) verifies by its id as the owner's signed tag" <<<"$out" && ok "(setup) the key listed again: the tag verifies" || no "status after restore: $out"
+
 # --- a death between a record and its ref, then after the push; a foreign tag
 commit_on develop dev-b.txt; REL verify 0.3.0 >/dev/null 2>&1; rstart 0.3.0 --date 2026-01-03 --allow-empty-notes && rpush 0.3.0 || no "(setup) 0.3.0"
 t=$(REL finish 0.3.0 | tok)

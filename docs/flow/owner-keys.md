@@ -148,7 +148,7 @@ Losing both is a written drill, and there is no standing recovery key:
 4. Run `qargi owner signers status` and compare its digest with the workflow's.
 5. Review the pins of `OWNER_BOOTSTRAP` ([After a suspected compromise](#after-a-suspected-compromise)) and run `owner-trust` by hand. A bootstrap that was pinned stays valid; one that was not fails until you have checked it and pinned it.
 
-Tags signed by the lost keys then no longer verify against the current file (`currently unlisted`): `release publish`, `site`, `assets` and `sign` refuse them and `release status` warns. The receipts under the state's `release` directory keep what was verified at the time.
+Tags signed by the lost keys then no longer verify against the current file (`currently unlisted`): `release publish`, `site`, `assets` and `sign` refuse them. The receipts under the state's `release` directory keep what was verified at the time, and `release status` reads them: when the receipt of the version records the same tag object, it says `verified at T by KEY, currently unlisted`, with the time and key of the receipt's latest verification; otherwise it warns that the tag is not the owner's signed tag. That line is display only, from this host's own receipt, never from a date in the tag.
 
 ## Stated limits
 
