@@ -9,7 +9,7 @@ Usage:
   verify-record.py audit LEDGER
   verify-record.py ci    --repo R --commit C [--target T] [--ref REF] (--digest D | --checks FILE [--pin FILE]...) [--env E]
                          [--require-objects]
-  verify-record.py bootstrap --repo R --commit C --owner-signers FILE
+  verify-record.py bootstrap --repo R --commit C --owner-signers FILE [--policy qargi-owner --principal P --application A]
 
 key (spec 11.1, 11.2): verifies every record file of one key directory and prints its verdict. KEYDIR is
 LEDGER/check-record-1/<tree>/<base or root>/<digest>/<env>; with --ledger and the four key values it is built from them. The trust
@@ -34,6 +34,19 @@ in --repo is invalid; without it such a record is not checked, as in key mode. A
 bootstrap (spec 10.4): decides whether commit C lands under the owner-signed bootstrap rule. FILE is the owner signers file
 (an ssh allowed signers file, held outside the repository); C's signature must be an SSH signature (namespace git) of one of
 its keys. Prints `bootstrap accepted` or `bootstrap rejected: why`. Exit 0 accepted, 1 rejected, 2 usage.
+
+bootstrap --policy qargi-owner (ERRATA.md E2; not part of the spec, which the mode without --policy reads unchanged): items 1 and 2
+as above, and item 3 under qargi's owner rules. The commit is named by its full object id; its bytes are read with replacement
+objects off and hashed again (a grafts file, or bytes that are not the object C, is exit 2). The signature must be by one fixed
+principal P (no loop over the principals the file lists), in namespace git, from a key of one of three types: sk-ssh-ed25519@openssh.com
+or sk-ecdsa-sha2-nistp256@openssh.com with the application A and the flags touch and PIN (flags & 0x05 == 0x05), or a software
+ssh-ed25519 key (no flags; the accepted line says `software key: no touch or PIN`). FILE must hold only lines of the grammar
+    PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
+(literal principal and namespaces, owner namespaces only, one comma-separated options field, a calendar date that ends the line at
+00:00:00 UTC, each key once, no software key for qargi-grant/1); none of its keys may be a key of the commit's allowed_signers. The
+signature is parsed whole (every length bounded, every level consumed) before ssh-keygen verifies the same bytes at the current
+time. A refusal is `bootstrap rejected: item 3: policy qargi-owner: CODE: why` (CODE as in qargi's owner_sig.py); acceptance is
+`bootstrap accepted signer=P policy=qargi-owner type=T key=SHA256:... flags=0xNN|none signers=sha256:... (what the flags say)`.
 
 Where the spec leaves a choice to the verifier, this one is strict: a record must also be consistent with its own definitions
 (the digest of its checks, its base and the subject's first parent, the shell string, the ignored entries of a pass under the
@@ -184,11 +197,12 @@ def run(argv, data=None):
 
 
 class Git:
-    def __init__(self, repo):
+    def __init__(self, repo, no_replace=False):
         if not shutil.which('git'):
             raise Usage('git is not installed')
         self.repo = repo
         self.blobs = {}
+        self.no_replace = no_replace
         rc, out, err = self.run('rev-parse', '--git-dir')
         if rc != 0:
             raise Usage('%s is not a git repository: %s' % (repo, err.decode(errors='replace').strip()))
@@ -196,7 +210,8 @@ class Git:
         self.format = out.decode().strip() if rc == 0 and out.strip() else 'sha1'
 
     def run(self, *args, data=None):
-        return run(['git', '-C', self.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + list(args), data)
+        pre = ['--no-replace-objects'] if self.no_replace else []
+        return run(['git'] + pre + ['-C', self.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + list(args), data)
 
     def commit(self, rev):
         """The commit oid REV names, or None."""
@@ -1257,16 +1272,488 @@ def split_signature(raw, fmt):
     return b'\n'.join(payload) + sep + body, b'\n'.join(sigs[native]) + b'\n'
 
 
+# ---------------------------------------------------------------------------------------------------------------- policy qargi-owner
+# The owner rules of qargi (bootstrap --policy qargi-owner; ERRATA.md E2), read again here without importing qargi: one fixed
+# principal; owner keys of three types (sk-ssh-ed25519@openssh.com and sk-ecdsa-sha2-nistp256@openssh.com, which must show touch and
+# PIN, flags & 0x05 == 0x05, and the given application; software ssh-ed25519, which shows no flags); a signers file of one strict
+# grammar (literal principal and namespaces, one comma-separated options field, namespaces and valid-before only); the SSHSIG parsed
+# whole, every length bounded and every level consumed. The same rules, refusal codes and limits as qargi's owner_sig.py, so its
+# vectors give the same outcomes here (the verifier's unit tests compare the two).
+
+OWNER_POLICY = 'qargi-owner'
+OW_ED = 'ssh-ed25519'
+OW_SK_ED = 'sk-ssh-ed25519@openssh.com'
+OW_SK_EC = 'sk-ecdsa-sha2-nistp256@openssh.com'
+OW_WEBAUTHN = 'webauthn-sk-ecdsa-sha2-nistp256@openssh.com'
+OW_SK = (OW_SK_ED, OW_SK_EC)
+OW_TYPES = (OW_SK_ED, OW_SK_EC, OW_ED)
+# namespace -> (key types it admits, the flags an sk signature must show); `git` is the row of the bootstrap commit
+OW_ROWS = {'git': (OW_TYPES, 0x05), 'qargi-release-file/1': (OW_TYPES, 0x05), 'qargi-grant/1': (OW_SK, 0x01)}
+OW_FLAG_WORDS = ((0x01, 'touch'), (0x04, 'PIN'))
+OW_SOFTWARE = 'software key: no touch or PIN'
+OW_MAX_FILE, OW_MAX_LINE, OW_MAX_ARMOR, OW_MAX_KEY, OW_MAX_SIG = 65536, 4096, 16384, 1024, 1024
+OW_MAX_NAME, OW_MAX_NS, OW_MAX_APP, OW_MAX_MPINT = 64, 64, 256, 33
+OW_PRINCIPAL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}\Z')
+OW_NS = re.compile(r'[a-z0-9][a-z0-9._+-]*(/[a-z0-9][a-z0-9._+-]*)*\Z')
+OW_OPTION = re.compile(r'([A-Za-z][A-Za-z0-9-]*)(?:="([^"\\]*)")?')
+OW_ARMOR_EDGE = re.compile(r'-----(BEGIN|END) ([A-Z0-9 ]+)-----\Z')
+OW_B64 = re.compile(r'[A-Za-z0-9+/=]{1,76}\Z')
+OW_PATTERN = set('*?!,')
+OW_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+OW_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
+OW_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+
+class OwnerRefusal(Exception):
+    """A refusal of the qargi-owner policy: CODE is the refusal code of qargi's owner_sig.py, the text says what was found."""
+
+    def __init__(self, code, why):
+        self.code = code
+        super().__init__('%s: %s' % (code, why))
+
+
+def ow_fingerprint(blob):
+    return 'SHA256:' + base64.b64encode(hashlib.sha256(blob).digest()).decode('ascii').rstrip('=')
+
+
+def ow_flag_words(flags):
+    words = [w for bit, w in OW_FLAG_WORDS if flags & bit]
+    return ' and '.join(words) if words else 'no touch or PIN'
+
+
+class OwWire:
+    """SSH wire values of BYTES, each read bounded; end() requires that nothing is left. WHAT names the level in a refusal."""
+
+    def __init__(self, data, what):
+        self.b, self.o, self.what = data, 0, what
+
+    def bad(self, why):
+        raise OwnerRefusal('sig-malformed', '%s: %s' % (self.what, why))
+
+    def take(self, n):
+        if self.o + n > len(self.b):
+            self.bad('truncated')
+        v = self.b[self.o:self.o + n]
+        self.o += n
+        return v
+
+    def u32(self):
+        return int.from_bytes(self.take(4), 'big')
+
+    def string(self, bound):
+        n = self.u32()
+        if n > bound:
+            self.bad('a string of %d bytes, over its bound of %d' % (n, bound))
+        return self.take(n)
+
+    def name(self):
+        raw = self.string(OW_MAX_NAME)
+        if not raw or any(not 0x21 <= c <= 0x7e for c in raw):
+            self.bad('a name that is not printable ASCII')
+        return raw.decode('ascii')
+
+    def mpint(self):
+        raw = self.string(OW_MAX_MPINT)
+        if not raw:
+            self.bad('an mpint of zero')
+        if raw[0] & 0x80:
+            self.bad('a negative mpint')
+        if raw[0] == 0 and (len(raw) == 1 or not raw[1] & 0x80):
+            self.bad('an mpint that is not minimally encoded')
+        return int.from_bytes(raw, 'big')
+
+    def end(self):
+        if self.o != len(self.b):
+            self.bad('%d trailing bytes' % (len(self.b) - self.o))
+
+
+def ow_kind(name, what):
+    """The refusal (sig-kind) of a key type or signature algorithm NAME that is not an owner type."""
+    if name.endswith('-cert-v01@openssh.com'):
+        return OwnerRefusal('sig-kind', '%s %s is a certificate: refused' % (what, name))
+    if name == OW_WEBAUTHN:
+        return OwnerRefusal('sig-kind', '%s %s is a WebAuthn signature: reserved, not built, refused' % (what, name))
+    return OwnerRefusal('sig-kind', '%s %s is not an owner key type (%s)' % (what, name, ', '.join(OW_TYPES)))
+
+
+def ow_key(blob, what='the key'):
+    """(type, public bytes, application or None) of an owner public key blob, consumed whole."""
+    if len(blob) > OW_MAX_KEY:
+        raise OwnerRefusal('sig-malformed', '%s: a key blob over %d bytes' % (what, OW_MAX_KEY))
+    r = OwWire(blob, what)
+    t = r.name()
+    if t not in OW_TYPES:
+        raise ow_kind(t, 'key type')
+    if t in (OW_ED, OW_SK_ED):
+        public = r.string(OW_MAX_KEY)
+        if len(public) != 32:
+            r.bad('an Ed25519 key of %d bytes, not 32' % len(public))
+    else:
+        if r.string(OW_MAX_NAME) != b'nistp256':
+            r.bad('the curve is not nistp256')
+        public = r.string(OW_MAX_KEY)
+        if len(public) != 65 or public[0] != 4:
+            r.bad('a P-256 key that is not a 65-byte uncompressed point')
+        x, y = int.from_bytes(public[1:33], 'big'), int.from_bytes(public[33:], 'big')
+        if not (x < OW_P and y < OW_P and (y * y - (x * x * x - 3 * x + OW_B)) % OW_P == 0):
+            r.bad('a P-256 key that is not a point of the curve')
+    app = None
+    if t in OW_SK:
+        raw = r.string(OW_MAX_APP)
+        if not raw or any(not 0x20 <= c <= 0x7e for c in raw):
+            r.bad('an application that is empty or not printable ASCII')
+        app = raw.decode('ascii')
+    r.end()
+    return t, public, app
+
+
+def ow_dearmor(armored):
+    """The blob of an armoured SSH signature (bytes or text), canonical base64 only."""
+    if isinstance(armored, (bytes, bytearray)):
+        try:
+            armored = bytes(armored).decode('ascii')
+        except UnicodeDecodeError:
+            raise OwnerRefusal('sig-armor', 'the signature is not ASCII') from None
+    if len(armored) > OW_MAX_ARMOR:
+        raise OwnerRefusal('sig-armor', 'the signature is over %d bytes' % OW_MAX_ARMOR)
+    if not armored.isascii() or '\r' in armored:
+        raise OwnerRefusal('sig-armor', 'the signature is not ASCII text with LF line ends')
+    lines = armored.split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    if len(lines) < 3:
+        raise OwnerRefusal('sig-armor', 'not an armoured signature')
+    for edge, kind in ((lines[0], 'BEGIN'), (lines[-1], 'END')):
+        m = OW_ARMOR_EDGE.match(edge)
+        if not m or m.group(1) != kind:
+            raise OwnerRefusal('sig-armor', "the armour's %s line is missing" % kind)
+        if m.group(2) != 'SSH SIGNATURE':
+            raise OwnerRefusal('sig-armor', "the armour type is %r, not 'SSH SIGNATURE'" % m.group(2))
+    if any(not OW_B64.match(ln) for ln in lines[1:-1]):
+        raise OwnerRefusal('sig-armor', 'the armour holds a line that is not base64')
+    text = ''.join(lines[1:-1])
+    try:
+        blob = base64.b64decode(text, validate=True)
+    except ValueError:
+        raise OwnerRefusal('sig-armor', 'the armour is not base64') from None
+    if base64.b64encode(blob).decode('ascii') != text:
+        raise OwnerRefusal('sig-armor', "the armour's base64 is not in its canonical spelling")
+    return blob
+
+
+def ow_signature(armored):
+    """{key_blob, type, app, namespace, flags, counter, blob} of an armoured SSHSIG, under the exact wire contract; OwnerRefusal
+    (sig-armor, sig-malformed, sig-kind, sig-mismatch) otherwise. Nothing here authenticates: ssh-keygen does, on the same bytes."""
+    blob = ow_dearmor(armored)
+    if blob[:6] != b'SSHSIG':
+        raise OwnerRefusal('sig-malformed', 'the blob does not start with SSHSIG')
+    r = OwWire(blob[6:], 'the SSHSIG blob')
+    version = r.u32()
+    if version != 1:
+        raise OwnerRefusal('sig-malformed', 'SSHSIG version %d, not 1' % version)
+    key_blob, ns, reserved, hash_alg, sig = (r.string(OW_MAX_KEY), r.string(OW_MAX_NS), r.string(OW_MAX_NS), r.string(OW_MAX_NAME),
+                                             r.string(OW_MAX_SIG))
+    r.end()
+    if reserved:
+        raise OwnerRefusal('sig-malformed', 'the reserved field is not empty')
+    if hash_alg not in (b'sha256', b'sha512'):
+        raise OwnerRefusal('sig-malformed', 'the hash algorithm is not sha256 or sha512')
+    try:
+        namespace = ns.decode('ascii')
+    except UnicodeDecodeError:
+        raise OwnerRefusal('sig-malformed', 'the namespace is not ASCII') from None
+    if not OW_NS.match(namespace):
+        raise OwnerRefusal('sig-malformed', 'the namespace %r is not a literal namespace' % namespace)
+    ktype, _, app = ow_key(key_blob, "the signature's key")
+    s = OwWire(sig, 'the signature')
+    alg = s.name()
+    if alg not in OW_TYPES:
+        raise ow_kind(alg, 'signature algorithm')
+    if alg != ktype:
+        raise OwnerRefusal('sig-mismatch', 'the signature algorithm %s is not the key type %s' % (alg, ktype))
+    data = s.string(OW_MAX_SIG)
+    if ktype in (OW_ED, OW_SK_ED):
+        if len(data) != 64:
+            raise OwnerRefusal('sig-malformed', 'an Ed25519 signature of %d bytes, not 64' % len(data))
+    else:
+        d = OwWire(data, 'the ECDSA signature')
+        rr, ss = d.mpint(), d.mpint()
+        d.end()
+        if not (0 < rr < OW_N and 0 < ss < OW_N):
+            raise OwnerRefusal('sig-malformed', 'an ECDSA integer outside 1..n-1')
+    flags = counter = None
+    if ktype in OW_SK:
+        flags = s.take(1)[0]
+        counter = s.u32()
+    s.end()
+    return {'key_blob': key_blob, 'type': ktype, 'app': app, 'namespace': namespace, 'flags': flags, 'counter': counter, 'blob': blob}
+
+
+def ow_grammar(lineno, why):
+    return OwnerRefusal('signers-grammar', 'line %d: %s' % (lineno, why))
+
+
+def ow_options(text, lineno):
+    """{name: value} of the one comma-separated options field: namespaces and valid-before, each once, each quoted."""
+    out, i = {}, 0
+    while True:
+        m = OW_OPTION.match(text, i)
+        if not m or m.end() == i:
+            raise ow_grammar(lineno, 'the options %r do not parse: name="value" separated by commas' % text)
+        name, value = m.group(1), m.group(2)
+        low = name.lower()
+        if low == 'cert-authority':
+            raise ow_grammar(lineno, 'cert-authority is refused: an owner line names one key')
+        if low not in ('namespaces', 'valid-before'):
+            raise ow_grammar(lineno, 'the option %s is refused (only namespaces and valid-before)' % name)
+        if name != low:
+            raise ow_grammar(lineno, 'the option %s is written in lower case' % name)
+        if value is None:
+            raise ow_grammar(lineno, 'the option %s needs a quoted value' % name)
+        if name in out:
+            raise ow_grammar(lineno, 'the option %s is given twice' % name)
+        out[name] = value
+        i = m.end()
+        if i == len(text):
+            return out
+        if text[i] != ',':
+            raise ow_grammar(lineno, 'the options %r are not one comma-separated field' % text)
+        i += 1
+
+
+def ow_date(text, lineno):
+    """valid-before: a calendar date YYYYMMDD, from 1970; it ends the line at 00:00:00 UTC of that day."""
+    if not re.match(r'[0-9]{8}\Z', text):
+        raise ow_grammar(lineno, 'valid-before=%r is not YYYYMMDD' % text)
+    try:
+        d = datetime.date(int(text[:4]), int(text[4:6]), int(text[6:]))
+    except ValueError:
+        raise ow_grammar(lineno, 'valid-before=%r is not a calendar date' % text) from None
+    if d.year < 1970:
+        raise ow_grammar(lineno, 'valid-before=%r is before 1970' % text)
+    return datetime.datetime(d.year, d.month, d.day, tzinfo=datetime.timezone.utc)
+
+
+def ow_signers(data):
+    """[{lineno, principal, namespaces, valid_before, valid_before_text, type, public, app, blob}] of an owner signers file (bytes):
+        PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
+    Blank lines and lines starting with # are skipped. The first refusal refuses the whole file (signers-grammar, with its line)."""
+    if len(data) > OW_MAX_FILE:
+        raise OwnerRefusal('signers-grammar', 'the file is over %d bytes' % OW_MAX_FILE)
+    try:
+        text = data.decode('ascii')
+    except UnicodeDecodeError:
+        raise OwnerRefusal('signers-grammar', 'the file is not ASCII') from None
+    out, seen = [], {}
+    for lineno, line in enumerate(text.split('\n'), 1):
+        if len(line) > OW_MAX_LINE:
+            raise ow_grammar(lineno, 'longer than %d characters' % OW_MAX_LINE)
+        if any((c < ' ' and c != '\t') or c == '\x7f' for c in line):
+            raise ow_grammar(lineno, 'a control character (a CR line end among them)')
+        line = line.strip(' \t')
+        if not line or line.startswith('#'):
+            continue
+        parts = re.split(r'[ \t]+', line)
+        if len(parts) >= 2 and (parts[1] in OW_TYPES or parts[1].endswith('@openssh.com') or parts[1].startswith(('ssh-', 'ecdsa-'))):
+            raise ow_grammar(lineno, 'no options: an owner line needs namespaces="..."')
+        if len(parts) < 4:
+            raise ow_grammar(lineno, 'not PRINCIPAL OPTIONS TYPE BASE64 [COMMENT]')
+        principal, opts_text, ktype, b64 = parts[:4]
+        if set(principal) & OW_PATTERN:
+            raise ow_grammar(lineno, 'the principal %r is a pattern (wildcard, negation or list): principals are literal' % principal)
+        if not OW_PRINCIPAL.match(principal):
+            raise ow_grammar(lineno, 'the principal %r is not a literal principal' % principal)
+        if '=' in ktype or ktype.lower() == 'cert-authority':
+            raise ow_grammar(lineno, 'options separated by whitespace: OpenSSH reads one comma-separated options field '
+                                    '(namespaces="...",valid-before="...")')
+        opts = ow_options(opts_text, lineno)
+        if 'namespaces' not in opts:
+            raise ow_grammar(lineno, 'no namespaces option')
+        namespaces = opts['namespaces'].split(',')
+        for ns in namespaces:
+            if set(ns) & OW_PATTERN:
+                raise ow_grammar(lineno, 'the namespace %r is a pattern: namespaces are literal' % ns)
+            if not OW_NS.match(ns) or len(ns) > OW_MAX_NS:
+                raise ow_grammar(lineno, 'the namespace %r is not a literal namespace' % ns)
+            if ns not in OW_ROWS:
+                raise ow_grammar(lineno, 'the namespace %r is not an owner namespace (%s)' % (ns, ', '.join(OW_ROWS)))
+        if len(set(namespaces)) != len(namespaces):
+            raise ow_grammar(lineno, 'a namespace is listed twice')
+        vb = ow_date(opts['valid-before'], lineno) if 'valid-before' in opts else None
+        if ktype not in OW_TYPES:
+            raise ow_grammar(lineno, str(ow_kind(ktype, 'key type')).split(': ', 1)[1])
+        try:
+            blob = base64.b64decode(b64, validate=True)
+        except ValueError:
+            raise ow_grammar(lineno, 'the key is not base64') from None
+        if base64.b64encode(blob).decode('ascii') != b64:
+            raise ow_grammar(lineno, "the key's base64 is not in its canonical spelling")
+        try:
+            t, public, app = ow_key(blob)
+        except OwnerRefusal as e:
+            raise ow_grammar(lineno, str(e).split(': ', 1)[1]) from None
+        if t != ktype:
+            raise ow_grammar(lineno, 'the line says %s but the key blob is %s' % (ktype, t))
+        for ns in namespaces:
+            if t not in OW_ROWS[ns][0]:
+                raise ow_grammar(lineno, 'a %s key is listed for %s, which admits only %s (a software key never signs a grant)'
+                                 % (t, ns, ', '.join(OW_ROWS[ns][0])))
+        if blob in seen:
+            raise ow_grammar(lineno, 'the key of line %d is listed again' % seen[blob])
+        seen[blob] = lineno
+        out.append({'lineno': lineno, 'principal': principal, 'namespaces': tuple(namespaces), 'valid_before': vb,
+                    'valid_before_text': opts.get('valid-before'), 'type': t, 'public': public, 'app': app, 'blob': blob})
+    if not out:
+        raise OwnerRefusal('signers-grammar', 'no owner key is listed')
+    return out
+
+
+def ow_distinct(entries, allowed_signers):
+    """OwnerRefusal signers-not-distinct when an owner key is also a key of ALLOWED_SIGNERS (the trust set's allowed_signers, bytes):
+    by its blob, and for the Ed25519 family by the raw public key, so the same key under the other type is caught too."""
+    blobs, raws = set(), set()
+    for line in allowed_signers.decode('ascii', 'replace').splitlines():
+        tokens = line.split()
+        for t, b in zip(tokens, tokens[1:]):
+            try:
+                blob = base64.b64decode(b, validate=True)
+                r = OwWire(blob, 'key')
+                if r.name() != t:
+                    continue
+            except (ValueError, OwnerRefusal):
+                continue
+            blobs.add(blob)
+            if t in (OW_ED, OW_SK_ED):
+                try:
+                    raws.add(r.string(OW_MAX_KEY))
+                except OwnerRefusal:
+                    pass
+    for e in entries:
+        if e['blob'] in blobs or (e['type'] in (OW_ED, OW_SK_ED) and e['public'] in raws):
+            raise OwnerRefusal('signers-not-distinct', 'line %d: the owner key %s is also listed in .check-record/allowed_signers: '
+                               'an owner key is never an automated signer\'s key' % (e['lineno'], ow_fingerprint(e['blob'])))
+
+
+def ow_rearmor(blob):
+    t = base64.b64encode(blob).decode('ascii')
+    return ('-----BEGIN SSH SIGNATURE-----\n' + '\n'.join(t[i:i + 70] for i in range(0, len(t), 70))
+            + '\n-----END SSH SIGNATURE-----\n').encode('ascii')
+
+
+def ow_keygen_verify(signers_data, sig_blob, message, principal, namespace, when, workdir):
+    """(status, first line) of `ssh-keygen -Y verify` on the snapshot of the signers file and the parsed signature bytes, at WHEN
+    (-O verify-time, TZ=UTC so that valid-before is read in UTC), with no agent and no git variables."""
+    if not shutil.which('ssh-keygen'):
+        raise Usage('ssh-keygen is not installed')
+    d = tempfile.mkdtemp(prefix='owner.', dir=workdir)
+    sf, sg = os.path.join(d, 'owner_signers'), os.path.join(d, 'sig')
+    for path, content in ((sf, signers_data), (sg, ow_rearmor(sig_blob))):
+        with open(path, 'wb') as f:
+            f.write(content)
+    env = _env()
+    env.update(TZ='UTC', HOME=d)
+    for k in [k for k in env if k.startswith(('SSH_', 'LD_'))]:
+        del env[k]
+    try:
+        p = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', sf, '-I', principal, '-n', namespace, '-s', sg,
+                            '-O', 'verify-time=' + when.strftime('%Y%m%d%H%M%S')], input=message, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, env=env, timeout=TIMEOUT, cwd=d)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, str(e)
+    out = p.stdout.decode('utf-8', 'replace').strip()
+    return p.returncode, out.splitlines()[0] if out else ''
+
+
+def owner_check(signers_data, principal, application, namespace, message, armored, workdir, now=None, allowed_signers=None):
+    """The receipt (dict) of an owner signature ARMORED over MESSAGE by PRINCIPAL in NAMESPACE under the qargi-owner policy, checked
+    against the owner signers file SIGNERS_DATA (bytes, read once) at NOW (an aware datetime, default the current time); OwnerRefusal
+    otherwise. ALLOWED_SIGNERS: the trust set's allowed_signers (bytes), whose keys an owner key must not be. The order of the checks
+    is owner_sig.py's, so a signature that breaks two rules gives the same code in both."""
+    when = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(datetime.timezone.utc).replace(microsecond=0)
+    entries = ow_signers(signers_data)
+    if allowed_signers is not None:
+        ow_distinct(entries, allowed_signers)
+    types, mask = OW_ROWS[namespace]
+    sig = ow_signature(armored)
+    if sig['namespace'] != namespace:
+        raise OwnerRefusal('sig-namespace', 'the signature is for namespace %r, not %r' % (sig['namespace'], namespace))
+    fp = ow_fingerprint(sig['key_blob'])
+    if sig['type'] not in types:
+        raise OwnerRefusal('sig-type', 'a %s key does not sign %s, which admits only %s (a software key never signs a grant)'
+                           % (sig['type'], namespace, ', '.join(types)))
+    mine = [e for e in entries if e['principal'] == principal]
+    if not mine:
+        raise OwnerRefusal('sig-principal', 'the signers file lists no key for %s' % principal)
+    mine = [e for e in mine if e['blob'] == sig['key_blob']]
+    if not mine:
+        raise OwnerRefusal('sig-key', 'the key %s is not listed for %s (currently unlisted)' % (fp, principal))
+    mine = [e for e in mine if namespace in e['namespaces']]
+    if not mine:
+        raise OwnerRefusal('sig-namespace', 'the key %s is not listed for %s in namespace %s' % (fp, principal, namespace))
+    live = [e for e in mine if e['valid_before'] is None or when < e['valid_before']]
+    if not live:
+        raise OwnerRefusal('sig-expired', 'the line of the key %s is valid before %s UTC, not at %s'
+                           % (fp, mine[0]['valid_before_text'], when.strftime('%Y-%m-%dT%H:%M:%SZ')))
+    if sig['type'] in OW_SK:
+        if not application:
+            raise OwnerRefusal('sig-application', 'no application is given for %s: an sk key is refused' % namespace)
+        if sig['app'] != application:
+            raise OwnerRefusal('sig-application', "the key's application is %r, not %r" % (sig['app'], application))
+    rc, first = ow_keygen_verify(signers_data, sig['blob'], message, principal, namespace, when, workdir)
+    if rc != 0 or not first.startswith('Good "%s" signature for %s with ' % (namespace, principal)):
+        raise OwnerRefusal('sig-invalid', 'ssh-keygen does not verify the signature (status %d): %s'
+                           % (rc, ''.join(c for c in first if ' ' <= c <= '~')[:200]))
+    if sig['type'] in OW_SK and sig['flags'] & mask != mask:
+        raise OwnerRefusal('sig-flags', 'flags 0x%02x lack 0x%02x: %s needs %s'
+                           % (sig['flags'], mask & ~sig['flags'], namespace, ow_flag_words(mask)))
+    software = sig['type'] == OW_ED
+    return {'principal': principal, 'namespace': namespace, 'key_fingerprint': fp, 'key_type': sig['type'], 'flags': sig['flags'],
+            'software_key': software, 'note': OW_SOFTWARE if software else ow_flag_words(sig['flags'] & 0x05),
+            'line': live[0]['lineno'], 'signers_sha256': sha256(signers_data)}
+
+
+def ow_exact_commit(git, oid):
+    """The raw bytes of commit OID read with replacement objects off, after the object id is computed again from them; Usage when
+    a grafts file could change the history or the bytes are not the object OID names."""
+    rc, out, _ = git.run('rev-parse', '--git-path', 'info/grafts')
+    grafts = out.decode().strip()
+    if rc != 0:
+        raise Usage('cannot find the grafts file of %s' % git.repo)
+    grafts = grafts if os.path.isabs(grafts) else os.path.join(git.repo, grafts)
+    if os.path.exists(grafts) and os.path.getsize(grafts) > 0:
+        raise Usage('%s has a grafts file: the history it shows is not the objects\' own' % git.repo)
+    raw = git.raw_commit(oid)
+    h = hashlib.new('sha256' if git.format == 'sha256' else 'sha1', b'commit %d\0' % len(raw) + raw).hexdigest()
+    if h != oid:
+        raise Usage('the bytes read for commit %s hash to %s' % (oid, h))
+    return raw
+
+
 def cmd_bootstrap(a, workdir):
-    git = Git(a.repo)
+    policy = a.policy is not None
+    if policy:
+        if a.policy != OWNER_POLICY:
+            raise Usage('--policy takes %s, not %r' % (OWNER_POLICY, a.policy))
+        if not a.principal or not a.application:
+            raise Usage('--policy %s needs --principal and --application' % OWNER_POLICY)
+        if set(a.principal) & OW_PATTERN or not OW_PRINCIPAL.match(a.principal):
+            raise Usage('--principal %r is not a literal principal' % a.principal)
+        if not a.application.isascii() or not a.application.isprintable() or len(a.application) > OW_MAX_APP:
+            raise Usage('--application %r is not printable ASCII' % a.application)
+    elif a.principal is not None or a.application is not None:
+        raise Usage('--principal and --application belong to --policy %s' % OWNER_POLICY)
+    git = Git(a.repo, no_replace=policy)
     c = git.commit(a.commit)
     if c is None:
         raise Usage('%s is not a commit' % a.commit)
+    if policy and c != a.commit:
+        raise Usage('--policy %s takes the full object id of the commit, not %r' % (OWNER_POLICY, a.commit))
     try:
         with open(a.owner_signers, 'rb') as f:
-            owner = f.read()
+            owner = f.read(OW_MAX_FILE + 1) if policy else f.read()
     except OSError as e:
         raise Usage('cannot read the owner signers file %s: %s' % (a.owner_signers, e.strerror))
+    raw = ow_exact_commit(git, c) if policy else None
 
     def reject(why):
         print('bootstrap rejected: %s' % why)
@@ -1293,9 +1780,19 @@ def cmd_bootstrap(a, workdir):
         Trust.from_rev(git, c, workdir)
     except TrustError as e:
         return reject('item 2: %s' % e)
-    payload, sig = split_signature(git.raw_commit(c), git.format)
+    payload, sig = split_signature(raw if policy else git.raw_commit(c), git.format)
     if payload is None:
         return reject('item 3: the commit carries no single commit signature')
+    if policy:
+        try:
+            got = owner_check(owner, a.principal, a.application, 'git', payload, sig, workdir,
+                              allowed_signers=read_trust_files(git, c)['allowed_signers'])
+        except OwnerRefusal as e:
+            return reject('item 3: policy %s: %s' % (OWNER_POLICY, e))
+        print('bootstrap accepted signer=%s policy=%s type=%s key=%s flags=%s signers=sha256:%s (%s)'
+              % (got['principal'], OWNER_POLICY, got['key_type'], got['key_fingerprint'],
+                 'none' if got['flags'] is None else '0x%02x' % got['flags'], got['signers_sha256'], got['note']))
+        return 0
     signers = Signers(owner, workdir)
     if len(sig) > MAX_SIG or not SIG_ARMOR.match(sig):
         return reject('item 3: the commit signature is not one armored SSH SIGNATURE block')
@@ -1341,6 +1838,8 @@ def parser():
     b = sub.add_parser('bootstrap', allow_abbrev=False)
     for opt in ('--repo', '--commit', '--owner-signers'):
         b.add_argument(opt, required=True)
+    for opt in ('--policy', '--principal', '--application'):
+        b.add_argument(opt)
     return p
 
 
