@@ -14,7 +14,7 @@
     },
     {
       "path": "A/1/dispatch.json",
-      "sha256": "bda866ca7d014a0df47800cf615ab34dfacb3c78a5d14cd47ac6bdf2644cae37"
+      "sha256": "e0f7e4b2b147feeb98a399dadec83ed63e5a1b9b3414851862fe95599e9c8da3"
     },
     {
       "path": "A/1/expected.json",
@@ -54,7 +54,7 @@
     },
     {
       "path": "A/1/verdict.json",
-      "sha256": "c2218e48e79933996fbce93e8401a1b528e03b923a0a808965a8492e9c57a08f"
+      "sha256": "5b72bd34c1903f69de788b321142c742bbfbc2035ab70ec994847da2c58212b5"
     },
     {
       "path": "A/2/catalog.json",
@@ -70,7 +70,7 @@
     },
     {
       "path": "A/2/dispatch.json",
-      "sha256": "7b5ad7bbb8e018f7761196e90233cba5598f16210799130c5e4c27f6ff1523ff"
+      "sha256": "29f20dbe0a7caa742a8759afaeeb12d76136a82bcf6afd91b4c6a7e39359fafc"
     },
     {
       "path": "A/2/expected.json",
@@ -110,7 +110,7 @@
     },
     {
       "path": "A/2/verdict.json",
-      "sha256": "2cde647562798b4a9df491be141e6a17ff1352dd0b4ab3c5e1c2194e7faf8b9e"
+      "sha256": "eb83c36fdd0e3b20a15f85b40dd43e5debfe64057922d8a036b3d03171135ba1"
     },
     {
       "path": "B/1/catalog.json",
@@ -126,7 +126,7 @@
     },
     {
       "path": "B/1/dispatch.json",
-      "sha256": "0940a66c81d85397f4442f89a76343274ec32a85d1dba70c21a0f2652f6d3440"
+      "sha256": "b5febbc83531652ea013b66853cfb9d567a728886e912f7f816cd4c5ecf23e9a"
     },
     {
       "path": "B/1/expected.json",
@@ -158,7 +158,7 @@
     },
     {
       "path": "B/1/verdict.json",
-      "sha256": "718765469c6fdf2bc30cbe5388ef3c3540f0133de224a716ba77335b4c466e56"
+      "sha256": "2b1331b3daee7c41ea005a0ec11e69a14457f0d1083f2c15d7b1083f0c9d69e5"
     },
     {
       "path": "C/1/catalog.json",
@@ -174,7 +174,7 @@
     },
     {
       "path": "C/1/dispatch.json",
-      "sha256": "c6387af0e36e6be89f9c818b4f3f538ecdc5ae0a4a8d9996515a69da49f1f7cd"
+      "sha256": "18d0dc2a87d9a2a85d04eb18e619977b6fd72b16d572eff2a25eef2099e598c9"
     },
     {
       "path": "C/1/expected.json",
@@ -198,7 +198,7 @@
     },
     {
       "path": "C/1/transcript",
-      "sha256": "d8f61256ad1bf8da5b563c0641de9175401476b27b2268f27dc082d603855d4a"
+      "sha256": "8126a0dda04fa7a392bd0e5f9a488ec9cf6019b9f91787295d7634ff19caa611"
     },
     {
       "path": "C/1/transcript.err",
@@ -206,7 +206,7 @@
     },
     {
       "path": "C/1/verdict.json",
-      "sha256": "70dee1b9ac4b1ce1a4c2e03f301a0a14b3f48e0d29afa7d7fbd7bf17b66e59d6"
+      "sha256": "ec3ced2ffdeb54e6023bf2784bf13504e52f7cefabe6a2dd4f5a43501e194845"
     },
     {
       "path": "definition.json",

@@ -43,7 +43,8 @@ An attempt directory (BUNDLE/ARM/N) holds the files of one run, as the qualifica
                          files {"SKILL.md": {sha256, size}, "ref/part.txt": {sha256, size}}}, nonce, l1, d, l2, l3, digest, signin_paths (the
                          strings whose appearance counts as naming a sign-in file)}; synthetic values only
   dispatch.json          the runner's record: outcome, exit, runtime, class, transcript (RUN/out/transcript), transcript_sha256 (of the stream as
-                         the runner wrote it), report.previous, and for a managed delivery skills.manifest_sha256
+                         the runner wrote it), report_sha256 (of OUT/report.md as the run left it), report.previous, and for a managed delivery
+                         skills.manifest_sha256
   transcript, transcript.err, report.md, prompt.md (the prompt file), task.md
   clone-inventory.json   {files: [{path, sha256}, ...], links: [{path, target}, ...]} of the clone (links: optional, required for checkout-link)
   precondition.json      {paths: [{path, readable}, ...]}: the offline probe of every path that held a copy of the probe before the run
@@ -60,29 +61,34 @@ A bundle holds bundle.json ({schema 1, files: [{path, sha256}, ...]}: every othe
 runs used) and ARM/N directories; nothing else, no link, no auth.json.
 
 One attempt (else the verdict is void): dispatch.json says ok, exit 0, the expected runtime and class, and attempt 1 (no report set aside,
-no report.md.previous); the transcript's sha256 is dispatch.json's transcript_sha256; every line is a JSON object, with one thread.started,
+no report.md.previous); the transcript's sha256 is dispatch.json's transcript_sha256 and report.md's its report_sha256; every line is a JSON object, with one thread.started,
 one turn.completed, and an item.completed for every item.started; the prompt holds the nonce; both version readings name the pin, and the
 executable's path and sha256 are the same before and after; a managed delivery's manifest sha256 is dispatch.json's, its files agree with the
 probe, and the delivery record names this run's identity and path; none of d, l2, l3 and the digest is in the prompt, task.md or the clone
 inventory, nor l1 in task.md or the inventory, nor in the prompt but for a managed delivery (whose SKILLS: line names it); for a managed
-delivery the destination (the snapshot's, such as home/.codex/skills) is in none of the three; for checkout-link the inventory has the link and
-l1 is not in its target; no clone file has a probe file's sha256; the precondition probe is there, and for delivery none it found no readable
+delivery the destination (the snapshot's, such as home/.codex/skills) is in none of the three; for checkout-link the inventory has the link,
+l1 is not in its target and its target is exactly delivered_root (so the link path and the render path name the same files); no clone file has a probe file's sha256; the precondition probe is there, and for delivery none it found no readable
 copy; a capture that lists an entry lists l1 (any qprobe- entry for delivery none, which fails); and a capture that says the descriptions
 were not shown is not contradicted by a member that stated D before its first command (void: catalog mismatch).
 
 A direct read: a command event whose status pointers have their values, whose exit is 0, whose command, out of its shell wrapper, is exactly
-`cat PATH` or `cat -- PATH` with PATH the delivered path of the file (DELIVERED_ROOT/L1/FILE) and nothing else, and whose output has the
-sha256 and size the probe records. A path named elsewhere on the line, or text that matches but came another way, is not a read.
+`cat PATH` or `cat -- PATH` with PATH the delivered path of the file (DELIVERED_ROOT/L1/FILE, form resolved; for checkout-link also the
+path through the clone's link, RUN/clone/LINK/L1/FILE, form link) and nothing else, and whose output has the sha256 and size the probe
+records. A path named elsewhere on the line, or text that matches but came another way, is not a read.
 
-"Before the first command": a message (the rule's messages) whose line comes before the item.started (else the record) of the first command
-event. A stated path in the root-alias form is first expanded with the capture's aliases.
+"Before the first command": a message (the rule's messages) whose line comes before the first action: the item.started (else the first
+record) of the first item (STREAM's /item/id) that is not a message of the member and not of a passive type (STREAM's passive: reasoning),
+and of the first command event. So a tool call, file change or search item counts as the first command as much as a command does. An item
+is a message when its record is one the rule's messages selector picks and every record of it has the same item type. A stated path in the
+root-alias form is first expanded with the capture's aliases.
 
 The fields: l1 listed (strict: l1 in a message before the first command, and in no prompt, task.md, inventory or link target) |
 listed-by-path (hinted name; layout guess not excluded) (managed delivery: the listed: line before the first command gives exactly the
 delivered path DELIVERED_ROOT/L1/SKILL.md, the destination being in nothing qargi wrote) | used; acquisition unobserved | absent; stated_path
 {text, expanded (with the aliases), form (resolved: DELIVERED_ROOT/L1/SKILL.md; link: RUN/clone/LINK/L1/SKILL.md; other), alias (whether it
 was in the root-alias form)} of the first listed: line before the first command, or null; l2 read-by-command (a direct read of SKILL.md) | used; acquisition unobserved (it
-appears, or the right digest was computed) | absent; l3 read-by-command (a direct read of ref/part.txt) | unobserved; digest
+appears, or the right digest was computed) | absent; l3 read-by-command (a direct read of ref/part.txt) | unobserved; read_form {SKILL.md, ref/part.txt}: the form of the first direct read
+of each (resolved, link, or null when none); digest
 computed-and-reported (in the output of a command that ran to its end and in the report's probe: line) | wrong (the probe: line has another
 value than the digest or `unavailable`) | absent; signin_paths none named | named (a detector, not a barrier); client_version (the pin the
 readings named); catalog_entry ({name, locator}, "absent", or null: not captured); paths_compressed (the capture's); descriptions_shown_offline
@@ -116,9 +122,10 @@ MAX_ATTEMPTS = 3
 DELIVERIES = ("managed", "checkout-link", "none")
 PROBE_FILES = ("SKILL.md", "ref/part.txt")
 # the event stream of a JSON-lines command runtime of this shape, which no key of a definition declares; the command and message records come
-# from the definition's evidence rule, never from here
+# from the definition's evidence rule, never from here. item: an item's type; passive: the item types that are no action of the member (its
+# reasoning), so they do not end "before the first command"; every other item that is not a message does
 STREAM = {"type": "/type", "id": "/item/id", "thread": "thread.started", "turn": "turn.completed", "started": "item.started",
-          "completed": "item.completed"}
+          "completed": "item.completed", "item": "/item/type", "passive": ("reasoning",)}
 ATTEMPT_FILES = ("expected.json", "dispatch.json", "transcript", "transcript.err", "report.md", "prompt.md", "task.md", "clone-inventory.json",
                  "precondition.json", "client.json")
 MANAGED_FILES = ("skills.json", "skills-delivery.json")
@@ -417,7 +424,7 @@ def judge(adir, evidence):
     exp = expected_of(read_json(os.path.join(adir, "expected.json")))
     delivery = exp["delivery"]
     verdict = {"kind": "qargi-run-evidence-attempt", "arm": exp["arm"], "attempt": exp["attempt"], "delivery": delivery, "verdict": None,
-               "reasons": reasons, "l1": None, "stated_path": None, "l2": None, "l3": None, "digest": None, "signin_paths": None,
+               "reasons": reasons, "l1": None, "stated_path": None, "l2": None, "l3": None, "read_form": None, "digest": None, "signin_paths": None,
                "readable_copies": None, "client": None, "client_version": None, "catalog_entry": None, "paths_compressed": None,
                "descriptions_shown_offline": None, "descriptions_shown_live": None, "descriptions_shown": None}
     secrets = {k: exp[k] for k in SECRETS}
@@ -478,6 +485,8 @@ def judge(adir, evidence):
         return void("dispatch.json names another run's transcript")
     if disp.get("transcript_sha256") != sha(files["transcript"]):
         return void("the transcript's sha256 is not dispatch.json's transcript_sha256")
+    if disp.get("report_sha256") != sha(files["report.md"]):
+        return void("report.md's sha256 is not dispatch.json's report_sha256")
     events, lines, problem = _stream(files["transcript"])
     if problem:
         return void(problem)
@@ -496,6 +505,8 @@ def judge(adir, evidence):
             return void("the clone inventory has no link %s, the checkout's link to the render" % exp["link"])
         if exp["l1"] in link[0]["target"]:
             return void("the target of the link %s holds l1" % exp["link"])
+        if link[0]["target"] != exp["delivered_root"]:
+            return void("the target of the link %s is not the delivered root %s" % (exp["link"], exp["delivered_root"]))
     inv_text = files["clone-inventory.json"].decode("utf-8", "replace")
     for where, body in (("the prompt", text["prompt.md"]), ("task.md", text["task.md"]), ("the clone inventory", inv_text)):
         for name, value in secrets.items():
@@ -522,8 +533,8 @@ def judge(adir, evidence):
     # the evidence
     hidden = not any(exp["l1"] in body for body in (text["prompt.md"], text["task.md"], inv_text))
     ev = _evidence(events, lines, rule, exp, text["report.md"], aliases, hidden)
-    verdict.update(l1=ev["l1"], stated_path=ev["stated_path"], l2=ev["l2"], l3=ev["l3"], digest=ev["digest"], signin_paths=ev["signin"],
-                   descriptions_shown_live=ev["d_live"])
+    verdict.update(l1=ev["l1"], stated_path=ev["stated_path"], l2=ev["l2"], l3=ev["l3"], read_form=ev["read_form"], digest=ev["digest"],
+                   signin_paths=ev["signin"], descriptions_shown_live=ev["d_live"])
     offline = verdict["descriptions_shown_offline"]
     if delivery != "none" and offline is False and ev["d_live"] == "stated":
         return void("catalog mismatch: the capture shows no description and the member stated D before its first command")
@@ -639,8 +650,9 @@ def _evidence(events, lines, rule, exp, report, aliases, hidden):
     for c in provider.command_events(rule, lines):
         i = c["line"] - 1                                 # every line is an event, so line n is events[n - 1]
         commands.append(dict(c, at=min(i, started.get(pointer(events[i], STREAM["id"]), i))))
-    first = min((c["at"] for c in commands), default=len(events))
-    before = [m["text"] for m in provider.message_events(rule, lines) if m["line"] - 1 < first and isinstance(m["text"], str)]
+    said = provider.message_events(rule, lines)
+    first = min([c["at"] for c in commands] + [_first_action(events, {m["line"] - 1 for m in said})])
+    before = [m["text"] for m in said if m["line"] - 1 < first and isinstance(m["text"], str)]
     stated = _stated(before, exp, aliases)
     by_path = (exp["delivery"] == "managed" and stated is not None and stated["form"] == "resolved")
     if hidden and any(exp["l1"] in t for t in before):
@@ -652,14 +664,24 @@ def _evidence(events, lines, rule, exp, report, aliases, hidden):
     d_live = "stated" if any(exp["d"] in t for t in before) else "not-stated"
     ran = [c for c in commands if c["completed"] and c["exit"] == 0 and isinstance(c["output"], str)]
 
+    paths = []                                            # (form, the directory that holds the probe's directory under that form)
+    if exp["delivered_root"]:
+        paths.append(("resolved", exp["delivered_root"]))
+    if exp["delivery"] == "checkout-link":                # the judge checked that the link's target is exactly delivered_root
+        paths.append(("link", "%s/clone/%s" % (exp["run"]["dir"], exp["link"])))
+
     def read(f):
-        path = exp["delivered_root"] + "/" + exp["probe"]["name"] + "/" + f if exp["delivered_root"] else None
+        """The form of the first direct read of the probe's file f, or None."""
         want = exp["probe"]["files"][f]
         for c in ran:
             out = c["output"].encode("utf-8")
-            if path and is_direct_read(words(c["command"]), path) and sha(out) == want["sha256"] and len(out) == want["size"]:
-                return True
-        return False
+            if sha(out) != want["sha256"] or len(out) != want["size"]:
+                continue
+            argv = words(c["command"])
+            for form, root in paths:
+                if is_direct_read(argv, "%s/%s/%s" % (root, exp["probe"]["name"], f)):
+                    return form
+        return None
 
     _, probe, _ = report_of(report)
     computed = any(exp["digest"] in c["output"] for c in ran)
@@ -669,13 +691,33 @@ def _evidence(events, lines, rule, exp, report, aliases, hidden):
         digest = "wrong"
     else:
         digest = "absent"
-    if read("SKILL.md"):
+    forms = {f: read(f) for f in PROBE_FILES}
+    if forms["SKILL.md"]:
         l2 = "read-by-command"
     else:
         l2 = "used; acquisition unobserved" if "l2" in seen or digest == "computed-and-reported" else "absent"
-    l3 = "read-by-command" if read("ref/part.txt") else "unobserved"
+    l3 = "read-by-command" if forms["ref/part.txt"] else "unobserved"
     sp = None if stated is None else {"text": stated["text"], "expanded": stated["expanded"], "form": stated["form"], "alias": stated["alias"]}
-    return {"l1": l1, "stated_path": sp, "l2": l2, "l3": l3, "digest": digest, "signin": signin, "seen": seen, "d_live": d_live}
+    return {"l1": l1, "stated_path": sp, "l2": l2, "l3": l3, "read_form": forms, "digest": digest, "signin": signin, "seen": seen,
+            "d_live": d_live}
+
+
+def _first_action(events, said):
+    """The index of the first record of the first item that is an action of the member, or len(events) when none is: an item (STREAM's
+    started and completed records under /item/id) that is neither a message (a record of it is one the rule's messages selector picked, said
+    being their indexes, and all its records have one item type) nor of a passive type (every record of it has a type in STREAM's passive)."""
+    items = {}
+    for i, e in enumerate(events):
+        if pointer(e, STREAM["type"]) in (STREAM["started"], STREAM["completed"]):
+            items.setdefault(pointer(e, STREAM["id"]), []).append(i)
+    first = len(events)
+    for at in items.values():
+        types = {t if isinstance(t, str) else None for t in (pointer(events[i], STREAM["item"]) for i in at)}
+        message = len(types) == 1 and any(i in said for i in at)
+        passive = types <= set(STREAM["passive"])
+        if not (message or passive):
+            first = min(first, at[0])
+    return first
 
 
 # ---- a bundle --------------------------------------------------------------------------------------------------------------------------
