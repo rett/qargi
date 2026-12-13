@@ -2332,9 +2332,11 @@ pub_tag() {
   else PT_WHY=$(printf '%s' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-120); fi
 }
 # ts_status -> the lines of release status for release.tag_sign: the state of a finish that is on its way, else whether the tag verifies as the owner's. TS_HELD is
-# set while the finish is on its way: status then leaves out what looks at a released tag
+# set while the finish is on its way: status then leaves out what looks at a released tag. A tag that does not verify now because its key is not listed any more
+# (sig-key) or its line's valid-before passed (sig-expired), and whose object the owner receipt of VERSION records, reads `verified at T by KEY, currently unlisted`
+# from the latest verification of that receipt: display only, backed by this host's own receipt (never by a date in the tag); the verbs still refuse the tag
 ts_status() {
-  local nm oid hot
+  local nm oid hot f past
   TS_VWHY=''
   ts_held
   hot=''; [ "$TS_HELDKIND" != hotfix ] || hot=' --hotfix'
@@ -2349,6 +2351,16 @@ ts_status() {
   nm=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$oid^{commit}") || nm=''
   if [ -n "$nm" ] && [ "$(GIT_NO_REPLACE_OBJECTS=1 g cat-file -t "$oid")" = tag ] && ts_verify "$oid"; then
     echo "tag_sign: the tag $VER ($oid) verifies by its id as the owner's signed tag ($(ts_rcpt .principal), $(ts_rcpt .key_type) $(ts_rcpt .key_fingerprint))"
+    return 0
+  fi
+  f=$DA_STATE/release/$PROJ-$VER.owner.json past=''
+  case $TS_VWHY in
+    *"[sig-key]"*|*"[sig-expired]"*)
+      past=$(jq -r --arg o "$oid" 'select(.tag.object == $o) | [(.receipts // {})[] | objects | select((.verified_at | type) == "string" and (.key_fingerprint | type) == "string")]
+              | sort_by(.verified_at) | last // empty | "\(.verified_at) by \(.key_type // "a key") \(.key_fingerprint)"' "$f" 2>/dev/null) || past='';;
+  esac
+  if [ -n "$past" ]; then
+    echo "tag_sign: the tag $VER ($oid) was verified at $past, currently unlisted (the owner receipt $f; now: $TS_VWHY); assets, sign, site and publish refuse it"
   else
     echo "warning: tag_sign: the tag $VER ($oid) is not the owner's signed tag: ${TS_VWHY:-it is not an annotated tag object}; assets, sign, site and publish refuse it"
   fi

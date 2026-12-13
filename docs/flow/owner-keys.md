@@ -8,6 +8,8 @@ The owner's keys sign what qargi must not do alone: the release tag, the release
 - [The principal and the application](#the-principal-and-the-application)
 - [Signing a release tag](#signing-a-release-tag)
 - [The repository variable OWNER_SIGNERS](#the-repository-variable-owner_signers)
+- [Pinning the bootstrap commit](#pinning-the-bootstrap-commit)
+- [Retiring a key](#retiring-a-key)
 - [Losing the keys](#losing-the-keys)
 - [Stated limits](#stated-limits)
 
@@ -81,14 +83,62 @@ Which files carry the owner's signature: only those `qargi release sign` signed.
 The `release` and `owner-trust` workflows verify the owner's signatures against the repository variable `OWNER_SIGNERS`, which holds the text of the signers file (public keys, not a secret). Set it before the first push of a signed tag, or both workflows fail with `signers-check` on every event. A missing, empty or invalid value fails; so does a value that lists no key of `qargi-owner` for the namespace `git`.
 
 - `release` runs on a pushed release tag (and by hand): it publishes the GitHub release only for an annotated tag signed by a listed key, whose commit is on master.
-- `owner-trust` runs on pushes and pull requests to master and develop (and by hand): the commit that first adds `.check-record/` must be signed by a listed key.
+- `owner-trust` runs on pushes and pull requests to master and develop (and by hand): the commit that first adds `.check-record/` must be signed by a listed key, or pinned by its id in the second variable, `OWNER_BOOTSTRAP` ([below](#pinning-the-bootstrap-commit)).
 - Both read the verifier from a trusted revision (master or the base), never from the change under test.
 
 These checks are advisory. They stop a mistake (an unsigned tag, a tag signed by another key), not someone who can already write a tag or a protected branch or edit the workflows; the tag ruleset and the branch rules are the control over who writes. Only the repository's admins can edit the variable. `qargi owner signers status` does not read it: compare by hand, for example the digest on the workflow's `signers-check: ok` line with the digest of the status.
 
+## Pinning the bootstrap commit
+
+`owner-trust` checks every commit that first adds `.check-record/` on every run, against the signers as they are now. A signature carries no trusted time, so once the key that signed the bootstrap is retired its signature no longer verifies, and every later run would fail. A pin prevents that. The repository variable `OWNER_BOOTSTRAP` lists bootstrap commits by their full ids, and a listed commit is accepted by its id (`bootstrap accepted pinned=ID`), whichever key signed it. It must still have one parent and add the three trust files and nothing else. A commit id is a hash of the commit's content, so no key, stolen or not, can make another commit pass by a pin.
+
+Pin right after the first green `owner-trust` run that verifies the bootstrap commit:
+
+1. The run's log has the line `unpinned: bootstrap transition ID verifies by its signature and is not in OWNER_BOOTSTRAP`, and its summary has a notice, `Pin the owner bootstrap`, that names ID. The run stays green either way; the notice repeats on every run until the id is pinned.
+2. Check that ID is the bootstrap commit you signed (the commands are under [After a suspected compromise](#after-a-suspected-compromise)).
+3. A repository admin sets the variable, one id per line (the command replaces the whole value, so give every id that is to stay):
+
+   ```
+   gh variable set OWNER_BOOTSTRAP --repo OWNER/REPO --body "ID"
+   gh workflow run owner-trust.yml --repo OWNER/REPO
+   ```
+
+4. The new run shows `bootstrap accepted pinned=ID` for that transition, `pins-check: ok: 1 pinned bootstrap commit(s)` and no notice.
+
+The variable reaches the workflow through `env:` only and is read as data, never run. Unset or empty means no pins, and blank lines are ignored. Any other line that is not a full commit id of the repository's object format (40 lower-case hex digits, 64 in a sha256 repository) fails every run with `pins-check`: an abbreviated id, a comment, a pattern or white space around the id. Only the repository's admins can edit it, the same people as `OWNER_SIGNERS`. Whoever can edit one could already list a key of their own, so a pin gives no one more than they have. Like the rest of `owner-trust` it is advisory.
+
+## Retiring a key
+
+A key is retired by removing its line, or by setting `valid-before="YYYYMMDD"` on it (the line ends at 00:00:00 UTC that day). Before either:
+
+1. Check that the bootstrap is pinned: `gh variable get OWNER_BOOTSTRAP --repo OWNER/REPO` lists every id a `Pin the owner bootstrap` notice named, and the latest `owner-trust` run shows `pinned=` for each transition and no notice.
+2. Change the line in `/etc/qargi/owner_signers` (`sudoedit`) and in `OWNER_SIGNERS`.
+3. Run `owner-trust` by hand (`gh workflow run owner-trust.yml --repo OWNER/REPO`). It stays green. From now on a transition signed by the retired key that is not pinned fails with `sig-key` (line removed) or `sig-expired` (date passed), and the run says that its id is not in `OWNER_BOOTSTRAP`.
+
+Tags signed by a retired key are treated as in [Losing the keys](#losing-the-keys): new actions on them refuse.
+
+### After a suspected compromise
+
+Pins stay valid after a compromise too: a pin names one commit, and a stolen key cannot make another commit with that id. But a key you no longer control may have signed a bootstrap commit that went green and was pinned without your noticing. So after you remove the key's lines, review each pinned commit and keep only those you recognise. For each ID in `OWNER_BOOTSTRAP`, in a clone of the repository:
+
+```
+git --no-replace-objects show --stat --format=fuller ID
+git --no-replace-objects show ID:.check-record/allowed_signers
+git --no-replace-objects branch -r --contains ID
+```
+
+Keep the ID only when all of these hold:
+
+- it has one parent, and its only changes are the three added files `.check-record/allowed_signers`, `sandbox_profiles` and `envs`;
+- its author, date and message are those of the bootstrap you made;
+- `allowed_signers` lists only keys you know (the marshal's and the gate's);
+- it is on the branches where you put it.
+
+Then set `OWNER_BOOTSTRAP` to the ids you kept (`gh variable set`, as above) and run `owner-trust` by hand. A transition whose pin you dropped fails from then on. That commit is still in the history of the branch, and the failing run is the sign that it needs looking into; the check does not remove it.
+
 ## Losing the keys
 
-Losing one key: remove its lines from `/etc/qargi/owner_signers` (with `sudo`) and from `OWNER_SIGNERS`, then enrol a replacement.
+Losing one key: check that the bootstrap is pinned ([Retiring a key](#retiring-a-key), step 1), remove the key's lines from `/etc/qargi/owner_signers` (with `sudo`) and from `OWNER_SIGNERS`, then enrol a replacement. If the key may be in someone else's hands, also review the pins ([After a suspected compromise](#after-a-suspected-compromise)).
 
 Losing both is a written drill, and there is no standing recovery key:
 
@@ -96,8 +146,9 @@ Losing both is a written drill, and there is no standing recovery key:
 2. On the host, with `sudo`, replace the lines of the lost keys in `/etc/qargi/owner_signers` with the new key's line (`sudoedit /etc/qargi/owner_signers`).
 3. Replace the lines in the repository variable `OWNER_SIGNERS` (a repository admin).
 4. Run `qargi owner signers status` and compare its digest with the workflow's.
+5. Review the pins of `OWNER_BOOTSTRAP` ([After a suspected compromise](#after-a-suspected-compromise)) and run `owner-trust` by hand. A bootstrap that was pinned stays valid; one that was not fails until you have checked it and pinned it.
 
-Tags signed by the lost keys then no longer verify against the current file (`currently unlisted`): `release publish`, `site`, `assets` and `sign` refuse them and `release status` warns. The receipts under the state's `release` directory keep what was verified at the time.
+Tags signed by the lost keys then no longer verify against the current file (`currently unlisted`): `release publish`, `site`, `assets` and `sign` refuse them. The receipts under the state's `release` directory keep what was verified at the time, and `release status` reads them: when the receipt of the version records the same tag object, it says `verified at T by KEY, currently unlisted`, with the time and key of the receipt's latest verification; otherwise it warns that the tag is not the owner's signed tag. That line is display only, from this host's own receipt, never from a date in the tag.
 
 ## Stated limits
 

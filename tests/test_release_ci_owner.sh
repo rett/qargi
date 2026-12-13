@@ -11,8 +11,13 @@
 #                  a removal) and verifies exactly it with the trusted reference verifier in policy mode; unsigned, another key or more
 #                  than the trust files: refused; no transition: nothing to verify; the subject's own verifier and replace refs change
 #                  nothing; a shallow clone or a grafts file is refused
+#   retirement     OWNER_BOOTSTRAP pins bootstrap commits by their full ids (data, never run; unset or empty: no pins; anything but a
+#                  full id of the repository's object format refused, pins-check): a key retired by removal or by valid-before
+#                  refuses its bootstrap unless pinned; a pinned one stays valid, also under a replace ref; a second transition by the
+#                  retired key after the pin is refused; a signed transition that is not pinned verifies with a notice naming the id
 #   workflows      permissions (none at the top, read for the verifying jobs, write only for publish), pinned checkouts without
-#                  credentials, no expression in any script text, OWNER_SIGNERS through a step's env only, the same jobs on every event,
+#                  credentials, no expression in any script text, OWNER_SIGNERS (and in owner-trust OWNER_BOOTSTRAP) through a step's
+#                  env only, the same jobs on every event,
 #                  publish takes the pinned ids and compares the tag at the repository before and after the release (a stub gh)
 # Offline: the real git, ssh-keygen and python3 (PyYAML for the workflow parts: skipped outside CI without it, a failure in CI).
 # No agent, no ~/.ssh, no device. Run: bash tests/test_release_ci_owner.sh
@@ -24,7 +29,7 @@ cd "$(dirname "$0")/.." || exit 1
 . tests/fixtures.sh
 ROOT=$PWD T=$(mktemp -d); fail=0
 export GIT_AUTHOR_NAME=Owner GIT_AUTHOR_EMAIL=owner@test.invalid GIT_COMMITTER_NAME=Owner GIT_COMMITTER_EMAIL=owner@test.invalid
-unset OWNER_SIGNERS RUNNER_TEMP GITHUB_OUTPUT GH_TOKEN
+unset OWNER_SIGNERS OWNER_BOOTSTRAP RUNNER_TEMP GITHUB_OUTPUT GH_TOKEN
 for c in git ssh-keygen python3; do command -v "$c" >/dev/null || { echo "FAIL $c is needed"; exit 1; }; done
 SCRIPTS=$ROOT/.github/scripts TAGSH=$ROOT/.github/scripts/verify-owner-tag.sh BOOTSH=$ROOT/.github/scripts/verify-owner-bootstrap.sh
 SKF=$ROOT/tests/conformance/check-record/skforge.py
@@ -218,6 +223,85 @@ mkdir -p "$T/halfverifier/lib"; cp "$ROOT/lib/owner_sig.py" "$T/halfverifier/lib
 vb "$SIGNERS" "$B2" "$B" "$T/halfverifier"
 [ $rc = 2 ] && grep -q "has no tests/conformance/check-record/verify-record.py" "$T/o" && ok "a trusted checkout without the reference verifier is refused" || no "no reference verifier: rc=$rc $(o)"
 
+# --- retirement and OWNER_BOOTSTRAP: a bootstrap signed by a key since retired stays valid when its id is pinned
+# vbp PINS SIGNERS COMMIT [REPO]: vb with OWNER_BOOTSTRAP=PINS (the word <unset>: no such variable)
+vbp() {
+  local p=$1 s=$2 c=$3 r=${4:-$B}
+  if [ "$p" = "<unset>" ]; then OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$ROOT" > "$T/o" 2>&1
+  else OWNER_BOOTSTRAP=$p OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$ROOT" > "$T/o" 2>&1; fi
+  rc=$?
+}
+SKLINE="$P namespaces=\"git\" $SKPUB test-only sk credential"
+RM_SIGNERS=$SKLINE                                                                                   # the owner key's line removed
+VB_SIGNERS="$P namespaces=\"git,qargi-release-file/1\",valid-before=\"20000101\" $(pub owner) owner key"$'\n'"$SKLINE"   # its valid-before passed
+pinsha() { printf '%s\n' "$1" | sha256sum | cut -d' ' -f1; }
+vbp "<unset>" "$SIGNERS" "$B2"
+[ $rc = 0 ] && grep -q "^pins-check: ok: no pinned bootstrap commit (OWNER_BOOTSTRAP is unset)" "$T/o" \
+  && grep -q "^bootstrap transition $B1: bootstrap accepted signer=$P " "$T/o" && grep -q "owner bootstrap verified: 1 transition(s) in the history of $B2, 0 pinned, 1 by a signature only" "$T/o" \
+  && grep -q "^unpinned: bootstrap transition $B1 verifies by its signature and is not in OWNER_BOOTSTRAP" "$T/o" \
+  && grep -q "^::notice title=Pin the owner bootstrap::The bootstrap transition $B1 verifies by the owner's signature and is not pinned. A repository admin adds the line $B1 to the repository variable OWNER_BOOTSTRAP" "$T/o" \
+  && ok "OWNER_BOOTSTRAP unset: no pins; a signed transition that is not pinned verifies, with a notice naming the id to pin" || no "pins unset: rc=$rc $(o)"
+vbp "" "$SIGNERS" "$B2"
+[ $rc = 0 ] && grep -q "^pins-check: ok: no pinned bootstrap commit (OWNER_BOOTSTRAP is empty)" "$T/o" && grep -q "^::notice title=Pin the owner bootstrap::.* $B1 " "$T/o" \
+  && ok "OWNER_BOOTSTRAP empty (an unset repository variable reads as empty): no pins, the same notice" || no "pins empty: rc=$rc $(o)"
+vbp "$B1" "$SIGNERS" "$B2"
+[ $rc = 0 ] && grep -q "^pins-check: ok: 1 pinned bootstrap commit(s), OWNER_BOOTSTRAP sha256:$(pinsha "$B1")$" "$T/o" \
+  && grep -q "^bootstrap transition $B1: bootstrap accepted pinned=$B1 policy=qargi-owner pins=sha256:$(pinsha "$B1")$" "$T/o" \
+  && grep -q "1 pinned, 0 by a signature only" "$T/o" && ! grep -q '::notice' "$T/o" && ! grep -q '^unpinned:' "$T/o" \
+  && ok "a pinned transition is accepted by its pin, and no notice is given" || no "pinned: rc=$rc $(o)"
+# retirement by removal of the line, then by valid-before: refused without the pin, accepted with it
+vbp "<unset>" "$RM_SIGNERS" "$B2"
+[ $rc = 1 ] && grep -q "bootstrap transition $B1: bootstrap rejected: item 3: policy qargi-owner: sig-key: .*currently unlisted" "$T/o" \
+  && grep -q "bootstrap transition $B1: its key is not listed now and its id is not in OWNER_BOOTSTRAP" "$T/o" \
+  && ok "retired by removal, not pinned: the owner's bootstrap is refused (sig-key), with what to do" || no "removed, no pin: rc=$rc $(o)"
+vbp "$B1" "$RM_SIGNERS" "$B2"
+[ $rc = 0 ] && grep -q "^bootstrap transition $B1: bootstrap accepted pinned=$B1 " "$T/o" && grep -q "owner bootstrap verified: 1 transition(s)" "$T/o" \
+  && ok "retired by removal, pinned: the bootstrap stays valid" || no "removed, pinned: rc=$rc $(o)"
+vbp "" "$VB_SIGNERS" "$B2"
+[ $rc = 1 ] && grep -q "bootstrap transition $B1: bootstrap rejected: item 3: policy qargi-owner: sig-expired" "$T/o" \
+  && ok "retired by valid-before, not pinned: refused (sig-expired)" || no "valid-before, no pin: rc=$rc $(o)"
+vbp $'\n'"$B1"$'\n \t\n' "$VB_SIGNERS" "$B2"
+[ $rc = 0 ] && grep -q "^bootstrap transition $B1: bootstrap accepted pinned=$B1 " "$T/o" && grep -q "^pins-check: ok: 1 pinned" "$T/o" \
+  && ok "retired by valid-before, pinned (between blank lines, which are ignored): the bootstrap stays valid" || no "valid-before, pinned: rc=$rc $(o)"
+# a second transition signed by the retired key after the pin was set: refused, the pinned one still accepted
+git -C "$B" checkout -q -B late "$B2"; git -C "$B" rm -q -r .check-record; git -C "$B" commit -q -m "drop the trust set"
+trust; bcommit owner "the trust set again, by the retired key"; L1=$(git -C "$B" rev-parse HEAD)
+vbp "$B1" "$RM_SIGNERS" "$L1"
+[ $rc = 1 ] && grep -q "^bootstrap transition $B1: bootstrap accepted pinned=$B1 " "$T/o" && grep -q "bootstrap transition $L1: bootstrap rejected: item 3: policy qargi-owner: sig-key" "$T/o" \
+  && grep -q "(2 transition(s) checked)" "$T/o" && ok "a second transition signed by the retired key after the pin is refused" || no "late transition: rc=$rc $(o)"
+# replace refs: the pinned commit shown as another (a commit that adds more than the trust files) is still read as itself, and the pinned
+# commit shown in the place of an unsigned one does not make that one pass
+git -C "$B" replace -f "$B1" "$E1"
+vbp "$B1" "$RM_SIGNERS" "$B2"
+[ $rc = 0 ] && grep -q "^bootstrap transition $B1: bootstrap accepted pinned=$B1 " "$T/o" && ok "the pinned commit under a replace ref is read as itself" || no "replaced pinned commit: rc=$rc $(o)"
+git -C "$B" replace -d "$B1" >/dev/null; git -C "$B" replace -f "$X1" "$B1"
+vbp "$B1" "$SIGNERS" "$X1"
+[ $rc = 1 ] && grep -q "bootstrap transition $X1: bootstrap rejected: item 3" "$T/o" && ok "the pinned commit shown in the place of an unsigned one does not make it pass" || no "replace by the pinned commit: rc=$rc $(o)"
+git -C "$B" replace -d "$X1" >/dev/null
+# OWNER_BOOTSTRAP is data: shell text is refused and never run, and a line must be a full id of the repository's object format
+vbp "\$(touch $T/pwned6)"$'\n'"\`touch $T/pwned7\`" "$SIGNERS" "$B2"
+[ $rc = 1 ] && grep -q "pins-check: line 1 of OWNER_BOOTSTRAP is not a full commit id of this sha1 repository" "$T/o" && [ ! -e "$T/pwned6" ] && [ ! -e "$T/pwned7" ] \
+  && ok "an OWNER_BOOTSTRAP of shell text is refused (pins-check) and not run" || no "pins shell text: rc=$rc $(o)"
+vbp "$B1"$'\n'"\$(touch $T/pwned8); \${IFS} # $B1" "$SIGNERS" "$B2"
+[ $rc = 1 ] && grep -q "pins-check: line 2 of OWNER_BOOTSTRAP" "$T/o" && [ ! -e "$T/pwned8" ] && ok "shell text after a valid pin is refused and not run" || no "pins shell text line 2: rc=$rc $(o)"
+bad=0
+for p in "${B1:0:12}" "$(printf %s "$B1" | sha256sum | cut -d' ' -f1)" "${B1:0:30}*" "# the bootstrap" "$B1 # the bootstrap" " $B1" "$B1"$'\r' "$(printf %s "$B1" | tr a-f A-F)"; do
+  vbp "$p" "$SIGNERS" "$B2"
+  [ $rc = 1 ] && grep -q "pins-check: line 1 of OWNER_BOOTSTRAP is not a full commit id" "$T/o" || { bad=1; echo "  pin '$p': rc=$rc $(o)"; }
+done
+[ $bad = 0 ] && ok "an abbreviated id, an id of the other object format, a pattern, a comment, white space, a CR or upper case is refused as a pin" || no "pins that are not full ids"
+vbp "not a pin" "$SIGNERS" "$B0"
+[ $rc = 1 ] && grep -q "pins-check: line 1 of OWNER_BOOTSTRAP" "$T/o" && ok "an invalid OWNER_BOOTSTRAP is refused also with nothing to verify" || no "pins invalid, no transition: rc=$rc $(o)"
+# a sha256 repository: its pins are 64 hex digits, and a 40-digit id is refused there
+B256=$T/boot256; git init -q -b master --object-format=sha256 "$B256"
+( B=$B256; echo one > "$B/README"; git -C "$B" add README; git -C "$B" commit -q -m zero; trust; bcommit owner "the trust set"; echo two >> "$B/README"; git -C "$B" commit -q -am more )
+H1=$(git -C "$B256" rev-parse HEAD~1); H2=$(git -C "$B256" rev-parse HEAD)
+vbp "$H1" "$RM_SIGNERS" "$H2" "$B256"
+[ $rc = 0 ] && [ ${#H1} = 64 ] && grep -q "^bootstrap transition $H1: bootstrap accepted pinned=$H1 " "$T/o" && ok "in a sha256 repository a pinned 64-digit id keeps the bootstrap valid after retirement" || no "sha256 pinned: rc=$rc $(o)"
+vbp "$B1" "$SIGNERS" "$H2" "$B256"
+[ $rc = 1 ] && grep -q "pins-check: line 1 of OWNER_BOOTSTRAP is not a full commit id of this sha256 repository (64 lower-case hex digits" "$T/o" \
+  && ok "in a sha256 repository a 40-digit id is refused as a pin" || no "sha256, sha1 pin: rc=$rc $(o)"
+
 # --- lint
 if command -v shellcheck >/dev/null; then
   shellcheck -x -S warning "$SCRIPTS"/*.sh > "$T/o" 2>&1 && ok "the scripts of .github/scripts are shellcheck clean" || no "shellcheck: $(o)"
@@ -281,6 +365,12 @@ check(len(p["steps"]) == 3 and p["steps"][0]["with"]["ref"] == "${{ needs.verify
       "release.yml: publish is three steps and checks out the pinned commit")
 tok = [(j, s.get("name")) for d in (rel, own) for j, jd in d["jobs"].items() for s in jd["steps"] if "github.token" in str(s.get("env", {})) or "secrets." in str(s.get("env", {}))]
 check(tok == [("publish", "Publish")] and "github.token" not in str(p.get("env")), "release.yml: only the Publish step holds the token")
+bh = [s for d in own["jobs"].values() for s in d["steps"] if "OWNER_BOOTSTRAP" in s.get("env", {})]
+check(len(bh) == 1 and bh[0]["env"]["OWNER_BOOTSTRAP"] == "${{ vars.OWNER_BOOTSTRAP }}" and otext.count("vars.OWNER_BOOTSTRAP") == 1
+      and "OWNER_SIGNERS" in bh[0]["env"] and "OWNER_BOOTSTRAP" not in bh[0]["run"] and "OWNER_BOOTSTRAP" not in own.get("env", {})
+      and not any("OWNER_BOOTSTRAP" in d.get("env", {}) for d in own["jobs"].values()),
+      "owner-trust.yml: OWNER_BOOTSTRAP reaches the verifying step, through its env, and nothing else")
+check("OWNER_BOOTSTRAP" not in rtext, "release.yml does not read OWNER_BOOTSTRAP")
 ob = {s.get("name"): s for s in own["jobs"]["bootstrap"]["steps"]}
 tr = ob["The trusted revision"]["with"]
 check(tr["path"] == "trusted" and all(w in tr["ref"] for w in ("github.event.pull_request.base.sha", "github.event.before", "'refs/heads/master'")),
@@ -373,6 +463,10 @@ run_step "$W2" SUBJECT="$B2" OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt"
 [ $rc = 0 ] && grep -q "owner bootstrap verified: 1 transition(s) in the history of $B2" "$T/o" && ok "owner-trust.yml: the step, run as written, verifies the bootstrap transition" || no "owner-trust step: rc=$rc $(o)"
 run_step "$W2" SUBJECT="$X1" OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt"
 [ $rc = 1 ] && grep -q "bootstrap rejected" "$T/o" && ok "owner-trust.yml: an unsigned bootstrap transition fails the step" || no "owner-trust unsigned: rc=$rc $(o)"
+run_step "$W2" SUBJECT="$B2" OWNER_SIGNERS="$RM_SIGNERS" OWNER_BOOTSTRAP="$B1" RUNNER_TEMP="$T/rt"
+[ $rc = 0 ] && grep -q "^bootstrap transition $B1: bootstrap accepted pinned=$B1 " "$T/o" && ok "owner-trust.yml: the step, run as written, takes the pins from OWNER_BOOTSTRAP" || no "owner-trust pinned: rc=$rc $(o)"
+run_step "$W2" SUBJECT="$B2" OWNER_SIGNERS="$SIGNERS" OWNER_BOOTSTRAP="" RUNNER_TEMP="$T/rt"
+[ $rc = 0 ] && grep -q "^::notice title=Pin the owner bootstrap::.* $B1 " "$T/o" && ok "owner-trust.yml: with OWNER_BOOTSTRAP empty the step notes the id to pin" || no "owner-trust notice: rc=$rc $(o)"
 W3=$T/ws3; mkdir -p "$W3"; git init -q "$W3/trusted"; git -C "$W3/trusted" commit -q --allow-empty -m old; ln -s "$W2/subject" "$W3/subject"
 run_step "$W3" SUBJECT="$B2" OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt"
 [ $rc = 1 ] && grep -q "has no .github/scripts/verify-owner-bootstrap.sh: the bootstrap transition cannot be verified" "$T/o" && ok "owner-trust.yml: a trusted revision without the verifier fails the step" || no "no trusted script: rc=$rc $(o)"

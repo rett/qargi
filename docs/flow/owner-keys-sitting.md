@@ -64,7 +64,7 @@ sudo install -m 0644 -o root -g root owner_signers.new /etc/qargi/owner_signers
 
 From now on `owner_signers` in the qargi home, if there is one, is not read.
 
-## 4. Set the CI variable and the project's answers
+## 4. Set the CI variables and the project's answers
 
 ```
 gh variable set OWNER_SIGNERS --repo OWNER/REPO --body "$(cat /etc/qargi/owner_signers)"
@@ -72,7 +72,18 @@ gh workflow run owner-trust.yml --repo OWNER/REPO
 gh run list --workflow owner-trust.yml --repo OWNER/REPO --limit 1
 ```
 
-The run fails with `signers-check` if the variable is missing or invalid, and while master does not yet hold the workflow's scripts. Then set the three answers of [Owner keys](owner-keys.md#the-principal-and-the-application), each with the plan token its first run prints and `--approved "..."`.
+The run fails with `signers-check` if the variable is missing or invalid, and while master does not yet hold the workflow's scripts.
+
+After the first green run that verifies the bootstrap commit (the commit that first adds `.check-record/`), pin that commit so that it stays valid when a key is retired. The run's summary has a notice, `Pin the owner bootstrap`, and its log a line `unpinned: bootstrap transition ID ...`; check that ID is the bootstrap you signed ([how](owner-keys.md#after-a-suspected-compromise)), then:
+
+```
+gh variable set OWNER_BOOTSTRAP --repo OWNER/REPO --body "ID"
+gh workflow run owner-trust.yml --repo OWNER/REPO
+```
+
+The new run reads `bootstrap accepted pinned=ID` and gives no notice. If the run says `no bootstrap transition`, the history holds no bootstrap commit yet: pin it after the first run that verifies it ([Pinning the bootstrap commit](owner-keys.md#pinning-the-bootstrap-commit)).
+
+Then set the three answers of [Owner keys](owner-keys.md#the-principal-and-the-application), each with the plan token its first run prints and `--approved "..."`.
 
 ## 5. Check
 
