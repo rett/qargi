@@ -8,15 +8,22 @@
 # commit under test) and verifies exactly it with the reference verifier of TRUSTED (the checkout of a trusted revision: the base of a
 # pull request, the branch before a push, master on a manual run; never the change under test):
 #
-#   verify-record.py bootstrap --repo DIR --commit T --owner-signers FILE --policy qargi-owner --principal P --application A
+#   verify-record.py bootstrap --repo DIR --commit T --owner-signers FILE --policy qargi-owner --principal P --application A --pins PINS
 #
-# with P and A fixed (owner-trust.sh) and FILE written from OWNER_SIGNERS. A bootstrap transition is a commit reachable from C whose
+# with P and A fixed (owner-trust.sh), FILE written from OWNER_SIGNERS and PINS from OWNER_BOOTSTRAP (the owner's pinned bootstrap commits,
+# ERRATA.md E3 of the conformance suite). A bootstrap transition is a commit reachable from C whose
 # tree has a .check-record entry while none of its parents' trees has one (a root commit with the entry is one); every such commit is
 # verified, so a trust set that was removed and added again, or two added on two branches, is each the owner's. The history is read
 # whole (a shallow repository or a grafts file is refused) with replacement objects off. No transition: nothing to verify, exit 0.
 #
-# Environment: OWNER_SIGNERS and RUNNER_TEMP, as owner-trust.sh says: missing, empty or invalid trust input is refused on every run,
-# also when there is no transition. Exit 0 accepted (or no transition), 1 refused, 2 usage. Advisory (owner-trust.sh).
+# A transition is accepted when its id is pinned (`bootstrap accepted pinned=...`) or when its owner signature verifies now (`bootstrap
+# accepted signer=...`); items 1 and 2 hold for both. A transition accepted by its signature and not pinned gets a notice (the workflow
+# command ::notice) naming the id to add to OWNER_BOOTSTRAP: the owner pins it after the first green run, so that it stays valid after
+# the key that signed it is retired. Nothing here writes the variable.
+#
+# Environment: OWNER_SIGNERS, OWNER_BOOTSTRAP and RUNNER_TEMP, as owner-trust.sh says: a missing, empty or invalid OWNER_SIGNERS and an
+# invalid OWNER_BOOTSTRAP are refused on every run, also when there is no transition; an unset or empty OWNER_BOOTSTRAP pins nothing.
+# Exit 0 accepted (or no transition), 1 refused, 2 usage. Advisory (owner-trust.sh).
 set -u
 OT_NAME=verify-owner-bootstrap
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || exit 2
@@ -49,6 +56,7 @@ ot_signers
 grafts=$(ot_git rev-parse --path-format=absolute --git-path info/grafts) || ot_die 2 "$OT_REPO is not a git repository"
 [ ! -s "$grafts" ] || ot_die 2 "$OT_REPO has a grafts file: the history it shows is not the objects' own"
 [ "$(ot_git cat-file -t "$commit" 2>/dev/null)" = commit ] || ot_die 2 "$commit is not a commit of $OT_REPO"
+ot_pins
 
 # has_trust REV: the tree of REV has a .check-record entry
 has_trust() { [ -n "$(ot_git ls-tree "$1" -- .check-record)" ]; }
@@ -70,17 +78,29 @@ if [ ${#transitions[@]} -eq 0 ]; then
   exit 0
 fi
 
-failed=0
+failed=0 pinned=0 unpinned=()
 for c in "${transitions[@]}"; do
   out=$(python3 -I "$reference" bootstrap --repo "$OT_REPO" --commit "$c" --owner-signers "$OT_SIGNERS" \
-          --policy qargi-owner --principal "$OWNER_PRINCIPAL" --application "$OWNER_APPLICATION" 2>&1 </dev/null)
+          --policy qargi-owner --principal "$OWNER_PRINCIPAL" --application "$OWNER_APPLICATION" --pins "$OT_PINS" 2>&1 </dev/null)
   rc=$?
   case $rc in
-    0) echo "bootstrap transition $c: $out" ;;
-    1) echo "bootstrap transition $c: $out" >&2; failed=1 ;;
+    0) echo "bootstrap transition $c: $out"
+       case $out in
+         "bootstrap accepted pinned=$c "*) pinned=$((pinned + 1)) ;;
+         *) unpinned+=("$c") ;;
+       esac ;;
+    1) echo "bootstrap transition $c: $out" >&2; failed=1
+       case $out in
+         *": sig-key: "*|*": sig-expired: "*)
+           echo "bootstrap transition $c: its key is not listed now and its id is not in OWNER_BOOTSTRAP; when it is the owner's own bootstrap, signed before the key was retired, the owner checks it and pins its id (docs/flow/owner-keys.md)" >&2 ;;
+       esac ;;
     *) echo "bootstrap transition $c: the trusted verifier could not decide (exit $rc): $out" >&2; failed=1 ;;
   esac
 done
 [ "$failed" = 0 ] || ot_die 1 "a bootstrap transition of $commit is not signed by the owner (${#transitions[@]} transition(s) checked)"
-echo "owner bootstrap verified: ${#transitions[@]} transition(s) in the history of $commit"
+echo "owner bootstrap verified: ${#transitions[@]} transition(s) in the history of $commit, $pinned pinned, ${#unpinned[@]} by a signature only"
+for c in "${unpinned[@]}"; do
+  echo "unpinned: bootstrap transition $c verifies by its signature and is not in OWNER_BOOTSTRAP"
+  echo "::notice title=Pin the owner bootstrap::The bootstrap transition $c verifies by the owner's signature and is not pinned. A repository admin adds the line $c to the repository variable OWNER_BOOTSTRAP, so that it stays valid after the key that signed it is retired (docs/flow/owner-keys.md)."
+done
 exit 0

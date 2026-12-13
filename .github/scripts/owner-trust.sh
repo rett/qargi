@@ -12,13 +12,21 @@
 # missing, empty or not a valid owner signers file (the grammar of lib/owner_sig.py, read by the trusted revision's own parser) or
 # when no line lists a key of OWNER_PRINCIPAL for the namespace git. A run with no usable trust input fails, on every event.
 #
+# OWNER_BOOTSTRAP is the list of the owner's pinned bootstrap commits, a second repository variable that only the repository's admins
+# can edit (the editors of OWNER_SIGNERS): one full commit id per line, in the object format of the repository under test; blank lines
+# are ignored, and unset or empty means no pins. The owner pins a bootstrap commit after its first green owner-trust run, so that it
+# stays valid after the key that signed it is retired (docs/flow/owner-keys.md). A workflow passes it through `env:` only, as
+# OWNER_SIGNERS. ot_pins writes it, as data, to a fresh file of its own under RUNNER_TEMP and refuses it (pins-check, exit 1) when a line
+# is anything but a full commit id of that format: an abbreviated id, an id of the other format, a pattern, a comment, white space around
+# an id, a CR line end. The verifier reads the same rules again (verify-record.py bootstrap --pins, ERRATA.md E3).
+#
 # What these checks are: advisory. They stop a mistake (an unsigned tag, a tag or bootstrap commit signed by another key) before a
 # release is published or a trust set is relied on; they do not stop someone who can already write a tag or the protected branches,
 # or edit the workflow or the variable. The tag ruleset and the branch rules of the repository are the control over who writes.
 #
 # Functions: ot_die STATUS MESSAGE; ot_verifier DIR (sets OT_VERIFIER, the trusted checkout the verifiers are taken from);
-# ot_signers (sets OT_SIGNERS, the file written from OWNER_SIGNERS); ot_git ARGS (git on OT_REPO with no replacement objects and no
-# system or global configuration).
+# ot_signers (sets OT_SIGNERS, the file written from OWNER_SIGNERS); ot_pins (sets OT_PINS, the file written from OWNER_BOOTSTRAP, and
+# OT_PIN_COUNT; needs OT_REPO); ot_git ARGS (git on OT_REPO with no replacement objects and no system or global configuration).
 
 # shellcheck disable=SC2034  # OWNER_APPLICATION is read by the scripts that source this file
 OWNER_PRINCIPAL=qargi-owner OWNER_APPLICATION=ssh:qargi-owner
@@ -67,6 +75,39 @@ print("signers-check: ok: %d key(s) of %s for %s, OWNER_SIGNERS sha256:%s"
 PY
   # shellcheck disable=SC2034  # OT_SIGNERS is read by the scripts that source this file
   OT_SIGNERS=$d/owner_signers
+}
+
+# ot_pins: OWNER_BOOTSTRAP (unset or empty: no pins) written to a fresh file under RUNNER_TEMP and checked (pins-check) against the object
+# format of OT_REPO; sets OT_PINS and OT_PIN_COUNT
+ot_pins() {
+  local d fmt width line n=0 count=0 shown tab=$'\t' why
+  [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP" ] || ot_die 2 "RUNNER_TEMP (${RUNNER_TEMP:-unset}) is not a directory"
+  fmt=$(ot_git rev-parse --show-object-format) || ot_die 2 "cannot read the object format of $OT_REPO"
+  case $fmt in sha1) width=40 ;; sha256) width=64 ;; *) ot_die 2 "$OT_REPO has the object format $fmt, which the pins do not know" ;; esac
+  d=$(mktemp -d -p "$RUNNER_TEMP" owner-bootstrap.XXXXXXXX) || ot_die 2 "cannot make a directory under $RUNNER_TEMP"
+  if [ -n "${OWNER_BOOTSTRAP:-}" ]; then
+    printf '%s\n' "$OWNER_BOOTSTRAP" > "$d/pins" || ot_die 2 "cannot write $d/pins"
+  else
+    : > "$d/pins" || ot_die 2 "cannot write $d/pins"
+  fi
+  chmod 0400 "$d/pins" || ot_die 2 "cannot make $d/pins read-only"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ -n "${line//[ $tab]/}" ] || continue
+    if [ "${#line}" != "$width" ] || [[ ! $line =~ ^[0-9a-f]+$ ]]; then
+      shown=${line//[![:print:]]/?}
+      ot_die 1 "pins-check: line $n of OWNER_BOOTSTRAP is not a full commit id of this $fmt repository ($width lower-case hex digits, one per line): '${shown:0:80}'"
+    fi
+    count=$((count + 1))
+  done < "$d/pins"
+  if [ "$count" = 0 ]; then
+    if [ -z "${OWNER_BOOTSTRAP+set}" ]; then why="unset"; elif [ -z "$OWNER_BOOTSTRAP" ]; then why="empty"; else why="blank lines only"; fi
+    echo "pins-check: ok: no pinned bootstrap commit (OWNER_BOOTSTRAP is $why)"
+  else
+    echo "pins-check: ok: $count pinned bootstrap commit(s), OWNER_BOOTSTRAP sha256:$(sha256sum < "$d/pins" | cut -d' ' -f1)"
+  fi
+  # shellcheck disable=SC2034  # OT_PINS and OT_PIN_COUNT are read by the scripts that source this file
+  OT_PINS=$d/pins OT_PIN_COUNT=$count
 }
 
 # ot_git ARGS: git on OT_REPO as the verifiers read it (replacement objects off, no system or global configuration)
