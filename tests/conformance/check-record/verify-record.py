@@ -48,7 +48,7 @@ signature is parsed whole (every length bounded, every level consumed) before ss
 time. A refusal is `bootstrap rejected: item 3: policy qargi-owner: CODE: why` (CODE as in qargi's owner_sig.py); acceptance is
 `bootstrap accepted signer=P policy=qargi-owner type=T key=SHA256:... flags=0xNN|none signers=sha256:... (what the flags say)`.
 
-bootstrap --policy qargi-owner --pins PINS (ERRATA.md E3): PINS lists commits the owner has pinned, one full commit id per line in the
+bootstrap --policy qargi-owner --pins PINS (rev 3 D9): PINS lists commits the owner has pinned, one full commit id per line in the
 repository's object format (40 hex digits for sha1, 64 for sha256, lower case); blank lines are ignored. An abbreviated id, an id of the
 other object format, a pattern or any other text in PINS is exit 2, and so is --pins without --policy. Items 1 and 2 apply as above.
 Item 3 is met when C (the object read with replacement objects off, its id computed again from its bytes) is listed in PINS: the
@@ -1737,7 +1737,7 @@ def ow_exact_commit(git, oid):
 
 
 def ow_pins(path, fmt):
-    """(set of commit ids, sha256 of the file) of the pins file PATH (ERRATA.md E3): one full commit id per line in the object format
+    """(set of commit ids, sha256 of the file) of the pins file PATH (rev 3 D9): one full commit id per line in the object format
     FMT, blank lines (empty, or spaces and tabs only) ignored. Usage for anything else: an abbreviated id, an id of the other format, a
     pattern, a comment, upper case, white space around an id, bytes that are not ASCII, a file larger than OW_MAX_FILE."""
     width = 64 if fmt == 'sha256' else 40
@@ -1813,7 +1813,7 @@ def cmd_bootstrap(a, workdir):
     except TrustError as e:
         return reject('item 2: %s' % e)
     if c in pins:
-        # item 3 by the pin (ERRATA.md E3): c is the object whose bytes ow_exact_commit hashed again, read with replacement objects off
+        # item 3 by the pin (rev 3 D9): c is the object whose bytes ow_exact_commit hashed again, read with replacement objects off
         print('bootstrap accepted pinned=%s policy=%s pins=sha256:%s' % (c, OWNER_POLICY, pins_sha))
         return 0
     payload, sig = split_signature(raw if policy else git.raw_commit(c), git.format)
