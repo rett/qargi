@@ -146,9 +146,35 @@ class TheCatalogue(unittest.TestCase):
         for c in ("push-refused", "push-remote-unreachable"):
             with self.subTest(code=c):
                 self.assertIn("(R107)", codes[c]["rule"])
-        self.assertEqual(codes["push-refused"]["fields"], {"verb": "verb", "relay_code": "label", "checks": "label-list"})
+        refused = codes["push-refused"]
+        self.assertEqual(set(refused["fields"]), {"verb", "relay_code", "intake_code", "checks"})
+        self.assertEqual(refused["fields"]["verb"], "verb")
+        self.assertEqual(refused["fields"]["checks"], "label-list")
+        for text in refused["next"].values():
+            self.assertIn("read the relay's code", text)
+            self.assertNotIn("run the verb again", text)
         self.assertEqual([c for c, e in codes.items() if e["class"] == "seat-push"], ["push-remote-unreachable"])
         self.assertEqual(R.CLASS_EXITS["seat-push"], 3)
+
+    def test_push_refused_distinguishes_relay_and_intake_codes(self):
+        cat = real()
+        push = cat["codes"]["push-refused"]
+        fields = push["fields"]
+        relay, intake = (R.split_type(fields[name]) for name in ("relay_code", "intake_code"))
+        self.assertEqual((relay[0], intake[0]), ("enum", "enum"))
+        self.assertCountEqual(intake[1], ["null"] + [c for c, e in cat["codes"].items() if e["class"] == "seat-door"])
+        self.assertTrue(set(relay[1]).isdisjoint(intake[1]))
+        # Exercise the renderer with this planned entry in a private test catalogue.
+        push["status"] = "live"
+        for code, detail in (("seat-moved", "null"), ("intake-refused", "seat-changed")):
+            text, rc = R.render(cat, "push-refused", [("relay_code", code), ("intake_code", detail), ("checks", "seat")])
+            self.assertEqual(rc, 1)
+            line = json.loads(text.splitlines()[0].split(" ", 1)[1])
+            self.assertEqual(line["detail"], f"relay_code={code} intake_code={detail} checks=seat")
+        for field, value in (("relay_code", "seat-changed"), ("relay_code", "seat-changed-after-push"),
+                             ("relay_code", "unknown-code"), ("intake_code", "seat-moved")):
+            with self.subTest(field=field, value=value), self.assertRaises(R.Defect):
+                R.render(cat, "push-refused", [(field, value)])
 
     def test_the_key_refusal_names_the_principal_and_the_key_file(self):
         e = real()["codes"]["marshal-key-old"]

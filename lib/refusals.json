@@ -1218,9 +1218,14 @@
       "class": "seat-door",
       "exit": 1,
       "status": "planned",
-      "fields": {"verb": "verb", "relay_code": "label", "checks": "label-list"},
-      "message": "{verb} is refused: the relay refused the push request ({relay_code}; failed checks: {checks}), so nothing was pushed and nothing local moved",
-      "next": {"lead": "read the failed checks, fix what they name and run the verb again, which writes a new request; do not push another way", "host": "read the failed checks, fix what they name and run the verb again, which writes a new request; do not push another way"}
+      "fields": {
+        "verb": "verb",
+        "relay_code": "enum:intake-refused,policy-ref-closed,policy-delete-closed,develop-needs-owner-finish,lease-stale,objects-unavailable,objects-too-large,objects-fsck,objects-not-commit,policy-not-fast-forward,policy-develop-shape,secret-scan-unavailable,gate-no-pass,grant-refused,seat-moved,remote-rejected",
+        "intake_code": "enum:null,seated-project,assignment-invalid,transfer-open,abort-after-fence,fence-required,fence-unproven,readback-mismatch,readback-exhausted,note-digest-mismatch,note-invalid,seat-changed,refs-backend-active,approval-refused,authority-store-unsafe,content-too-large,content-invalid,symlink-refused,caretaker-not-vacant,host-in-sandbox,member-sandbox-off,push-refused",
+        "checks": "label-list"
+      },
+      "message": "the relay refused the push request from {verb} ({relay_code}, intake {intake_code}, failed checks {checks}). Nothing local moved",
+      "next": {"lead": "read the relay's code and the failed checks in R106 of the lead seat contract. Do not push another way", "host": "read the relay's code and the failed checks in R106 of the lead seat contract. Do not push another way"}
     },
     "push-remote-unreachable": {
       "rule": "A push request whose remote the relay could not ask changed nothing and may be tried again (R107)",

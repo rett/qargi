@@ -1844,9 +1844,9 @@ compares them with that page.
 - Rule: A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107).
 - Why: the relay pushes for the lead outside every sandbox, so its checks decide what the remote takes; a verb that went on after a refusal would move local branches for a push that never happened.
 - Exit 1, planned.
-- Fields: `verb` (verb), `relay_code` (label), `checks` (label-list).
-- Message: `{verb} is refused: the relay refused the push request ({relay_code}; failed checks: {checks}), so nothing was pushed and nothing local moved`
-- Next, for a lead: read the failed checks, fix what they name and run the verb again, which writes a new request; do not push another way
+- Fields: `verb` (verb), `relay_code` (enum:intake-refused,policy-ref-closed,policy-delete-closed,develop-needs-owner-finish,lease-stale,objects-unavailable,objects-too-large,objects-fsck,objects-not-commit,policy-not-fast-forward,policy-develop-shape,secret-scan-unavailable,gate-no-pass,grant-refused,seat-moved,remote-rejected), `intake_code` (enum:null,seated-project,assignment-invalid,transfer-open,abort-after-fence,fence-required,fence-unproven,readback-mismatch,readback-exhausted,note-digest-mismatch,note-invalid,seat-changed,refs-backend-active,approval-refused,authority-store-unsafe,content-too-large,content-invalid,symlink-refused,caretaker-not-vacant,host-in-sandbox,member-sandbox-off,push-refused), `checks` (label-list).
+- Message: `the relay refused the push request from {verb} ({relay_code}, intake {intake_code}, failed checks {checks}). Nothing local moved`
+- Next, for a lead: read the relay's code and the failed checks in R106 of the lead seat contract. Do not push another way
 
 ## Class seat-gate
 
