@@ -1371,7 +1371,7 @@ def apply_set(doc, add):
 
 def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), declared=None, budget=None):
     """None, or the configuration file of the run: {in, file, path, data (bytes or None: no baseline and no tool for the run, the file is removed),
-    tools, servers, role, baseline, options ({name: the settings it applies}, {} for a run with none), note}. The role is the one the lead's registry
+    tools, servers, role, baseline, format (toml or json), options ({name: the settings it applies}, {} for a run with none), note}. The role is the one the lead's registry
     records for the run; the class is the run's; chosen are the options of the run's profile (prepared_request.run_options), declared what the definition
     declares; budget is the project's instruction-file budget the prepared request binds (prepared_request.current), None without one. The file is the
     baseline with each chosen option's settings applied and the budget; `baseline` stays the definition's own. The rules are provider.run_config_problems.
@@ -1386,7 +1386,7 @@ def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), decl
     mcp = (doc.get("resources") or {}).get("mcp")
     base = rc.get("baseline") or None
     plan = {"in": rc["in"], "file": rc["file"], "path": os.path.join(where, rc["file"]), "data": None, "tools": [], "servers": {}, "role": None,
-            "baseline": base, "options": {n: (declared or {})[n]["set"] for n in chosen}, "instruction_budget": None, "note": None}
+            "baseline": base, "format": (mcp or {}).get("format", "json"), "options": {n: (declared or {})[n]["set"] for n in chosen}, "instruction_budget": None, "note": None}
     effective = base
     if plan["options"]:
         import copy
@@ -3000,14 +3000,15 @@ def skills_record(plan, run):
 
 
 def client_record(plan):
-    """What dispatch.json says of the runtime's client: {executable, version, argv} once the runtime's own command (plan["exe"], the resolution the run
-    starts) has been asked its version with dispatch.version_argv, or None when the definition declares none. A failure of any kind records version null and
-    the reason (reason): asking never fails the run. Run once, in the member's environment and directory, with no standard input and a bound."""
+    """What dispatch.json says of the runtime's client: {executable, sha256, version, argv} once the runtime's own command (plan["exe"], the resolution the
+    run starts) has been asked its version with dispatch.version_argv, or None when the definition declares none. sha256 is that of the executable file
+    (its real path), taken before the client is started for the request (null when the file cannot be read). A failure of any kind records version null
+    and the reason (reason): asking never fails the run. Run once, in the member's environment and directory, with no standard input and a bound."""
     va = plan.get("version_argv")
     if not va:
         return None
     argv = [plan["exe"]] + list(va)
-    rec = {"executable": plan["exe"], "argv": list(va), "version": None}
+    rec = {"executable": plan["exe"], "sha256": file_sha256(os.path.realpath(plan["exe"])), "argv": list(va), "version": None}
     try:
         r = subprocess.run(argv, cwd=plan["cwd"], env=plan["env"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            shell=False, start_new_session=True, close_fds=True, timeout=CLIENT_VERSION_TIMEOUT)
@@ -3027,6 +3028,28 @@ def client_record(plan):
     else:
         rec["reason"] = "printed no version on its standard output"
     return rec
+
+
+CATALOG_FEATURES = ("omit_skill_descriptions", "compress_skill_paths")   # the client features that change what the skills catalog shows
+
+
+def catalog_settings(rc):
+    """{feature: value} of dispatch.json's catalog_settings for CATALOG_FEATURES: what the run configuration qargi writes (rc, plan["run_config"]) sets under
+    its features table, read back from the file's own bytes and never asked of the client, or "unset" for a feature it does not set (and for a run with no file)."""
+    out = {k: "unset" for k in CATALOG_FEATURES}
+    if not rc or rc.get("data") is None:
+        return out
+    import tomllib
+    try:
+        doc = tomllib.loads(rc["data"].decode("utf-8")) if rc.get("format") == "toml" else json.loads(rc["data"])
+    except ValueError:
+        return out
+    feats = doc.get("features") if isinstance(doc, dict) else None
+    if isinstance(feats, dict):
+        for k in CATALOG_FEATURES:
+            if k in feats:
+                out[k] = feats[k]
+    return out
 
 
 def file_sha256(path):
@@ -3101,7 +3124,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     head = {"runtime": plan["runtime"], "class": plan["class"], "argv": plan["argv"], "command_from": plan["exe_from"], "cwd": plan["cwd"],
             "command": plan["exe"] if plan["exe_from"] == "on PATH" else None,
             "model": plan["model"], "effort_native": plan["effort_native"], "prompt_via": plan["via"], "timeout_s": plan["timeout_s"],
-            "catalog_settings": "unset"}      # qargi sets no client feature that changes what the skills catalog shows
+            "catalog_settings": catalog_settings(plan["run_config"])}      # what the run's configuration sets of the client features that change what the skills catalog shows
     started = time.time()
     # the start record: an earlier run's outcome never stays, and a runner killed with SIGKILL leaves "running" with its process and the member's, and
     # the links the run home will hold (qargi local list and verify name the ones left)
