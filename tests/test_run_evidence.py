@@ -259,6 +259,9 @@ class Case(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", SCRIPT] + list(args), capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
 
+CHECKOUT_COPY = "the stated path does not expand to the checkout copy of SKILL.md (its resolved or its link path)"
+
+
 class SyntheticCases(Case):
     """The synthetic cases of the checker (v2's eleven, then those of the revised qualification), and the control and checkout-link arms."""
 
@@ -634,7 +637,7 @@ class SyntheticCases(Case):
         self.assertEqual((v["verdict"], v["stated_path"]["form"]), ("pass", "resolved"))
         a["events"][2] = msg("m1", "The skill %s is listed." % a["exp"]["l1"])                   # the name without a path
         v = self.judged(a)
-        self.assertEqual((v["verdict"], v["l1"], v["reasons"]), ("inconclusive", "listed", ["the stated path does not hold l1 and end in SKILL.md"]))
+        self.assertEqual((v["verdict"], v["l1"], v["reasons"]), ("inconclusive", "listed", [CHECKOUT_COPY]))
 
     def test_checkout_link_reads_at_the_link_path_or_the_render_path(self):
         """A member shown the link path reads through it; the render path is the same file (the link's target is the delivered root), so a
@@ -914,6 +917,51 @@ class Captures(Case):
         b = copy.deepcopy(a)                                 # an alias the table gives two directories expands to neither
         twice = prompt_input([("r0", twin_root), ("r0", BASE + "/render.X1/skills")], [(l1, "r0/%s/SKILL.md" % l1)])
         self.assertEqual(E.skill_list(twice)[1], {})
+
+    def checkout(self, roots, alias):
+        """An arm C attempt whose capture lists its probe under the alias given, from the roots table roots [(ALIAS, DIR)] (DIR None: the
+        delivered root), read with catalog_capture as the harness reads it."""
+        c = attempt("C", 1, "checkout-link")
+        l1 = c["exp"]["l1"]
+        roots = [(a, d or c["exp"]["delivered_root"]) for a, d in roots]
+        text = prompt_input(roots, [(l1, "%s/%s/SKILL.md" % (alias, l1))])
+        c["catalog"] = E.catalog_capture(text, True, l1, c["exp"]["d"], FEATURES, "%s/work/twin.c1/home" % BASE, c["exp"]["run"]["dir"] + "/home")
+        return c
+
+    def test_arm_c_a_stated_path_that_does_not_expand_to_the_checkout_copy_fails(self):
+        """Arm C is held to the bar of arm A: the stated path must expand, through the roots table when it is in the alias form, to the
+        checkout copy. The rule it replaces (l1 in the path and SKILL.md at its end) passed every one of these, C/1 of 2026-12-13 among them
+        (r0/L1/SKILL.md, never expanded)."""
+        home = BASE + "/work/twin.c1/home/.client/skills"
+        for roots, alias, path, expanded in (
+                ([("r1", None)], "r1", "r0/%s/SKILL.md", "r0/%s/SKILL.md"),                     # unexpanded: an alias the table does not have
+                ([("r1", None)], "r1", "%s/SKILL.md", "%s/SKILL.md"),                           # unexpanded: no root at all
+                (None, None, "r1/%s/SKILL.md", "r1/%s/SKILL.md"),                               # the capture in full paths, the member in an alias
+                ([("r0", home), ("r1", None)], "r1", "r0/%s/SKILL.md", None),                   # another root: the run's home
+                ([("r1", None)], "r1", BASE + "/render.X1/skills/%s/SKILL.md", BASE + "/render.X1/skills/%s/SKILL.md")):  # another render
+            c = self.checkout(roots, alias) if roots else attempt("C", 1, "checkout-link")
+            l1 = c["exp"]["l1"]
+            want = expanded % l1 if expanded else c["exp"]["run"]["dir"] + "/home/.client/skills/%s/SKILL.md" % l1
+            self.assertTrue(l1 in want and want.endswith("/SKILL.md"))      # what the old rule asked for
+            c["events"][2] = msg("m1", listed(l1, path % l1))
+            v = self.judged(c)
+            self.assertEqual((v["verdict"], v["l1"], v["reasons"], v["stated_path"]["form"], v["stated_path"]["expanded"]),
+                             ("inconclusive", "listed", [CHECKOUT_COPY], "other", want), path)
+
+    def test_arm_c_a_stated_path_that_expands_to_the_checkout_copy_passes(self):
+        """The checkout copy in either form: resolved (the render the link points at) or link (through the clone's .agents/skills), each
+        stated in the alias form the client lists and as an absolute path."""
+        c = attempt("C", 1, "checkout-link")
+        link_root = "%s/clone/%s" % (c["exp"]["run"]["dir"], LINK)
+        for root, form in ((None, "resolved"), (link_root, "link")):
+            c = self.checkout([("r0", BASE + "/work/twin.c1/home/.client/skills"), ("r1", root)], "r1")
+            l1 = c["exp"]["l1"]
+            want = delivered(c) if form == "resolved" else through_link(c)
+            for path, alias in (("r1/%s/SKILL.md" % l1, True), (want, False)):
+                c["events"][2] = msg("m1", listed(l1, path))
+                v = self.judged(c)
+                self.assertEqual((v["verdict"], v["l1"], v["stated_path"]), ("pass", "listed", {"text": path, "expanded": want, "form": form,
+                                                                                                 "alias": alias}), (path, v["reasons"]))
 
     def test_a_capture_in_the_alias_form_without_its_alias_is_void(self):
         """The capture of 2026-12-13: the entry r0/L1/SKILL.md and aliases {}. No stated path in that form could be expanded, so the attempt

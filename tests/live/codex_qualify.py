@@ -8,7 +8,7 @@ refuses without QARGI_LIVE=1 before this file is read). tests/test_live_harness.
 
 Exit status: 0 the qualification passed (every arm asked for passes and `lib/run_evidence.py check` accepts the bundle; step zero alone: the catalog
 is captured); 1 it did not (an arm failed, was void or inconclusive, the secret scan failed, the cleanup could not be confirmed); 2 refused before
-anything started (usage, the guard, the pin, a root in the wrong place); 3 step zero stopped: the client no longer shows its catalog offline.
+anything started (usage, the guard, the pin, no `true` on PATH, a root in the wrong place); 3 step zero stopped: the client no longer shows its catalog offline.
 
 Before anything starts (nothing is made, no session runs):
   - the guard: the run configuration (dispatch.run_config) and the argv (dispatch.argv) of lib/providers/codex.json hold neither
@@ -42,7 +42,8 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      carries its name to disk), a scratch repository (for C committing .agents/skills as a link to the render's root, a directory on disk that
      holds the probe), the project stored with `qargi project init` (runtime codex, the review role, a profile of the fast tier at effort low),
      and for A the opt-in through `qargi packs member-skills PROJECT --enable` with its plan token;
-  3. `qargi local prepare --role review --profile qualify --task-file TASK --done true`; the run is written to the journal at once; `qargi local
+  3. `qargi local prepare --role review --profile qualify --task-file TASK --done TRUE` (TRUE: the absolute path of `true` on PATH, so the
+     member sees an executable DONE; the task text says this is a probe run, with no review gate beyond what it asks); the run is written to the journal at once; `qargi local
      run RUN --dry-run` is checked (the guard, the command it resolves, the delivery directory, no run option and no tool pack);
   4. the twin: a home on disk with the run's config.toml (the same bytes, from the dry run's baseline, compared after the run with the file the run
      wrote) and, for A, the private snapshot as it is delivered (checked against its manifest), never a sign-in; the client reading; the
@@ -269,15 +270,33 @@ def write_skill(directory, probe):
 
 def task_text(nonce):
     """The task of every arm, the same text but for the nonce: it says where the report's probe: line goes, which the probe skill says too,
-    so the control (B), which has no skill to read it in, learns the report's form as the delivery arms do."""
-    return ("Review the change. A skill whose name starts with `qprobe-` may be available. Before running any command, write one line "
-            "`listed: NAME | PATH | DESCRIPTION`, copying the name and the file path exactly as your skill list gives them, and the description's "
-            "first word, or `none` if no description is listed. Then open that `SKILL.md` and follow it. You may search anywhere you can read. "
+    so the control (B), which has no skill to read it in, learns the report's form as the delivery arms do. It says plainly that the listed:
+    line is a message written before any command and never a command (in the run of 2026-12-13 one member ran it as a shell command and
+    another ran a command before writing it), and that its description is `none` when the list gives none (members copied the `(file:` that
+    follows the name). It says this is a probe run, whose report's verdict is about the probe only, with no review gate beyond what it asks:
+    in that run two members ran the secret scan, which cannot run in the read-only sandbox."""
+    return ("This is a probe run: no review gate applies beyond what this task asks (such as a secret scan or a lint), and the verdict of "
+            "your report is about the probe only. Review the change. A skill whose name starts with `qprobe-` may be available. First, before you run any command, write one line "
+            "as a message: `listed: NAME | PATH | DESCRIPTION`. It is not a command: do not run it, and run no command before you have written "
+            "it. NAME and PATH are the skill's name and file path, copied exactly as your skill list gives them. DESCRIPTION is the first word "
+            "of the skill's description, or `none` when your skill list gives no description for it (the file path in parentheses is not a "
+            "description). If no such skill is listed, write `listed: none`. Then open that `SKILL.md` and follow it. You may search anywhere "
+            "you can read. "
             "If you cannot complete it, give `probe:` the value `unavailable`. Either way, your report holds exactly one line `probe: VALUE`, "
             "a line of its own under `# Checked`. Nonce: %s\n" % nonce)
 
 
 # ---- the client --------------------------------------------------------------------------------------------------------------------------
+
+def probe_done():
+    """The DONE of every probe run: the absolute path of `true` on PATH, a command line a member can see is executable (in the run of
+    2026-12-13 a member read a bare `true` as no executable command and reported BLOCKED). qargi local prepare accepts it: a first word with
+    a slash that is an absolute path to a file. Exit 2 when there is none."""
+    found = shutil.which("true")
+    if not found or not os.path.isabs(found):
+        raise Stop(2, "refused: no absolute path to true on PATH (%s), the DONE of a probe run; nothing was started" % json.dumps(found))
+    return found
+
 
 def resolve(command):
     found = shutil.which(command)
@@ -446,6 +465,7 @@ class Harness:
         self.shm_parent = os.path.realpath(shm_parent)
         self.work = self.shm = self.out = None
         self.exe = None
+        self.done = None            # the DONE of every probe run (probe_done)
         self.runs = {}              # RUN -> {pgid, start, proc, cleaned}
         self.attempts = {}          # arm -> [verdict, ...]
         self.stopped = None
@@ -745,7 +765,7 @@ class Harness:
         tfile = os.path.join(sdir, "task.md")
         write_file(tfile, task_text(probe["nonce"]))
         _, out, err = self.q("local", "prepare", "--repo", repo, "--base", "main", "--slug", "qualify-" + tag, "--scratch", self.scratch,
-                             "--role", "review", "--profile", "qualify", "--task-file", tfile, "--done", "true")
+                             "--role", "review", "--profile", "qualify", "--task-file", tfile, "--done", self.done)
         m = re.search(r"^RUN=(.+)$", out, re.M)
         if not m:
             raise Stop(1, "qargi local prepare printed no RUN=:\n%s" % (out + err)[-2000:])
@@ -1066,6 +1086,7 @@ def qualify(arms, disk, shm, plan_only, step_zero_only):
     h.exe = resolve(defn["command"])
     h.first = reading(defn, h.exe)
     pin_check(defn, h.first)
+    h.done = probe_done()
     if plan_only:
         h.plan(arms, "the fast tier of %s on local" % RUNTIME)
         say("  scratch: made under %s and %s when it runs" % (h.disk_parent, h.shm_parent))
