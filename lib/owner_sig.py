@@ -87,6 +87,19 @@ own parsers, which refuse sk types.
       merge parents, push destinations, the grant in words). Every character outside printable ASCII, and the backslash, is shown
       escaped (\\xNN).
   parse_private_key(data) -> (cipher, Key)   the clear header of an OpenSSH private key file (openssh-key-v1, one key); nothing decrypted
+  sk_probe(keygen=None) -> [(key type, None or why not)]    whether the key tool verifies the fixed signature of each sk type (SK_PROBES: one vector of each of
+      tests/fixtures/owner-sig/vectors.json, copied here because an installed tool has no tests directory), through verify() as every caller does; keygen-missing or
+      keygen-unsafe when there is no key tool. keygen_version(keygen) -> "10.6p2" or None   its OpenSSH version, from `ssh -V` of the client next to it.
+      qargi doctor (owner-sk) and make doctor (`python3 -I lib/owner_sig.py sk-probe`) use them: by probe, never by version.
+  signers_status(signers, now=None, answers=None, project=None) -> dict, status_text(doc) -> [str]
+      The document of `qargi owner signers status` (kind qargi-owner-signers-status, schema 1): path, protected (the file under /etc/qargi; not the home file),
+      sha256, checked_at, project, answers_checked and one entry per line: line, principal, key_type, key_fingerprint, application, software_key, namespaces,
+      valid_before and accepted, for git, qargi-release-file/1 and grants, {namespace, accepted, why}. A line is accepted for a namespace when it lists it, its key
+      type is one the row of POLICY admits and valid-before has not passed; with ANSWERS (the project's owner.principal, owner.application and
+      owner.grant_application) its principal must be owner.principal and an sk key's application the answer of the row. Read only.
+  main(argv) -> exit status    `owner signers status [--project NAME] [--json]` (bin/qargi runs this file for the command owner): 0 shown, 1 the signers file
+      is refused (the code and the reason on standard error, nothing on standard output), 2 a wrong call or a project that is not stored; and `sk-probe`, the
+      one line `ok: ...` or `expected: ...` of make doctor (always 0). It reads the file at its live place and has no root, home or key tool argument.
 
 POLICY (design section 3; R2: PIN for release, touch for grants; R3: a software key never signs a grant):
   git                    tag objects and the bootstrap commit   sk-ed25519, sk-ecdsa, ssh-ed25519   sk: flags & 0x05 == 0x05
@@ -1630,3 +1643,211 @@ def sign(key, namespace, payload, *, signers, principal, automated, environ, app
     receipt = verify(payload, armored, signers=signers, principal=principal, namespace=namespace, application=application, now=when,
                      keygen=keygen, git_object=git_object)
     return armored, receipt
+
+
+# ---- what this host's key tool can verify (qargi doctor, make doctor) -----------------------------------------------
+
+# Two fixed vectors, one of each sk type, copied from tests/fixtures/owner-sig/vectors.json (ske-owner-git-05 and skp-owner-git-05; tests/test_owner_signers_status.py
+# keeps the copy equal to the fixture). They are here and not read from tests/ because an installed copy of the tool has no tests directory and the doctor must be
+# able to run the probe there. Each is a signature in the namespace git over PROBE_MESSAGE by PROBE_PRINCIPAL, made with touch and PIN (flags 0x05).
+PROBE_MESSAGE = b"qargi owner signature test vector\nthe bytes every vector signs\n"
+PROBE_PRINCIPAL = "owner@test.invalid"
+PROBE_APPLICATION = "ssh:qargi-owner"
+SK_PROBES = (
+    (SK_ED, "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIK+hekCk4Oto75s9NFXpfEpxpQESOOHotGJWBE362OzIAAAAD3NzaDpxYXJnaS1vd25lcg==",
+     "U1NIU0lHAAAAAQAAAFUAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgr6F6QKTg62jvmz00Vel8SnGlARI44ei0YlYETfrY7MgAAAAPc3NoOnFhcmdpLW93bmVyAAAAA2dpdAAAAAAAAAAGc2hhNTEyAAAAZwAAABpzay1zc2gtZWQyNTUxOUBvcGVuc3NoLmNvbQAAAECZ0OH4wmq+HtwfXT6ywBLIffVjepH7LxCuOmPAL/4bZURjaRaE1D+H7IvpAaBv6Pzx9t19sZeKpDaxD2D5v4MMBQAAAGU="),
+    (SK_EC, "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBNJjHIquA/Tdz5zfIJA9mQXLOJrNOAldaiCupMTHkBy9PEg5KXvzof++lR/gJUACA6F5zDt/1klkuDBIPI4mi48AAAAPc3NoOnFhcmdpLW93bmVy",
+     "U1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEE0mMciq4D9N3PnN8gkD2ZBcs4ms04CV1qIK6kxMeQHL08SDkpe/Oh/76VH+AlQAIDoXnMO3/WSWS4MEg8jiaLjwAAAA9zc2g6cWFyZ2ktb3duZXIAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAAB5AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABKAAAAIQDcmFK1ZfFlMGYO1N6FOpdU2th+uhVx4awGL/eEbSQjjQAAACEAk3fZXlNpADhqrCOqqd2/S1/ccYw3KPIp6MQ7beX2+8oFAAAAbA=="),
+)
+VERSION_TIMEOUT = 10
+_OPENSSH_VERSION = re.compile(r"OpenSSH_([0-9][0-9A-Za-z._-]*?)[, ]")
+
+
+def sk_probe(keygen=None):
+    """[(key type, None or why not)] for the two sk types: whether the key tool KEYGEN (default system_keygen()'s) verifies the fixed signature of that
+    type through verify(), as every caller does (the signature parsed here, authenticated by `ssh-keygen -Y verify`, the flags read from the same bytes);
+    None means it does. OwnerSigError keygen-missing or keygen-unsafe when there is no key tool to ask."""
+    keygen = system_keygen() if keygen is None else keygen
+    out = []
+    for key_type, public, body in SK_PROBES:
+        line = ('%s namespaces="%s" %s\n' % (PROBE_PRINCIPAL, NS_GIT, public)).encode("ascii")
+        armored = (BEGIN + "\n" + "\n".join(body[i:i + 70] for i in range(0, len(body), 70)) + "\n" + END + "\n").encode("ascii")
+        try:
+            signers = Signers("(the fixed vector)", False, line, parse_signers(line))
+            verify(PROBE_MESSAGE, armored, signers=signers, principal=PROBE_PRINCIPAL, namespace=NS_GIT, application=PROBE_APPLICATION,
+                   keygen=keygen, git_object=True)
+            out.append((key_type, None))
+        except OwnerSigError as e:
+            out.append((key_type, str(e)))
+    return out
+
+
+def keygen_version(keygen):
+    """The OpenSSH version of the key tool KEYGEN (10.0p2), read from `-V` of the client program next to it (the key tool has no version option), or None
+    when that cannot be read. It runs with an environment built from nothing."""
+    client = os.path.join(os.path.dirname(keygen), "ssh")
+    try:
+        p = subprocess.run([client, "-V"], stdin=subprocess.DEVNULL, capture_output=True, timeout=VERSION_TIMEOUT, cwd="/",
+                           env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = _OPENSSH_VERSION.search((p.stdout + p.stderr).decode("ascii", "replace") + " ")
+    return m.group(1) if m else None
+
+
+# ---- qargi owner signers status ---------------------------------------------------------------------------------------
+
+STATUS_KIND = "qargi-owner-signers-status"
+STATUS_SCHEMA = 1
+STATUS_USAGE = "usage: qargi owner signers status [--project NAME] [--json]"
+# the three things an owner line may be accepted for: (the label shown, the namespace of POLICY)
+ACCEPTS = (("git", NS_GIT), ("qargi-release-file/1", NS_FILE), ("grants", NS_GRANT))
+_APP_ANSWER = {"owner": "application", "grant": "grant_application"}      # POLICY's application kind -> the project answer under owner.
+
+
+def _accepted(entry, namespace, now, answers):
+    """(True, "") when the line ENTRY would be accepted for NAMESPACE at NOW, else (False, why). ANSWERS ({principal, application, grant_application} of
+    a project's owner answers) or None: with them the line's principal must be owner.principal and an sk key's application the answer of the row; without
+    them neither is checked (the caller says so)."""
+    row = POLICY[namespace]
+    if namespace not in entry.namespaces:
+        return False, "the line does not list the namespace %s" % namespace
+    if entry.key.type not in row["types"]:
+        return False, "a %s key does not sign %s, which admits only %s" % (entry.key.type, namespace, ", ".join(row["types"]))
+    if entry.valid_before is not None and now >= entry.valid_before:
+        return False, "valid-before %s has passed" % entry.valid_before_text
+    if answers is not None:
+        if entry.principal != answers.get("principal"):
+            return False, "the principal is not owner.principal (%s)" % (answers.get("principal") or "not set")
+        if entry.key.type in SK_TYPES:
+            key = _APP_ANSWER[row["application"]]
+            if not answers.get(key):
+                return False, "owner.%s is not set" % key
+            if entry.key.application != answers[key]:
+                return False, "the application %s is not owner.%s (%s)" % (entry.key.application, key, answers[key])
+    return True, ""
+
+
+def signers_status(signers, now=None, answers=None, project=None):
+    """The status document (a dict of the kind qargi-owner-signers-status) of the snapshot SIGNERS at NOW: where the file is and whether it is protected,
+    its sha256, and for each line its principal, key type, fingerprint, application, namespaces, valid-before and, for git, qargi-release-file/1 and
+    grants, whether it would be accepted (and why not). ANSWERS and PROJECT: the project's owner answers (see _accepted) and its name, or None."""
+    if not isinstance(signers, Signers):
+        raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
+    when = _utc(now)
+    lines = []
+    for e in signers.entries:
+        accepted = {}
+        for label, ns in ACCEPTS:
+            ok, why = _accepted(e, ns, when, answers)
+            accepted[label] = {"namespace": ns, "accepted": ok, "why": why or None}
+        lines.append({"line": e.lineno, "principal": e.principal, "key_type": e.key.type, "key_fingerprint": e.key.fingerprint,
+                      "application": e.key.application, "software_key": e.key.software, "namespaces": list(e.namespaces),
+                      "valid_before": e.valid_before_text, "accepted": accepted})
+    return {"kind": STATUS_KIND, "schema": STATUS_SCHEMA, "path": signers.path, "protected": not signers.unprotected,
+            "sha256": signers.sha256, "checked_at": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "project": project,
+            "answers_checked": answers is not None, "lines": lines}
+
+
+def status_text(doc):
+    """The lines `qargi owner signers status` prints for the document DOC of signers_status()."""
+    out = ["location: %s" % doc["path"],
+           "protection: " + ("protected (root-owned, under /etc/qargi: this user cannot rewrite it)" if doc["protected"] else
+                             "unprotected: not protected from this user (the file of the qargi home, which this user can rewrite; "
+                             "/etc/qargi/owner_signers, owned by root, is the protected place)"),
+           "sha256: %s" % doc["sha256"],
+           "checked at: %s" % doc["checked_at"],
+           "lines: %d" % len(doc["lines"])]
+    if doc["answers_checked"]:
+        out.append("project: %s (a line counts only for owner.principal, and an sk key only for the application its row asks for)" % doc["project"])
+    else:
+        out.append("project: none given (--project NAME also checks the principal and the application against the project's owner answers)")
+    for ln in doc["lines"]:
+        out.append("")
+        out.append("line %d: %s  %s%s" % (ln["line"], ln["principal"], ln["key_type"], "  (software key: no touch or PIN)" if ln["software_key"] else ""))
+        out.append("  key: %s%s" % (ln["key_fingerprint"], "  application %s" % ln["application"] if ln["application"] else ""))
+        out.append("  namespaces: %s   valid-before: %s" % (", ".join(ln["namespaces"]), (ln["valid_before"] + " (UTC)") if ln["valid_before"] else "none"))
+        for label, a in ln["accepted"].items():
+            out.append("  accepted for %s: %s" % (label, "yes" if a["accepted"] else "no (%s)" % a["why"]))
+    return out
+
+
+def _project_answers(name):
+    """(principal, application, grant_application) of the stored project NAME as a dict, or OwnerSigError usage when there is no such project."""
+    import json
+    import paths
+    path = os.path.join(paths.conf(), "projects", name + ".json")
+    if "/" in name or not os.path.isfile(path):
+        raise OwnerSigError("usage", "no stored project '%s'" % name)
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        raise OwnerSigError("usage", "the answers of project %s cannot be read" % name) from None
+    own = doc.get("owner") if isinstance(doc, dict) and isinstance(doc.get("owner"), dict) else {}
+    return {k: own.get(k) if isinstance(own.get(k), str) else None for k in ("principal", "application", "grant_application")}
+
+
+def _repo_around(path):
+    """The work tree around PATH (the directory with a .git entry above it), or None."""
+    path = os.path.realpath(path)
+    while True:
+        if os.path.lexists(os.path.join(path, ".git")):
+            return path
+        up = os.path.dirname(path)
+        if up == path:
+            return None
+        path = up
+
+
+def main(argv):
+    """qargi owner signers status [--project NAME] [--json]: read only. Exit 0 with the status; 1 when the signers file is refused (the refusal code
+    and text on standard error, nothing on standard output); 2 for a wrong call."""
+    import json
+    argv = list(argv)
+    if argv[:1] == ["sk-probe"] and len(argv) == 1:           # make doctor: one line, always exit 0
+        try:
+            keygen = system_keygen()
+        except OwnerSigError as e:
+            print("expected: no ssh-keygen to verify an sk signature with (%s)" % e)
+            return 0
+        bad = [(t, why) for t, why in sk_probe(keygen) if why]
+        version = keygen_version(keygen) or "of an unknown version"
+        if bad:
+            print("expected: ssh-keygen %s does not verify %s (owner keys of those types are refused; OpenSSH 8.2 or newer verifies sk signatures)"
+                  % (version, " or ".join(t for t, _ in bad)))
+        else:
+            print("ok: ssh-keygen %s verifies an sk-ssh-ed25519 and an sk-ecdsa signature (the fixed vectors of tests/fixtures/owner-sig)" % version)
+        return 0
+    if argv[:2] != ["signers", "status"]:
+        print(STATUS_USAGE, file=sys.stderr)
+        return 2
+    as_json, project = False, None
+    rest = argv[2:]
+    while rest:
+        a = rest.pop(0)
+        if a == "--json":
+            as_json = True
+        elif a == "--project" and rest and project is None:
+            project = rest.pop(0)
+        else:
+            print("qargi owner signers status: unexpected %s\n%s" % (a, STATUS_USAGE), file=sys.stderr)
+            return 2
+    try:
+        answers = _project_answers(project) if project is not None else None
+    except OwnerSigError as e:
+        print("qargi owner signers status: %s\n%s" % (str(e).split(": ", 1)[1], STATUS_USAGE), file=sys.stderr)
+        return 2
+    try:
+        signers = read_signers(automated=automated_keys(repo=_repo_around(os.getcwd())))
+        doc = signers_status(signers, answers=answers, project=project)
+    except OwnerSigError as e:
+        print("qargi owner signers status: refused: %s" % e, file=sys.stderr)
+        return 1
+    print(json.dumps(doc, indent=2, sort_keys=True) if as_json else "\n".join(status_text(doc)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    sys.exit(main(sys.argv[1:]))

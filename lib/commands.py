@@ -166,7 +166,7 @@ GROUPS = [
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
-    ("Lead and credentials", ["lead", "credential", "hook"]),
+    ("Lead and credentials", ["lead", "credential", "owner", "hook"]),
     ("Export and import", ["export", "import"]),
     ("Other", ["upgrade", "help", "version"]),
 ]
@@ -1329,6 +1329,10 @@ COMMANDS = {
                  "with; ok with its version, fail when it is missing, older or its version cannot be read, since with an older git every scan of commits fails. "
                  "gitleaks: the secret scanner of qargi secret-scan is on PATH, ok with its version (the package manager's when the build prints none, else 'present, "
                  "version unknown'); a missing one is fail, never a warning or expected, since a scan that cannot run is a failed check. "
+                 "owner-sk: whether the ssh-keygen that verifies the owner's signatures (the first of /usr/bin/ssh-keygen and /bin/ssh-keygen, never one from PATH) verifies a security-key signature: ok with its OpenSSH version "
+                 "(read from the ssh next to it) when it verifies a fixed signature of each sk type (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256; tests/fixtures/owner-sig/vectors.json, copied into lib/owner_sig.py) through the verifier "
+                 "qargi uses; expected when it verifies neither or one of them (OpenSSH 8.2 or newer verifies sk signatures; an owner key of that type is refused there, a known limit of the host and no warning), "
+                 "a warning when the ssh-keygen found is not root's, unknown when there is none. "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "
                  "it warns on a recorded link or copy that is missing, dangling or now points elsewhere, on a recorded version other than the tool's VERSION, on a record that cannot be read, on a record that lacks the tool "
                  "(install.json without a tool_root, or runtimes recorded with no install.json) or its runtimes (install.json names the tool but no user runtime is in install.d), and on a leftover "
@@ -3070,6 +3074,28 @@ COMMANDS["generator"] = {
 }
 
 RENDER_PROJECT = opt("--project", "the stored project whose render answers (render.owner, render.broker) the verb reads; without it QARGI_PROJECT, else the project whose repository holds the current directory", "NAME", "project")
+COMMANDS["owner"] = {
+    "global_opts": False,   # the command takes its own --json (the verb says so): help and completion do not offer the global one
+    "summary": "Show the owner signers file and what each line is accepted for",
+    "desc": ("The owner's hardware security keys (sk-ssh-ed25519 and sk-ecdsa-sha2-nistp256) and software ssh-ed25519 keys sign release tags, release files and grants; "
+             "lib/owner_sig.py is the one place that accepts them. Which keys are accepted is the owner signers file: /etc/qargi/owner_signers when it exists "
+             "(root-owned, which this user cannot rewrite), else owner_signers in the qargi home (unprotected: this user can rewrite it). It is read once per verb "
+             "without following a link, and refused when a directory or the file is unsafe. This command only reads: it changes no file, writes no audit line and never asks for a key."),
+    "verbs": {
+        "signers": verb("Show the owner signers file (status)", [("SUBCOMMAND", "none")],
+                        [opt("--project", "check each line against this stored project's owner answers: its principal must be owner.principal and an sk key's application the one its row asks for (owner.application for git and qargi-release-file/1, owner.grant_application for grants)", "PROJECT", "project"),
+                         opt("--json", "print one JSON object (kind qargi-owner-signers-status): path, protected, sha256, checked_at, project, answers_checked and, for each line, line, principal, key_type, key_fingerprint, application, software_key, namespaces, valid_before and accepted (for git, qargi-release-file/1 and grants: namespace, accepted, why)")],
+                        desc=("`status` prints the location used and whether it is protected (the file under /etc/qargi) or unprotected (the file of the qargi home), the sha256 of the bytes read (the digest every "
+                              "owner receipt carries, to compare with the repository's OWNER_SIGNERS variable), and for each line its principal, key type, fingerprint (and application for an sk key), namespaces and valid-before "
+                              "(UTC), and whether the line would be accepted now for git (tags and the bootstrap commit), qargi-release-file/1 (release files) and grants (qargi-grant/1), each with the reason when it is not: "
+                              "the namespace is not listed, the key type does not sign it (a software key never signs a grant), valid-before has passed, and with --project the principal or the application is not the project's. "
+                              "Without --project neither is checked, and the output says so. "
+                              "Exit 0 when the file was read; 1 when it is refused (nothing on standard output; the refusal code and the reason on standard error: signers-missing, signers-unsafe, signers-grammar or signers-not-distinct, "
+                              "the last when a line holds the key of an automated signer); 2 for a wrong call or a project that is not stored."),
+                        examples=["qargi owner signers status", "qargi owner signers status --project acme", "qargi owner signers status --json"]),
+    },
+}
+
 COMMANDS["render"] = {
     "global_opts": False,   # the command refuses --json: help and completion do not offer the global options
     "summary": "The lead's render gate: send a medium's item to the broker, verify what returns",
