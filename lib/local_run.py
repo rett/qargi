@@ -199,6 +199,8 @@ import refusal as RF
 import member_skills as MS
 import provider as P  # noqa: E402
 import paths  # noqa: E402
+import rolecard
+import secret_scan
 import procenv as PE  # noqa: E402
 from procenv import clean_path  # noqa: E402
 from lead_usage import pointer  # noqa: E402  (the JSON pointer the transcript usage rule of a definition is read with)
@@ -1897,7 +1899,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     if not member:
         fail("%s is missing or empty: a run made by qargi local prepare records its ability there" % os.path.join(run, "ability"))
     final = package = None
-    if "final_message" in used:                          # a name no earlier run used: the directory is made new when the run starts (make_final)
+    if rolecard.final_report(doc, cls):                  # the same class-specific choice as the card prepare gave the member
         stage = FINAL_PREFIX + secrets.token_hex(6)
         final = {"dir": stage, "path": os.path.join(run, stage, FINAL_NAME)}
         if cls == "read-only":                           # what the lead's manifest says of the run, read before the member starts
@@ -3278,10 +3280,32 @@ def hash_check(run):
     return (1 if bad else 0), bad
 
 
+def review_scan(run, project, base):
+    """The range verdict for a member whose card forbids even temporary writes. Use the prepared base, never a value from the prompt."""
+    if not base:
+        return "secret-scan fail: no prepared base commit, nothing was scanned"
+    try:
+        result = secret_scan.scan(os.path.join(run, "clone"), project=project, range=base + "..HEAD")
+        if result.status == "usage":
+            return "secret-scan fail: " + result.line()
+        return result.line()
+    except Exception as e:
+        # Preserve a failed check even if the scanner itself breaks. Exception text can contain unredacted input.
+        return "secret-scan fail: the scan could not finish (%s)" % type(e).__name__
+
+
 def run_started(plan, run, store, dispatch_state, sig, pre=None):
     out = os.path.join(run, "out")
     dispatch = os.path.join(run, "dispatch.json")
     fin, pk = plan["final"], plan["package"]
+    if pk:                                               # a read-only run returning its final message, after preflight and never on --dry-run
+        verdict = review_scan(run, plan["project"], pk["base_sha"])
+        original = plan["prompt"]
+        plan["prompt"] = original + "SECRET_SCAN=" + verdict + "\n"
+        if plan["via"] == "arg":
+            if len(plan["prompt"].encode("utf-8")) > MAX_ARG:
+                fail("the prompt with the secret scan verdict is too long for an argument; use a runtime whose dispatch.prompt.via is stdin or file")
+            plan["argv"] = [arg.replace(original, plan["prompt"]) for arg in plan["argv"]]
     write_prompt(run, plan["prompt_file"], plan["prompt"])
     clear_stale_finals(run)
     argv = [plan["exe"]] + plan["argv"][1:]
@@ -3300,6 +3324,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     # of the runner's process, as the lane record names it (lib/lane.py token), so that qargi local list can tell a runner that lives from a pid that was reused.
     waited0 = home.get("lock_wait_s", 0.0) if home else 0.0
     begun = dict(head, started=PE.now(started), outcome="running", runner=os.getpid(), runner_start=LN.token(os.getpid()) or "", member=None, lock_wait_s=round(waited0, 2))
+    if pk:
+        begun["secret_scan"] = verdict
     checkout = (plan.get("prepared") or {}).get("checkout_skills")
     if checkout:                                         # beside skills: the names the clone commits under .agents/skills at the base (prepare's CHECKOUT_SKILLS=), which a client loads on its own
         begun["checkout_skills"] = list(checkout)

@@ -402,6 +402,33 @@ class SecretScanGate(unittest.TestCase):
         r = subprocess.run([sys.executable, "-I", CHECK, os.path.join(run, "out")], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_no_write_review_quotes_the_dispatchers_range_verdict(self):
+        passed = self.PASS["verdict_line"]
+        failed = "secret-scan fail: nothing was scanned"
+        with tempfile.TemporaryDirectory(dir=self.tmp) as run:
+            out = os.path.join(run, "out")
+            os.mkdir(out)
+            with open(os.path.join(out, "manifest.json"), "w") as f:
+                json.dump({"status": "DONE", "commits": [], "gates": [], "run": {"packaged_by": "qargi local run"}}, f)
+            for record, quote, expected in (
+                    (passed, "SECRET_SCAN=" + passed, 0),
+                    (passed, "- `SECRET_SCAN=" + passed + "`", 0),
+                    (passed, "ls (exit 0)", 1),
+                    (passed, "SECRET_SCAN=" + failed, 1),
+                    (passed, "SECRET_SCAN=secret-scan pass 0 commits, 0 allowed", 1),
+                    (failed, "SECRET_SCAN=" + failed, 1),
+                    (failed, "SECRET_SCAN=" + passed, 1),
+                    ("skipped", "SECRET_SCAN=skipped", 1),
+                    (None, "SECRET_SCAN=" + passed, 1)):
+                with self.subTest(record=record, quote=quote):
+                    with open(os.path.join(run, "dispatch.json"), "w") as f:
+                        json.dump({"secret_scan": record} if record else {}, f)
+                    with open(os.path.join(out, "report.md"), "w") as f:
+                        f.write("# Findings\nSECRET_SCAN=%s\n# Checked\n%s\nverdict: accept\n" % (passed, quote))
+                    r = subprocess.run([sys.executable, "-I", CHECK, out, "--lead"], capture_output=True, text=True)
+                    self.assertEqual(r.returncode, expected, r.stdout + r.stderr)
+                    self.assertIn("FAIL" if expected else "OK report-only run", r.stdout)
+
     def test_the_contracts_example_manifest_reports_a_green_scan(self):
         with open(os.path.join(ROOT, "contract", "manifest.example.json")) as f:
             example = json.load(f)
