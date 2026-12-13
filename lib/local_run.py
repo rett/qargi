@@ -157,7 +157,8 @@ transcript that cannot be made (refused, with the error), a command that cannot 
 (interrupted, with the signal: the member's process group gets TERM, is watched for 5 seconds, then KILL for what is left of it, and the run
 home's links are removed; the output says the group was stopped only when the kernel reports it absent, and otherwise that it remains busy or unknown). SIGKILL leaves the start
 record (and takes the reader of the member's output with it: the member's next write to its standard output ends it, SIGPIPE, and the transcript
-stops where the runner stopped, with no transcript_sha256): the next start of the run refuses while that runner or its member still runs (the member is found by QARGI_MEMBER_RUN in its environment),
+stops where the runner stopped, with no transcript_sha256; a client that ignores SIGPIPE and the failed write runs on with its output lost, and the refusal below, the
+member process group is busy, still catches it): the next start of the run refuses while that runner or its member still runs (the member is found by QARGI_MEMBER_RUN in its environment),
 and otherwise needs --again, which replaces the links left in the run home and removes the stale last-message directories; qargi local clean
 removes the run with them, and qargi local list and verify name the links left. A run home a member moved or replaced is searched for the links
 qargi made, which are removed where found and named where not. When the member could write the clone's .git (git_watch: the argv names it, or the
@@ -3065,9 +3066,14 @@ def catalog_settings(rc, argv=()):
     qargi writes (rc, plan["run_config"]) under its features table, read back from the file's own bytes; then the overrides of the run's argv (argv_overrides:
     -c features.NAME=VALUE, a -c features={...} table, --enable or --disable NAME), which the client applies over the file, the last one winning. A value is
     recorded as it parses (an override's value as a TOML value). "unset" for a feature neither sets (and for a run with no file); "unparsed" when the file
-    does not parse, or an override names the feature with a key or a value that does not parse, and nothing later sets it."""
+    does not parse, or an override names the feature with a key or a value that does not parse, and nothing later sets it. Two edges are "unparsed" too,
+    because it is not known what the client makes of them: a features table given as -c features={...} that leaves out a feature the file or an earlier
+    override set (the client may replace the table or merge into it), and a feature a profile sets (profiles.NAME.features in the file or in a -c key), or
+    a profile the run selects (-p, --profile, -c profile=NAME, a profile key of the file): no definition qargi ships uses profiles, and a profile's
+    settings are not read, so they never show as "unset". These last never give way to a later top-level setting, which a profile may override."""
     import tomllib
     out = {k: "unset" for k in CATALOG_FEATURES}
+    profiled = set()                                         # features a profile may set: recorded unparsed at the end, whatever else sets them
     if rc and rc.get("data") is not None:
         try:
             doc = tomllib.loads(rc["data"].decode("utf-8")) if rc.get("format") == "toml" else json.loads(rc["data"])
@@ -3075,10 +3081,20 @@ def catalog_settings(rc, argv=()):
             doc = None
         if not isinstance(doc, dict):                    # a file that does not parse (or a JSON one that is not an object): what it sets is not known
             out = {k: "unparsed" for k in CATALOG_FEATURES}
-        elif isinstance(doc.get("features"), dict):
-            for k in CATALOG_FEATURES:
-                if k in doc["features"]:
-                    out[k] = doc["features"][k]
+        else:
+            if isinstance(doc.get("features"), dict):
+                for k in CATALOG_FEATURES:
+                    if k in doc["features"]:
+                        out[k] = doc["features"][k]
+            profs = doc.get("profiles")
+            if "profile" in doc and profs:                  # a profile the file selects: what it sets is not read
+                profiled.update(CATALOG_FEATURES)
+            if isinstance(profs, dict):
+                profiled.update(k for k in CATALOG_FEATURES if any(isinstance(p, dict) and isinstance(p.get("features"), dict) and k in p["features"]
+                                                                    for p in profs.values()))
+    args = [a for a in argv if isinstance(a, str)]
+    if any(a in ("-p", "--profile") or a.startswith("--profile=") or (a.startswith("-p") and not a.startswith("--") and len(a) > 2) for a in args):
+        profiled.update(CATALOG_FEATURES)                    # a profile the argv selects
     for key, text in argv_overrides(argv):
         named = [k for k in CATALOG_FEATURES if k in key or k in text]
         try:
@@ -3087,6 +3103,12 @@ def catalog_settings(rc, argv=()):
             path = tomllib.loads("%s = 0" % key)         # the key as the client reads it: dotted, a part quoted or bare
         except ValueError:
             out.update((k, "unparsed") for k in named)
+            continue
+        if list(path) == ["profile"]:                    # -c profile=NAME: the profile's settings are not read
+            profiled.update(CATALOG_FEATURES)
+            continue
+        if list(path) == ["profiles"]:                   # -c profiles.NAME.features.F=V, or a whole profiles table naming a feature
+            profiled.update(named)
             continue
         if list(path) != ["features"]:                   # a key outside the features table
             continue
@@ -3099,10 +3121,12 @@ def catalog_settings(rc, argv=()):
             name = next(iter(sub))
             if name in CATALOG_FEATURES and not isinstance(sub[name], dict):
                 out[name] = value[name] if isinstance(value, dict) and name in value else "unparsed"
-        elif isinstance(value, dict):                    # features = {NAME = VALUE, ...}: the table replaces the file's
-            out.update((k, value.get(k, "unset")) for k in CATALOG_FEATURES)
+        elif isinstance(value, dict):                    # features = {NAME = VALUE, ...}: what it names shows; what it leaves out and was set before is not known
+            for k in CATALOG_FEATURES:                   # (the client may replace the table or merge into it), and what was never set stays unset either way
+                out[k] = value[k] if k in value else (out[k] if out[k] == "unset" else "unparsed")
         else:
             out.update((k, "unparsed") for k in named)
+    out.update((k, "unparsed") for k in profiled)
     return out
 
 
