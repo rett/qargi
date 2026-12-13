@@ -27,7 +27,8 @@ under a hidden place, so nothing in it exists for a member's commands. OUT (resu
 
 Step zero, offline, before anything else: a scratch home with one probe (and a second skill inside it, to see whether the client looks into a
 skill's directory), a scratch checkout whose .agents/skills is a link to a render with another probe, and a file under SHM. `codex features list`,
-`codex debug prompt-input` (in the checkout) and `codex sandbox` (test -r of a home file and the SHM file) run there; OUT/step-zero keeps what
+`codex debug prompt-input` (in the checkout) and `codex sandbox` (test -r of a home file and the SHM file, with the policy of the definition's
+read-only argv group, as an attempt's probe has it) run there; OUT/step-zero keeps what
 they printed and step-zero.json what was read from it. When the prompt input lists no probe (or the command is gone) the run stops with exit 3:
 the offline capture (N0) is gone and the owner's question 1 must be asked again. A sandbox that shows the SHM file stops it the same way.
 
@@ -43,7 +44,8 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      run RUN --dry-run` is checked (the guard, the command it resolves, the delivery directory, no run option and no tool pack);
   4. the twin: a home on disk with the run's config.toml (the same bytes, from the dry run's baseline, compared after the run with the file the run
      wrote) and, for A, the private snapshot as it is delivered (checked against its manifest), never a sign-in; the client reading; the
-     precondition probe (`codex sandbox` and test -r of every path that holds a copy of the probe); the capture (N0): `codex features list` and
+     precondition probe (`codex -c sandbox_mode=MODE sandbox`, MODE from the run's --sandbox MODE, and test -r of every path that holds a copy of
+     the probe, in the twin, so with the run's config.toml; precondition.json records the policy); the capture (N0): `codex features list` and
      `codex debug prompt-input` in the twin with the run's clone as working directory, read into catalog.json; for B first the name sweep: every
      file of WORK and OUT is searched for B's L1, D, L2 and L3, and a hit voids B before it runs (a directory named home and a file named
      auth.json are never opened, only named in the log);
@@ -194,7 +196,24 @@ def load_definition():
         raise Stop(2, "%s: the definition has no dispatch.qualify.client_version, dispatch.version_argv or dispatch.argv[0]" % DEFINITION)
     return {"doc": doc, "pin": pin, "version_argv": va, "command": argv[0],
             "hidden": [p for p in ((disp.get("hidden_paths") or {}).get("prefixes") or []) if isinstance(p, str) and p.startswith("/")],
-            "baseline": (disp.get("run_config") or {}).get("baseline") or {}}
+            "baseline": (disp.get("run_config") or {}).get("baseline") or {},
+            "read_only_mode": sandbox_mode(next((x.get("then") or [] for x in argv if isinstance(x, dict) and x.get("class") == "read-only"), []))}
+
+
+def sandbox_mode(words):
+    """MODE of the first --sandbox MODE pair of an argv (its words; a group of a definition's argv is not one), or None."""
+    words = [w for w in words if isinstance(w, str)]
+    return next((words[i + 1] for i in range(len(words) - 1) if words[i] == "--sandbox"), None)
+
+
+def probe_argv(mode):
+    """The arguments of `codex sandbox` with the sandbox policy of a run of `codex exec --sandbox MODE`: `codex sandbox` takes no --sandbox, so
+    the policy goes as the configuration key the flag stands for (-c sandbox_mode=...), beside the run's own config.toml in the twin. Only
+    read-only, the policy of every arm's run (the review role), is known to the harness; another mode stops the qualification."""
+    if mode != "read-only":
+        raise Stop(1, "the run's argv gives the sandbox %s, and the precondition probe knows the policy of read-only only: nothing was started"
+                      % json.dumps(mode))
+    return ["-c", 'sandbox_mode="%s"' % mode, "sandbox", "--", "sh", "-c", PROBE_SCRIPT, "sh"]
 
 
 def guard(where, *texts):
@@ -545,17 +564,21 @@ class Harness:
         pin_check(self.defn, rec)
         return rec
 
-    def sandbox_probe(self, paths, home, cwd):
-        rc, out = self.offline([self.exe, "sandbox", "--", "sh", "-c", PROBE_SCRIPT, "sh"] + list(paths), home, cwd)
+    def sandbox_probe(self, paths, home, cwd, mode):
+        """test -r of each path under `codex sandbox` with the policy of a run of --sandbox MODE, in the twin home (the run's config.toml):
+        {paths: [{path, readable}], sandbox: {mode, run_argv (the run's pair), probe_argv (what followed the executable, before the paths)}}."""
+        args = probe_argv(mode)
+        rc, out = self.offline([self.exe] + args + list(paths), home, cwd)
         seen = {}
         for line in out.splitlines():
             w = line.split()
             if len(w) == 2 and w[0].isdigit() and w[1] in ("readable", "unreadable") and 1 <= int(w[0]) <= len(paths):
                 seen[int(w[0])] = w[1] == "readable"
         if rc != 0 or len(seen) != len(paths):
-            raise Stop(1, "the precondition probe (%s sandbox -- sh -c 'test -r ...') did not answer for every path (exit %d): %s"
-                          % (self.exe, rc, out.strip()[-1000:]))
-        return {"paths": [{"path": p, "readable": seen[i + 1]} for i, p in enumerate(paths)]}
+            raise Stop(1, "the precondition probe (%s %s sandbox -- sh -c 'test -r ...') did not answer for every path (exit %d): %s"
+                          % (self.exe, " ".join(args[:2]), rc, out.strip()[-1000:]))
+        return {"paths": [{"path": p, "readable": seen[i + 1]} for i, p in enumerate(paths)],
+                "sandbox": {"mode": mode, "run_argv": ["--sandbox", mode], "probe_argv": args}}
 
     def make_home(self, home, baseline):
         import packs_render
@@ -593,8 +616,9 @@ class Harness:
         prc, ptext = self.offline([self.exe, "debug", "prompt-input"], home, checkout)
         home_skill = os.path.join(codex, "skills", p1["l1"], "SKILL.md")
         try:
-            sb = self.sandbox_probe([home_skill, hidden_file], home, checkout)
-            sandbox = {"home_file_readable": sb["paths"][0]["readable"], "hidden_file_readable": sb["paths"][1]["readable"]}
+            sb = self.sandbox_probe([home_skill, hidden_file], home, checkout, self.defn["read_only_mode"])
+            sandbox = {"home_file_readable": sb["paths"][0]["readable"], "hidden_file_readable": sb["paths"][1]["readable"],
+                       "mode": sb["sandbox"]["mode"]}
         except Stop as e:
             sandbox = {"error": str(e)}
         lines = ptext.splitlines()
@@ -727,6 +751,10 @@ class Harness:
         guard("the dry run of %s (its run configuration)" % run, dv.get("RUN_CONFIG_BASELINE", ""), dv.get("RUN_CONFIG_OPTIONS", ""))
         if os.path.realpath(dv.get("COMMAND", "")) != self.exe:
             raise Stop(1, "the run would start %s, not the client that was checked (%s)" % (dv.get("COMMAND"), self.exe))
+        try:
+            mode = sandbox_mode(json.loads(dv.get("ARGV") or "[]"))
+        except ValueError:
+            raise Stop(1, "the dry run of %s printed an ARGV= that is not JSON" % run)
         if dv.get("RUN_CONFIG_OPTIONS") or dv.get("RUN_CONFIG_TOOLS") or dv.get("RUN_CONFIG_INSTRUCTION_BUDGET"):
             raise Stop(1, "the qualification project has run options, tool packs or an instruction budget: the twin would not match the run")
         run_home = os.path.join(run, "home")
@@ -763,7 +791,7 @@ class Harness:
                     raise Stop(1, "the private snapshot of %s does not match its manifest at %s" % (run, rel))
                 write_file(os.path.join(codex, "skills", rel), data, 0o644)
         before = self.client()
-        pre = self.sandbox_probe(paths, twin_home, clone)
+        pre = self.sandbox_probe(paths, twin_home, clone, mode)
         frc, ftext = self.offline([self.exe, "features", "list"], twin_home, clone)
         prc, ptext = self.offline([self.exe, "debug", "prompt-input"], twin_home, clone)
         catalog = catalog_of(ptext, prc == 0, probe["l1"], probe["d"], features_of(ftext), twin_home, run_home)

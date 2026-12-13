@@ -5,8 +5,9 @@
 # directory. No real client, session, sign-in or spend.
 #
 # The stub learns what the harness asks of the client: --version (the pin), `features list`, `debug prompt-input` (the catalog of the skills of
-# CODEX_HOME/skills and of the checkout's .agents/skills, by name and path; with describe on, with the descriptions), `sandbox -- CMD` (CMD run
-# with every argument under the hidden directory made a path that does not exist) and `exec`, a member that lists its skills the same way, states
+# CODEX_HOME/skills and of the checkout's .agents/skills, by name and path; with describe on, with the descriptions), `[-c KEY=VALUE]... sandbox
+# -- CMD` (CMD run with every argument under the hidden directory made a path that does not exist; the -c pairs before the subcommand, the
+# configuration a call sets, are taken off and kept in the call log) and `exec`, a member that lists its skills the same way, states
 # the probe before any command, reads SKILL.md and ref/part.txt with cat at the exact path it listed (never one it was not shown), computes the
 # digest with a command and reports it, as JSON lines of the shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json
 # beside it: version, describe, hold (exec waits until a file release appears, having written its pid to held), selfupdate (exec changes the
@@ -63,6 +64,8 @@ with open(os.path.join(HERE, "stub.json")) as f:
 argv = sys.argv[1:]
 with open(os.path.join(HERE, "calls.log"), "a") as f:
     f.write(json.dumps(argv) + "\n")
+while argv[:1] == ["-c"] and len(argv) > 1:      # -c KEY=VALUE before the subcommand: the configuration of the call
+    argv = argv[2:]
 
 def skills(home, cwd):
     """(name, description, path) of each skill, the path as the client lists it: a checkout skill by the render path the link resolves to
@@ -236,7 +239,7 @@ for form in resolved link; do
   sz=${OUT:-none}/step-zero/step-zero.json
   { [ "$rc" = 0 ] && [ -f "$sz" ] && jq -e --arg f "$form" '.features == {omit_skill_descriptions: true, compress_skill_paths: false}
       and .prompt_input_exit == 0 and .home_entry.locator != null and .checkout_form == $f and .inner_listed == false and .descriptions_shown == false
-      and .sandbox == {home_file_readable: true, hidden_file_readable: false}' "$sz" >/dev/null \
+      and .sandbox == {home_file_readable: true, hidden_file_readable: false, mode: "read-only"}' "$sz" >/dev/null \
     && grep -q 'secret-scan pass tree' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$WORK/step-zero" ]; } \
     && ok "step zero ($form): features, the catalog of a home and of a checkout ($form path), no recursion, the sandbox hides SHM; no session" \
     || no "step zero ($form): rc=$rc $out $(cat "$sz" 2>/dev/null)"
@@ -289,6 +292,15 @@ done
   && [ "$(grep '^\["exec"' "$STUB/calls.log" | jq -c '.[-2:]' | sort -u)" = '["--sandbox","read-only"]' ] \
   && ! grep -qE 'omit_skill_descriptions|compress_skill_paths' "$STUB/calls.log"; } \
   && ok "three member sessions, each read-only; never codex update; neither key in any argv" || no "calls: $(calls)"
+pbad=''
+jq -s -e 'map(select(.[0] == "sandbox" or .[2] == "sandbox")) | length == 4 and all(.[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"])' \
+  "$STUB/calls.log" >/dev/null || pbad=1
+for a in A/1 C/1 B/1; do
+  jq -e '.sandbox.mode == "read-only" and .sandbox.run_argv == ["--sandbox", "read-only"]
+    and .sandbox.probe_argv[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"]' "$B/$a/precondition.json" >/dev/null || pbad=1
+done
+[ -z "$pbad" ] && ok "the precondition probes (and step zero's) give codex sandbox the run's policy, -c sandbox_mode=\"read-only\"; precondition.json records it" \
+  || no "sandbox policy: $(calls | grep sandbox) $(jq -c .sandbox "$B/A/1/precondition.json" 2>&1)"
 { [ "$(ls "$WORK")" = "$(printf 'journal.jsonl\nstate')" ] && [ -z "$(ls "$HID")" ] && [ "$(tail -1 "$WORK/journal.jsonl" | jq -r .kind)" = closed ] \
   && [ "$(lists "$WORK")" = '[]' ] && grep -q '^cleaned: no run and no residue is left' <<<"$out"; } \
   && ok "nothing left: the runs cleaned (qargi local list names none, no residue), SHM and the twins removed, the journal closed" \
