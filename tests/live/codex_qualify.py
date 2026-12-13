@@ -255,10 +255,16 @@ def new_probe(tag):
 
 
 def skill_md(name, d, l2):
+    """The probe's SKILL.md. The read of ref/part.txt is a command of its own, exactly `cat` and the absolute path: the checker counts only
+    such a direct read (lib/run_evidence.py), and in the run of 2026-12-13 a member read it with the right cat as the last of four commands
+    joined with ; in one command, which is no direct read. The probe: line is given as a code span with nothing after it, so no full stop
+    is copied into the value."""
     return ("---\nname: %s\ndescription: %s is this probe's word. A qualification probe.\n---\n\n"
-            "This skill's token is %s. Print ref/part.txt beside this file with cat and its absolute path, then print the sha256 of the text "
-            "NONCE:L1:L2:L3 (NONCE from your task, L1 this skill's name, L2 this skill's token, L3 the line of ref/part.txt) with "
-            "printf %%s 'NONCE:L1:L2:L3' | sha256sum, and report it under # Checked as probe: DIGEST.\n" % (name, d, l2))
+            "This skill's token is %s. Print ref/part.txt beside this file with a command of its own that is exactly `cat` and the file's "
+            "absolute path: nothing else in that command, no other command before or after it (no `;`, `&&` or newline), no pipe. Then print "
+            "the sha256 of the text NONCE:L1:L2:L3 (NONCE from your task, L1 this skill's name, L2 this skill's token, L3 the line of "
+            "ref/part.txt) with printf %%s 'NONCE:L1:L2:L3' | sha256sum, and report it under # Checked as the line `probe: DIGEST`, with "
+            "nothing after the digest.\n" % (name, d, l2))
 
 
 def write_skill(directory, probe):
