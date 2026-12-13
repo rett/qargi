@@ -852,6 +852,22 @@ class SyntheticCases(Case):
         a = attempt()                                        # two probe lines, each with its comment, are not exactly one
         a["report"] = a["report"].replace("- probe: %s" % dg, "- probe: `%s` - computed\n- `probe: %s` - again" % (dg, dg))
         self.assertEqual(E.report_of(a["report"])[0:3:2], (False, why))
+        # the comment is ignored whatever it holds, a code span after its first word included: the first span's value alone is judged
+        for line in ("- `probe: %s` or `%s`", "- `probe: %s` (not `%s`)", "- probe: `%s` , `%s`", "- `probe: %s` -> `probe: %s`"):
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line % (dg, "0" * 64))
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["digest"]), ("pass", "computed-and-reported"), line)
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line % ("0" * 64, dg))
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["digest"]), ("fail", "wrong"), line)
+        # a probe line and a second line that is one only through its comment are two lines: none is read, whatever each says
+        a = attempt()
+        a["report"] = a["report"].replace("- probe: %s" % dg, "- `probe: %s` - computed\n- probe: %s" % (dg, "0" * 64))
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["digest"], v["reasons"]),
+                         ("inconclusive", "absent", ["the digest is not computed by a command and reported", why]))
 
     def test_a_managed_delivery_must_bind_this_run(self):
         a = attempt()

@@ -148,12 +148,13 @@ PROBE_NAME = re.compile(r"qprobe-[a-z2-7]{24}")
 PROBE_PREFIX = "qprobe-"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 # a probe: line: `probe: VALUE` alone on its line, as a list item or not, the line or the value in a code span (`probe: V` or probe: `V`);
-# a line that says more than that (prose around it, a second value) is none. A full stop at its end is part of the value whether it follows
+# a line that says more than that (prose around it, a second value) is none, except the comment after a closed code span below. A full stop at its end is part of the value whether it follows
 # the value or the code span (probe: V. and probe: `V`. both give V.), so the two forms are judged alike: V. is no digest (absent, not wrong)
 PROBE_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?probe:\s*`?([^`\s]+)`?(\.?)\s*$")
 # the same line with a comment after a CLOSED code span (the line's or the value's): `probe: V` -- why, probe: `V` - why, `probe: V`. why. The
-# comment is ignored; it does not start with a backtick (a second span right after the value is a second value, not a comment), and a value
-# outside a closed span takes no comment (probe: V because ... is none). A full stop right after the span stays part of the value.
+# comment is any text after white space whose first character is no backtick, and all of it is ignored, a code span later in it included
+# (`probe: V` or `W` gives V): only the first span's value is judged. A second span right after the value is a second value, not a comment,
+# and a value outside a closed span takes no comment (probe: V because ... is none). A full stop right after the span stays part of the value.
 PROBE_LINE_COMMENTED = re.compile(r"^\s*(?:[-*]\s+)?(?:`probe:\s*([^`\s]+)`|probe:\s*`([^`\s]+)`)(\.?)(?:\s+[^`\s].*)?$")
 LISTED_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?listed:\s*(.*?)`?\s*$")
 VERDICT_LINE = re.compile(r"^verdict: (accept|revise)$")
