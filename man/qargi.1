@@ -1266,6 +1266,21 @@ exit 1 when any check warns too (without it only a failure exits 1).
 print the checks as JSON.
 .RE
 .TP
+.B qargi paths
+Print what qargi reads, writes and runs for a project, and the network it contacts, for a sandbox profile.
+.PP
+Read\-only, and a member may run it: it writes nothing and contacts nothing. It prints one document of the kind qargi\-paths (qargi help json qargi\-paths; lib/kinds/qargi\-paths.json, a draft): the roots (QARGI_HOME, TOOL, REPO, WORK, TMP, SYSTEM), one entry per path qargi reads, writes or executes, with its access (read, write, read\-0600, execute), whether the sandbox must provide it, the directory entry it lies within and the verbs of the owner's class that write it; the programs qargi starts and where they resolve; the network destinations; and the forbidden list that qargi doctor \-\-managed checks. Every entry comes from the code's own resolution of the directories (the configuration bound file by file, never as one directory and never its credentials directory; the state; the runtime's links in the work tree; the memory link). Without \-\-project the document has no repository, work tree or network entry. A project whose answers hold the seat marker marshal.seat is seated: the document then has the assignment and projection directories, the mirror the seat's assignment names and the spool, and no network entry, since a managed lead fetches from the mirror; a project without a seat has at most the one https remote of the origin's fetch URL, read only and with no credential. A marker that is present and invalid, or an assignment that names no mirror, is refused (exit 1); the document is validated against the kind before it is printed (exit 70 when it does not). Without \-\-json it prints the same data as text. docs/reference/managed\-lead\-paths.md describes it.
+.RS
+.TP
+.BI "\-\-project " "PROJECT"
+the stored project the repository, work tree, seat and network entries are those of (it is not inferred from the current directory).
+.RE
+.RS
+.TP
+.B \-\-json
+print the document of the kind qargi\-paths on standard output.
+.RE
+.TP
 .B qargi instances
 Register, inspect and manage agent instances.
 .PP

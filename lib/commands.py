@@ -162,7 +162,7 @@ TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no G
 HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master and the open release branch (or develop)")
 
 GROUPS = [
-    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
+    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "paths", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
@@ -1344,6 +1344,24 @@ COMMANDS = {
         "usage": [("PROJECT", "project", True)],
         "opts": [PROJECT_OPT, opt("--strict", "exit 1 when any check warns too (without it only a failure exits 1)"), opt("--json", "print the checks as JSON")],
         "examples": ["qargi doctor", "qargi doctor acme --strict", "QARGI_RUN_TMP=/dev/shm qargi doctor --json"],
+    },
+    "paths": {
+        "summary": "Print what qargi reads, writes and runs for a project, and the network it contacts, for a sandbox profile",
+        "desc": ("Read-only, and a member may run it: it writes nothing and contacts nothing. It prints one document of the kind qargi-paths (qargi help json qargi-paths; "
+                 "lib/kinds/qargi-paths.json, a draft): the roots (QARGI_HOME, TOOL, REPO, WORK, TMP, SYSTEM), one entry per path qargi reads, writes or executes, with its "
+                 "access (read, write, read-0600, execute), whether the sandbox must provide it, the directory entry it lies within and the verbs of the owner's class that "
+                 "write it; the programs qargi starts and where they resolve; the network destinations; and the forbidden list that qargi doctor --managed checks. Every entry "
+                 "comes from the code's own resolution of the directories (the configuration bound file by file, never as one directory and never its credentials directory; "
+                 "the state; the runtime's links in the work tree; the memory link). Without --project the document has no repository, work tree or network entry. A project "
+                 "whose answers hold the seat marker marshal.seat is seated: the document then has the assignment and projection directories, the mirror the seat's assignment "
+                 "names and the spool, and no network entry, since a managed lead fetches from the mirror; a project without a seat has at most the one https remote of the "
+                 "origin's fetch URL, read only and with no credential. A marker that is present and invalid, or an assignment that names no mirror, is refused (exit 1); "
+                 "the document is validated against the kind before it is printed (exit 70 when it does not). Without --json it prints the same data as text. "
+                 "docs/reference/managed-lead-paths.md describes it."),
+        "scripts": ["paths_doc.py"],
+        "opts": [opt("--project", "the stored project the repository, work tree, seat and network entries are those of (it is not inferred from the current directory)", "PROJECT", "project"),
+                 opt("--json", "print the document of the kind qargi-paths on standard output")],
+        "examples": ["qargi paths --json --project acme", "qargi paths"],
     },
     "env": {
         "summary": "What a repository declares about its development environment",
