@@ -191,9 +191,9 @@ out=$(REL finish 0.3.0 2>&1); rc=$?; nm=$(jq -r '.refs[0].new' "$(rec release-0.
   && ok "the next finish makes the pending refs at the recorded ids and still awaits the signature" || no "repair of the pending refs: rc=$rc $out"
 git -C "$R" tag -a 0.3.0 -m "not the owner's" "$nm"; foreign=$(rev "$R" refs/tags/0.3.0)
 out=$(sign 0.3.0 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "(tag-foreign)" <<<"$out" && [ "$(rev "$R" refs/tags/0.3.0)" = "$foreign" ] && [ "$(state release-0.3.0)" = prepared ] && ok "a foreign tag of the release's name refuses sign-tag and is kept" || no "foreign tag at sign-tag: rc=$rc $out"
+[ $rc = 1 ] && grep -q "refused \\[tag-foreign\\]" <<<"$out" && [ "$(rev "$R" refs/tags/0.3.0)" = "$foreign" ] && [ "$(state release-0.3.0)" = prepared ] && ok "a foreign tag of the release's name refuses sign-tag and is kept" || no "foreign tag at sign-tag: rc=$rc $out"
 out=$(REL finish 0.3.0 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "(tag-foreign)" <<<"$out" && [ "$(rev "$R" refs/tags/0.3.0)" = "$foreign" ] && ok "and finish: refused, the foreign tag kept" || no "foreign tag at finish: rc=$rc $out"
+[ $rc = 1 ] && grep -q "refused \\[tag-foreign\\]" <<<"$out" && [ "$(rev "$R" refs/tags/0.3.0)" = "$foreign" ] && ok "and finish: refused, the foreign tag kept" || no "foreign tag at finish: rc=$rc $out"
 git -C "$R" tag -d 0.3.0 >/dev/null
 DIE_BEFORE="update-ref refs/tags/0.3.0" DIE_FLAG=$T/die-b sign 0.3.0 >/dev/null 2>&1; rc=$?; tg=$(jq -r '.refs[2].new' "$(rec release-0.3.0)")
 [ $rc != 0 ] && [ -e "$T/die-b" ] && [ "$(state release-0.3.0)" = signed ] && [ -n "$tg" ] && [ "$(rev "$R" refs/tags/0.3.0)" = none ] && ok "(setup) sign-tag died between the record and the tag ref" || no "death before the tag ref: rc=$rc"
@@ -209,18 +209,18 @@ out=$(REL finish 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
 commit_on develop dev-c.txt; REL verify 0.4.0 >/dev/null 2>&1; rstart 0.4.0 --date 2026-01-04 --allow-empty-notes && rpush 0.4.0 || no "(setup) 0.4.0"
 git -C "$R" remote set-url --add --push origin "$O"; git -C "$R" remote set-url --add --push origin "$T/other.git"
 out=$(REL finish 0.4.0 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "(push-dest-multiple)" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "with two push addresses the plan is refused (one receiving repository)" || no "two push addresses: rc=$rc $out"
+[ $rc = 1 ] && grep -q "refused \\[push-dest-multiple\\]" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "with two push addresses the plan is refused (one receiving repository)" || no "two push addresses: rc=$rc $out"
 git -C "$R" config --unset-all remote.origin.pushurl
 prepare 0.4.0 && sign 0.4.0 >/dev/null 2>&1 || no "(setup) prepare and sign 0.4.0"
 nm=$(jq -r '.refs[0].new' "$(rec release-0.4.0)"); ns=$(jq -r '.refs[1].new' "$(rec release-0.4.0)"); tg=$(rev "$R" refs/tags/0.4.0); od=$(rev "$O" refs/heads/develop)
 git -C "$R" remote set-url --add --push origin "$O"; git -C "$R" remote set-url --add --push origin "$T/other.git"
 out=$(REL finish 0.4.0 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "(push-dest-multiple)" <<<"$out" && [ "$(state release-0.4.0)" = signed ] && ok "a second push address added after the signature refuses the push too" || no "two push addresses after signing: rc=$rc $out"
+[ $rc = 1 ] && grep -q "refused \\[push-dest-multiple\\]" <<<"$out" && [ "$(state release-0.4.0)" = signed ] && ok "a second push address added after the signature refuses the push too" || no "two push addresses after signing: rc=$rc $out"
 git -C "$R" config --unset-all remote.origin.pushurl
 t=$(REL finish 0.4.0 | tok); LOSE_PUSH=$T/lost2 REL finish 0.4.0 --plan "$t" --approved go >/dev/null 2>&1
 git -C "$O" update-ref refs/heads/develop "$od"
 out=$(REL finish 0.4.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "(push-uncertain)" <<<"$out" && [ "$(state release-0.4.0)" = push-attempted ] && [ "$(rev "$R" refs/tags/0.4.0)" = "$tg" ] && [ "$(rev "$R" refs/qargi/pending/0.4.0/master)" = "$nm" ] \
+[ $rc = 1 ] && grep -q "refused \\[push-uncertain\\]" <<<"$out" && [ "$(state release-0.4.0)" = push-attempted ] && [ "$(rev "$R" refs/tags/0.4.0)" = "$tg" ] && [ "$(rev "$R" refs/qargi/pending/0.4.0/master)" = "$nm" ] \
   && [ "$(rev "$O" refs/heads/master)" = "$nm" ] && ok "a push address that holds part of the release is uncertain: refused, every ref and the record kept" || no "uncertain: rc=$rc $out"
 git -C "$O" update-ref refs/heads/develop "$ns"
 out=$(REL finish 0.4.0 --plan "$t" --approved go 2>&1); rc=$?
@@ -235,7 +235,7 @@ out=$(REL finish 0.5.0 2>&1); rc=$?; ts=$(tok <<<"$out")
   && ok "a second target that moved after the signature: the plan gives the preparation up and says the signed tag was never pushed" || no "stale plan: rc=$rc $out"
 git -C "$R" tag -d 0.5.0 >/dev/null; git -C "$R" tag 0.5.0 "$nm"; foreign=$(rev "$R" refs/tags/0.5.0)
 out=$(REL finish 0.5.0 --plan "$ts" --approved "give it up" 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "(tag-foreign)" <<<"$out" && [ "$(rev "$R" refs/tags/0.5.0)" = "$foreign" ] && [ "$(state release-0.5.0)" = signed ] && ok "a foreign tag (a lightweight one on the same commit) is never taken for the signed one, nor deleted" || no "foreign at stale: rc=$rc $out"
+[ $rc = 1 ] && grep -q "refused \\[tag-foreign\\]" <<<"$out" && [ "$(rev "$R" refs/tags/0.5.0)" = "$foreign" ] && [ "$(state release-0.5.0)" = signed ] && ok "a foreign tag (a lightweight one on the same commit) is never taken for the signed one, nor deleted" || no "foreign at stale: rc=$rc $out"
 git -C "$R" tag -d 0.5.0 >/dev/null
 out=$(REL finish 0.5.0 2>&1); ts=$(tok <<<"$out"); out=$(REL finish 0.5.0 --plan "$ts" --approved "give it up" 2>&1); rc=$?
 [ $rc = 0 ] && [ ! -e "$(rec release-0.5.0)" ] && [ "$(rev "$R" refs/qargi/pending/0.5.0/master)" = none ] && [ "$(rev "$R" refs/tags/0.5.0)" = none ] && [ "$(rev "$O" refs/tags/0.5.0)" = none ] \

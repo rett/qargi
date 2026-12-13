@@ -1956,7 +1956,9 @@ ts_tag_here() {
   if [ -z "$cur" ]; then TS_TAG=absent; elif [ -n "$tagsha" ] && [ "$cur" = "$tagsha" ]; then TS_TAG=ours; else TS_TAG=foreign TS_TAGCUR=$cur; fi
 }
 ts_foreign_tag() { # -> refused, everything kept: a tag of the release's name that this finish did not make
-  fail "the tag $VER here is the object $TS_TAGCUR, not the one this finish $([ -n "$tagsha" ] && echo "recorded ($tagsha)" || echo "has signed (none yet)") (tag-foreign): it is not this release's, so it is neither used nor deleted. Nothing was changed. Look at it (git -C $(printf '%q' "$REPO") show $VER); when it is not wanted, remove it yourself, then run this again"
+  # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+  REFUSE_MORE="the tag $VER here is the object $TS_TAGCUR, not the one this finish $([ -n "$tagsha" ] && echo "recorded ($tagsha)" || echo "has signed (none yet)"): it is not this release's, so it is neither used nor deleted. Nothing was changed. Look at it (git -C $(printf '%q' "$REPO") show $VER); when it is not wanted, remove it yourself, then run this again"
+  refuse tag-foreign verb="release $verb" tag="$VER"
 }
 # ts_verify OID -> TS_RCPT, the receipt of lib/owner_sig.py verify_object (through lib/release_sign.py verify-tag) of the tag object OID: an annotated tag of exactly
 # VERSION on exactly nm, signed by owner.principal with an owner key listed now in the owner signers file. 1, with TS_VWHY, when it does not verify
@@ -1983,7 +1985,11 @@ ts_receipt() {
 ts_addr() {
   TS_ADDR=''
   [ "$SD_PUSH" = true ] || return 0
-  [ "${#SD_RAW[@]}" = 1 ] || fail "origin pushes to ${#SD_RAW[@]} addresses ($SD_SHOW) (push-dest-multiple): the push of an owner-signed release is one atomic push of master, the second target and the tag, and git makes it all or none at one receiving repository only. Nothing was changed. Give origin one push address (git -C $(printf '%q' "$REPO") remote set-url --push origin ADDRESS), then run this again"
+  if [ "${#SD_RAW[@]}" != 1 ]; then
+    # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+    REFUSE_MORE="origin pushes to ${#SD_RAW[@]} addresses ($SD_SHOW): the push of an owner-signed release is one atomic push of master, the second target and the tag, and git makes it all or none at one receiving repository only. Nothing was changed. Give origin one push address (git -C $(printf '%q' "$REPO") remote set-url --push origin ADDRESS), then run this again"
+    refuse push-dest-multiple verb="release $verb" count="${#SD_RAW[@]}"
+  fi
   TS_ADDR=${SD_RAW[0]}
 }
 # ts_remote -> TS_RM, TS_RS and TS_RT: what the push address TS_ADDR holds now for master, the second target and the tag of the release (empty: absent), asked live
@@ -2015,7 +2021,9 @@ ts_observe() {
   else TS_OBS=mixed; fi
 }
 ts_uncertain() { # -> refused, everything kept (push-uncertain)
-  fail "the push address $(dest_spell "$TS_ADDR") holds $(ts_seen) (push-uncertain): the finish of $VER expected either what it pushes (master ${nm:0:12}, $second ${ns:0:12}, tag ${tagsha:0:12}) or what was there before (master ${rm0:-absent}, $second ${rs0:-absent}, no tag). Nothing was changed: every ref here and the record ($TS_REC) are kept. Look at origin; once it holds the three new ids or the three old ones, run qargi release finish $VER${HOTFIX:+ --hotfix} again"
+  # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+  REFUSE_MORE="the push address $(dest_spell "$TS_ADDR") holds $(ts_seen): the finish of $VER expected either what it pushes (master ${nm:0:12}, $second ${ns:0:12}, tag ${tagsha:0:12}) or what was there before (master ${rm0:-absent}, $second ${rs0:-absent}, no tag). Nothing was changed: every ref here and the record ($TS_REC) are kept. Look at origin; once it holds the three new ids or the three old ones, run qargi release finish $VER${HOTFIX:+ --hotfix} again"
+  refuse push-uncertain verb="release finish" tag="$VER"
 }
 # ts_stale_plan -> the plan that gives up a preparation whose inputs moved (TS_STALE): applied with its token and the owner's words it removes the pending refs and the
 # local tag by exact id (a ref at another id is left), and the record; the signed tag object, when there is one, was never pushed. The owner then signs a new one
