@@ -4,19 +4,14 @@
  "goal": "Secret-scan follow-ups from the secret-scan-followups sign-off: tree mode must not pass over files gitleaks skips by content type; finish range calculations read with replace refs off; small go.sum and help-text fixes",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "d58d54383df2ace617bc21e9ee9b73f8",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-12T23:37:20Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-13T04:46:19Z",
- "finished_at": null,
+ "finished_at": "2026-12-13T05:11:26Z",
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 6,
- "updated_at": "2026-12-13T04:46:19Z",
+ "rev": 7,
+ "updated_at": "2026-12-13T05:11:26Z",
  "feature": "secret-scan-holes",
  "project": "qargi"
 }
