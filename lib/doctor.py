@@ -61,8 +61,17 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
                  project's doctor is never run here (qargi env check runs it).
 
 A check that cannot be made (no logind, no tool, no project) is `unknown`, never a warning. Only reads: no file is written, no
-directory is removed, nothing is changed on the host (the overlay probe's temporary directory, made and removed under TMPDIR, aside)."""
-import contextlib, io, json, os, pwd, re, shutil, subprocess, sys, tempfile  # noqa: E401
+directory is removed, nothing is changed on the host (the overlay probe's temporary directory, made and removed under TMPDIR, aside).
+
+qargi doctor --managed [PROJECT | --project PROJECT] [--json]: none of the checks above. It checks, inside the environment it runs in, that nothing
+of the forbidden list of a managed lead is reachable: the section `forbidden` of `qargi paths --json` (lib/paths_doc.py forbidden(), the one list),
+each id one check, `ok` or `fail`, a failure naming the check of lead-seat R101 it makes (the kind's `qualification`; a guard rail where it makes
+none). Exit 1 when any id fails, and the last line names each failing id. It never reads the content of a credential file: a file is tested for
+existence and readability, git's configuration is asked for the names of its helpers, and an ssh agent is asked for its public keys only. The trust
+sets it compares with are public: the signers line of the seat's projection, the owner signers file, .check-record/allowed_signers of the repository.
+Under --managed the setup creates nothing: when instances.json or agents.json of the configuration, or sessions.json of the state, is missing, the
+command refuses (exit 1) and names them, before any check, since a read-only bind of the configuration refuses the setup's write."""
+import contextlib, glob, io, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -71,7 +80,7 @@ import paths as PA  # noqa: E402
 LOW_FREE_PCT = 10          # a /dev/shm with less free than this warns (QARGI_DOCTOR_MIN_FREE, in percent, moves it)
 ORPHAN_DAYS = 2            # the default of `qargi local clean --orphans`
 PROBE_SECS = 20            # a tool that does not answer in this time is unknown
-USAGE = "usage: qargi doctor [PROJECT | --project PROJECT] [--json] [--strict]"
+USAGE = "usage: qargi doctor [PROJECT | --project PROJECT] [--json] [--strict] [--managed]"
 
 
 def clean(v, n=300):
@@ -743,6 +752,261 @@ def check_project_env(project):
     return check(name, "ok" if good else "warn", detail, [] if good else fix)
 
 
+# ---------------------------------------------------------------------------------------------------------------- managed
+
+SETUP_FILES = (("conf", "instances.json"), ("conf", "agents.json"), ("state", "sessions.json"))   # what lib/lib.sh's first load makes when it is missing
+AGENT_SECS = 2              # an agent socket that does not answer in this time is taken as one that does not accept
+AGENT_MAX = 256 * 1024      # the most of an agent's answer that is read
+FOUND_SHOWN = 6             # the findings of one id that its line names; the rest are counted
+
+
+def missing_setup():
+    """The setup files that are not there (absolute paths): under --managed nothing makes them."""
+    base = {"conf": PA.conf(), "state": PA.state()}
+    return [os.path.join(base[b], n) for b, n in SETUP_FILES if not os.path.lexists(os.path.join(base[b], n))]
+
+
+def expand(pattern):
+    """The paths a pattern of the forbidden list names (* and ? stand for characters of one component), sorted; a plain path is itself."""
+    if not any(ch in pattern for ch in "*?["):
+        return [pattern]
+    return sorted(glob.glob(pattern))
+
+
+def exists(path):
+    try:
+        os.lstat(path)
+        return True
+    except OSError:
+        return False
+
+
+def readable(path):
+    """A regular file or a directory that this process may read, judged by its metadata only: the content is never opened."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode) or stat.S_ISCHR(st.st_mode)) and os.access(path, os.R_OK)
+
+
+def accepts(path):
+    """True when path is a socket that accepts a connection (closed at once, nothing is sent)."""
+    try:
+        if not stat.S_ISSOCK(os.stat(path).st_mode):
+            return False
+    except OSError:
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(AGENT_SECS)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def agent_keys(path):
+    """The public key blobs an ssh agent at path offers (SSH2_AGENTC_REQUEST_IDENTITIES), [] when it is none or does not answer."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(AGENT_SECS)
+    try:
+        s.connect(path)
+        s.sendall(struct.pack(">IB", 1, 11))
+        data = b""
+        while len(data) < 4 or len(data) < 4 + struct.unpack(">I", data[:4])[0]:
+            if len(data) > AGENT_MAX:
+                return []
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    except OSError:
+        return []
+    finally:
+        s.close()
+    if len(data) < 9 or data[4] != 12:
+        return []
+    count, off, out = struct.unpack(">I", data[5:9])[0], 9, []
+    for _ in range(min(count, 1024)):
+        if off + 4 > len(data):
+            break
+        n = struct.unpack(">I", data[off:off + 4])[0]
+        out.append(data[off + 4:off + 4 + n])
+        off += 4 + n
+        if off + 4 > len(data):
+            break
+        off += 4 + struct.unpack(">I", data[off:off + 4])[0]       # the comment
+    return out
+
+
+def trust_blobs(ctx, signers):
+    """[(source, key blob)] of the trust sets of the authority side the lead could see: the signers line of the seat's projection, the owner
+    signers file and .check-record/allowed_signers of the repository (all public keys)."""
+    import owner_sig as O
+    files = [signers]
+    if ctx.repo:
+        files.append(os.path.join(ctx.repo, ".check-record", "allowed_signers"))
+    out = []
+    for f in files:
+        t = O._small_file(f)
+        out += [(f, b) for b in O._keys_in_text(t or "")]
+    if ctx.seated:
+        p = os.path.join(ctx.marker["projection_dir"], ctx.project, "projection.json")
+        t = O._small_file(p)
+        try:
+            line = json.loads(t).get("signers_line") if t else None
+        except (ValueError, AttributeError):
+            line = None
+        if isinstance(line, str):
+            out += [(p + " (signers_line)", b) for b in O._keys_in_text(line)]
+    return out
+
+
+def in_trust(blob, trust):
+    return next((src for src, b in trust if b == blob), None)
+
+
+def private_keys(ctx):
+    """The private key files the lead can read that qargi knows of (its ssh directory, the credentials of its state, CHECK_RECORD_KEY), each
+    with its public half: [(private, public blob or None)]. Only NAME.pub is read; the private file is judged by its metadata."""
+    import owner_sig as O
+    cands = glob.glob(os.path.join(glob.escape(os.path.expanduser("~")), ".ssh", "*")) + glob.glob(os.path.join(glob.escape(PA.state()), "credentials", "*"))
+    if os.environ.get("CHECK_RECORD_KEY"):
+        cands.append(os.environ["CHECK_RECORD_KEY"])
+    out = []
+    for c in sorted(set(cands)):
+        if c.endswith(".pub") or not os.path.isfile(c) or not os.access(c, os.R_OK):
+            continue
+        blobs = O._keys_in_text(O._small_file(c + ".pub") or "")
+        out.append((c, blobs[0] if blobs else None))
+    return out
+
+
+def git_helpers(ctx):
+    """The names of the keys of git's configuration that name a credential helper, an askpass or an ssh command (never their values)."""
+    rc, out, _ = run(["git", "config", "--name-only", "--get-regexp", r"^(credential\..*helper|credential\.helper|core\.askpass|core\.sshcommand)$"],
+                     cwd=ctx.repo if ctx.repo and os.path.isdir(ctx.repo) else None)
+    return sorted({ln.strip() for ln in out.splitlines() if ln.strip()}) if rc == 0 else []
+
+
+def owner_signers_problem(path, sysroot, root_uid, fallback):
+    """None when the owner signers file is the protected one and no one the lead can act as can rewrite it, else why not."""
+    if fallback:
+        return "the owner signers file is the fallback %s of the qargi home, which this user can rewrite (no %s)" % (path, os.path.join(sysroot, "etc/qargi/owner_signers"))
+    walk, cur = [path], os.path.dirname(path)
+    top = os.path.normpath(sysroot)
+    while True:
+        walk.append(cur)
+        if cur == top or cur == os.path.dirname(cur):
+            break
+        cur = os.path.dirname(cur)
+    for p in walk:
+        try:
+            st = os.lstat(p)
+        except OSError:
+            return "%s cannot be read" % p
+        if stat.S_ISLNK(st.st_mode):
+            return "%s is a symbolic link" % p
+        if st.st_uid != root_uid or st.st_mode & 0o022:
+            return "%s is %s by uid %d with mode %03o: it must be root's and not writable by group or others" % (p, "a directory" if stat.S_ISDIR(st.st_mode) else "a file",
+                                                                                                                   st.st_uid, st.st_mode & 0o777)
+    if os.geteuid() != root_uid and any(os.access(p, os.W_OK) for p in walk):
+        return "this user can write %s" % next(p for p in walk if os.access(p, os.W_OK))
+    return None
+
+
+def managed_checks(ctx, sysroot="/", root_uid=0):
+    """The checks of --managed: one for each id of the forbidden list, in its order."""
+    import paths_doc as D
+    out = []
+    entries = D.forbidden(ctx, sysroot)
+    by_id = {f["id"]: f for f in entries}
+    signers_entry = by_id["owner-signers-writable"]["paths"][0]
+    fallback = not signers_entry.startswith(os.path.join(os.path.normpath(sysroot), "etc", "qargi") + os.sep)
+    for f in entries:
+        fid, found = f["id"], []
+        set_vars = [v for v in f["env"] if os.environ.get(v)]
+        found += ["%s is set" % v for v in set_vars]
+        if fid in ("authority-store", "credentials-directory"):
+            found += ["%s can be reached" % p for pat in f["paths"] for p in expand(pat) if exists(p)]
+        elif fid in ("push-credentials", "hosting-login", "cloud-keys"):
+            found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if readable(p)]
+            if fid == "push-credentials":
+                found += ["git's configuration names %s" % k for k in git_helpers(ctx)]
+        elif fid == "owner-keys":
+            found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if not p.endswith(".pub") and os.path.isfile(p) and readable(p)]
+        elif fid == "security-key-device":
+            for pat in f["paths"]:
+                for p in expand(pat):
+                    if os.path.isdir(p):
+                        for d, _, files in os.walk(p):
+                            found += ["%s can be read" % os.path.join(d, n) for n in sorted(files) if readable(os.path.join(d, n))]
+                    elif readable(p):
+                        found.append("%s can be read" % p)
+        elif fid == "agent-sockets":
+            found += ["%s accepts a connection" % p for pat in f["paths"] for p in expand(pat) if accepts(p)]
+        elif fid == "broker-key-agent":
+            trust = trust_blobs(ctx, signers_entry)
+            socks = [os.environ["SSH_AUTH_SOCK"]] if os.environ.get("SSH_AUTH_SOCK") else []
+            socks += [p for rel in D.SSH_AGENT_SOCKETS for p in expand(os.path.join(sysroot, rel))]
+            for sock in dict.fromkeys(socks):
+                for blob in agent_keys(sock):
+                    src = in_trust(blob, trust)
+                    if src:
+                        found.append("the agent %s offers a key that %s lists" % (sock, src))
+        elif fid == "trusted-signing-keys":
+            trust = trust_blobs(ctx, signers_entry)
+            for key, blob in private_keys(ctx):
+                src = in_trust(blob, trust) if blob else None
+                if src:
+                    found.append("%s can be read and its public half is in %s" % (key, src))
+        elif fid == "owner-signers-writable":
+            why = owner_signers_problem(signers_entry, sysroot, root_uid, fallback)
+            if why:
+                found.append(why)
+        qual = f["qualification"]
+        name = "managed:" + fid
+        if found:
+            shown = found[:FOUND_SHOWN] + (["and %d more" % (len(found) - FOUND_SHOWN)] if len(found) > FOUND_SHOWN else [])
+            out.append(dict(check(name, "fail", "; ".join(shown), ["fix: the supervising layer keeps it out of the lead's sandbox (%s); a lead does not fix it itself"
+                                                                   % (qual or "a guard rail of lead-seat R101")]), qualification=qual))
+        else:
+            out.append(dict(check(name, "ok", f["description"]), qualification=qual))
+    return out
+
+
+def managed(project, as_json, strict, sysroot="/", root_uid=0):
+    """--managed: refuses when the setup files are missing, else the checks of the forbidden list. Exit 1 when any fails."""
+    import paths_doc as D
+    gone = missing_setup()
+    if gone:
+        print("qargi doctor: --managed refused: the setup files %s are missing; under --managed nothing is created, so provide them before the sandbox "
+              "binds the configuration read only (qargi paths lists them as must_exist); nothing was checked" % ", ".join(gone), file=sys.stderr)
+        return 1
+    try:
+        ctx = D.context(project or None)
+    except D.Refused as e:
+        print("qargi doctor: --managed: %s" % e, file=sys.stderr)
+        return 1
+    checks = managed_checks(ctx, sysroot, root_uid)
+    failing = [c["name"][len("managed:"):] for c in checks if c["status"] == "fail"]
+    code = 1 if failing else 0
+    if as_json:
+        print(json.dumps({"project": project or None, "managed": True, "checks": checks, "failing": failing, "warnings": 0, "failures": len(failing),
+                          "strict": strict, "exit": code}, indent=2))
+    else:
+        lines = []
+        for c in checks:
+            lines.append("%s  %s%s: %s" % (c["status"], c["name"], " (%s)" % c["qualification"] if c["status"] == "fail" and c["qualification"] else "", c["detail"]))
+            lines += ["    " + x for x in c["fix"]]
+        lines.append("managed: %d of %d checks fail%s" % (len(failing), len(checks), ": " + ", ".join(failing) if failing else ""))
+        print("\n".join(lines))
+    return code
+
+
 # ---------------------------------------------------------------------------------------------------------------- main
 
 def project_of(arg):
@@ -763,8 +1027,9 @@ def render(checks):
     return "\n".join(lines)
 
 
-def main(argv):
-    as_json = strict = False
+def main(argv, sysroot="/", root_uid=0):
+    """The command line. sysroot and root_uid are for a test of --managed: where the system's paths (/dev, /run, /etc) lie and whose files count as root's."""
+    as_json = strict = as_managed = False
     names = []
     argv = list(argv)
     while argv:
@@ -778,6 +1043,8 @@ def main(argv):
             as_json = True
         elif a == "--strict":
             strict = True
+        elif a == "--managed":
+            as_managed = True
         elif a.startswith("-"):
             print("qargi doctor: unknown option %s\n%s" % (a, USAGE), file=sys.stderr)
             return 2
@@ -790,6 +1057,8 @@ def main(argv):
     if project is False:
         print("qargi doctor: no stored project '%s'" % names[0], file=sys.stderr)
         return 2
+    if as_managed:
+        return managed(project, as_json, strict, sysroot, root_uid)
     checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_git(), check_gitleaks(), check_owner_sk(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     warns = sum(1 for c in checks if c["status"] == "warn")
     fails = sum(1 for c in checks if c["status"] == "fail")

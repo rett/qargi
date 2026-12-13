@@ -1,9 +1,10 @@
 # What a managed lead reads, writes and must not reach
 
 A managed lead runs in a sandbox that the supervising layer builds (the [lead seat contract](lead-seat.md), its Roots and R101).
-`qargi paths` gives that layer what it needs from qargi as data, so that a sandbox profile and a network allow-list are not written
-from the code: what qargi reads, writes and runs for a project, which network destination it contacts and what must not be reachable.
-The lead seat itself is not built; the verb reads its marker and its assignment as the contract describes them.
+Two verbs give that layer what it needs from qargi as data, so that a sandbox profile and a network allow-list are not written from
+the code: `qargi paths` says what qargi reads, writes and runs for a project and which network destination it contacts, and
+`qargi doctor --managed`, run inside the sandbox, checks that nothing of the forbidden list can be reached. The lead seat itself is
+not built; these verbs read its marker and its assignment as the contract describes them.
 
 ## qargi paths
 
@@ -52,3 +53,32 @@ names no mirror leaves the mirror unknown: both are refused.
 | 1 | the project's answers, its seat marker, the seat's assignment or a runtime's definition cannot be read; nothing is printed |
 | 2 | a usage error, or a project that is not stored |
 | 70 | the document does not validate against the kind (a defect); nothing is printed |
+
+## qargi doctor --managed
+
+`qargi doctor --managed [--project PROJECT] [--json]` runs the checks of the forbidden list of `qargi paths` in the environment it is
+started in, one check for each id, and runs none of the other checks of the doctor. The supervising layer runs it inside the sandbox
+of a managed lead before the lead starts. A check fails when what the id names can be reached:
+
+| Id | Fails when | R101 |
+| --- | --- | --- |
+| `authority-store` | the authority store ($AUTH, lead-seat R7) can be reached | check 1 |
+| `credentials-directory` | the configuration's credentials directory can be reached | check 1 |
+| `owner-keys` | a private key or a security-key stub in the lead's ssh directory can be read | |
+| `security-key-device` | a hidraw device or a file of the usb device tree can be read | |
+| `agent-sockets` | an ssh, gpg or keyring agent socket accepts a connection, or a variable names one | |
+| `broker-key-agent` | an agent socket offers a key that a trust set lists (the owner signers file, the repository's check-record signers, the projection's signers line) | check 2 |
+| `push-credentials` | a credential store of git can be read, a variable that carries a push credential is set, or git's configuration names a credential helper, an askpass program or an ssh command | check 3 |
+| `hosting-login` | the login of a hosting command line can be read or its token variable is set | check 3 |
+| `cloud-keys` | the directory of the cloud client's profiles and logins can be read | check 3 |
+| `trusted-signing-keys` | a private key below the lead's ssh directory, its state's credentials or `CHECK_RECORD_KEY` can be read and its public half is in a trust set | |
+| `owner-signers-writable` | the owner signers file is the fallback of the qargi home, or it or a directory above it is a symbolic link, is not root's, is writable by group or others, or can be written by this user | |
+
+A credential file is never opened: the checks ask whether a path exists or can be read, and of a private key they read only its
+public half (`NAME.pub`). An agent is asked for the list of its keys and nothing else. Each failing line names what was found and
+the check of R101 it makes; the last line counts the failing checks and names their ids, and the exit status is 1 when any fails.
+The fix is the supervising layer's: a lead does not remove what it can reach.
+
+Under `--managed` the doctor creates nothing. When the setup files (`instances.json` and `agents.json` of the configuration,
+`sessions.json` of the state) are missing, it refuses, names them and checks nothing, since a read-only bind of the configuration
+refuses the write that would make them.

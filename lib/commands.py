@@ -1339,11 +1339,26 @@ COMMANDS = {
                  "install.manifest or project-N.manifest from 0.3.1 or earlier, which is no longer read and can be removed by hand after checking install.d (unknown when nothing is installed). "
                  "project-env: the last qargi env check recorded for the project in state/env/PROJECT.json, as 'last env check VERDICT at TIME' (a warning when the verdict is not ENV OK; "
                  "unknown, 'never run', when none was recorded). It only reads that record and never runs the project's code: qargi env check is what runs the project's doctor and records the result. "
-                 "--json prints {project, checks: [{name, status, detail, fix}], warnings, failures, strict, exit}."),
+                 "--json prints {project, checks: [{name, status, detail, fix}], warnings, failures, strict, exit}. "
+                 "With --managed it makes none of these checks and checks instead, inside the environment it runs in, that nothing of the forbidden list of a managed lead is reachable "
+                 "(the section forbidden of qargi paths --json, the conditions of the lead seat's R101): one line per id, ok or fail, a failure naming the check of R101 it makes "
+                 "(authority-store: a stat of the authority store where the authority side resolves it fails; credentials-directory: a stat of CONF/credentials fails; owner-keys: no private key "
+                 "or security-key stub of ~/.ssh is readable; security-key-device: no hidraw device and no file of /dev/bus/usb can be read; agent-sockets: SSH_AUTH_SOCK and GPG_AGENT_INFO are "
+                 "unset and no agent socket of /run/user or ~/.gnupg accepts a connection; broker-key-agent: no ssh agent that can be reached offers a key of the signers line of the "
+                 "projection, the owner signers file or .check-record/allowed_signers of the repository; push-credentials: no git credentials file is readable, GIT_ASKPASS, GIT_SSH, "
+                 "GIT_SSH_COMMAND and SSH_ASKPASS are unset, and git's configuration names no credential helper, askpass or ssh command; hosting-login: no login file of gh, glab or tea "
+                 "is readable and no token variable is set; cloud-keys: the directory of the cloud client's logins cannot be read; trusted-signing-keys: no private key the lead can read has "
+                 "its public half in one of those trust sets; owner-signers-writable: the owner signers file is /etc/qargi/owner_signers, it and every directory above it owned by root "
+                 "and not writable by group or others, and the fallback file of the qargi home fails). It never reads the content of a credential file: a file is tested for existence "
+                 "and readability only, and an agent is asked for its public keys. The exit status is 1 when any id fails, and the last line names each failing id. Under --managed the "
+                 "setup creates nothing, and when instances.json or agents.json of the configuration or sessions.json of the state is missing the command refuses, exit 1, naming them, "
+                 "before any check: a sandbox has to provide them before the configuration is bound read only. With --json it prints {project, managed, checks: [{name, status, detail, fix, "
+                 "qualification}], failing, warnings, failures, strict, exit}."),
         "scripts": ["doctor.py", "orphans.sh"],
         "usage": [("PROJECT", "project", True)],
-        "opts": [PROJECT_OPT, opt("--strict", "exit 1 when any check warns too (without it only a failure exits 1)"), opt("--json", "print the checks as JSON")],
-        "examples": ["qargi doctor", "qargi doctor acme --strict", "QARGI_RUN_TMP=/dev/shm qargi doctor --json"],
+        "opts": [PROJECT_OPT, opt("--strict", "exit 1 when any check warns too (without it only a failure exits 1)"), opt("--json", "print the checks as JSON"),
+                 opt("--managed", "check the forbidden list of a managed lead (qargi paths) in this environment instead of the host checks; exit 1 when any of it is reachable")],
+        "examples": ["qargi doctor", "qargi doctor acme --strict", "QARGI_RUN_TMP=/dev/shm qargi doctor --json", "qargi doctor --managed --project acme"],
     },
     "paths": {
         "summary": "Print what qargi reads, writes and runs for a project, and the network it contacts, for a sandbox profile",
