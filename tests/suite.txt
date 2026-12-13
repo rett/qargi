@@ -104,6 +104,7 @@ full | par | 700 | 105 | bash tests/test_release_preflight.sh | lib/release*.sh 
 full | par | 300 | 30 | bash tests/test_release_publish.sh | lib/release*.sh lib/release*.py
 fast | par | 300 | 22 | bash tests/test_release_gh.sh | lib/release*.sh lib/release*.py
 full | par | 300 | 32 | bash tests/test_release_ci.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
+fast | par | 300 | 9 | bash tests/test_release_ci_owner.sh | .github/scripts/* .github/workflows/release.yml .github/workflows/owner-trust.yml lib/owner_sig.py lib/changelog_section.sh tests/conformance/check-record/verify-record.py tests/conformance/check-record/skforge.py
 full | par | 300 | 102 | bash tests/test_release_push_dest.sh | lib/release*.sh lib/release*.py lib/feature.sh lib/gitflow.sh
 full | par | 300 | 30 | bash tests/test_release_checks.sh | lib/release*.sh lib/release*.py
 full | par | 300 | 32 | bash tests/test_release_unrelated.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
