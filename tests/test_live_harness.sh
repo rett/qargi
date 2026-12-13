@@ -20,7 +20,7 @@
 # accepts, scanned, with the record, no sign-in in it and nothing left behind (`qargi local list` names no run and no residue); descriptions shown
 # stop it after one attempt; a client that changes during a run voids the attempt; a scan that fails leaves only the stub verdict; a run that
 # cannot be cleaned stops the qualification after its attempt; the name sweep opens no home directory and no auth.json; a harness killed during
-# a run is cleaned up by --recover.
+# a run is cleaned up by --recover, which removes nothing a journal names unless the harness made it.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -373,5 +373,29 @@ OUT=$(ls -d "$T"/d6/result.* 2>/dev/null | head -1)
   || no "recover: rc=$rc $out; member alive: $(kill -0 "$SPID" 2>/dev/null && echo yes); list: $(lists "$WORK"); $(ls "$HID" "$OUT" 2>&1)"
 out=$(QA "$H" --recover --disk "$T/d6" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q 'closed, nothing to recover' <<<"$out"; } && ok "--recover again: nothing to do" || no "recover twice: rc=$rc $out"
+
+# --- --recover removes nothing a journal names unless the harness made it: WORK itself, OUT a result.* beside it, SHM a qargi-qualify.* under a
+# hidden place, each run under WORK/scratch
+V=$T/victim
+mkdir -p "$V" "$HID/victim" "$T/d8"
+echo keep > "$V/file"; echo keep > "$HID/victim/file"
+ln -s "$V" "$T/d8/result.link"
+rbad=''
+for case in "out|$V" "out|$T/d8/result.link" "shm|$V" "shm|$HID/victim" "shm|$T/d8/qargi-qualify.x" "work|$T/d8/work.other" \
+            "run|$V" "run|SCRATCH/../../../victim" "twice|"; do
+  k=${case%%|*}; v=${case#*|}
+  W=$(mktemp -d "$T/d8/work.XXXXXX"); mkdir -p "$W/scratch"
+  o=$T/d8/result.$(basename "$W"); s=$HID/qargi-qualify.$(basename "$W"); r=$W/scratch/run
+  case $k in out) o=$v;; shm) s=$v;; run) r=${v/#SCRATCH/$W/scratch};; esac
+  w=$W; [ "$k" != work ] || w=$v
+  jq -nc --arg w "$w" --arg o "$o" --arg s "$s" '{kind: "roots", work: $w, out: $o, shm: $s}' > "$W/journal.jsonl"
+  [ "$k" != twice ] || jq -nc --arg w "$W" --arg o "$V" --arg s "$V" '{kind: "roots", work: $w, out: $o, shm: $s}' >> "$W/journal.jsonl"
+  jq -nc --arg r "$r" '{kind: "run", run: $r}' >> "$W/journal.jsonl"
+  out=$(QA "$H" --recover "$W" 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -q '; nothing done$' <<<"$out" && [ -f "$V/file" ] && [ -f "$HID/victim/file" ] && [ -d "$W/scratch" ] && [ -L "$T/d8/result.link" ] \
+    && [ "$(wc -l < "$W/journal.jsonl")" -le 3 ]; } || { rbad=1; no "recover with a journal whose $k is $v: rc=$rc $out"; }
+done
+[ -n "$rbad" ] || ok "--recover: a journal naming another WORK, an OUT, SHM or run the harness did not make, or its roots twice, removes nothing (exit 1)"
+rm -rf "$HID/victim" "$T/d8"
 
 exit $fail

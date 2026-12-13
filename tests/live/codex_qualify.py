@@ -69,7 +69,10 @@ SIGTERM, SIGINT and SIGHUP) the runners still alive are stopped (SIGTERM to the 
 cleaned with `qargi local clean RUN --discard`, and `qargi local list` must name none of them and no residue; then SHM and the scratch parts of
 WORK are removed (WORK/state and the journal stay, so `qargi local list` can be asked again). When that cannot be confirmed the exit status is 1
 and the message names the run and the command that removes it. After a kill, --recover does the same from the journal of WORK_ROOT (or of every
-WORK under --disk), and replaces an unscanned result by OUT/verdict.json with the verdict interrupted. No step opens a sign-in file.
+WORK under --disk), and replaces an unscanned result by OUT/verdict.json with the verdict interrupted. It first checks that every directory the
+journal names is one the harness made (WORK is WORK_ROOT itself, a work.* directory; OUT a result.* beside it; SHM a qargi-qualify.* directly in a
+directory under a place the sandbox hides; each run under WORK/scratch; each a directory of this user and no link, or gone; the roots named
+once): a journal that names anything else is left as it is, nothing removed, exit 1. No step opens a sign-in file.
 """
 import hashlib
 import json
@@ -1058,9 +1061,50 @@ def read_journal(path):
     return entries
 
 
+def made_here(path, parent, prefix):
+    """Whether path is a directory name the harness makes: absolute, normal, prefix + more directly in parent, and, when it exists, a directory
+    of this user that is not a link."""
+    if not (isinstance(path, str) and os.path.isabs(path) and os.path.normpath(path) == path and os.path.dirname(path) == parent
+            and os.path.basename(path).startswith(prefix) and len(os.path.basename(path)) > len(prefix)):
+        return False
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and os.path.realpath(path) == path
+
+
+def roots_problem(root, entries, defn):
+    """Why --recover must not touch the journal of WORK root (None when it may): every directory it would remove has to be one the harness made.
+    WORK is root itself (work.*); OUT is a result.* beside it; SHM a qargi-qualify.* directly in a directory under a place the definition's
+    sandbox hides; each run a directory of WORK/scratch. Nothing is removed for a journal that names anything else."""
+    heads = [e for e in entries if e.get("kind") == "roots"]
+    if len(heads) != 1:
+        return "the journal names its roots %d times, not once" % len(heads)
+    head = heads[0]
+    parent = os.path.dirname(root)
+    if head.get("work") != root or not made_here(root, parent, "work."):
+        return "the journal names WORK %s, not this directory (a work.* the harness made)" % json.dumps(head.get("work"))
+    if not made_here(head.get("out"), parent, "result."):
+        return "the journal names OUT %s, not a result.* directory beside %s" % (json.dumps(head.get("out")), root)
+    shm = head.get("shm")
+    shm_parent = os.path.dirname(shm) if isinstance(shm, str) else ""
+    if not (made_here(shm, shm_parent, "qargi-qualify.") and any(under(shm_parent, p) for p in defn["hidden"])):
+        return "the journal names SHM %s, not a qargi-qualify.* directory under a place the sandbox of codex hides (%s)" % (
+            json.dumps(shm), ", ".join(defn["hidden"]) or "none")
+    scratch = os.path.join(root, "scratch")
+    for e in entries:
+        if e.get("kind") in ("run", "runner", "cleaned"):
+            run = e.get("run")
+            if not (isinstance(run, str) and os.path.isabs(run) and os.path.normpath(run) == run and under(run, scratch) and run != scratch
+                    and (not os.path.lexists(run) or os.path.realpath(run) == run)):
+                return "the journal names a run %s outside %s" % (json.dumps(run), scratch)
+    return None
+
+
 def recover(target, disk):
     roots = [os.path.realpath(target)] if target else sorted(
-        os.path.join(disk, d) for d in (os.listdir(disk) if os.path.isdir(disk) else []) if d.startswith("work."))
+        os.path.join(os.path.realpath(disk), d) for d in (os.listdir(disk) if os.path.isdir(disk) else []) if d.startswith("work."))
     roots = [r for r in roots if os.path.isfile(os.path.join(r, "journal.jsonl"))]
     if not roots:
         say("nothing to recover: no journal under %s" % (target or disk))
@@ -1076,6 +1120,11 @@ def recover(target, disk):
             continue
         if any(e.get("kind") == "closed" for e in entries):
             say("%s: closed, nothing to recover" % root)
+            continue
+        problem = roots_problem(root, entries, defn)
+        if problem:
+            say("%s: %s; nothing done" % (root, problem))
+            code = 1
             continue
         h = Harness(defn, os.path.dirname(root), os.path.dirname(head["shm"]))
         h.set_paths(head)
