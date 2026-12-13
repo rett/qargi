@@ -1974,6 +1974,18 @@ WRAP
           exit 1
         fi
       fi
+      if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ] && [ -z "$SAVED" ]; then
+        # the transcript and the report as the run left them: the hashes dispatch.json records (transcript_sha256, report_sha256) are recomputed, and a file that
+        # changed after the run is named and fails the verify, as a failing gate does (nothing is recorded). A run from before they were recorded gets one note.
+        hrc=0; hout=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from local_run import hash_check; st, msgs = hash_check(sys.argv[2]); [print(m) for m in msgs]; sys.exit(st)' "$(dirname "$0")" "$RUN" </dev/null 2>&1) || hrc=$?
+        if [ "$hrc" != 0 ]; then
+          while IFS= read -r hl; do echo "qargi: $hl" >&2; done <<<"$hout"
+          echo "qargi: the transcript or the report of this run is not what the run recorded, so this run is not verified (nothing was recorded): run it again, or read what changed and clean the run" >&2
+          tm_lap save; tm_done verify_timings "$RUN"
+          exit 1
+        fi
+        [ -z "$hout" ] || while IFS= read -r hl; do echo "qargi: $hl" >&2; done <<<"$hout"
+      fi
       if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ]; then
         if [ "$LC_SCHEMA" = true ]; then
           if [ -z "$SAVED" ]; then
