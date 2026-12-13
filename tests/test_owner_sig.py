@@ -836,15 +836,34 @@ class Keygen(Base):
         self.assertEqual(snap.encode(), s.data)
         self.assertEqual(msg.encode(), MESSAGE)
 
-    def test_a_tool_that_says_good_does_not_lift_the_flags(self):
+    def yes_keygen(self, fp):
+        """A stand-in key tool that says Good for any signature and names the key FP as the one it verified with."""
         d = tempfile.mkdtemp(dir=self.root)
         fake = os.path.join(d, "yes-keygen")
         with open(fake, "w") as f:
-            f.write('#!/bin/sh\ncat >/dev/null; echo "Good \\"$8\\" signature for $6 with ED25519-SK key SHA256:x"; exit 0\n')
+            f.write('#!/bin/sh\ncat >/dev/null; echo "Good \\"$8\\" signature for $6 with ED25519-SK key %s"; exit 0\n' % fp)
         os.chmod(fake, 0o755)
+        return fake
+
+    def test_a_tool_that_says_good_does_not_lift_the_flags(self):
+        fake = self.yes_keygen(O.fingerprint(base64.b64decode(KEYS["ske-owner"]["public"].split()[1])))
         s = self.signers()
         self.refused("sig-flags", self.verify, "ske-owner-file-01", signers=s, keygen=fake)
         self.assertTrue(self.verify("ske-owner-file-05", signers=s, keygen=fake))
+
+    def test_a_good_line_that_names_another_key_than_the_signature_carries_is_refused(self):
+        # the tool names another listed key of the same principal (skp-owner) for a signature by ske-owner: the receipt would name a key that did not sign
+        other = O.fingerprint(base64.b64decode(KEYS["skp-owner"]["public"].split()[1]))
+        own = O.fingerprint(base64.b64decode(KEYS["ske-owner"]["public"].split()[1]))
+        self.assertNotEqual(other, own)
+        s = self.signers()
+        msg = self.refused("sig-tool-key", self.verify, "ske-owner-file-05", signers=s, keygen=self.yes_keygen(other))
+        self.assertIn(other, msg)
+        self.assertIn(own, msg)
+        for named in ("", "SHA256:x", own + " trailing"):
+            with self.subTest(named=named):
+                self.refused("sig-tool-key", self.verify, "ske-owner-file-05", signers=s, keygen=self.yes_keygen(named))
+        self.assertTrue(self.verify("ske-owner-file-05", signers=s, keygen=self.yes_keygen(own)))
 
     def test_a_good_line_for_another_principal_or_namespace_is_not_good(self):
         d = tempfile.mkdtemp(dir=self.root)

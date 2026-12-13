@@ -2119,6 +2119,19 @@
         {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-invalid]: REASON"}
       ]
     },
+    "sig-tool-key": {
+      "rule": "The key ssh-keygen names as the one it verified with is the key the signature carries",
+      "why": "the receipt reports the key qargi's own parser read; a key tool that verifies with another key (another listed key of the same principal) would make the receipt name a key that did not sign",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "ssh-keygen verified the signature with another key than the one the signature carries",
+      "next": {"lead": "check the system ssh-keygen (qargi doctor, owner-sk) and the owner signers file; sign again with the listed key", "host": "check the system ssh-keygen (qargi doctor, owner-sk) and the owner signers file; sign again with the listed key"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-tool-key]: REASON"}
+      ]
+    },
     "sig-flags": {
       "rule": "A security key's signature reports the touch and the PIN its namespace needs",
       "why": "OpenSSH does not enforce the flags of an SSHSIG, so qargi reads them from the signed bytes: a tag or a release file needs the touch and the PIN, a grant the touch",

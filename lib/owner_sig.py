@@ -25,7 +25,8 @@ own parsers, which refuse sk types.
       reserved for the structured tag and commit verifiers); the signature parses; its namespace is NAMESPACE; its key type is admitted by
       the row; a line of the snapshot lists that exact key for PRINCIPAL and NAMESPACE and its valid-before is after NOW; an sk key's
       application is APPLICATION; `ssh-keygen -Y verify` authenticates the same bytes against the same snapshot at the same time
-      (-O verify-time); and then the flags the parser read hold the row's mask. require_uv=True adds user verification (0x04) to the mask; it
+      (-O verify-time) and names, on its `Good` line, the fingerprint of the key the parser read (sig-tool-key); and then the flags the
+      parser read hold the row's mask. require_uv=True adds user verification (0x04) to the mask; it
       can only raise the requirement (a software key, which has no flags, is then refused).
   verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None)
       -> receipt (dict)
@@ -129,7 +130,7 @@ other kind are refused by name.
 Refusal codes (OwnerSigError.code):
   signers-missing signers-unsafe signers-grammar signers-not-distinct
   sig-armor sig-malformed sig-kind sig-mismatch sig-namespace sig-reserved sig-type sig-principal sig-key sig-expired sig-application
-  sig-invalid sig-flags keygen-missing keygen-unsafe usage
+  sig-invalid sig-tool-key sig-flags keygen-missing keygen-unsafe usage
   sign-checkout sign-terminal sign-context sign-payload sign-failed owner-key owner-key-unprotected
   object-read object-id object-grafts object-type object-shape object-target object-tag-name object-sig object-trust git-missing git-unsafe
 """
@@ -972,9 +973,15 @@ def verify(message, armored, *, signers, principal, namespace, application=None,
 
     rc, out = _keygen_verify(keygen, signers, _rearmor(sig), bytes(message), principal, namespace, when)
     first = out.strip().splitlines()[0] if out.strip() else ""
-    if rc != 0 or not first.startswith('Good "%s" signature for %s with ' % (namespace, principal)):
+    good = 'Good "%s" signature for %s with ' % (namespace, principal)
+    if rc != 0 or not first.startswith(good):
         raise OwnerSigError("sig-invalid", "ssh-keygen does not verify the signature (status %d): %s"
                             % (rc, "".join(c for c in first if " " <= c <= "~")[:200]))
+    named = first[len(good):].split()[-1:]                    # `TYPE key SHA256:...`: the key the tool verified with, its last word
+    if named != [key.fingerprint]:
+        raise OwnerSigError("sig-tool-key", "ssh-keygen verifies the signature with the key %s, and the signature carries the key %s: the "
+                            "key tool and the parser do not agree about which key signed"
+                            % ("".join(c for c in (named[0] if named else "(none named)") if " " <= c <= "~")[:120], key.fingerprint))
 
     need = None
     if key.type in SK_TYPES:
