@@ -666,6 +666,12 @@ def judge(adir, evidence):
         reasons.append("catalog not captured")
     if entry == "absent":
         reasons.append("the catalog capture does not list the probe")
+    elif isinstance(entry, dict) and not entry["locator"].startswith("/"):
+        copies = ["%s/%s/SKILL.md" % (exp["delivered_root"], exp["l1"])]
+        if exp.get("link"):
+            copies.append("%s/clone/%s/%s/SKILL.md" % (exp["run"]["dir"], exp["link"], exp["l1"]))
+        if expand(entry["locator"], aliases)[0] not in copies:
+            reasons.append("the catalog capture lists the probe at a path that is not the delivered copy of SKILL.md")
     if delivery == "checkout-link":
         if ev["l1"] != "listed":
             reasons.append("l1 is not stated before the first command")
