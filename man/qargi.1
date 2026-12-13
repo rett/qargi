@@ -917,6 +917,13 @@ The line the plans of provider enable \-\-runtime, project new, project attach a
 .RE
 .RS
 .TP
+.BI "reads\-ack " "[PROJECT] RUNTIME"
+Print whether the owner has acknowledged what a member on a local runtime can read, for one project and runtime.
+.br
+Prints one word: not\-needed (the runtime confines reads or works in the session), acknowledged (models.reads_ack.local.RUNTIME holds the owner's record {by, at}), missing (reads are not confined and the project has no record: qargi provider accept RUNTIME \-\-surface local \-\-reads, or qargi provider enable PROJECT \-\-runtime RUNTIME for an extra runtime) or unknown (the runtime cannot be resolved; nothing is assumed in its favour). Exit 0 for not\-needed and acknowledged, 1 for missing and unknown. The one question qargi local prepare, the delivery of member skills and the review checks ask. Read\-only and open to a member, which may never write the acknowledgement.
+.RE
+.RS
+.TP
 .BI "adapter\-run " "NAME SURFACE VERB"
 Run one verb of a runtime's adapter (a library pack's adapter runs only as a sealed private copy, removed afterwards).
 .br

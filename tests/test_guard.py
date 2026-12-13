@@ -1306,7 +1306,8 @@ class Skills(HookCase):
             for c in ("qargi project set p %s '{}'" % path, "bash lib/project.sh set p %s x" % path):
                 r = self.bash(c)
                 self.assertEqual(r.returncode, 2, c)
-                self.assertIn("qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent" % path, r.stderr, c)
+                self.assertIn("qargi project set of %s writes the owner's acknowledgement of a runtime's read exposure (models.reads_ack) and is not available to an agent" % path, r.stderr, c)
+                self.assertIn("a member may never write it", r.stderr, c)
 
     def test_refuses_provider_enable_and_disable_of_a_runtime_to_a_member(self):
         """provider enable|disable PROJECT --runtime NAME approves what a member may run on (another barrier, a sign-in linked into the run, an
