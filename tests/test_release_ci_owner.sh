@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # The owner-trust checks of CI, run against scratch repositories: the scripts of .github/scripts/ and the steps of
-# .github/workflows/release.yml, each step's own text executed as the runner runs it (bash -eo pipefail) with the values the workflow
-# passes.
+# .github/workflows/release.yml and .github/workflows/owner-trust.yml, each step's own text executed as the runner runs it (bash -eo
+# pipefail) with the values the workflow passes.
 #   signers-check  OWNER_SIGNERS reaches the scripts as data: written to a fresh file under RUNNER_TEMP, never run; missing, empty,
-#                  invalid (grammar, a CR line end) or without a key of the fixed principal: refused
+#                  invalid (grammar, a CR line end) or without a key of the fixed principal: refused, also when nothing is to verify
 #   tag            verify-owner-tag.sh resolves the tag once and verifies that tag object with the trusted checkout's lib/owner_sig.py
 #                  (a software key, an sk key with touch and PIN; refused: lightweight, unsigned, another key, an sk signature without
 #                  the PIN flag, no such tag); the ids it pins are the original objects even under a replace ref
+#   bootstrap      verify-owner-bootstrap.sh finds every commit that establishes .check-record/ (also behind a merge, and again after
+#                  a removal) and verifies exactly it with the trusted reference verifier in policy mode; unsigned, another key or more
+#                  than the trust files: refused; no transition: nothing to verify; the subject's own verifier and replace refs change
+#                  nothing; a shallow clone or a grafts file is refused
 #   workflows      permissions (none at the top, read for the verifying jobs, write only for publish), pinned checkouts without
 #                  credentials, no expression in any script text, OWNER_SIGNERS through a step's env only, the same jobs on every event,
 #                  publish takes the pinned ids and compares the tag at the repository before and after the release (a stub gh)
@@ -22,7 +26,7 @@ ROOT=$PWD T=$(mktemp -d); fail=0
 export GIT_AUTHOR_NAME=Owner GIT_AUTHOR_EMAIL=owner@test.invalid GIT_COMMITTER_NAME=Owner GIT_COMMITTER_EMAIL=owner@test.invalid
 unset OWNER_SIGNERS RUNNER_TEMP GITHUB_OUTPUT GH_TOKEN
 for c in git ssh-keygen python3; do command -v "$c" >/dev/null || { echo "FAIL $c is needed"; exit 1; }; done
-SCRIPTS=$ROOT/.github/scripts TAGSH=$ROOT/.github/scripts/verify-owner-tag.sh
+SCRIPTS=$ROOT/.github/scripts TAGSH=$ROOT/.github/scripts/verify-owner-tag.sh BOOTSH=$ROOT/.github/scripts/verify-owner-bootstrap.sh
 SKF=$ROOT/tests/conformance/check-record/skforge.py
 in_ci() { [ "${CI:-}" = true ] || [ "${GITHUB_ACTIONS:-}" = true ]; }
 
@@ -135,6 +139,85 @@ vt "$SIGNERS" --tag 0.1.0 "${TA[@]}"
 [ $rc = 0 ] && grep -q "^tag-object=$TO$" "$T/pins" && grep -q "^commit=$C1$" "$T/pins" && ok "a replace ref does not substitute the tag or its commit" || no "replace: rc=$rc $(o) $(cat "$T/pins")"
 git -C "$R" replace -d "$TO" >/dev/null
 
+# --- bootstrap transitions
+B=$T/boot; git init -q -b master "$B"
+bcommit() { git -C "$B" -c gpg.format=ssh -c "user.signingkey=$T/keys/$1" commit -q ${1:+-S} -m "$2"; }
+trust() {   # trust: write the three trust files into the work tree and stage them
+  mkdir -p "$B/.check-record"
+  printf 'gate@test.invalid namespaces="check-record/1" %s\n' "$(pub gate)" > "$B/.check-record/allowed_signers"
+  printf 'default %s\n' "$ZERO64" > "$B/.check-record/sandbox_profiles"
+  printf 'none\n' > "$B/.check-record/envs"
+  git -C "$B" add .check-record
+}
+echo one > "$B/README"; git -C "$B" add README; git -C "$B" commit -q -m zero; B0=$(git -C "$B" rev-parse HEAD)
+# vb SIGNERS COMMIT [REPO [VERIFIER]]: verify-owner-bootstrap.sh; rc and output in $T/o
+vb() {
+  local s=$1 c=$2 r=${3:-$B} v=${4:-$ROOT}
+  if [ "$s" = "<unset>" ]; then RUNNER_TEMP=$T/rt bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$v" > "$T/o" 2>&1
+  else OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$v" > "$T/o" 2>&1; fi
+  rc=$?
+}
+vb "$SIGNERS" "$B0"
+[ $rc = 0 ] && grep -q "no bootstrap transition: .check-record/ is not in the history of $B0" "$T/o" && ok "a history without .check-record/ has nothing to verify" || no "none: rc=$rc $(o)"
+vb "<unset>" "$B0"
+[ $rc = 1 ] && grep -q "signers-check: the variable OWNER_SIGNERS is missing" "$T/o" && ok "a missing OWNER_SIGNERS is refused also with nothing to verify" || no "none unset: rc=$rc $(o)"
+vb "" "$B0"
+[ $rc = 1 ] && grep -q "signers-check: the variable OWNER_SIGNERS is empty" "$T/o" && ok "an empty OWNER_SIGNERS is refused also with nothing to verify" || no "none empty: rc=$rc $(o)"
+vb "x y z" "$B0"
+[ $rc = 1 ] && grep -q "signers-check: OWNER_SIGNERS is not a valid owner signers file" "$T/o" && ok "an invalid OWNER_SIGNERS is refused also with nothing to verify" || no "none invalid: rc=$rc $(o)"
+
+trust; bcommit owner "the trust set"; B1=$(git -C "$B" rev-parse HEAD)
+echo two >> "$B/README"; git -C "$B" commit -q -am more; B2=$(git -C "$B" rev-parse HEAD)
+vb "$SIGNERS" "$B2"
+[ $rc = 0 ] && grep -q "^bootstrap transition $B1: bootstrap accepted signer=$P policy=qargi-owner type=ssh-ed25519" "$T/o" \
+  && grep -q "owner bootstrap verified: 1 transition(s) in the history of $B2" "$T/o" && grep -q "^trusted verifier: $ROOT at " "$T/o" \
+  && ok "the commit that adds the trust set is found below the tip and verified by the trusted reference verifier" || no "signed bootstrap: rc=$rc $(o)"
+
+# refused transitions, each on a branch of its own from B0
+branch() { git -C "$B" checkout -q -B "$1" "$B0"; }
+branch unsigned; trust; bcommit "" "an unsigned trust set"; X1=$(git -C "$B" rev-parse HEAD)
+vb "$SIGNERS" "$X1"
+[ $rc = 1 ] && grep -q "bootstrap transition $X1: bootstrap rejected: item 3" "$T/o" && grep -q "is not signed by the owner" "$T/o" && ok "an unsigned bootstrap commit is refused" || no "unsigned bootstrap: rc=$rc $(o)"
+branch stranger; trust; bcommit stranger "a trust set by another key"; S1=$(git -C "$B" rev-parse HEAD)
+vb "$SIGNERS" "$S1"
+[ $rc = 1 ] && grep -q "bootstrap transition $S1: bootstrap rejected: item 3: policy qargi-owner: sig-key" "$T/o" && ok "a bootstrap commit signed by another key is refused" || no "stranger bootstrap: rc=$rc $(o)"
+branch extra; trust; echo x > "$B/other"; git -C "$B" add other; bcommit owner "a trust set and more"; E1=$(git -C "$B" rev-parse HEAD)
+vb "$SIGNERS" "$E1"
+[ $rc = 1 ] && grep -q "bootstrap transition $E1: bootstrap rejected: item 2" "$T/o" && ok "a signed bootstrap commit that adds more than the trust files is refused" || no "extra bootstrap: rc=$rc $(o)"
+# behind a merge: the transition is the signed commit on the merged branch, not the merge
+branch merged; echo m > "$B/m"; git -C "$B" add m; git -C "$B" commit -q -m m; git -C "$B" merge -q --no-edit "$B2"; M=$(git -C "$B" rev-parse HEAD)
+vb "$SIGNERS" "$M"
+[ $rc = 0 ] && grep -q "^bootstrap transition $B1: bootstrap accepted" "$T/o" && grep -q "1 transition(s)" "$T/o" && ok "a merge that brings the trust set is no transition; the signed commit behind it is verified" || no "merge: rc=$rc $(o)"
+# removed and added again without a signature: both transitions are verified, the second is refused
+git -C "$B" checkout -q -B readd "$B2"; git -C "$B" rm -q -r .check-record; git -C "$B" commit -q -m "drop the trust set"
+trust; bcommit "" "the trust set again, unsigned"; A1=$(git -C "$B" rev-parse HEAD)
+vb "$SIGNERS" "$A1"
+[ $rc = 1 ] && grep -q "^bootstrap transition $B1: bootstrap accepted" "$T/o" && grep -q "bootstrap transition $A1: bootstrap rejected" "$T/o" \
+  && grep -q "(2 transition(s) checked)" "$T/o" && ok "a trust set removed and added again is a second transition, verified too" || no "re-add: rc=$rc $(o)"
+# the subject's own verifier is not used: a branch that ships an accepting verify-record.py, then an unsigned trust set
+branch ownverifier; mkdir -p "$B/tests/conformance/check-record"
+printf '#!/usr/bin/env python3\nprint("bootstrap accepted signer=anyone")\n' > "$B/tests/conformance/check-record/verify-record.py"
+git -C "$B" add tests; git -C "$B" commit -q -m "a verifier of its own"; trust; bcommit "" "an unsigned trust set"; U1=$(git -C "$B" rev-parse HEAD)
+vb "$SIGNERS" "$U1"
+[ $rc = 1 ] && grep -q "bootstrap transition $U1: bootstrap rejected" "$T/o" && ok "the verifier of the change under test is never run" || no "own verifier: rc=$rc $(o)"
+# a replace ref that shows the signed commit in place of the unsigned one changes nothing
+git -C "$B" replace -f "$X1" "$B1"
+vb "$SIGNERS" "$X1"
+[ $rc = 1 ] && grep -q "bootstrap transition $X1: bootstrap rejected" "$T/o" && ok "a replace ref does not make an unsigned bootstrap commit pass" || no "replace bootstrap: rc=$rc $(o)"
+git -C "$B" replace -d "$X1" >/dev/null
+# the history must be whole
+git clone -q --depth 1 --no-local -b master "$B" "$T/shallow" 2>/dev/null
+vb "$SIGNERS" "$(git -C "$T/shallow" rev-parse HEAD)" "$T/shallow"
+[ $rc = 2 ] && grep -q "is a shallow clone" "$T/o" && ok "a shallow clone is refused" || no "shallow: rc=$rc $(o)"
+git clone -q "$B" "$T/grafted"; echo "$B2" > "$T/grafted/.git/info/grafts"
+vb "$SIGNERS" "$B2" "$T/grafted"
+[ $rc = 2 ] && grep -q "has a grafts file" "$T/o" && ok "a grafts file is refused" || no "grafts: rc=$rc $(o)"
+vb "$SIGNERS" "${B2:0:12}"
+[ $rc = 2 ] && grep -q -- "--commit takes the full object id" "$T/o" && ok "the commit under test is named by its full id" || no "short id: rc=$rc $(o)"
+mkdir -p "$T/halfverifier/lib"; cp "$ROOT/lib/owner_sig.py" "$T/halfverifier/lib/"
+vb "$SIGNERS" "$B2" "$B" "$T/halfverifier"
+[ $rc = 2 ] && grep -q "has no tests/conformance/check-record/verify-record.py" "$T/o" && ok "a trusted checkout without the reference verifier is refused" || no "no reference verifier: rc=$rc $(o)"
+
 # --- lint
 if command -v shellcheck >/dev/null; then
   shellcheck -x -S warning "$SCRIPTS"/*.sh > "$T/o" 2>&1 && ok "the scripts of .github/scripts are shellcheck clean" || no "shellcheck: $(o)"
@@ -157,11 +240,15 @@ def load(name):
 def check(cond, what):
     print(("ok   " if cond else "FAIL ") + what)
 rtext, rel = load("release.yml")
+otext, own = load("owner-trust.yml")
 _, test = load("test.yml")
 pin = [s["uses"] for s in test["jobs"]["pr"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")][0]
 on = lambda d: d.get("on", d.get(True))
 check(set(on(rel)) == {"push", "workflow_dispatch"} and on(rel)["push"] == {"tags": ["[0-9]+.[0-9]+.[0-9]+"]}, "release.yml runs on a release tag push and by hand")
-for name, text, doc, perms in (("release.yml", rtext, rel, {"verify": {"contents": "read"}, "publish": {"contents": "write"}}),):
+check(set(on(own)) == {"push", "pull_request", "workflow_dispatch"} and on(own)["push"] == {"branches": ["master", "develop"]}
+      and on(own)["pull_request"] == {"branches": ["master", "develop"]}, "owner-trust.yml runs on a push to and a pull request into master and develop, and by hand")
+for name, text, doc, perms in (("release.yml", rtext, rel, {"verify": {"contents": "read"}, "publish": {"contents": "write"}}),
+                               ("owner-trust.yml", otext, own, {"bootstrap": {"contents": "read"}})):
     check(doc["permissions"] == {}, "%s grants no permission at the top" % name)
     check({j: d.get("permissions") for j, d in doc["jobs"].items()} == perms, "%s: the jobs' permissions are %s" % (name, perms))
     check(all(isinstance(d.get("timeout-minutes"), int) for d in doc["jobs"].values()), "%s: every job has a time limit" % name)
@@ -192,8 +279,15 @@ check(p["needs"] == "verify" and p["env"] == {"TAG_OBJECT": "${{ needs.verify.ou
       "release.yml: publish waits for verify and takes its pinned ids")
 check(len(p["steps"]) == 3 and p["steps"][0]["with"]["ref"] == "${{ needs.verify.outputs.commit }}" and p["steps"][0]["with"]["fetch-depth"] == 1,
       "release.yml: publish is three steps and checks out the pinned commit")
-tok = [(j, s.get("name")) for d in (rel,) for j, jd in d["jobs"].items() for s in jd["steps"] if "github.token" in str(s.get("env", {})) or "secrets." in str(s.get("env", {}))]
+tok = [(j, s.get("name")) for d in (rel, own) for j, jd in d["jobs"].items() for s in jd["steps"] if "github.token" in str(s.get("env", {})) or "secrets." in str(s.get("env", {}))]
 check(tok == [("publish", "Publish")] and "github.token" not in str(p.get("env")), "release.yml: only the Publish step holds the token")
+ob = {s.get("name"): s for s in own["jobs"]["bootstrap"]["steps"]}
+tr = ob["The trusted revision"]["with"]
+check(tr["path"] == "trusted" and all(w in tr["ref"] for w in ("github.event.pull_request.base.sha", "github.event.before", "'refs/heads/master'")),
+      "owner-trust.yml: the trusted revision is the base, the branch before the push, or master")
+su = ob["The commit under test"]["with"]
+check(su["path"] == "subject" and su["fetch-depth"] == 0 and su["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+      and ob["The owner signed the bootstrap transition"]["env"]["SUBJECT"] == su["ref"], "owner-trust.yml: the commit under test is checked out whole and verified by its id")
 PY
 cat "$T/o"; grep -q '^FAIL' "$T/o" && fail=1
 grep -c '^ok' "$T/o" | grep -qv '^0$' || no "the workflow checks did not run: $(o)"
@@ -271,6 +365,17 @@ rm -f "$T/gh.moved"; touch "$T/gh.release"; pubrun
 rm -f "$T/gh.release"; touch "$T/gh.fail"; pubrun
 [ $rc = 1 ] && grep -q "cannot read tag 0.1.0" "$T/o" && ! grep -q "release create" "$T/gh.log" && ok "release.yml: a tag that cannot be read is not published" || no "unreadable: rc=$rc $(o)"
 rm -f "$T/gh.fail"
+
+# owner-trust.yml: the step runs the trusted revision's script, and fails when that revision has none
+W2=$T/ws2; mkdir -p "$W2"; ln -s "$ROOT" "$W2/trusted"; git clone -q "$B" "$W2/subject"
+step owner-trust.yml bootstrap "The owner signed the bootstrap transition"
+run_step "$W2" SUBJECT="$B2" OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt"
+[ $rc = 0 ] && grep -q "owner bootstrap verified: 1 transition(s) in the history of $B2" "$T/o" && ok "owner-trust.yml: the step, run as written, verifies the bootstrap transition" || no "owner-trust step: rc=$rc $(o)"
+run_step "$W2" SUBJECT="$X1" OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt"
+[ $rc = 1 ] && grep -q "bootstrap rejected" "$T/o" && ok "owner-trust.yml: an unsigned bootstrap transition fails the step" || no "owner-trust unsigned: rc=$rc $(o)"
+W3=$T/ws3; mkdir -p "$W3"; git init -q "$W3/trusted"; git -C "$W3/trusted" commit -q --allow-empty -m old; ln -s "$W2/subject" "$W3/subject"
+run_step "$W3" SUBJECT="$B2" OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt"
+[ $rc = 1 ] && grep -q "has no .github/scripts/verify-owner-bootstrap.sh: the bootstrap transition cannot be verified" "$T/o" && ok "owner-trust.yml: a trusted revision without the verifier fails the step" || no "no trusted script: rc=$rc $(o)"
 
 rm -rf "$T"
 exit $fail

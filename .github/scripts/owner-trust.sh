@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Sourced by the owner-trust scripts of CI (verify-owner-tag.sh): what they share.
+# Sourced by verify-owner-tag.sh and verify-owner-bootstrap.sh: what the two owner-trust checks of CI share.
 #
 # The owner's principal and application are fixed here, never read from a variable, an input or the repository under test: a
 # signature counts only when it is by OWNER_PRINCIPAL, and an sk key only with the application OWNER_APPLICATION (the owner's release
@@ -12,9 +12,9 @@
 # missing, empty or not a valid owner signers file (the grammar of lib/owner_sig.py, read by the trusted revision's own parser) or
 # when no line lists a key of OWNER_PRINCIPAL for the namespace git. A run with no usable trust input fails, on every event.
 #
-# What these checks are: advisory. They stop a mistake (an unsigned tag, a tag signed by another key) before a release is published;
-# they do not stop someone who can already write a tag, or edit the workflow or the variable. The tag ruleset of the repository is
-# the control over who writes a tag.
+# What these checks are: advisory. They stop a mistake (an unsigned tag, a tag or bootstrap commit signed by another key) before a
+# release is published or a trust set is relied on; they do not stop someone who can already write a tag or the protected branches,
+# or edit the workflow or the variable. The tag ruleset and the branch rules of the repository are the control over who writes.
 #
 # Functions: ot_die STATUS MESSAGE; ot_verifier DIR (sets OT_VERIFIER, the trusted checkout the verifiers are taken from);
 # ot_signers (sets OT_SIGNERS, the file written from OWNER_SIGNERS); ot_git ARGS (git on OT_REPO with no replacement objects and no
