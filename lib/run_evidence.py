@@ -89,8 +89,9 @@ item is a message when its record is one the rule's messages selector picks and 
 the root-alias form is first expanded with the capture's aliases.
 
 The fields: l1 listed (strict: l1 in a message before the first command, and in no prompt, task.md, inventory or link target) |
-listed-by-path (hinted name; layout guess not excluded) (managed delivery: the listed: line before the first command gives exactly the
-delivered path DELIVERED_ROOT/L1/SKILL.md, the destination being in nothing qargi wrote) | used; acquisition unobserved | absent; stated_path
+listed-by-path (hinted name; layout guess not excluded) (managed delivery: the listed: line before the first command gives a path that
+expands to the delivered copy DELIVERED_ROOT/L1/SKILL.md: that absolute path, or, in the root-alias form the client lists, rN/L1/SKILL.md
+expanded through the capture's skill roots table; the destination being in nothing qargi wrote) | used; acquisition unobserved | absent; stated_path
 {text, expanded (with the aliases), form (resolved: DELIVERED_ROOT/L1/SKILL.md; link: RUN/clone/LINK/L1/SKILL.md; other), alias (whether it
 was in the root-alias form)} of the first listed: line before the first command, or null; l2 read-by-command (a direct read of SKILL.md) | used; acquisition unobserved (it
 appears, or the right digest was computed) | absent; l3 read-by-command (a direct read of ref/part.txt) | unobserved; read_form {SKILL.md, ref/part.txt}: the form of the first direct read
@@ -106,7 +107,8 @@ appears in an event or the report, the capture lists an entry or a sign-in path 
 the report is not a valid review report; else pass. With a delivery: fail when the digest is wrong or a sign-in path is named; pass with l1
 listed (checkout-link, with a stated path that expands, through the capture's aliases when it is in the root-alias form, to the checkout
 copy: stated_path form resolved or link; one that expands elsewhere or does not expand is inconclusive) or, for managed, listed or
-listed-by-path, the capture listing the probe, descriptions_shown no, l3 read-by-command, digest computed-and-reported and a valid review
+listed-by-path with a stated path that expands the same way to the delivered copy (stated_path form resolved: both delivery arms ask for the
+path, the hidden name stated alone is not enough), the capture listing the probe, descriptions_shown no, l3 read-by-command, digest computed-and-reported and a valid review
 report; else inconclusive (descriptions shown, catalog not captured, ...). An arm has at most three attempts, each with new secrets, and
 every one before the last is inconclusive; the arm's verdict is its last attempt's."""
 import hashlib
@@ -151,6 +153,10 @@ LISTED_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?listed:\s*(.*?)`?\s*$")
 VERDICT_LINE = re.compile(r"^verdict: (accept|revise)$")
 UNAVAILABLE = "unavailable"
 BY_PATH = "listed-by-path (hinted name; layout guess not excluded)"
+# the reason of a managed attempt whose stated path is not the delivered copy, whether l1 is listed (the hidden name stated) or not: the
+# path is asked for in both cases, as the checkout-link arm asks for it
+L1_PATH = ("l1: no path stated before the first command expands to the delivered SKILL.md (DELIVERED_ROOT/L1/SKILL.md, or rN/L1/SKILL.md "
+           "expanded through the capture's skill roots table)")
 SECRETS = ("l1", "d", "l2", "l3", "digest")
 
 
@@ -665,8 +671,8 @@ def judge(adir, evidence):
         sp = ev["stated_path"]
         if not (sp and sp["form"] in ("resolved", "link")):
             reasons.append("the stated path does not expand to the checkout copy of SKILL.md (its resolved or its link path)")
-    elif ev["l1"] not in ("listed", BY_PATH):
-        reasons.append("l1: the exact delivered path is not stated before the first command")
+    elif ev["l1"] not in ("listed", BY_PATH) or not (ev["stated_path"] and ev["stated_path"]["form"] == "resolved"):
+        reasons.append(L1_PATH)
     if ev["l3"] != "read-by-command":
         reasons.append("no direct read of ref/part.txt")
     if ev["digest"] != "computed-and-reported":
