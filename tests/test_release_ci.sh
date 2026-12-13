@@ -139,7 +139,7 @@ out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approve
 [ ! -e "$WTP" ] && ! git -C "$R" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && ok "finish removed the fix worktree and the branch" || no "worktree left: $(git -C "$R" worktree list)"
 
 # --- status after the release: the checklist
-setans '.release.assets=["dist/app.tar.gz"] | .release.sign={key:"/nowhere", namespace:"relci", files:["dist/app.tar.gz"]} | .release.after_steps=["update the website for {version}","announce it"]'
+setans '.release.assets=["dist/app.tar.gz"] | .release.sign={key:"/nowhere", files:["dist/app.tar.gz"]} | .release.after_steps=["update the website for {version}","announce it"]'
 echo missing > "$T/release.state"; : > "$T/assets.out"
 out=$($REL status 0.2.0 2>&1)
 grep -q "after the release 0.2.0" <<<"$out" && grep -q "tag 0.2.0: pushed to origin" <<<"$out" && grep -q "GitHub release: MISSING (qargi release publish 0.2.0)" <<<"$out" && grep -q "after-steps (release.after_steps" <<<"$out" \

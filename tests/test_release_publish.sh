@@ -140,7 +140,7 @@ echo "\$*" >> "$T/keygen.log"
 f=\${@: -1}; echo "signature of \$(sha256sum < "\$f")" > "\$f.sig"
 G
 chmod +x "$T/fakebin/ssh-keygen"; PATH=$T/fakebin:$PATH; echo key > "$T/relkey"; : > "$T/keygen.log"
-setans ".release.sign={key:\"$T/relkey\", namespace:\"relsign\", files:[\"dist/SHA256SUMS\"], verify_command:[\"test\",\"-s\",\"dist/SHA256SUMS.sig\"]}"
+setans ".release.sign={key:\"$T/relkey\", files:[\"dist/SHA256SUMS\"], verify_command:[\"test\",\"-s\",\"dist/SHA256SUMS.sig\"]}"
 mode missing
 out=$($REL publish 0.1.0 --asset dist/b.zip 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "awaiting signature: no signature is recorded" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(creates)" = 0 ] && ok "publish refuses until the tag is signed" || no "unsigned: rc=$rc $out"
@@ -154,7 +154,7 @@ mode found; out=$($REL status 0.1.0 2>&1); ! grep -q "awaiting signature" <<<"$o
 mode missing
 SIGN="python3 $ROOT/tests/pty_run.py $ROOT/bin/qargi release sign 0.1.0"
 out=$($SIGN 2>&1); rc=$?
-[ $rc = 0 ] && [ "$(cat "$T/keygen.log")" = "-Y sign -f $T/relkey -n relsign $RR/dist/SHA256SUMS" ] && ok "release sign signs the file (fake ssh-keygen)" || no "sign: rc=$rc $out | $(cat "$T/keygen.log")"
+[ $rc = 0 ] && [ "$(cat "$T/keygen.log")" = "-Y sign -f $T/relkey -n qargi-release-file/1 $RR/dist/SHA256SUMS" ] && ok "release sign signs the file (fake ssh-keygen)" || no "sign: rc=$rc $out | $(cat "$T/keygen.log")"
 out=$($REL status 0.1.0 2>&1)
 grep -q "^signature: signed and verified at" <<<"$out" && ! grep -q "awaiting signature" <<<"$out" && ok "status shows the recorded signature" || no "status signed: $out"
 out=$($REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS 2>&1); t=$(tok <<<"$out")

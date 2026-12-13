@@ -3,7 +3,9 @@
 
 Answers, under `release` in the project's answers file:
   release.sign.key             path of an ssh private key (not a .pub file: that would make ssh-keygen ask an agent)
-  release.sign.namespace       the value of ssh-keygen -n
+                               (no namespace answer: release files are signed in the fixed namespace qargi-release-file/1, FILE_NAMESPACE, which
+                               lib/owner_sig.py reserves for them, so a file signature is never valid as a tag, a grant or a check record; a stored
+                               release.sign.namespace is refused with that name)
   release.sign.files           files to sign, relative to the repository (each gets a FILE.sig next to it)
   release.sign.verify_command  optional argv list, run in the repository after signing (no shell)
   release.assets               files to attach to the GitHub release: names or globs ({version} replaced) relative to the release asset worktree
@@ -27,6 +29,7 @@ result of the signing and of verify_command. Nothing the person types (the passp
   release_sign.py problems AF                    print the problems of the `release` answers; exit 1 if there are any
   release_sign.py config AF [--need-sign]        the same, quiet on success; --need-sign also wants release.sign
   release_sign.py lead-only [assets]             exit 2 in a member run or when QARGI_NESTED is set
+  release_sign.py namespace                      print the namespace release files are signed in (FILE_NAMESPACE)
   release_sign.py assets --af AF --version V --base DIR [--root DIR]... [--asset F]... [--asset-dir D]...
                                                  print "sha256<TAB>absolute path<TAB>path in its root" per file to attach: the release.assets of AF
                                                  (globs expanded), every --asset and every regular file of every --asset-dir. A relative name is taken
@@ -45,12 +48,12 @@ import fnmatch, glob, hashlib, json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import release_layout   # the layout answers of a release (release_layout.LAYOUT_KEYS)
 
-NS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@:+-]{0,63}")
 CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 RELEASE_KEYS = ("sign", "assets", "notes_file", "assets_command", "after_steps", "tag_sign") + release_layout.LAYOUT_KEYS
 STEP_KEYS = ("name", "command", "who", "evidence")
 STEP_WHO = ("lead", "owner")
-SIGN_KEYS = ("key", "namespace", "files", "verify_command")
+SIGN_KEYS = ("key", "files", "verify_command")
+FILE_NAMESPACE = "qargi-release-file/1"   # lib/owner_sig.py NS_FILE: the one namespace of release file signatures (no answer changes it)
 
 
 def rel_ok(p):
@@ -140,17 +143,17 @@ def problems(rel):
     if "sign" in rel:
         s = rel["sign"]
         if not isinstance(s, dict):
-            out.append("release.sign: an object like {key, namespace, files, verify_command}")
+            out.append("release.sign: an object like {key, files, verify_command}")
             return out
         for k in s:
-            if k not in SIGN_KEYS:
+            if k == "namespace":
+                out.append("release.sign.namespace: not an answer: release files are signed in the fixed namespace %s, which no other "
+                           "signature uses (remove it from the answers)" % FILE_NAMESPACE)
+            elif k not in SIGN_KEYS:
                 out.append("release.sign.%s: unknown key (%s)" % (k, ", ".join(SIGN_KEYS)))
         k = s.get("key")
         if not (isinstance(k, str) and k and not CTRL_RE.search(k) and (k.startswith(("/", "~/"))) and not k.endswith(".pub")):
             out.append("release.sign.key: the path of an ssh private key, absolute or starting with ~/ (not a .pub file)")
-        ns = s.get("namespace")
-        if not (isinstance(ns, str) and NS_RE.fullmatch(ns)):
-            out.append("release.sign.namespace: the ssh-keygen namespace, letters, digits and ._@:+- (for example file)")
         f = s.get("files")
         if not (isinstance(f, list) and f and all(rel_ok(x) for x in f) and len(set(f)) == len(f)):
             out.append("release.sign.files: a non-empty list of distinct file names relative to the repository (for example dist/release/SHA256SUMS)")
@@ -297,7 +300,7 @@ def cmd_record(argv):
     elif a["--verify-rc"] != "none" and a["--verify-rc"] != "0":
         result = "verify-failed"
     rec = {"schema": 1, "project": a["--project"], "version": a["--version"], "commit": a["--commit"], "at": now(), "result": result,
-           "namespace": s.get("namespace"), "key": s.get("key"), "verify_command": s.get("verify_command"),
+           "namespace": FILE_NAMESPACE, "key": s.get("key"), "verify_command": s.get("verify_command"),
            "verify_exit": None if a["--verify-rc"] == "none" else int(a["--verify-rc"]), "files": files}
     os.makedirs(os.path.dirname(a["--state"]), exist_ok=True)
     tmp = a["--state"] + ".tmp"
@@ -325,7 +328,7 @@ def cmd_check(argv):
     if rec.get("commit") != a["--commit"]:
         print("the signature was made at another commit than the tag")
         return 1
-    if (rec.get("namespace"), rec.get("key"), rec.get("verify_command")) != (s.get("namespace"), s.get("key"), s.get("verify_command")) \
+    if (rec.get("namespace"), rec.get("key"), rec.get("verify_command")) != (FILE_NAMESPACE, s.get("key"), s.get("verify_command")) \
             or sorted(rec.get("files", {})) != sorted(s.get("files", [])):
         print("release.sign changed since the signature was made")
         return 1
@@ -359,10 +362,15 @@ def main(argv):
         rel = load_release(rest[0])
         found = problems(rel)
         if "--need-sign" in rest and not (isinstance(rel, dict) and "sign" in rel):
-            found.append("release.sign is not set: qargi project set PROJECT release.sign '{\"key\": ..., \"namespace\": ..., \"files\": [...]}'")
+            found.append("release.sign is not set: qargi project set PROJECT release.sign '{\"key\": ..., \"files\": [...]}'")
         if found:
             print("\n".join(found), file=sys.stderr if cmd == "config" else sys.stdout)
             return 1
+        return 0
+    if cmd == "namespace":
+        if rest:
+            return 2
+        print(FILE_NAMESPACE)
         return 0
     if cmd == "lead-only":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
