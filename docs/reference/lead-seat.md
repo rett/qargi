@@ -1389,9 +1389,12 @@ of a check. In particular, `scan` and `gate` are lead-stated pointers (R105). Af
 under the lock of R106 the relay works in the following order. It pushes only when all
 applicable checks pass. The relay writes `pushed` only for a request it attempted.
 
-If the relay collects an id with no result but finds a final state in the project's attempt
-record, it re-publishes that state without any check. It reports `pushed` with the recorded updates or
-`refused` with the same code, logs the re-publication and stops.
+If the relay finds no final result for an id but finds a final state in the project's attempt
+record, it re-publishes that state without repeating any check. It reports `pushed` with the
+recorded updates or `refused` with the same code. It uses a fresh (`written_at`, `by`) pair as R106
+requires and rebuilds `checks` to match the kept state and code (R107). For `pushed` there is no `ok: false`
+entry. For `refused` there is exactly one `ok: false` entry under the code's check id, with the
+code as `reason`. The relay logs the re-publication and stops.
 
 If the attempt record has no final state, the relay compares the live remote refs with the
 recorded updates **before intake**, still under the lock. If every ref is already at `new`
@@ -1452,9 +1455,11 @@ establish that the relay attempted a push.
 
 If the relay cannot ask the remote and nothing changed, it writes `unreachable`. If the push
 may have succeeded, the relay must establish the destination values before reporting failure.
-On success the relay writes `pushed` with the attempted updates.
-Once it publishes a final result for an attempted push, the relay adds the final `state`
-(`pushed` or `refused`), `code` and `written_at` to the attempt record under the same lock.
+On success the result is `pushed` with the attempted updates.
+For an attempted push, the relay first writes the final `state` (`pushed` or `refused`), `code`
+and `written_at` to the durable attempt record under the per-id lock. Only then does it publish
+the result, still under the lock. If the relay crashes between the two writes, the next retry
+re-publishes the kept final state and never returns to step 1.
 
 Three points of this policy differ from what qargi does on an unseated project. `refs/qargi/*` has
 nothing to push on a seated project, so it is refused, not allowed. `refs/check-record/1/*` is in
