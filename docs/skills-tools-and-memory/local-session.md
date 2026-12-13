@@ -25,6 +25,18 @@ The plan refuses, writing nothing, a skill whose `SKILL.md` name differs from it
 
 The review of a skill (`skill import`, `skill seal`, `skill show`, `skill check` and the render) reads the `name` and the `description` of its `SKILL.md` front matter as the cloud skills API takes them, and fails the pack when either holds an XML-like tag (a `<` followed by a letter or `/`, as in a branch written `agent/<slug>`: write `agent/SLUG`) or when the name holds the reserved words `claude` or `anthropic`, in any case. A lone `<` as in `a < b` is text, and the words are free in a description. The API refuses such a skill with a 400 at the upload, after the plan was approved; with the finding in the review, the refusal comes from `skill import`, `skill seal`, `skill link` and the render that provisioning and the apply to a cloud agent start with, before any call to the API. The rules are the data of `packs/skill-rules.json`, read by `lib/packs_check.py`.
 
+## One SKILL.md per skill
+
+A skill pack holds one `SKILL.md`, the one at its top folder. A client lists a `SKILL.md` below a skill's top folder as a skill of its own, so a member would be shown a skill that no qargi list names: the approval hash covers its bytes, but its name is never shown. qargi refuses such a pack with the code `skill-md-nested`, and the refusal names each such path, relative to the pack. The name is matched in any letter case (`skill.md`, `Skill.MD`), as a case-insensitive file system or client opens it, and a case variant beside the top `SKILL.md` counts too; a directory of that name does not. One rule (`nested_skill_md` in `lib/packs_check.py`) is applied at each place a pack is taken in or delivered:
+
+- `qargi skill import` and `qargi skill update` refuse the source and store nothing;
+- `qargi skill seal` refuses, so a stored pack cannot be approved with one;
+- the review fails it, so `qargi skill check` and `qargi packs check` report each path of a stored pack, approved or not;
+- `qargi packs apply --target` (and `packs render` and `packs load` for a cloud agent) refuse the render and leave the current one as it is;
+- the managed snapshot into a member's private home (`qargi packs member-skills`, `qargi local prepare`, `qargi local run`) refuses and delivers nothing.
+
+A nested skill is a pack of its own: import it separately.
+
 ## Explicit project targets
 
 Command members have a separate default-off managed delivery gate: `qargi packs member-skills PROJECT --enable|--disable` (plan, token, approval), or neither choice for read-only status. [Managed member snapshots](../../skills/qargi-packs/member-skills.md) documents canonical four-scope role selection, bounds, private lifecycle authority, prelaunch drift and identity-matched cleanup. The local session render remains a role union; it never selects a member snapshot. Saved evidence validates frozen identity, bytes, modes and generation independently of current configuration/review; it grants no new launch permission. Runtime discovery of committed checkout skills and readable files remains possible. MCP authority is unchanged; actual loading requires separate qualification.

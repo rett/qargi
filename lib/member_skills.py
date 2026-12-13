@@ -221,6 +221,11 @@ def selection(project, role, runtime, comp=None):
         need(budget[0] <= MAX_ENTRIES, 'too many entries')
         files, subdirs = collect(root, budget, name + '/')
         need('.pack.json' in files and 'SKILL.md' in files, "missing record or SKILL.md: " + name)
+        # the one rule of import, seal, check and the render (packs_check.nested_skill_md): a client would list a SKILL.md below the top
+        # folder as a skill no qargi list names, so the snapshot refuses and delivers nothing
+        nested = C.nested_skill_md(files)
+        need(not nested, "[skill-md-nested] skill pack %s holds a SKILL.md below its top folder: %s; nothing is delivered"
+             % (name, ", ".join(C.nested_skill_text(nested).split(','))))
         need(files['.pack.json'][0] == metadata, 'compatibility metadata changed: ' + name)
         packs.append(dict(name=name, approved=approval, files=descriptions(files), dirs=subdirs, included=True, compatibility=declared))
         for p, value in files.items():
