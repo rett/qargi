@@ -668,6 +668,7 @@ class Contract(unittest.TestCase):
         self.assertIn("takes in the fixes from the review of revision 6", head)
         self.assertIn("and its second round (R32, R104 and R106 to R108)", head)
         self.assertIn("follow-up on push result retention (R106)", head)
+        self.assertIn("acknowledgements and retries after removal (R105, R106 and R108)", head)
         self.assertNotIn("The leads agreed on four changes", section(self.text, "## Trace to the design"))
         review = subsection(section(self.text, "## Trace to the review"), "### The leads' design agreement for revision 6")
         rows = [line for line in review.splitlines() if line.startswith("| ") and not line.startswith(("| ---", "| #"))]
@@ -870,7 +871,7 @@ class Contract(unittest.TestCase):
             self.assertCountEqual(values.split(","), codes)
         self.assertIn("A missing or skipped scan fails with `secret-scan-unavailable`", squash(r106))
 
-    def test_the_verb_acknowledges_a_push_only_when_it_ends_the_intent(self):
+    def test_the_verb_acknowledges_a_push_last_after_ending_the_intent(self):
         blocks = rule_blocks(self.text)
         ack = fenced_json(blocks[105].partition("`push-ack`")[2])
         self.assertIsNotNone(ack, "R105 writes the acknowledgement out")
@@ -878,8 +879,9 @@ class Contract(unittest.TestCase):
         self.assertEqual(list(ack), ["schema", "id", "project", "epoch", "at"])
         self.assertEqual(ack["id"], "<request id>")
         r105 = squash(blocks[105])
-        self.assertIn("When the verb ends the request's intent (exit 0, 1 or 3 in R107), it writes an acknowledgement "
-                      "to its spool, of kind `push-ack`, at most 1 KiB (R18)", r105)
+        self.assertIn("On exit 0, 1 or 3 (R107) the verb writes the `push-ack` envelope to its spool last, "
+                      "after any local branch move and journal entry and after ending the request's intent", r105)
+        self.assertIn("The acknowledgement is at most 1 KiB (R18)", r105)
         self.assertIn("The supervising layer collects it like the request (R32)", r105)
         self.assertIn("`project` and `epoch` must match the envelope", r105)
         self.assertIn("acknowledgement is lead-stated. It can shorten retention to the 7-day floor (R106) "
@@ -893,9 +895,11 @@ class Contract(unittest.TestCase):
         self.assertIn("removes results under the same lock", r106)
         self.assertIn("A result is removable 7 days after `written_at` if the layer has collected a valid acknowledgement "
                       "for its id (R105) or the project's seat epoch has advanced past the result's epoch", r106)
+        self.assertIn("The layer counts only an ack of the same project whose epoch equals the result's epoch, "
+                      "from that project's spool", r106)
         self.assertIn("In every case the result is removable 30 days after `written_at` (the hard ceiling)", r106)
-        self.assertIn("After removal, if the verb reruns the same request, the layer collects it again and the relay "
-                      "settles it by the attempt-record recovery of R108", r106)
+        self.assertIn("After removal, if the verb reruns the same request, the relay re-publishes the final state "
+                      "kept in the attempt record (R108). With no final state it follows the recovery rules of R108", r106)
         self.assertIn("reserves room before processing a new id", r106)
         self.assertIn("if no held result is removable yet, the layer pauses new ids until space is available, "
                       "reports the pause to the owner and continues to answer retries", r106)
@@ -916,12 +920,26 @@ class Contract(unittest.TestCase):
             with self.subTest(rule=n, words=words):
                 self.assertIn(words, squash(blocks[n]))
 
+    def test_the_relay_keeps_and_republishes_the_final_state_before_any_check(self):
+        r108 = squash(rule_blocks(self.text)[108])
+        before, remote = r108.split("8. Remote.", 1)
+        self.assertNotIn("until publication of the final result", remote)
+        self.assertIn("It keeps the attempt record for as long as the project's mirror exists", remote)
+        self.assertIn("Once it publishes a final result for an attempted push, the relay adds the final `state` "
+                      "(`pushed` or `refused`), `code` and `written_at` to the attempt record under the same lock", remote)
+        replay, recovery = before.split("If the attempt record has no final state", 1)
+        self.assertIn("If the relay collects an id with no result but finds a final state in the project's attempt "
+                      "record, it re-publishes that state without any check", replay)
+        self.assertIn("It reports `pushed` with the recorded updates or `refused` with the same code, "
+                      "logs the re-publication and stops", replay)
+        self.assertLess(recovery.index("compares the live remote refs"), recovery.index("1. Seat."))
+
     def test_recovery_requires_an_attempt_and_precedes_intake(self):
         blocks = rule_blocks(self.text)
         self.assertIn("tries to recover any lost result before intake", squash(blocks[32]))
         before, steps = squash(blocks[108]).split("1. Seat.", 1)
         self.assertIn("writes `pushed` only for a request it attempted", before)
-        self.assertIn("On retry with a durable attempt record and no final result, the relay compares the live "
+        self.assertIn("If the attempt record has no final state, the relay compares the live "
                       "remote refs with the recorded updates **before intake**, still under the lock", before)
         self.assertIn("If every ref is already at `new` (absent for a deletion), the relay writes `pushed` "
                       "with the recorded updates and stops", before)
@@ -933,7 +951,6 @@ class Contract(unittest.TestCase):
         remote = rest.split("8. Remote.", 1)[1]
         attempt = "Before the push, under the per-id lock, the relay writes a durable attempt record (`id`, `updates`)"
         self.assertLess(remote.index(attempt), remote.index("The relay pushes from the mirror"))
-        self.assertIn("until publication of the final result", remote)
 
     def test_retries_preserve_final_results_and_only_compare_relay_times_for_unreachable(self):
         blocks = rule_blocks(self.text)
@@ -1920,8 +1937,9 @@ class Seat(unittest.TestCase):
         fields and its id is the sha256 of the content without id; the same verb run twice writes the same bytes; a record of
         more than 16 KiB exits 1 at intake with content-too-large, one with another field, a chain of grants or a force option
         with content-invalid; with marker strings as the owner's words and a plan token in the session, neither occurs in the
-        request. Ending the intent on exit 0, 1 or 3 writes a push-ack envelope with qargi.push-ack/1
-        {schema, id, project, epoch, at} for the same request id. Exit 4 or 70 writes no acknowledgement. Intake refuses
+        request. On exit 0, 1 or 3 the verb finishes any local branch move and journal entry, ends the intent and
+        writes the push-ack envelope last with qargi.push-ack/1 {schema, id, project, epoch, at} for the same request id.
+        Exit 4 or 70 writes no acknowledgement. Intake refuses
         content over 1 KiB with content-too-large and a project or epoch different from the envelope's with content-invalid."""
 
     @unbuilt(106)
@@ -1939,8 +1957,9 @@ class Seat(unittest.TestCase):
         otherwise detail is null. A wrong id or content that is not one JSON object gives no result and the layer logs
         the failure. In step 8 seat-moved changes seat to false without a remote entry and lease-stale changes lease to
         false. Six days after written_at the layer keeps the result even with an acknowledgement and a later seat epoch.
-        At 7 days it may remove the result under the lock with either one alone. With neither it keeps the result until
-        30 days, when removal is unconditional. A rerun after removal goes through R108 recovery. At the size limit with
+        At 7 days it may remove the result under the lock with either one alone. An acknowledgement for the right id
+        but a different project, epoch or spool does not count. With neither condition met it keeps the result until
+        30 days, when removal is unconditional. A rerun after removal gets the final state kept by R108. At the size limit with
         nothing removable the layer reports the pause, answers retries and leaves intervention to the owner with qargi host."""
 
     @unbuilt(107)
@@ -1971,9 +1990,12 @@ class Seat(unittest.TestCase):
         project, epoch or tx is not the seat record's with exit 1 and content-invalid (R32), does the same while the seat is
         not held by a lead, and appends its audit line either way; the relay's own conformance shows the rest, by a request for each row of
         the policy and a request whose scan and gate fields name a range and a record that do not exist. A final result
-        stops work under the lock. The relay durably records id and updates under the lock before pushing. With the result
-        lost, the seat changed and every ref at new, it recovers pushed before intake without pushing again. With no
-        attempt, matching refs do not suffice. The scan uses only the authority side's allowlist and covers commits on
+        stops work under the lock. The relay durably records id and updates under the lock before pushing. It keeps the
+        record with the published state, code and written_at for the life of the project's mirror. After result removal,
+        even if the seat and refs have changed, it re-publishes pushed or the same refusal code without checks and logs
+        the re-publication. With no final state, the seat changed and every ref at new, it recovers pushed before intake
+        without pushing again. With no attempt, matching refs do not suffice.
+        The scan uses only the authority side's allowlist and covers commits on
         the mirror's develop absent from the remote. Only pass with exit 0 passes. A finding outside the allowlist gives
         secret-scan-found and a scan that cannot run gives secret-scan-unavailable.
         A changed broker seat record before the push gives seat-moved even when the projection lags. A change just after
