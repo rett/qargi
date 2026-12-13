@@ -85,7 +85,7 @@ out=$($REL sign 0.2.0 2>&1 </dev/null); rc=$?
 out=$(pty $SIGN 2>&1); rc=$?
 [ $rc = 2 ] && grep -q "signing is not enabled for this project" <<<"$out" && [ ! -s "$T/keygen.log" ] && ok "and on a terminal too, without reaching ssh-keygen" || no "sign without answers on a tty: rc=$rc $out"
 setans() { jq "$1" "$T/c/projects/relgh.json" > "$T/ans.tmp" && mv "$T/ans.tmp" "$T/c/projects/relgh.json"; }   # the answers of the fixture are not a whole project: edit the file
-setans ".release.sign={key:\"$T/relkey\", namespace:\"relsign\", files:[\"dist/SHA256SUMS\"], verify_command:[\"touch\",\"verified.flag\"]}" && ok "release.sign is stored as an answer" || no "set release.sign"
+setans ".release.sign={key:\"$T/relkey\", files:[\"dist/SHA256SUMS\"], verify_command:[\"touch\",\"verified.flag\"]}" && ok "release.sign is stored as an answer" || no "set release.sign"
 git -C "$R" checkout -q parked
 out=$(pty $SIGN 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "not the tag 0.2.0" <<<"$out" && ok "sign is refused off the tag (a parked branch)" || no "sign off tag: rc=$rc $out"
@@ -114,7 +114,7 @@ mv "$T/SHA256SUMS.away" "$R/dist/SHA256SUMS"
 [ ! -s "$T/keygen.log" ] && ok "none of those refusals reached ssh-keygen" || no "ssh-keygen ran: $(cat "$T/keygen.log")"
 out=$(SSH_AUTH_SOCK=/nowhere SSH_ASKPASS=/bin/false pty $SIGN 2>&1); rc=$?
 rec=$T/s/release/relgh-0.2.0.sign.json
-[ $rc = 0 ] && [ "$(cat "$T/keygen.log")" = "-Y sign -f $T/relkey -n relsign $RR/dist/SHA256SUMS | agent=none askpass=none tty=yyy" ] && ok "sign runs ssh-keygen -Y sign -f KEY -n NAMESPACE FILE on the terminal, with no agent or askpass" || no "sign: rc=$rc $out | $(cat "$T/keygen.log")"
+[ $rc = 0 ] && [ "$(cat "$T/keygen.log")" = "-Y sign -f $T/relkey -n qargi-release-file/1 $RR/dist/SHA256SUMS | agent=none askpass=none tty=yyy" ] && ok "sign runs ssh-keygen -Y sign -f KEY -n qargi-release-file/1 FILE on the terminal, with no agent or askpass" || no "sign: rc=$rc $out | $(cat "$T/keygen.log")"
 [ -f "$R/dist/SHA256SUMS.sig" ] && [ -f "$R/verified.flag" ] && ok "verify_command ran in the repository as an argv" || no "verify did not run: $(ls "$R" "$R/dist")"
 [ "$(jq -r '.result' "$rec")" = ok ] && [ "$(jq -r '.commit' "$rec")" = "$(git -C "$R" rev-parse "0.2.0^{commit}")" ] && [ "$(jq -r '.files["dist/SHA256SUMS"].sha256' "$rec")" = "$(sha256sum < "$R/dist/SHA256SUMS" | cut -d' ' -f1)" ] \
   && [ "$(stat -c %a "$rec")" = 600 ] && ok "the result is recorded under the state: tag commit, hashes, ok" || no "record: $(cat "$rec" 2>/dev/null)"

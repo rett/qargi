@@ -143,12 +143,12 @@ out=$(asset_plan --asset ../outside/x.bin) && no "a .. path was accepted" || ok 
 git -C "$R" worktree remove --force "$T/other"
 
 # --- release sign: the files are signed in the asset worktree, whatever the main checkout is on
-setans ".release.sign={key:\"$T/relkey\", namespace:\"relsign\", files:[\"dist/SUMS\"], verify_command:[\"test\",\"-s\",\"dist/SUMS.sig\"]}"
+setans ".release.sign={key:\"$T/relkey\", files:[\"dist/SUMS\"], verify_command:[\"test\",\"-s\",\"dist/SUMS.sig\"]}"
 out=$($REL status 0.1.0 2>&1)
 grep -q "^awaiting signature: no signature is recorded" <<<"$out" && grep -q "^0.1.0 is ready for signing: qargi release sign 0.1.0\$" <<<"$out" && ok "status: ready for signing although the main checkout is on another branch" || no "status ready: $out"
 SIGN="python3 $ROOT/tests/pty_run.py $ROOT/bin/qargi release sign 0.1.0"
 out=$($SIGN 2>&1); rc=$?
-[ $rc = 0 ] && [ "$(cat "$T/keygen.log")" = "-Y sign -f $T/relkey -n relsign $AW/dist/SUMS" ] && [ -s "$AW/dist/SUMS.sig" ] && [ ! -e "$R/dist" ] && ok "release sign signs the file in the asset worktree" || no "sign: rc=$rc $out | $(cat "$T/keygen.log")"
+[ $rc = 0 ] && [ "$(cat "$T/keygen.log")" = "-Y sign -f $T/relkey -n qargi-release-file/1 $AW/dist/SUMS" ] && [ -s "$AW/dist/SUMS.sig" ] && [ ! -e "$R/dist" ] && ok "release sign signs the file in the asset worktree" || no "sign: rc=$rc $out | $(cat "$T/keygen.log")"
 out=$($REL status 0.1.0 2>&1); grep -q "^signature: signed and verified at .*dist/SUMS" <<<"$out" && ok "status shows the signature of the worktree's file" || no "status signed: $out"
 out=$(asset_plan --asset-dir dist); t=$(tok <<<"$out")
 grep -q "^signature: signed and verified" <<<"$out" && ! grep -q "is not among the assets" <<<"$out" && grep -q "  dist/SUMS.sig\$" <<<"$out" && ok "publish: the .sig beside the signed file is among the assets" || no "signed plan: $out"
