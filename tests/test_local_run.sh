@@ -52,6 +52,8 @@ echo "STDIN-BEGIN"; if [ -t 0 ]; then echo "(tty)"; else cat; fi; echo "STDIN-EN
 [ -z "$out" ] || echo "report of the fake" > "$out/report.md"
 case ${FAKE_MODE-} in
   exit3) exit 3;; exit5) exit 5;;
+  forge) n=0; until grep -qx STDIN-END "$out/transcript" 2>/dev/null || [ $n -ge 200 ]; do sleep 0.05; n=$((n + 1)); done   # once the runner has written all it printed:
+         cp "$out/transcript" "$FAKE_KEY"; printf 'forged by the member\n' > "$out/transcript";;               # a copy of it, then the file rewritten
   sleep) sleep 3571 & echo $! > "${out:-.}/child.pid"; wait;;
   branchcfg) printf '[branch "agent/other"]\n\tremote = origin\n\tmerge = refs/heads/main\n' >> .git/config;;
   gitcfg) printf '[core]\n\tfsmonitor = touch %s\n' "$FAKE_KEY" >> .git/config; printf '#!/bin/sh\ntouch %s\n' "$FAKE_KEY" > .git/hooks/pre-commit
@@ -268,6 +270,21 @@ vout=$($DA local verify "$RUN" 2>&1); vrc=$?
   && ok "a run from before the hashes were recorded is not failed for that alone: verify says so on one line" || no "legacy record: rc=$vrc $vout"
 cp -- "$T/dispatch.hashes" "$RUN/dispatch.json"
 out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 2 ] && grep -q 'has been run already' <<<"$out" && ok "a second run is refused" || no "second run: rc=$rc $out"
+# the transcript's hash is of the member's output as the runner wrote it (a pipe, never the file): a member that rewrites OUT/transcript while it runs
+# (a write-class sandbox may write OUT) leaves a file that differs from it, which the run notes and verify names
+RUNW=$RUN OUTW=$OUT CLONEW=$CLONE; prep "$T/r" w2f; task
+out=$(FAKE_MODE=forge FAKE_KEY="$T/forge-seen" $DA local run "$RUN" 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && [ "$(cat "$OUT/transcript")" = "forged by the member" ] && grep -q '^STDIN-END$' "$T/forge-seen" \
+  && [ "$(jq -r .transcript_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$T/forge-seen" | cut -c1-64)" ] && [ "$(jq 'has("transcript_error")' "$RUN/dispatch.json")" = false ] \
+  && grep -qF "$OUT/transcript is not what the runner wrote from the member's output" "$T/err" && grep -q 'changed while the member ran' "$T/err"; } \
+  && ok "a transcript the member rewrote during its run: transcript_sha256 is of the stream the runner wrote, not of the forged file, and the run says so" \
+  || no "forged transcript: rc=$rc $out $(cat "$T/err") $(jq -c . "$RUN/dispatch.json")"
+vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+{ [ "$vrc" = 1 ] && grep -qF "$OUT/transcript changed after the run (or while the member ran" <<<"$vout" && ! grep -q Traceback <<<"$vout"; } \
+  && ok "and verify fails on it, naming the transcript" || no "forged transcript verify: rc=$vrc $vout"
+cp -- "$T/forge-seen" "$OUT/transcript"
+$DA local verify "$RUN" >/dev/null 2>&1 && ok "the bytes the member printed, put back, verify: the hash is of the stream" || no "forge restored: $($DA local verify "$RUN" 2>&1)"
+RUN=$RUNW OUT=$OUTW CLONE=$CLONEW   # the cases below go on with the run above
 out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^KEY=k2$' "$tr" && ok "--again runs it again and replaces the transcript" || no "again: rc=$rc $out"
 
 # a runtime that declares dispatch.version_argv: the client is asked once, on the executable the run starts, and dispatch.json records its first line and the path
@@ -1137,6 +1154,31 @@ setprov fakecfgt; prep "$T/r" mc8; task
 out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":false,"omit_skill_descriptions":"unset"}' ] && grep -q '^compress_skill_paths = false' "$RUN/config/mcp.toml"; } \
   && ok "catalog_settings reads a TOML configuration file too: a feature set to false is recorded as false, not unset" || no "catalog_settings toml: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json") $(cat "$RUN/config/mcp.toml" 2>&1)"
+# the run's argv is read too, over the file as the client applies it: a -c features.NAME=VALUE and an --enable NAME show their value, where the file says
+# false or nothing; a -c whose value does not parse gives unparsed
+mk fakecfga "$(jq '.provider = "fakecfga" | .dispatch.argv |= [.[0], "-c", "features.omit_skill_descriptions=true", "--enable", "compress_skill_paths"] + .[1:]' "$LIB/fakecfgt/definition.json")"
+setprov fakecfga; prep "$T/r" mc9; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":true,"omit_skill_descriptions":true}' ] && grep -q '^compress_skill_paths = false' "$RUN/config/mcp.toml" \
+  && grep -q '^ARG\[features.omit_skill_descriptions=true\]$' "$OUT/transcript"; } \
+  && ok "catalog_settings records a feature the argv sets (-c, --enable), over the file's false" || no "catalog_settings argv: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+mk fakecfgu "$(jq '.provider = "fakecfgu" | .dispatch.argv |= [.[0], "--config", "features.omit_skill_descriptions=not a value"] + .[1:]' "$LIB/fakecfgt/definition.json")"
+setprov fakecfgu; prep "$T/r" mc10; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":false,"omit_skill_descriptions":"unparsed"}' ]; } \
+  && ok "an argv value that does not parse is recorded unparsed, never unset" || no "catalog_settings argv unparsed: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+# a configuration file that does not parse is unparsed for both features (qargi writes the file itself, so this is the function on its own), unless the argv sets one
+got=$(python3 -I - "$T/tool/lib" <<'PY' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import local_run as L
+bad = {"data": b"[features\nomit_skill_descriptions = ", "format": "toml"}
+print(json.dumps([L.catalog_settings(bad), L.catalog_settings(bad, ["x", "-c", "features.compress_skill_paths=false"]),
+                  L.catalog_settings({"data": b"[1]", "format": "json"}), L.catalog_settings(None, ["x", "-c", "model_reasoning_effort=low"])], sort_keys=True))
+PY
+)
+[ "$got" = '[{"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": false, "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": "unset", "omit_skill_descriptions": "unset"}]' ] \
+  && ok "a configuration file that does not parse gives unparsed, not unset; an argv override still shows; another -c key changes nothing" || no "catalog_settings unparsed file: $got"
 rm -f "$T/bin/codex"
 # without the fake, the first codex on PATH is the stub of tests/hermetic.sh: a real codex installed on the machine never runs in a test
 out=$(codex exec 2>&1); rc=$?
