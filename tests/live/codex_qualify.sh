@@ -12,12 +12,12 @@
 #   - step zero, offline (no model, no sign-in): `codex features list`, `codex debug prompt-input` and `codex sandbox` on a scratch home
 #     with probe skills; it stops (exit 3) when the prompt input no longer lists the catalog;
 #   - prints the plan (the pin, the model, the timeout, the number of member runs, the cleanup) and runs the arms: A managed delivery, C a
-#     checkout link, B the control without delivery, each a `qargi local run` of the review role (fast tier, effort low, --timeout 300) with
+#     checkout link, B the control without delivery, each a `qargi local run` of the review role (balanced tier, effort low, --timeout 300) with
 #     a probe skill of fresh secrets, at most three attempts for A and C and one for B;
 #   - keeps a bundle that `python3 lib/run_evidence.py check BUNDLE` judges again, scans it with `qargi secret-scan --tree` (a scan that
 #     fails leaves only a stub verdict), and writes the digest record.
 #
-# COST: up to seven member sessions of the fast tier at effort low on the members' sign-in (~/.codex-members, which qargi copies into each
+# COST: up to seven member sessions of the balanced tier at effort low on the members' sign-in (~/.codex-members, which qargi copies into each
 # run; this script never opens it). qargi sees tokens, not money. Everything else runs offline.
 # Scratch: QARGI_CONF (the library with the probes) and the secrets under DIR of --shm (default /dev/shm, which the Codex sandbox hides
 # from a member), QARGI_STATE, the runs and the result on disk under DIR of --disk (default ${XDG_CACHE_HOME:-~/.cache}/qargi-qualify).

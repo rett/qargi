@@ -53,7 +53,7 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      form qargi-test-KIND-TAG-HEX of the fixtures of lib/run_evidence.py, which the rules of lib/secret-scan/gitleaks.toml do not flag;
   2. the pack in the scratch library under SHM (written there with its content hash and a project link, as the tests write one: no audit line
      carries its name to disk), a scratch repository (for C committing .agents/skills as a link to the render's root, a directory on disk that
-     holds the probe), the project stored with `qargi project init` (runtime codex, the review role, a profile of the fast tier at effort low),
+     holds the probe), the project stored with `qargi project init` (runtime codex, the review role, a profile of the balanced tier at effort low),
      and for A the opt-in through `qargi packs member-skills PROJECT --enable` with its plan token;
   3. `qargi local prepare --role review --profile qualify --task-file TASK --done TRUE` (TRUE: the absolute path of `true` on PATH, so the
      member sees an executable DONE; the task text says this is a probe run, for which the member runs no review gate); the run is written to the journal at once; `qargi local
@@ -130,6 +130,7 @@ DEFINITION = os.path.join(LIB, "providers", "codex.json")
 EVIDENCE = os.path.join(LIB, "run_evidence.py")
 SCRIPT = "tests/live/codex_qualify.sh"
 RUNTIME = "codex"
+TIER = "balanced"    # the tier of the qualification profile: its stored profile, the plan and the model lookup all read this one name
 FORBIDDEN = ("omit_skill_descriptions", "compress_skill_paths")
 DELIVERY = {"A": "managed", "C": "checkout-link", "B": "none"}
 ORDER = ("A", "C", "B")
@@ -763,8 +764,8 @@ class Harness:
         say("  no setting that shows descriptions is set: neither %s is in the run configuration or the argv; the client's own values are "
             "recorded (catalog.json features)" % " nor ".join(FORBIDDEN))
         say("  arms: %s" % ", ".join("%s (%s, %d attempt%s at most)" % (a, DELIVERY[a], ATTEMPTS[a], "s" if ATTEMPTS[a] > 1 else "") for a in arms))
-        say("  member runs: at most %d, each: qargi local prepare --role review --profile qualify (tier fast: %s, effort low), then qargi local "
-            "run RUN --timeout %d, which starts %s" % (runs, model, TIMEOUT, " ".join(str(x) for x in self.defn["doc"]["dispatch"]["argv"]
+        say("  member runs: at most %d, each: qargi local prepare --role review --profile qualify (tier %s: %s, effort low), then qargi local "
+            "run RUN --timeout %d, which starts %s" % (runs, TIER, model, TIMEOUT, " ".join(str(x) for x in self.defn["doc"]["dispatch"]["argv"]
                                                                                    if isinstance(x, str))))
         say("  offline for each attempt (no model, no sign-in, no spend): %s --version before and after, features list, debug prompt-input "
             "and sandbox in a twin of the run's home" % self.defn["command"])
@@ -793,7 +794,7 @@ class Harness:
         answers = {"schema": 1, "project": name,
                    "repo": {"url": "https://example.invalid/qualify.git", "path": repo, "long_lived": ["main"]},
                    "roles": {"review": {"base": "main", "push": {"mode": "none"}, "effort": "low"}},
-                   "profiles": {"qualify": {"base": "reviewer", "tier": "fast", "effort": "low"}},
+                   "profiles": {"qualify": {"base": "reviewer", "tier": TIER, "effort": "low"}},
                    "models": {"provider": {"local": RUNTIME}}, "memory": {}, "budget_cents": 1}
         afile = os.path.join(self.secret, tag, "answers.json")
         write_json(afile, answers)
@@ -1197,7 +1198,7 @@ def qualify(arms, disk, shm, plan_only, step_zero_only):
     pin_check(defn, h.first)
     h.done = probe_done()
     if plan_only:
-        h.plan(arms, "the fast tier of %s on local" % RUNTIME)
+        h.plan(arms, "the %s tier of %s on local" % (TIER, RUNTIME))
         say("  scratch: made under %s and %s when it runs" % (h.disk_parent, h.shm_parent))
         return 0
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -1212,7 +1213,7 @@ def qualify(arms, disk, shm, plan_only, step_zero_only):
                 h.finished = True
                 code = h.finish(sz, step_only=True)
             else:
-                _, model, _ = h.q("provider", "model", RUNTIME, "local", "fast")
+                _, model, _ = h.q("provider", "model", RUNTIME, "local", TIER)
                 h.plan(arms, model.strip())
                 h.qualify(arms)
                 h.finished = True

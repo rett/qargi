@@ -267,6 +267,11 @@ out=$(QA "$H" --arm all --plan --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
   && grep -q '^  member runs: at most 7, each: qargi local prepare --role review --profile qualify' <<<"$out" \
   && grep -q 'qargi sees tokens, not money' <<<"$out" && [ "$(calls)" = '["--version"]' ] && [ ! -e "$T/d0" ]; } \
   && ok "--plan prints the pin, no setting that shows descriptions, the runs and the cost, and makes nothing" || no "--plan: rc=$rc $out $(calls)"
+# the qualification profile is of the balanced tier (one constant, TIER, read by the profile, the plan and the model lookup), never the fast one
+{ grep -q '^  member runs: .*(tier balanced: ' <<<"$out" && ! grep -q 'tier fast' <<<"$out" \
+  && [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import codex_qualify as q; print(q.TIER)' "$TOOL/tests/live")" = balanced ] \
+  && [ "$(grep -c '"fast"' "$TOOL/tests/live/codex_qualify.py")" = 0 ]; } \
+  && ok "the plan names the balanced tier of the qualification profile, which is one constant" || no "the tier of the plan: $out"
 
 # --- step zero alone: offline calls only, what they printed kept and scanned; the checkout skill listed by its render path, then through the link
 for form in resolved link; do
