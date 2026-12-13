@@ -44,10 +44,15 @@ types (the passphrase or the PIN) ever reaches this file or any argument of it.
                                                  file inside the repository
   release_sign.py record --state F --repo R --af AF --project P --version V --commit C --sign-rc N --verify-rc N|none [--signed FILE]
                                                  the record; with FILE (what sign-files wrote) a file or signature that is not what was signed is sign-failed
-  release_sign.py check --state F --repo R --af AF --commit C [--upload DIR]
-                                                 print the verdict; exit 0 only when the record is ok and still true. With DIR (the snapshot of what
-                                                 publish uploads): an asset named as a signed file or its .sig must be it, and when a signed file is a
-                                                 checksum manifest (sha256sum's lines) every other asset must be listed in one by name and sha256
+  release_sign.py check --state F --repo R --af AF --commit C [--upload DIR] [--receipt FILE]
+                                                 print the verdict; exit 0 only when the record is ok and still true and the owner's signature of
+                                                 every signed file verifies now (owner_verify(): lib/owner_sig.py verify() in qargi-release-file/1, by
+                                                 owner.principal with a key the owner signers file, read at that moment, lists now; the record and its
+                                                 digests alone are not enough). With DIR (the snapshot of what publish uploads): an asset named as a
+                                                 signed file or its .sig must be it, the file and the .sig verified are the snapshot's copies when they
+                                                 are there, and when a signed file is a checksum manifest (sha256sum's lines) every other asset must be
+                                                 listed in one by name and sha256. With FILE (a new file) the receipts of those verifications and the
+                                                 signers file read ({signers_path, signers_sha256, unprotected, files})
   release_sign.py sign-tag --af AF --repo R --key KEY --target C --tag V --tagger IDENT --lines FILE --out FILE
                                                  the owner's signature of the release tag V on the commit C (release sign-tag): lib/owner_sig.py sign() in
                                                  the namespace git, by owner.principal with the key file KEY, under the owner signers file (fixed place); the
@@ -67,7 +72,7 @@ types (the passphrase or the PIN) ever reaches this file or any argument of it.
                                                  /dev/null, no terminal (its output through a pipe, shown with `  | `), and where /usr/bin/bwrap or /bin/bwrap
                                                  can make its namespaces a new /dev with only the standard nodes, no network, empty tmpfs over /tmp, /var/tmp,
                                                  /run and the home directories, R and REPO read-only and KEY hidden; exits with the command's status
-  The three owner commands read the owner signers file at its fixed place. main(argv, trust=, sign_context=) takes a scratch trust root and a sign context
+  The three owner commands and check read the owner signers file at its fixed place. main(argv, trust=, sign_context=) takes a scratch trust root and a sign context
   (tests/owner_sig_harness.py) from a test by function argument; no option or variable of the command line does.
 """
 import fnmatch, glob, hashlib, json, os, re, sys, time
@@ -349,8 +354,8 @@ def cmd_record(argv):
     return 0 if result == "ok" else 1
 
 
-def cmd_check(argv):
-    a = args_of(argv, ("--state", "--repo", "--af", "--commit", "--upload"))
+def cmd_check(argv, trust=None):
+    a = args_of(argv, ("--state", "--repo", "--af", "--commit", "--upload", "--receipt"))
     try:
         with open(a["--state"], encoding="utf-8") as f:
             rec = json.load(f)
@@ -389,8 +394,59 @@ def cmd_check(argv):
         if problems:
             print("; ".join(problems))
             return 1
-    print("signed and verified at %s (%s)%s" % (rec["at"], ", ".join(sorted(rec["files"])), "".join("; " + n for n in notes)))
+    import owner_sig as O
+    try:
+        signers, receipts = owner_verify(rec, a["--af"], a["--repo"], a.get("--upload"), trust)
+    except O.OwnerSigError as e:
+        print("%s: the owner signature is refused [%s]: %s" % (e.rel, e.code, str(e)[len(e.code) + 2:]) if hasattr(e, "rel")
+              else "the owner signature is refused [%s]: %s" % (e.code, str(e)[len(e.code) + 2:]))
+        return 1
+    except (OSError, ValueError) as e:
+        print("the owner signature is not verified: %s" % e)
+        return 1
+    keys = sorted({"%s %s (%s)" % (r["key_type"], r["key_fingerprint"], r["note"]) for r in receipts.values()})
+    print("signed and verified at %s (%s); the owner signature of each verified now: %s, against %s (sha256 %s)%s"
+          % (rec["at"], ", ".join(sorted(rec["files"])), ", ".join(keys), signers.path, signers.sha256, "".join("; " + n for n in notes)))
+    if a.get("--receipt"):
+        fd = os.open(a["--receipt"], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"signers_path": signers.path, "signers_sha256": signers.sha256, "unprotected": signers.unprotected,
+                       "files": {rel: {k: r[k] for k in RECEIPT_KEEP if k in r} for rel, r in receipts.items()}}, f, sort_keys=True)
     return 0
+
+
+def _as_uploaded(upload, name, path):
+    """The bytes publish uploads as NAME: the copy in the snapshot directory UPLOAD when it is there, else the file PATH; read once."""
+    snap = os.path.join(upload, name) if upload else None
+    return read_once(snap if snap and os.path.lexists(snap) else path)
+
+
+def owner_verify(rec, af, root, upload=None, trust=None):
+    """(signers, {name: receipt}): the owner's signature of every file of release.sign.files verified again, now, by lib/owner_sig.py verify() in
+    the namespace qargi-release-file/1, for owner.principal and owner.application, against the owner signers file read at this moment (TRUST: as
+    for sign-files, tests only). The file and its FILE.sig are taken as publish uploads them: the copies in the snapshot directory UPLOAD when they
+    are there, else the files under ROOT, each read once; the file must still be the bytes the record REC says were signed. A record and matching
+    digests are not a signature: a FILE.sig that is missing, forged, without the touch and the PIN a security key must report, of another
+    namespace or by a key the file does not list now refuses (OwnerSigError, with .rel the file's name; ValueError for a file that changed)."""
+    import owner_sig as O
+    principal, application = owner_of(af, tag_sign=False)
+    signers, _ = _owner_signers(O, root, trust)
+    out = {}
+    for full, rel in sign_files(af, root):
+        base = os.path.basename(rel)
+        data = _as_uploaded(upload, base, full)
+        if hashlib.sha256(data).hexdigest() != (rec["files"].get(rel) or {}).get("sha256"):
+            raise ValueError("%s changed since it was signed" % rel)
+        try:
+            sig = _as_uploaded(upload, base + ".sig", full + ".sig")
+        except FileNotFoundError:
+            raise ValueError("%s.sig is missing: there is no signature of %s to verify (qargi release sign makes it)" % (rel, rel)) from None
+        try:
+            out[rel] = O.verify(data, sig, signers=signers, principal=principal, namespace=FILE_NAMESPACE, application=application)
+        except O.OwnerSigError as e:
+            e.rel = rel
+            raise
+    return signers, out
 
 
 # ---- what publish uploads: a private snapshot of the exact bytes, and their coverage by the signature ---------------------------------------------
@@ -850,7 +906,7 @@ def main(argv, trust=None, sign_context=None):
         return 0
     if cmd in ("record", "check"):
         try:
-            return (cmd_record if cmd == "record" else cmd_check)(rest)
+            return cmd_record(rest) if cmd == "record" else cmd_check(rest, trust)
         except ValueError as e:
             print("qargi: %s" % e, file=sys.stderr)
             return 1

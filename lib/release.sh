@@ -444,7 +444,8 @@ after_steps_list() {
   jq -r "$AFTER_LINES" <<<"$st" 2>/dev/null || true
 }
 # sign_status: for a tag that exists in a project that signs its releases (and has no GitHub release yet), whether the signature of VER is recorded
-# and still true; if not, "awaiting signature" and either that the release is ready for signing or what stands in the way. Read-only.
+# and still true, and the owner's signature of each signed file verifies now (release_sign.py check); if not, "awaiting signature" and either that the
+# release is ready for signing or what stands in the way. Read-only.
 sign_status() {
   local tc s
   sign_configured || return 0
@@ -3108,7 +3109,8 @@ case $verb in
         *) echo "note: could not ask the publication repository $(repo_slug) which object its tag $VER is (${PT_WHY:-no answer}); applying needs it" >&2;;
       esac
     fi
-    # when the project signs its releases, nothing is published before the signature of this tag is recorded ok and the signed files are as signed
+    # when the project signs its releases, nothing is published before the signature of this tag is recorded ok, the signed files are as signed and
+    # the owner's signature of each verifies now (release_sign.py check: owner_sig verify() of the snapshot's copies, against the signers file as it is now)
     signline=''; stok=''
     if sign_configured; then
       signline=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc" --upload "$UPSNAP") \
