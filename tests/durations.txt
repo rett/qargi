@@ -73,7 +73,7 @@
 1 python3 tests/test_install_record.py
 19 python3 tests/test_tiers.py
 29 bash tests/test_marshal_flow.sh
-27 bash tests/test_release_publish.sh
+40 bash tests/test_release_publish.sh
 318 bash tests/test_release_site.sh
 27 bash tests/test_release_assets.sh
 21 bash tests/test_release_after_steps.sh
@@ -98,7 +98,7 @@
 18 bash tests/test_linker.sh
 5 python3 tests/test_checkout_exclude.py
 12 bash tests/test_role.sh
-20 bash tests/test_release_gh.sh
+36 bash tests/test_release_gh.sh
 26 bash tests/test_attach.sh
 23 bash tests/test_local_report.sh
 23 bash tests/test_gitflow_detached.sh
@@ -161,7 +161,7 @@
 0 python3 tests/test_legacy_lint.py
 4 python3 tests/test_usage_exit.py
 0 bash tests/test_prompts.sh
-23 python3 tests/test_doctor.py
+76 python3 tests/test_doctor.py
 27 bash tests/test_release_checks.sh
 29 bash tests/test_release_unrelated.sh
 8 bash tests/test_release_snapshot_cycle.sh
@@ -257,3 +257,4 @@
 57 bash tests/test_finish_secret_scan.sh
 17 bash tests/test_push_secret_scan.sh
 185 bash tests/test_release_tag_sign.sh
+1 python3 tests/test_owner_signers_status.py
