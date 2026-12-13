@@ -6,6 +6,7 @@
     "previous": "none",
     "state": "published"
   },
+  "report_sha256": "445625676eefaa602e5860e1a3f6f9c3cd170c5ab9cfd97b8fbdb02a088cd4de",
   "runtime": "fixture-cmd",
   "skills": {
     "destination": "home/.client/skills",

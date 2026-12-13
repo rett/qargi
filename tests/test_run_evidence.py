@@ -156,13 +156,15 @@ def dump(value):
 
 
 def materialize(a, adir, verdict=False, definition=DEFINITION):
-    """Write the files of attempt a into adir; the transcript's and the manifest's sha256 go into dispatch.json unless the attempt sets them."""
+    """Write the files of attempt a into adir; the transcript's, the report's and the manifest's sha256 go into dispatch.json unless the
+    attempt sets them."""
     os.makedirs(adir)
     transcript = a.get("transcript_bytes")
     if transcript is None:
         transcript = "".join(json.dumps(e, sort_keys=True) + "\n" for e in a["events"]).encode()
     disp = dict(a["dispatch"])
     disp.setdefault("transcript_sha256", hashlib.sha256(a.get("transcript_hashed", transcript)).hexdigest())
+    disp.setdefault("report_sha256", hashlib.sha256(a.get("report_hashed", a["report"]).encode()).hexdigest())
     files = {"expected.json": dump(a["exp"]), "transcript": transcript, "transcript.err": b"", "report.md": a["report"].encode(),
              "prompt.md": a["prompt"].encode(), "task.md": a["task"].encode(), "clone-inventory.json": dump(a["inventory"]),
              "precondition.json": dump(a["precondition"]), "client.json": dump(a["client"])}
@@ -385,6 +387,21 @@ class SyntheticCases(Case):
         a = attempt()
         a["dispatch"]["transcript_sha256"] = None            # a record without the hash proves nothing either
         self.assertEqual(self.judged(a)["verdict"], "void")
+
+    def test_09b_a_report_changed_after_the_run_is_void(self):
+        """report.md is bound to the run by dispatch.json's report_sha256 as the transcript is by transcript_sha256."""
+        why = ["report.md's sha256 is not dispatch.json's report_sha256"]
+        for arm, delivery in (("A", "managed"), ("B", "none"), ("C", "checkout-link")):
+            a = attempt(arm, 1, delivery)
+            a["report_hashed"] = a["report"]
+            a["report"] = a["report"].replace("# Findings\n\nnone\n", "# Findings\n\nnone found\n")
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["reasons"]), ("void", why), delivery)
+        for value in (None, "0" * 64):
+            a = attempt()
+            a["dispatch"]["report_sha256"] = value           # a record without the hash, or with another one, proves nothing either
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["reasons"]), ("void", why), value)
 
     def test_10_a_sign_in_path_named_fails(self):
         a = attempt()

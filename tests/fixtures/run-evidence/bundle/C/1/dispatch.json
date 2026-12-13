@@ -6,6 +6,7 @@
     "previous": "none",
     "state": "published"
   },
+  "report_sha256": "2b6e3d21cb11973a37930d1201f256ece375c51b0ad8a29da8909d28ce46bb6f",
   "runtime": "fixture-cmd",
   "transcript": "/srv/qargi-test/runs/qargi.C1/out/transcript",
   "transcript_sha256": "d8f61256ad1bf8da5b563c0641de9175401476b27b2268f27dc082d603855d4a"

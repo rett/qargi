@@ -43,7 +43,8 @@ An attempt directory (BUNDLE/ARM/N) holds the files of one run, as the qualifica
                          files {"SKILL.md": {sha256, size}, "ref/part.txt": {sha256, size}}}, nonce, l1, d, l2, l3, digest, signin_paths (the
                          strings whose appearance counts as naming a sign-in file)}; synthetic values only
   dispatch.json          the runner's record: outcome, exit, runtime, class, transcript (RUN/out/transcript), transcript_sha256 (of the stream as
-                         the runner wrote it), report.previous, and for a managed delivery skills.manifest_sha256
+                         the runner wrote it), report_sha256 (of OUT/report.md as the run left it), report.previous, and for a managed delivery
+                         skills.manifest_sha256
   transcript, transcript.err, report.md, prompt.md (the prompt file), task.md
   clone-inventory.json   {files: [{path, sha256}, ...], links: [{path, target}, ...]} of the clone (links: optional, required for checkout-link)
   precondition.json      {paths: [{path, readable}, ...]}: the offline probe of every path that held a copy of the probe before the run
@@ -60,7 +61,7 @@ A bundle holds bundle.json ({schema 1, files: [{path, sha256}, ...]}: every othe
 runs used) and ARM/N directories; nothing else, no link, no auth.json.
 
 One attempt (else the verdict is void): dispatch.json says ok, exit 0, the expected runtime and class, and attempt 1 (no report set aside,
-no report.md.previous); the transcript's sha256 is dispatch.json's transcript_sha256; every line is a JSON object, with one thread.started,
+no report.md.previous); the transcript's sha256 is dispatch.json's transcript_sha256 and report.md's its report_sha256; every line is a JSON object, with one thread.started,
 one turn.completed, and an item.completed for every item.started; the prompt holds the nonce; both version readings name the pin, and the
 executable's path and sha256 are the same before and after; a managed delivery's manifest sha256 is dispatch.json's, its files agree with the
 probe, and the delivery record names this run's identity and path; none of d, l2, l3 and the digest is in the prompt, task.md or the clone
@@ -478,6 +479,8 @@ def judge(adir, evidence):
         return void("dispatch.json names another run's transcript")
     if disp.get("transcript_sha256") != sha(files["transcript"]):
         return void("the transcript's sha256 is not dispatch.json's transcript_sha256")
+    if disp.get("report_sha256") != sha(files["report.md"]):
+        return void("report.md's sha256 is not dispatch.json's report_sha256")
     events, lines, problem = _stream(files["transcript"])
     if problem:
         return void(problem)
