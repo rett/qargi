@@ -1,7 +1,7 @@
 {
   "dirs": [
-    "qargi-test-probe-a2",
-    "qargi-test-probe-a2/ref"
+    "qprobe-eitdoi46feoxrphl23ay6uon",
+    "qprobe-eitdoi46feoxrphl23ay6uon/ref"
   ],
   "facts": {
     "composition": "f562267f2b6d890a7c0cb8c0e57ddbc0365082e28a7e3dd02068b3b7d91712d2",
@@ -19,19 +19,19 @@
         "files": [
           {
             "mode": "0644",
-            "path": "qargi-test-probe-a2/SKILL.md",
-            "sha256": "40d3dd1f50ed1cccbdec23fde8c6573cf6416462ef19b89584db5d2f4a4f93d6",
-            "size": 296
+            "path": "qprobe-eitdoi46feoxrphl23ay6uon/SKILL.md",
+            "sha256": "d71fc83b2a21815e7b8edcde078b44eddd88e1fdc09bec2aad51eca44f8f72dd",
+            "size": 303
           },
           {
             "mode": "0644",
-            "path": "qargi-test-probe-a2/ref/part.txt",
+            "path": "qprobe-eitdoi46feoxrphl23ay6uon/ref/part.txt",
             "sha256": "f281cb4de22f78f89d540cf78decf8412ac6acd901bac439c71bb253a9c85adf",
             "size": 34
           }
         ],
         "included": true,
-        "name": "qargi-test-probe-a2"
+        "name": "qprobe-eitdoi46feoxrphl23ay6uon"
       }
     ],
     "project": "qargi-test-project",
@@ -42,13 +42,13 @@
   "files": [
     {
       "mode": "0644",
-      "path": "qargi-test-probe-a2/SKILL.md",
-      "sha256": "40d3dd1f50ed1cccbdec23fde8c6573cf6416462ef19b89584db5d2f4a4f93d6",
-      "size": 296
+      "path": "qprobe-eitdoi46feoxrphl23ay6uon/SKILL.md",
+      "sha256": "d71fc83b2a21815e7b8edcde078b44eddd88e1fdc09bec2aad51eca44f8f72dd",
+      "size": 303
     },
     {
       "mode": "0644",
-      "path": "qargi-test-probe-a2/ref/part.txt",
+      "path": "qprobe-eitdoi46feoxrphl23ay6uon/ref/part.txt",
       "sha256": "f281cb4de22f78f89d540cf78decf8412ac6acd901bac439c71bb253a9c85adf",
       "size": 34
     }

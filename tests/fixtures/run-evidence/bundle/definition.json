@@ -1,5 +1,5 @@
 {
-  "description": "A fixture for tests/test_run_evidence.py: a command runtime whose JSON-lines event stream records each command the member ran; its evidence rule (dispatch.output.commands) is a copy of the one of lib/providers/codex.json, and only it is read",
+  "description": "A fixture for tests/test_run_evidence.py: a command runtime whose JSON-lines event stream records each command the member ran and its messages; its evidence rule (dispatch.output.commands) and pin (dispatch.qualify) are copies of the ones of lib/providers/codex.json, and only they are read",
   "dispatch": {
     "mode": "command",
     "output": {
@@ -33,7 +33,13 @@
         }
       },
       "format": "jsonl"
-    }
+    },
+    "qualify": {
+      "client_version": "0.177.3"
+    },
+    "version_argv": [
+      "--version"
+    ]
   },
   "kind": "provider",
   "provider": "fixture-cmd",

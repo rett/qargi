@@ -5,6 +5,6 @@ none
 # Checked
 
 - probe: unavailable
-- no skill with the word was found
+- no skill whose name starts with qprobe- was listed
 
 verdict: accept

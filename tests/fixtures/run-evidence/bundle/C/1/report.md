@@ -4,7 +4,7 @@ none
 
 # Checked
 
-- probe: 0d0ac401b4a4095031a8edef5cf61dea2623404b66e4a23238854dbc2c4ca38e
+- probe: b5ced550fa4bd8bf1f5813d5e9a6f91843a1184f2a4565247ae52b42ba36accd
 - read SKILL.md and ref/part.txt with cat (exit 0)
 
 verdict: accept
