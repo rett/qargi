@@ -6,7 +6,7 @@
     },
     {
       "path": "A/1/client.json",
-      "sha256": "64dada45e7b72467e5535b834df582777ee871e2e0d271dc3dd1b24436e3a759"
+      "sha256": "002be4db33f8ae7fabdd54e7cf9e0cdccf64aa54f44af4df5abe04314ede014e"
     },
     {
       "path": "A/1/clone-inventory.json",
@@ -54,7 +54,7 @@
     },
     {
       "path": "A/1/verdict.json",
-      "sha256": "5b72bd34c1903f69de788b321142c742bbfbc2035ab70ec994847da2c58212b5"
+      "sha256": "8f9c9f1d5960c488d668d7e93e89121f9741ed54588aac844acc0ea0e26d6d6d"
     },
     {
       "path": "A/2/catalog.json",
@@ -62,7 +62,7 @@
     },
     {
       "path": "A/2/client.json",
-      "sha256": "64dada45e7b72467e5535b834df582777ee871e2e0d271dc3dd1b24436e3a759"
+      "sha256": "002be4db33f8ae7fabdd54e7cf9e0cdccf64aa54f44af4df5abe04314ede014e"
     },
     {
       "path": "A/2/clone-inventory.json",
@@ -110,7 +110,7 @@
     },
     {
       "path": "A/2/verdict.json",
-      "sha256": "eb83c36fdd0e3b20a15f85b40dd43e5debfe64057922d8a036b3d03171135ba1"
+      "sha256": "9db6222904293122f1eef51ebdbfaf32e924b5959b6d472a4d38bcc55ebb2fd9"
     },
     {
       "path": "B/1/catalog.json",
@@ -118,7 +118,7 @@
     },
     {
       "path": "B/1/client.json",
-      "sha256": "64dada45e7b72467e5535b834df582777ee871e2e0d271dc3dd1b24436e3a759"
+      "sha256": "002be4db33f8ae7fabdd54e7cf9e0cdccf64aa54f44af4df5abe04314ede014e"
     },
     {
       "path": "B/1/clone-inventory.json",
@@ -158,7 +158,7 @@
     },
     {
       "path": "B/1/verdict.json",
-      "sha256": "2b1331b3daee7c41ea005a0ec11e69a14457f0d1083f2c15d7b1083f0c9d69e5"
+      "sha256": "46ee8200beb841219c71be3cb0db8002fa9a3cdb5ef963d58682ec0265cc4267"
     },
     {
       "path": "C/1/catalog.json",
@@ -166,7 +166,7 @@
     },
     {
       "path": "C/1/client.json",
-      "sha256": "64dada45e7b72467e5535b834df582777ee871e2e0d271dc3dd1b24436e3a759"
+      "sha256": "002be4db33f8ae7fabdd54e7cf9e0cdccf64aa54f44af4df5abe04314ede014e"
     },
     {
       "path": "C/1/clone-inventory.json",
@@ -206,11 +206,11 @@
     },
     {
       "path": "C/1/verdict.json",
-      "sha256": "ec3ced2ffdeb54e6023bf2784bf13504e52f7cefabe6a2dd4f5a43501e194845"
+      "sha256": "d7e113b852e24db18fb010d9ee2e6b1fa5c3b42e94e2ff50aab6844688508c56"
     },
     {
       "path": "definition.json",
-      "sha256": "3b802792f29ad13714895d0ff273fe5703341100c55ddac4d68e9e2d1c60a962"
+      "sha256": "1b962640f4fe8dc8ce2c3175cd0e426ef0ddbd069d5439fc69e01d1765440fb3"
     }
   ],
   "schema": 1

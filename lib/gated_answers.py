@@ -17,7 +17,8 @@ caller can set (no environment variable, no option) opens them there.
 
 A module for lib/conformance/library.py (store()) and the script lib/provider.sh calls. The script has no gate of its own, as lib/project_link.py
 has none: the verb that calls it has passed its plan token first. The guard therefore refuses any use of the script to a member (lib/guard.py),
-like the other helpers behind a refused verb. It stores nothing the answers' own validation (project.sh validate) would not accept."""
+like the other helpers behind a refused verb, and store() itself also refuses packs.member_skills and models.reads_ack (the owner's own answers,
+and any path under them) in a member run, whatever calls it. It stores nothing the answers' own validation (project.sh validate) would not accept."""
 import json
 import os
 import re
