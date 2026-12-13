@@ -3,13 +3,15 @@
 signed with the suite's test-only keys: every verdict row of spec 11.2, the record checks of spec 11.1, the ledger audit (11.5),
 every item of CI acceptance (11.4) with forks and late roots, and the bootstrap rule (10.4). The records are built here from the
 spec's field table, never by qargi. Offline; skips when ssh-keygen or git is not installed.
+skforge.py, the suite's test-only security-key signer, is checked against ssh-keygen.
 Run: python3 tests/test_check_record_verifier.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import fcntl, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
+import base64, fcntl, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUITE = os.path.join(HERE, 'conformance', 'check-record')
 VERIFY = os.path.join(SUITE, 'verify-record.py')
+SKFORGE = os.path.join(SUITE, 'skforge.py')
 KEYS = os.path.join(SUITE, 'keys')
 A = 'qargi-00000000000000a1'
 B = 'qargi-00000000000000b2'
@@ -342,7 +344,12 @@ class Pure(unittest.TestCase):
         with open(VERIFY) as f:
             src = f.read()
         self.assertNotIn('sys.path', src)
-        for word in ('check_record', 'marshal_sign', "'lib'", '"lib"', '/lib/'):
+        for word in ('check_record', 'marshal_sign', "'lib'", '"lib"', '/lib/', 'skforge'):
+            self.assertNotIn(word, src)
+        with open(SKFORGE) as f:
+            src = f.read()
+        self.assertNotIn('sys.path', src)
+        for word in ('import owner_sig', 'import verify', 'spec_from_file_location', "'lib'", '"lib"', '/lib/'):
             self.assertNotIn(word, src)
 
     def test_keys(self):
@@ -1163,6 +1170,96 @@ class Bootstrap(unittest.TestCase):
         rc, out = self.boot(self.signed(files, [self.repo.r0]))
         self.assertEqual(rc, 1, out)
         self.assertIn('item 2', out)
+
+
+# ======================================================================================================== skforge.py
+
+def forge(*args, data=b''):
+    p = subprocess.run([sys.executable, '-I', SKFORGE] + list(args), input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       timeout=120)
+    if p.returncode != 0:
+        raise AssertionError('skforge %s: %s' % (' '.join(args), p.stderr.decode()))
+    return p.stdout
+
+
+def sk_fields(armored):
+    """(key blob, namespace, algorithm, signature data, flags, counter) of an sk SSHSIG, read here (not by the verifier)."""
+    blob = base64.b64decode(b''.join(armored.strip().split(b'\n')[1:-1]))
+    assert blob[:10] == b'SSHSIG\0\0\0\1', blob[:10]
+    o, parts = 10, []
+    for _ in range(5):
+        n = int.from_bytes(blob[o:o + 4], 'big')
+        parts.append(blob[o + 4:o + 4 + n])
+        o += 4 + n
+    assert o == len(blob)
+    key, ns, _, _, sig = parts
+    n = int.from_bytes(sig[:4], 'big')
+    alg, o = sig[4:4 + n], 4 + n
+    m = int.from_bytes(sig[o:o + 4], 'big')
+    data, tail = sig[o + 4:o + 4 + m], sig[o + 4 + m:]
+    assert len(tail) == 5, tail
+    return key, ns, alg, data, tail[0], int.from_bytes(tail[1:], 'big')
+
+
+class Forge(unittest.TestCase):
+    """skforge.py, the test-only security-key signer of group Y: OpenSSH authenticates what it signs."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='crv-forge.')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.signers = os.path.join(self.tmp, 'allowed')
+        with open(self.signers, 'w') as f:
+            for kind in ('sk-ed25519', 'sk-ecdsa'):
+                f.write('o@x namespaces="git" %s\n' % forge('pub', kind, 'ssh:qargi-owner').decode().strip())
+
+    def keygen(self, sig, message, ns='git'):
+        p = os.path.join(self.tmp, 'sig')
+        with open(p, 'wb') as f:
+            f.write(sig)
+        return subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', self.signers, '-I', 'o@x', '-n', ns, '-s', p], input=message,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=tool_env(), timeout=60)
+
+    def test_openssh_authenticates_both_kinds(self):
+        """Both kinds, any flags (OpenSSH does not read them), ECDSA integers of each length class: ssh-keygen says Good."""
+        for kind, flags, lens in (('sk-ed25519', '0x05', None), ('sk-ed25519', '0x00', None), ('sk-ecdsa', '0x05', '33,32'),
+                                  ('sk-ecdsa', '0x01', '32,33'), ('sk-ecdsa', '0x05', '31,32'), ('sk-ecdsa', '0x04', '32,31')):
+            with self.subTest(kind=kind, flags=flags, lens=lens):
+                sig = forge('sign', kind, 'ssh:qargi-owner', 'git', flags, '9', *(['--lens', lens] if lens else []), data=b'm\n')
+                k = self.keygen(sig, b'm\n')
+                self.assertEqual(k.returncode, 0, k.stdout)
+                self.assertIn(b'Good "git" signature for o@x with', k.stdout)
+                key, ns, alg, data, got_flags, counter = sk_fields(sig)
+                self.assertEqual((ns, got_flags, counter), (b'git', int(flags, 16), 9))
+                self.assertEqual(alg, {'sk-ed25519': b'sk-ssh-ed25519@openssh.com', 'sk-ecdsa': b'sk-ecdsa-sha2-nistp256@openssh.com'}[kind])
+                if lens:
+                    r_len = int.from_bytes(data[:4], 'big')
+                    s_len = int.from_bytes(data[4 + r_len:8 + r_len], 'big')
+                    self.assertEqual(8 + r_len + s_len, len(data))
+                    for got, want in ((r_len, int(lens.split(',')[0])), (s_len, int(lens.split(',')[1]))):
+                        self.assertTrue(got <= 31 if want == 31 else got == want, (got, want))
+                else:
+                    self.assertEqual(len(data), 64)
+
+    def test_what_openssh_refuses(self):
+        """Another message, namespace or application, and a changed flags byte: ssh-keygen refuses (the flags are signed)."""
+        sig = forge('sign', 'sk-ed25519', 'ssh:qargi-owner', 'git', '0x05', '9', data=b'm\n')
+        self.assertNotEqual(self.keygen(sig, b'n\n').returncode, 0)
+        self.assertNotEqual(self.keygen(sig, b'm\n', ns='file').returncode, 0)
+        other = forge('sign', 'sk-ed25519', 'ssh:other', 'git', '0x05', '9', data=b'm\n')
+        self.assertNotEqual(self.keygen(other, b'm\n').returncode, 0)
+        blob = base64.b64decode(b''.join(sig.strip().split(b'\n')[1:-1]))
+        raised = blob[:-5] + bytes([blob[-5] | 0x80]) + blob[-4:]
+        t = base64.b64encode(raised).decode()
+        armored = ('-----BEGIN SSH SIGNATURE-----\n%s\n-----END SSH SIGNATURE-----\n'
+                   % '\n'.join(t[i:i + 70] for i in range(0, len(t), 70))).encode()
+        self.assertNotEqual(self.keygen(armored, b'm\n').returncode, 0)
+
+    def test_deterministic_and_fixed_keys(self):
+        """The public keys are fixed (derived from labels), and one input gives one signature."""
+        self.assertEqual(forge('pub', 'sk-ed25519', 'ssh:qargi-owner'), forge('pub', 'sk-ed25519', 'ssh:qargi-owner'))
+        self.assertNotEqual(forge('pub', 'sk-ed25519', 'ssh:qargi-owner'), forge('pub', 'sk-ed25519', 'ssh:qargi-grant'))
+        a = forge('sign', 'sk-ecdsa', 'a', 'git', '5', '1', data=b'x')
+        self.assertEqual(a, forge('sign', 'sk-ecdsa', 'a', 'git', '5', '1', data=b'x'))
 
 
 if __name__ == '__main__':
