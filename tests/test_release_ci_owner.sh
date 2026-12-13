@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# The owner-trust checks of CI, run against scratch repositories: the scripts of .github/scripts/ and the steps of
+# .github/workflows/release.yml, each step's own text executed as the runner runs it (bash -eo pipefail) with the values the workflow
+# passes.
+#   signers-check  OWNER_SIGNERS reaches the scripts as data: written to a fresh file under RUNNER_TEMP, never run; missing, empty,
+#                  invalid (grammar, a CR line end) or without a key of the fixed principal: refused
+#   tag            verify-owner-tag.sh resolves the tag once and verifies that tag object with the trusted checkout's lib/owner_sig.py
+#                  (a software key, an sk key with touch and PIN; refused: lightweight, unsigned, another key, an sk signature without
+#                  the PIN flag, no such tag); the ids it pins are the original objects even under a replace ref
+#   workflows      permissions (none at the top, read for the verifying jobs, write only for publish), pinned checkouts without
+#                  credentials, no expression in any script text, OWNER_SIGNERS through a step's env only, the same jobs on every event,
+#                  publish takes the pinned ids and compares the tag at the repository before and after the release (a stub gh)
+# Offline: the real git, ssh-keygen and python3 (PyYAML for the workflow parts: skipped outside CI without it, a failure in CI).
+# No agent, no ~/.ssh, no device. Run: bash tests/test_release_ci_owner.sh
+set -u
+cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=hermetic.sh
+. tests/hermetic.sh
+# shellcheck source=fixtures.sh
+. tests/fixtures.sh
+ROOT=$PWD T=$(mktemp -d); fail=0
+export GIT_AUTHOR_NAME=Owner GIT_AUTHOR_EMAIL=owner@test.invalid GIT_COMMITTER_NAME=Owner GIT_COMMITTER_EMAIL=owner@test.invalid
+unset OWNER_SIGNERS RUNNER_TEMP GITHUB_OUTPUT GH_TOKEN
+for c in git ssh-keygen python3; do command -v "$c" >/dev/null || { echo "FAIL $c is needed"; exit 1; }; done
+SCRIPTS=$ROOT/.github/scripts TAGSH=$ROOT/.github/scripts/verify-owner-tag.sh
+SKF=$ROOT/tests/conformance/check-record/skforge.py
+in_ci() { [ "${CI:-}" = true ] || [ "${GITHUB_ACTIONS:-}" = true ]; }
+
+# --- the fixed principal and application
+P=$(bash -c '. "$1"; printf %s "$OWNER_PRINCIPAL"' _ "$SCRIPTS/owner-trust.sh")
+APP=$(bash -c '. "$1"; printf %s "$OWNER_APPLICATION"' _ "$SCRIPTS/owner-trust.sh")
+[ "$P" = qargi-owner ] && [ "$APP" = ssh:qargi-owner ] && ok "the owner principal and application are fixed in owner-trust.sh" || no "fixed principal: '$P' '$APP'"
+
+# --- keys and signers values (test keys, made here; nothing of the host)
+mkdir -p "$T/keys" "$T/rt"
+for k in owner stranger gate; do ssh-keygen -q -t ed25519 -N '' -C "$k" -f "$T/keys/$k" || { echo "FAIL ssh-keygen"; exit 1; }; done
+pub() { cut -d' ' -f1,2 "$T/keys/$1.pub"; }
+SKPUB=$(python3 -I "$SKF" pub sk-ed25519 "$APP") || { echo "FAIL skforge pub"; exit 1; }
+SIGNERS="$P namespaces=\"git,qargi-release-file/1\" $(pub owner) owner key"$'\n'"$P namespaces=\"git\" $SKPUB test-only sk credential"
+ZERO64=$(printf '%064d' 0)
+
+# --- the subject repository of the tag checks: master with two commits, a side commit, tags of every kind
+R=$T/repo; git init -q -b master "$R"; mkdir -p "$R/lib"
+cp "$ROOT/lib/changelog_section.sh" "$R/lib/"
+printf '# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n### Added\n- the first thing\n' > "$R/CHANGELOG.md"
+git -C "$R" add -A && git -C "$R" commit -q -m one; C1=$(git -C "$R" rev-parse HEAD)
+git -C "$R" commit -q --allow-empty -m two; C2=$(git -C "$R" rev-parse HEAD)
+git -C "$R" checkout -q -b side "$C1" && git -C "$R" commit -q --allow-empty -m side && CS=$(git -C "$R" rev-parse HEAD) && git -C "$R" checkout -q master
+signtag() { git -C "$R" -c gpg.format=ssh -c "user.signingkey=$T/keys/$1" tag -s -m "qargi $2" "$2" "$3"; }
+signtag owner 0.1.0 "$C1"; TO=$(git -C "$R" rev-parse refs/tags/0.1.0)
+git -C "$R" tag 0.1.1 "$C1"                        # lightweight
+git -C "$R" tag -a -m "qargi 0.1.2" 0.1.2 "$C1"    # annotated, unsigned
+signtag stranger 0.1.3 "$C1"
+signtag owner 0.1.4 "$CS"                          # signed, but not on master's history
+# sktag V FLAGS: a tag object of V at C1 signed by the test-only sk credential with FLAGS, made by hand as git writes one
+sktag() {
+  printf 'object %s\ntype commit\ntag %s\ntagger Owner <owner@test.invalid> 1700000000 +0000\n\nqargi %s\n' "$C1" "$1" "$1" > "$T/payload"
+  python3 -I "$SKF" sign sk-ed25519 "$APP" git "$2" 7 < "$T/payload" > "$T/sig" || return 1
+  cat "$T/payload" "$T/sig" > "$T/tagobj" && git -C "$R" update-ref "refs/tags/$1" "$(git -C "$R" mktag < "$T/tagobj")"
+}
+sktag 0.2.0 0x05 && sktag 0.2.1 0x01 || no "cannot make the sk tags"
+
+# vt SIGNERS ARGS...: verify-owner-tag.sh with OWNER_SIGNERS=SIGNERS (the word <unset>: no such variable) and RUNNER_TEMP=$T/rt;
+# rc, output in $T/o, GITHUB_OUTPUT-style pins in $T/pins
+vt() {
+  local s=$1; shift; : > "$T/pins"
+  if [ "$s" = "<unset>" ]; then RUNNER_TEMP=$T/rt bash "$TAGSH" "$@" > "$T/o" 2>&1
+  else OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt bash "$TAGSH" "$@" > "$T/o" 2>&1; fi
+  rc=$?
+}
+TA=(--repo "$R" --verifier "$ROOT" --output "$T/pins")
+o() { cat "$T/o"; }
+
+vt "$SIGNERS" --tag 0.1.0 "${TA[@]}"
+[ $rc = 0 ] && grep -q "^owner tag verified: 0.1.0 object=$TO commit=$C1 signer=$P type=ssh-ed25519 .*software key: no touch or PIN" "$T/o" \
+  && [ "$(cat "$T/pins")" = "tag-object=$TO
+commit=$C1" ] && ok "a tag signed by the owner's software key verifies, and its tag object and commit are pinned" || no "signed tag: rc=$rc $(o) pins=$(cat "$T/pins")"
+grep -q "^signers-check: ok: 2 key(s) of $P for git, OWNER_SIGNERS sha256:$(printf '%s\n' "$SIGNERS" | sha256sum | cut -d' ' -f1)" "$T/o" \
+  && ok "signers-check names the keys of the principal and the digest of the file written from the variable" || no "signers-check line: $(o)"
+find "$T/rt" -mindepth 1 -maxdepth 1 -name 'owner-signers.*' | sort > "$T/before"
+vt "$SIGNERS" --tag 0.1.0 "${TA[@]}"
+find "$T/rt" -mindepth 1 -maxdepth 1 -name 'owner-signers.*' | sort > "$T/after"
+d=$(comm -13 "$T/before" "$T/after")
+[ $rc = 0 ] && [ "$(wc -l < "$T/before")" -ge 1 ] && [ -n "$d" ] && [ "$(wc -l <<<"$d")" = 1 ] && [ "$(stat -c %a "$d/owner_signers")" = 400 ] \
+  && [ "$(stat -c %a "$d")" = 700 ] && printf '%s\n' "$SIGNERS" | cmp -s - "$d/owner_signers" \
+  && ok "each run writes the variable, byte for byte, to a fresh private file under RUNNER_TEMP" || no "signers file: rc=$rc new=$d"
+
+# --- signers-check: missing, empty, invalid, another principal; the value is data, never run
+vt "<unset>" --tag 0.1.0 "${TA[@]}"
+[ $rc = 1 ] && grep -q "signers-check: the variable OWNER_SIGNERS is missing" "$T/o" && [ ! -s "$T/pins" ] && ok "a missing OWNER_SIGNERS is refused and pins nothing" || no "unset: rc=$rc $(o)"
+vt "" --tag 0.1.0 "${TA[@]}"
+[ $rc = 1 ] && grep -q "signers-check: the variable OWNER_SIGNERS is empty" "$T/o" && ok "an empty OWNER_SIGNERS (an unset repository variable) is refused" || no "empty: rc=$rc $(o)"
+vt $' \n\t \n' --tag 0.1.0 "${TA[@]}"
+[ $rc = 1 ] && grep -q "signers-check: the variable OWNER_SIGNERS is empty" "$T/o" && ok "an OWNER_SIGNERS of white space is empty" || no "blank: rc=$rc $(o)"
+vt "$P $(pub owner)" --tag 0.1.0 "${TA[@]}"
+[ $rc = 1 ] && grep -q "signers-check: OWNER_SIGNERS is not a valid owner signers file: signers-grammar" "$T/o" && ok "an OWNER_SIGNERS outside the grammar is refused" || no "grammar: rc=$rc $(o)"
+vt "$SIGNERS"$'\r' --tag 0.1.0 "${TA[@]}"
+[ $rc = 1 ] && grep -q "signers-check: .*control character" "$T/o" && ok "a CR line end in OWNER_SIGNERS is refused" || no "crlf: rc=$rc $(o)"
+vt "someone namespaces=\"git\" $(pub owner)" --tag 0.1.0 "${TA[@]}"
+[ $rc = 1 ] && grep -q "signers-check: OWNER_SIGNERS lists no key of $P for the namespace git" "$T/o" && ok "an OWNER_SIGNERS with no key of the fixed principal is refused" || no "principal: rc=$rc $(o)"
+vt "$P namespaces=\"qargi-release-file/1\" $(pub owner)" --tag 0.1.0 "${TA[@]}"
+[ $rc = 1 ] && grep -q "lists no key of $P for the namespace git" "$T/o" && ok "a key of the principal for another namespace only is no key for tags" || no "namespace: rc=$rc $(o)"
+vt "# \$(touch $T/pwned1) \`touch $T/pwned2\` \${IFS}"$'\n'"$SIGNERS" --tag 0.1.0 "${TA[@]}"
+[ $rc = 0 ] && [ ! -e "$T/pwned1" ] && [ ! -e "$T/pwned2" ] && ok "shell text in a comment of OWNER_SIGNERS is kept as data and not run" || no "data comment: rc=$rc $(o)"
+vt "\$(touch $T/pwned3)"$'\n'"\`touch $T/pwned4\`" --tag 0.1.0 "${TA[@]}"
+[ $rc = 1 ] && grep -q signers-check "$T/o" && [ ! -e "$T/pwned3" ] && [ ! -e "$T/pwned4" ] && ok "an OWNER_SIGNERS of shell text is refused and not run" || no "data lines: rc=$rc $(o)"
+
+# --- usage
+OWNER_SIGNERS=$SIGNERS bash "$TAGSH" --tag 0.1.0 "${TA[@]}" > "$T/o" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "RUNNER_TEMP (unset) is not a directory" "$T/o" && ok "without RUNNER_TEMP nothing is written and the run is a usage error" || no "no RUNNER_TEMP: rc=$rc $(o)"
+mkdir -p "$T/notrusted"
+vt "$SIGNERS" --tag 0.1.0 --repo "$R" --verifier "$T/notrusted"
+[ $rc = 2 ] && grep -q "has no lib/owner_sig.py" "$T/o" && ok "a trusted checkout without the verifier is refused" || no "no verifier: rc=$rc $(o)"
+vt "$SIGNERS" --tag v0.1.0 "${TA[@]}"
+[ $rc = 2 ] && grep -q "not a release tag: v0.1.0" "$T/o" && ok "a name that is not a release tag is refused" || no "name: rc=$rc $(o)"
+
+# --- tags that are refused
+vt "$SIGNERS" --tag 0.1.1 "${TA[@]}"
+[ $rc = 1 ] && grep -q "tag 0.1.1 is a commit, not an annotated tag object" "$T/o" && [ ! -s "$T/pins" ] && ok "a lightweight tag is refused" || no "lightweight: rc=$rc $(o)"
+vt "$SIGNERS" --tag 0.1.2 "${TA[@]}"
+[ $rc = 1 ] && grep -q "refused: object-sig: .*the tag is not signed" "$T/o" && ok "an unsigned annotated tag is refused" || no "unsigned: rc=$rc $(o)"
+vt "$SIGNERS" --tag 0.1.3 "${TA[@]}"
+[ $rc = 1 ] && grep -q "refused: sig-key: .*currently unlisted" "$T/o" && ok "a tag signed by a key OWNER_SIGNERS does not list is refused" || no "stranger: rc=$rc $(o)"
+vt "$SIGNERS" --tag 0.9.9 "${TA[@]}"
+[ $rc = 1 ] && grep -q "there is no tag 0.9.9" "$T/o" && ok "a tag that does not exist is refused" || no "missing tag: rc=$rc $(o)"
+vt "$SIGNERS" --tag 0.2.0 "${TA[@]}"
+[ $rc = 0 ] && grep -q "^owner tag verified: 0.2.0 .*type=sk-ssh-ed25519@openssh.com .*flags=0x05" "$T/o" && ok "a tag signed by an sk key with touch and PIN verifies" || no "sk 0x05: rc=$rc $(o)"
+vt "$SIGNERS" --tag 0.2.1 "${TA[@]}"
+[ $rc = 1 ] && grep -q "refused: sig-flags" "$T/o" && ok "an sk signature with touch but no PIN is refused" || no "sk 0x01: rc=$rc $(o)"
+# a replace ref that shows another tag object (unsigned, at C2) for the signed tag: the original object is verified and pinned
+printf 'object %s\ntype commit\ntag 0.1.0\ntagger Owner <owner@test.invalid> 1700000000 +0000\n\nqargi 0.1.0\n' "$C2" > "$T/fake"
+git -C "$R" replace -f "$TO" "$(git -C "$R" mktag < "$T/fake")"
+[ "$(git -C "$R" rev-parse '0.1.0^{commit}')" = "$C2" ] || no "the replace ref is not in effect"
+vt "$SIGNERS" --tag 0.1.0 "${TA[@]}"
+[ $rc = 0 ] && grep -q "^tag-object=$TO$" "$T/pins" && grep -q "^commit=$C1$" "$T/pins" && ok "a replace ref does not substitute the tag or its commit" || no "replace: rc=$rc $(o) $(cat "$T/pins")"
+git -C "$R" replace -d "$TO" >/dev/null
+
+# --- lint
+if command -v shellcheck >/dev/null; then
+  shellcheck -x -S warning "$SCRIPTS"/*.sh > "$T/o" 2>&1 && ok "the scripts of .github/scripts are shellcheck clean" || no "shellcheck: $(o)"
+elif in_ci; then no "shellcheck is not installed"; else echo "skip shellcheck is not installed"; fi
+
+# --- the workflows
+if ! python3 -I -c 'import yaml' 2>/dev/null; then
+  if in_ci; then no "PyYAML is not installed: the workflows cannot be checked"; else echo "skip PyYAML is not installed: the workflow checks are skipped"; fi
+  rm -rf "$T"; exit $fail
+fi
+# the structure, read with PyYAML; one `ok`/`FAIL` line per check
+python3 -I - "$ROOT" > "$T/o" 2>&1 <<'PY'
+import os, re, sys, yaml
+root = sys.argv[1]
+def load(name):
+    p = os.path.join(root, ".github", "workflows", name)
+    with open(p) as f:
+        text = f.read()
+    return text, yaml.safe_load(text)
+def check(cond, what):
+    print(("ok   " if cond else "FAIL ") + what)
+rtext, rel = load("release.yml")
+_, test = load("test.yml")
+pin = [s["uses"] for s in test["jobs"]["pr"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")][0]
+on = lambda d: d.get("on", d.get(True))
+check(set(on(rel)) == {"push", "workflow_dispatch"} and on(rel)["push"] == {"tags": ["[0-9]+.[0-9]+.[0-9]+"]}, "release.yml runs on a release tag push and by hand")
+for name, text, doc, perms in (("release.yml", rtext, rel, {"verify": {"contents": "read"}, "publish": {"contents": "write"}}),):
+    check(doc["permissions"] == {}, "%s grants no permission at the top" % name)
+    check({j: d.get("permissions") for j, d in doc["jobs"].items()} == perms, "%s: the jobs' permissions are %s" % (name, perms))
+    check(all(isinstance(d.get("timeout-minutes"), int) for d in doc["jobs"].values()), "%s: every job has a time limit" % name)
+    steps = [s for d in doc["jobs"].values() for s in d["steps"]]
+    uses = [s for s in steps if "uses" in s]
+    check(uses and all(s["uses"] == pin for s in uses), "%s: every action is the checkout pinned as in test.yml" % name)
+    check(all(re.search(r"uses: %s # v\d+(\.\d+)*$" % re.escape(pin), l) for l in text.splitlines() if "uses:" in l), "%s: each pin has its version comment" % name)
+    check(all(s.get("with", {}).get("persist-credentials") is False for s in uses), "%s: every checkout is without credentials" % name)
+    check(not any("${{" in s.get("run", "") for s in steps), "%s: no expression in the text of a script" % name)
+    check(all(s.get("shell") == "bash" for s in steps if "run" in s), "%s: every script runs in bash" % name)
+    check(not any("if" in d for d in doc["jobs"].values()) and not any("if" in s for s in steps), "%s: the same jobs and steps on every event" % name)
+    holders = [s for s in steps if "OWNER_SIGNERS" in s.get("env", {})]
+    check(len(holders) == 1 and holders[0]["env"]["OWNER_SIGNERS"] == "${{ vars.OWNER_SIGNERS }}" and text.count("vars.OWNER_SIGNERS") == 1
+          and "OWNER_SIGNERS" not in doc.get("env", {}) and not any("OWNER_SIGNERS" in d.get("env", {}) for d in doc["jobs"].values()),
+          "%s: OWNER_SIGNERS reaches one step, through its env, and nothing else" % name)
+    check(all("bash trusted/.github/scripts/verify-owner-" in s["run"] for s in holders), "%s: that step runs the script of the trusted checkout" % name)
+v, p = rel["jobs"]["verify"], rel["jobs"]["publish"]
+vs = {s.get("name"): s for s in v["steps"]}
+check(vs["The trusted verifier (master)"]["with"]["ref"] == "refs/heads/master" and vs["The trusted verifier (master)"]["with"]["path"] == "trusted",
+      "release.yml: the verifier is master's checkout")
+check(vs["The tag"]["with"]["path"] == "subject" and vs["The tag"]["with"]["fetch-depth"] == 0, "release.yml: the tag is checked out apart, with its history")
+check(vs["The owner signed the tag"].get("id") == "owner" and "--output \"$GITHUB_OUTPUT\"" in vs["The owner signed the tag"]["run"],
+      "release.yml: the verifying step writes the pinned ids")
+check(v["outputs"] == {"tag-object": "${{ steps.owner.outputs.tag-object }}", "commit": "${{ steps.owner.outputs.commit }}"}, "release.yml: verify passes on the pinned ids")
+check([s.get("name") for s in v["steps"]].index("The tag is on master") > [s.get("name") for s in v["steps"]].index("The owner signed the tag")
+      and vs["The tag is on master"]["env"] == {"COMMIT": "${{ steps.owner.outputs.commit }}"}, "release.yml: the master check takes the pinned commit")
+check(p["needs"] == "verify" and p["env"] == {"TAG_OBJECT": "${{ needs.verify.outputs.tag-object }}", "COMMIT": "${{ needs.verify.outputs.commit }}"},
+      "release.yml: publish waits for verify and takes its pinned ids")
+check(len(p["steps"]) == 3 and p["steps"][0]["with"]["ref"] == "${{ needs.verify.outputs.commit }}" and p["steps"][0]["with"]["fetch-depth"] == 1,
+      "release.yml: publish is three steps and checks out the pinned commit")
+tok = [(j, s.get("name")) for d in (rel,) for j, jd in d["jobs"].items() for s in jd["steps"] if "github.token" in str(s.get("env", {})) or "secrets." in str(s.get("env", {}))]
+check(tok == [("publish", "Publish")] and "github.token" not in str(p.get("env")), "release.yml: only the Publish step holds the token")
+PY
+cat "$T/o"; grep -q '^FAIL' "$T/o" && fail=1
+grep -c '^ok' "$T/o" | grep -qv '^0$' || no "the workflow checks did not run: $(o)"
+
+# step FILE JOB NAME: the text of that step's script, written to $T/step.sh
+step() {
+  python3 -I - "$ROOT/.github/workflows/$1" "$2" "$3" > "$T/step.sh" <<'PY'
+import sys, yaml
+with open(sys.argv[1]) as f:
+    doc = yaml.safe_load(f)
+s = [s for s in doc["jobs"][sys.argv[2]]["steps"] if s.get("name") == sys.argv[3]]
+sys.stdout.write(s[0]["run"] if len(s) == 1 else "echo 'no step %s' >&2; exit 99\n" % sys.argv[3])
+PY
+}
+# run_step DIR VAR=VALUE...: the step's script in DIR as the runner runs a bash step; rc, output in $T/o
+run_step() { local d=$1; shift; (cd "$d" && env "$@" bash --noprofile --norc -eo pipefail "$T/step.sh") > "$T/o" 2>&1; rc=$?; }
+
+# release.yml, verify: the tag's name, the owner's signature from the trusted checkout, the pinned commit on master
+step release.yml verify "The tag looks like a release"
+run_step "$T" TAG="0.1.0; touch $T/pwned5"
+[ $rc = 1 ] && grep -q "not a release tag" "$T/o" && [ ! -e "$T/pwned5" ] && ok "release.yml: a name that is not a release tag stops the run" || no "tag name step: rc=$rc $(o)"
+W=$T/ws; mkdir -p "$W"; ln -s "$ROOT" "$W/trusted"; git clone -q "$R" "$W/subject"
+step release.yml verify "The owner signed the tag"
+: > "$T/ghout"
+run_step "$W" TAG=0.1.0 OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt" GITHUB_OUTPUT="$T/ghout"
+[ $rc = 0 ] && [ "$(cat "$T/ghout")" = "tag-object=$TO
+commit=$C1" ] && ok "release.yml: the verifying step, run as written, pins the verified tag object and commit" || no "verify step: rc=$rc $(o) $(cat "$T/ghout")"
+run_step "$W" TAG=0.1.0 OWNER_SIGNERS="" RUNNER_TEMP="$T/rt" GITHUB_OUTPUT="$T/ghout"
+[ $rc = 1 ] && grep -q "signers-check" "$T/o" && ok "release.yml: the verifying step refuses an empty OWNER_SIGNERS" || no "verify step empty: rc=$rc $(o)"
+step release.yml verify "The tag is on master"
+run_step "$W/subject" TAG=0.1.0 COMMIT="$C1"
+[ $rc = 0 ] && ok "release.yml: a pinned commit on master's history passes" || no "on master: rc=$rc $(o)"
+run_step "$W/subject" TAG=0.1.4 COMMIT="$CS"
+[ $rc = 1 ] && grep -q "tag 0.1.4 ($CS) is not on master's history: no release" "$T/o" && ok "release.yml: a pinned commit off master's history stops the run" || no "off master: rc=$rc $(o)"
+
+# release.yml, publish: the files from the pinned commit, the release only while the tag at the repository is the pinned object
+git clone -q "$R" "$T/pub" && git -C "$T/pub" checkout -q --detach "$C1"
+step release.yml publish "Notes and files"
+run_step "$T/pub" TAG=0.1.0 TAG_OBJECT="$TO" COMMIT="$C1"
+git -C "$R" archive --format=tar.gz --prefix=qargi-0.1.0/ -o "$T/want.tar.gz" refs/tags/0.1.0
+[ $rc = 0 ] && [ "$(cat "$T/pub/dist/notes.md")" = "### Added
+- the first thing" ] && cmp -s "$T/want.tar.gz" "$T/pub/dist/qargi-0.1.0.tar.gz" && (cd "$T/pub/dist" && sha256sum -c --quiet qargi-0.1.0.tar.gz.sha256) \
+  && ok "release.yml: the notes and the archive of the pinned commit are the tag's" || no "notes and files: rc=$rc $(o)"
+run_step "$T/pub" TAG=0.1.0 TAG_OBJECT="$TO" COMMIT="$C2"
+[ $rc = 1 ] && grep -q "the checkout is not the verified commit $C2" "$T/o" && ok "release.yml: a checkout other than the pinned commit stops publish" || no "other checkout: rc=$rc $(o)"
+run_step "$T/pub" TAG=0.1.0 TAG_OBJECT="" COMMIT="$C1"
+[ $rc = 1 ] && grep -q "pinned no tag object" "$T/o" && ok "release.yml: publish without the pinned ids stops" || no "no pins: rc=$rc $(o)"
+# a gh stub: `api` prints $T/gh.tag (then $T/gh.moved, once a release was made, when it exists); `release view` finds $T/gh.release
+mkdir -p "$T/ghbin"
+cat > "$T/ghbin/gh" <<G
+#!/usr/bin/env bash
+echo "\$*" >> "$T/gh.log"
+case "\$1 \$2" in
+  "api repos/acme/qargi/git/ref/tags/0.1.0") [ -f "$T/gh.fail" ] && exit 1
+      if [ -f "$T/gh.made" ] && [ -f "$T/gh.moved" ]; then cat "$T/gh.moved"; else cat "$T/gh.tag"; fi ;;
+  "release view") [ -f "$T/gh.release" ] ;;
+  "release create") touch "$T/gh.made" ;;
+  *) exit 1 ;;
+esac
+G
+chmod +x "$T/ghbin/gh"
+step release.yml publish "Publish"
+pubrun() { rm -f "$T/gh.log" "$T/gh.made"; run_step "$T/pub" PATH="$T/ghbin:$PATH" TAG=0.1.0 TAG_OBJECT="$TO" GITHUB_REPOSITORY=acme/qargi GH_TOKEN=x; }
+echo "tag $TO" > "$T/gh.tag"; pubrun
+[ $rc = 0 ] && grep -q "^release create 0.1.0 --verify-tag --title qargi 0.1.0 --notes-file dist/notes.md dist/qargi-0.1.0.tar.gz dist/qargi-0.1.0.tar.gz.sha256$" "$T/gh.log" \
+  && [ "$(grep -c '^api ' "$T/gh.log")" = 2 ] && ok "release.yml: the release is made while the tag is the pinned object, checked before and after" || no "publish: rc=$rc $(o) $(cat "$T/gh.log")"
+echo "tag $ZERO64" > "$T/gh.tag"; pubrun
+[ $rc = 1 ] && grep -q "is now tag $ZERO64, not the verified tag object $TO: no release" "$T/o" && ! grep -q "release create" "$T/gh.log" && ok "release.yml: a tag that moved before publication is not published" || no "moved before: rc=$rc $(o)"
+echo "commit $C1" > "$T/gh.tag"; pubrun
+[ $rc = 1 ] && ! grep -q "release create" "$T/gh.log" && ok "release.yml: a lightweight tag of the same commit is not the pinned object" || no "same commit: rc=$rc $(o)"
+echo "tag $TO" > "$T/gh.tag"; echo "tag $ZERO64" > "$T/gh.moved"; pubrun
+[ $rc = 1 ] && grep -q "tag 0.1.0 moved to tag $ZERO64 while release 0.1.0 was made from $TO" "$T/o" && ok "release.yml: a tag that moved during publication fails the run" || no "moved during: rc=$rc $(o)"
+rm -f "$T/gh.moved"; touch "$T/gh.release"; pubrun
+[ $rc = 0 ] && grep -q "release 0.1.0 exists: left as it is" "$T/o" && ! grep -q "release create" "$T/gh.log" && ok "release.yml: a release that exists is left as it is" || no "exists: rc=$rc $(o)"
+rm -f "$T/gh.release"; touch "$T/gh.fail"; pubrun
+[ $rc = 1 ] && grep -q "cannot read tag 0.1.0" "$T/o" && ! grep -q "release create" "$T/gh.log" && ok "release.yml: a tag that cannot be read is not published" || no "unreadable: rc=$rc $(o)"
+rm -f "$T/gh.fail"
+
+rm -rf "$T"
+exit $fail
