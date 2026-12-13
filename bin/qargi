@@ -79,6 +79,12 @@ case $area in
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show secret-scan;; esac
     done
     exec python3 -I -c "$PYMOD_SRC" "$lib" secret_scan "$@";;
+  owner) # The owner's signers file (qargi owner signers status: lib/owner_sig.py): read only, no project or state setup, and its own --json, so before the JSON wrapper too.
+    _v=${1:-}; case $_v in -*) _v='';; esac
+    for _a in "$@"; do
+      case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show owner ${_v:+"$_v"};; esac
+    done
+    exec python3 -I "$lib/owner_sig.py" "$@";;
   history) # The history of the whole-suite runs and the review reports (qargi history): it names the project itself and prints its own --json documents, so before the JSON wrapper too.
     for _a in "$@"; do
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show history;; esac
