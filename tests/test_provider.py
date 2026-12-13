@@ -121,11 +121,13 @@ class Shipped(Tree):
         self.assertEqual(fails(cx, "codex"), [])
         # the live checks of codex-cli 0.167.1 on 2026-11-11: a write run end to end, the read-only sandbox, the token usage
         live = ("headless_dispatch", "read_only_barrier", "cost_report")
-        self.assertEqual({c: cl["verified_on"] for c, cl in cx["capabilities"].items() if cl["verified_on"]}, dict.fromkeys(live, "2026-11-11"))
+        # and the live qualification run of 2026-12-13 (codex-cli 0.177.4) that dates the skills claim
+        self.assertEqual({c: cl["verified_on"] for c, cl in cx["capabilities"].items() if cl["verified_on"]}, dict(dict.fromkeys(live, "2026-11-11"), skills="2026-12-13"))
+        self.assertIn("2026-12-13", cx["capabilities"]["skills"]["source"])
         for c in live:
             self.assertTrue(cx["capabilities"][c]["source"].startswith("codex-cli 0.167.1, "), c)       # the CLI version the evidence was seen with
             self.assertIn("2026-11-11", cx["capabilities"][c]["source"], c)
-        unverified = ("per_dispatch_model_override", "per_dispatch_effort_override", "skills", "mcp")
+        unverified = ("per_dispatch_model_override", "per_dispatch_effort_override", "mcp")
         self.assertEqual(sorted(m.split(":")[0] for m in warns(cx, "codex")), sorted("capabilities.%s.verified_on" % c for c in unverified))
         for c in ("per_dispatch_model_override", "per_dispatch_effort_override"):                    # accepted in a run, but no event names it
             self.assertIn("not observable", cx["capabilities"][c]["note"], c)
@@ -659,7 +661,7 @@ class Cli(CliBase):
         self.assertEqual(q("check", "nope")[0], 1)
         self.assertEqual(json.loads(q("show", "claude-code", "--json")[1]), CODE)
         rc, out, _ = q("list")
-        self.assertRegex(out, r"(?m)^codex\s+local\s+4 warnings$")                     # the four unverified claims, no failure
+        self.assertRegex(out, r"(?m)^codex\s+local\s+3 warnings$")                     # the three unverified claims, no failure
         rc, out, _ = q("check", "codex")
         self.assertEqual(rc, 0, out)
         self.assertNotIn("the review role cannot be served", out)                       # the sandbox barrier is dated: partial, a review role is held
@@ -3930,13 +3932,23 @@ class VersionAndQualification(unittest.TestCase):
             d["capabilities"] = caps
         return d
 
-    def test_codex_asks_its_own_command_for_its_version_pins_it_and_qualifies_no_claim_yet(self):
+    def test_codex_asks_its_own_command_for_its_version_pins_it_and_qualifies_the_skills_claim(self):
         cx = shipped("codex.json")
         self.assertEqual(cx["dispatch"]["version_argv"], ["--version"])                     # given to dispatch.argv[0]: codex --version
         self.assertEqual(P.version_argv_problems(cx["dispatch"]), [])
         self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.177.4"})           # the pin of every proof run
         self.assertEqual(P.qualify_problems(cx["dispatch"], cx["capabilities"], shape=True), [])
-        self.assertEqual({c for c, cl in cx["capabilities"].items() if "qualified_with" in cl}, set())   # set with the dated skills claim, not before
+        self.assertEqual({c for c, cl in cx["capabilities"].items() if "qualified_with" in cl}, {"skills"})   # only the dated skills claim
+        sk = cx["capabilities"]["skills"]
+        self.assertEqual(sk["verified_on"], "2026-12-13")                                  # the day of the passing live qualification run
+        self.assertEqual(sk["qualified_with"], {"client_version": "0.177.4", "executable_sha256": "c981cdd5e0c275ca5a4bf980bd7e54aaf97d2190a9523c0ce45d20edf002d768",
+                                                "descriptions_shown": "no", "paths_compressed": True,
+                                                "digest_record": "b14efe37dc95ab684ea38c7458239111d3a14a4f7bcb702ac60f170460152422"})
+        self.assertEqual(sk["qualified_with"]["client_version"], cx["dispatch"]["qualify"]["client_version"])   # the pin is what the run used
+        self.assertEqual(P.qualified_problems(cx["capabilities"], shape=True), [])
+        self.assertNotIn("remains unset", sk["note"])
+        for unqualified in ("interactive lead loading", "Desktop", "other client versions", "F6"):
+            self.assertIn(unqualified, sk["note"])                                         # what the run does not qualify stays stated
         for d in (CODE, PLATFORM):
             self.assertNotIn("version_argv", d.get("dispatch") or {})
             self.assertNotIn("qualify", d.get("dispatch") or {})
