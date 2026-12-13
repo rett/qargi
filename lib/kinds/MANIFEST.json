@@ -155,6 +155,13 @@
    "frozen": {}
   },
   {
+   "kind": "qargi-paths",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "6842acbb8af98c27cef6d4115b96d70e42b9a95f04fcd15b96cfb2c576321ce5",
+   "frozen": {}
+  },
+  {
    "kind": "qargi-refusal",
    "status": "pinned",
    "schema": 1,

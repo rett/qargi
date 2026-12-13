@@ -207,6 +207,7 @@
 2 python3 tests/test_skill_frontmatter.py
 4 python3 tests/test_skill_meta.py
 2 python3 tests/test_jsonkind.py
+2 python3 tests/test_kinds.py
 0 python3 tests/test_json_registry.py
 5 python3 tests/test_json_registry.py --self-test
 3 python3 tests/test_help_json.py

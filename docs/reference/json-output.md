@@ -121,6 +121,7 @@ The forms of every kind, pinned and draft, with what each may write (`qargi help
 | `qargi-artifact-pointer` | `artifact check POINTER_FILE` | nothing |
 | `qargi-artifact-check` | `artifact check POINTER_FILE --json` | nothing |
 | `qargi-render-production` | `render fetch ENVELOPE ATTEMPT SLOT --to DIR` | `audit-log`, `artifact-store`, `render-gate`, `render-files` |
+| `qargi-paths` | `paths --json` | nothing |
 
 `qargi-setup` is on every form whose script loads `lib/lib.sh` without `DA_NOSETUP`, or runs the project load of the flow without `QARGI_DRY=1`: that is every form above but the `--no-write` ones, which set both, the refusal line, and the verbs that run natively in Python (`flow plan check`, `history`). A marshal handoff reads the shared records like a dry run does, from the cache this machine holds: it makes no lock file, no observation cache and no acceptance marks, so on a machine whose cache no `marshal status` has touched it leaves nothing behind but what the setup makes. That includes the packs library, which the render check of the packs in the note (`qargi packs check`) makes when it is missing, as any packs verb does.
 
@@ -202,6 +203,7 @@ The draft is not pinned: it has no fixtures, and its integer may be raised witho
 | `qargi-artifact-pointer` | 1 | `artifact check POINTER_FILE` reads it; nothing prints it | none (read, never printed) |
 | `qargi-artifact-check` | 1 | `artifact check POINTER_FILE [--medium NAME] --json` | standard output |
 | `qargi-render-production` | 1 | `render fetch ENVELOPE ATTEMPT SLOT --to DIR` writes it beside a pointer; nothing prints it | none (written, never printed) |
+| `qargi-paths` | 1 | `paths --json` | standard output |
 
 Six draft kinds of 0.3.21 are printed by the verbs of the table above: `qargi-capability` and `qargi-capability-list` (the capabilities of a project, `capability show` and `list`), `qargi-research-report` (the signals of research on one candidate, with no text a source wrote, `discover research ID --json` from the stored report), `qargi-packs-outdated` (`packs outdated`, offline from the last online check), `qargi-skill-check` (`skill lint DIR --json`, the check of a skill's front matter alone on standard output) and `qargi-checkout-inventory` (`packs check PROJECT --json`, what the runtimes read in a checkout). A verb that describes `--json` for itself in `lib/commands.py` prints its own document; the others of the research and pack verbs take the flag as any verb does and give the wrapper's object. Like every draft they have no fixtures until they are pinned.
 
