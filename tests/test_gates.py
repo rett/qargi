@@ -285,7 +285,7 @@ COORD_ALLOWED = {
     "provider": "list show check addenda notes model", "noticed": "list", "team": "brief check contract", "memory": "lint get tiers check",
     "canon": "check plan audit", "credential": "check", "discover": "sources search recommend show", "lead": "usage compact-check status",
     "supervise": "status hooks", "local": "list prepare run verify clean", "review": "check", "plan": "show",
-    "artifact": "check",
+    "artifact": "check", "owner": "signers",
 }
 LABEL = "lead-1:coord:alpha:1"
 sys.path.insert(0, ROOT + "/lib")
@@ -378,6 +378,15 @@ class ActorVerbTable(unittest.TestCase):
             self.assertEqual(gate(argv), (0, ""), argv)
         self.assertEqual(gate(["role", "card", "build"], None), (0, ""))
 
+    def test_owner_signers_status_is_a_coordinator_verb_that_narrows_nothing(self):
+        """owner signers status only reads the owner signers file (no file written, no audit line, no key asked for), so a coordinator may run it, with its options."""
+        self.assertEqual(C.ACTOR_VERBS[("owner", "signers")], "")
+        self.assertTrue(any("owner signers status" in para for para in C.TOPICS["coordinator"][1]))
+        for argv in (["owner", "signers", "status"], ["owner", "signers", "status", "--json"], ["owner", "signers", "status", "--project", "acme"]):
+            self.assertEqual(gate(argv), (0, ""), argv)
+        self.assertEqual(gate(["owner", "signers", "status"], None), (0, ""))
+        self.assertEqual(gate(["owner", "signers", "status", "--approved"])[0], 2)
+
     def test_exactly_the_listed_verbs_are_allowed_and_every_other_is_refused_by_name(self):
         allowed = {(a, v) for a, words in COORD_ALLOWED.items() for v in (words.split() or [""])}
         self.assertEqual(set(C.ACTOR_VERBS), allowed)
@@ -422,7 +431,8 @@ class ActorVerbTable(unittest.TestCase):
 
     def test_the_label_is_not_an_identity_the_verbs_compare(self):
         # nothing of the marshal, the leases or the approvals reads it: only help.py (the gate and its parser), lib.sh (actor_label) and local.sh (the run's record) name it,
-        # and lane.py, which reads it only to name the holder in the lane record and the waiters' files, for display: the holder check compares pid and start token, never the label
+        # and lane.py, which reads it only to name the holder in the lane record and the waiters' files, for display: the holder check compares pid and start token, never the label;
+        # owner_sig.py, release.sh and release_sign.py name it only to refuse owner signing when it is set (a coordinator session never signs with an owner key: fail closed), never to compare it
         import glob
         users = []
         for f in glob.glob(os.path.join(glob.escape(ROOT), "lib", "*")):
@@ -431,7 +441,7 @@ class ActorVerbTable(unittest.TestCase):
                     if "QARGI_ACTOR" in h.read():
                         users.append(os.path.basename(f))
         users.sort()
-        self.assertEqual(users, ["commands.py", "help.py", "lane.py", "lib.sh", "local.sh"])
+        self.assertEqual(users, ["commands.py", "help.py", "lane.py", "lib.sh", "local.sh", "owner_sig.py", "release.sh", "release_sign.py"])
 
 
 class ActorFeatureNarrowing(unittest.TestCase):
