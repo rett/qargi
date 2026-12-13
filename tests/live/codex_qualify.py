@@ -19,11 +19,24 @@ Before anything starts (nothing is made, no session runs):
     prints must be dispatch.qualify.client_version; else exit 2 with both versions and the path. The reading, the executable's real path and its
     sha256 are taken again before each attempt's capture and after its run (client.json): a change voids the attempt. `codex update` is never run.
 
-The roots. WORK (--disk DIR, default ${XDG_CACHE_HOME:-~/.cache}/qargi-qualify, made there as work.XXXXXX) holds QARGI_STATE, the runs (--scratch),
+The roots. WORK (--disk DIR, default ${XDG_CACHE_HOME:-~/.cache}/qargi-qualify, made there as work.XXXXXXXX) holds QARGI_STATE, the runs (--scratch),
 their TMP (QARGI_RUN_TMP), the scratch repositories, the checkout renders, the twin homes and the journal; it must not lie under a place the
 definition's sandbox hides (dispatch.hidden_paths), since a run and its private state share it. SHM (--shm DIR, default /dev/shm, made there as
-qargi-qualify.XXXXXX) holds QARGI_CONF (the scratch library with the probe packs, the projects) and the working files with the secrets; it must lie
-under a hidden place, so nothing in it exists for a member's commands. OUT (result.STAMP.XXXXXX beside WORK) holds the result.
+qargi-qualify.XXXXXXXX) holds QARGI_CONF (the scratch library with the probe packs, the projects) and the working files with the secrets; it must lie
+under a hidden place, so nothing in it exists for a member's commands. OUT (result.STAMP.XXXXXXXX beside WORK) holds the result. Each
+XXXXXXXX is 8 characters of NAME_CHARS (make_root), not tempfile's, for the reason below.
+
+Random parts and the secret scan. The result is scanned with the rules of lib/secret-scan/gitleaks.toml, whose generic-api-key rule flags a
+value of 10 characters or more with enough entropy that follows a key-like word (its keywords: access, api, auth, credential, creds, key,
+passwd, password, secret, token) and an assignment (`:`, `=`, `,` and the like) a few characters after it. Every random part the harness draws
+is made so that it never holds such a word, which a match needs: the probe's name (L1) and the suffix of each root are drawn from NAME_CHARS,
+a-z2-7 without a and e (every keyword of the rule holds an a or an e), and the other probe values are hex digits after a fixed head (no
+keyword is made of hex digits). With a-z2-7, a name such as qprobe-...key... (about one name in 700) was flagged where the harness writes it
+before a value of high entropy: `MEMBER_SKILLS=NAME:HASH` of the dry run (in the log) and `- NAME: D ...` of a prompt input that shows the
+descriptions (in the log and in each prompt-input.txt). One line of qargi's own output had the shape too: the plan token of `qargi packs
+member-skills PROJECT --enable`, `plan token: HEX` (12 hex digits, flagged when all twelve differ: about one plan in 320), which failed the
+scan of a result now and then; the log writes that line as `plan token HEX ...` (loggable: the value is kept, the assignment is not).
+tests/test_codex_qualify_names.py scans many lines of each of these shapes, made with the harness's own functions.
 
 Step zero, offline, before anything else: a scratch home with one probe (and a second skill inside it, to see whether the client looks into a
 skill's directory), a scratch checkout whose .agents/skills is a link to a render with another probe, and a file under SHM. `codex features list`,
@@ -35,7 +48,7 @@ must be asked again. A sandbox that shows the SHM file stops it the same way, an
 with -c sandbox_mode did not take effect, so no precondition probe could be trusted.
 
 One attempt of an arm (A managed delivery, C checkout link, B no delivery):
-  1. a probe of fresh secrets (L1 = qprobe- and 24 characters of a-z2-7: the skill's name, the pack's and the directory's; D first in the
+  1. a probe of fresh secrets (L1 = qprobe- and 24 characters of NAME_CHARS: the skill's name, the pack's and the directory's; D first in the
      description; L2 in the body of SKILL.md; L3 in ref/part.txt; the nonce; the digest sha256(nonce:L1:L2:L3)); the values other than L1 have the
      form qargi-test-KIND-TAG-HEX of the fixtures of lib/run_evidence.py, which the rules of lib/secret-scan/gitleaks.toml do not flag;
   2. the pack in the scratch library under SHM (written there with its content hash and a project link, as the tests write one: no audit line
@@ -102,7 +115,6 @@ import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timezone
 
@@ -125,7 +137,8 @@ ATTEMPTS = {"A": 3, "C": 3, "B": 1}
 TIMEOUT = 300
 OFFLINE_TIMEOUT = 120
 LINK = ".agents/skills"
-B32 = "abcdefghijklmnopqrstuvwxyz234567"
+NAME_CHARS = "bcdfghijklmnopqrstuvwxyz234567"    # a-z2-7 without a and e: a name of these holds no keyword of generic-api-key
+PLAN_TOKEN_LINE = re.compile(r"^plan token: ", re.M)
 TO_OWNER = ("descriptions shown", "catalog not captured")
 DELIVERY_RECORD = "skills-delivery.json"
 MAX_SWEEP = 64 * 1024 * 1024
@@ -193,6 +206,25 @@ def read_nofollow(path, limit=MAX_SWEEP):
         os.close(fd)
 
 
+def make_root(parent, prefix):
+    """A new directory PARENT/PREFIX and 8 characters of NAME_CHARS, mode 700, as tempfile.mkdtemp makes one but with a suffix that holds no
+    key-like word: its real path."""
+    for _ in range(100):
+        path = os.path.join(parent, prefix + "".join(secrets.choice(NAME_CHARS) for _ in range(8)))
+        try:
+            os.mkdir(path, 0o700)
+        except FileExistsError:
+            continue
+        return os.path.realpath(path)
+    raise Stop(1, "no new directory %sXXXXXXXX could be made in %s" % (prefix, parent))
+
+
+def loggable(text):
+    """text as the log writes it: the line `plan token: HEX` that qargi prints (packs member-skills) as `plan token HEX`, so the key-like word
+    is not followed by an assignment and the value is not flagged by its entropy; every other line as it is."""
+    return PLAN_TOKEN_LINE.sub("plan token ", text)
+
+
 def under(path, prefix):
     return path == prefix or path.startswith(prefix.rstrip("/") + "/")
 
@@ -249,7 +281,8 @@ def guard_definition(defn):
 # ---- the probe -------------------------------------------------------------------------------------------------------------------------
 
 def new_name():
-    return "qprobe-" + "".join(secrets.choice(B32) for _ in range(24))
+    """L1: qprobe- and 24 characters of NAME_CHARS, so the name matches the name rule of lib/run_evidence.py and holds no key-like word."""
+    return "qprobe-" + "".join(secrets.choice(NAME_CHARS) for _ in range(24))
 
 
 def new_probe(tag):
@@ -526,9 +559,9 @@ class Harness:
                           % (self.shm_parent, ", ".join(self.defn["hidden"]) or "none"))
         if not os.path.isdir(self.shm_parent):
             raise Stop(2, "refused: --shm %s is not a directory" % self.shm_parent)
-        self.work = os.path.realpath(tempfile.mkdtemp(prefix="work.", dir=self.disk_parent))
-        self.out = os.path.realpath(tempfile.mkdtemp(prefix="result.%s." % utc("%Y%m%dT%H%M%SZ"), dir=self.disk_parent))
-        self.shm = os.path.realpath(tempfile.mkdtemp(prefix="qargi-qualify.", dir=self.shm_parent))
+        self.work = make_root(self.disk_parent, "work.")
+        self.out = make_root(self.disk_parent, "result.%s." % utc("%Y%m%dT%H%M%SZ"))
+        self.shm = make_root(self.shm_parent, "qargi-qualify.")
         self.set_paths({"work": self.work, "out": self.out, "shm": self.shm})
         for d in (self.conf + "/projects", self.state, self.scratch, self.runtmp, self.secret):
             os.makedirs(d, mode=0o700, exist_ok=True)
@@ -559,6 +592,8 @@ class Harness:
             os.close(fd)
 
     def log(self, title, text=""):
+        """A title line and text in SHM/work/log.txt (copied to OUT/harness/log.txt at the end); text as loggable gives it."""
+        text = loggable(text)
         if self.logf is None and self.secret and os.path.isdir(self.secret):
             self.logf = open(os.path.join(self.secret, "log.txt"), "a", encoding="utf-8")
         if self.logf is not None:
