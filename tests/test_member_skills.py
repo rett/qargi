@@ -32,6 +32,25 @@ from attempt_fixture import attempt
 
 TOKEN = '.qargi-generation'     # the file prepare leaves in a run's TMP (attempts.TMP_TOKEN)
 
+# Front matter outside the plain subset member_skills reads whole, in which a full YAML reader finds the name fixture: the seven forms of the
+# second review first (an escaped key, a complex key, a merge key, an alias value, an escape in a double-quoted value, a tag or an anchor on the
+# key, an escaped line fold), then forms the reader once took apart itself.
+NOT_PLAIN = {
+    'an escaped key': '---\n"n\\x61me": fixture\n---\n',
+    'a key with a unicode escape': '---\n"n\\u0061me": fixture\n---\n',
+    'a complex key': '---\n? name\n: fixture\n---\n',
+    'a merge key': '---\n<<: {name: fixture}\n---\n',
+    'an alias value': '---\nmetadata:\n  x: &a fixture\nname: *a\n---\n',
+    'an escape in a double-quoted value': '---\nname: "fixtur\\x65"\n---\n',
+    'a tag on the key': '---\n!!str name: fixture\n---\n',
+    'an anchor on the key': '---\n&k name: fixture\n---\n',
+    'an escaped line fold in a double-quoted value': '---\nname: "fix\\\n  ture"\n---\n',
+    'an indented mapping': '---\n  description: x\n  name: fixture\n---\n',
+    'a flow mapping': '---\n{"name": "fixture", "description": "x"}\n---\n',
+    'a tagged value with a comment': '---\nname: !!str fixture # the pack\n---\n',
+    'a folded value': '---\nname: >-\n  fixture\n---\n',
+}
+
 
 class SnapshotPaths(unittest.TestCase):
     def test_depth_boundary_counts_the_pack_prefix_once(self):
@@ -1094,10 +1113,11 @@ class MemberSkills(unittest.TestCase):
         return self.git('rev-parse', 'HEAD').strip()
 
     def test_a_same_named_checkout_skill_is_refused_however_it_is_committed(self):
-        # The collision refusal reads what a client could list, not one form of it: a quoted key, a byte-order mark, an indented mapping, a flow
-        # mapping, a quoted or block value, another case, a nested skill directory and the front matter of a nested SKILL.md all name the selected
-        # pack. A link or a submodule under .agents/skills (or .agents/skills or .agents itself a link) brings what the commit does not hold, so
-        # beside a selection it refuses: a linked SKILL.md or a linked entry directory could otherwise give a managed skill's name unseen.
+        # The collision refusal reads what a client could list, not one form of it: a quoted key, a quoted value, a byte-order mark, a comment
+        # after the value, another case, a nested skill directory and the front matter of a nested SKILL.md all name the selected pack. A link or
+        # a submodule under .agents/skills (or .agents/skills or .agents itself a link) brings what the commit does not hold, so beside a selection
+        # it refuses: a linked SKILL.md or a linked entry directory could otherwise give a managed skill's name unseen. So does front matter
+        # outside the plain subset the reader reads whole (NOT_PLAIN): a full YAML reader could find the name in it where the reader does not.
         self.configure()
         self.pack('fixture')
         real = {'tools/real/SKILL.md': '---\nname: fixture\ndescription: elsewhere\n---\nBody.\n'}
@@ -1105,10 +1125,8 @@ class MemberSkills(unittest.TestCase):
             'a quoted key': {'.agents/skills/quoted/SKILL.md': '---\n"name": fixture\n---\n'},
             'a single-quoted key and value': {'.agents/skills/quoted/SKILL.md': "---\n'name': 'fixture'\n---\n"},
             'a byte-order mark': {'.agents/skills/marked/SKILL.md': '﻿---\nname: fixture\n---\n'},
-            'an indented mapping': {'.agents/skills/indented/SKILL.md': '---\n  description: x\n  name: fixture\n---\n'},
-            'a flow mapping': {'.agents/skills/flow/SKILL.md': '---\n{"name": "fixture", "description": "x"}\n---\n'},
-            'a tagged value with a comment': {'.agents/skills/tagged/SKILL.md': '---\nname: !!str fixture # the pack\n---\n'},
-            'a block value': {'.agents/skills/block/SKILL.md': '---\nname: >-\n  fixture\n---\n'},
+            'a value with a comment after a folded description and a nested mapping': {'.agents/skills/plain/SKILL.md': (
+                '---\ndescription: >\n  Over two\n  lines.\nmetadata:\n  name: inner\nname: fixture # the pack\n---\n')},
             'another case': {'.agents/skills/cased/SKILL.md': '---\nname: Fixture\n---\n'},
             'a nested directory': {'.agents/skills/group/fixture/SKILL.md': 'Body.\n'},
             'the front matter of a nested SKILL.md': {'.agents/skills/group/inner/deeper/SKILL.md': '---\nname: fixture\n---\n'},
@@ -1132,6 +1150,11 @@ class MemberSkills(unittest.TestCase):
                                         '.agents/skills is a symbolic link'),
             'a linked .agents': ({'tools/skills/fixture/SKILL.md': real['tools/real/SKILL.md']}, {'.agents': 'tools'}, (), '.agents is a symbolic link'),
         }
+        # front matter outside the plain subset the reader reads whole, in which a full YAML reader may find the name fixture: the list is not
+        # complete and the selection beside it refuses, as for a link (the forms of the second review, then forms the reader once took apart)
+        for case, text in NOT_PLAIN.items():
+            unlisted['front matter with ' + case] = ({'.agents/skills/odd/SKILL.md': text}, {}, (),
+                                                     '.agents/skills/odd/SKILL.md has front matter outside the plain subset')
         for case, (files, links, subs, why) in unlisted.items():
             with self.subTest(case):
                 self.commit_checkout(files, links, subs)
@@ -1171,7 +1194,7 @@ class MemberSkills(unittest.TestCase):
         # A SKILL.md too large to read, or a tree past the entry bound, is not skipped quietly: the checkout is not all listed, which refuses a
         # selection beside it. A name cannot pass for the note: a listed name never holds a slash.
         sha = self.commit_checkout({'.agents/skills/big/SKILL.md': '---\nname: fixture\n---\n' + 'x' * 64,
-                                    '.agents/skills/other/SKILL.md': '---\nname: .agents/skills: not all listed (forged)\n---\n'})
+                                    '.agents/skills/other/SKILL.md': '---\nname: ".agents/skills: not all listed (forged)"\n---\n'})
         self.assertEqual(MS.checkout_skills(str(self.repo), sha), (['.agents?skills: not all listed (forged)', 'big', 'fixture', 'other'], None))
         with mock.patch.object(MS, 'MAX_FILE', 80):
             self.assertEqual(MS.checkout_skills(str(self.repo), sha),
@@ -1680,29 +1703,72 @@ class MemberSkills(unittest.TestCase):
 
 
 class FrontMatterNames(unittest.TestCase):
-    """The name: values member_skills reads from a checkout's SKILL.md, in the forms a YAML reader takes for the key."""
+    """The name: values member_skills reads from a checkout's SKILL.md, and whether its front matter is in the plain subset the reader reads whole:
+    outside it the checkout's list is not complete, which refuses a selection beside it."""
 
-    def test_forms_of_the_name_key_and_value(self):
+    def test_plain_forms_of_the_name_key_and_value(self):
         for body, names in (
                 (b'---\nname: plain\ndescription: x\n---\n', ['plain']),
                 (b'\xef\xbb\xbf---\nname: marked\n---\n', ['marked']),
                 (b'---\r\n"name": quoted-key\r\n---\r\n', ['quoted-key']),
-                (b"---\n'name': 'it''s'\n---\n", ["it's"]),
-                (b'---\nname: "esc\\u0061ped"\n---\n', ['escaped']),
-                (b'---\n  description: x\n  name: indented\n---\n', ['indented']),
+                (b"---\n'name': 'single'\n---\n", ['single']),
+                (b'---\nname: "a \'quoted\' name" # a comment\n---\n', ["a 'quoted' name"]),
+                (b'---\nname   : spaced # a comment\n---\n', ['spaced']),
                 (b'---\nmetadata:\n  name: inner\nname: outer\n---\n', ['outer']),
-                (b'---\n{"name": "flow", "description": "x"}\n---\n', ['flow']),
-                (b"---\n{description: x, name: 'flow-plain'}\n---\n", ['flow-plain']),
-                (b'---\nname: !!str &a tagged # a comment\n---\n', ['tagged']),
-                (b'---\nname: >-\n  folded\n---\n', ['folded']),
-                (b'---\nname: |\n  literal\n---\n', ['literal']),
-                (b'---\nname:\n  next-line\n---\n', ['next-line']),
+                (b'---\ndescription: >\n  folded\n  text\nallowed-tools: [Read, Grep]\nname: after-a-fold\n---\n', ['after-a-fold']),
+                (b'---\ndescription: one\n  two\n# a comment\nname: after-a-comment\n---\n', ['after-a-comment']),
                 (b'---\nname: one\nname: two\n---\n', ['one', 'two']),
+                (b'---\nname:\n---\n', []),
                 (b'---\n# name: commented\n---\n', []),
                 (b'no front matter\nname: body\n', []),
-                (b'---\n---\nname: after\n', [])):
+                (b'---\n---\nname: after\n', []),
+                (b'\n\n---\nname: after-blank-lines\n---\n', ['after-blank-lines'])):
             with self.subTest(body=body):
-                self.assertEqual(MS._front_names(body), names)
+                self.assertEqual(MS._front_names(body), (names, True))
+
+    def test_front_matter_outside_the_plain_subset_fails_closed(self):
+        # each form of NOT_PLAIN gives the name fixture to a full YAML reader; the reader does not read it, it says the front matter is not plain
+        for case, text in NOT_PLAIN.items():
+            with self.subTest(case):
+                self.assertEqual(MS._front_names(text.encode()), ([], False))
+        for body in (b'---\n"name\\x00": x\n---\n',                         # an escape in a key, even one that is not name
+                     b"---\n'na''me': x\n---\n",                             # a doubled quote
+                     b"---\nname: 'it''s'\n---\n",
+                     b'---\nx: &b {name: fixture}\n<<: *b\n---\n',           # an anchor on any value, a merge of it
+                     b'---\nx: fixture\nname: *a\n---\n',
+                     b'---\nname: |\n  literal\n---\n',
+                     b'---\nname:\n  next-line\n---\n',
+                     b'---\nname: a: b\n---\n',                               # a plain value a colon would make a mapping
+                     b'---\nname: "unclosed\n---\n',
+                     b'---\n\tname: tab\n---\n',
+                     b'---\n- name: listed\n---\n',
+                     b'---\n...\nname: after-the-end\n---\n',
+                     b'---\n  ---\nname: x\n---\n',                            # a client that closes only on --- at the margin reads on
+                     b'----\nname: x\n----\n',
+                     b'--- {name: fixture}\n---\n'):
+            with self.subTest(body=body):
+                self.assertFalse(MS._front_names(body)[1])
+        # the names read before the front matter left the subset are kept; the closing line is exactly ---
+        self.assertEqual(MS._front_names(b'---\nname: first\n--- \nname: second\n---\n'), (['first'], False))
+
+    def test_the_reason_names_the_skill_whose_front_matter_is_not_plain(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            git = lambda *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True, text=True).stdout  # noqa: E731
+            git('init', '-q')
+            for path, text in (('.agents/skills/ok/SKILL.md', '---\nname: ok\n---\n'),
+                               ('.agents/skills/odd/SKILL.md', NOT_PLAIN['a merge key']),
+                               ('.agents/skills/twin/SKILL.md', NOT_PLAIN['a merge key'])):
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text(text)
+            git('add', '-A')
+            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'checkout')
+            sha = git('rev-parse', 'HEAD').strip()
+            self.assertEqual(MS.checkout_skills(str(repo), sha),
+                             (['odd', 'ok', 'twin'], '.agents/skills/odd/SKILL.md has front matter outside the plain subset'))
+            self.assertEqual(MS.prepared(None, str(repo), sha)['checkout'],
+                             ['.agents/skills: not all listed (.agents/skills/odd/SKILL.md has front matter outside the plain subset)',
+                              'odd', 'ok', 'twin'])
 
     def test_a_listed_name_is_one_line_without_a_separator_or_a_slash(self):
         self.assertEqual(MS._listed(' a,b/c\x00 '), 'a?b?c?')
