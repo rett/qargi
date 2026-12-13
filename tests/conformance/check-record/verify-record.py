@@ -1806,8 +1806,10 @@ def cmd_bootstrap(a, workdir):
     wanted = {'.check-record/' + n for n in TRUST_FILES}
     if sorted(p for _, _, _, p in changes) != sorted(wanted) \
             or not all(st == 'A' and old == '000000' and new in ('100644', '100755') for old, new, st, _ in changes):
-        return reject('item 2: the commit does not differ from its parent only by adding the three trust files (%s)'
-                      % ', '.join('%s %s' % (st, p) for _, _, st, p in changes))
+        # the path names are the subject's data, printed with ascii(): a newline in one would start a line of its own in the log (a runner's command)
+        return reject('item 2: the commit does not differ from its parent only by adding the three trust files (%s%s)'
+                      % (', '.join('%s %s' % (st, ascii(p)) for _, _, st, p in changes[:10]),
+                         ', and %d more' % (len(changes) - 10) if len(changes) > 10 else ''))
     try:
         Trust.from_rev(git, c, workdir)
     except TrustError as e:
