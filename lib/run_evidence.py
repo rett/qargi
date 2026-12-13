@@ -143,7 +143,9 @@ SAFE_REL = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*")
 PROBE_NAME = re.compile(r"qprobe-[a-z2-7]{24}")
 PROBE_PREFIX = "qprobe-"
 HEX64 = re.compile(r"[0-9a-f]{64}")
-PROBE_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?probe:\s*([^`\s]+)`?\s*$")
+# a probe: line: `probe: VALUE` alone on its line, as a list item or not, the line or the value in a code span (`probe: V` or probe: `V`);
+# a line that says more than that (prose around it, a second value) is none
+PROBE_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?probe:\s*`?([^`\s]+)`?\s*$")
 LISTED_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?listed:\s*(.*?)`?\s*$")
 VERDICT_LINE = re.compile(r"^verdict: (accept|revise)$")
 UNAVAILABLE = "unavailable"

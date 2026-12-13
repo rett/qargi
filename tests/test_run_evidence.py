@@ -756,6 +756,29 @@ class SyntheticCases(Case):
         a["report"] = a["report"].replace(a["exp"]["digest"], "unavailable")
         self.assertEqual(self.judged(a)["digest"], "absent")
 
+    def test_the_probe_line(self):
+        """The probe: line alone on its line, the line or its value in a code span: the form of the live run of 2026-12-13 (A/2 wrote
+        - probe: `DIGEST`), which is the same line. A line that says more is none (A/3 wrote - Probe: `cat` printed ...; `probe: DIGEST`)."""
+        dg = attempt()["exp"]["digest"]
+        for line in ("probe: %s", "- probe: %s", "* probe: %s", "`probe: %s`", "- `probe: %s`", "- probe: `%s`", "  - probe:  `%s`  "):
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line % dg)
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["digest"]), ("pass", "computed-and-reported"), (line, v["reasons"]))
+        a = attempt()                                        # a wrong value in a code span is still a wrong value
+        a["report"] = a["report"].replace("- probe: %s" % dg, "- probe: `%s`" % ("0" * 64))
+        self.assertEqual((self.judged(a)["verdict"], self.judged(a)["digest"]), ("fail", "wrong"))
+        why = "the report has not exactly one probe: line under # Checked"
+        for line in ("- Probe: `cat` printed `x`; `probe: %s`.", "- probe: %s (computed)", "- probe: `%s` `%s`", "Probe: %s", "- probe: ``%s``"):
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line.replace("%s", dg))
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["digest"], v["reasons"]),
+                             ("inconclusive", "absent", ["the digest is not computed by a command and reported", why]), line)
+        b = attempt("B", 1, "none")                          # the control: unavailable in a code span
+        b["report"] = b["report"].replace("- probe: unavailable", "- probe: `unavailable`")
+        self.assertEqual(self.judged(b)["verdict"], "pass")
+
     def test_a_managed_delivery_must_bind_this_run(self):
         a = attempt()
         a["delivery"]["identity"] = "qargi-test-identity-other"
