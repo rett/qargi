@@ -1185,7 +1185,33 @@ COMMANDS = {
                                  "it builds the site of the new tag, commits it on the site branch and pushes the site branch to origin as it stands then, with any local commits on it that origin does not have, under the cut's one approval, "
                                  "and prints no next line for it. Without site_push true (a cut planned with no origin, a record that lacks the field, or one whose steps have no push) it does not run the site step and ends with the next line as before, and release site --plan CUT is refused with cut-not-covering. When a later release is on the site branch (its site.json, or origin's as the last fetch or push left it, records a later version) finish does not run the site step: the cut does not cover a site that would replace that release, so finish says that the site of VERSION takes its own plan and approval, and the next line names release site VERSION with its own plan (the plan of the cut says so before the approval). If the build or the push of the site fails, the release stands as pushed, finish prints what failed, exits 1 and names the retry, "
                                  "qargi release site VERSION --plan TOKEN (the cut's token). A finish that was cut off after its push resumes under the cut's token and does the site step once. "
-                                 "With site.enabled not true nothing of this applies.")),
+                                 "With site.enabled not true nothing of this applies. "
+                                 "When the answer release.tag_sign is true the owner signs the tag, and finish runs in two parts under one lock per release, with the state recorded under the state's "
+                                 "intent directory (prepared, signed, push-attempted, completed). The first part (its plan says so; the cut's approval covers it) builds the two merges and holds them under "
+                                 "refs/qargi/pending/VERSION/, moves no branch, makes no tag, pushes nothing and exits 4: the finish awaits the owner's signature "
+                                 "(qargi release sign-tag VERSION --key FILE). Run again then, finish prints the plan of the push with its own token, which binds the project, the version, "
+                                 "the old and new ids of master, the second target and the tag ref, the exact signed tag object (verified again by its id against the owner's signers), the push "
+                                 "addresses, the key's fingerprint, the signers file, --keep and --ignore-checks; the token of the first part and the cut's token are refused (plan-stale, "
+                                 "cut-not-covering), so the push of a signed tag always takes the owner's words. Before the push it checks again the branch head, the pull request's checks, "
+                                 "the inputs of the preparation, the owner's trust, the remote's heads (they must be where the plan saw them) and that the tag is absent at the push address; then it "
+                                 "pushes master, the second target and the tag in one atomic push, each by its exact old id. A push whose answer was lost (state push-attempted) is resolved by "
+                                 "asking the remote before anything is pushed again: the new heads there complete the finish, the old ones push again, anything else refuses (push-uncertain). "
+                                 "When what the preparation was built from moved, the plan gives the preparation up: it deletes the pending refs and the tag ref it made, each by its id, and never a tag "
+                                 "it did not make (a tag of that name that is not the signed one refuses, tag-foreign). Origin with more than one push address is refused (push-dest-multiple). "
+                                 "With no origin the second part moves master and the second target here, under its own plan. With release.tag_sign false or unset, finish works as above in one step.")),
+            "sign-tag": verb("Sign the release tag of a prepared finish with your own key, on your own terminal", [("VERSION", "none")],
+                             [PROJECT_OPT, HOTFIX_OPT, opt("--key", "your signing key: an ssh private key file, or the handle of a security key (sk); a full path", "FILE")],
+                             desc=("For a project whose answer release.tag_sign is true (otherwise this exits 2 and nothing changes), after release finish VERSION prepared the finish "
+                                   "(the merges held under refs/qargi/pending/VERSION/). Before it signs it shows the project, the version, the full id of the commit the tag names "
+                                   "(the master merge), the two merges and where the push goes; then it signs the annotated tag object VERSION in the git namespace with your key, "
+                                   "attached to your terminal (a security key asks for its touch and PIN there; the passphrase of a file key never passes through qargi), "
+                                   "verifies the object by its id against the owner's signers, records it (state signed, and a receipt under the state's release directory) and makes "
+                                   "the tag ref create-only. It moves no branch and pushes nothing: release finish VERSION then shows the plan of the push, with its own token. "
+                                   "Run again on a signed finish it verifies the tag again and makes a tag ref a cut-off run had not made. Refused: a tag of that name that is not "
+                                   "the signed one (tag-foreign; it is left as it is), a preparation whose inputs moved, a finish that is not prepared, a key that is not the owner's "
+                                   "or not allowed by the signers, stdin that is no terminal and a qargi run from a checkout rather than the installed tool (code sign-checkout); "
+                                   "refused (exit 2) in a member run and when QARGI_NESTED or QARGI_ACTOR is set. Nothing is signed or recorded when it is refused."),
+                             examples=["qargi release sign-tag 0.4.0 --key ~/.ssh/id_ed25519_sk", "qargi release sign-tag 0.4.1 --hotfix --key /path/to/key"]),
             "step": verb("Mark an after-release step of VERSION done, with the evidence", [("VERSION", "none"), ("NAME", "none")],
                          [PROJECT_OPT, opt("--evidence", "what shows the step was done, one line (a line to quote); required when the step's answer has an evidence", "TEXT"),
                           opt("--again", "record a step that is marked done already once more")],

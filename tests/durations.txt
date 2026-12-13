@@ -254,3 +254,4 @@
 7 python3 tests/test_secret_scan.py
 57 bash tests/test_finish_secret_scan.sh
 17 bash tests/test_push_secret_scan.sh
+140 bash tests/test_release_tag_sign.sh
