@@ -252,8 +252,8 @@ grep -q "^MEMBERMARK=$RUN\$" "$tr" && ok "it carries the member mark QARGI_MEMBE
 $DA local verify "$RUN" >/dev/null 2>&1 && ok "verify passes after the run" || no "verify after run"
 # dispatch.json binds the run's transcript and report by hash; a run with no managed skills and no version_argv has neither a skills nor a client key
 { [ "$(jq -r .transcript_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$tr" | cut -c1-64)" ] && [ "$(jq -r .report_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$OUT/report.md" | cut -c1-64)" ] \
-  && [ "$(jq -r .catalog_settings "$RUN/dispatch.json")" = unset ] && [ "$(jq 'has("skills") or has("client")' "$RUN/dispatch.json")" = false ]; } \
-  && ok "dispatch.json holds the sha256 of the transcript and of the report, catalog_settings unset, and no skills or client key when none applies" || no "hashes: $(jq -c . "$RUN/dispatch.json")"
+  && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":"unset","omit_skill_descriptions":"unset"}' ] && [ "$(jq 'has("skills") or has("client")' "$RUN/dispatch.json")" = false ]; } \
+  && ok "dispatch.json holds the sha256 of the transcript and of the report, catalog_settings an object with both features unset, and no skills or client key when none applies" || no "hashes: $(jq -c . "$RUN/dispatch.json")"
 for what in transcript report.md; do
   cp -- "$OUT/$what" "$T/hash.keep"; echo changed-after-the-run >> "$OUT/$what"
   vout=$($DA local verify "$RUN" 2>&1); vrc=$?
@@ -273,13 +273,14 @@ out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && gr
 # a runtime that declares dispatch.version_argv: the client is asked once, on the executable the run starts, and dispatch.json records its first line and the path
 RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakever; prep "$T/r" wver; task
 out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
-{ [ "$rc" = 0 ] && [ "$(jq -cS .client "$RUN/dispatch.json")" = "$(jq -ncS --arg e "$(realpath "$T/bin/fakellm")" '{argv:["--version"],executable:$e,version:"fakellm 7.1 (fixture)"}')" ] \
+{ [ "$rc" = 0 ] && [ "$(jq -cS .client "$RUN/dispatch.json")" = "$(jq -ncS --arg e "$(realpath "$T/bin/fakellm")" --arg h "$(sha256sum < "$T/bin/fakellm" | cut -c1-64)" '{argv:["--version"],executable:$e,sha256:$h,version:"fakellm 7.1 (fixture)"}')" ] \
   && ! grep -q 'second line' "$RUN/dispatch.json" && grep -q '^ARG\[run\]' "$OUT/transcript" && ! grep -q '^ARG\[--version\]' "$OUT/transcript"; } \
-  && ok "version_argv: the client is asked its version once before the run and dispatch.json records the line and the executable (the transcript holds the run only)" || no "client version: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out $(cat "$T/err")"
+  && ok "version_argv: the client is asked its version once before the run and dispatch.json records the line, the executable and its sha256 (the transcript holds the run only)" || no "client version: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out $(cat "$T/err")"
 cp -- "$T/bin/fakellm" "$T/fakellm.keep"
 printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo broken >&2; exit 4; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
 out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
-{ [ "$rc" = 0 ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -c '.client | [.version, .reason]' "$RUN/dispatch.json")" = '[null,"exited with status 4"]' ]; } \
+{ [ "$rc" = 0 ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -c '.client | [.version, .reason]' "$RUN/dispatch.json")" = '[null,"exited with status 4"]' ] \
+  && [ "$(jq -r .client.sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$T/bin/fakellm" | cut -c1-64)" ]; } \
   && ok "a client that cannot say its version is recorded as version null with the reason, and the run goes on" || no "client version failure: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out"
 cp -- "$T/fakellm.keep" "$T/bin/fakellm"; chmod 755 "$T/bin/fakellm"; rm -f "$T/fakellm.keep"
 setprov fakecmd; RUN=$RUN0 OUT=$OUT0 CLONE=$CLONE0
@@ -1027,6 +1028,8 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(tomljson "$CFG" | jq -cS .)" = "$BASE" ] && [ "$(stat -c %a "$CFG")" = 600 ] \
   && [ "$(jq -cS .run_config "$RUN/dispatch.json")" = "$(jq -ncS --arg f "$CFG" --argjson b "$BASE" '{file:$f,role:"build",tools:[],baseline:$b}')" ]; } \
   && ok "and the run writes the baseline alone over what an earlier run or a member left there (no server, no trust entry)" || no "no mcp run: rc=$rc $out $(cat "$CFG")"
+[ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":"unset","omit_skill_descriptions":"unset"}' ] \
+  && ok "the shipped codex's run sets neither catalog feature: both are recorded unset" || no "codex catalog_settings: $(jq -c .catalog_settings "$RUN/dispatch.json")"
 NOMCP=$(settings "$CFG")
 jq -e '.approval_policy == "never" and .sandbox_workspace_write.network_access == false and .sandbox_workspace_write.exclude_slash_tmp == true
   and .web_search == "disabled" and .features.hooks == false and .features.apps == false and .features.plugins == false and .skills.bundled.enabled == false
@@ -1122,6 +1125,18 @@ out=$($DA local run "$RUN" --again 2>&1); rc=$?
 setprov fakecfg; prep "$T/r" mc6; task
 out=$($DA local run "$RUN" --dry-run 2>&1)
 { ! grep -q -- '--mcp-file' <<<"$(arg0 <<<"$out")" && grep -q '^RUN_CONFIG=none' <<<"$out" && ! grep -q '^RUN_CONFIG_BASELINE=' <<<"$out"; } && ok "and without a baseline or a tool for the role the flag is left out" || no "fakecfg none: $out"
+# catalog_settings reads what the run's configuration file sets (never the client): a baseline that sets one of the two features shows its value, in the
+# file's own format, and the other stays unset; the shipped codex's run sets neither
+mk fakecfgf "$(jq '.provider = "fakecfgf" | .dispatch.run_config.baseline = {features: {omit_skill_descriptions: true, other: 1}}' "$LIB/fakecfg/definition.json")"
+setprov fakecfgf; prep "$T/r" mc7; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":"unset","omit_skill_descriptions":true}' ]; } \
+  && ok "catalog_settings records the value a baseline set for one feature (json file) and unset for the other" || no "catalog_settings json: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+mk fakecfgt "$(jq '.provider = "fakecfgt" | .resources.mcp.format = "toml" | .dispatch.run_config.file = "mcp.toml" | .dispatch.run_config.baseline = {features: {compress_skill_paths: false}}' "$LIB/fakecfg/definition.json")"
+setprov fakecfgt; prep "$T/r" mc8; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":false,"omit_skill_descriptions":"unset"}' ] && grep -q '^compress_skill_paths = false' "$RUN/config/mcp.toml"; } \
+  && ok "catalog_settings reads a TOML configuration file too: a feature set to false is recorded as false, not unset" || no "catalog_settings toml: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json") $(cat "$RUN/config/mcp.toml" 2>&1)"
 rm -f "$T/bin/codex"
 # without the fake, the first codex on PATH is the stub of tests/hermetic.sh: a real codex installed on the machine never runs in a test
 out=$(codex exec 2>&1); rc=$?

@@ -882,8 +882,8 @@ class MemberSkills(unittest.TestCase):
         self.assertEqual(record['skills'], dict(destination=os.path.join(os.path.realpath(self.run), 'home/.fake/skills'),
                                                 manifest_sha256=self.ref()['sha256'], skills=[dict(name='fixture', approved=approved)]))
         self.assertEqual(self.digest(Path(self.store.path) / 'skills.json'), record['skills']['manifest_sha256'])
-        self.assertEqual(record['client'], dict(executable=os.path.realpath(exe), argv=['--version'], version='qfake 3.1.4 (fixture)'))
-        self.assertEqual(record['catalog_settings'], 'unset')
+        self.assertEqual(record['client'], dict(executable=os.path.realpath(exe), sha256=self.digest(exe), argv=['--version'], version='qfake 3.1.4 (fixture)'))
+        self.assertEqual(record['catalog_settings'], dict(omit_skill_descriptions='unset', compress_skill_paths='unset'))
         self.assertEqual(record['transcript_sha256'], self.digest(self.run / 'out/transcript'))
         self.assertEqual(record['report_sha256'], self.digest(self.run / 'out/report.md'))
         self.assertNotIn('Read the supporting reference', json.dumps(record))      # names and hashes, never a content
@@ -897,7 +897,7 @@ class MemberSkills(unittest.TestCase):
         record = self.dispatch_record()
         self.assertNotIn('skills', record)                       # absent, not an empty list
         self.assertNotIn('client', record)
-        self.assertEqual(record['catalog_settings'], 'unset')
+        self.assertEqual(record['catalog_settings'], dict(omit_skill_descriptions='unset', compress_skill_paths='unset'))
         self.assertEqual(record['transcript_sha256'], self.digest(self.run / 'out/transcript'))
 
     def test_a_client_that_cannot_tell_its_version_is_recorded_null_with_the_reason_and_the_run_goes_on(self):
@@ -915,6 +915,34 @@ class MemberSkills(unittest.TestCase):
                 self.assertEqual(record['client']['executable'], os.path.realpath(exe))
                 self.assertIn('skills', record)
                 self.cmd('local', 'verify', self.run)
+
+    def test_the_client_hash_is_of_the_file_before_it_is_started_and_the_catalog_settings_are_the_run_configurations(self):
+        self.configure()
+        self.pack('fixture')
+        exe = self.versioned()
+        before = self.digest(exe)
+        self.prepare('--role', 'review')
+        self.cmd('local', 'run', self.run)
+        self.assertEqual(self.dispatch_record()['client']['sha256'], before)
+        self.assertRegex(before, '^[0-9a-f]{64}$')
+        # a stub that is another file has another hash, so the field says which executable the run started
+        exe.write_text(exe.read_text() + '# another file\n')
+        self.prepare('--role', 'review')
+        self.cmd('local', 'run', self.run)
+        self.assertEqual(self.dispatch_record()['client']['sha256'], self.digest(exe))
+        self.assertNotEqual(self.digest(exe), before)
+        # the value a run configuration sets is recorded in place of unset, read from the file qargi writes (here TOML), the other feature stays unset
+        doc = self.definitions['cmdone']
+        doc['resources'] = {'mcp': {'file': 'mcp.toml', 'format': 'toml', 'root_pointer': '/mcp_servers', 'entry': {'url': '{url}'},
+                                    'permission_rule': 'mcp__{server}__{tool}', 'name_key': 'nonword-underscore', 'tool_lists': {'allow': '/enabled_tools'}}}
+        doc['dispatch']['run_config'] = {'in': 'run', 'file': 'config.toml', 'baseline': {'features': {'compress_skill_paths': True, 'apps': False}}}
+        self.install('cmdone', doc)
+        self.prepare('--role', 'review')
+        self.cmd('local', 'run', self.run)
+        record = self.dispatch_record()
+        self.assertEqual(record['catalog_settings'], dict(omit_skill_descriptions='unset', compress_skill_paths=True))
+        self.assertIn('compress_skill_paths = true', (self.run / 'config/config.toml').read_text())
+        self.cmd('local', 'verify', self.run)
 
     def prepare_task(self, *args, code=0):
         """local prepare with a task block (--task-file, --done true), which the run keeps as prepare wrote it: the output; the run on success."""
