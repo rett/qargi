@@ -137,6 +137,8 @@
 4 python3 tests/test_marshal_sign_unit.py
 1 python3 tests/test_owner_sig.py
 4 python3 tests/test_owner_sign.py
+2 python3 tests/test_owner_object.py
+87 python3 tests/test_owner_answers.py
 1 bash tests/test_tool_copy.sh
 16 shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh
 19 shellcheck -x -S warning tests/test_[a-l]*.sh
@@ -228,7 +230,7 @@
 4 python3 tests/test_gate_sandbox.py
 8 python3 tests/test_gate_refs.py
 26 python3 tests/test_check_record.py
-32 python3 tests/test_check_record_verifier.py
+88 python3 tests/test_check_record_verifier.py
 14 bash tests/test_gate.sh
 15 bash tests/test_check_record_conformance.sh C
 11 bash tests/test_check_record_conformance.sh D
@@ -243,7 +245,7 @@
 53 bash tests/test_check_record_conformance.sh Z
 30 bash tests/test_check_record_conformance.sh N
 68 bash tests/test_check_record_conformance.sh O
-4 bash tests/test_check_record_conformance.sh Y
+36 bash tests/test_check_record_conformance.sh Y
 26 bash tests/test_check_record_conformance.sh V
 45 bash tests/test_check_record_conformance.sh M
 9 bash tests/test_check_record_conformance.sh X
