@@ -3210,6 +3210,7 @@ for _area, _names, _words in (
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
     ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"), ("medium", "", "list show check lint"),
     ("capability", "", "list show"),
+    ("owner", "", "signers"),    # owner signers status only reads the signers file and writes nothing (its one subcommand; no key is asked for)
     ("artifact", "", "check"),
     ("generator", "", "list show lint"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
@@ -3246,7 +3247,7 @@ TOPICS = {
         "cloud and env that change stored configuration; local close, report, clean --discard, --applied, --stale and --orphans; review save and apply; discover search and show and packs outdated with --online, which reach outside hosts; packs check with --archive-unmanaged, which plans and makes a move of files out of a checkout; "
         "packs load, which writes the verified copies of the packs in the state.",
         "Allowed: the verbs that only read, local prepare, run, verify and clean RUN, local list, review check, feature status and verify, marshal check and status, role card, backlog list and graph, flow plan, history, suite status, plan show, "
-        "lead usage, provider notes and doctor. It is narrowed by feature: local prepare needs --base feature/<the label's feature>; a local or review verb that names a run is "
+        "lead usage, provider notes, owner signers status and doctor. It is narrowed by feature: local prepare needs --base feature/<the label's feature>; a local or review verb that names a run is "
         "refused when the run's base is another feature; a feature verb that names a feature is refused for another one. A coordinator may clean any run of its own feature, "
         "also one a stopped predecessor prepared (the narrowing is by feature, not by label). Where a verb that is narrowed by feature or run is given an option it does not declare, "
         "it is refused (exit 2): the verb may read the words after such an option differently than the narrowing does, so what it names could not be told. "
