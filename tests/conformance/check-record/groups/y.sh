@@ -10,7 +10,7 @@
 # The ci call passes --require-objects (rev 3 delta D4). Helper functions are named y_* and only used here.
 #
 # Y08 to Y28 are not in the frozen plan: they test the reference verifier's policy mode, `bootstrap --policy qargi-owner` (ERRATA.md
-# E2; Y25 to Y28 its pins, `--pins FILE`, E3), which CI runs on the commit that first establishes .check-record/. Item 3 there takes one fixed principal (check-record-test-owner),
+# E2; Y25 to Y28 its pins, `--pins FILE`, rev 3 D9), which CI runs on the commit that first establishes .check-record/. Item 3 there takes one fixed principal (check-record-test-owner),
 # the application ssh:qargi-owner, owner keys of three types (sk-ed25519 and sk-ecdsa with touch and PIN, flags 0x05; software
 # ssh-ed25519) and the strict grammar of the owner signers file. The sk signatures are made by skforge.py (test-only credentials derived
 # from public labels: no device, no private key in the repository); ssh-keygen authenticates them. The mode without --policy is the
@@ -113,7 +113,7 @@ y_accepted() {
   [ "$Y_RC" = 0 ] && grep -q "^bootstrap accepted signer=check-record-test-owner policy=qargi-owner $1" "$Y_OUT" ||
     fail "policy: not accepted as '$1' (exit $Y_RC): $(cr_tail "$Y_OUT")"
 }
-# y_pins LINE...: the pins file $FX/pins (ERRATA.md E3), one line each; with no LINE an empty file.
+# y_pins LINE...: the pins file $FX/pins (rev 3 D9), one line each; with no LINE an empty file.
 y_pins() {
   if [ $# -eq 0 ]; then : > "$FX/pins"; else printf '%s\n' "$@" > "$FX/pins"; fi || fail "cannot write the pins file"
 }
@@ -489,7 +489,7 @@ fx_Y24() {
   y_usage 'a pattern principal' "$@" --policy qargi-owner --principal 'check-record-*' --application ssh:qargi-owner
 }
 
-# ---- the pins of the policy (ERRATA.md E3) ------------------------------------------------------------------------------------------
+# ---- the pins of the policy (rev 3 D9) ------------------------------------------------------------------------------------------
 
 # Y25 a pinned commit after its key was retired: Y08's commit (keys/owner) with an empty pins file, and one of blank lines, is decided by
 # its signature (accepted, as without --pins). With the owner's line removed (the file lists another key) it is refused (sig-key), and

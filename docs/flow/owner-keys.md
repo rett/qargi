@@ -90,6 +90,8 @@ These checks are advisory. They stop a mistake (an unsigned tag, a tag signed by
 
 ## Pinning the bootstrap commit
 
+The pin is check-record spec revision 3, change D9, in the owner policy of the reference verifier (`bootstrap --policy qargi-owner --pins FILE`). The verifier cannot enforce the two operating rules below, so they are yours.
+
 `owner-trust` checks every commit that first adds `.check-record/` on every run, against the signers as they are now. A signature carries no trusted time, so once the key that signed the bootstrap is retired its signature no longer verifies, and every later run would fail. A pin prevents that. The repository variable `OWNER_BOOTSTRAP` lists bootstrap commits by their full ids, and a listed commit is accepted by its id (`bootstrap accepted pinned=ID`), whichever key signed it. It must still have one parent and add the three trust files and nothing else. A commit id is a hash of the commit's content, so no key, stolen or not, can make another commit pass by a pin.
 
 Pin right after the first green `owner-trust` run that verifies the bootstrap commit:
@@ -106,6 +108,11 @@ Pin right after the first green `owner-trust` run that verifies the bootstrap co
 4. The new run shows `bootstrap accepted pinned=ID` for that transition, `pins-check: ok: 1 pinned bootstrap commit(s)` and no notice.
 
 The variable reaches the workflow through `env:` only and is read as data, never run. Unset or empty means no pins, and blank lines are ignored. Any other line that is not a full commit id of the repository's object format (40 lower-case hex digits, 64 in a sha256 repository) fails every run with `pins-check`: an abbreviated id, a comment, a pattern or white space around the id. Only the repository's admins can edit it, the same people as `OWNER_SIGNERS`. Whoever can edit one could already list a key of their own, so a pin gives no one more than they have. Like the rest of `owner-trust` it is advisory.
+
+Operating rules (D9):
+
+- **(a) Pin only after a green run.** A pin is added only after a green `owner-trust` run that verified that exact commit by its signature (`bootstrap accepted signer=...`, with the notice naming its id). The workflow proposes the id in that notice and never writes `OWNER_BOOTSTRAP` itself; only a repository admin does, by hand.
+- **(b) Review each pin after a suspected compromise.** Every pin is reviewed one by one ([below](#after-a-suspected-compromise)). The key that signed a pinned commit is read from the commit's own signature, which stays in the commit, so nothing but the id is kept beside the pin. A pin is removed by deleting its line from `OWNER_BOOTSTRAP`. From then on `owner-trust` is red for that commit, until you sign a new bootstrap commit or pin it again.
 
 ## Retiring a key
 
@@ -127,14 +134,27 @@ git --no-replace-objects show ID:.check-record/allowed_signers
 git --no-replace-objects branch -r --contains ID
 ```
 
+To read which key signed the commit, take the key from the commit's own signature (it stays in the commit, so no signers file is needed) and compare its fingerprint with those of the keys you know (`ssh-keygen -l -f KEYFILE`, one key each):
+
+```
+D=$(mktemp -d)
+git --no-replace-objects cat-file commit ID > "$D/commit"
+sed -n '/^gpgsig /,/^ -----END SSH SIGNATURE-----/{s/^gpgsig //;s/^ //;p}' "$D/commit" > "$D/sig"
+awk '/^gpgsig /{s=1;next} s&&/^ /{next} {s=0;print}' "$D/commit" > "$D/payload"
+ssh-keygen -Y check-novalidate -n git -s "$D/sig" < "$D/payload"
+```
+
+The last command prints `Good "git" signature with ... key SHA256:...`, the fingerprint of the key that signed ID.
+
 Keep the ID only when all of these hold:
 
+- the key that signed it is one of yours (the fingerprint above), or you know why another key signed it;
 - it has one parent, and its only changes are the three added files `.check-record/allowed_signers`, `sandbox_profiles` and `envs`;
 - its author, date and message are those of the bootstrap you made;
 - `allowed_signers` lists only keys you know (the marshal's and the gate's);
 - it is on the branches where you put it.
 
-Then set `OWNER_BOOTSTRAP` to the ids you kept (`gh variable set`, as above) and run `owner-trust` by hand. A transition whose pin you dropped fails from then on. That commit is still in the history of the branch, and the failing run is the sign that it needs looking into; the check does not remove it.
+Then set `OWNER_BOOTSTRAP` to the ids you kept (`gh variable set`, as above; a pin is removed by deleting its line) and run `owner-trust` by hand. A transition whose pin you dropped fails from then on, until you sign a new bootstrap commit or pin it again. That commit is still in the history of the branch, and the failing run is the sign that it needs looking into; the check does not remove it.
 
 ## Losing the keys
 

@@ -18,7 +18,7 @@
 # stays valid after the key that signed it is retired (docs/flow/owner-keys.md). A workflow passes it through `env:` only, as
 # OWNER_SIGNERS. ot_pins writes it, as data, to a fresh file of its own under RUNNER_TEMP and refuses it (pins-check, exit 1) when a line
 # is anything but a full commit id of that format: an abbreviated id, an id of the other format, a pattern, a comment, white space around
-# an id, a CR line end. The verifier reads the same rules again (verify-record.py bootstrap --pins, ERRATA.md E3).
+# an id, a CR line end. The verifier reads the same rules again (verify-record.py bootstrap --pins, rev 3 D9).
 #
 # What these checks are: advisory. They stop a mistake (an unsigned tag, a tag or bootstrap commit signed by another key) before a
 # release is published or a trust set is relied on; they do not stop someone who can already write a tag or the protected branches,
