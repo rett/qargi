@@ -137,6 +137,19 @@ class TheCatalogue(unittest.TestCase):
         with self.assertRaises(R.Defect, msg="a reason that is not in the enum is a defect of the caller"):
             R.render(real(), "project-id-change", [("name", "acme"), ("why", "somewhere-else")])
 
+    def test_it_holds_the_two_codes_of_a_push_request_as_planned_codes_of_rule_R107(self):
+        """lead-seat R107: a refused push request is push-refused (a door refusal, exit 1, a row of R70); one whose remote the relay could not
+        ask is push-remote-unreachable, exit 3, a refusal a retry may cure, in a class of its own so that the door's codes stay the rows of R70."""
+        codes = real()["codes"]
+        self.assertEqual({c: (codes[c]["class"], codes[c]["exit"], codes[c]["status"]) for c in ("push-refused", "push-remote-unreachable")},
+                         {"push-refused": ("seat-door", 1, "planned"), "push-remote-unreachable": ("seat-push", 3, "planned")})
+        for c in ("push-refused", "push-remote-unreachable"):
+            with self.subTest(code=c):
+                self.assertIn("(R107)", codes[c]["rule"])
+        self.assertEqual(codes["push-refused"]["fields"], {"verb": "verb", "relay_code": "label", "checks": "label-list"})
+        self.assertEqual([c for c, e in codes.items() if e["class"] == "seat-push"], ["push-remote-unreachable"])
+        self.assertEqual(R.CLASS_EXITS["seat-push"], 3)
+
     def test_the_key_refusal_names_the_principal_and_the_key_file(self):
         e = real()["codes"]["marshal-key-old"]
         self.assertEqual(e["fields"], {"principal": "name", "keyfile": "path"})
@@ -158,6 +171,7 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual(R.check_catalogue(demo()), [])
         self.assertEqual(R.check_catalogue(demo(**{"class": "methodology", "exit": 2})), [], "a methodology code exits 2")
         self.assertEqual(R.check_catalogue(demo(**{"class": "marshal-remote", "exit": 3})), [], "a marshal-remote code exits 3")
+        self.assertEqual(R.check_catalogue(demo(**{"class": "seat-push", "exit": 3})), [], "a seat-push code exits 3")
         self.assertEqual(R.check_catalogue(demo(**{"class": "marshal", "exit": 1})), [], "a marshal code exits 1")
         cases = {
             "an unknown placeholder": demo(message="{nowhere}"),
@@ -166,6 +180,7 @@ class TheCatalogue(unittest.TestCase):
             "an exit 3 in a class that exits 1": demo(exit=3),
             "a marshal code that exits 3": demo(**{"class": "marshal", "exit": 3}),
             "a marshal-remote code that exits 1": demo(**{"class": "marshal-remote"}),
+            "a seat-push code that exits 1": demo(**{"class": "seat-push"}),
             "an exit that is a float": demo(exit=1.0),
             "an exit that is a boolean": demo(exit=True),
             "a seat-gate code that exits 1": demo(**{"class": "seat-gate"}),

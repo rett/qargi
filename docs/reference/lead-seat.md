@@ -756,11 +756,11 @@ table says and prints the line of R65.
 | `caretaker-not-vacant` | a caretaker order while a lead holds the seat (R75) |
 | `host-in-sandbox` | `qargi host` that R33 refuses: a variable that names a root is set and the test switch of R103 does not lift that, or the run is a dev run, the outside proof fails, no seated project is there to prove against, or the audit line cannot be appended |
 | `member-sandbox-off` | raised by member dispatch; its rule is not part of this page |
+| `push-refused` | the result of a verb's push request is `refused` (R106, R107) |
 
-One more exit-1 code comes with the push request: `push-refused`, which a verb prints when the
-result of its push request is `refused` (R106, R107). It joins this table in the change that adds
-it to the catalogue of refusals, `lib/refusals.json`, whose lint compares the codes of its class
-`seat-door` with the rows of this table.
+The code of the push request that exits 3, `push-remote-unreachable` (R107), is in the catalogue of
+refusals, `lib/refusals.json`, in the class `seat-push`: the lint of the catalogue compares the
+codes of the class `seat-door` with the rows of this table, which are the exit-1 codes.
 
 Refusal: as the table says, exit 1.
 

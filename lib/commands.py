@@ -3357,7 +3357,7 @@ TOPICS = {
         "the fields its message fills, the message, and the next step for a lead and for the owner's own session.",
         "The object of the line is a document of the kind qargi-refusal (qargi help json qargi-refusal): it carries schema and kind beside the code, and the number after qargi-refusal/ is its schema. "
         "The exit status of the process is the exit of the code, and it is one of four: 1 (a refusal), 2 (a guard's deny, or a verb that does not apply to the project or a removal that something holds back), "
-        "3 (a refusal that a retry may cure: the remote of the shared records could not be asked, class marshal-remote) and 77 (a refusal of the lead seat). A refusal of a verb that prints a JSON document leaves standard output empty.",
+        "3 (a refusal that a retry may cure: the remote of the shared records could not be asked, class marshal-remote, or the relay could not ask the remote of a managed lead's push request, class seat-push) and 77 (a refusal of the lead seat). A refusal of a verb that prints a JSON document leaves standard output empty.",
         "A code is live when a verb raises it, planned when it is written down before a verb raises it (so that it is reviewed early) and withdrawn when it is no longer raised; a code is never reused. "
         "The guard's refusals carry the code in front of their sentence. A note, 'qargi: note [CODE] ...', names a rule that will apply later and changes no exit status. "
         "docs/reference/refusals.md is the page of the catalogue, generated from it."]),
