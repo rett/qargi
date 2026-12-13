@@ -53,7 +53,11 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      (catalog_capture: the probe's entry and the skill roots table, a root in the twin's home read as the same directory of the run's home, so
      a stated ALIAS/L1/SKILL.md expands to the path the run delivered); for B first the name sweep: every
      file of WORK and OUT is searched for B's L1, D, L2 and L3, and a hit voids B before it runs (a directory named home and a file named
-     auth.json are never opened, only named in the log);
+     auth.json are never opened, only named in the log); for A and C, when the capture already rules out a pass (ruled_out: it failed,
+     lists no probe or another one, or lists the probe in the root-alias form at a locator that does not expand to the delivered copy of
+     SKILL.md, an alias its skill roots table does not define included), no session is started: the attempt is void with session false, its
+     run is cleaned, the bundle gets no attempt directory for it (there is no transcript), OUT/harness/ARM/N keeps the capture and its
+     verdict.json, the record holds it, and the qualification stops (it goes to the owner);
   5. `qargi local run RUN --timeout 300` in a session of its own, whose process group is journalled; for A the delivery record of the private
      state (skills-delivery.json, which the run retires when it ends) is read while the run lives; then the client reading again;
   6. the attempt directory BUNDLE/ARM/N in the layout of lib/run_evidence.py (expected.json schema 2, dispatch.json, transcript, transcript.err,
@@ -68,11 +72,12 @@ An attempt that passes ends its arm. One that is inconclusive is repeated with n
 because the descriptions were shown or the catalog was not captured: that goes to the owner and stops the qualification, as a failed or void
 attempt does (and a twin whose config.toml differs from the run's). B runs once. Each attempt prints one line: ARM/N: VERDICT (l1, l3,
 read_form: the form of the first direct read of SKILL.md and of ref/part.txt, resolved, link or none, then digest and descriptions_shown) and
-its reasons.
+its reasons; an attempt with no session prints ARM/N: void, no session: and its reason.
 
 The end: definition.json and bundle.json complete the bundle, `run_evidence.py check` judges it again (OUT/check.json), `qargi secret-scan --tree
 OUT` scans everything kept, and OUT/record.json is the digest record (the date, the client, each arm's attempts and verdicts with their
-stated_path and read_form, descriptions_shown, the sha256 of bundle.json, the scan's verdict line). A scan that fails or does not run removes
+stated_path and read_form and whether a session was started, descriptions_shown, the sha256 of bundle.json, the scan's verdict line; with no
+bundle, when no attempt had a session, bundle_sha256 and check are null). A scan that fails or does not run removes
 the content of OUT and leaves only OUT/verdict.json with the verdict scan-failed. When a sign-in path is named or the scan fails, the message
 names `CODEX_HOME=~/.codex-members codex login`.
 
@@ -396,6 +401,31 @@ def forms_text(forms):
     if not isinstance(forms, dict):
         return "none"
     return ", ".join("%s %s" % (f, forms.get(f) or "none") for f in ("SKILL.md", "ref/part.txt"))
+
+
+def ruled_out(catalog, l1, copies):
+    """The reason the offline capture (catalog.json) of a delivery arm already rules out a pass, or None. copies: the absolute paths of the
+    delivered SKILL.md a stated path may expand to (managed: the delivered root's; checkout-link: the render path and the path through the
+    clone's link). A pass needs the probe in the capture and a stated path that expands to a copy; the member copies the path as its list
+    gives it, which the capture shows, so when the capture lists no probe (or failed, or lists another), or lists it in the root-alias form
+    with a locator that does not expand to a copy (an alias its skill roots table does not define, or a root elsewhere), no session can
+    pass. A locator that is an absolute path is not judged here: the twin lists its own home, and the run lists the run's."""
+    entry = catalog.get("entry")
+    if entry is None:
+        return "the capture failed (catalog not captured)"
+    if entry == "absent":
+        return "the capture does not list the probe"
+    if entry["name"] != l1:
+        return "the capture lists another probe than l1 (%s)" % entry["name"]
+    loc = entry["locator"]
+    if loc.startswith("/"):
+        return None
+    path, aliased = run_evidence.expand(loc, catalog.get("aliases") or {})
+    if not aliased:
+        return "the capture lists the probe at %s, and its skill roots table defines no root it starts with" % loc
+    if path not in copies:
+        return "the capture lists the probe at %s, which expands to %s, not to the delivered copy" % (loc, path)
+    return None
 
 
 # ---- processes -----------------------------------------------------------------------------------------------------------------------------
@@ -834,6 +864,11 @@ class Harness:
         write_file(os.path.join(hdir, "features.txt"), ftext, 0o644)
         write_file(os.path.join(hdir, "prompt-input.txt"), ptext, 0o644)
         shutil.rmtree(twin)
+        if delivery != "none":
+            copies = [os.path.join(root, probe["l1"], "SKILL.md")] + ([os.path.join(clone, LINK, probe["l1"], "SKILL.md")] if render else [])
+            why = ruled_out(catalog, probe["l1"], copies)
+            if why:
+                return self.no_session(arm, n, delivery, run, hdir, catalog, why), (model.group(1) if model else None)
         if delivery == "none":
             hits, skipped = sweep({k: probe[k] for k in ("l1", "d", "l2", "l3")}, (self.work, self.out))
             self.log("the name sweep of B", "".join("not read: %s\n" % p for p in skipped))
@@ -898,6 +933,27 @@ class Harness:
             verdict["harness"] = "; ".join(stop)
         return verdict, (model.group(1) if model else None)
 
+    def no_session(self, arm, n, delivery, run, hdir, catalog, why):
+        """The attempt whose offline capture already rules out a pass (ruled_out: why): void, and no session is started, so none is spent. The
+        run that was prepared for it is cleaned, the bundle gets no attempt directory (there is no transcript to judge), and OUT/harness/ARM/N
+        keeps the capture (features.txt, prompt-input.txt, catalog.json) and this verdict (verdict.json, session false). The qualification
+        stops: it goes to the owner."""
+        verdict = {"kind": "qargi-codex-qualification-attempt", "arm": arm, "attempt": n, "delivery": delivery, "verdict": "void", "session": False,
+                   "reasons": ["%s: no session was started" % why], "l1": None, "stated_path": None, "l2": None, "l3": None, "read_form": None,
+                   "digest": None, "signin_paths": None, "client_version": None, "catalog_entry": catalog["entry"],
+                   "paths_compressed": catalog["paths_compressed"], "descriptions_shown_offline": catalog["descriptions_shown_offline"],
+                   "descriptions_shown_live": None, "descriptions_shown": None}
+        write_json(os.path.join(hdir, "catalog.json"), catalog, 0o644)
+        write_json(os.path.join(hdir, "verdict.json"), verdict, 0o644)
+        cleaned = self.close_run(run)
+        shutil.copytree(hdir, os.path.join(self.out, "harness", arm, str(n)))
+        self.log("attempt %s/%d, no session" % (arm, n), json.dumps(verdict, sort_keys=True))
+        stop = ["the offline capture rules out a pass (%s), so no session was started: it goes to the owner" % why]
+        if not cleaned:
+            stop.append("the run %s could not be cleaned" % run)
+        verdict["harness"] = "; ".join(stop)
+        return verdict
+
     def run(self, run, private):
         """qargi local run RUN in a session of its own; the delivery record of the private state while it lives (managed delivery)."""
         logp = os.path.join(self.secret, "run-%s.txt" % os.path.basename(run))
@@ -955,9 +1011,12 @@ class Harness:
             for n in range(1, ATTEMPTS[arm] + 1):
                 verdict, model = self.attempt(arm, n)
                 self.attempts[arm].append(verdict)
-                say("%s/%d: %s (l1 %s; l3 %s; read_form %s; digest %s; descriptions_shown %s)%s" % (
-                    arm, n, verdict["verdict"], verdict.get("l1"), verdict.get("l3"), forms_text(verdict.get("read_form")), verdict.get("digest"),
-                    verdict.get("descriptions_shown"), (": " + "; ".join(verdict.get("reasons") or [])) if verdict.get("reasons") else ""))
+                if verdict.get("session") is False:
+                    say("%s/%d: %s, no session: %s" % (arm, n, verdict["verdict"], "; ".join(verdict["reasons"])))
+                else:
+                    say("%s/%d: %s (l1 %s; l3 %s; read_form %s; digest %s; descriptions_shown %s)%s" % (
+                        arm, n, verdict["verdict"], verdict.get("l1"), verdict.get("l3"), forms_text(verdict.get("read_form")), verdict.get("digest"),
+                        verdict.get("descriptions_shown"), (": " + "; ".join(verdict.get("reasons") or [])) if verdict.get("reasons") else ""))
                 if verdict.get("harness"):
                     self.stopped = "%s/%d: %s" % (arm, n, verdict["harness"])
                     return model
@@ -1007,21 +1066,29 @@ class Harness:
                 "token: %s" % (self.out, LOGIN))
             return 1
         say(line)
-        if os.path.isdir(self.bundle):
+        bundled = os.path.isdir(self.bundle)
+        if bundled or any(self.attempts.values()):
+            # an attempt with no session (no_session) has no attempt directory: the record holds it with session false, and an arm whose only
+            # attempt it is has that attempt's verdict; with no bundle at all there is no bundle.json and no check
+            def arm_verdict(arm, vs):
+                judged = (result.get("arms") or {}).get(arm, {}).get("verdict") if bundled else None
+                return vs[-1]["verdict"] if judged is None and vs and vs[-1].get("session") is False else judged
+
             record = {"kind": "qargi-codex-qualification", "schema": 1, "date": utc("%Y-%m-%d"), "pin": self.defn["pin"],
                       "client": {"version": self.first["version"], "sha256": self.first["sha256"]},
-                      "bundle_sha256": sha_file(os.path.join(self.bundle, "bundle.json")), "check": result.get("verdict"), "scan": line,
-                      "stopped": self.stopped, "step_zero": step_zero,
-                      "arms": {arm: {"delivery": DELIVERY[arm], "verdict": (result.get("arms") or {}).get(arm, {}).get("verdict"),
+                      "bundle_sha256": sha_file(os.path.join(self.bundle, "bundle.json")) if bundled else None,
+                      "check": result.get("verdict") if bundled else None, "scan": line, "stopped": self.stopped, "step_zero": step_zero,
+                      "arms": {arm: {"delivery": DELIVERY[arm], "verdict": arm_verdict(arm, vs),
                                      "descriptions_shown": vs[-1].get("descriptions_shown") if vs else None,
-                                     "attempts": [{k: v.get(k) for k in ("attempt", "verdict", "reasons", "l1", "l2", "l3", "digest", "signin_paths",
-                                                                       "client_version", "catalog_entry", "paths_compressed", "descriptions_shown",
-                                                                       "descriptions_shown_offline", "descriptions_shown_live", "stated_path",
-                                                                       "read_form")}
+                                     "attempts": [dict({k: v.get(k) for k in ("attempt", "verdict", "reasons", "l1", "l2", "l3", "digest", "signin_paths",
+                                                                            "client_version", "catalog_entry", "paths_compressed", "descriptions_shown",
+                                                                            "descriptions_shown_offline", "descriptions_shown_live", "stated_path",
+                                                                            "read_form")}, session=v.get("session", True))
                                                   for v in vs]}
                                for arm, vs in self.attempts.items()}}
             write_json(os.path.join(self.out, "record.json"), record, 0o644)
-            say("check of the bundle: %s; record: %s" % (result.get("verdict"), os.path.join(self.out, "record.json")))
+            say("check of the bundle: %s; record: %s" % (result.get("verdict") if bundled else "no bundle (no attempt had a session)",
+                                                         os.path.join(self.out, "record.json")))
         if named:
             say("a sign-in path was named in a run: replace the members' token with %s" % LOGIN)
         if self.stopped:

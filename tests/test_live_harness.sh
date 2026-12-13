@@ -16,7 +16,8 @@
 # digest with a command and reports it, as JSON lines of the shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json
 # beside it: version, describe, hold (exec waits until a file release appears, having written its pid to held), selfupdate (exec changes the
 # stub's own file), rewrite_config (exec changes the run's config.toml, so the twin is not the run's), ignore_sandbox_mode (sandbox runs CMD
-# without the read-only policy -c sandbox_mode gives, as a client that does not honour the key would) and checkout_paths: how a checkout skill
+# without the read-only policy -c sandbox_mode gives, as a client that does not honour the key would), capture (an attempt's capture, made in
+# the run's clone, lists no skill: absent, or no skill roots table: no_roots; step zero's is unchanged) and checkout_paths: how a checkout skill
 # is listed, resolved (the default: the render path the link resolves to) or link (through the clone's .agents/skills). Which form the real
 # client lists is not confirmed, and lib/run_evidence.py counts a direct read of a checkout skill in either (read_form resolved or link), so
 # both run end to end: the whole qualification with the render path, and arm C again with the link; step zero runs with each, to see the
@@ -30,7 +31,8 @@
 # read_form in its line and the record; arm C with the checkout skill listed through the link passes, its stated path and both reads in link
 # form; descriptions shown
 # stop it after one attempt; a client that changes during a run voids the attempt; a twin whose config.toml is not the run's leaves no
-# catalog.json in the bundle and stops it; a scan that fails leaves only the stub verdict; a run that
+# catalog.json in the bundle and stops it; a capture that rules out a pass (A: no skill roots table; C: no probe listed) starts no session,
+# is void with session false and stops it; a scan that fails leaves only the stub verdict; a run that
 # cannot be cleaned stops the qualification after its attempt; the name sweep opens no home directory and no auth.json; a harness killed during
 # a run is cleaned up by --recover, which removes nothing a journal names unless the harness made it; the runner's group is signalled only while
 # its leader has the journalled start token.
@@ -114,9 +116,13 @@ if argv[:2] == ["debug", "prompt-input"]:
     items = [{"type": "message", "role": "developer",
               "content": [{"type": "input_text", "text": "<permissions instructions>approval policy never</permissions instructions>"}]}]
     roots, found = skills(os.environ["CODEX_HOME"], os.getcwd())
-    if found:
+    # capture: an attempt's capture (its twin runs in the run's clone; step zero's runs in its checkout) lists no skill (absent) or no
+    # skill roots table (no_roots), so that the harness sees a capture that rules out a pass
+    capture = CONF.get("capture") if os.path.basename(os.getcwd()) == "clone" else None
+    if found and capture != "absent":
+        table = "" if capture == "no_roots" else "### Skill roots\n" + "".join("- `%s` = `%s`\n" % r for r in roots)
         text = ("<skills_instructions>\n## Skills\nEach entry includes a name and a short path that can be expanded into an absolute path using the "
-                "skill roots table.\n### Skill roots\n" + "".join("- `%s` = `%s`\n" % r for r in roots) + "### Available skills\n"
+                "skill roots table.\n" + table + "### Available skills\n"
                 + "".join("- %s: %s(file: %s)\n" % (name, desc + " " if CONF.get("describe") else "", short) for name, desc, short, _ in found)
                 + "</skills_instructions>")
         items.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]})
@@ -435,6 +441,50 @@ check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
   && jq -e '.stopped | contains("config.toml is not the run")' "$OUT/record.json" >/dev/null; } \
   && ok "a twin unlike the run: no catalog.json in the bundle, which alone judges B/1 inconclusive; the capture kept beside it; stopped (exit 1)" \
   || no "twin mismatch: rc=$rc $out $check $(ls "$B/B/1" "$OUT/harness/B/1" 2>&1)"
+
+# --- a capture that already rules out a pass: no session is started. A: the capture lists the probe as r0/... with no skill roots table, so
+# its alias expands to nothing; C: the capture does not list the probe. Each attempt is void with session false, its run cleaned, its capture
+# and verdict kept in OUT/harness, held by the record; no bundle, the qualification stops after one attempt (exit 1)
+for case in 'A|no_roots|the capture lists the probe at r0/qprobe-[a-z2-7]*/SKILL.md, and its skill roots table defines no root it starts with' \
+            'C|absent|the capture does not list the probe'; do
+  arm=${case%%|*}; rest=${case#*|}; capture=${rest%%|*}; why=${rest#*|}
+  mkstub "{\"capture\": \"$capture\"}"
+  out=$(QA "$H" --arm "$arm" --disk "$T/d12$arm" --shm "$HID" 2>&1); rc=$?
+  OUT=$(value OUT "$out"); WORK=$(value WORK "$out")
+  { [ "$rc" = 1 ] && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$OUT/bundle" ] && [ ! -e "$OUT/harness/$arm/2" ] \
+    && grep -qE "^$arm/1: void, no session: $why: no session was started$" <<<"$out" \
+    && grep -qE "^stopped: $arm/1: the offline capture rules out a pass \($why\), so no session was started: it goes to the owner$" <<<"$out" \
+    && [ -f "$OUT/harness/$arm/1/catalog.json" ] && [ -f "$OUT/harness/$arm/1/prompt-input.txt" ] \
+    && jq -e '.verdict == "void" and .session == false and (.reasons | length) == 1' "$OUT/harness/$arm/1/verdict.json" >/dev/null \
+    && jq -e --arg a "$arm" '.bundle_sha256 == null and .check == null and (.scan | startswith("secret-scan pass")) and (.arms | keys) == [$a]
+        and .arms[$a].verdict == "void" and (.arms[$a].attempts | length) == 1 and .arms[$a].attempts[0].session == false
+        and (.stopped | contains("no session was started"))' "$OUT/record.json" >/dev/null \
+    && [ "$(lists "$WORK")" = '[]' ] && [ -z "$(ls "$HID")" ] && [ "$(ls "$WORK")" = "$(printf 'journal.jsonl\nstate')" ]; } \
+    && ok "a capture that rules out a pass ($arm, $capture): void with no session (no exec), the run cleaned, capture and verdict kept, the record holds it, stopped (exit 1)" \
+    || no "no session ($arm, $capture): rc=$rc $out $(calls | grep -c exec) $(cat "$OUT/record.json" 2>&1)"
+done
+
+# the rule itself, for each capture: only a capture that lists l1 at a locator that expands to a delivered copy (or at an absolute path, which
+# the twin lists in its own home) lets a session start
+got=$(python3 -I -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import codex_qualify as q
+l1, copies = "qprobe-" + "a" * 24, ["/w/run/home/.codex/skills/qprobe-" + "a" * 24 + "/SKILL.md", "/w/run/clone/.agents/skills/qprobe-" + "a" * 24 + "/SKILL.md"]
+def cap(entry, aliases=None):
+    return {"entry": entry, "aliases": aliases or {}}
+cases = {"failed": cap(None), "absent": cap("absent"), "other": cap({"name": "qprobe-" + "b" * 24, "locator": "r0/x/SKILL.md"}, {"r0": "/w"}),
+         "no_alias": cap({"name": l1, "locator": "r0/%s/SKILL.md" % l1}), "elsewhere": cap({"name": l1, "locator": "r0/%s/SKILL.md" % l1}, {"r0": "/w/twin/skills"}),
+         "home": cap({"name": l1, "locator": "r0/%s/SKILL.md" % l1}, {"r0": "/w/run/home/.codex/skills"}),
+         "link": cap({"name": l1, "locator": "r1/%s/SKILL.md" % l1}, {"r1": "/w/run/clone/.agents/skills"}),
+         "absolute": cap({"name": l1, "locator": "/w/twin/home/.codex/skills/%s/SKILL.md" % l1})}
+print(json.dumps({k: q.ruled_out(c, l1, copies) for k, c in cases.items()}))' "$TOOL/tests/live" 2>&1)
+jq -e '.home == null and .link == null and .absolute == null and .failed == "the capture failed (catalog not captured)"
+    and .absent == "the capture does not list the probe" and (.other | startswith("the capture lists another probe than l1"))
+    and (.no_alias | endswith("its skill roots table defines no root it starts with"))
+    and (.elsewhere | contains("which expands to /w/twin/skills/")) and (.elsewhere | endswith("not to the delivered copy"))' <<<"$got" >/dev/null \
+  && ok "ruled_out: a failed capture, no probe, another probe, an undefined alias and a root elsewhere rule out a pass; a delivered copy or an absolute path does not" \
+  || no "ruled_out: $got"
 
 # --- a scan that fails: the content of the result is removed and only the stub verdict stays
 mkstub
