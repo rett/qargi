@@ -275,7 +275,7 @@ class SyntheticCases(Case):
                          (PIN, False, "not-stated", "no", False))
         self.assertEqual(v["catalog_entry"], a["catalog"]["entry"])
         self.assertEqual(v["client"], a["client"])
-        self.assertEqual(PIN, "0.177.3")
+        self.assertEqual(PIN, "0.177.4")
 
     def test_02_wrong_source_output_is_not_a_read(self):
         """The delivered path named in a comment, the text printed from another file: the output is right, the source is not."""
@@ -804,7 +804,7 @@ class TheRule(Case):
         d = self.definition()
         self.assertEqual(E.evidence_rule(d), d["dispatch"]["output"]["commands"])
         self.assertEqual(sorted(E.evidence_rule(d)), ["command", "exit", "messages", "note", "output", "select", "status", "wrapper"])
-        self.assertEqual(E.evidence_of(d), {"rule": d["dispatch"]["output"]["commands"], "pin": "0.177.3"})
+        self.assertEqual(E.evidence_of(d), {"rule": d["dispatch"]["output"]["commands"], "pin": "0.177.4"})
 
     def test_a_malformed_rule_is_refused_naming_the_key(self):
         for key, value, named in (("select", {}, "select"), ("select", {"type": "item.completed"}, "select"),
@@ -851,8 +851,8 @@ class TheRule(Case):
     def test_a_missing_or_malformed_pin_is_refused_naming_the_key(self):
         for change, needle in ((lambda d: d["dispatch"].pop("qualify"), "dispatch.qualify.client_version: the definition pins no client version"),
                                (lambda d: d["dispatch"].update(qualify={}), "dispatch.qualify.client_version: missing"),
-                               (lambda d: d["dispatch"].update(qualify={"client_version": "v0.177.3"}), "dispatch.qualify.client_version: 'v0.177.3'"),
-                               (lambda d: d["dispatch"].update(qualify={"client_version": "0.177.3", "x": 1}), "dispatch.qualify.x"),
+                               (lambda d: d["dispatch"].update(qualify={"client_version": "v0.177.4"}), "dispatch.qualify.client_version: 'v0.177.4'"),
+                               (lambda d: d["dispatch"].update(qualify={"client_version": "0.177.4", "x": 1}), "dispatch.qualify.x"),
                                (lambda d: d["dispatch"].pop("version_argv"), "dispatch.qualify: the pin is compared")):
             d = self.definition()
             change(d)
