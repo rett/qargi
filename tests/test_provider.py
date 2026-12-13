@@ -3934,7 +3934,7 @@ class VersionAndQualification(unittest.TestCase):
         cx = shipped("codex.json")
         self.assertEqual(cx["dispatch"]["version_argv"], ["--version"])                     # given to dispatch.argv[0]: codex --version
         self.assertEqual(P.version_argv_problems(cx["dispatch"]), [])
-        self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.177.3"})           # the pin of every proof run
+        self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.177.4"})           # the pin of every proof run
         self.assertEqual(P.qualify_problems(cx["dispatch"], cx["capabilities"], shape=True), [])
         self.assertEqual({c for c, cl in cx["capabilities"].items() if "qualified_with" in cl}, set())   # set with the dated skills claim, not before
         for d in (CODE, PLATFORM):
