@@ -697,6 +697,33 @@ class MemberSkills(unittest.TestCase):
             (self.conf / 'packs/links.json').write_text(json.dumps({'links': [{'scope': 'project', 'project': 'demo', 'pack': entry}]}))
             self.assertIn('unsupported', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
 
+    def test_a_pack_with_a_nested_skill_md_refuses_the_snapshot_and_delivers_nothing(self):
+        # the pack holds the bytes its approval covers, so only the rule (packs_check.nested_skill_md) stops it, at every read of the selection
+        self.configure()
+        p = self.pack('fixture')
+        self.prepare('--role', 'review')                      # a SKILL.md only at the top: delivered
+        self.cmd('local', 'run', self.run)
+        self.assertIn('fixture/SKILL.md', self.transcript())
+        self.assertIn('fixture', self.cmd('packs', 'member-skills', 'demo', '--enable'))
+        self.prepare('--role', 'build')                       # prepared before the pack changed, run after
+        prepared = self.run
+        (p / 'inner').mkdir()
+        (p / 'inner' / 'SKILL.md').write_text('---\nname: inner\ndescription: A skill no list names\n---\nHidden.\n')
+        (p / 'deep' / 'er').mkdir(parents=True)
+        (p / 'deep' / 'er' / 'skill.md').write_text('lower case\n')
+        self.seal(p)
+        for args in (('packs', 'member-skills', 'demo', '--enable'), ('local', 'run', prepared, '--dry-run')):
+            with self.subTest(args=args[:2]):
+                out = self.cmd(*args, code=2)
+                self.assertIn('[skill-md-nested] skill pack fixture holds a SKILL.md below its top folder: deep/er/skill.md, inner/SKILL.md', out)
+        out = self.cmd('local', 'prepare', '--repo', self.repo, '--base', 'main', '--slug', 'fixture-nested', '--scratch', self.root,
+                       '--role', 'build', code=1)
+        self.assertIn('[skill-md-nested]', out)
+        self.assertNotIn('RUN=', out)
+        self.assertIn('[skill-md-nested]', self.cmd('local', 'run', prepared, code=2))
+        self.assertFalse((prepared / 'home/.fake/skills').exists(), 'nothing of the snapshot is delivered')
+        self.assertFalse((prepared / 'out/transcript').exists(), 'the member never started')
+
     def test_destination_validation_and_structural_support(self):
         self.configure()
         doc = self.definitions['cmdone']
@@ -1703,6 +1730,123 @@ class MemberSkills(unittest.TestCase):
         body = Path(self.store.path) / 'skills/fixture/reference.txt'
         body.chmod(0o644)
         self.assertIn('mode changed', self.cmd('local', 'run', self.run, '--dry-run', code=2))
+
+
+class NestedSkillFile(unittest.TestCase):
+    """One SKILL.md per skill pack, at its top folder: a client lists one below it as a skill no qargi list names. The one rule
+    (packs_check.nested_skill_md) refuses it at import, seal, check and the render, as MemberSkills shows for the member snapshot; a pack with a
+    SKILL.md only at its top passes each of them. Scratch conf and state; offline."""
+
+    NESTED = ('inner/SKILL.md', 'a/b/skill.md', 'c/Skill.MD')
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='nested.'))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.conf, self.state = self.tmp / 'conf', self.tmp / 'state'
+        (self.conf / 'projects').mkdir(parents=True)
+        self.state.mkdir()
+        self.env = dict(os.environ, QARGI_CONF=str(self.conf), QARGI_STATE=str(self.state))
+        doc = {'schema': 1, 'project': 'alpha', 'repo': {'url': 'https://github.com/example/x', 'path': '', 'long_lived': ['main']},
+               'roles': {'build': {'base': '@dispatcher', 'push': {'mode': 'none'}, 'model': 'claude-sonnet-5-5', 'effort': 'high', 'apt': [], 'skills': []}},
+               'models': {'provider': 'claude-code'}, 'memory': {'memory_store': '', 'reference_store': ''}, 'budget_cents': 500}
+        (self.conf / 'projects/alpha.json').write_text(json.dumps(doc))
+
+    def qargi(self, *args, code=0):
+        p = subprocess.run([str(ROOT / 'bin/qargi'), *map(str, args)], env=self.env, cwd=str(self.tmp), capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+        return p.stdout + p.stderr
+
+    def source(self, name, nested=()):
+        d = self.tmp / 'src' / name
+        d.mkdir(parents=True)
+        (d / 'SKILL.md').write_text('---\nname: %s\ndescription: Use when testing where a skill file may lie.\n---\nBody.\n' % name)
+        (d / 'ref').mkdir()
+        (d / 'ref/notes.md').write_text('support\n')
+        for rel in nested:
+            (d / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / rel).write_text('---\nname: hidden\ndescription: A skill no list names.\n---\nHidden.\n')
+        return d
+
+    def library(self, name, nested=()):
+        """A pack in the library whose approval covers its content and that is linked to the project: one approved before the rule."""
+        d = self.conf / 'packs/skills' / name
+        shutil.copytree(self.source(name, nested), d)
+        (d / '.pack.json').write_text(json.dumps({'kind': 'skill', 'source': 'created', 'compatible_providers': ['any']}))
+        rec = json.loads((d / '.pack.json').read_text())
+        rec['sha256'] = C.content_hash(str(d))
+        (d / '.pack.json').write_text(json.dumps(rec))
+        links = self.conf / 'packs/links.json'
+        doc = json.loads(links.read_text()) if links.exists() else {'links': []}
+        doc['links'].append({'pack': 'skill:' + name, 'scope': 'project', 'project': 'alpha', 'role': None})
+        links.write_text(json.dumps(doc))
+        return d
+
+    def refused(self, out, verb, name):
+        self.assertIn('qargi-refusal/1 ', out)
+        self.assertIn('"code":"skill-md-nested"', out)
+        self.assertIn('qargi: refused [skill-md-nested] %s: skill pack %s holds a SKILL.md below its top folder: ' % (verb, name), out)
+        self.assertNotIn('plan token', out)
+        for rel in self.NESTED:                       # the review's lines name each path, relative to the pack
+            self.assertIn('FAIL: [skill-md-nested] %s: ' % rel, out)
+
+    def test_the_rule_matches_the_file_name_as_the_runtimes_name_it_in_any_case_below_the_top(self):
+        for f in sorted((ROOT / 'lib/providers').glob('*.json')):
+            entry = ((json.loads(f.read_text()).get('resources') or {}).get('skills') or {}).get('entry')
+            if entry is not None:
+                self.assertEqual(entry, C.SKILL_ENTRY, f.name)
+        rels = ['SKILL.md', 'ref/notes.md', 'a/SKILL.md', 'b/skill.md', 'c/d/Skill.Md', 'skill.md', 'SKILL.md.txt', 'e/SKILL.mdx', 'f/my-SKILL.md']
+        self.assertEqual(C.nested_skill_md(rels), ['a/SKILL.md', 'b/skill.md', 'c/d/Skill.Md', 'skill.md'])
+        self.assertEqual(C.nested_skill_md([r.encode() for r in rels]), C.nested_skill_md(rels))
+        self.assertEqual(C.nested_skill_md(['SKILL.md', 'ref/notes.md']), [])
+        self.assertEqual(C.nested_skill_text(['a,b/SKILL.md', 'c\nd/SKILL.md']), 'a%2Cb/SKILL.md,c\\nd/SKILL.md')
+        top = self.source('top')
+        self.assertEqual(C.nested_skill_md_at(str(top)), [])
+        self.assertEqual(C.nested_skill_md_at(str(self.source('deep', self.NESTED))), sorted(self.NESTED, key=str.encode))
+        (top / 'dir.md').mkdir()
+        (top / 'ref/SKILL.md').mkdir()                # a directory of that name is no file a client opens
+        self.assertEqual(C.nested_skill_md_at(str(top)), [])
+
+    def test_import_refuses_it_and_stores_nothing(self):
+        out = self.qargi('skill', 'import', self.source('nest', self.NESTED), '--compatible', 'any', code=1)
+        self.refused(out, 'skill import', 'nest')
+        self.assertFalse((self.conf / 'packs/skills/nest').exists())
+        out = self.qargi('skill', 'import', self.source('top'), '--compatible', 'any')
+        self.assertIn('plan token', out)
+        self.assertNotIn('skill-md-nested', out)
+
+    def test_seal_refuses_a_stored_pack_that_holds_one(self):
+        self.library('top')
+        self.assertIn('plan token', self.qargi('skill', 'seal', 'top'))
+        d = self.library('nest')
+        for rel in self.NESTED:
+            (d / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / rel).write_text('---\nname: hidden\ndescription: Added after the approval.\n---\n')
+        self.refused(self.qargi('skill', 'seal', 'nest', code=1), 'skill seal', 'nest')
+
+    def test_check_reports_each_path_of_an_approved_pack(self):
+        self.library('top')
+        self.library('nest', self.NESTED)
+        out = self.qargi('skill', 'check', 'alpha', 'build', code=1)
+        self.assertIn('ok   skill:top\n', out)
+        self.assertNotIn('ok   skill:nest', out)
+        for rel in self.NESTED:
+            self.assertIn('skill:nest: FAIL: [skill-md-nested] %s: a skill pack holds one SKILL.md, at its top folder' % rel, out)
+        self.assertNotIn('skill:top: FAIL', out)
+
+    def test_the_render_refuses_it_and_writes_nothing(self):
+        self.library('top')
+        out = self.qargi('packs', 'apply', '--target', 'claude-code', 'alpha')
+        token = out.split('plan token: ')[1].split()[0]
+        self.qargi('packs', 'apply', '--target', 'claude-code', 'alpha', '--plan', token, '--approved', 'fixture')
+        live = self.state / 'render/alpha/claude-code'
+        rendered = sorted(str(f.relative_to(live)) for f in live.rglob('*'))
+        self.library('nest', self.NESTED)
+        out = self.qargi('packs', 'apply', '--target', 'claude-code', 'alpha', code=1)
+        self.assertIn('qargi: refused [skill-md-nested] packs apply: skill pack nest holds a SKILL.md below its top folder: a/b/skill.md, c/Skill.MD, inner/SKILL.md', out)
+        self.assertNotIn('plan token', out)
+        self.assertEqual(sorted(str(f.relative_to(live)) for f in live.rglob('*')), rendered, 'the render is unchanged')
+        out = self.qargi('packs', 'check', '--target', 'claude-code', 'alpha', code=1)
+        self.assertIn('skill:nest: [skill-md-nested] holds a SKILL.md below its top folder (a/b/skill.md, c/Skill.MD, inner/SKILL.md)', out)
 
 
 class FrontMatterNames(unittest.TestCase):

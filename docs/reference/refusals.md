@@ -104,6 +104,7 @@ compares them with that page.
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
 | [`skill-meta-invalid`](#skill-meta-invalid) | packs | 1 | live | The front matter of a skill is the portable subset that the one strict reader reads |
+| [`skill-md-nested`](#skill-md-nested) | packs | 1 | live | A skill pack holds one SKILL.md, the one at its top folder |
 | [`medium-invalid`](#medium-invalid) | packs | 1 | live | A medium pack is the format its one validator reads, and nothing more |
 | [`generator-invalid`](#generator-invalid) | packs | 1 | live | A generator pack is the format its one validator reads, and nothing more |
 | [`medium-unapproved`](#medium-unapproved) | packs | 1 | live | A medium's checks run only from content its approval covers |
@@ -768,6 +769,16 @@ compares them with that page.
 - Fields: `verb` (verb), `name` (name), `file` (path), `line` (count), `rule` (label).
 - Message: `{verb}: the front matter of skill {name} breaks {rule} at {file} line {line}`
 - Next, for a lead: fix the front matter (quote a value that holds ': ' or that a full reader would type), check it with qargi skill lint DIR --name {name}, then seal the pack
+- Printed at 1 site; the catalogue lists them.
+
+### skill-md-nested
+
+- Rule: A skill pack holds one SKILL.md, the one at its top folder.
+- Why: a client lists a SKILL.md below a skill's top folder as a skill of its own, so a member would be shown a skill that no qargi list names: the approval hash covers its bytes, but its name is never shown for review; the file name is matched in any letter case, as a case-insensitive file system or client opens it.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `paths` (path-list).
+- Message: `{verb}: skill pack {name} holds a SKILL.md below its top folder: {paths}`
+- Next, for a lead: remove or rename each SKILL.md the review lists where the pack is made (a nested skill is a pack of its own: import it separately), then import or seal the pack again
 - Printed at 1 site; the catalogue lists them.
 
 ### medium-invalid
