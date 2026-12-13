@@ -8,5 +8,5 @@
   },
   "runtime": "fixture-cmd",
   "transcript": "/srv/qargi-test/runs/qargi.C1/out/transcript",
-  "transcript_sha256": "adc59e60a2816e8369fe1e494262f5cc77fb95e5b4508ec37ab80590220991df"
+  "transcript_sha256": "d8f61256ad1bf8da5b563c0641de9175401476b27b2268f27dc082d603855d4a"
 }

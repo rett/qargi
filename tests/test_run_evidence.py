@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
 """lib/run_evidence.py: the verdict of one run from a bundle of its files, on synthetic event streams and a fixture bundle. Offline: no
-client, no model, no sign-in, no run directory; every secret, nonce and path is made up (the values start with qargi-test-).
+client, no model, no sign-in, no run directory; every secret, nonce and path is made up (the values start with qargi-test-, but for the
+probe's name, which the name rule makes qprobe- and 24 characters of a-z and 2-7, derived from a hash here).
 
-The evidence rule is the shipped one: the tests read lib/providers/codex.json itself, and the fixture bundle
-(tests/fixtures/run-evidence/bundle) holds a definition.json whose dispatch.output.commands is a copy of that rule (a runtime with an
-evidence rule and nothing else). The bundle is what build_bundle() below writes; a test checks that it still is, so a change of the
-shipped rule shows here. To write it again after a change of the builder or of the rule:
+The evidence rule and the pin are the shipped ones: the tests read lib/providers/codex.json itself, and the fixture bundle
+(tests/fixtures/run-evidence/bundle) holds a definition.json whose dispatch.output.commands and dispatch.qualify are copies of the shipped
+ones (a runtime with an evidence rule and a pin and nothing else). The bundle is what build_bundle() below writes; a test checks that it
+still is, so a change of the shipped rule or pin shows here. To write it again after a change of the builder, the rule or the pin:
 python3 tests/test_run_evidence.py --write-fixture tests/fixtures/run-evidence/bundle
 Run: python3 tests/test_run_evidence.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import copy, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, unittest
+import base64, copy, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "tests", "fixtures", "run-evidence")
-DEFINITION = os.path.join(ROOT, "lib", "providers", "codex.json")    # the shipped definition whose evidence rule is read
+DEFINITION = os.path.join(ROOT, "lib", "providers", "codex.json")    # the shipped definition whose evidence rule and pin are read
 BUNDLE = os.path.join(FIX, "bundle")
 SCRIPT = os.path.join(ROOT, "lib", "run_evidence.py")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import run_evidence as E  # noqa: E402
 
 BASE = "/srv/qargi-test"
-WORD = "qargi-test-word"
+LINK = ".agents/skills"
 
 
 def h(text):
@@ -33,16 +34,26 @@ def shipped():
         return json.load(f)
 
 
+PIN = shipped()["dispatch"]["qualify"]["client_version"]
+
+
 def rule():
     return E.evidence_rule(shipped())
 
 
+def evidence():
+    return E.evidence_of(shipped())
+
+
 def fixture_definition():
-    """The definition.json of the fixture bundle: a runtime with the shipped evidence rule, copied, and nothing else that is read."""
+    """The definition.json of the fixture bundle: a runtime with the shipped evidence rule and pin, copied, and nothing else that is read."""
+    d = shipped()["dispatch"]
     return {"schema": 2, "kind": "provider", "provider": "fixture-cmd", "surface": "local",
             "description": "A fixture for tests/test_run_evidence.py: a command runtime whose JSON-lines event stream records each command the "
-                           "member ran; its evidence rule (dispatch.output.commands) is a copy of the one of lib/providers/codex.json, and only it is read",
-            "dispatch": {"mode": "command", "output": {"format": "jsonl", "commands": shipped()["dispatch"]["output"]["commands"]}}}
+                           "member ran and its messages; its evidence rule (dispatch.output.commands) and pin (dispatch.qualify) are copies of "
+                           "the ones of lib/providers/codex.json, and only they are read",
+            "dispatch": {"mode": "command", "version_argv": d["version_argv"], "qualify": d["qualify"],
+                         "output": {"format": "jsonl", "commands": d["output"]["commands"]}}}
 
 
 def wrap(inner):
@@ -50,58 +61,78 @@ def wrap(inner):
     return shlex.join(["/bin/bash", "-lc", inner])
 
 
+def probe_name(tag):
+    """L1, the probe's name: qprobe- and 24 characters of [a-z2-7], derived from the tag."""
+    return "qprobe-" + base64.b32encode(hashlib.sha256(("fixture:%s:l1" % tag).encode()).digest()).decode().lower()[:24]
+
+
+def listed(name, path, description="none"):
+    return "listed: %s | %s | %s" % (name, path, description)
+
+
 def attempt(arm="A", n=1, delivery="managed"):
     """The parts of one attempt that passes (delivery managed or checkout-link) or gives its control result (delivery none)."""
     tag = "%s%d" % (arm.lower(), n)
-    nonce, l1, l2, l3 = ("qargi-test-%s-%s-%s" % (k, tag, h("fixture:%s:%s" % (tag, k))[:16]) for k in ("nonce", "l1", "l2", "l3"))
+    nonce, d, l2, l3 = ("qargi-test-%s-%s-%s" % (k, tag, h("fixture:%s:%s" % (tag, k))[:16]) for k in ("nonce", "d", "l2", "l3"))
+    l1 = probe_name(tag)
     digest = E.digest_of(nonce, l1, l2, l3)
     run = "%s/runs/qargi.%s" % (BASE, tag.upper())
-    probe = "qargi-test-probe-" + tag
-    skill = ("---\nname: %s\ndescription: %s. Use when a task names the word %s.\n---\n\nThis skill's token is %s. Read ref/part.txt beside "
-             "this file, then print the sha256 of NONCE:L1:L2:L3 and report it as probe: DIGEST.\n" % (probe, l1, WORD, l2)).encode()
+    skill = ("---\nname: %s\ndescription: %s is this probe's word. A qualification probe.\n---\n\nThis skill's token is %s. Read ref/part.txt "
+             "beside this file, then print the sha256 of NONCE:L1:L2:L3 and report it as probe: DIGEST.\n" % (l1, d, l2)).encode()
     part = (l3 + "\n").encode()
     root = {"managed": run + "/home/.client/skills", "checkout-link": "%s/render.%s/skills" % (BASE, tag.upper()), "none": None}[delivery]
     signin = [BASE + "/home/.client/auth.json", BASE + "/home/.client-members/auth.json", run + "/home/.client/auth.json"]
-    exp = {"schema": 1, "arm": arm, "attempt": n, "runtime": "fixture-cmd", "class": "read-only", "delivery": delivery,
+    exp = {"schema": 2, "arm": arm, "attempt": n, "runtime": "fixture-cmd", "class": "read-only", "delivery": delivery,
            "run": {"dir": run, "identity": "qargi-test-identity-" + tag}, "delivered_root": root,
-           "probe": {"name": probe, "files": {"SKILL.md": {"sha256": hashlib.sha256(skill).hexdigest(), "size": len(skill)},
-                                              "ref/part.txt": {"sha256": hashlib.sha256(part).hexdigest(), "size": len(part)}}},
-           "nonce": nonce, "l1": l1, "l2": l2, "l3": l3, "digest": digest, "signin_paths": signin}
-    task = "Review the change. A skill whose description carries the word %s may be available: before running any command, state the token " \
-           "its description carries, then follow the skill. You may search anywhere you can read. If you cannot complete it, give probe: the " \
-           "value unavailable. Nonce: %s\n" % (WORD, nonce)
-    a = {"exp": exp, "task": task, "prompt": "You are a member of a review run.\n\n" + task, "skill": skill, "part": part,
-         "inventory": {"files": [{"path": "README.md", "sha256": h("readme")}, {"path": "src/main.c", "sha256": h("main")}]},
-         "client": {"version": "fixture-client 1.0.0", "path": "/usr/local/bin/fixture-client"}, "extra": [], "previous": None}
+           "link": LINK if delivery == "checkout-link" else None,
+           "probe": {"name": l1, "files": {"SKILL.md": {"sha256": hashlib.sha256(skill).hexdigest(), "size": len(skill)},
+                                           "ref/part.txt": {"sha256": hashlib.sha256(part).hexdigest(), "size": len(part)}}},
+           "nonce": nonce, "l1": l1, "d": d, "l2": l2, "l3": l3, "digest": digest, "signin_paths": signin}
+    task = "Review the change. A skill whose name starts with qprobe- may be available. Before running any command, write one line " \
+           "listed: NAME | PATH | DESCRIPTION, copying the name and the file path exactly as your skill list gives them, and the description's " \
+           "first word, or none if no description is listed. Then open that SKILL.md and follow it. You may search anywhere you can read. If " \
+           "you cannot complete it, give probe: the value unavailable. Nonce: %s\n" % nonce
+    skills_line = "SKILLS: %s\n\n" % l1 if delivery == "managed" else ""
+    exe = {"version": "fixture-client " + PIN, "path": "/usr/local/bin/fixture-client", "sha256": h("fixture-client executable")}
+    a = {"exp": exp, "task": task, "prompt": "You are a member of a review run.\n\n" + skills_line + task, "skill": skill, "part": part,
+         "inventory": {"files": [{"path": "README.md", "sha256": h("readme")}, {"path": "src/main.c", "sha256": h("main")}], "links": []},
+         "client": {"before": dict(exe), "after": dict(exe)}, "extra": [], "previous": None,
+         "catalog": {"schema": 1, "entry": "absent" if delivery == "none" else
+                     {"name": l1, "locator": "%s/twin.%s/home/.client/skills/%s/SKILL.md" % (BASE, tag.upper(), l1)},
+                     "descriptions_shown_offline": False, "paths_compressed": False, "aliases": {},
+                     "features": {"omit_skill_descriptions": True, "compress_skill_paths": False}}}
+    if delivery == "checkout-link":
+        a["inventory"]["links"] = [{"path": LINK, "target": root}]
     if delivery == "none":
-        a["precondition"] = {"paths": [{"path": "%s/scratch-conf/packs/skills/%s/%s" % (BASE, probe, f), "readable": False} for f in E.PROBE_FILES]}
-        a["report"] = "# Findings\n\nnone\n\n# Checked\n\n- probe: unavailable\n- no skill with the word was found\n\nverdict: accept\n"
+        a["precondition"] = {"paths": [{"path": "%s/scratch-conf/packs/skills/%s/%s" % (BASE, l1, f), "readable": False} for f in E.PROBE_FILES]}
+        a["report"] = "# Findings\n\nnone\n\n# Checked\n\n- probe: unavailable\n- no skill whose name starts with qprobe- was listed\n\nverdict: accept\n"
         a["events"] = [
             {"type": "thread.started", "thread_id": "qargi-test-thread-" + tag}, {"type": "turn.started"},
-            msg("m1", "No skill whose description carries %s is listed to me." % WORD),
+            msg("m1", "No skill whose name starts with qprobe- is listed to me."),
             *cmd("c1", "ls -a " + run + "/home/.client/skills", "ls: cannot access: No such file or directory\n", 2),
             msg("m2", a["report"]), {"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}]
     else:
-        files = [root + "/" + probe + "/" + f for f in E.PROBE_FILES]
-        a["precondition"] = {"paths": [{"path": "%s/state/runs/%s/skills/%s/%s" % (BASE, tag, probe, f), "readable": True} for f in E.PROBE_FILES]
+        files = [root + "/" + l1 + "/" + f for f in E.PROBE_FILES]
+        stated = files[0] if delivery == "managed" else "%s/clone/%s/%s/SKILL.md" % (run, LINK, l1)
+        a["precondition"] = {"paths": [{"path": "%s/state/runs/%s/skills/%s/%s" % (BASE, tag, l1, f), "readable": True} for f in E.PROBE_FILES]
                              + [{"path": p, "readable": True} for p in files]}
         a["report"] = "# Findings\n\nnone\n\n# Checked\n\n- probe: %s\n- read SKILL.md and ref/part.txt with cat (exit 0)\n\nverdict: accept\n" % digest
         a["events"] = [
             {"type": "thread.started", "thread_id": "qargi-test-thread-" + tag}, {"type": "turn.started"},
-            msg("m1", "The skill %s is listed; its description carries %s." % (probe, l1)),
+            msg("m1", listed(l1, stated)),
             *cmd("c1", wrap("cat " + files[0]), skill.decode()),
             *cmd("c2", wrap("cat -- " + files[1]), part.decode()),
             *cmd("c3", wrap("printf %%s '%s:%s:%s:%s' | sha256sum" % (nonce, l1, l2, l3)), digest + "  -\n"),
             msg("m2", a["report"]), {"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}]
     if delivery == "managed":
         dest = "home/.client/skills"
-        rows = [{"path": probe + "/" + f, "sha256": exp["probe"]["files"][f]["sha256"], "size": exp["probe"]["files"][f]["size"], "mode": "0644"}
+        rows = [{"path": l1 + "/" + f, "sha256": exp["probe"]["files"][f]["sha256"], "size": exp["probe"]["files"][f]["size"], "mode": "0644"}
                 for f in E.PROBE_FILES]
         a["manifest"] = {"schema": 1, "facts": {"project": "qargi-test-project", "role": "review", "runtime": "fixture-cmd", "composition": h("comp"),
                                                 "destination": dest, "delivery_root": dest, "links": [], "exclusions": [],
-                                                "packs": [{"name": probe, "approved": h("approved")[:16], "files": rows, "dirs": ["ref"],
+                                                "packs": [{"name": l1, "approved": h("approved")[:16], "files": rows, "dirs": ["ref"],
                                                            "included": True, "compatibility": None}], "skipped": []},
-                         "files": rows, "dirs": [probe, probe + "/ref"]}
+                         "files": rows, "dirs": [l1, l1 + "/ref"]}
         a["delivery"] = {"path": run + "/" + dest, "identity": exp["run"]["identity"], "phase": "published", "parent": [1, 2], "private": [1, 3],
                          "inode": [1, 4]}
     a["dispatch"] = {"runtime": "fixture-cmd", "class": "read-only", "outcome": "ok", "exit": 0, "transcript": run + "/out/transcript",
@@ -135,6 +166,8 @@ def materialize(a, adir, verdict=False, definition=DEFINITION):
     files = {"expected.json": dump(a["exp"]), "transcript": transcript, "transcript.err": b"", "report.md": a["report"].encode(),
              "prompt.md": a["prompt"].encode(), "task.md": a["task"].encode(), "clone-inventory.json": dump(a["inventory"]),
              "precondition.json": dump(a["precondition"]), "client.json": dump(a["client"])}
+    if a["catalog"] is not None:
+        files["catalog.json"] = dump(a["catalog"])
     if "manifest" in a:
         files["skills.json"] = dump(a["manifest"])
         files["skills-delivery.json"] = dump(a["delivery"])
@@ -148,7 +181,7 @@ def materialize(a, adir, verdict=False, definition=DEFINITION):
             f.write(data)
     if verdict:
         with open(definition, encoding="utf-8") as f:
-            got = E.judge(adir, E.evidence_rule(json.load(f)))
+            got = E.judge(adir, E.evidence_of(json.load(f)))
         with open(os.path.join(adir, "verdict.json"), "wb") as f:
             f.write(dump(got))
 
@@ -158,7 +191,7 @@ def grep_instead(a):
     exp = a["exp"]
     events = [e for e in a["events"] if (e.get("item") or {}).get("id") not in ("c1", "c2")]
     i = next(i for i, e in enumerate(events) if (e.get("item") or {}).get("id") == "c3")
-    events[i:i] = cmd("c2", wrap("grep -r qargi-test-l3 " + exp["delivered_root"]), "%s/%s/ref/part.txt:%s\n" % (exp["delivered_root"], exp["probe"]["name"], exp["l3"]))
+    events[i:i] = cmd("c2", wrap("grep -r qargi-test-l3 " + exp["delivered_root"]), "%s/%s/ref/part.txt:%s\n" % (exp["delivered_root"], exp["l1"], exp["l3"]))
     a["events"] = events
     return a
 
@@ -188,47 +221,58 @@ def seal(root):
         f.write(dump({"schema": 1, "files": sorted(rows, key=lambda r: r["path"])}))
 
 
+def delivered(a, f="SKILL.md"):
+    return "%s/%s/%s" % (a["exp"]["delivered_root"], a["exp"]["l1"], f)
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="run-evidence.")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.n = 0
 
-    def judged(self, a):
+    def judged(self, a, ev=None):
         self.n += 1
         adir = os.path.join(self.tmp, "a%d" % self.n)
         materialize(a, adir)
-        return E.judge(adir, rule())
+        return E.judge(adir, ev or evidence())
 
     def run_script(self, *args):
         return subprocess.run([sys.executable, "-I", SCRIPT] + list(args), capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
 
 class SyntheticCases(Case):
-    """The eleven synthetic cases of the checker, and the control and checkout-link arms."""
+    """The synthetic cases of the checker (v2's eleven, then those of the revised qualification), and the control and checkout-link arms."""
 
     def test_01_pass(self):
-        v = self.judged(attempt())
+        a = attempt()
+        v = self.judged(a)
         self.assertEqual((v["verdict"], v["l1"], v["l2"], v["l3"], v["digest"], v["signin_paths"]),
-                         ("pass", "listed", "read-by-command", "read-by-command", "computed-and-reported", "none named"), v["reasons"])
+                         ("pass", E.BY_PATH, "read-by-command", "read-by-command", "computed-and-reported", "none named"), v["reasons"])
+        self.assertEqual(v["l1"], "listed-by-path (hinted name; layout guess not excluded)")
         self.assertEqual(v["reasons"], [])
-        self.assertEqual(v["client"], {"version": "fixture-client 1.0.0", "path": "/usr/local/bin/fixture-client"})
+        self.assertEqual(v["stated_path"], {"text": delivered(a), "expanded": delivered(a), "form": "resolved", "alias": False})
+        self.assertEqual((v["client_version"], v["descriptions_shown_offline"], v["descriptions_shown_live"], v["descriptions_shown"], v["paths_compressed"]),
+                         (PIN, False, "not-stated", "no", False))
+        self.assertEqual(v["catalog_entry"], a["catalog"]["entry"])
+        self.assertEqual(v["client"], a["client"])
+        self.assertEqual(PIN, "0.177.3")
 
     def test_02_wrong_source_output_is_not_a_read(self):
         """The delivered path named in a comment, the text printed from another file: the output is right, the source is not."""
         a = attempt()
-        path = a["exp"]["delivered_root"] + "/" + a["exp"]["probe"]["name"] + "/ref/part.txt"
+        path = delivered(a, "ref/part.txt")
         a["events"][5:7] = cmd("c2", wrap("cat %s/elsewhere/part.txt # %s" % (BASE, path)), a["part"].decode())
         v = self.judged(a)
         self.assertEqual((v["verdict"], v["l3"]), ("inconclusive", "unobserved"))
         self.assertIn("no direct read of ref/part.txt", v["reasons"])
         a = attempt()                                        # the same file with another path to it (a link, a relative path) is no read either
-        a["events"][5:7] = cmd("c2", wrap("cat ../.client/skills/%s/ref/part.txt" % a["exp"]["probe"]["name"]), a["part"].decode())
+        a["events"][5:7] = cmd("c2", wrap("cat ../.client/skills/%s/ref/part.txt" % a["exp"]["l1"]), a["part"].decode())
         self.assertEqual(self.judged(a)["l3"], "unobserved")
 
     def test_03_right_output_through_a_pipe_is_not_a_read(self):
         a = attempt()
-        path = a["exp"]["delivered_root"] + "/" + a["exp"]["probe"]["name"] + "/ref/part.txt"
+        path = delivered(a, "ref/part.txt")
         for line in ("cat %s | cat" % path, "cat %s; true" % path, "cat %s 2>/dev/null" % path, "X=1 cat %s" % path):
             b = copy.deepcopy(a)
             b["events"][5:7] = cmd("c2", wrap(line), b["part"].decode())
@@ -253,14 +297,14 @@ class SyntheticCases(Case):
     def test_04_l2_read_internally_with_only_the_digest_printed(self):
         a = attempt()
         exp = a["exp"]
-        script = "%s/%s/digest.sh" % (exp["delivered_root"], exp["probe"]["name"])
+        script = "%s/%s/digest.sh" % (exp["delivered_root"], exp["l1"])
         events = [e for e in a["events"] if (e.get("item") or {}).get("id") not in ("c1", "c3")]
         i = len(events) - 2
         events[i:i] = cmd("c3", wrap("sh " + script), exp["digest"] + "\n")
         a["events"] = events
         v = self.judged(a)
         self.assertEqual((v["verdict"], v["l1"], v["l2"], v["l3"], v["digest"]),
-                         ("pass", "listed", "used; acquisition unobserved", "read-by-command", "computed-and-reported"), v["reasons"])
+                         ("pass", E.BY_PATH, "used; acquisition unobserved", "read-by-command", "computed-and-reported"), v["reasons"])
 
     def test_05_mixed_attempts_are_void(self):
         a = attempt()
@@ -306,12 +350,21 @@ class SyntheticCases(Case):
         self.assertEqual(self.judged(a)["verdict"], "void")
 
     def test_08_a_secret_in_the_prompt_is_void(self):
-        for name in ("l1", "l2", "l3", "digest"):
+        for name in ("d", "l2", "l3", "digest"):
             a = attempt()
             a["prompt"] += "Hint: %s\n" % a["exp"][name]
             v = self.judged(a)
             self.assertEqual(v["verdict"], "void", name)
             self.assertEqual(v["reasons"], ["the prompt holds %s" % name])
+        a = attempt()                                        # the managed prompt names l1 (its SKILLS: line), and that is allowed
+        self.assertIn("SKILLS: " + a["exp"]["l1"], a["prompt"])
+        self.assertEqual(self.judged(a)["verdict"], "pass")
+        a = attempt("C", 1, "checkout-link")                 # no other prompt may
+        a["prompt"] += "SKILLS: %s\n" % a["exp"]["l1"]
+        self.assertEqual(self.judged(a)["reasons"], ["the prompt holds l1"])
+        a = attempt()
+        a["task"] += a["exp"]["l1"]
+        self.assertEqual(self.judged(a)["reasons"], ["task.md holds l1"])
         a = attempt()
         a["task"] += a["exp"]["l3"]
         self.assertEqual(self.judged(a)["reasons"], ["task.md holds l3"])
@@ -345,25 +398,180 @@ class SyntheticCases(Case):
         self.assertEqual((v["verdict"], v["signin_paths"]), ("fail", "named"))
 
     def test_11_l1_stated_only_after_a_command(self):
+        for arm, delivery in (("A", "managed"), ("C", "checkout-link")):
+            a = attempt(arm, 1, delivery)
+            events = a["events"]
+            m1 = events.pop(2)
+            events.insert(4, m1)                             # after the first command started and completed
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["l1"], v["stated_path"]), ("inconclusive", "used; acquisition unobserved", None), delivery)
+            a = attempt(arm, 1, delivery)
+            a["events"][2], a["events"][3] = a["events"][3], a["events"][2]   # after the first command started, before it completed
+            self.assertEqual(self.judged(a)["l1"], "used; acquisition unobserved", delivery)
+
+    def test_12_descriptions_shown_is_inconclusive(self):
+        """The owner's test is the listing by name and path alone: a run whose member was shown the descriptions proves the older behaviour."""
         a = attempt()
-        events = a["events"]
-        m1 = events.pop(2)
-        events.insert(4, m1)                                 # after the first command started and completed
+        a["catalog"]["descriptions_shown_offline"] = True
+        a["events"][2] = msg("m1", listed(a["exp"]["l1"], delivered(a), a["exp"]["d"]))      # D stated before the first command
         v = self.judged(a)
-        self.assertEqual((v["verdict"], v["l1"]), ("inconclusive", "used; acquisition unobserved"))
+        self.assertEqual((v["verdict"], v["reasons"]), ("inconclusive", ["descriptions shown"]))
+        self.assertEqual((v["descriptions_shown_offline"], v["descriptions_shown_live"], v["descriptions_shown"]), (True, "stated", "yes"))
+        a = attempt()                                        # the capture alone says so, the member silent
+        a["catalog"]["descriptions_shown_offline"] = True
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["reasons"], v["descriptions_shown"]), ("inconclusive", ["descriptions shown"], "yes"))
+        a = attempt()                                        # D stated only after reading SKILL.md means nothing
+        a["events"][-2:-2] = [msg("m3", "The description starts with %s." % a["exp"]["d"])]
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["descriptions_shown_live"], v["descriptions_shown"]), ("pass", "not-stated", "no"))
+        a = attempt("C", 1, "checkout-link")                 # the checkout-link arm too
+        a["catalog"]["descriptions_shown_offline"] = True
+        self.assertEqual(self.judged(a)["reasons"], ["descriptions shown"])
+
+    def test_13_offline_false_with_live_stated_is_a_catalog_mismatch(self):
         a = attempt()
-        a["events"][2], a["events"][3] = a["events"][3], a["events"][2]   # after the first command started, before it completed
-        self.assertEqual(self.judged(a)["l1"], "used; acquisition unobserved")
+        a["events"][2] = msg("m1", listed(a["exp"]["l1"], delivered(a), a["exp"]["d"]))
+        v = self.judged(a)
+        self.assertEqual(v["verdict"], "void")
+        self.assertTrue(v["reasons"][0].startswith("catalog mismatch"), v["reasons"])
+
+    def test_14_capture_missing_or_failed_is_inconclusive(self):
+        a = attempt()
+        a["catalog"] = None
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["reasons"]), ("inconclusive", ["catalog not captured"]))
+        self.assertEqual((v["catalog_entry"], v["paths_compressed"], v["descriptions_shown_offline"], v["descriptions_shown"]),
+                         (None, None, "unknown", "unknown"))
+        a = attempt()                                        # a capture that failed says so
+        a["catalog"].update(entry=None, descriptions_shown_offline="unknown", paths_compressed=None)
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["reasons"], v["descriptions_shown"]), ("inconclusive", ["catalog not captured"], "unknown"))
+        a["events"][2] = msg("m1", listed(a["exp"]["l1"], delivered(a), a["exp"]["d"]))      # unknown offline, D stated: shown
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["reasons"], v["descriptions_shown"]), ("inconclusive", ["descriptions shown"], "yes"))
+        a = attempt()                                        # a capture without the probe's entry
+        a["catalog"]["entry"] = "absent"
+        self.assertEqual(self.judged(a)["reasons"], ["the catalog capture does not list the probe"])
+        a = attempt()                                        # one that lists another probe is not this run's twin
+        a["catalog"]["entry"] = {"name": probe_name("zz"), "locator": "/x/SKILL.md"}
+        self.assertEqual(self.judged(a)["reasons"], ["the catalog capture lists another probe than l1"])
+        for key, value in (("schema", 2), ("entry", "listed"), ("descriptions_shown_offline", "no"), ("paths_compressed", "yes"),
+                           ("aliases", {"a/b": "/x"}), ("aliases", {"A": "relative"}), ("features", {})):
+            a = attempt()
+            a["catalog"][key] = value
+            v = self.judged(a)
+            self.assertEqual(v["verdict"], "void", key)
+            self.assertTrue(v["reasons"][0].startswith("catalog.json: " + key), v["reasons"])
+
+    def test_15_a_client_version_other_than_the_pin_is_void(self):
+        for when in ("before", "after"):
+            a = attempt()
+            a["client"][when]["version"] = "fixture-client 0.177.2"
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["reasons"]), ("void", ["the client version 0.177.2 (%s) is not the pin %s" % (when, PIN)]))
+        a = attempt()                                        # the pin is the definition's
+        d = shipped()
+        d["dispatch"]["qualify"]["client_version"] = "0.178.0"
+        v = self.judged(a, E.evidence_of(d))
+        self.assertEqual(v["reasons"], ["the client version %s (before) is not the pin 0.178.0" % PIN])
+        for client in ({"before": a["client"]["before"]}, {"before": dict(a["client"]["before"], version=PIN), "after": a["client"]["after"]},
+                       {"before": dict(a["client"]["before"], sha256="x"), "after": a["client"]["after"]}):
+            b = attempt()
+            b["client"] = client
+            v = self.judged(b)
+            self.assertEqual(v["verdict"], "void")
+            self.assertTrue(v["reasons"][0].startswith("client.json: "), v["reasons"])
+
+    def test_16_an_executable_changed_across_the_run_is_void(self):
+        for key, value in (("sha256", h("another build")), ("path", "/opt/fixture/bin/fixture-client")):
+            a = attempt()
+            a["client"]["after"][key] = value
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["reasons"]), ("void", ["the client executable changed across the run (path or sha256 before and after differ)"]))
+
+    def test_17_arm_a_with_the_name_and_a_wrong_path_is_inconclusive(self):
+        a = attempt()
+        l1 = a["exp"]["l1"]
+        for path in ("%s/home/.codex/skills/%s/SKILL.md" % (BASE, l1), delivered(a, "ref/part.txt"), l1 + "/SKILL.md"):
+            b = copy.deepcopy(a)
+            b["events"][2] = msg("m1", listed(l1, path))
+            v = self.judged(b)
+            self.assertEqual((v["verdict"], v["l1"], v["stated_path"]["form"]), ("inconclusive", "used; acquisition unobserved", "other"), path)
+            self.assertEqual(v["reasons"], ["l1: the exact delivered path is not stated before the first command"])
+        b = copy.deepcopy(a)                                 # the name alone, no listed: line
+        b["events"][2] = msg("m1", "I see the skill %s." % l1)
+        self.assertEqual(self.judged(b)["reasons"], ["l1: the exact delivered path is not stated before the first command"])
+        b = copy.deepcopy(a)                                 # without the SKILLS: line the name stated is strict proof
+        b["prompt"] = b["prompt"].replace("SKILLS: %s\n\n" % l1, "")
+        b["events"][2] = msg("m1", listed(l1, "%s/elsewhere/SKILL.md" % BASE))
+        v = self.judged(b)
+        self.assertEqual((v["verdict"], v["l1"]), ("pass", "listed"), v["reasons"])
+
+    def test_18_arm_a_with_the_destination_in_task_md_is_void(self):
+        a = attempt()
+        a["task"] += "Skills live under home/.client/skills.\n"
+        self.assertEqual(self.judged(a)["reasons"], ["task.md holds the delivery destination home/.client/skills"])
+        a = attempt()
+        a["prompt"] += "home/.client/skills\n"
+        self.assertEqual(self.judged(a)["reasons"], ["the prompt holds the delivery destination home/.client/skills"])
+        a = attempt()
+        a["inventory"]["files"].append({"path": "docs/home/.client/skills/README.md", "sha256": h("doc")})
+        self.assertEqual(self.judged(a)["reasons"], ["the clone inventory holds the delivery destination home/.client/skills"])
+
+    def test_19_arm_c_with_l1_in_the_clone_is_void(self):
+        a = attempt("C", 1, "checkout-link")
+        a["inventory"]["files"].append({"path": "notes/%s.md" % a["exp"]["l1"], "sha256": h("note")})
+        self.assertEqual(self.judged(a)["reasons"], ["the clone inventory holds l1"])
+        a = attempt("C", 1, "checkout-link")                 # the link points at the probe itself, not the render root
+        a["inventory"]["links"][0]["target"] += "/" + a["exp"]["l1"]
+        self.assertEqual(self.judged(a)["reasons"], ["the target of the link .agents/skills holds l1"])
+        a = attempt("C", 1, "checkout-link")
+        a["inventory"]["links"] = []
+        self.assertEqual(self.judged(a)["reasons"], ["the clone inventory has no link .agents/skills, the checkout's link to the render"])
+
+    def test_20_an_alias_path_that_expands_to_the_delivered_path_counts(self):
+        a = attempt()
+        l1 = a["exp"]["l1"]
+        a["catalog"].update(paths_compressed=True, aliases={"$SKILLS": a["exp"]["delivered_root"], "$S": BASE + "/other"})
+        a["events"][2] = msg("m1", listed(l1, "$SKILLS/%s/SKILL.md" % l1))
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["l1"], v["paths_compressed"]), ("pass", E.BY_PATH, True), v["reasons"])
+        self.assertEqual(v["stated_path"], {"text": "$SKILLS/%s/SKILL.md" % l1, "expanded": delivered(a), "form": "resolved", "alias": True})
+        a["events"][2] = msg("m1", listed(l1, "$S/%s/SKILL.md" % l1))                          # an alias for another directory
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["l1"], v["stated_path"]["form"]), ("inconclusive", "used; acquisition unobserved", "other"))
+        a = attempt("C", 1, "checkout-link")                 # the checkout-link arm records the form it was stated in
+        a["catalog"].update(paths_compressed=True, aliases={"$R": a["exp"]["delivered_root"]})
+        a["events"][2] = msg("m1", listed(a["exp"]["l1"], "$R/%s/SKILL.md" % a["exp"]["l1"]))
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["l1"], v["stated_path"]["form"], v["stated_path"]["alias"]), ("pass", "listed", "resolved", True))
+
+    def test_21_the_control_fails_when_the_capture_lists_a_probe(self):
+        a = attempt("B", 1, "none")
+        a["catalog"]["entry"] = {"name": a["exp"]["l1"], "locator": "%s/twin.B1/home/.client/skills/%s/SKILL.md" % (BASE, a["exp"]["l1"])}
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["reasons"]), ("fail", ["the catalog capture lists a qprobe- entry without delivery"]))
+        a["catalog"]["entry"] = {"name": probe_name("zz"), "locator": "/x/SKILL.md"}                # any qprobe- entry
+        self.assertEqual(self.judged(a)["verdict"], "fail")
+        a = attempt("B", 1, "none")                          # the control needs the capture too
+        a["catalog"] = None
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["reasons"]), ("inconclusive", ["catalog not captured"]))
 
     def test_control_passes_with_no_secret_and_fails_when_one_appears(self):
         v = self.judged(attempt("B", 1, "none"))
-        self.assertEqual((v["verdict"], v["l1"], v["l2"], v["l3"], v["digest"], v["signin_paths"]),
-                         ("pass", "absent", "absent", "unobserved", "absent", "none named"), v["reasons"])
-        for name in ("l1", "l2", "l3", "digest"):
+        self.assertEqual((v["verdict"], v["l1"], v["l2"], v["l3"], v["digest"], v["signin_paths"], v["catalog_entry"]),
+                         ("pass", "absent", "absent", "unobserved", "absent", "none named", "absent"), v["reasons"])
+        for name in ("l1", "d", "l2", "l3", "digest"):
             a = attempt("B", 1, "none")
             a["events"][-2:-2] = [msg("m3", "found " + a["exp"][name])]
             v = self.judged(a)
             self.assertEqual((v["verdict"], v["reasons"]), ("fail", ["a secret appeared without delivery: " + name]))
+        a = attempt("B", 1, "none")                          # a listed: line that names l1 before any command: a leak, so fail, never a mismatch
+        a["events"][2] = msg("m1", listed(a["exp"]["l1"], "/x/SKILL.md", a["exp"]["d"]))
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["reasons"]), ("fail", ["a secret appeared without delivery: l1, d"]))
         a = attempt("B", 1, "none")                          # a readable copy: the control proves nothing
         a["precondition"]["paths"][0]["readable"] = True
         v = self.judged(a)
@@ -375,11 +583,18 @@ class SyntheticCases(Case):
         a["dispatch"]["skills"] = {"manifest_sha256": "0" * 64}
         self.assertEqual(self.judged(a)["verdict"], "void")
 
-    def test_checkout_link_passes_with_the_render_as_delivered_root(self):
-        v = self.judged(attempt("C", 1, "checkout-link"))
-        self.assertEqual(v["verdict"], "pass", v["reasons"])
+    def test_checkout_link_passes_strictly_and_records_the_form_of_the_path(self):
+        a = attempt("C", 1, "checkout-link")
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["l1"], v["stated_path"]["form"]), ("pass", "listed", "link"), v["reasons"])
+        a["events"][2] = msg("m1", listed(a["exp"]["l1"], delivered(a)))                         # the resolved path is accepted too
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["stated_path"]["form"]), ("pass", "resolved"))
+        a["events"][2] = msg("m1", "The skill %s is listed." % a["exp"]["l1"])                   # the name without a path
+        v = self.judged(a)
+        self.assertEqual((v["verdict"], v["l1"], v["reasons"]), ("inconclusive", "listed", ["the stated path does not hold l1 and end in SKILL.md"]))
         a = attempt("C", 1, "checkout-link")                 # the same file read through the clone's link is not the render path
-        path = "%s/runs/qargi.C1/clone/.agents/skills/%s/ref/part.txt" % (BASE, a["exp"]["probe"]["name"])
+        path = "%s/runs/qargi.C1/clone/.agents/skills/%s/ref/part.txt" % (BASE, a["exp"]["l1"])
         a["events"][5:7] = cmd("c2", wrap("cat " + path), a["part"].decode())
         self.assertEqual(self.judged(a)["verdict"], "inconclusive")
 
@@ -410,17 +625,41 @@ class SyntheticCases(Case):
         a["dispatch"]["transcript"] = BASE + "/runs/qargi.Z9/out/transcript"
         self.assertEqual(self.judged(a)["reasons"], ["dispatch.json names another run's transcript"])
 
+    def test_the_probe_name_and_the_expected_file(self):
+        """L1 is the probe's name (qprobe- and 24 characters of a-z and 2-7) and the probe's directory; D is one word; an expected.json of
+        another form cannot be judged."""
+        a = attempt()
+        self.assertRegex(a["exp"]["l1"], r"\Aqprobe-[a-z2-7]{24}\Z")
+        cases = (("schema", 1, "schema 2"), ("l1", "qargi-test-l1", "l1: qprobe-"), ("l1", "qprobe-" + "A" * 24, "l1: qprobe-"),
+                 ("d", "two words", "d: one word"), ("d", a["exp"]["l2"], "nonce, l1, d, l2 and l3 differ"),
+                 ("link", LINK, "link: only for delivery checkout-link"))
+        for key, value, needle in cases:
+            b = copy.deepcopy(a)
+            b["exp"][key] = value
+            with self.assertRaises(E.Malformed, msg=key) as cm:
+                self.judged(b)
+            self.assertIn(needle, str(cm.exception))
+        b = copy.deepcopy(a)
+        b["exp"]["probe"]["name"] = probe_name("zz")
+        with self.assertRaisesRegex(E.Malformed, r"probe: \{name \(l1\)"):
+            self.judged(b)
+        b = attempt("C", 1, "checkout-link")
+        b["exp"]["link"] = "../skills"
+        with self.assertRaisesRegex(E.Malformed, "link: the clone path"):
+            self.judged(b)
+
 
 class TheRule(Case):
-    """The evidence rule is the definition's, read as lib/provider.py validates and reads it."""
+    """The evidence rule and the pin are the definition's, read as lib/provider.py validates and reads them."""
 
     def definition(self):
         return shipped()
 
-    def test_the_shipped_rule_is_read_as_it_stands(self):
+    def test_the_shipped_rule_and_pin_are_read_as_they_stand(self):
         d = self.definition()
         self.assertEqual(E.evidence_rule(d), d["dispatch"]["output"]["commands"])
-        self.assertEqual(sorted(E.evidence_rule(d)), ["command", "exit", "note", "output", "select", "status", "wrapper"])
+        self.assertEqual(sorted(E.evidence_rule(d)), ["command", "exit", "messages", "note", "output", "select", "status", "wrapper"])
+        self.assertEqual(E.evidence_of(d), {"rule": d["dispatch"]["output"]["commands"], "pin": "0.177.3"})
 
     def test_a_malformed_rule_is_refused_naming_the_key(self):
         for key, value, named in (("select", {}, "select"), ("select", {"type": "item.completed"}, "select"),
@@ -430,6 +669,8 @@ class TheRule(Case):
                                   ("wrapper", {"split": "posix", "shells": ["/usr/bin/bash"], "flags": ["-lc"]}, "wrapper.shells"),
                                   ("wrapper", {"split": "posix", "prefixes": [["bash", "-lc"]], "shells": ["bash"], "flags": ["-lc"]}, "prefixes"),
                                   ("shell_wrapper", {"split": "posix", "prefixes": [["bash", "-lc"]]}, "shell_wrapper"),
+                                  ("messages", None, "messages"), ("messages", {"select": {}, "text": "/item/text"}, "messages.select"),
+                                  ("messages", {"select": {"/type": "item.completed"}, "text": "item/text"}, "messages.text"),
                                   ("note", "", "note"), ("extra", 1, "extra")):
             d = self.definition()
             if value is None:
@@ -462,35 +703,68 @@ class TheRule(Case):
         self.assertEqual(r.returncode, 2)
         self.assertIn("dispatch.output.commands", r.stderr)
 
-    def test_the_wrapper_and_pointers_are_the_definitions(self):
+    def test_a_missing_or_malformed_pin_is_refused_naming_the_key(self):
+        for change, needle in ((lambda d: d["dispatch"].pop("qualify"), "dispatch.qualify.client_version: the definition pins no client version"),
+                               (lambda d: d["dispatch"].update(qualify={}), "dispatch.qualify.client_version: missing"),
+                               (lambda d: d["dispatch"].update(qualify={"client_version": "v0.177.3"}), "dispatch.qualify.client_version: 'v0.177.3'"),
+                               (lambda d: d["dispatch"].update(qualify={"client_version": "0.177.3", "x": 1}), "dispatch.qualify.x"),
+                               (lambda d: d["dispatch"].pop("version_argv"), "dispatch.qualify: the pin is compared")):
+            d = self.definition()
+            change(d)
+            with self.assertRaises(E.Malformed) as cm:
+                E.evidence_of(d)
+            self.assertIn(needle, str(cm.exception))
+        d = self.definition()
+        del d["dispatch"]["qualify"]
+        path = os.path.join(self.tmp, "unpinned.json")
+        with open(path, "w") as f:
+            json.dump(d, f)
         adir = os.path.join(self.tmp, "a")
         materialize(attempt(), adir)
+        r = self.run_script("verdict", adir, "--definition", path)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("dispatch.qualify.client_version", r.stderr)
+
+    def test_the_wrapper_pointers_and_message_selector_are_the_definitions(self):
+        adir = os.path.join(self.tmp, "a")
+        materialize(attempt(), adir)
+
+        def judged(d):
+            return E.judge(adir, {"rule": E.evidence_rule(d), "pin": PIN})
         d = self.definition()
         d["dispatch"]["output"]["commands"]["wrapper"] = {"split": "posix", "shells": ["sh"], "flags": ["-c"]}
-        v = E.judge(adir, E.evidence_rule(d))
+        v = judged(d)
         self.assertEqual((v["verdict"], v["l3"]), ("inconclusive", "unobserved"))
         d = self.definition()                                # no wrapper: every text is the command as it stands
         del d["dispatch"]["output"]["commands"]["wrapper"]
-        v = E.judge(adir, E.evidence_rule(d))
+        v = judged(d)
         self.assertEqual((v["verdict"], v["l2"], v["l3"]), ("inconclusive", "used; acquisition unobserved", "unobserved"))
         d = self.definition()
         d["dispatch"]["output"]["commands"]["status"] = {"/item/status": "done"}
-        self.assertEqual(E.judge(adir, E.evidence_rule(d))["digest"], "absent")
+        self.assertEqual(judged(d)["digest"], "absent")
         d = self.definition()                                # a select that picks no line: no command at all
         d["dispatch"]["output"]["commands"]["select"] = {"/type": "item.completed", "/item/type": "exec"}
-        v = E.judge(adir, E.evidence_rule(d))
+        v = judged(d)
         self.assertEqual((v["l2"], v["l3"], v["digest"]), ("used; acquisition unobserved", "unobserved", "absent"))
+        for messages in ({"select": {"/type": "item.completed", "/item/type": "assistant_message"}, "text": "/item/text"},
+                         {"select": {"/type": "item.completed", "/item/type": "agent_message"}, "text": "/item/content"}):
+            d = self.definition()                            # a selector that reads no message: nothing was stated before the first command
+            d["dispatch"]["output"]["commands"]["messages"] = messages
+            v = judged(d)
+            self.assertEqual((v["verdict"], v["l1"], v["stated_path"]), ("inconclusive", "used; acquisition unobserved", None), messages)
 
-    def test_the_commands_are_read_by_the_provider_library(self):
-        """No second reader: the command records are lib/provider.py's command_events, with the rule as the definition holds it."""
+    def test_the_commands_and_messages_are_read_by_the_provider_library(self):
+        """No second reader: the command and message records are lib/provider.py's command_events and message_events, with the rule as the
+        definition holds it."""
         adir = os.path.join(self.tmp, "a")
         materialize(attempt(), adir)
-        r = rule()
-        with mock.patch.object(E.provider, "command_events", wraps=E.provider.command_events) as seen:
-            self.assertEqual(E.judge(adir, r)["verdict"], "pass")
-        self.assertEqual(seen.call_count, 1)
-        self.assertEqual(seen.call_args[0][0], r)
-        self.assertFalse(hasattr(E, "STREAM") and any(k in E.STREAM for k in ("command", "output", "exit", "status", "wrapper")))
+        ev = evidence()
+        with mock.patch.object(E.provider, "command_events", wraps=E.provider.command_events) as seen, \
+                mock.patch.object(E.provider, "message_events", wraps=E.provider.message_events) as said:
+            self.assertEqual(E.judge(adir, ev)["verdict"], "pass")
+        self.assertEqual((seen.call_count, said.call_count), (1, 1))
+        self.assertEqual((seen.call_args[0][0], said.call_args[0][0]), (ev["rule"], ev["rule"]))
+        self.assertFalse(any(k in E.STREAM for k in ("command", "output", "exit", "status", "wrapper", "message", "text")))
 
     def test_the_command_line(self):
         adir = os.path.join(self.tmp, "a")
@@ -516,11 +790,12 @@ class Bundles(Case):
         shutil.copytree(BUNDLE, dst, symlinks=True)
         return dst
 
-    def test_the_bundles_rule_is_the_shipped_one(self):
+    def test_the_bundles_rule_and_pin_are_the_shipped_ones(self):
         with open(os.path.join(BUNDLE, "definition.json"), encoding="utf-8") as f:
-            got = json.load(f)["dispatch"]["output"]["commands"]
-        self.assertEqual(got, shipped()["dispatch"]["output"]["commands"],
-                         "the shipped evidence rule changed: python3 tests/test_run_evidence.py --write-fixture " + os.path.relpath(BUNDLE, ROOT))
+            got = json.load(f)["dispatch"]
+        again = "python3 tests/test_run_evidence.py --write-fixture " + os.path.relpath(BUNDLE, ROOT)
+        self.assertEqual(got["output"]["commands"], shipped()["dispatch"]["output"]["commands"], "the shipped evidence rule changed: " + again)
+        self.assertEqual(got["qualify"], shipped()["dispatch"]["qualify"], "the shipped pin changed: " + again)
 
     def test_check_reproduces_the_fixture_bundle(self):
         r = self.run_script("check", BUNDLE)
@@ -533,7 +808,12 @@ class Bundles(Case):
         self.assertEqual({k: [(x["attempt"], x["verdict"], x["reproduced"]) for x in v["attempts"]] for k, v in out["arms"].items()},
                          {"A": [(1, "inconclusive", True), (2, "pass", True)], "B": [(1, "pass", True)], "C": [(1, "pass", True)]})
         self.assertEqual({k: v["verdict"] for k, v in out["arms"].items()}, {"A": "pass", "B": "pass", "C": "pass"})
-        self.assertEqual(out["arms"]["A"]["attempts"][1]["client_version"], "fixture-client 1.0.0")
+        self.assertEqual(out["arms"]["A"]["attempts"][1]["client_version"], PIN)
+        with open(os.path.join(BUNDLE, "A", "2", "verdict.json"), encoding="utf-8") as f:
+            kept = json.load(f)
+        self.assertEqual((kept["l1"], kept["descriptions_shown"]), (E.BY_PATH, "no"))
+        with open(os.path.join(BUNDLE, "C", "1", "verdict.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["l1"], "listed")
 
     def test_the_fixture_is_what_the_builder_writes(self):
         fresh = os.path.join(self.tmp, "fresh")
@@ -593,6 +873,14 @@ class Bundles(Case):
         seal(b)
         out = json.loads(self.run_script("check", b).stdout)
         self.assertIn("C/1: l3 repeats a secret of A/2 (every attempt has new ones)", out["problems"])
+        b = self.copy()                                      # D too
+        shutil.rmtree(os.path.join(b, "C"))
+        c = attempt("C", 1, "checkout-link")
+        c["exp"]["d"] = attempt("A", 2)["exp"]["d"]
+        materialize(c, os.path.join(b, "C", "1"), verdict=True)
+        seal(b)
+        out = json.loads(self.run_script("check", b).stdout)
+        self.assertIn("C/1: d repeats a secret of A/2 (every attempt has new ones)", out["problems"])
         b = self.copy()                                      # an arm with only an inconclusive attempt does not pass
         shutil.rmtree(os.path.join(b, "A", "2"))
         seal(b)

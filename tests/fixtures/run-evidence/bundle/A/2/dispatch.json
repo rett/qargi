@@ -9,14 +9,14 @@
   "runtime": "fixture-cmd",
   "skills": {
     "destination": "home/.client/skills",
-    "manifest_sha256": "838e85261a3d511602a33588d345f7ae985a81ad04beec40caab61217d28f231",
+    "manifest_sha256": "460a1cc03247802c324efe5131c13403723b3d33add01a5d345125a434a7e411",
     "packs": [
       {
         "approved": "2687f86ed6784b8a",
-        "name": "qargi-test-probe-a2"
+        "name": "qprobe-eitdoi46feoxrphl23ay6uon"
       }
     ]
   },
   "transcript": "/srv/qargi-test/runs/qargi.A2/out/transcript",
-  "transcript_sha256": "20c00fc2f3019935b025610cf7f30e0e97898d64b9baf8afacd2f14f385419a2"
+  "transcript_sha256": "7b56773ee19f585b23bdcba1974eab13f488ff4492cd9d2563110a0b9cc8a1d6"
 }

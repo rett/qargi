@@ -1,0 +1,14 @@
+{
+  "aliases": {},
+  "descriptions_shown_offline": false,
+  "entry": {
+    "locator": "/srv/qargi-test/twin.A2/home/.client/skills/qprobe-eitdoi46feoxrphl23ay6uon/SKILL.md",
+    "name": "qprobe-eitdoi46feoxrphl23ay6uon"
+  },
+  "features": {
+    "compress_skill_paths": false,
+    "omit_skill_descriptions": true
+  },
+  "paths_compressed": false,
+  "schema": 1
+}

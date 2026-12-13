@@ -1527,19 +1527,25 @@ def output_usage_problems(out, shape=False):
     return bad
 
 
-# ---- the evidence rule (dispatch.output.commands) and the client's version (dispatch.version_argv, qualified_with) -------------------
+# ---- the evidence rule (dispatch.output.commands), the client's version (dispatch.version_argv), the pin and qualified_with -------------
 # A runtime that writes JSON lines records each command its member ran. The rule says which lines are those records and where the command, its
 # output, its exit status and whether it ran to its end are, and which shell the runtime wraps a command in, so that what a report says was run
 # can be held against what the runtime recorded. It is the runtime's own account, never an independent trace.
-COMMANDS_KEYS = ("select", "command", "output", "exit", "status", "wrapper", "note")
+COMMANDS_KEYS = ("select", "command", "output", "exit", "status", "wrapper", "messages", "note")
 COMMANDS_REQUIRED = ("select", "command", "output", "exit", "status")
 WRAPPER_KEYS = ("split", "shells", "flags")
+MESSAGES_KEYS = ("select", "text")
 WRAPPER_SHELL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z")
 WRAPPER_FLAG = re.compile(r"-[A-Za-z]{1,8}\Z")
 VERSION_ARGV_TEXT = re.compile(r"[ -~]{1,200}\Z")
-QUALIFIED_KEYS = ("client", "version")
-QUALIFIED_CLIENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z")
+# the pin (dispatch.qualify.client_version) and what a claim cell was qualified with (qualified_with): the version as the client's version line
+# names it (NAME VERSION), the sha256 of the executable that ran, whether the skill descriptions were shown to the model (the derived value of the
+# evidence checker, lib/run_evidence.py), whether the listed paths were in the root-alias form, and the sha256 of the qualification's digest record
+QUALIFY_KEYS = ("client_version",)
+QUALIFIED_KEYS = ("client_version", "executable_sha256", "descriptions_shown", "paths_compressed", "digest_record")
 QUALIFIED_VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}\Z")
+QUALIFIED_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+DESCRIPTIONS_SHOWN = ("no", "yes", "unknown")
 
 
 def _scalar(v):
@@ -1577,6 +1583,19 @@ def output_commands_problems(out, shape=False):
                 bad.append("%s.%s: %s is not an object" % (where, k, _show(rule[k])))
         if "note" in rule and not (isinstance(rule["note"], str) and rule["note"].strip()):
             bad.append("%s.note: %s is not a text" % (where, _show(rule["note"])))
+    m = rule.get("messages")
+    if m is not None:
+        if not isinstance(m, dict):
+            bad += ["%s.messages: %s is not an object {select, text}" % (where, _show(m))] if shape else []
+        else:
+            if shape:                                     # the schema states the keys and types
+                bad += ["%s.messages.%s: additional property is not allowed" % (where, k) for k in m if k not in MESSAGES_KEYS]
+                bad += ["%s.messages: missing required property '%s'" % (where, k) for k in MESSAGES_KEYS if k not in m]
+                if "select" in m and not isinstance(m["select"], dict):
+                    bad.append("%s.messages.select: %s is not an object" % (where, _show(m["select"])))
+            bad += _pointer_map_problems(where + ".messages.select", m.get("select"), shape=shape)
+            if "text" in m and _json_pointer(m["text"]) is None:
+                bad.append("%s.messages.text: %s is not a JSON pointer" % (where, _show(m["text"])))
     bad += _pointer_map_problems(where + ".select", rule.get("select"), shape=shape)
     bad += _pointer_map_problems(where + ".status", rule.get("status"), one=True, shape=shape)
     for k in ("command", "output", "exit"):
@@ -1674,6 +1693,28 @@ def command_events(rule, lines):
     return found
 
 
+def message_events(rule, lines):
+    """The member's messages in a transcript, read with the message selector of an evidence rule (dispatch.output.commands.messages): for each
+    line (a text) that is a JSON object every select pointer picks, {"line": its number from 1, "text": the message (None when it is not a text
+    where the rule points)}. A rule without a selector reads none; nothing is judged here, so which message comes before which command is the
+    caller's (command_events gives the line of each command)."""
+    m = rule.get("messages") if isinstance(rule, dict) else None
+    sel = m.get("select") if isinstance(m, dict) and isinstance(m.get("select"), dict) else {}
+    if not sel:
+        return []
+    found = []
+    for n, line in enumerate(lines, 1):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or not all(_holds(rec, p, v) for p, v in sel.items()):
+            continue
+        text = _at(rec, m.get("text"))[1]
+        found.append({"line": n, "text": text if isinstance(text, str) else None})
+    return found
+
+
 def version_argv_problems(disp):
     """The findings of a dispatch's version_argv: the arguments given to the runtime's own command (dispatch.argv[0], found on PATH as a run finds
     it) to ask its client for its version, so no other executable is named and the approval of that one covers it: a non-empty list of printable
@@ -1698,7 +1739,9 @@ def version_argv_problems(disp):
 
 def qualified_problems(cells, prefix="capabilities", shape=False):
     """The findings of the qualified_with of each claim cell: on a cell with a verified_on date (a claim no check dated was qualified with
-    nothing). shape: also what the schema states, {client, version}, the client's name and version as its version line prints them."""
+    nothing). shape: also what the schema states, {client_version, executable_sha256, descriptions_shown, paths_compressed, digest_record}: the
+    client's version as its version line prints it, the sha256 of the executable that ran, whether the skill descriptions were shown (no, yes or
+    unknown), whether the listed paths were compressed (a boolean) and the sha256 of the qualification's digest record."""
     bad = []
     for c, cell in cells.items() if isinstance(cells, dict) else ():
         q = cell.get("qualified_with") if isinstance(cell, dict) else None
@@ -1706,17 +1749,50 @@ def qualified_problems(cells, prefix="capabilities", shape=False):
             continue
         where = "%s.%s.qualified_with" % (prefix, c)
         if shape and not isinstance(q, dict):
-            bad.append("%s: %s is not an object {client, version}" % (where, _show(q)))
+            bad.append("%s: %s is not an object {%s}" % (where, _show(q), ", ".join(QUALIFIED_KEYS)))
             continue
         if shape:
             bad += ["%s.%s: additional property is not allowed" % (where, k) for k in q if k not in QUALIFIED_KEYS]
             bad += ["%s: missing required property '%s'" % (where, k) for k in QUALIFIED_KEYS if k not in q]
-            if "client" in q and not (isinstance(q["client"], str) and QUALIFIED_CLIENT.match(q["client"])):
-                bad.append("%s.client: %s is not a client name (letters, digits, . _ + and -)" % (where, _show(q["client"])))
-            if "version" in q and not (isinstance(q["version"], str) and QUALIFIED_VERSION.match(q["version"])):
-                bad.append("%s.version: %s is not a version (a digit, then letters, digits, . + and -)" % (where, _show(q["version"])))
+            if "client_version" in q and not (isinstance(q["client_version"], str) and QUALIFIED_VERSION.match(q["client_version"])):
+                bad.append("%s.client_version: %s is not a version (a digit, then letters, digits, . + and -)" % (where, _show(q["client_version"])))
+            for k in ("executable_sha256", "digest_record"):
+                if k in q and not (isinstance(q[k], str) and QUALIFIED_SHA256.match(q[k])):
+                    bad.append("%s.%s: %s is not a sha256 (64 lower-case hex digits)" % (where, k, _show(q[k])))
+            if "descriptions_shown" in q and q["descriptions_shown"] not in DESCRIPTIONS_SHOWN:
+                bad.append("%s.descriptions_shown: %s is not one of %s" % (where, _show(q["descriptions_shown"]), ", ".join(DESCRIPTIONS_SHOWN)))
+            if "paths_compressed" in q and type(q["paths_compressed"]) is not bool:
+                bad.append("%s.paths_compressed: %s is not a boolean" % (where, _show(q["paths_compressed"])))
         if not cell.get("verified_on"):
             bad.append("%s: needs verified_on: a claim no check dated was qualified with nothing" % where)
+    return bad
+
+
+def qualify_problems(disp, cells, shape=False):
+    """The findings of the pin, dispatch.qualify.client_version: the one client version every qualification run of the runtime uses (the
+    version its version line names), compared with what dispatch.version_argv prints, so it needs version_argv. A definition with a claim cell
+    that carries qualified_with must have a well-formed pin; the message names the key. shape: also the keys the schema states."""
+    disp = disp if isinstance(disp, dict) else {}
+    qa = disp.get("qualify")
+    where = "dispatch.qualify"
+    qualified = sorted(c for c, cell in cells.items() if isinstance(cell, dict) and cell.get("qualified_with") is not None) if isinstance(cells, dict) else []
+    bad = []
+    if qa is None:
+        if qualified:
+            bad.append("%s.client_version: missing; capabilities.%s.qualified_with needs the pin its qualification ran with" % (where, qualified[0]))
+        return bad
+    if not isinstance(qa, dict):
+        return ["%s: %s is not an object {client_version}" % (where, _show(qa))] if shape or qualified else []
+    if shape:
+        bad += ["%s.%s: additional property is not allowed" % (where, k) for k in qa if k not in QUALIFY_KEYS]
+    pin = qa.get("client_version")
+    if pin is None:
+        if shape or qualified:
+            bad.append("%s.client_version: missing%s" % (where, "; capabilities.%s.qualified_with needs the pin its qualification ran with" % qualified[0] if qualified else ""))
+    elif not (isinstance(pin, str) and QUALIFIED_VERSION.match(pin)):
+        bad.append("%s.client_version: %s is not a version (a digit, then letters, digits, . + and -)" % (where, _show(pin)))
+    if disp.get("version_argv") is None:
+        bad.append("%s: the pin is compared with what the client prints when asked its version, and the runtime declares no dispatch.version_argv" % where)
     return bad
 
 
@@ -2077,6 +2153,7 @@ def validate2(d, name=None):
         out += [("fail", m) for m in output_usage_problems(disp.get("output"))]
         out += [("fail", m) for m in output_commands_problems(disp.get("output"))]
         out += [("fail", m) for m in version_argv_problems(disp)]
+        out += [("fail", m) for m in qualify_problems(disp, d.get("capabilities"))]
         out += [("fail", m) for m in run_config_problems(disp, d.get("resources"), shape=False)]
         out += [("fail", m) for m in hidden_paths_problems(disp, shape=False)]
         out += [("fail", m) for m in instruction_budget_problems(disp, shape=False)]
@@ -2088,6 +2165,8 @@ def validate2(d, name=None):
     if isinstance(ad, str) and (not ad or os.path.isabs(ad) or ad.startswith("~") or ".." in ad.split("/")):
         out.append(("fail", "adapter: '%s' is not a path inside the definition's directory" % ad))
     out += [("fail", m) for m in qualified_problems(d.get("capabilities"))]
+    if not isinstance(disp, dict):
+        out += [("fail", m) for m in qualify_problems(disp, d.get("capabilities"))]
     for c, c_cell in (d.get("capabilities") or {}).items() if isinstance(d.get("capabilities"), dict) else ():
         if isinstance(c_cell, dict) and c_cell.get("value") in ("yes", "partial") and not c_cell.get("verified_on"):
             out.append(("warn", "capabilities.%s.verified_on: not verified (counts as not supported until verified)" % c))

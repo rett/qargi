@@ -3767,6 +3767,7 @@ class EvidenceRule(unittest.TestCase):
 
     RULE = {"select": {"/type": "item.completed", "/item/type": "command_execution"}, "command": "/item/command", "output": "/item/aggregated_output",
             "exit": "/item/exit_code", "status": {"/item/status": "completed"}, "wrapper": {"split": "posix", "shells": ["bash"], "flags": ["-lc"]}}
+    MESSAGES = {"select": {"/type": "item.completed", "/item/type": "agent_message"}, "text": "/item/text"}
 
     def with_rule(self, rule, fmt="jsonl"):
         return fake_runtime(dispatch={"mode": "command", "argv": ["fakecli", "run"], "prompt": {"via": "stdin"}, "output": {"format": fmt, "commands": rule}})
@@ -3774,14 +3775,16 @@ class EvidenceRule(unittest.TestCase):
     def test_codex_declares_the_rule_its_transcripts_were_counted_with_and_it_passes(self):
         cx = shipped("codex.json")
         rule = cx["dispatch"]["output"]["commands"]
-        self.assertEqual({k: v for k, v in rule.items() if k != "note"}, self.RULE)
+        self.assertEqual({k: v for k, v in rule.items() if k not in ("note", "messages")}, self.RULE)
+        self.assertEqual(rule["messages"], self.MESSAGES)                                     # the member's messages: agent_message items
         self.assertIn("14480", rule["note"])                                                  # what the rule is known from
         self.assertIn("not an independent trace", rule["note"])
         self.assertEqual(P.output_commands_problems(cx["dispatch"]["output"], shape=True), [])
         self.assertEqual(fails(cx, "codex"), [])
 
     def test_a_rule_passes_with_and_without_a_wrapper(self):
-        for rule in (self.RULE, {k: v for k, v in self.RULE.items() if k != "wrapper"}, dict(self.RULE, note="seen in a fixture")):
+        for rule in (self.RULE, {k: v for k, v in self.RULE.items() if k != "wrapper"}, dict(self.RULE, note="seen in a fixture"),
+                     dict(self.RULE, messages=self.MESSAGES)):
             with self.subTest(rule=rule):
                 self.assertEqual([m for m in fails(self.with_rule(rule), "fakecli") if "output" in m], [])
                 self.assertEqual(P.output_commands_problems({"format": "jsonl", "commands": rule}, shape=True), [])
@@ -3822,6 +3825,14 @@ class EvidenceRule(unittest.TestCase):
             (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], flags=["-c", "-c"])), "dispatch.output.commands.wrapper.flags"),
             (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], quote="'")), "dispatch.output.commands.wrapper.quote: additional property is not allowed"),
             (dict(self.RULE, note=""), "dispatch.output.commands.note"),
+            (dict(self.RULE, messages="agent_message"), "dispatch.output.commands.messages"),
+            (dict(self.RULE, messages={"text": "/item/text"}), "dispatch.output.commands.messages: missing required property 'select'"),
+            (dict(self.RULE, messages={"select": self.MESSAGES["select"]}), "dispatch.output.commands.messages: missing required property 'text'"),
+            (dict(self.RULE, messages=dict(self.MESSAGES, select={})), "dispatch.output.commands.messages.select"),
+            (dict(self.RULE, messages=dict(self.MESSAGES, select={"type": "item.completed"})),
+             "dispatch.output.commands.messages.select: 'type' is not a JSON pointer"),
+            (dict(self.RULE, messages=dict(self.MESSAGES, text="item/text")), "dispatch.output.commands.messages.text: 'item/text' is not a JSON pointer"),
+            (dict(self.RULE, messages=dict(self.MESSAGES, role="assistant")), "dispatch.output.commands.messages.role: additional property is not allowed"),
         )
         for rule, needle in cases:
             with self.subTest(needle=needle):
@@ -3860,6 +3871,22 @@ class EvidenceRule(unittest.TestCase):
                           (8, "printf '%s\\n' it", "it\n", 0, True)])
         self.assertEqual(ev[0]["raw"], "/usr/bin/bash -lc 'cat /run/home/.codex/skills/p/ref/part.txt'")   # the recorded text is kept beside it
 
+    def test_message_events_reads_the_members_messages_the_selector_picks(self):
+        rule = dict(self.RULE, messages=self.MESSAGES)
+        lines = [
+            json.dumps({"type": "thread.started", "thread_id": "t"}),
+            cx_event("first", item_type="agent_message", kind="item.started"),                 # started, not completed: not picked
+            json.dumps({"type": "item.completed", "item": {"id": "m1", "type": "agent_message", "text": "listed: a | b | c"}}),
+            cx_event("/usr/bin/bash -lc 'ls'", output="x\n"),
+            "not json",
+            json.dumps({"type": "item.completed", "item": {"id": "m2", "type": "agent_message", "text": 5}}),
+            json.dumps({"type": "item.completed", "item": {"id": "r1", "type": "reasoning", "text": "thinking"}}),
+        ]
+        self.assertEqual(P.message_events(rule, lines), [{"line": 3, "text": "listed: a | b | c"}, {"line": 6, "text": None}])
+        self.assertEqual(P.message_events(self.RULE, lines), [])                                 # a rule without a selector reads none
+        self.assertEqual(P.message_events(None, lines), [])
+        self.assertEqual([e["line"] for e in P.command_events(rule, lines)], [4])                # the commands are read as before
+
     def test_a_text_not_of_the_wrapper_form_is_the_command_as_it_stands(self):
         cases = (
             ("cat /x", "cat /x"),                                                            # not wrapped
@@ -3895,7 +3922,7 @@ class EvidenceRule(unittest.TestCase):
 
 class VersionAndQualification(unittest.TestCase):
     """dispatch.version_argv (how the runtime's client is asked for its version: the runtime's own command, no placeholder) and qualified_with of a
-    claim cell (the client and version its dated evidence was seen with)."""
+    claim cell (what its dated evidence was qualified with), and the pin of every qualification run (dispatch.qualify)."""
 
     def runtime_with(self, va, mode="command", caps=None):
         d = fake_runtime(dispatch={"mode": mode, "argv": ["fakecli", "run"], "prompt": {"via": "stdin"}, "output": {"format": "text"}, "version_argv": va})
@@ -3903,13 +3930,27 @@ class VersionAndQualification(unittest.TestCase):
             d["capabilities"] = caps
         return d
 
-    def test_codex_asks_its_own_command_for_its_version_and_qualifies_no_claim_yet(self):
+    def test_codex_asks_its_own_command_for_its_version_pins_it_and_qualifies_no_claim_yet(self):
         cx = shipped("codex.json")
         self.assertEqual(cx["dispatch"]["version_argv"], ["--version"])                     # given to dispatch.argv[0]: codex --version
         self.assertEqual(P.version_argv_problems(cx["dispatch"]), [])
+        self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.177.3"})           # the pin of every proof run
+        self.assertEqual(P.qualify_problems(cx["dispatch"], cx["capabilities"], shape=True), [])
         self.assertEqual({c for c, cl in cx["capabilities"].items() if "qualified_with" in cl}, set())   # set with the dated skills claim, not before
         for d in (CODE, PLATFORM):
             self.assertNotIn("version_argv", d.get("dispatch") or {})
+            self.assertNotIn("qualify", d.get("dispatch") or {})
+
+    def test_codex_never_sets_the_skill_catalog_features(self):
+        """The owner's ruling: a run's configuration leaves the client's listing of skills as it ships (names and paths), so neither feature
+        that changes it is set, in the baseline or in an option."""
+        rc = shipped("codex.json")["dispatch"]["run_config"]
+        sets = [rc["baseline"]] + [o["set"] for o in rc["options"].values()]
+        for layer in sets:
+            self.assertNotIn("omit_skill_descriptions", layer.get("features", {}))
+            self.assertNotIn("compress_skill_paths", layer.get("features", {}))
+        self.assertNotIn("omit_skill_descriptions", json.dumps(rc))
+        self.assertNotIn("compress_skill_paths", json.dumps(rc))
 
     def test_a_version_command_passes_and_each_wrong_one_is_refused(self):
         """version_argv holds only the arguments: the command is the runtime's own (dispatch.argv[0]), so no other executable can be named."""
@@ -3936,38 +3977,89 @@ class VersionAndQualification(unittest.TestCase):
         self.assertTrue(any("dispatch.version_argv: only a runtime that qargi local run starts" in m for m in f), f)
         self.assertTrue(any("the runtime has no command of its own (dispatch.argv[0])" in m for m in P.version_argv_problems({"mode": "command", "version_argv": ["--version"]})))
 
-    def test_qualified_with_names_the_client_and_version_of_a_dated_claim(self):
-        q = {"client": "fakecli-cli", "version": "0.174.0"}
+    Q = {"client_version": "0.177.3", "executable_sha256": "a" * 64, "descriptions_shown": "no", "paths_compressed": False, "digest_record": "b" * 64}
+
+    def pinned(self, caps, qualify=None, va=("--version",)):
+        d = self.runtime_with(list(va) if va else None, caps=caps)
+        d["dispatch"]["qualify"] = {"client_version": "0.177.3"} if qualify is None else qualify
+        return d
+
+    def test_qualified_with_records_what_a_dated_claim_was_qualified_with(self):
+        q = self.Q
         ok = {"skills": {"value": "yes", "verified_on": "2026-12-12", "source": "s", "qualified_with": q}, "mcp": {"value": "yes", "qualified_with": None}}
-        self.assertEqual([m for m in fails(self.runtime_with(None, caps=ok), "fakecli") if "qualified_with" in m], [])
+        self.assertEqual([m for m in fails(self.pinned(ok), "fakecli") if "qualified_with" in m or "qualify" in m], [])
         self.assertEqual(P.qualified_problems(ok, shape=True), [])
         for v in ("1", "0.174.0-alpha.2", "2.1.0+build.5"):
-            self.assertEqual(P.qualified_problems({"skills": dict(ok["skills"], qualified_with={"client": "c", "version": v})}, shape=True), [], v)
+            self.assertEqual(P.qualified_problems({"skills": dict(ok["skills"], qualified_with=dict(q, client_version=v))}, shape=True), [], v)
+        for shown, compressed in (("yes", True), ("unknown", False)):
+            self.assertEqual(P.qualified_problems({"skills": dict(ok["skills"], qualified_with=dict(q, descriptions_shown=shown, paths_compressed=compressed))},
+                                                  shape=True), [])
+        drop = lambda k: {x: v for x, v in q.items() if x != k}                               # noqa: E731
         cases = (
             (dict(ok["skills"], verified_on=None), "capabilities.skills.qualified_with: needs verified_on"),
             ({k: v for k, v in ok["skills"].items() if k != "verified_on"}, "capabilities.skills.qualified_with: needs verified_on"),
-            (dict(ok["skills"], qualified_with={"client": "fakecli-cli"}), "capabilities.skills.qualified_with: missing required property 'version'"),
-            (dict(ok["skills"], qualified_with={"version": "1.0"}), "capabilities.skills.qualified_with: missing required property 'client'"),
+            (dict(ok["skills"], qualified_with=drop("descriptions_shown")), "capabilities.skills.qualified_with: missing required property 'descriptions_shown'"),
+            (dict(ok["skills"], qualified_with=drop("client_version")), "capabilities.skills.qualified_with: missing required property 'client_version'"),
+            (dict(ok["skills"], qualified_with=drop("executable_sha256")), "capabilities.skills.qualified_with: missing required property 'executable_sha256'"),
+            (dict(ok["skills"], qualified_with=drop("paths_compressed")), "capabilities.skills.qualified_with: missing required property 'paths_compressed'"),
+            (dict(ok["skills"], qualified_with=drop("digest_record")), "capabilities.skills.qualified_with: missing required property 'digest_record'"),
             (dict(ok["skills"], qualified_with=dict(q, date="2026-12-12")), "capabilities.skills.qualified_with.date: additional property is not allowed"),
-            (dict(ok["skills"], qualified_with=dict(q, version="v0.174.0")), "capabilities.skills.qualified_with.version"),
-            (dict(ok["skills"], qualified_with=dict(q, version="0.174 .0")), "capabilities.skills.qualified_with.version"),
-            (dict(ok["skills"], qualified_with=dict(q, client="fake cli")), "capabilities.skills.qualified_with.client"),
-            (dict(ok["skills"], qualified_with=dict(q, client="")), "capabilities.skills.qualified_with.client"),
-            (dict(ok["skills"], qualified_with="fakecli-cli 0.174.0"), "capabilities.skills.qualified_with"),
+            (dict(ok["skills"], qualified_with=dict(q, client="codex-cli")), "capabilities.skills.qualified_with.client: additional property is not allowed"),
+            (dict(ok["skills"], qualified_with=dict(q, client_version="v0.177.3")), "capabilities.skills.qualified_with.client_version"),
+            (dict(ok["skills"], qualified_with=dict(q, client_version="0.177 .3")), "capabilities.skills.qualified_with.client_version"),
+            (dict(ok["skills"], qualified_with=dict(q, executable_sha256="A" * 64)), "capabilities.skills.qualified_with.executable_sha256"),
+            (dict(ok["skills"], qualified_with=dict(q, executable_sha256="a" * 63)), "capabilities.skills.qualified_with.executable_sha256"),
+            (dict(ok["skills"], qualified_with=dict(q, digest_record="")), "capabilities.skills.qualified_with.digest_record"),
+            (dict(ok["skills"], qualified_with=dict(q, descriptions_shown="none")), "capabilities.skills.qualified_with.descriptions_shown"),
+            (dict(ok["skills"], qualified_with=dict(q, descriptions_shown=False)), "capabilities.skills.qualified_with.descriptions_shown"),
+            (dict(ok["skills"], qualified_with=dict(q, paths_compressed="no")), "capabilities.skills.qualified_with.paths_compressed"),
+            (dict(ok["skills"], qualified_with="codex-cli 0.177.3"), "capabilities.skills.qualified_with"),
         )
         for cell, needle in cases:
             with self.subTest(needle=needle, cell=cell):
-                f = fails(self.runtime_with(None, caps={"skills": cell}), "fakecli")
+                f = fails(self.pinned({"skills": cell}), "fakecli")
                 self.assertTrue(any(needle in m for m in f), f)
                 self.assertTrue(any(needle.split(":")[0] in m for m in P.qualified_problems({"skills": cell}, shape=True)))
 
+    def test_a_qualified_claim_needs_a_well_formed_pin(self):
+        caps = {"skills": {"value": "yes", "verified_on": "2026-12-12", "source": "s", "qualified_with": self.Q}}
+        self.assertEqual([m for m in fails(self.pinned(caps), "fakecli") if "qualify" in m], [])
+        unpinned = self.runtime_with(["--version"], caps=caps)                                  # no dispatch.qualify at all
+        cases = (
+            (unpinned, "dispatch.qualify.client_version: missing; capabilities.skills.qualified_with needs the pin"),
+            (self.pinned(caps, qualify={}), "dispatch.qualify.client_version: missing"),
+            (self.pinned(caps, qualify={"client_version": None}), "dispatch.qualify.client_version"),
+            (self.pinned(caps, qualify={"client_version": "v0.177.3"}), "dispatch.qualify.client_version: 'v0.177.3' is not a version"),
+            (self.pinned(caps, qualify={"client_version": "codex-cli 0.177.3"}), "dispatch.qualify.client_version"),
+            (self.pinned(caps, qualify={"client_version": 177}), "dispatch.qualify.client_version"),
+            (self.pinned(caps, qualify="0.177.3"), "dispatch.qualify"),
+            (self.pinned(caps, qualify={"client_version": "0.177.3", "date": "2026-12-12"}), "dispatch.qualify.date: additional property is not allowed"),
+            (self.pinned(caps, va=None), "dispatch.qualify: the pin is compared with what the client prints when asked its version"),
+        )
+        for d, needle in cases:
+            with self.subTest(needle=needle):
+                f = fails(d, "fakecli")
+                self.assertTrue(any(needle in m for m in f), f)
+                got = P.qualify_problems(d["dispatch"], d["capabilities"], shape=True)
+                self.assertTrue(any(needle.split(":")[0] in m for m in got), got)
+        no_dispatch = self.runtime_with(None, caps=caps)                                       # a definition with no dispatch at all
+        no_dispatch["dispatch"] = None
+        self.assertTrue(any("dispatch.qualify.client_version: missing" in m for m in fails(no_dispatch, "fakecli")))
+        bare = self.runtime_with(["--version"], caps={"skills": {"value": "yes", "verified_on": "2026-12-12", "source": "s"}})
+        self.assertEqual([m for m in fails(bare, "fakecli") if "qualify" in m], [])            # no qualified claim: no pin needed
+        bare["dispatch"]["qualify"] = {"client_version": "1.0"}
+        self.assertEqual([m for m in fails(bare, "fakecli") if "qualify" in m], [])            # a pin without a qualified claim is allowed
+
     def test_an_extension_cell_is_held_to_the_same_rule(self):
         ext = {"schema": 2, "kind": "extension", "extension": "fx", "extends": "fakecli", "provides": ["mcp"],
-               "adds": {"capabilities": {"mcp": {"value": "yes", "qualified_with": {"client": "fakecli-cli", "version": "1.0"}}}}}
+               "adds": {"capabilities": {"mcp": {"value": "yes", "qualified_with": dict(self.Q)}}}}
         f = [m for lvl, m in P.validate2(ext, "fx") if lvl == "fail"]
         self.assertTrue(any("adds.capabilities.mcp.qualified_with: needs verified_on" in m for m in f), f)
         ext["adds"]["capabilities"]["mcp"]["verified_on"] = "2026-12-12"
         self.assertEqual([m for lvl, m in P.validate2(ext, "fx") if lvl == "fail" and "qualified_with" in m], [])
+        del ext["adds"]["capabilities"]["mcp"]["qualified_with"]["descriptions_shown"]
+        f = [m for lvl, m in P.validate2(ext, "fx") if lvl == "fail"]
+        self.assertTrue(any("missing required property 'descriptions_shown'" in m for m in f), f)
 
 
 class HiddenPaths(unittest.TestCase):
