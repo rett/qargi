@@ -24,8 +24,8 @@ carried is about what qargi writes, lead-stated text never being read as an appr
 holds the page to that ruling: a key is in a sandbox only when nothing outside acts on its signature alone (the grantee key
 allowed, the marshal key, the relay's key, any key of a trust set and any hosting token barred), and a managed lead pushes by a
 request that the relay checks outside every sandbox, with the request, the result, the exits of a verb that waits and the relay's
-checks written out. The leads' agreement fixes the two records of R104, the closed list of relay codes, which result answers
-a request and how the relay checks the seat around a push.
+checks written out. O19 covers qargi.remote-checks/1 and qargi.remote-owner-signers/1 (R104), including missing required
+checks and invalid records. R105 to R108 define which result answers a request and how the relay checks the seat around a push.
 Offline. Run: python3 tests/test_seat_contract.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import json, os, re, unittest
@@ -771,18 +771,43 @@ class Contract(unittest.TestCase):
         self.assertNotIn("O19", open_marks(self.text) | set(open_items(self.text)))
         r104 = squash(rule_blocks(self.text)[104])
         for words in ("No sandbox can write there", "only for the head commit of each open pull request",
-                      "`commit`, `pull_request` (`number` and `state`)", "`name`, `state` and `conclusion` of each required check",
+                      "`commit`, `pull_request` (a list of all open pull requests at that head, each with `number` and `state`)",
+                      "`required` (the list of required check names)", "`name`, `state` and `conclusion` of each reported check",
                       '`fetched_at` (UTC) and `source: "host-api"`', "never derives a pass",
                       "`bytes` of the repository variable `OWNER_SIGNERS`, their `sha256` and `fetched_at` (UTC)",
                       "for display and rehearsal only", "temporary name in the same directory, calls `fsync` and renames it",
                       "A refresh replaces the older record", "A failed or partial API call changes nothing",
                       "never writes a placeholder, an empty record or a default", "Missing means unknown",
                       "A checks record older than 15 minutes is unknown", "`owner-signers.json` older than 45 minutes is unknown",
+                      "refresh interval shorter than each record's age limit", "conditions of the layer",
+                      "removes records from `<projection_dir>/<project>/remote/checks/` for commits that no longer head an open pull request",
+                      "standard padded base64 without line breaks", "hash the decoded bytes",
                       "never treats unknown as a pass"):
             with self.subTest(words=words):
                 self.assertIn(words, r104)
         for path, schema in (("checks/<commit>.json", "qargi.remote-checks/1"), ("owner-signers.json", "qargi.remote-owner-signers/1")):
             self.assertIn("`<projection_dir>/<project>/remote/%s` has schema `%s`" % (path, schema), r104)
+        self.assertIn("| the files below `<projection_dir>/<project>/remote/` (R104) | lead side reads, authority side writes "
+                      "| as the projection |", rule_blocks(self.text)[88])
+
+    def test_O19_unknown_checks_cannot_pass(self):
+        blocks = rule_blocks(self.text)
+        r104 = squash(blocks[104])
+        for words in ("read or parse error", "wrong schema", "missing, ill-typed or unknown field",
+                      "invalid or future `fetched_at` also means unknown",
+                      "Invalid base64 or a `sha256` mismatch makes the signers copy unknown",
+                      "`commit` differs from the requested commit or the file name",
+                      "requested pull request is absent or not open", "`required` is absent or empty",
+                      "Every required name must have exactly one entry in `checks`",
+                      "A missing or ambiguous entry makes the checks unknown",
+                      "Only completed, successful results for all required names count as a pass",
+                      "`release status` is the lead-side reader", "reports checks awaited and exits 4",
+                      "`release finish` that reads checks also exits 4 with checks awaited on unknown, without a plan token",
+                      "Applying `release finish`, including its check on resumption, belongs to the owner"):
+            with self.subTest(words=words):
+                self.assertIn(words, r104)
+        self.assertIn("remote checks awaited (R104)", squash(blocks[66]))
+        self.assertIn("exit 4", decided_items(self.text)["O19"])
 
     def test_the_relay_codes_and_their_check_ids_are_a_closed_list(self):
         r106 = rule_blocks(self.text)[106]
@@ -1365,7 +1390,7 @@ class Seat(unittest.TestCase):
     @unbuilt(66)
     def test_R66_exit_statuses(self):
         """R66: 0 done, 1 refused, 2 usage, 3 a refusal that a retry may cure (the remote could not be asked; on a seated project
-        also push-remote-unreachable), 4 a push request whose result has not come within the bound (R107), 70 a defect,
+        also push-remote-unreachable), 4 awaiting remote checks (R104) or a push result (R107), 70 a defect,
         77 a lead refusal; a verb that gets 77 from a verb it runs exits 77 and passes the line on.
         Observable: a flow verb whose inner marshal question is refused by the gate exits 77 and its standard error holds
         the inner refusal line once; a verb that waits for a push result that does not come exits 4 (R107)."""
@@ -1534,7 +1559,7 @@ class Seat(unittest.TestCase):
     def test_R88_no_path_is_followed_through_a_link(self):
         """R88: every path a seat verb reads or writes is resolved one component at a time without following a symbolic link,
         at the time of use; the path of a root is resolved once and what it resolves to must pass an owner-only check as in
-        R8 before anything below it is opened.
+        R8 before anything below it is opened. This includes the paths below remote/ and push/ in the projection directory.
         Observable: for each row of the table, a symbolic link put in place of the file and of each directory component
         after it was recorded makes the authority side exit 1 with symlink-refused and the gate exit 77 with
         seat-record-invalid, and the link's target is neither read nor written (a link inside a run folder is no path
@@ -1735,8 +1760,11 @@ class Seat(unittest.TestCase):
         project makes a push or a call of the hosting client, and each of the first three rows leaves exactly one push-request
         envelope in the spool; the same verbs on an unseated project push as before; a verb that reads the checks of a pull
         request or OWNER_SIGNERS on a seated project reads the published record and nothing else; a missing record or one
-        older than 15 minutes for checks or 45 minutes for signers is unknown and never a pass; in accepted a verb of the
-        table exits 77 with transfer-in-progress and writes no envelope."""
+        older than 15 minutes for checks or 45 minutes for signers is unknown and never a pass. The same holds for malformed
+        or future records, unknown fields, the wrong schema, a different commit, no open matching pull request, an absent
+        required list or missing required check, invalid base64 or a signers digest mismatch. With unknown checks release
+        status and a release finish preview report checks awaited and exit 4 without a token. In accepted a verb of the table
+        exits 77 with transfer-in-progress and writes no envelope."""
 
     @unbuilt(105)
     def test_R105_the_push_request(self):

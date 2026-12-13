@@ -714,7 +714,8 @@ Refusal: none.
 remote of the shared records could not be asked, code `marshal-remote-unreachable`, nothing
 changed; on a seated project also: the relay could not ask the project's remote, code
 `push-remote-unreachable`, nothing changed, R107), 4 a push request whose result has not come
-within the bound (R107), as for a release finish that awaits the owner's signature, 70 a defect,
+within the bound (R107), remote checks awaited (R104) or a release finish that awaits the owner's
+signature, 70 a defect,
 77 a lead refusal. A verb that runs another verb and gets 77 exits 77 and
 passes the refusal line on.
 Refusal: none.
@@ -922,25 +923,47 @@ push request (R105) and reads its result (R106) instead:
 | `marshal claim`, `take`, `release` | the records of the shared backend | none: refused `seated-project` (R27), and the backend is off (R74) |
 | `marshal takeover`, `forget`, `resign`, `key`, `signers`; `branch prune --remote`; `release push`, `finish`, `site`, `publish` and a hotfix | the shared records, deletions at the remote, the release branch, master, the tag, the site branch, the hosting release | the owner's, through `qargi host` (R33), with the owner's own credential outside every sandbox; never a request |
 
-The authority side publishes two records below `<projection_dir>/<project>/remote/`. No sandbox
-can write there (R102). A lead-side verb reads them there and holds no token of the hosting
-service, not even one that can only read (R101).
+The authority side publishes two kinds of record below `<projection_dir>/<project>/remote/`.
+No sandbox can write there (R102). A lead-side verb reads them there and holds no token of the
+hosting service, not even one that can only read (R101). The supervising layer must arrange for
+the authority side to fetch both on a schedule. It sets a refresh interval shorter than each
+record's age limit below. Publication and refresh are conditions of the layer.
 
 - `<projection_dir>/<project>/remote/checks/<commit>.json` has schema `qargi.remote-checks/1`.
   The authority side writes it only for the head commit of each open pull request. It holds
-  `commit`, `pull_request` (`number` and `state`), `checks` (the `name`, `state` and `conclusion`
-  of each required check), `fetched_at` (UTC) and `source: "host-api"`. The authority side copies
-  the states and conclusions as the hosting API gives them and never derives a pass.
+  `commit`, `pull_request` (a list of all open pull requests at that head, each with `number`
+  and `state`), `required` (the list of required check names), `checks` (a list with the `name`,
+  `state` and `conclusion` of each reported check), `fetched_at` (UTC) and `source: "host-api"`.
+  The authority side gets the required names from the hosting service independently of the
+  reported checks. It copies states and conclusions as given and never derives a pass.
 - `<projection_dir>/<project>/remote/owner-signers.json` has schema `qargi.remote-owner-signers/1`.
   It holds the `bytes` of the repository variable `OWNER_SIGNERS`, their `sha256` and `fetched_at`
-  (UTC). The copy is for display and rehearsal only. The trust root stays `/etc/qargi/owner_signers`.
+  (UTC). Encode `bytes` as standard padded base64 without line breaks and hash the decoded bytes.
+  The copy is for display and rehearsal only. The trust root stays `/etc/qargi/owner_signers`.
 
 The authority side writes each record under a temporary name in the same directory, calls `fsync`
 and renames it there (R88). A refresh replaces the older record. A failed or partial API call
 changes nothing. The authority side never writes a placeholder, an empty record or a default.
-Missing means unknown. The reader judges age by `fetched_at`. A checks record older than 15 minutes
-is unknown, and `owner-signers.json` older than 45 minutes is unknown. The reader never treats
-unknown as a pass.
+On each complete refresh it removes records from `<projection_dir>/<project>/remote/checks/`
+for commits that no longer head an open pull request.
+
+Missing means unknown. For either record a read or parse error, a wrong schema, a missing,
+ill-typed or unknown field, or an invalid or future `fetched_at` also means unknown. A checks
+record older than 15 minutes is unknown, and `owner-signers.json` older than 45 minutes is unknown.
+Invalid base64 or a `sha256` mismatch makes the signers copy unknown.
+
+Checks are unknown if `commit` differs from the requested commit or the file name, the requested
+pull request is absent or not open, or `required` is absent or empty. Every required name must
+have exactly one entry in `checks`. A missing or ambiguous entry makes the checks unknown.
+Only completed, successful results for all required names count as a pass. The reader never
+treats unknown as a pass.
+
+`release status` is the lead-side reader of pull request checks. On unknown it reports checks
+awaited and exits 4 (R66). There is no refusal code for unreadable checks. A lead-side preview
+of `release finish` that reads checks also exits 4 with checks awaited on unknown, without a
+plan token. Applying `release finish`, including its check on resumption, belongs to the owner
+through `qargi host`. On the lead side `--approved` gives `approval-refused`, exit 1 (R76),
+before reading checks. `feature finish` uses the exact-tree gate of R108, not pull request checks.
 
 The class of each verb stays the one R51 gives it, and `push request` is class `lead-write`, so the
 gate answers it as today: only the holder in `held` passes a `lead-write` verb, and from S1 on it is
@@ -1087,7 +1110,8 @@ table says how for each path.
 | `<assignment_dir>/<project>.json` | lead side | the recorded directory is opened from the file system root with no-follow on every component, at every gate; the file is opened no-follow relative to it and must be regular |
 | `<projection_dir>/<project>/projection.json` | lead side reads, broker writes | as the assignment directory; the broker creates the new file exclusively and renames it inside the directory descriptor |
 | the files below `<projection_dir>/<project>/orphans/<tx>/` (R92) | lead side reads, broker writes | as the projection |
-| the files below `<projection_dir>/<project>/push/` (R106) and `<projection_dir>/<project>/remote/` (R104) | lead side reads, the relay and the authority side write | as the projection |
+| the files below `<projection_dir>/<project>/push/` (R106) | lead side reads, relay writes | as the projection |
+| the files below `<projection_dir>/<project>/remote/` (R104) | lead side reads, authority side writes | as the projection |
 | the spool below `$STATE` | lead side writes | created exclusively and no-follow below `$STATE`; the broker never opens it: it takes the content from standard input (R31), and so does the relay (R108) |
 | the location in `mirror` | broker | opened from the file system root with no-follow on every component before every use; git then runs on the opened directory |
 | `$AUTH/<project>/seat.json` and every other file of R9 | broker | `$AUTH` is checked by R8, then each component below it is opened no-follow; new files are created exclusively and renamed inside the directory descriptor |
@@ -1537,7 +1561,7 @@ The leads agreed on the following details of the push by request. The owner's ru
 
 | # | Change | Rules |
 | --- | --- | --- |
-| 1 | Publish the checks of open pull requests and the copy of `OWNER_SIGNERS` atomically. The reader treats missing or stale records as unknown. | R104, R88, O19 decided |
+| 1 | Publish checks and signers atomically. Reject invalid, incomplete or stale evidence. | R104, R88, O19 decided |
 | 2 | Give every result a `written_at`, replace only `unreachable`, answer an intake refusal only under a verified id and name each relay code with its check. | R106 |
 | 3 | Ignore a result that is no later than the verb's write of the request. | R107 |
 | 4 | Check the seat immediately before and after the push, journal a change after it and run the secret scan in the relay's mirror. | R108 |
@@ -1598,7 +1622,8 @@ decision, and none is marked in a rule any more.
   is the owner's question O17.
 - **O19** (R104). Decided by the leads. The authority side publishes the checks and the value of
   `OWNER_SIGNERS` in separate records below `<projection_dir>/<project>/remote/`. Each can be
-  refreshed without writing the seat projection (R13). The reader judges the age of each.
+  refreshed without writing the seat projection (R13). The reader checks age, form and identity.
+  Unknown checks leave `release status` awaiting a complete record (exit 4).
 
 ## Open points
 
