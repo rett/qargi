@@ -7,9 +7,11 @@ seat can be built against the rules one at a time. What exists today (the per-fe
 release and take, the owner's takeover, the handoff note and `marshal claim --as-successor-of`) is
 described in [Feature marshal](../flow/marshal.md) and stays as it is for a project without a seat.
 
-This is revision 5 of the page. It takes in the changes that the review of revision 1 required,
+This is revision 6 of the page. It takes in the changes that the review of revision 1 required,
 those that the review of revision 2 required and those that the review of revision 3 required, and
-the owner's ruling of 2026-12-13 on what a managed lead's sandbox holds and how it pushes;
+the owner's ruling of 2026-12-13 on what a managed lead's sandbox holds and how it pushes.
+It also takes in the leads' design agreement on the reads from the hosting service (O19), the
+relay's codes and checks and how a verb tells a fresh result from an old one.
 [Trace to the review](#trace-to-the-review) maps each of them to its rules.
 
 How to read it:
@@ -907,7 +909,7 @@ A managed lead's sandbox holds no credential that the project's remote accepts a
 hosting service (R101). What a lead pushes, the relay pushes for it, on a request that the lead
 writes into its spool and that the relay answers with a result below the projection directory.
 
-**R104** (a managed lead pushes by request) `[OPEN O19]`. On a seated project no lead-side verb
+**R104** (a managed lead pushes by request). On a seated project no lead-side verb
 runs a push or calls a hosting service, to write or to read. A verb that pushes today writes one
 push request (R105) and reads its result (R106) instead:
 
@@ -920,12 +922,28 @@ push request (R105) and reads its result (R106) instead:
 | `marshal claim`, `take`, `release` | the records of the shared backend | none: refused `seated-project` (R27), and the backend is off (R74) |
 | `marshal takeover`, `forget`, `resign`, `key`, `signers`; `branch prune --remote`; `release push`, `finish`, `site`, `publish` and a hotfix | the shared records, deletions at the remote, the release branch, master, the tag, the site branch, the hosting release | the owner's, through `qargi host` (R33), with the owner's own credential outside every sandbox; never a request |
 
-What a lead-side verb would read from a hosting service with a token, the state of the checks of a
-pull request and the value of the repository variable `OWNER_SIGNERS`, the authority side
-publishes read only below the projection directory, and the verb reads it there: a lead holds no
-token to read it with, not even one that can only read (R101). Where and in what form is O19. The
-class of each verb stays the one R51 gives it, and `push request` is class `lead-write`, so the gate
-answers it as today: only the holder in `held` passes a `lead-write` verb, and from S1 on it is
+The authority side publishes two records below `<projection_dir>/<project>/remote/`. No sandbox
+can write there (R102). A lead-side verb reads them there and holds no token of the hosting
+service, not even one that can only read (R101).
+
+- `<projection_dir>/<project>/remote/checks/<commit>.json` has schema `qargi.remote-checks/1`.
+  The authority side writes it only for the head commit of each open pull request. It holds
+  `commit`, `pull_request` (`number` and `state`), `checks` (the `name`, `state` and `conclusion`
+  of each required check), `fetched_at` (UTC) and `source: "host-api"`. The authority side copies
+  the states and conclusions as the hosting API gives them and never derives a pass.
+- `<projection_dir>/<project>/remote/owner-signers.json` has schema `qargi.remote-owner-signers/1`.
+  It holds the `bytes` of the repository variable `OWNER_SIGNERS`, their `sha256` and `fetched_at`
+  (UTC). The copy is for display and rehearsal only. The trust root stays `/etc/qargi/owner_signers`.
+
+The authority side writes each record under a temporary name in the same directory, calls `fsync`
+and renames it there (R88). A refresh replaces the older record. A failed or partial API call
+changes nothing. The authority side never writes a placeholder, an empty record or a default.
+Missing means unknown. The reader judges age by `fetched_at`. A checks record older than 15 minutes
+is unknown, and `owner-signers.json` older than 45 minutes is unknown. The reader never treats
+unknown as a pass.
+
+The class of each verb stays the one R51 gives it, and `push request` is class `lead-write`, so the
+gate answers it as today: only the holder in `held` passes a `lead-write` verb, and from S1 on it is
 refused (R59 to R63). Refusal: the gate's code, exit 77; a verb of the last row typed without
 `qargi host` is refused as R27 and R76 say; a lead-side verb that pushes or calls a hosting service
 on a seated project is a defect.
@@ -963,9 +981,11 @@ the clone into the mirror and pushes from the mirror (R108). Everything in it is
 Refusal: `content-too-large` over 16 KiB and `content-invalid` for a record that breaks this form,
 exit 1, at intake (R32).
 
-**R106** (the push result). The relay answers each request that intake took with one record,
-published read only at `<projection_dir>/<project>/push/<id>.json`, created exclusively and renamed
-inside that directory as the projection is (R88):
+**R106** (the push result). The relay recomputes the `id` from the content (R105). If the content
+does not parse or the `id` does not match, the relay writes no result. Otherwise the relay answers
+even when intake refuses the request. It publishes one record read only at
+`<projection_dir>/<project>/push/<id>.json`, created exclusively and renamed inside that directory
+as the projection is (R88).
 
 ```json
 {"schema": "qargi.push-result/1", "id": "...", "project": "...", "epoch": 7,
@@ -974,19 +994,54 @@ inside that directory as the projection is (R88):
  "checks": [{"id": "seat", "ok": true, "reason": null}],
  "refs": [{"ref": "refs/heads/develop", "old": "<oid>", "new": "<oid>"}],
  "repository": "<the key of the repository, as the ref journal names one>",
- "at": "<UTC time>", "by": "relay:<run>"}
+ "at": "<UTC time>", "written_at": "<UTC time>", "by": "relay:<run>"}
 ```
 
-`state` is `pushed`, `refused` or `unreachable`. `checks` has the form of R49, with the ids `seat`,
-`policy`, `objects`, `lease`, `secret-scan`, `gate` and `grant` and reasons from a closed list of
-words. The result holds no approval text and no token (R78). Phase 1 does not sign it: no sandbox
-can write the projection directory (R102). Refusal: none.
+Every result carries `written_at`, the time the relay writes it in UTC. Of the three values of
+`state`, `pushed` and `refused` are final. Only `unreachable` may be replaced, by rename in the
+same directory when the same request is collected again. When intake refuses a request whose
+content parses and whose `id` checks out, the relay writes `refused` with `code` `intake-refused`
+and intake's own refusal code in `detail`.
+
+`checks` has the form of R49, with the ids `seat`, `policy`, `objects`, `lease`, `secret-scan`,
+`gate` and `grant` and reasons from the table below. The list of relay codes is closed. A new code
+needs a revision of this page. A failed check such as `request-id-mismatch` has a code even
+when the relay writes no result.
+
+| Relay code | Check id |
+| --- | --- |
+| `request-invalid` | `policy` |
+| `request-id-mismatch` | `policy` |
+| `intake-refused` | `seat` |
+| `policy-ref-closed` | `policy` |
+| `policy-delete-closed` | `policy` |
+| `develop-needs-owner-finish` | `policy` |
+| `lease-stale` | `lease` |
+| `objects-unavailable` | `objects` |
+| `objects-too-large` | `objects` |
+| `objects-fsck` | `objects` |
+| `objects-not-commit` | `objects` |
+| `policy-not-fast-forward` | `policy` |
+| `policy-develop-shape` | `policy` |
+| `secret-scan-found` | `secret-scan` |
+| `secret-scan-unavailable` | `secret-scan` |
+| `gate-no-pass` | `gate` |
+| `grant-refused` | `grant` |
+| `seat-changed` | `seat` |
+| `remote-rejected` | `lease` |
+
+A missing or skipped scan fails with `secret-scan-unavailable`. The result holds no approval text
+and no token (R78). Phase 1 does not sign it. No sandbox can write the projection directory (R102).
+Refusal: none.
 
 **R107** (what the verb waits for and reports). The verb does its local work as today up to the
 push, writes the request and records its `id` in its intent record. A verb whose push only warns
 today, the push of a feature branch, does not wait and keeps its exit status. A verb whose outcome
 is the push, `feature finish` and `push request`, waits for the result, reading the projection
-directory only, for at most 10 minutes by default:
+directory only, for at most 10 minutes by default. The verb accepts a result only when its
+`written_at` is later than the verb's own write of the request, even when the `id` is the same
+as before (R105). It ignores an earlier or equal time, as for a stale `unreachable`, and keeps
+waiting.
 
 | Result | The verb | Exit |
 | --- | --- | --- |
@@ -1032,7 +1087,7 @@ table says how for each path.
 | `<assignment_dir>/<project>.json` | lead side | the recorded directory is opened from the file system root with no-follow on every component, at every gate; the file is opened no-follow relative to it and must be regular |
 | `<projection_dir>/<project>/projection.json` | lead side reads, broker writes | as the assignment directory; the broker creates the new file exclusively and renames it inside the directory descriptor |
 | the files below `<projection_dir>/<project>/orphans/<tx>/` (R92) | lead side reads, broker writes | as the projection |
-| the files below `<projection_dir>/<project>/push/` (R106) and the reads that R104 publishes | lead side reads, the relay and the authority side write | as the projection |
+| the files below `<projection_dir>/<project>/push/` (R106) and `<projection_dir>/<project>/remote/` (R104) | lead side reads, the relay and the authority side write | as the projection |
 | the spool below `$STATE` | lead side writes | created exclusively and no-follow below `$STATE`; the broker never opens it: it takes the content from standard input (R31), and so does the relay (R108) |
 | the location in `mirror` | broker | opened from the file system root with no-follow on every component before every use; git then runs on the opened directory |
 | `$AUTH/<project>/seat.json` and every other file of R9 | broker | `$AUTH` is checked by R8, then each component below it is opened no-follow; new files are created exclusively and renamed inside the directory descriptor |
@@ -1230,7 +1285,10 @@ the relay makes these checks, and pushes only when all of them pass:
 1. Seat: `project`, `epoch` and `tx` are the seat record's, and the seat is `held` by a lead, at
    the moment of the push. `broker intake` checks this for the kind `push-request` as it does for
    the other kinds (R32), keeps no copy, as for a `caretaker-request`, and appends its audit line
-   (R15). A request of an ended epoch is never pushed.
+   (R15). A request of an ended epoch is never pushed. The relay re-reads the seat projection
+   immediately before the push and refuses with `seat-changed` if the seat differs from the one
+   intake checked. It reads the projection again immediately after the push. If the two readings
+   differ, the relay journals `seat-changed-after-push`. Nothing is undone.
 2. Policy, a closed table. `refs/heads/feature/*` and `refs/heads/agent/*`: create or fast-forward,
    with no authority. `refs/heads/develop`: only a merge commit made with `--no-ff` whose first
    parent is the old tip of develop, with a grant whose operation digest the relay computes itself
@@ -1243,8 +1301,9 @@ the relay makes these checks, and pushes only when all of them pass:
    clone, with the clone's hooks, filters, alternates and repository configuration ignored, then
    checks the new objects with `git fsck`. It pushes from the mirror, in one atomic push, with
    `old` as the value it expects at the destination.
-4. Secret scan: the relay runs it itself, from the destination's current tip to `new`. A missing or
-   skipped scan fails.
+4. Secret scan: the relay itself runs `qargi secret-scan --allow FILE --range A..B` in its mirror,
+   from the destination's current tip to `new`. A missing or skipped scan fails with
+   `secret-scan-unavailable` (R106).
 5. Gate: for `refs/heads/feature/*` and `refs/heads/agent/*` the scan of 4 is the only check, and
    no gate record is needed. Develop needs a `pass` for the exact tree, which the relay looks up by
    its key (tree, base, checks digest, env) and never takes from the request: a record made by a
@@ -1405,6 +1464,15 @@ R85, R86, R87 and the limit that an unseated project is as before. The three add
 for the clone in place map to R99 (placeholders), R100 (hidden tracked copies) and R84 (uncommitted
 work is lead-stated).
 
+The leads agreed on four changes for revision 6 of this page.
+
+| Change | Rules |
+| --- | --- |
+| Where the authority side publishes the two reads and when each is unknown | R104, R88, O19 |
+| Push result times, replacement, intake refusals and the closed list of relay codes | R106 |
+| Which result answers this write of a request | R107 |
+| Seat checks on either side of a push and the scan in the mirror | R108 |
+
 ## Trace to the review
 
 Each review, and the owner's ruling on R101, required a numbered list of changes. Each row of a
@@ -1463,6 +1531,17 @@ lead accepted (rows 5 and 6).
 | 6 | what the supervising layer does: it fills the mirror from the clone by exact object ids, the lead fetches from the mirror, the gate of develop runs on the authority side as a gate user of its own, a result is not signed in phase 1, and until grants exist the owner moves develop | R108; R106, the Roots paragraph and Limits follow |
 | 7 | the rules that the push request must leave true: the authority store and the lead side's independence of it, the outside proof, the refusal of an approval from inside, the plan token, and the places that the authority side reads | R10, R33, R76, R77, R89 and R102, stated in R10, R76, R77 and R108 |
 
+### The leads' design agreement for revision 6
+
+The leads agreed on the following details of the push by request. The owner's ruling above stands.
+
+| # | Change | Rules |
+| --- | --- | --- |
+| 1 | Publish the checks of open pull requests and the copy of `OWNER_SIGNERS` atomically. The reader treats missing or stale records as unknown. | R104, R88, O19 decided |
+| 2 | Give every result a `written_at`, replace only `unreachable`, answer an intake refusal only under a verified id and name each relay code with its check. | R106 |
+| 3 | Ignore a result that is no later than the verb's write of the request. | R107 |
+| 4 | Check the seat immediately before and after the push, journal a change after it and run the secret scan in the relay's mirror. | R108 |
+
 ## Reconciliation with the design's wave 0 (task F)
 
 The design's wave 0 is one task, F: it turns the draft contracts of the design's section 3 into
@@ -1517,6 +1596,9 @@ decision, and none is marked in a rule any more.
   `$CONF` is seated, not by a test for a sandbox. Class `owner` is then refused wherever the verb
   runs, and the owner's way is `qargi host`, whose outside proof is the signature of R33. The cost
   is the owner's question O17.
+- **O19** (R104). Decided by the leads. The authority side publishes the checks and the value of
+  `OWNER_SIGNERS` in separate records below `<projection_dir>/<project>/remote/`. Each can be
+  refreshed without writing the seat projection (R13). The reader judges the age of each.
 
 ## Open points
 
@@ -1629,10 +1711,3 @@ item says who else does.
   come with the documentation in wave 5. Alternative: the second task of wave 0 produces all eight
   files, as the design planned for its one task; it costs four pages that say again what R21, R46
   to R49 and R51 to R70 say, to be kept in step with this page through every later revision.
-- **O19** (R104; for the lead and the supervising layer). Where and in what form the authority side
-  publishes what a lead would otherwise read from a hosting service with a token: the state of the
-  checks of a pull request and the value of `OWNER_SIGNERS`. The owner ruled that they go into the
-  projection; this page does not yet fix their records. Proposed: one record for each below
-  `<projection_dir>/<project>/`, beside the projection and written as it is (R88), its form fixed
-  with the code that reads it. Alternative: fields of the projection itself (R21); it costs a write
-  of the projection, outside the steps of R13, every time the checks of a pull request change.
