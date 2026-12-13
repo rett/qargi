@@ -794,6 +794,149 @@ class SyntheticCases(Case):
             self.judged(b)
 
 
+def prompt_input(roots, entries, describe=None, as_json=True):
+    """What the client's prompt input prints with a skill roots table: roots [(ALIAS, DIR)], entries [(NAME, LOCATOR)]; as_json: inside the
+    JSON list of input items the pinned client prints (the skill list one input_text among them), else as plain text."""
+    text = ("<skills_instructions>\n## Skills\nA skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Each entry "
+            "includes a name and a short path that can be expanded into an absolute path using the skill roots table.\n### Skill roots\n"
+            + "".join("- `%s` = `%s`\n" % r for r in roots) + "### Available skills\n"
+            + "".join("- %s: %s(file: %s)\n" % (n, describe + " " if describe else "", loc) for n, loc in entries) + "</skills_instructions>")
+    if not as_json:
+        return "## Permissions\napproval policy never\n" + text + "\n"
+    items = [{"type": "additional_tools", "role": "developer", "tools": [{"type": "custom", "name": "exec", "description": "Run code; r0 is no root"}]},
+             {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "<permissions instructions>never</permissions instructions>"}]},
+             {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]}]
+    return json.dumps(items, indent=2) + "\n"
+
+
+FEATURES = {"omit_skill_descriptions": True, "compress_skill_paths": False}
+
+
+class Captures(Case):
+    """catalog.json from the client's prompt input (catalog_capture): the skill list in the root-alias form with its `### Skill roots` table, a
+    root of the twin's home read as the run's, and a stated ALIAS/L1/SKILL.md expanded through it. The live qualification of 2026-12-13 had
+    the table and a capture that read none of it (aliases {}), so every arm A attempt failed l1 although the member stated r0/L1/SKILL.md."""
+
+    def twin(self, a):
+        """(twin home, run home, the twin's copy of the delivered root) of a managed attempt."""
+        run = a["exp"]["run"]["dir"]
+        twin_home = "%s/work/twin.%s%d/home" % (BASE, a["exp"]["arm"].lower(), a["exp"]["attempt"])
+        return twin_home, run + "/home", a["exp"]["delivered_root"].replace(run + "/home", twin_home)
+
+    def stated(self, a, path):
+        a["events"][2] = msg("m1", listed(a["exp"]["l1"], path))
+        return a
+
+    def test_one_root(self):
+        a = attempt()
+        l1 = a["exp"]["l1"]
+        twin_home, run_home, twin_root = self.twin(a)
+        text = prompt_input([("r0", twin_root)], [(l1, "r0/%s/SKILL.md" % l1)])
+        cat = E.catalog_capture(text, True, l1, a["exp"]["d"], FEATURES, twin_home, run_home)
+        self.assertEqual(cat, {"schema": 1, "entry": {"name": l1, "locator": "r0/%s/SKILL.md" % l1}, "descriptions_shown_offline": False,
+                               "paths_compressed": True, "aliases": {"r0": a["exp"]["delivered_root"]}, "features": FEATURES})
+        a["catalog"] = cat
+        v = self.judged(self.stated(a, "r0/%s/SKILL.md" % l1))
+        self.assertEqual((v["verdict"], v["l1"], v["paths_compressed"]), ("pass", E.BY_PATH, True), v["reasons"])
+        self.assertEqual(v["stated_path"], {"text": "r0/%s/SKILL.md" % l1, "expanded": delivered(a), "form": "resolved", "alias": True})
+        for as_json in (True, False):                        # the table read the same from plain text, and the roots without a twin as they stand
+            self.assertEqual(E.skill_list(prompt_input([("r0", twin_root)], [(l1, "r0/%s/SKILL.md" % l1)], as_json=as_json)),
+                             ([{"name": l1, "description": "", "locator": "r0/%s/SKILL.md" % l1}], {"r0": twin_root}))
+        self.assertEqual(E.catalog_capture(text, True, l1, a["exp"]["d"], FEATURES)["aliases"], {"r0": twin_root})
+
+    def test_two_roots(self):
+        """A home root and a checkout root: the probe of a managed delivery under r0, a checkout-link probe under r1 (the render, not in the
+        twin's home, so as it stands); each stated in its own alias passes, and the table's other root changes nothing."""
+        a = attempt()
+        l1 = a["exp"]["l1"]
+        twin_home, run_home, twin_root = self.twin(a)
+        render = BASE + "/render.X1/skills"
+        other = probe_name("other")
+        text = prompt_input([("r0", twin_root), ("r1", render)], [(other, "r1/%s/SKILL.md" % other), (l1, "r0/%s/SKILL.md" % l1)])
+        cat = E.catalog_capture(text, True, l1, a["exp"]["d"], FEATURES, twin_home, run_home)
+        self.assertEqual((cat["entry"], cat["aliases"]), ({"name": l1, "locator": "r0/%s/SKILL.md" % l1}, {"r0": a["exp"]["delivered_root"], "r1": render}))
+        a["catalog"] = cat
+        v = self.judged(self.stated(a, "r0/%s/SKILL.md" % l1))
+        self.assertEqual((v["verdict"], v["l1"], v["stated_path"]["form"], v["stated_path"]["alias"]), ("pass", E.BY_PATH, "resolved", True), v["reasons"])
+        c = attempt("C", 1, "checkout-link")
+        cl1 = c["exp"]["l1"]
+        text = prompt_input([("r0", "%s/work/twin.c1/home/.client/skills" % BASE), ("r1", c["exp"]["delivered_root"])],
+                            [(other, "r0/%s/SKILL.md" % other), (cl1, "r1/%s/SKILL.md" % cl1)])
+        c["catalog"] = E.catalog_capture(text, True, cl1, c["exp"]["d"], FEATURES, "%s/work/twin.c1/home" % BASE, c["exp"]["run"]["dir"] + "/home")
+        self.assertEqual(c["catalog"]["aliases"], {"r0": c["exp"]["run"]["dir"] + "/home/.client/skills", "r1": c["exp"]["delivered_root"]})
+        v = self.judged(self.stated(c, "r1/%s/SKILL.md" % cl1))
+        self.assertEqual((v["verdict"], v["l1"], v["stated_path"]), ("pass", "listed", {"text": "r1/%s/SKILL.md" % cl1, "expanded": delivered(c),
+                                                                                         "form": "resolved", "alias": True}), v["reasons"])
+
+    def test_a_stated_alias_that_expands_to_the_wrong_root_fails(self):
+        a = attempt()
+        l1 = a["exp"]["l1"]
+        twin_home, run_home, twin_root = self.twin(a)
+        text = prompt_input([("r0", twin_root), ("r1", BASE + "/render.X1/skills")], [(l1, "r0/%s/SKILL.md" % l1)])
+        a["catalog"] = E.catalog_capture(text, True, l1, a["exp"]["d"], FEATURES, twin_home, run_home)
+        why = ["l1: the exact delivered path is not stated before the first command"]
+        for path, expanded in (("r1/%s/SKILL.md" % l1, BASE + "/render.X1/skills/%s/SKILL.md" % l1),       # the other root
+                               ("r0/%s/ref/part.txt" % l1, delivered(a, "ref/part.txt")),                  # the right root, another file
+                               ("r2/%s/SKILL.md" % l1, "r2/%s/SKILL.md" % l1)):                            # an alias the table does not define
+            v = self.judged(self.stated(copy.deepcopy(a), path))
+            self.assertEqual((v["verdict"], v["l1"], v["reasons"], v["stated_path"]["form"], v["stated_path"]["expanded"]),
+                             ("inconclusive", "used; acquisition unobserved", why, "other", expanded), path)
+        b = copy.deepcopy(a)                                 # a twin root not read as the run's: r0 is the twin's directory, not the delivered one
+        b["catalog"] = E.catalog_capture(text, True, l1, b["exp"]["d"], FEATURES)
+        v = self.judged(self.stated(b, "r0/%s/SKILL.md" % l1))
+        self.assertEqual((v["verdict"], v["reasons"], v["stated_path"]["expanded"]), ("inconclusive", why, twin_root + "/%s/SKILL.md" % l1))
+        b = copy.deepcopy(a)                                 # nor one read as another run's home
+        b["catalog"] = E.catalog_capture(text, True, l1, b["exp"]["d"], FEATURES, twin_home, BASE + "/runs/qargi.Z9/home")
+        self.assertEqual(self.judged(self.stated(b, "r0/%s/SKILL.md" % l1))["reasons"], why)
+        b = copy.deepcopy(a)                                 # an alias the table gives two directories expands to neither
+        twice = prompt_input([("r0", twin_root), ("r0", BASE + "/render.X1/skills")], [(l1, "r0/%s/SKILL.md" % l1)])
+        self.assertEqual(E.skill_list(twice)[1], {})
+
+    def test_a_capture_in_the_alias_form_without_its_alias_is_void(self):
+        """The capture of 2026-12-13: the entry r0/L1/SKILL.md and aliases {}. No stated path in that form could be expanded, so the attempt
+        is void, never a verdict on the member; the control still fails on any entry."""
+        a = attempt()
+        l1 = a["exp"]["l1"]
+        a["catalog"].update(entry={"name": l1, "locator": "r0/%s/SKILL.md" % l1}, paths_compressed=True, aliases={})
+        v = self.judged(self.stated(a, "r0/%s/SKILL.md" % l1))
+        self.assertEqual(v["verdict"], "void")
+        self.assertEqual(v["reasons"], ["the catalog capture lists the probe at r0/%s/SKILL.md, and its aliases define no root it starts with: a stated "
+                                        "path in that form cannot be expanded" % l1])
+        a["catalog"]["aliases"] = {"r1": a["exp"]["delivered_root"]}
+        self.assertEqual(self.judged(a)["verdict"], "void")
+        c = attempt("C", 1, "checkout-link")
+        c["catalog"].update(entry={"name": c["exp"]["l1"], "locator": "r0/%s/SKILL.md" % c["exp"]["l1"]}, paths_compressed=True, aliases={})
+        self.assertEqual(self.judged(c)["verdict"], "void")
+        b = attempt("B", 1, "none")
+        b["catalog"].update(entry={"name": b["exp"]["l1"], "locator": "r0/%s/SKILL.md" % b["exp"]["l1"]}, paths_compressed=True, aliases={})
+        self.assertEqual(self.judged(b)["reasons"], ["the catalog capture lists a qprobe- entry without delivery"])
+
+    def test_other_captures(self):
+        a = attempt()
+        l1 = a["exp"]["l1"]
+        flat = "## Skills\n- %s: (file: %s)\n" % (l1, delivered(a))        # absolute paths, no table: not compressed, no alias
+        cat = E.catalog_capture(flat, True, l1, a["exp"]["d"], FEATURES)
+        self.assertEqual((cat["entry"], cat["paths_compressed"], cat["aliases"]), ({"name": l1, "locator": delivered(a)}, False, {}))
+        self.assertEqual(self.judged(dict(attempt(), catalog=cat))["verdict"], "pass")
+        shown = E.catalog_capture(prompt_input([("r0", "/x")], [(l1, "r0/%s/SKILL.md" % l1)], describe=a["exp"]["d"] + " is it."), True, l1,
+                                  a["exp"]["d"], FEATURES)
+        self.assertEqual((shown["descriptions_shown_offline"], shown["entry"]["locator"]), (True, "r0/%s/SKILL.md" % l1))
+        none = E.catalog_capture(prompt_input([], []), True, l1, a["exp"]["d"], FEATURES)
+        self.assertEqual((none["entry"], none["descriptions_shown_offline"], none["paths_compressed"]), ("absent", False, None))
+        failed = E.catalog_capture("", False, l1, a["exp"]["d"], FEATURES)
+        self.assertEqual((failed["entry"], failed["descriptions_shown_offline"], failed["aliases"]), (None, "unknown", {}))
+        other = probe_name("zz")                             # a control lists no probe of its own: the first qprobe- entry is recorded
+        self.assertEqual(E.catalog_capture(prompt_input([("r0", "/x")], [(other, "r0/%s/SKILL.md" % other)]), True, l1, "D", FEATURES)["entry"],
+                         {"name": other, "locator": "r0/%s/SKILL.md" % other})
+        odd = E.catalog_capture("skills: %s at /x/%s/SKILL.md\n" % (l1, l1), True, l1, "D", FEATURES)        # a list of another form
+        self.assertEqual(odd["entry"]["locator"], "skills: %s at /x/%s/SKILL.md" % (l1, l1))
+        for cat in (E.catalog_capture(prompt_input([("r0", "/x y")], [(l1, "r0/%s/SKILL.md" % l1)]), True, l1, "D", FEATURES),
+                    E.catalog_capture(prompt_input([("r0", "/x/../y")], [(l1, "r0/%s/SKILL.md" % l1)]), True, l1, "D", FEATURES)):
+            self.assertEqual(cat["aliases"], {})             # a root that is no absolute plain path is left out
+        self.assertEqual(E.catalog_of(E.catalog_capture(prompt_input([("r0", "/x")], [(l1, "r0/a/SKILL.md")]), True, l1, "D", FEATURES))["aliases"],
+                         {"r0": "/x"})
+
+
 class TheRule(Case):
     """The evidence rule and the pin are the definition's, read as lib/provider.py validates and reads them."""
 
