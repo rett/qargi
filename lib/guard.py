@@ -116,6 +116,11 @@ lead's key), `qargi release site` (it commits the built documentation site on th
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
 and, with --push, pushes it) and `qargi release step` (it marks a project's after-release step done in the lead's record) are refused to a member, found like the skill verbs, also as a verb held in a variable and through
 lib/release.sh and lib/release_sign.py; the other release verbs stay allowed (they need a plan token and approval of their own).
+Owner's signing and grants: `qargi release sign-tag` (the owner signs the release tag with a key of the owner's own, on the owner's terminal) is refused like `release sign`.
+Every `qargi grant` verb but list and show (key init, draft, issue, sub, revoke, review, uses, export, import, and one added later) is refused, found like the skill verbs, also
+through lib/grant.sh, lib/grant.py (only its verify reads), lib/grant_ledger.py and lib/grant_cond.py (any use) when they are the tool's, and as a verb a variable or a
+substitution builds or xargs brings; `--grant` (with a value, or abbreviated down to --gr) uses a grant in place of the owner's words and is refused in any qargi verb. A
+member holds no grant; the verbs refuse it too, and the device is the owner's authentication: the guard only keeps a mistake from reaching it (docs: owner keys and their limits).
 Changelog: `qargi changelog renumber` without --check (it rewrites the changelog of a work tree) is the lead's, found like the skill verbs, also through
 lib/changelog.sh and lib/changelog_numbers.py and when a word is held in a variable; `renumber --check` only reads and stays allowed.
 Capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close|supersede` (they record or decide a need in the lead's records, with an audit
@@ -190,7 +195,8 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
   - setting or unsetting QARGI_LEAD (the lead identity) or QARGI_INSTANCE (the id of this qargi instance, which a record names beside the lead id):
     an assignment, export, declare, printf -v, read or mapfile, unset or env -u in a command.
 Signing key: the one credential a member may not even read is the lead's signing key for the marshal records,
-  credentials/marshal_* (the private key and its public half) in any of the configuration directories above. The guard refuses
+  credentials/marshal_* (the private key and its public half) in any of the configuration directories above, and the key of a grant, credentials/grantee_* (`qargi grant key init`
+  makes it), in the same way (KEY_PREFIXES), and grants/keys of the state (a sealed directory, GrantKeyed); grants/ of the state is written by the lead alone. The guard refuses
   the Read and Grep tools on it, and a Bash segment with any word that names it: after ~ and variables, braces,
   globs and symbolic links are resolved, in a `<` redirection (also one before the program, `exec 3<key`, or with no program at all), an `--opt=path` and in the text of a `-c` program. A directory that holds the key
   is refused as a source to the recursive readers (cp, rsync, tar, zip, ln, mv), not as the place they write to (`cp src ~/`, `tar -C ~ -x`); grep, rg, ag, find
@@ -541,6 +547,10 @@ SCRIPTS = SCRIPTS + ("render_verbs.py", "render_adapter.py")
 # gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
 # or not; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("gate.py", "gate_merge.py"), OWN_ONLY + ("gate.py", "gate_merge.py")
+# grant.sh is qargi grant (only list and show are open, read as AREA VERB), grant.py the grant record and its verifier (verify only reads files), grant_ledger.py the
+# use ledger and grant_cond.py the conditions of a use: the last two are refused in any use, by name whether the file exists yet or not; a project may have files of
+# those names too
+SCRIPTS, OWN_ONLY = SCRIPTS + ("grant.sh", "grant.py", "grant_ledger.py", "grant_cond.py"), OWN_ONLY + ("grant.sh", "grant.py", "grant_ledger.py", "grant_cond.py")
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
@@ -615,7 +625,9 @@ MEDIUM_READ = ("", "list", "show", "check", "lint")           # the medium verbs
 CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
 ARTIFACT_READ = ("", "check")                                 # the artifact verb open to a member (lib/artifact.py reads no store in a member's run); import, show, list and any verb added later are the lead's
 GATE_READ = ("", "check")                                     # the gate verb open to a member (lib/gate.py check reads a ledger key and writes nothing); run, merge, gc-subjects, key and any verb added later are the lead's
-BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact"}
+BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact", "grant"}
+GRANT_READ = ("", "list", "show", "verify")                   # the grant verbs open to a member (they read a grant or the record file given them and write nothing); issue, sub, revoke, review, export, import, uses, key init and draft, and any verb added later, are the lead's
+GRANT_FLAG = "--grant"                                        # the option that uses a grant in place of the owner's words: refused in any qargi verb, also abbreviated (--gra) or with a value
 ONLINE ="--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
@@ -633,6 +645,7 @@ LEAD_BUILTINS = {"export", "declare", "typeset", "readonly", "local", "unset", "
 MARSHAL_NOTE = "the lead changes the marshal; report it in your task output"
 KEY_NOTE = "the signing key is the lead's alone; report it in your task output"
 KEY_PREFIX = "marshal_"                                      # the lead's signing key and everything named like it in a credentials directory
+KEY_PREFIXES = (KEY_PREFIX, "grantee_")                      # and the key of a grant (qargi grant key init makes credentials/grantee_LABEL_ed25519): both are read by no member
 KEY_METADATA = {"ls", "stat", "test", "[", "[["}            # these only look at a file's existence and size, never at its content
 KEY_RECURSIVE = {"cp", "rsync", "tar", "grep", "egrep", "fgrep", "rg", "ag", "find", "zip", "7z", "7za", "7zr"}   # a directory named to these is read whole
 KEY_LINKERS = {"ln", "mv"}                                  # a link to the directory (or a move of it) makes the key reachable by a name the guard has not seen
@@ -762,6 +775,12 @@ def builds_word(w):
 def online_word(w):
     """True when the word is --online, with a value (--online=1) or abbreviated as a parser of long options takes it (--onl, down to --o)."""
     return w == ONLINE or w.startswith(ONLINE + "=") or (len(w) > 2 and w.startswith("--") and ONLINE.startswith(w))
+
+
+def grant_word(w):
+    """True when the word is --grant, with a value (--grant=ID) or abbreviated as a parser of long options takes it (--gran, --gra, --gr; --graph is another option)."""
+    base = w.split("=", 1)[0]
+    return base == GRANT_FLAG or (len(base) > 3 and base.startswith("--gr") and GRANT_FLAG.startswith(base))
 
 
 def archive_word(w):
@@ -1541,7 +1560,7 @@ BODY_WORDS = re.compile(r"[\s,{}]+")                         # a brace word ({qa
 ANSI_QUOTED = re.compile(r"\$['\"]")                         # $'..' and $".." spell words the plain split reads as the string they stand for (ansi_c)
 PROSE_WORD = re.compile(r"^[A-Za-z]+[,.:;!?]?$")
 BODY_NAMES = frozenset(SCRIPTS) | {"project"}               # a line of a body that starts a command with one of these names is a lead-only verb the receiver could run later
-BODY_MARKS = ("QARGI_LEAD", "QARGI_INSTANCE", "QARGI_NESTED", MEMBER_MARK, KEY_PREFIX)   # and so is a line that sets one of the lead's variables or names the signing key
+BODY_MARKS = ("QARGI_LEAD", "QARGI_INSTANCE", "QARGI_NESTED", MEMBER_MARK) + KEY_PREFIXES   # and so is a line that sets one of the lead's variables or names the signing key
 BODY_LEADS = WRAP | SHELLS | {"eval", "source", ".", "if", "then", "do", "else", "elif", "while", "until", "!", "python", "python3", "perl", "ruby", "node", "make", "doas", "coproc"}   # words that put a command after them
 
 
@@ -4083,6 +4102,7 @@ def _protected_roots():
     roots.update(feature_roots(P, home))
     roots.update(state_sub("campaigns", P, home))
     roots.update(state_sub("media", P, home))                  # the judge salt, the pending files and the judge log (lib/medium_judge.py); a read of media/judge is refused too (Judged)
+    roots.update(state_sub("grants", P, home))                 # the grants, their use ledger and the grantee keys below grants/keys (a read below grants/keys is refused too, GrantKeyed); the lead's own, never a member's
     roots.update(state_sub("artifacts", P, home))              # the artifact store (lib/artifact.py): its objects and its index; a read below it is refused too (Stored)
     roots.update(switch_roots(P, home))
     roots.update(lead_state_roots(P, home))
@@ -4336,7 +4356,7 @@ def key_dirs():
 
 
 def is_key(full):
-    return os.path.basename(full).startswith(KEY_PREFIX) and os.path.dirname(full) in key_dirs()
+    return os.path.basename(full).startswith(KEY_PREFIXES) and os.path.dirname(full) in key_dirs()
 
 
 def holds_key(full):
@@ -4358,7 +4378,7 @@ def near_key(real, linked=False):
 
 def has_key_file(d):
     try:
-        return any(n.startswith(KEY_PREFIX) for n in os.listdir(d))
+        return any(n.startswith(KEY_PREFIXES) for n in os.listdir(d))
     except OSError:
         return False
 
@@ -4423,6 +4443,12 @@ class Stored(Sealed):
     PARENT = False                     # the directory above it is the state itself: STATE/$X is no word that reads the store
 
 
+class GrantKeyed(Sealed):
+    """A word that reads a grantee's key below grants/keys of the state (the credentials/grantee_* keys have their own refusal, key_refusal_text)."""
+    WHAT = ("would read a grantee's key (grants/keys of the state), or names a path there the guard cannot read to the end; a grant is used only by the lead whose key "
+            "it names, and a member holds none: report in your task output what you need")
+
+
 class Gated(Sealed):
     """A word that reads the render gate's state (STATE/render-gate: the envelopes, the intent journals and the held receipt chains of each envelope;
     the key has a reason of its own, GateKeyed)."""
@@ -4443,7 +4469,7 @@ def sealed_dirs():
     """The sealed directories of the state (real paths), each with the class of its reason, the quote text first: research/quotes (the files --quotes writes),
     research/reports (each report keeps its bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), Quoted; and
     media/judge (the judge salt, mode 600, the pending files, each with the nonce and the commitment of a judge's brief, and the judge log), Judged; and
-    artifacts (the objects of the artifact store and their index), Stored; and the render gate's state: the file render-gate/gate_ed25519 (its private key,
+    artifacts (the objects of the artifact store and their index), Stored; and grants/keys (the keys of the grantees), GrantKeyed; and the render gate's state: the file render-gate/gate_ed25519 (its private key,
     GateKeyed, first, so that its reason is the key's) and the directory render-gate (the envelopes, the intent journals and the held receipt chains, Gated).
     Found like the other state directories (once per call)."""
     if not _SEALED:
@@ -4454,6 +4480,8 @@ def sealed_dirs():
             found.setdefault(q, Judged)
         for q in state_sub("artifacts"):
             found.setdefault(q, Stored)
+        for q in state_sub(os.path.join("grants", "keys")):
+            found.setdefault(q, GrantKeyed)
         for q in state_sub("render-gate"):
             found.setdefault(os.path.join(q, "gate_ed25519"), GateKeyed)
             found.setdefault(q, Gated)
@@ -4894,7 +4922,7 @@ def unresolved_directory(b):
     environment has were expanded and those the line assigns were replaced before, so what is left is what the guard cannot read. A ) or } in the head with no ( or { before it is the end of
     a substitution or an expansion whose text has spaces (`$(echo DIR)/marshal_x` is cut into the words `$(echo` and `DIR)/marshal_x`)."""
     head, sep, base = b.rpartition("/")
-    return bool(sep) and base.startswith(KEY_PREFIX) and ("$" in head or "`" in head or head.count(")") > head.count("(") or head.count("}") > head.count("{"))
+    return bool(sep) and base.startswith(KEY_PREFIXES) and ("$" in head or "`" in head or head.count(")") > head.count("(") or head.count("}") > head.count("{"))
 
 
 @functools.cache                                     # the files do not change while one command is judged
@@ -4946,11 +4974,11 @@ def key_named(word, here, recursive, assigned=None):
             b = extglob_as_glob(b)
             if "${" in b:
                 base = os.path.basename(TRIMMED.sub("x", b))      # ${f%%:*}, ${f%/*}, ${f##*/}: the * and the / belong to the pattern, not to the path
-                if bool(recursive) or base.startswith(KEY_PREFIX) or re.search(r"[*?\[]", PARAM_HEAD.sub("${x", base)):   # ${PIPESTATUS[0]} and ${arr[@]+x} are parameters, not globs; a default word after an operator still is one
+                if bool(recursive) or base.startswith(KEY_PREFIXES) or re.search(r"[*?\[]", PARAM_HEAD.sub("${x", base)):   # ${PIPESTATUS[0]} and ${arr[@]+x} are parameters, not globs; a default word after an operator still is one
                     return shown                              # ${X:-dir}/marshal_*: a directory the guard cannot read could be the credentials directory
             plain = re.sub(r"/(?:\./)+", "/", re.sub(r"/{2,}", "/", b)) if "//" in b or "/./" in b else b        # dir//key and dir/./key are the path dir/key
             for name, pattern in views:
-                if any(d + os.sep + KEY_PREFIX in name(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
+                if any(d + os.sep + k in name(plain) for d in key_dirs() for k in KEY_PREFIXES):     # a path inside text, e.g. python -c "open('...')"
                     return shown
                 kind = next((k for q, k in sealed_dirs().items() if k.named(name(plain), q)), None)
                 if kind:
@@ -4968,12 +4996,12 @@ def key_named(word, here, recursive, assigned=None):
 def key_unsure_text(prog, word):
     """The refusal of a word the guard cannot read to the end: a variable, a substitution or an extglob pattern where the name could lead into a credentials directory."""
     return MarshalReason("%s on %s: the guard cannot tell what the variable, substitution or pattern in this word names, so it cannot rule out the lead's signing key "
-                         "(credentials/%s*); write the name out in the command (a literal path such as credentials/other.token, no variable or substitution in or after the "
-                         "directory), or report what you need in your task output" % (prog or "a redirection", word, KEY_PREFIX))
+                         "(credentials/%s*, credentials/%s*); write the name out in the command (a literal path such as credentials/other.token, no variable or substitution in or after the "
+                         "directory), or report what you need in your task output" % ((prog or "a redirection", word) + KEY_PREFIXES))
 
 
 def key_refusal_text(prog, word, tool=None):
-    return MarshalReason("%s on %s would read the marshal's signing key (credentials/%s*); %s" % (tool or prog or "a redirection", word, KEY_PREFIX, KEY_NOTE))
+    return MarshalReason("%s on %s would read the marshal's signing key (credentials/%s*) or a grantee's key (credentials/%s*); %s" % (tool or prog or "a redirection", word, KEY_PREFIXES[0], KEY_PREFIXES[1], KEY_NOTE))
 
 
 KEY_SEARCHERS = {"grep", "egrep", "fgrep", "rg", "ag", "find"}   # these walk down from the path they are given, so only the credentials directory itself reaches the key (one above it, the home directory, is a search of everything else)
@@ -7305,6 +7333,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if online:                                           # --online lets a verb reach outside hosts (research, a registry, an origin): the lead's, audited, in any verb
         return OwnReason("%s with %s reaches outside hosts (research, a registry or a pack's origin), which is the lead's to do; run the verb without it, which reads the "
                          "last result and fetches nothing, or report in your task output what you need looked up" % (name if name != "qargi" else "qargi " + " ".join(words[:2]), online))
+    grant = next((t for t in argv if grant_word(t)), None) if not (name == "grant.py" and words[:1] == ["verify"]) else None   # the verifier of a grant reads the grant file it is given with --grant
+    if grant:                                            # --grant uses a grant in place of the owner's words: the lead's, whatever the verb
+        return OwnReason("%s with %s uses a grant in place of the owner's words, and a member holds no grant and is not available to one; report in your task output the "
+                         "operation that needs approval" % (name if name != "qargi" else "qargi " + " ".join(words[:2]), grant))
     if name in ("research.py", "research_fetch.py"):     # the research verb and its fetcher: any use reaches outside hosts or writes the lead's research records
         return OwnReason("lib/%s is research (qargi discover research): it fetches from outside hosts and writes the lead's research records (STATE/research), and is the lead's "
                          "to run; report in your task output what you need researched" % name)
@@ -7399,6 +7431,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["ref"] + words
     if name == "release.sh":
         words = ["release"] + words
+    if name in ("grant.sh", "grant.py"):                 # qargi grant VERB runs lib/grant.sh VERB; lib/grant.py verify only reads the files it is given
+        words = ["grant"] + words
+    if name in ("grant_ledger.py", "grant_cond.py"):     # the use ledger and the conditions of a use: any use of them is a grant verb
+        words = ["grant", "ledger"]
     if name == "release_sign.py":                        # the record of a signature and the checks of release sign: any use of the script is the verb
         words = ["release", "sign"]
     if name == "packs_link.py":                          # plan and apply both: any use of the script is the verb (the shell makes its inputs)
@@ -7499,6 +7535,12 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # check reads a pointer and, in a member's run, no store; import, show, list and any verb added later write or read the lead's store (through xargs the verb comes from the input)
         return OwnReason("qargi artifact %s is the lead's: it writes or reads the lead's artifact store (STATE/artifacts), which a member never reads (qargi artifact check "
                          "of a pointer in your clone is allowed, but not through xargs); report the file in your task output and the lead imports it" % (verb or "(no verb)"))
+    if area == "grant" and (via_xargs or verb not in GRANT_READ):
+        # key init makes a grantee key, draft and issue make a grant (issue also needs the owner's key), sub makes a child grant, revoke, review and uses write or read the
+        # lead's ledger, export and import move grants in and out of the lead's state; list and show only read (through xargs the verb comes from the input)
+        return OwnReason("qargi grant %s makes, changes, moves or reads the lead's grants, their use ledger or a grantee key (STATE/grants, credentials/grantee_*), and a member "
+                         "holds no grant (qargi grant list and show only read and are allowed, but not through xargs); report in your task output the operation that needs approval"
+                         % (verb or "(no verb)"))
     if area == "gate" and (via_xargs or verb not in GATE_READ):
         # check verifies a key and writes nothing; run signs with the lead's gate key and appends to the lead's ledger, merge moves a long-lived branch,
         # gc-subjects deletes refs of the lead's repository and key reads the lead's key (through xargs the verb comes from the input)
@@ -7585,6 +7627,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return "qargi release site commits the built documentation site on the lead's site branch and is not available to an agent; report that the site of the release needs building"
     if area == "release" and any(w == "sign" for w in words[1:4]):
         return "qargi release sign signs the release files with the lead's key, whose passphrase only the person types, and is not available to an agent; report that the tag needs signing"
+    if area == "release" and any(w == "sign-tag" for w in words[1:4]):
+        return ("qargi release sign-tag signs the release tag with the owner's own key, on the owner's terminal, and is not available to an agent; "
+                "report that the tag of the prepared release needs signing")
     if area == "release" and any(w == "assets" for w in words[1:4]):
         return "qargi release assets runs the project's release.assets_command, which is project code, with the lead's rights, and is not available to an agent; report that the release files need building"
     if area == "release" and any(w == "fix" for w in words[1:4]):
