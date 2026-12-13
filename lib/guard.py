@@ -7544,6 +7544,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         if via_xargs or len(words) <= 3 or any(c in words[3] for c in UNREADABLE):
             return "qargi project set takes a path the guard cannot read here (it is missing, or comes from xargs, a variable, a substitution, a brace or a glob), and a models answer is not available to an agent"
         path = words[3]
+        if path == "models.reads_ack" or path.startswith("models.reads_ack."):
+            return "qargi project set of %s writes the owner's acknowledgement of a runtime's read exposure (models.reads_ack) and is not available to an agent: a member may never write it, and it has no plan token here (qargi provider accept --reads and qargi provider enable --runtime have)" % path
         if path == "models" or path.startswith("models."):
             return "qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent (qargi provider enable and qargi provider accept have a plan token)" % path
         if path in EXECUTED_ANSWERS or path.startswith(tuple(a + "." for a in EXECUTED_ANSWERS)):

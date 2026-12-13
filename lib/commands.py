@@ -1760,6 +1760,11 @@ COMMANDS = {
                                   desc=("The line the plans of provider enable --runtime, project new, project attach and project set models.provider.local print: members on NAME can read the real ~/.codex (the paths the definition names under dispatch.reads.exposes, "
                                         "and what they hold) and whatever else this account can read: reads are not confined. A definition with no dispatch.reads counts as not confining reads, with no path named. "
                                         "Nothing is printed for a runtime that confines reads or works in the session. Read-only and open to a member.")),
+            "reads-ack": verb("Print whether the owner has acknowledged what a member on a local runtime can read, for one project and runtime", [("PROJECT", "project"), ("RUNTIME", "none")],
+                              desc=("Prints one word: not-needed (the runtime confines reads or works in the session), acknowledged (models.reads_ack.local.RUNTIME holds the owner's record {by, at}), "
+                                    "missing (reads are not confined and the project has no record: qargi provider accept RUNTIME --surface local --reads, or qargi provider enable PROJECT --runtime RUNTIME for an extra runtime) "
+                                    "or unknown (the runtime cannot be resolved; nothing is assumed in its favour). Exit 0 for not-needed and acknowledged, 1 for missing and unknown. "
+                                    "The one question qargi local prepare, the delivery of member skills and the review checks ask. Read-only and open to a member, which may never write the acknowledgement.")),
             "adapter-run": verb("Run one verb of a runtime's adapter (a library pack's adapter runs only as a sealed private copy, removed afterwards)", [("NAME", "none"), ("SURFACE", "none"), ("VERB", "none")],
                                 [opt("--check", "check that the adapter and the verb exist and print nothing else")],
                                 desc="NAME is a runtime name, not a family name. A verb the definition does not list exits 3."),
