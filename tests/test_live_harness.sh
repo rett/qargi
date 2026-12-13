@@ -20,7 +20,8 @@
 # accepts, scanned, with the record, no sign-in in it and nothing left behind (`qargi local list` names no run and no residue); descriptions shown
 # stop it after one attempt; a client that changes during a run voids the attempt; a scan that fails leaves only the stub verdict; a run that
 # cannot be cleaned stops the qualification after its attempt; the name sweep opens no home directory and no auth.json; a harness killed during
-# a run is cleaned up by --recover, which removes nothing a journal names unless the harness made it.
+# a run is cleaned up by --recover, which removes nothing a journal names unless the harness made it; the runner's group is signalled only while
+# its leader has the journalled start token.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -397,5 +398,32 @@ for case in "out|$V" "out|$T/d8/result.link" "shm|$V" "shm|$HID/victim" "shm|$T/
 done
 [ -n "$rbad" ] || ok "--recover: a journal naming another WORK, an OUT, SHM or run the harness did not make, or its roots twice, removes nothing (exit 1)"
 rm -rf "$HID/victim" "$T/d8"
+
+# --- the runner's group is signalled only while its leader has the journalled start token: a leader with another token reuses the id (its
+# group is gone, nothing is signalled); a group whose leader is gone cannot be told from one of a reused id (nothing is signalled, not stopped)
+got=$(python3 -I -c '
+import json, os, signal, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import codex_qualify as q
+p = subprocess.Popen(["sleep", "60"], start_new_session=True)
+tok = q.start_token(p.pid)
+reused = q.stop_group(p.pid, str(int(tok) - 1), p, grace=1)
+reused_alive = p.poll() is None
+own = q.stop_group(p.pid, tok, p, grace=5)
+own_alive = p.poll() is None
+s = subprocess.Popen(["sh", "-c", "sleep 60 & echo $!; read x"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+child = int(s.stdout.readline())
+stok = q.start_token(s.pid)
+s.stdin.close()
+s.wait()
+orphan = q.stop_group(s.pid, stok, grace=1)
+orphan_alive = q.start_token(child) is not None and q.stat_of(child)[0] != "Z"
+os.kill(child, signal.SIGKILL)
+print(json.dumps({"reused": list(reused), "reused_alive": reused_alive, "own": list(own), "own_alive": own_alive, "orphan": list(orphan),
+                  "orphan_alive": orphan_alive}))' "$TOOL/tests/live" 2>&1)
+jq -e '.reused == [true, null] and .reused_alive and .own == [true, null] and (.own_alive | not) and .orphan[0] == false
+    and (.orphan[1] | contains("none was signalled")) and .orphan_alive' <<<"$got" >/dev/null \
+  && ok "the runner's group: another start token signals nothing; the journalled leader's group is stopped; a leaderless group is left alone" \
+  || no "group: $got"
 
 exit $fail

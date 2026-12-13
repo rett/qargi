@@ -65,8 +65,9 @@ the sha256 of bundle.json, the scan's verdict line). A scan that fails or does n
 with the verdict scan-failed. When a sign-in path is named or the scan fails, the message names `CODEX_HOME=~/.codex-members codex login`.
 
 Interruption. Each run is written to WORK/journal.jsonl when prepare made it and its runner's process group when it starts. On every exit (and on
-SIGTERM, SIGINT and SIGHUP) the runners still alive are stopped (SIGTERM to the processes of their group, by pid), each run of the journal is
-cleaned with `qargi local clean RUN --discard`, and `qargi local list` must name none of them and no residue; then SHM and the scratch parts of
+SIGTERM, SIGINT and SIGHUP) the runners still alive are stopped (SIGTERM to the processes of their group, by pid, and only while the group's
+leader has the start token the journal holds: a leader with another one reuses the id, and a group whose leader is gone is not signalled and
+its run not cleaned), each run of the journal is cleaned with `qargi local clean RUN --discard`, and `qargi local list` must name none of them and no residue; then SHM and the scratch parts of
 WORK are removed (WORK/state and the journal stay, so `qargi local list` can be asked again). When that cannot be confirmed the exit status is 1
 and the message names the run and the command that removes it. After a kill, --recover does the same from the journal of WORK_ROOT (or of every
 WORK under --disk), and replaces an unscanned result by OUT/verdict.json with the verdict interrupted. It first checks that every directory the
@@ -396,14 +397,26 @@ def group_members(pgid, start):
 
 
 def stop_group(pgid, start, proc=None, grace=60):
-    """SIGTERM to every process of the runner's group (the runner ends its member and clears the run home), SIGKILL after grace seconds; True
-    when none is left."""
+    """SIGTERM to every process of the runner's group (the runner ends its member and clears the run home), SIGKILL after grace seconds:
+    (stopped, why). Only the journalled group is signalled: its leader, the runner (the process pgid), must have the start token start when the
+    stop begins. A leader with another token is a later process that reuses the id, so the journalled group is gone: nothing is signalled, and
+    it is stopped. A group whose leader is gone cannot be told from the group of a reused id: none of its processes is signalled, and it is not
+    stopped while one is left. Once its leader is known the group is followed until it is empty (Linux gives out no id a process group holds)."""
+    lead = start_token(pgid)
+    if lead is None:
+        left = group_members(pgid, start)
+        if left:
+            return False, ("the leader of process group %d is gone and %d of its processes are left, which cannot be told from a later group of a "
+                           "reused id: none was signalled" % (pgid, len(left)))
+        return True, None
+    if lead != str(start):
+        return True, None
     for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, 10)):
         left = group_members(pgid, start)
         if proc is not None:
             proc.poll()
         if not left:
-            return True
+            return True, None
         for pid in left:
             try:
                 os.kill(pid, sig)
@@ -414,9 +427,10 @@ def stop_group(pgid, start, proc=None, grace=60):
             if proc is not None:
                 proc.poll()
             if not group_members(pgid, start):
-                return True
+                return True, None
             time.sleep(0.1)
-    return not group_members(pgid, start)
+    left = group_members(pgid, start)
+    return not left, ("%d processes of group %d are left after SIGTERM and SIGKILL" % (len(left), pgid) if left else None)
 
 
 # ---- the harness ---------------------------------------------------------------------------------------------------------------------------
@@ -849,8 +863,11 @@ class Harness:
         info = self.runs[run]
         if info["cleaned"]:
             return True
-        if info["pgid"] is not None and info["start"] is not None and not stop_group(info["pgid"], info["start"], info["proc"]):
-            say("the runner of %s (process group %d) did not stop" % (run, info["pgid"]))
+        if info["pgid"] is not None and info["start"] is not None:
+            stopped, why = stop_group(info["pgid"], info["start"], info["proc"])
+            if not stopped:
+                say("the runner of %s (process group %d) did not stop: %s; the run is not cleaned" % (run, info["pgid"], why))
+                return False
         rc, out, err = self.q("local", "clean", run, "--discard", ok=None)
         if rc == 0 or not os.path.exists(run):
             info["cleaned"] = True
