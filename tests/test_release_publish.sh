@@ -202,6 +202,17 @@ $REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS --asset dist/SHA25
 # qargi-release-file/1, the owner signers file read at that moment): the record and matching digests are not enough. forge FILE SIG|none puts FILE and
 # SIG in place of the signed file and its signature and rewrites the record to their digests, as anything that runs as this user could
 SG=$T/root/qargi-home/owner_signers; keep=$T/keep; mkdir -p "$keep" "$T/forge"
+# the owner signers file here is the fallback of the qargi home (the harness's scratch root has no etc/qargi/owner_signers): sign, status and publish say,
+# once each, that it is unprotected
+UNPROT="^warning: the owner signers file $SG is unprotected: not protected from this user (the file of the qargi home"
+out=$($SIGN 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "release sign says once that the owner signers file is unprotected" || no "sign unprotected: rc=$rc $out"
+out=$($REL status 0.1.0 2>&1)
+grep -q "^signature: signed and verified at" <<<"$out" && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "release status says once that the owner signers file is unprotected" || no "status unprotected: $out"
+mode missing; out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "the publish plan says once that the owner signers file is unprotected" || no "publish unprotected: rc=$rc $out"
+t=$(tok <<<"$out"); out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -q "$UNPROT" <<<"$out" && ok "the publish apply says it too, and publishes" || no "publish apply unprotected: rc=$rc $out"
 cp -p "$R/dist/SHA256SUMS" "$R/dist/SHA256SUMS.sig" "$rec" "$SG" "$keep/"
 forge() {
   local s=null
