@@ -54,11 +54,14 @@ def check_path(path):
 
 def store(project, path, value, conf=None):
     """Set the answer at path (JSON value) in the stored answers of project, after the validation of project.sh; nothing changes when it fails."""
+    # the owner's own answers, before the path check so that no path at or under them gets further in a member run: the opt-in of member skills
+    # and the acknowledgement that a runtime's sandbox does not confine reads (models.reads_ack)
+    for own in ('packs.member_skills', 'models.reads_ack'):
+        if path == own or (path or '').startswith(own + '.'):
+            import marshal_refs
+            if os.environ.get('QARGI_MEMBER_RUN') or marshal_refs.in_member_run():
+                raise Refused('%s is not stored in a member run' % own)
     check_path(path)
-    if path == 'packs.member_skills':
-        import marshal_refs
-        if os.environ.get('QARGI_MEMBER_RUN') or marshal_refs.in_member_run():
-            raise Refused('packs.member_skills is not stored in a member run')
     conf = conf or paths.conf()
     if not re.fullmatch(r"[a-z][a-z0-9]{0,23}", project or ""):
         raise Refused("no project named %r" % project)

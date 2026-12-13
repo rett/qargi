@@ -831,65 +831,71 @@ def _unlisted_note(why):
     return note.encode('utf-8')[:CHECKOUT_MAX_NAME].decode('utf-8', 'ignore')
 
 
-def _scalar(value, rest):
-    """The text of the YAML scalar that follows a key's colon (VALUE), REST being the lines after it that are more indented (its continuation):
-    a tag or an anchor before it dropped, a quoted one unquoted, a block one (| or >) and a plain one over several lines joined, a comment dropped."""
-    v = value.strip()
-    while v[:1] in ('!', '&'):                              # !!str NAME, &anchor NAME
-        v = v.partition(' ')[2].strip()
-    more = [r.strip() for r in rest if r.strip()]
-    if v[:1] == '"':
-        m = re.match(r'"((?:[^"\\]|\\.)*)"', ' '.join([v] + more))
-        if not m:
-            return v[1:]
-        try:
-            return json.loads('"%s"' % m.group(1))
-        except ValueError:
-            return m.group(1)
-    if v[:1] == "'":
-        m = re.match(r"'((?:[^']|'')*)'", ' '.join([v] + more))
-        return m.group(1).replace("''", "'") if m else v[1:]
-    if re.fullmatch(r'[|>][-+0-9]*(\s+#.*)?', v):
-        return ('\n' if v[0] == '|' else ' ').join(more)
-    parts = [re.sub(r'(^|\s+)#.*$', '', p) for p in [v] + [r for r in more if not r.startswith('#')]]
-    return ' '.join(p for p in parts if p)
+# a line of front matter at the left margin that _front_names reads whole: a plain key or one in simple quotes (no escape), a colon, the value
+_KEY_LINE = re.compile(r'''(?:([A-Za-z0-9_][A-Za-z0-9_.-]*)|"([^"\\]*)"|'([^']*)')[ \t]*:(?:[ \t]+(.*))?''')
+_INDICATORS = tuple('-?:,[]{}#&*!|>\'"%@`')       # a first character that makes a value other than a plain scalar
+
+
+def _plain_name(value):
+    """The text of the name: VALUE (one line, stripped) when it is a plain scalar or one in simple quotes (no escape, no doubled quote), a comment
+    after it dropped; '' for none (a YAML null); None for any other form: a tag, an anchor, an alias, a block or a flow value, an escape, a quoted
+    value that does not close on the line, a plain one that a colon would make a mapping."""
+    m = re.fullmatch(r'''(?:"([^"\\]*)"|'([^']*)')(?:[ \t]+#.*)?''', value)
+    if m:
+        return m.group(1) if m.group(1) is not None else m.group(2)
+    value = re.sub(r'(?:^|[ \t]+)#.*$', '', value)
+    if value[:1] in _INDICATORS or re.search(r':(?:[ \t]|$)', value):
+        return None
+    return value
 
 
 def _front_names(data):
-    """The name: values of the front matter of a SKILL.md, as a YAML reader would give the key: a leading byte-order mark, a quoted key ("name":),
-    an indented mapping, a flow mapping ({name: ...}) and a quoted, tagged, block or multi-line value are read. More than one is kept (each could
-    be the one a client takes); none for a body without front matter."""
+    """(the name: values of the front matter of a SKILL.md, whether that front matter is in the plain subset this reader reads whole).
+    The plain subset: an opening line --- (blank lines and a byte-order mark before it dropped), then up to a closing line that is exactly ---,
+    each line at the left margin is a comment or a key: value line whose key is plain or in simple quotes, with no escape, and whose value
+    does not start with an anchor (&), an alias (*) or a tag (!); a line more indented continues the value of the key above it (a description
+    over several lines, a nested mapping), except under name:, whose value is one line, plain or in simple quotes (_plain_name). Anything else
+    is outside it: an escape, an anchor, an alias, a tag on a key or a value, a complex (?) or a merge (<<) key, a flow or an indented
+    mapping, a block, folded or multi-line name, a tab, an opening line with more than ---, anything but a key at the margin. A full YAML
+    reader could take a name from such front matter that this one does not, so the caller counts the
+    checkout's list incomplete, which refuses a selection beside it: the reader fails closed instead of reading more YAML. The other way round
+    is safe: a plain front matter may give a name a YAML reader would not (a line at the margin inside a quoted value over several lines, say),
+    which only refuses more. More than one name is kept (each could be the one a client takes); ([], True) for a body without front matter."""
     text = data.decode('utf-8', 'replace')
     text = text[1:] if text.startswith('﻿') else text
     lines = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
-    if not lines or lines[0].strip() != '---':
-        return []
-    body = []
+    while lines and not lines[0].strip():                   # a client may skip blank lines before the opening: reading on only adds names
+        lines.pop(0)
+    if not lines or not lines[0].strip().startswith('---'):
+        return [], True
+    if lines[0].strip() != '---':                           # ----, --- {name: ...}: a client may take either for an opening
+        return [], False
+    names, key = [], None                                   # key: that of the last line at the margin, None before the first
     for ln in lines[1:]:
-        if ln.strip() == '---':
+        if ln == '---':                                     # only this closes: a client that also closes on '--- ' or '  ---' reads less
             break
-        body.append(ln)
-    content = [ln for ln in body if ln.strip() and not ln.lstrip().startswith('#')]
-    if not content:
-        return []
-    if content[0].lstrip().startswith('{'):                 # a flow mapping, JSON included
-        flow = ' '.join(ln.strip() for ln in content)
-        return [_scalar(m.group(2), []) for m in re.finditer(
-            r'''(?:^|[{,])\s*(["']?)name\1\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,}]*)''', flow)]
-    top = len(content[0]) - len(content[0].lstrip(' '))   # the indentation of the mapping's own keys
-    names = []
-    for i, ln in enumerate(body):
-        if len(ln) - len(ln.lstrip(' ')) != top:
+        if not ln.strip():
             continue
-        m = re.match(r'''(["']?)name\1\s*:(.*)$''', ln[top:])
-        if m:
-            rest = []
-            for nxt in body[i + 1:]:
-                if nxt.strip() and len(nxt) - len(nxt.lstrip(' ')) <= top:
-                    break
-                rest.append(nxt)
-            names.append(_scalar(m.group(2), rest))
-    return names
+        if ln[0] == ' ':                                    # more indented: the value of the key above goes on
+            if key is None or key == 'name':
+                return names, False
+            continue
+        if ln[0] == '#':
+            continue
+        m = _KEY_LINE.fullmatch(ln)
+        if not m:
+            return names, False
+        key = next(g for g in m.groups()[:3] if g is not None)
+        value = (m.group(4) or '').strip()
+        if value[:1] in ('&', '*', '!'):
+            return names, False
+        if key == 'name':
+            name = _plain_name(value)
+            if name is None:
+                return names, False
+            if name:
+                names.append(name)
+    return names, True
 
 
 def checkout_skills(clone, base_sha):
@@ -897,8 +903,10 @@ def checkout_skills(clone, base_sha):
     Listed: each entry there that is not a plain file (a directory, a link or a submodule) by its name; the directory of a SKILL.md deeper down by
     its name (a client may list a nested skill); and the name: of the front matter of every SKILL.md there, at any depth (the name a client shows).
     Not all listed (the reason names the path) when .agents, .agents/skills or anything under it is a symbolic link or a submodule (what it
-    brings is not in the commit), when the tree holds more than MAX_ENTRIES entries, or when a SKILL.md is larger than MAX_FILE or the bodies
-    together than MAX_TOTAL: a selection beside it is refused (prepared). Read only: git reads the objects of the commit, never the work tree."""
+    brings is not in the commit), when the tree holds more than MAX_ENTRIES entries, when a SKILL.md is larger than MAX_FILE or the bodies
+    together than MAX_TOTAL, or when the front matter of a SKILL.md is outside the plain subset _front_names reads whole (an escape, an anchor,
+    an alias, a tag, a complex or merge key, a folded or multi-line name...): a selection beside it is refused (prepared). Read only: git reads
+    the objects of the commit, never the work tree."""
     need(isinstance(base_sha, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', base_sha), 'invalid base commit')
 
     def git(args, data=None):
@@ -944,7 +952,7 @@ def checkout_skills(clone, base_sha):
     deep = entries(git(['ls-tree', '-r', '-l', '-z', tree]))
     if len(deep) > MAX_ENTRIES:
         return sorted(names), '%s holds more than %d entries' % (CHECKOUT_DIR, MAX_ENTRIES)
-    bodies, total = [], 0
+    bodies, total, first_path = [], 0, {}                   # first_path: the path a body's reason names (the first that holds it)
     for mode, kind, obj, size, path in deep:
         where = '%s/%s' % (CHECKOUT_DIR, path)
         if opaque(mode, kind):
@@ -962,20 +970,24 @@ def checkout_skills(clone, base_sha):
             continue
         total += size
         bodies.append(obj)
+        first_path.setdefault(obj, where)
     bodies = sorted(set(bodies))
     if bodies:
         # one batch: a body is never read past MAX_FILE (the sizes above), all of them never past MAX_TOTAL
         out = git(['cat-file', '--batch'], ''.join(o + '\n' for o in bodies).encode())
         at = 0
-        for _ in bodies:
+        for obj in bodies:
             head_end = out.index(b'\n', at)
             size = int(out[at:head_end].split()[2])
             body = out[head_end + 1:head_end + 1 + size]
             at = head_end + 1 + size + 1
-            for value in _front_names(body):
+            found, plain = _front_names(body)
+            for value in found:
                 name = _listed(value)
                 if name:
                     names.add(name)
+            if not plain:
+                why = why or '%s has front matter outside the plain subset' % first_path[obj]
     return sorted(names), why
 
 
