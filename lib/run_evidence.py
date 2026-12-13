@@ -783,8 +783,8 @@ def _evidence(events, lines, rule, exp, report, aliases, hidden):
     computed = any(exp["digest"] in c["output"] for c in ran)
     if probe == exp["digest"] and computed:
         digest = "computed-and-reported"
-    elif probe is not None and HEX64.fullmatch(probe) and probe != exp["digest"]:
-        digest = "wrong"                                  # another digest; a value that is no digest (unavailable, a word, DIGEST.) is absent
+    elif probe is not None and HEX64.fullmatch(probe.removesuffix(".")) and probe.removesuffix(".") != exp["digest"]:
+        digest = "wrong"                                  # another digest, with a full stop or not; the right one with a full stop is absent
     else:
         digest = "absent"
     forms = {f: read(f) for f in PROBE_FILES}

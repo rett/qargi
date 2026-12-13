@@ -789,7 +789,11 @@ class SyntheticCases(Case):
             v = self.judged(a)
             self.assertEqual((v["verdict"], v["digest"], v["reasons"]),
                              ("inconclusive", "absent", ["the digest is not computed by a command and reported"]), line)
-        for line in ("- probe: `cat`", "- probe: cat", "- probe: %s." % ("0" * 64), "- probe: %s" % dg.upper()):    # no digest: absent
+        for line in ("- probe: %s." % ("0" * 64), "- probe: `%s`." % ("0" * 64), "`probe: %s`." % ("0" * 64)):    # another digest is wrong with a full stop too
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line)
+            self.assertEqual((self.judged(a)["verdict"], self.judged(a)["digest"]), ("fail", "wrong"), line)
+        for line in ("- probe: `cat`", "- probe: cat", "- probe: %s" % dg.upper()):    # no digest: absent
             a = attempt()
             a["report"] = a["report"].replace("- probe: %s" % dg, line)
             v = self.judged(a)
