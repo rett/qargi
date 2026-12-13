@@ -1,0 +1,107 @@
+# Owner keys
+
+The owner's keys sign what qargi must not do alone: the release tag, the release files and the commit that first adds the check-record trust set. This page says what the keys are, where qargi reads them, how a tag is signed and what none of it can promise. The first enrolment is a checklist in [The first sitting with the keys](owner-keys-sitting.md); the file format and the status verb are in [Owner signers file](../reference/owner-signers.md).
+
+- [What each key signs](#what-each-key-signs)
+- [The owner signers file](#the-owner-signers-file)
+- [Hardware keys and software keys](#hardware-keys-and-software-keys)
+- [The principal and the application](#the-principal-and-the-application)
+- [Signing a release tag](#signing-a-release-tag)
+- [The repository variable OWNER_SIGNERS](#the-repository-variable-owner_signers)
+- [Losing the keys](#losing-the-keys)
+- [Stated limits](#stated-limits)
+
+## What each key signs
+
+| What | Namespace | Hardware key | Software key |
+|---|---|---|---|
+| Release tag (`release sign-tag`) | `git` | touch and PIN | allowed, passphrase-encrypted |
+| Release files (`release sign`) | `qargi-release-file/1` | touch and PIN | allowed, passphrase-encrypted |
+| The commit that first adds `.check-record/` (the trust bootstrap) | `git` | touch and PIN | allowed, passphrase-encrypted |
+| Grants | `qargi-grant/1` | touch only | never |
+
+**Touch and PIN** means the key was made verify-required (`ssh-keygen -O verify-required`) and qargi requires both flags the key reports (user presence and user verification) in the signature. OpenSSH itself checks neither flag, so qargi reads them from the signed bytes. The flags say what the key reported; they do not prove that a PIN was typed for that very signature.
+
+**Grants are not built.** The row is the policy the signers file already enforces, so that a key enrolled now needs no change later; there is no `qargi grant` command, and nothing is enrolled for grants at the first sitting.
+
+## The owner signers file
+
+The public keys qargi trusts for the owner are one file at a fixed place:
+
+- `/etc/qargi/owner_signers` when it exists. It and every directory above it must be owned by root and not writable by group or others, or the file is refused. It is changed with `sudo`; no qargi verb and no project answer changes it, and the user qargi runs as cannot rewrite it.
+- else `owner_signers` in the qargi home (`~/.qargi`). Every command that reads it says it is **unprotected: not protected from this user**, because anything that runs as this user can rewrite it. It is for a host that has no `/etc/qargi/owner_signers`; changes to it are detected (the sha256 in every receipt, the repository variable), not prevented.
+
+No answer or variable names another path. The file is read once per command, without following links, and a refusal reads `signers-missing`, `signers-unsafe`, `signers-grammar` or `signers-not-distinct`. An owner key may not also be a key of the marshal, the gate or a render signer. `qargi owner signers status` shows what was read ([reference](../reference/owner-signers.md)).
+
+## Hardware keys and software keys
+
+The owner's daily key and its backup are hardware security keys, `sk-ssh-ed25519@openssh.com` (or `sk-ecdsa-sha2-nistp256@openssh.com`), made resident and verify-required. They need OpenSSH 8.2 or newer for `ssh-keygen`; `qargi doctor` and `make doctor` probe it (`owner-sk`, see [Checking the host](../install-and-upgrade/README.md#checking-the-host)).
+
+A **software key** (`ssh-ed25519`) has no touch and no PIN, and qargi says so in every receipt and status line (`software key: no touch or PIN`). Its protection is its passphrase and where its file lives. qargi signs with it only when the private key file
+
+- is encrypted with a passphrase (an unencrypted file is refused),
+- is a regular file of this user with one link and mode 0600 or stricter,
+- lies outside every git repository and work tree, every member run directory and every qargi directory (the home, the configuration, the state, the tool's own directories),
+
+or else `owner-key-unprotected`. The passphrase is asked by `ssh-keygen` on your terminal and never passes through qargi. A software key never signs a grant.
+
+## The principal and the application
+
+Every owner line of the signers file names the principal `qargi-owner`, and the keys' application is `ssh:qargi-owner`; the release and owner-trust workflows accept only these two. Set the project's answers to the same words:
+
+```
+qargi project set PROJECT owner.principal qargi-owner
+qargi project set PROJECT owner.application ssh:qargi-owner
+qargi project set PROJECT release.tag_sign true
+```
+
+Each of these is an owner answer: the first run is refused with a plan token (`owner-answer-unapproved`, exit 1, nothing changed) and applies with `--plan TOKEN --approved "the owner's words"`. A member cannot set them (exit 2). With `release.tag_sign` true a release finish is signed by the owner; with it false or unset, release finish is unchanged.
+
+## Signing a release tag
+
+With `release.tag_sign` true a release or hotfix finish has two parts, and the tag is signed between them. The owner does this at their own terminal; an agent never does, and a lead should not ask one to.
+
+1. `qargi release finish VERSION` (with its plan token and the owner's words, or under the approved cut) checks everything, builds the merges and holds them under `refs/qargi/pending/VERSION/`. It moves no branch, makes no tag and pushes nothing, and stops with exit 4:
+
+   ```
+   finish of release VERSION of PROJECT is prepared and awaits the owner's signature (release.tag_sign): ...
+   next: the owner, at their own terminal: qargi release sign-tag VERSION --key FILE; then qargi release finish VERSION shows the plan of the push, ...
+   ```
+
+   Run again, it changes nothing and exits 4 again. `qargi release status VERSION` shows the same state.
+2. `qargi release sign-tag VERSION --key FILE` (add `--hotfix` for a hotfix; `FILE` is the key's handle file, or a passphrase-encrypted software key). It first shows the project, the version, the full id of the commit the tag names, the two merges and where the push goes, then `ssh-keygen` asks for the touch and PIN (or the passphrase) on your terminal. It verifies the tag object by its id against the signers file, records it (state `signed`, with a receipt in the state's `release` directory) and makes the tag ref create-only. It moves no branch and pushes nothing.
+3. `qargi release finish VERSION` again. It verifies the tag by its object id, prints the plan of the push with a new token that covers the exact tag object, the push address and the signers, and needs `--plan TOKEN --approved "the owner's words"`: neither the first token nor the cut's covers the push. It checks the branch, the pull request's checks and the remote again and makes one atomic push of master, the second target and the tag, each leased to the id it expects. A push whose answer was lost is settled by asking the remote before anything is pushed again.
+
+`sign-tag` is refused (exit 2) in a member run, in a nested call, and when `release.tag_sign` is not true; it runs only from the installed qargi, never from a checkout (`sign-checkout`), and only with a terminal (`sign-terminal`). It refuses a key that is not the owner's or not listed for the namespace `git`, and nothing is signed. A tag of the same name that is not the signed one is never used or deleted (`tag-foreign`). With `release.tag_sign`, an origin with more than one push address is refused (`push-dest-multiple`), and an unknown outcome is `push-uncertain`; see [Refusals](../reference/refusals.md). `release publish`, `site`, `assets` and `sign` take the tag by its object id and refuse any other.
+
+Which files carry the owner's signature: only those `qargi release sign` signed. The archive and checksum the release workflow builds carry none; for them the signed tag is the evidence.
+
+## The repository variable OWNER_SIGNERS
+
+The `release` and `owner-trust` workflows verify the owner's signatures against the repository variable `OWNER_SIGNERS`, which holds the text of the signers file (public keys, not a secret). Set it before the first push of a signed tag, or both workflows fail with `signers-check` on every event. A missing, empty or invalid value fails; so does a value that lists no key of `qargi-owner` for the namespace `git`.
+
+- `release` runs on a pushed release tag (and by hand): it publishes the GitHub release only for an annotated tag signed by a listed key, whose commit is on master.
+- `owner-trust` runs on pushes and pull requests to master and develop (and by hand): the commit that first adds `.check-record/` must be signed by a listed key.
+- Both read the verifier from a trusted revision (master or the base), never from the change under test.
+
+These checks are advisory. They stop a mistake (an unsigned tag, a tag signed by another key), not someone who can already write a tag or a protected branch or edit the workflows; the tag ruleset and the branch rules are the control over who writes. Only the repository's admins can edit the variable. `qargi owner signers status` does not read it: compare by hand, for example the digest on the workflow's `signers-check: ok` line with the digest of the status.
+
+## Losing the keys
+
+Losing one key: remove its lines from `/etc/qargi/owner_signers` (with `sudo`) and from `OWNER_SIGNERS`, then enrol a replacement.
+
+Losing both is a written drill, and there is no standing recovery key:
+
+1. Enrol a new hardware key as in [the first sitting](owner-keys-sitting.md#1-enrol-the-keys).
+2. On the host, with `sudo`, replace the lines of the lost keys in `/etc/qargi/owner_signers` with the new key's line (`sudoedit /etc/qargi/owner_signers`).
+3. Replace the lines in the repository variable `OWNER_SIGNERS` (a repository admin).
+4. Run `qargi owner signers status` and compare its digest with the workflow's.
+
+Tags signed by the lost keys then no longer verify against the current file (`currently unlisted`): `release publish`, `site`, `assets` and `sign` refuse them and `release status` warns. The receipts under the state's `release` directory keep what was verified at the time.
+
+## Stated limits
+
+- Members, the lead and the owner's shell run as one operating-system user on today's host. A terminal check, the guard and a minimal environment prevent mistakes and substituted helpers; they are not authentication. The authentication is the device's touch and PIN. A software key has only its passphrase.
+- Only the root-owned signers file resists a hostile process of the same user. The home file is detected, not protected.
+- The release and owner-trust checks are advisory (above). The release files carry the owner's signature only when `release sign` made it.
+- A device can report verification it was not asked for, so what a key really prompts is recorded at the sitting.
