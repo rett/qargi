@@ -124,7 +124,16 @@ VERIFY_ENV_ANSWER = ("verify.environment (an object, or null for off) is the env
                      "the same command with --plan TOKEN --approved WORDS (the owner's words) applies it and writes the audit line project:verify-environment-loosened. "
                      "A member's guard refuses it, and a member run refuses it with exit 2: the token is printed to whoever asks, so the owner's words are the only approval.")
 VERIFY_ENV_UNSET = ("Removing verify.environment (or verify) turns the environment off, which loosens it: it refuses with verify-env-change-unapproved and a plan token unless --plan TOKEN --approved WORDS is given "
-                    "(the owner's words), and then writes the audit line project:verify-environment-loosened; the two options apply to verify and the keys below it only.")
+                    "(the owner's words), and then writes the audit line project:verify-environment-loosened; the two options apply to verify and the keys below it, and to the owner answers below.")
+OWNER_ANSWERS_NOTE = ("The owner answers say who the owner is to qargi and what the owner's keys sign: owner.principal (the literal principal of the owner's lines in the owner signers file, "
+                      "whose place is fixed: /etc/qargi/owner_signers, else owner_signers in the qargi home; owner.signers is not an answer), owner.application and owner.grant_application "
+                      "(ssh: and printable characters, at most 64 bytes: the application of the owner's release credential, touch and PIN, and of the grant credential, touch only; "
+                      "never the same), release.tag_sign (true: the owner signs each release tag; it needs owner.principal and owner.application; false when absent), grants.enabled "
+                      "(true: grants are honoured; it needs owner.principal and owner.grant_application; false when absent) and grants.epoch (a whole number, 0 when absent; a grant of "
+                      "another epoch is dead, so raising it ends every grant of the project). Every set or unset that changes what one of them means, at the leaf or at the object that "
+                      "holds it (owner, grants, release), also a first value and turning release.tag_sign off, is refused with a plan token (owner-answer-unapproved, exit 1, nothing "
+                      "changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2); one that changes nothing of what they mean (an absent "
+                      "answer counts as its default, so release.tag_sign false where it is absent) is plain.")
 ENV_NOTE = ("With the project answer verify.environment set, the suite, or each declared gate, starts through the launcher lib/suite_env.py, from a known state like a hosted runner's: "
             "default signal dispositions and an empty mask, only the descriptors the declaration allows, a session of its own with no terminal (the output goes to the log), "
             "a transient cgroup below qargi-verify.slice with the cpu controller on, and an environment built from an allowlist; each is read back. The verb makes the launcher's attempt before it makes the worktree. "
@@ -180,6 +189,8 @@ COMMANDS = {
                                "With --force the stored id stays: a file without id takes it, a file with another is refused (project-id-change); answers stored without an id stay without until qargi project id NAME makes it. "
                                "render.owner and render.broker (the key the render envelopes are signed by, and the broker's key and the command the lead's render gate runs) must be in the file as they are stored (out of it when none is stored): "
                                "a file that changes either is refused (render-answer-unapproved, exit 1, nothing stored); change them with qargi project set NAME render.owner|render.broker VALUE, which takes a plan token and the owner's words. "
+                               "The owner answers (owner.*, release.tag_sign, grants.*; see project set) must mean in the file what they mean as stored (an absent answer counts as its default; none stored: "
+                               "every one at its default): a file that changes one is refused (owner-answer-unapproved, exit 1, nothing stored); change them with qargi project set|unset, which takes a plan token and the owner's words. "
                                "The stored answers are read and written back under a lock (a file .NAME.lock beside them)."),
                          examples=["qargi project template acme > acme.json", "qargi project init acme --answers acme.json"]),
             "new": verb("Start a new project: its directory, a git repository on the methodology's branches and generic files", [("NAME", "none")],
@@ -267,7 +278,7 @@ COMMANDS = {
                               "The path id is refused (project-id-change, exit 1, nothing changed): the project's id is made once by qargi (qargi project id NAME) and no verb changes it. "
                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them), so a set and a project id made at the same moment both stand. "
                               "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the set waits for the lock. "
-                              + VERIFY_ENV_ANSWER + " --plan and --approved apply to this answer (verify, verify.environment or a key below it) and to render.owner and render.broker only; any other path refuses them (exit 2)."),
+                              + VERIFY_ENV_ANSWER + " " + OWNER_ANSWERS_NOTE + " --plan and --approved apply to this answer (verify, verify.environment or a key below it), to the owner answers (owner, grants, release or a key below them) and to render.owner and render.broker only; any other path refuses them (exit 2)."),
                         examples=["qargi project set acme roles.write.effort high", "qargi project set acme packs.none true", "qargi project set acme git.author 'Example Author <author@example.com>'",
                                   "qargi project set acme roles.test.tools '[{\"kind\":\"go\",\"name\":\"acme.test/ci\",\"version\":\"v1.2.0\"}]'"]),
             "unset": verb("Remove one answer", [("NAME", "project"), ("PATH", "key")], [PLAN, APPROVED],
@@ -278,7 +289,8 @@ COMMANDS = {
                                 "or with the member mark in the environment (exit 2); propose the removal in the report. "
                                 "The path id is refused (project-id-change, exit 1): the project's id is made once by qargi and no verb changes it. "
                                 "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the unset waits for the lock. "
-                                + VERIFY_ENV_UNSET),
+                                + VERIFY_ENV_UNSET + " The owner answers (owner.*, release.tag_sign, grants.*) are removed as project set changes them: a removal of one, or of the object that holds it, "
+                                "that changes what it means takes a plan token and the owner's words (owner-answer-unapproved, exit 1)."),
                           examples=["qargi project unset acme backlog.file", "qargi project unset acme review.scrub"]),
             "show": verb("Print the stored answers and what they mean", [("NAME", "project")],
                          desc=("The answers go to standard output as JSON (so they can be piped). When the project declares gates, which replace the test command in feature verify and release verify, "

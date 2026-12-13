@@ -14,6 +14,8 @@ Answers, under `release` in the project's answers file:
                                and records as pending for the release status verb; qargi never runs them. A step is a one-line string (its name is
                                its text, who is the lead, no evidence is required) or an object {name, command, who, evidence}: who is lead or owner,
                                evidence says what shows the step was done (when it is set, the release step verb wants --evidence)
+  release.tag_sign             true: the owner signs each release tag with the owner's key; an owner answer (lib/gated_answers.py OWNER_ANSWERS): every
+                               change of what it means takes a plan token and the owner's words, and true needs owner.principal and owner.application
   release.notes_file           a file with the release notes, relative to the repository; {version} is replaced (release push warns of the changelog items it does not mention)
   release.version_file, release.version_files, release.changelog.unreleased|released|numbered, release.man_pages, release.test_command, release.preflight,
   release.hotfix_preflight, release.finish_check
@@ -45,7 +47,7 @@ import release_layout   # the layout answers of a release (release_layout.LAYOUT
 
 NS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@:+-]{0,63}")
 CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
-RELEASE_KEYS = ("sign", "assets", "notes_file", "assets_command", "after_steps") + release_layout.LAYOUT_KEYS
+RELEASE_KEYS = ("sign", "assets", "notes_file", "assets_command", "after_steps", "tag_sign") + release_layout.LAYOUT_KEYS
 STEP_KEYS = ("name", "command", "who", "evidence")
 STEP_WHO = ("lead", "owner")
 SIGN_KEYS = ("key", "namespace", "files", "verify_command")
@@ -132,6 +134,8 @@ def problems(rel):
         n = rel["notes_file"]
         if not (isinstance(n, str) and rel_ok(n.replace("{version}", "0.0.0"))):
             out.append("release.notes_file: a file name relative to the repository, {version} standing for the version (no .., no #, not starting with - or /)")
+    if "tag_sign" in rel and not isinstance(rel["tag_sign"], bool):
+        out.append("release.tag_sign: true or false (false when absent): true has the owner sign each release tag with the owner's key")
     out.extend(release_layout.problems(rel))
     if "sign" in rel:
         s = rel["sign"]
