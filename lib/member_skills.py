@@ -832,7 +832,9 @@ def _unlisted_note(why):
 
 
 # a line of front matter at the left margin that _front_names reads whole: a plain key or one in simple quotes (no escape), a colon, the value
-_KEY_LINE = re.compile(r'''(?:([A-Za-z0-9_][A-Za-z0-9_.-]*)|"([^"\\]*)"|'([^']*)')[ \t]*:(?:[ \t]+(.*))?''')
+_KEY_LINE = re.compile(r'''(?:([A-Za-z0-9_][A-Za-z0-9_. -]*)|"([^"\\]*)"|'([^']*)')[ \t]*:(?:[ \t]+(.*))?''')
+_BREAKS = re.compile('[\x85  ]')   # the line breaks of YAML 1.1 that are not a line feed: this reader does not split on them
+_NAME_AFTER = re.compile(r'''(?:^|[\s"'&!?{,])n(?:ame["']?[ \t]*:|\\)''')   # a key name (or an escaped one) in a line after a closing --- with spaces
 _INDICATORS = tuple('-?:,[]{}#&*!|>\'"%@`')       # a first character that makes a value other than a plain scalar
 
 
@@ -851,12 +853,15 @@ def _plain_name(value):
 
 def _front_names(data):
     """(the name: values of the front matter of a SKILL.md, whether that front matter is in the plain subset this reader reads whole).
-    The plain subset: an opening line --- (blank lines and a byte-order mark before it dropped), then up to a closing line that is exactly ---,
-    each line at the left margin is a comment or a key: value line whose key is plain or in simple quotes, with no escape, and whose value
+    The plain subset: an opening line --- (blank lines and a byte-order mark before it dropped), then up to a closing line that is --- (with
+    spaces after it or not), each line at the left margin is a comment, a list item under a key other than name, or a key: value line whose
+    key is plain (spaces inside it allowed) or in simple quotes, with no escape, and whose value
     does not start with an anchor (&), an alias (*) or a tag (!); a line more indented continues the value of the key above it (a description
     over several lines, a nested mapping), except under name:, whose value is one line, plain or in simple quotes (_plain_name). Anything else
     is outside it: an escape, an anchor, an alias, a tag on a key or a value, a complex (?) or a merge (<<) key, a flow or an indented
-    mapping, a block, folded or multi-line name, a tab, an opening line with more than ---, anything but a key at the margin. A full YAML
+    mapping, a block, folded or multi-line name, a tab, an opening line with more than ---, a line holding U+0085, U+2028 or U+2029 (line breaks
+    of YAML 1.1), anything but a key or a list item at the margin; after a closing --- with spaces a line that holds a key name, in any form,
+    since a client that closes only on an exact --- would read it. A full YAML
     reader could take a name from such front matter that this one does not, so the caller counts the
     checkout's list incomplete, which refuses a selection beside it: the reader fails closed instead of reading more YAML. The other way round
     is safe: a plain front matter may give a name a YAML reader would not (a line at the margin inside a quoted value over several lines, say),
@@ -871,9 +876,18 @@ def _front_names(data):
     if lines[0].strip() != '---':                           # ----, --- {name: ...}: a client may take either for an opening
         return [], False
     names, key = [], None                                   # key: that of the last line at the margin, None before the first
-    for ln in lines[1:]:
-        if ln == '---':                                     # only this closes: a client that also closes on '--- ' or '  ---' reads less
+    for i, ln in enumerate(lines[1:], 1):
+        if ln == '---':
             break
+        if re.fullmatch(r'---[ \t]+', ln):                  # closes, as a client reads it; a client that does not close here reads on
+            for later in lines[i + 1:]:
+                if later == '---':
+                    break
+                if _NAME_AFTER.search(later):
+                    return names, False
+            break
+        if _BREAKS.search(ln):                              # a line break to a YAML 1.1 reader, which this reader does not split on
+            return names, False
         if not ln.strip():
             continue
         if ln[0] == ' ':                                    # more indented: the value of the key above goes on
@@ -882,10 +896,12 @@ def _front_names(data):
             continue
         if ln[0] == '#':
             continue
+        if (ln == '-' or ln.startswith('- ')) and key not in (None, 'name'):   # a list at the margin: the value of the key above
+            continue
         m = _KEY_LINE.fullmatch(ln)
         if not m:
             return names, False
-        key = next(g for g in m.groups()[:3] if g is not None)
+        key = next(g for g in m.groups()[:3] if g is not None).strip()
         value = (m.group(4) or '').strip()
         if value[:1] in ('&', '*', '!'):
             return names, False
