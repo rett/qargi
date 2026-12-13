@@ -27,7 +27,8 @@
 # run configuration or argv holds omit_skill_descriptions or compress_skill_paths) and the pin exit 2 before anything starts; --plan prints the
 # pin and the sentence on descriptions and makes nothing; step zero, whose sandbox probe must be refused a new file in its working directory
 # (a client that ignores -c sandbox_mode stops the qualification there, exit 3, before any session); a whole qualification (A, C, B) whose bundle `lib/run_evidence.py check`
-# accepts, scanned, with the record, no sign-in in it and nothing left behind (`qargi local list` names no run and no residue), each attempt's
+# accepts, scanned, with the record, its random parts in forms the scan cannot flag (the log's plan token line without its colon, the roots'
+# suffixes and the probes' names without a and e), no sign-in in it and nothing left behind (`qargi local list` names no run and no residue), each attempt's
 # read_form in its line and the record; arm C with the checkout skill listed through the link passes, its stated path and both reads in link
 # form; descriptions shown
 # stop it after one attempt; a client that changes during a run voids the attempt; a twin whose config.toml is not the run's leaves no
@@ -371,6 +372,16 @@ done
     and (.scan | startswith("secret-scan pass")) and .pin == "0.177.4" and .stopped == null and (.arms | keys) == ["A", "B", "C"]
     and .arms.A.descriptions_shown == "no" and (.date | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))' "$OUT/record.json" >/dev/null; } \
   && ok "the result is scanned and the digest record holds the date, the pin, the arms and the sha256 of bundle.json" || no "record: $(cat "$OUT/record.json" 2>&1)"
+# the random parts the scan of the result could flag (tests/test_codex_qualify_names.py scans many of them): the log writes qargi's plan token
+# line without its colon, the token kept; each root's suffix, like the probe's name, is drawn from a-z2-7 without a and e (no key-like word)
+tok=$(sed -n 's/^plan token \([0-9a-f]\{12\}\)   (apply with: --plan \1 .*/\1/p' "$OUT/harness/log.txt")
+shm=$(jq -r 'select(.kind == "roots") | .shm' "$WORK/journal.jsonl")
+{ [ -n "$tok" ] && ! grep -q '^plan token:' "$OUT/harness/log.txt" && grep -qF -- "--enable --plan $tok --approved" "$OUT/harness/log.txt" \
+  && [[ $(basename "$WORK") =~ ^work\.[b-df-z2-7]{8}$ ]] && [[ $(basename "$OUT") =~ ^result\.[0-9]{8}T[0-9]{6}Z\.[b-df-z2-7]{8}$ ]] \
+  && [[ $(basename "$shm") =~ ^qargi-qualify\.[b-df-z2-7]{8}$ ]] && [ -n "$(grep -rhoE 'qprobe-[a-z2-7]+' "$OUT")" ] \
+  && [ -z "$(grep -rhoE 'qprobe-[a-z2-7]+' "$OUT" | grep -vxE 'qprobe-[b-df-z2-7]{24}')" ]; } \
+  && ok "the log writes the plan token as 'plan token HEX' (the token kept); the roots' suffixes and every probe name are of a-z2-7 without a and e" \
+  || no "random parts: token '$tok' $(grep -n 'plan token' "$OUT/harness/log.txt") $WORK $OUT $shm"
 { [ -f "$B/bundle.json" ] && [ -z "$(find "$OUT" \( -name auth.json -o -name config.toml -o -type l \) -print)" ] && ! grep -rqF "$TOKEN" "$OUT" \
   && ! grep -rqF 'dummy-refresh-token' "$OUT"; } && ok "no sign-in, no run home file and no link in the result" || no "the result holds a sign-in or a run home file"
 { [ "$(grep -c '^\["exec"' "$STUB/calls.log")" = 3 ] && ! grep -q 'update' "$STUB/calls.log" \
