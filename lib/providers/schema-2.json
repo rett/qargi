@@ -208,13 +208,32 @@
                         "flags": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^-[A-Za-z]{1,8}$"}}
                       }
                     },
+                    "messages": {
+                      "description": "the message selector: which lines are the member's own messages (select: a map from a JSON pointer to the value that picks a line, every one must match) and where the message's text is (text: a JSON pointer). With it, which messages come before the first command the rule picks is read from the definition, not assumed by a reader (provider.message_events reads it; the offline evidence checker, lib/run_evidence.py, needs it). Absent: the messages are not declared.",
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["select", "text"],
+                      "properties": {
+                        "select": {"type": "object", "minProperties": 1},
+                        "text": {"type": "string"}
+                      }
+                    },
                     "note": {"type": "string", "minLength": 1}
                   }
                 }
               }
             },
+            "qualify": {
+              "description": "mode command only, with version_argv: how a qualification of this runtime's claims runs. client_version is the pin: the one client version every proof run uses, as the client's version line names it (the VERSION of NAME VERSION that version_argv prints), changed only in a reviewed commit. A qualification run asks version_argv first and starts nothing when the version is another (the harness is built later). A definition with a claim cell that carries qualified_with must have it. Absent or null: no qualification is pinned.",
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["client_version"],
+              "properties": {
+                "client_version": {"type": "string", "pattern": "^[0-9][0-9A-Za-z.+-]{0,63}$"}
+              }
+            },
             "version_argv": {
-              "description": "mode command only: the arguments that make the runtime's client print its version, given to the runtime's own command (dispatch.argv[0], found on PATH as a run finds it) with no shell, no prompt and no placeholder, so the version is that of the client a run starts and no other executable is named: the approval of that one covers it. The first line it prints is the client's name and version (NAME VERSION), the form of a capability cell's qualified_with, which a check of the installed client compares it with (built later). It does not start with the command itself. Absent or null: the version is not asked.",
+              "description": "mode command only: the arguments that make the runtime's client print its version, given to the runtime's own command (dispatch.argv[0], found on PATH as a run finds it) with no shell, no prompt and no placeholder, so the version is that of the client a run starts and no other executable is named: the approval of that one covers it. The first line it prints is the client's name and version (NAME VERSION); its VERSION is what the pin (qualify.client_version) and a capability cell's qualified_with.client_version name. It does not start with the command itself. Absent or null: the version is not asked.",
               "type": ["array", "null"],
               "minItems": 1,
               "items": {"type": "string", "pattern": "^[ -~]{1,200}$"}
@@ -364,13 +383,16 @@
         "source": {"type": "string"},
         "note": {"type": "string"},
         "qualified_with": {
-          "description": "the client the dated evidence of this claim was seen with, as the client's version line names it (dispatch.version_argv prints NAME VERSION): client, the name, and version, the version. It needs verified_on, since a claim no check dated was qualified with nothing. Absent or null: not recorded.",
+          "description": "what the dated evidence of this claim was seen with: client_version, the client's version as its version line names it (dispatch.version_argv prints NAME VERSION); executable_sha256, the sha256 of the executable that ran; descriptions_shown, whether the skill descriptions were shown to the model (no, yes or unknown, as the evidence checker derives it from the offline catalog capture and the transcript); paths_compressed, whether the listed skill paths were in the root-alias form; digest_record, the sha256 of the qualification's digest record. It needs verified_on, since a claim no check dated was qualified with nothing, and the definition's pin (dispatch.qualify.client_version). Absent or null: not recorded.",
           "type": ["object", "null"],
           "additionalProperties": false,
-          "required": ["client", "version"],
+          "required": ["client_version", "executable_sha256", "descriptions_shown", "paths_compressed", "digest_record"],
           "properties": {
-            "client": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$"},
-            "version": {"type": "string", "pattern": "^[0-9][0-9A-Za-z.+-]{0,63}$"}
+            "client_version": {"type": "string", "pattern": "^[0-9][0-9A-Za-z.+-]{0,63}$"},
+            "executable_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "descriptions_shown": {"enum": ["no", "yes", "unknown"]},
+            "paths_compressed": {"type": "boolean"},
+            "digest_record": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
           }
         }
       }

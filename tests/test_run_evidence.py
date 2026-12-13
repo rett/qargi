@@ -420,7 +420,7 @@ class TheRule(Case):
     def test_the_shipped_rule_is_read_as_it_stands(self):
         d = self.definition()
         self.assertEqual(E.evidence_rule(d), d["dispatch"]["output"]["commands"])
-        self.assertEqual(sorted(E.evidence_rule(d)), ["command", "exit", "note", "output", "select", "status", "wrapper"])
+        self.assertEqual(sorted(E.evidence_rule(d)), ["command", "exit", "messages", "note", "output", "select", "status", "wrapper"])
 
     def test_a_malformed_rule_is_refused_naming_the_key(self):
         for key, value, named in (("select", {}, "select"), ("select", {"type": "item.completed"}, "select"),
