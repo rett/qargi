@@ -953,13 +953,18 @@ for commits that no longer head an open pull request.
 Missing means unknown. For either record a read or parse error, a wrong schema, a missing,
 ill-typed or unknown field, or an invalid or future `fetched_at` also means unknown. A checks
 record older than 15 minutes is unknown, and `owner-signers.json` older than 45 minutes is unknown.
-Invalid base64 or a `sha256` mismatch makes the signers copy unknown.
+Invalid base64 or a `sha256` mismatch makes the signers copy unknown. The reader shows an
+unknown `owner-signers.json` as unknown. It never uses the copy for trust.
 
 Checks are unknown if `commit` differs from the requested commit or the file name, the requested
 pull request is absent or not open, or `required` is absent or empty. Every required name must
 have exactly one entry in `checks`. A missing or ambiguous entry makes the checks unknown.
 Only completed, successful results for all required names count as a pass. The reader never
 treats unknown as a pass.
+
+An empty `required` list is unknown by design. A project with no required checks cannot use
+the checks record. Its release verbs keep their existing behaviour. The rules below for
+reading checks apply to projects with required checks.
 
 `release status` is the lead-side reader of pull request checks. On unknown it reports checks
 awaited and exits 4 (R66). There is no refusal code for unreadable checks. A lead-side preview
@@ -1659,7 +1664,8 @@ decision, and none is marked in a rule any more.
 - **O19** (R104). Decided by the leads. The authority side publishes the checks and the value of
   `OWNER_SIGNERS` in separate records below `<projection_dir>/<project>/remote/`. Each can be
   refreshed without writing the seat projection (R13). The reader checks age, form and identity.
-  Unknown checks leave `release status` awaiting a complete record (exit 4).
+  Where the project has required checks, unknown checks leave `release status` awaiting a
+  complete record (exit 4).
 
 ## Open points
 

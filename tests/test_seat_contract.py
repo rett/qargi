@@ -810,8 +810,13 @@ class Contract(unittest.TestCase):
         for words in ("read or parse error", "wrong schema", "missing, ill-typed or unknown field",
                       "invalid or future `fetched_at` also means unknown",
                       "Invalid base64 or a `sha256` mismatch makes the signers copy unknown",
+                      "shows an unknown `owner-signers.json` as unknown", "never uses the copy for trust",
+                      f"The trust root stays `{OWNER_SIGNERS}`",
                       "`commit` differs from the requested commit or the file name",
                       "requested pull request is absent or not open", "`required` is absent or empty",
+                      "An empty `required` list is unknown by design",
+                      "A project with no required checks cannot use the checks record",
+                      "Its release verbs keep their existing behaviour",
                       "Every required name must have exactly one entry in `checks`",
                       "A missing or ambiguous entry makes the checks unknown",
                       "Only completed, successful results for all required names count as a pass",
@@ -1819,8 +1824,10 @@ class Seat(unittest.TestCase):
         request or OWNER_SIGNERS on a seated project reads the published record and nothing else; a missing record or one
         older than 15 minutes for checks or 45 minutes for signers is unknown and never a pass. The same holds for malformed
         or future records, unknown fields, the wrong schema, a different commit, no open matching pull request, an absent
-        required list or missing required check, invalid base64 or a signers digest mismatch. With unknown checks release
-        status and a release finish preview report checks awaited and exit 4 without a token. In accepted a verb of the table
+        or empty required list, a missing required check, invalid base64 or a signers digest mismatch. Unknown signers are
+        shown as unknown and the copy never supplies trust. With required checks, unknown checks make release status and a
+        release finish preview report checks awaited and exit 4 without a token. Without required checks the release verbs
+        behave as before and do not use the record. In accepted a verb of the table
         exits 77 with transfer-in-progress and writes no envelope."""
 
     @unbuilt(105)
