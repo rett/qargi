@@ -327,7 +327,8 @@ origin_push_differs() {
 # refs/heads/BRANCH, and RTIP is then the tip they agree on, else their common ancestor (git merge-base --octopus) when this repository has every tip
 # (else a tip it lacks, which the caller does not find here): nothing reachable from RTIP is sent to any of them. absent when one has no BRANCH, or
 # their tips have no common ancestor; unchecked (RWHY) when one cannot be asked: no answer, an error, or url.X.insteadOf rewriting the address once
-# more for a question, which the push does not do, so the repository asked would not be the one pushed to. RWHY never holds an address.
+# more for a question, which the push does not do, so the repository asked would not be the one pushed to. RWHY never holds an address. Replace
+# objects are off for what it reads here, as in the scan: a replace ref could make a tip seem present or move the common ancestor.
 push_tip() {
   local u n name asked out rc tip
   local -a urls tips=()
@@ -356,9 +357,9 @@ push_tip() {
   done
   [ -z "$RTIP" ] || return 0
   for tip in "${tips[@]}"; do
-    g cat-file -e "$tip^{commit}" 2>/dev/null || { RTIP=$tip; return 0; }
+    GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$tip^{commit}" 2>/dev/null || { RTIP=$tip; return 0; }
   done
-  RTIP=$(g merge-base --octopus "${tips[@]}" 2>/dev/null | head -n 1)
+  RTIP=$(GIT_NO_REPLACE_OBJECTS=1 g merge-base --octopus "${tips[@]}" 2>/dev/null | head -n 1)
   [ -n "$RTIP" ] || RSTATE=absent
 }
 # remote_report BRANCH: one line saying where the branch is on the live origin next to the local tip (nothing without an origin)
@@ -1307,16 +1308,16 @@ merge_draft_gate() {
 # When origin pushes elsewhere than it fetches (origin_push_differs: remote.origin.pushurl, url.X.pushInsteadOf, a second url), the tip the fetch address reports
 # says nothing of the repository the push goes to: with BRANCH the tip is asked there (push_tip) and used when every push address has it and this
 # repository has it; otherwise (no BRANCH, or a push address that lacks the branch or cannot be asked) it is empty, so the range is the whole
-# history of the new tip (secret_scan_check), a superset of what the push sends.
+# history of the new tip (secret_scan_check), a superset of what the push sends. Whether a tip is here is read with replace objects off, as in the scan.
 secret_scan_base() {
   if origin_push_differs; then
     [ -n "${4:-}" ] || { printf '\n'; return 0; }
     push_tip "$4"
-    if [ "$RSTATE" = found ] && g cat-file -e "$RTIP^{commit}" 2>/dev/null; then printf '%s\n' "$RTIP"; else printf '\n'; fi
+    if [ "$RSTATE" = found ] && GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$RTIP^{commit}" 2>/dev/null; then printf '%s\n' "$RTIP"; else printf '\n'; fi
     return 0
   fi
   case $1 in
-    found) if g cat-file -e "$2^{commit}" 2>/dev/null; then printf '%s\n' "$2"; else printf '%s\n' "$3"; fi;;
+    found) if GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$2^{commit}" 2>/dev/null; then printf '%s\n' "$2"; else printf '%s\n' "$3"; fi;;
     absent) sent_base "${5:-}";;
     none) printf '%s\n' "$3";;
     *) printf '\n';;
@@ -1361,7 +1362,7 @@ push_scan_range() {
   shift 2
   for f in "$br" "$@"; do
     push_tip "$f"
-    if [ "$RSTATE" = found ] && g cat-file -e "$RTIP^{commit}" 2>/dev/null; then PSR="$RTIP..$tip"; return 0; fi
+    if [ "$RSTATE" = found ] && GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$RTIP^{commit}" 2>/dev/null; then PSR="$RTIP..$tip"; return 0; fi
   done
   PSR="..$tip"
 }
@@ -1377,7 +1378,9 @@ push_secret_scan() {
   secret_scan_check push-secret-scan "$verb" "$left" "$br=$PSR"
 }
 # secret_scan_check CODE VERB LEFT BRANCH=A..B... -> secret_scan_gate with the refusal CODE (finish-secret-scan, push-secret-scan). A range ..B (no A) is
-# the whole history of B: the range ROOT..B and the commit ROOT, ROOT a root commit of B (every other root is in that range).
+# the whole history of B: the range ROOT..B and the commit ROOT, ROOT a root commit of B (every other root is in that range). ROOT is read with
+# replace objects off, as the scan reads: a replace ref that made a commit of B parentless would start the range there, while the push sends the
+# commits before it.
 secret_scan_check() {
   local code=$1 verb=$2 left=$3 spec br a b out rc line seen=' ' outcome n what label root scan
   local -a fields
@@ -1388,7 +1391,7 @@ secret_scan_check() {
     case $seen in *" $a..$b "*) continue;; esac
     seen+="$a..$b " line='' what='' root=''
     if [ -z "$a" ]; then
-      root=$(g rev-list --max-parents=0 "$b" 2>/dev/null | head -n 1)
+      root=$(GIT_NO_REPLACE_OBJECTS=1 g rev-list --max-parents=0 "$b" 2>/dev/null | head -n 1)
       [ -n "$root" ] || { a=$b; line="secret-scan fail: the root commit of ${b:0:12} could not be read, so its history was not scanned"; rc=1; }
       [ -z "$root" ] || a=$root
     fi

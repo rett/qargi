@@ -139,6 +139,25 @@ out=$(QARGI_PROJECT=fresh $F start one 2>&1); rc=$?
   && grep -q "The scan again, in .*: qargi secret-scan --project fresh --commit $root" <<<"$out" && nokey "$out" \
   && ok "with no branch on origin the whole history of the head is scanned, its root commit included: a key there refuses the push" || no "root key: rc=$rc $out"
 
+# --- the whole history with a replace ref that makes a commit of the head parentless (git replace --graft): the root that starts the range is read
+# with replace objects off, as the scan reads, so the key in the real root, which the push sends, refuses it. With replace objects on the range
+# started at the grafted commit and the push went on. The verb runs with GIT_NO_REPLACE_OBJECTS removed, so replace refs are on whatever the caller set.
+R6=$T/graft; O6=$T/graft.git; git init -q -b master "$R6"; git init -q --bare "$O6"
+keyfile "$R6/id_old"; echo 0.1.0 > "$R6/VERSION"
+git -C "$R6" add -A && git -C "$R6" commit -q -m root && git -C "$R6" rm -q id_old && git -C "$R6" commit -q -m "the key out"
+echo mid > "$R6/mid.txt"; git -C "$R6" add -A && git -C "$R6" commit -q -m mid
+mid=$(rev "$R6" master); root=$(rev "$R6" master~2)
+echo top > "$R6/top.txt"; git -C "$R6" add -A && git -C "$R6" commit -q -m top
+git -C "$R6" replace --graft "$mid" && git -C "$R6" branch develop && git -C "$R6" remote add origin "$O6" && git -C "$R6" checkout -q -b parked
+[ "$(env -u GIT_NO_REPLACE_OBJECTS git -C "$R6" rev-list --max-parents=0 master)" = "$mid" ] || no "the replace ref does not show the mid commit as a root"
+project graft "$R6" '{"push_features":"always"}'
+out=$(env -u GIT_NO_REPLACE_OBJECTS QARGI_PROJECT=graft $F start one 2>&1); rc=$?
+[ $rc = 1 ] && refused push-secret-scan "feature start" "$out" && [ -z "$(git -C "$O6" for-each-ref)" ] \
+  && grep -q "sends (${root:0:12}\.\.[0-9a-f]\{12\}) did not pass: secret-scan fail 1 commits, 0 allowed, 1 not allowed: private-key id_old $root 1" <<<"$out" \
+  && grep -q "The scan again, in .*: qargi secret-scan --project graft --commit $root" <<<"$out" && nokey "$out" \
+  && ok "a replace ref that makes a commit of the head parentless does not start the whole history there: the key in the real root refuses the push" \
+  || no "grafted root: rc=$rc $out"
+
 # --- release push: the release branch is scanned from origin's tip of it, else from origin's master
 R3=$T/rel; O3=$T/rel.git; git init -q -b master "$R3"; git init -q --bare "$O3"
 echo 0.1.0 > "$R3/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a thing\n' > "$R3/CHANGELOG.md"
