@@ -33,6 +33,10 @@ unset OWNER_SIGNERS OWNER_BOOTSTRAP RUNNER_TEMP GITHUB_OUTPUT GH_TOKEN
 for c in git ssh-keygen python3; do command -v "$c" >/dev/null || { echo "FAIL $c is needed"; exit 1; }; done
 SCRIPTS=$ROOT/.github/scripts TAGSH=$ROOT/.github/scripts/verify-owner-tag.sh BOOTSH=$ROOT/.github/scripts/verify-owner-bootstrap.sh
 SKF=$ROOT/tests/conformance/check-record/skforge.py
+# The suite runner forces GIT_NO_REPLACE_OBJECTS=1 on every step, which switches a replace ref off and leaves the cases about replace refs
+# proving nothing. Those cases make and read their replace refs, and run the CI scripts, with the variable removed from those commands only:
+# NR is the prefix of the script runs (env, or env -u GIT_NO_REPLACE_OBJECTS while a replace ref is in place).
+NR=(env)
 in_ci() { [ "${CI:-}" = true ] || [ "${GITHUB_ACTIONS:-}" = true ]; }
 
 # --- the fixed principal and application
@@ -73,8 +77,8 @@ sktag 0.2.0 0x05 && sktag 0.2.1 0x01 || no "cannot make the sk tags"
 # rc, output in $T/o, GITHUB_OUTPUT-style pins in $T/pins
 vt() {
   local s=$1; shift; : > "$T/pins"
-  if [ "$s" = "<unset>" ]; then RUNNER_TEMP=$T/rt bash "$TAGSH" "$@" > "$T/o" 2>&1
-  else OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt bash "$TAGSH" "$@" > "$T/o" 2>&1; fi
+  if [ "$s" = "<unset>" ]; then RUNNER_TEMP=$T/rt "${NR[@]}" bash "$TAGSH" "$@" > "$T/o" 2>&1
+  else OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt "${NR[@]}" bash "$TAGSH" "$@" > "$T/o" 2>&1; fi
   rc=$?
 }
 TA=(--repo "$R" --verifier "$ROOT" --output "$T/pins")
@@ -138,11 +142,13 @@ vt "$SIGNERS" --tag 0.2.1 "${TA[@]}"
 [ $rc = 1 ] && grep -q "refused: sig-flags" "$T/o" && ok "an sk signature with touch but no PIN is refused" || no "sk 0x01: rc=$rc $(o)"
 # a replace ref that shows another tag object (unsigned, at C2) for the signed tag: the original object is verified and pinned
 printf 'object %s\ntype commit\ntag 0.1.0\ntagger Owner <owner@test.invalid> 1700000000 +0000\n\nqargi 0.1.0\n' "$C2" > "$T/fake"
-git -C "$R" replace -f "$TO" "$(git -C "$R" mktag < "$T/fake")"
-[ "$(git -C "$R" rev-parse '0.1.0^{commit}')" = "$C2" ] || no "the replace ref is not in effect"
+NR=(env -u GIT_NO_REPLACE_OBJECTS)
+env -u GIT_NO_REPLACE_OBJECTS git -C "$R" replace -f "$TO" "$(git -C "$R" mktag < "$T/fake")"
+[ "$(env -u GIT_NO_REPLACE_OBJECTS git -C "$R" rev-parse '0.1.0^{commit}')" = "$C2" ] || no "the replace ref is not in effect"
 vt "$SIGNERS" --tag 0.1.0 "${TA[@]}"
 [ $rc = 0 ] && grep -q "^tag-object=$TO$" "$T/pins" && grep -q "^commit=$C1$" "$T/pins" && ok "a replace ref does not substitute the tag or its commit" || no "replace: rc=$rc $(o) $(cat "$T/pins")"
-git -C "$R" replace -d "$TO" >/dev/null
+env -u GIT_NO_REPLACE_OBJECTS git -C "$R" replace -d "$TO" >/dev/null
+NR=(env)
 
 # --- bootstrap transitions
 B=$T/boot; git init -q -b master "$B"
@@ -158,8 +164,8 @@ echo one > "$B/README"; git -C "$B" add README; git -C "$B" commit -q -m zero; B
 # vb SIGNERS COMMIT [REPO [VERIFIER]]: verify-owner-bootstrap.sh; rc and output in $T/o
 vb() {
   local s=$1 c=$2 r=${3:-$B} v=${4:-$ROOT}
-  if [ "$s" = "<unset>" ]; then RUNNER_TEMP=$T/rt bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$v" > "$T/o" 2>&1
-  else OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$v" > "$T/o" 2>&1; fi
+  if [ "$s" = "<unset>" ]; then RUNNER_TEMP=$T/rt "${NR[@]}" bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$v" > "$T/o" 2>&1
+  else OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt "${NR[@]}" bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$v" > "$T/o" 2>&1; fi
   rc=$?
 }
 vb "$SIGNERS" "$B0"
@@ -218,10 +224,13 @@ git -C "$B" add tests; git -C "$B" commit -q -m "a verifier of its own"; trust; 
 vb "$SIGNERS" "$U1"
 [ $rc = 1 ] && grep -q "bootstrap transition $U1: bootstrap rejected" "$T/o" && ok "the verifier of the change under test is never run" || no "own verifier: rc=$rc $(o)"
 # a replace ref that shows the signed commit in place of the unsigned one changes nothing
-git -C "$B" replace -f "$X1" "$B1"
+NR=(env -u GIT_NO_REPLACE_OBJECTS)
+env -u GIT_NO_REPLACE_OBJECTS git -C "$B" replace -f "$X1" "$B1"
+env -u GIT_NO_REPLACE_OBJECTS git -C "$B" cat-file commit "$X1" | grep -q "^gpgsig " || no "the replace ref is not in effect (bootstrap)"
 vb "$SIGNERS" "$X1"
 [ $rc = 1 ] && grep -q "bootstrap transition $X1: bootstrap rejected" "$T/o" && ok "a replace ref does not make an unsigned bootstrap commit pass" || no "replace bootstrap: rc=$rc $(o)"
-git -C "$B" replace -d "$X1" >/dev/null
+env -u GIT_NO_REPLACE_OBJECTS git -C "$B" replace -d "$X1" >/dev/null
+NR=(env)
 # the history must be whole
 git clone -q --depth 1 --no-local -b master "$B" "$T/shallow" 2>/dev/null
 vb "$SIGNERS" "$(git -C "$T/shallow" rev-parse HEAD)" "$T/shallow"
@@ -239,8 +248,8 @@ vb "$SIGNERS" "$B2" "$B" "$T/halfverifier"
 # vbp PINS SIGNERS COMMIT [REPO]: vb with OWNER_BOOTSTRAP=PINS (the word <unset>: no such variable)
 vbp() {
   local p=$1 s=$2 c=$3 r=${4:-$B}
-  if [ "$p" = "<unset>" ]; then OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$ROOT" > "$T/o" 2>&1
-  else OWNER_BOOTSTRAP=$p OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$ROOT" > "$T/o" 2>&1; fi
+  if [ "$p" = "<unset>" ]; then OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt "${NR[@]}" bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$ROOT" > "$T/o" 2>&1
+  else OWNER_BOOTSTRAP=$p OWNER_SIGNERS=$s RUNNER_TEMP=$T/rt "${NR[@]}" bash "$BOOTSH" --repo "$r" --commit "$c" --verifier "$ROOT" > "$T/o" 2>&1; fi
   rc=$?
 }
 SKLINE="$P namespaces=\"git\" $SKPUB test-only sk credential"
@@ -283,13 +292,15 @@ vbp "$B1" "$RM_SIGNERS" "$L1"
   && grep -q "(2 transition(s) checked)" "$T/o" && ok "a second transition signed by the retired key after the pin is refused" || no "late transition: rc=$rc $(o)"
 # replace refs: the pinned commit shown as another (a commit that adds more than the trust files) is still read as itself, and the pinned
 # commit shown in the place of an unsigned one does not make that one pass
-git -C "$B" replace -f "$B1" "$E1"
+NR=(env -u GIT_NO_REPLACE_OBJECTS)
+env -u GIT_NO_REPLACE_OBJECTS git -C "$B" replace -f "$B1" "$E1"
 vbp "$B1" "$RM_SIGNERS" "$B2"
 [ $rc = 0 ] && grep -q "^bootstrap transition $B1: bootstrap accepted pinned=$B1 " "$T/o" && ok "the pinned commit under a replace ref is read as itself" || no "replaced pinned commit: rc=$rc $(o)"
-git -C "$B" replace -d "$B1" >/dev/null; git -C "$B" replace -f "$X1" "$B1"
+env -u GIT_NO_REPLACE_OBJECTS git -C "$B" replace -d "$B1" >/dev/null; env -u GIT_NO_REPLACE_OBJECTS git -C "$B" replace -f "$X1" "$B1"
 vbp "$B1" "$SIGNERS" "$X1"
 [ $rc = 1 ] && grep -q "bootstrap transition $X1: bootstrap rejected: item 3" "$T/o" && ok "the pinned commit shown in the place of an unsigned one does not make it pass" || no "replace by the pinned commit: rc=$rc $(o)"
-git -C "$B" replace -d "$X1" >/dev/null
+env -u GIT_NO_REPLACE_OBJECTS git -C "$B" replace -d "$X1" >/dev/null
+NR=(env)
 # OWNER_BOOTSTRAP is data: shell text is refused and never run, and a line must be a full id of the repository's object format
 vbp "\$(touch $T/pwned6)"$'\n'"\`touch $T/pwned7\`" "$SIGNERS" "$B2"
 [ $rc = 1 ] && grep -q "pins-check: line 1 of OWNER_BOOTSTRAP is not a full commit id of this sha1 repository" "$T/o" && [ ! -e "$T/pwned6" ] && [ ! -e "$T/pwned7" ] \
