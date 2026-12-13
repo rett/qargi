@@ -10,8 +10,8 @@ later revision takes the next number and stands in the section of its subject, s
 is dropped keeps its number, marked withdrawn, and its test), each has exactly one test and every test names a rule, each rule
 states its refusal, every reference to a rule or a point names one that exists, every point marked OPEN is listed at the end with
 what is proposed and an alternative, every point that was decided is listed with the rule that states the decision and is open
-nowhere, the contract names no path outside its roots (ROOTS, RECORDED, DECLARED and BELOW_DECLARED below say what a path may
-start with), and what the design's first wave has not produced is listed, each thing with a wave, until it exists (NOT_PRODUCED).
+nowhere, the contract names no path outside its roots except the fixed owner trust file (OWNER_SIGNERS), and what the design's
+first wave has not produced is listed, each thing with a wave, until it exists (NOT_PRODUCED).
 It also holds the page to what it says it guarantees: the outside proof of `qargi host` states what it shows and against whom (a
 guard rail, with the limits that make it one) and its one test switch is named and honoured only under a home of its own, and
 what a sandbox never holds, and what it can write, are conditions of the supervising layer, each with the checks that the
@@ -24,7 +24,8 @@ carried is about what qargi writes, lead-stated text never being read as an appr
 holds the page to that ruling: a key is in a sandbox only when nothing outside acts on its signature alone (the grantee key
 allowed, the marshal key, the relay's key, any key of a trust set and any hosting token barred), and a managed lead pushes by a
 request that the relay checks outside every sandbox, with the request, the result, the exits of a verb that waits and the relay's
-checks written out.
+checks written out. The leads' agreement fixes the two records of R104, the closed list of relay codes, which result answers
+a request and how the relay checks the seat around a push.
 Offline. Run: python3 tests/test_seat_contract.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import json, os, re, unittest
@@ -37,6 +38,8 @@ WITHDRAWN = "withdrawn: R%d"
 # A path the contract names starts at one of its three roots: the state root, the config root and the authority root. The authority
 # store is a third root, outside the other two, for good: the lead decided the point that asked where it lives (O1 of the contract).
 ROOTS = ("$STATE", "$CONF", "$AUTH")
+# R104 names the existing trust root to distinguish it from the published copy of OWNER_SIGNERS.
+OWNER_SIGNERS = "/etc/qargi/owner_signers"
 # The two directories whose location the seat marker (below the config root) records: named by their field, not by a path.
 RECORDED = ("<assignment_dir>", "<projection_dir>")
 # The locations the assignment declares, named by their field too. A sandbox can write the first two, and the contract refuses every
@@ -155,7 +158,7 @@ def outside_the_roots(word, not_produced=()):
         return None
     if REPO_FILE.match(word):
         return None if os.path.exists(os.path.join(ROOT, word)) or word in not_produced else "names a file this repository does not have"
-    if word.startswith(tuple(r + "/" for r in ROOTS + RECORDED)) or word in BELOW_DECLARED:
+    if word == OWNER_SIGNERS or word.startswith(tuple(r + "/" for r in ROOTS + RECORDED)) or word in BELOW_DECLARED:
         return None
     return "starts at no root of the contract"
 
@@ -270,8 +273,9 @@ class Contract(unittest.TestCase):
             self.assertIn('"%s": "%s"' % (field.strip("<>"), field), self.text, "the assignment declares %s" % field)
         for path in BELOW_DECLARED:      # an entry that the contract no longer names goes from the list
             self.assertIn(path, named_paths(self.text), "the contract names %s" % path)
-        # no literal location: no absolute path, no home path
-        self.assertEqual(re.findall(r"(?<![\w$<>./-])/[A-Za-z0-9_.][^\s`\"]*", self.text), [], "absolute paths")
+        # The only absolute path is the existing trust root, named once in R104.
+        self.assertEqual(re.findall(r"(?<![\w$<>./-])/[A-Za-z0-9_.][^\s`\"]*", self.text), [OWNER_SIGNERS], "absolute paths")
+        self.assertIn("The trust root stays `%s`" % OWNER_SIGNERS, squash(rule_blocks(self.text)[104]))
         self.assertNotIn("~", self.text, "home paths")
 
     def test_what_the_first_wave_has_not_produced_is_listed_with_a_wave_until_it_exists(self):
@@ -614,7 +618,6 @@ class Contract(unittest.TestCase):
 
     def test_the_trace_has_a_row_for_each_change_that_the_review_of_revision_3_required(self):
         head = squash(self.text.split("\n## Terms", 1)[0])
-        self.assertIn("This is revision 5 of the page", head)
         self.assertIn("those that the review of revision 3 required", head)
         # the reading guide says that R101 and R102 come with the checks of the layer's qualification
         self.assertIn("the checks that the layer's qualification of a sandbox makes", head)
@@ -653,6 +656,17 @@ class Contract(unittest.TestCase):
         terms = section(self.text, "## Terms")
         for term in ("- **Relay**:", "- **Push request**:"):
             self.assertIn(term, terms)
+
+    def test_the_traces_cover_the_leads_agreement_for_revision_6(self):
+        head = squash(self.text.split("\n## Terms", 1)[0])
+        self.assertIn("This is revision 6 of the page", head)
+        self.assertIn("the leads' design agreement", head)
+        design = section(self.text, "## Trace to the design").partition("The leads agreed on four changes")[2]
+        review = subsection(section(self.text, "## Trace to the review"), "### The leads' design agreement for revision 6")
+        for trace in (design, review):
+            rows = [line for line in trace.splitlines() if line.startswith("| ") and not line.startswith(("| ---", "| #", "| Change"))]
+            self.assertEqual([re.findall(r"\b[RO]\d+\b", row.split("|")[-2]) for row in rows],
+                             [["R104", "R88", "O19"], ["R106"], ["R107"], ["R108"]])
 
     def test_a_key_is_in_a_sandbox_only_when_nothing_outside_acts_on_its_signature_alone(self):
         r101 = squash(rule_blocks(self.text)[101])
@@ -752,12 +766,66 @@ class Contract(unittest.TestCase):
                 self.assertRegex(flat[n], r"\bR10[48]\b")
         self.assertIn("what the relay checks outside it, hold (R101, R108)", squash(section(self.text, "## Limits of phase 1")))
 
+    def test_O19_fixes_the_records_the_authority_side_publishes(self):
+        self.assertIn("(R104). Decided by the leads", decided_items(self.text)["O19"])
+        self.assertNotIn("O19", open_marks(self.text) | set(open_items(self.text)))
+        r104 = squash(rule_blocks(self.text)[104])
+        for words in ("No sandbox can write there", "only for the head commit of each open pull request",
+                      "`commit`, `pull_request` (`number` and `state`)", "`name`, `state` and `conclusion` of each required check",
+                      '`fetched_at` (UTC) and `source: "host-api"`', "never derives a pass",
+                      "`bytes` of the repository variable `OWNER_SIGNERS`, their `sha256` and `fetched_at` (UTC)",
+                      "for display and rehearsal only", "temporary name in the same directory, calls `fsync` and renames it",
+                      "A refresh replaces the older record", "A failed or partial API call changes nothing",
+                      "never writes a placeholder, an empty record or a default", "Missing means unknown",
+                      "A checks record older than 15 minutes is unknown", "`owner-signers.json` older than 45 minutes is unknown",
+                      "never treats unknown as a pass"):
+            with self.subTest(words=words):
+                self.assertIn(words, r104)
+        for path, schema in (("checks/<commit>.json", "qargi.remote-checks/1"), ("owner-signers.json", "qargi.remote-owner-signers/1")):
+            self.assertIn("`<projection_dir>/<project>/remote/%s` has schema `%s`" % (path, schema), r104)
+
+    def test_the_relay_codes_and_their_check_ids_are_a_closed_list(self):
+        r106 = rule_blocks(self.text)[106]
+        self.assertIn("The list of relay codes is closed. A new code needs a revision of this page", squash(r106))
+        expected = {
+            "policy": ["request-invalid", "request-id-mismatch", "policy-ref-closed", "policy-delete-closed",
+                       "develop-needs-owner-finish", "policy-not-fast-forward", "policy-develop-shape"],
+            "seat": ["intake-refused", "seat-changed"],
+            "lease": ["lease-stale", "remote-rejected"],
+            "objects": ["objects-unavailable", "objects-too-large", "objects-fsck", "objects-not-commit"],
+            "secret-scan": ["secret-scan-found", "secret-scan-unavailable"],
+            "gate": ["gate-no-pass"],
+            "grant": ["grant-refused"],
+        }
+        rows = [line.strip() for line in r106.splitlines() if line.lstrip().startswith("|")]
+        self.assertEqual(rows[:2], ["| Relay code | Check id |", "| --- | --- |"])
+        self.assertCountEqual(rows[2:], ["| `%s` | `%s` |" % (code, check) for check, codes in expected.items() for code in codes])
+        self.assertIn("A missing or skipped scan fails with `secret-scan-unavailable`", squash(r106))
+
+    def test_the_result_answers_this_write_of_the_request_and_the_relay_checks_the_seat_twice(self):
+        blocks = rule_blocks(self.text)
+        self.assertEqual(fenced_json(blocks[106])["written_at"], "<UTC time>")
+        for n, words in ((106, "the `id` does not match, the relay writes no result"),
+                         (106, "`pushed` and `refused` are final. Only `unreachable` may be replaced"),
+                         (106, "by rename in the same directory when the same request is collected again"),
+                         (106, "`refused` with `code` `intake-refused` and intake's own refusal code in `detail`"),
+                         (107, "only when its `written_at` is later than the verb's own write of the request"),
+                         (107, "a stale `unreachable`, and keeps waiting"),
+                         (108, "re-reads the seat projection immediately before the push and refuses with `seat-changed`"),
+                         (108, "again immediately after the push"),
+                         (108, "journals `seat-changed-after-push`. Nothing is undone"),
+                         (108, "the relay itself runs `qargi secret-scan --allow FILE --range A..B` in its mirror")):
+            with self.subTest(rule=n, words=words):
+                self.assertIn(words, squash(blocks[n]))
+
     def test_the_path_reader_finds_what_it_must(self):
         # the check above is only as good as its reader: it must see a path in a code span, over a line break, and in a fenced block
         sample = "a `$STATE/x.json` b `/srv/a/b`, `$OTHER/y` and `marshal broker\nrun ../z/q` c\n```json\n{\"clone\": \"/srv/c\", \"s\": \"qargi.seat/1\"}\n```\n"
         self.assertEqual(named_paths(sample), ["$OTHER/y", "$STATE/x.json", "../z/q", "/srv/a/b", "/srv/c", "qargi.seat/1"])
         self.assertEqual([w for w in named_paths(sample) if outside_the_roots(w)], ["$OTHER/y", "../z/q", "/srv/a/b", "/srv/c"])
         self.assertIsNone(outside_the_roots("<projection_dir>/<project>/projection.json"))
+        self.assertIsNone(outside_the_roots(OWNER_SIGNERS))
+        self.assertIsNotNone(outside_the_roots(OWNER_SIGNERS + ".other"))
         self.assertIsNone(outside_the_roots("tests/test_seat_contract.py"))
         self.assertIsNotNone(outside_the_roots("lib/no_such_module.py"))
         self.assertIsNone(outside_the_roots("lib/no_such_module.py", ("lib/no_such_module.py",)))      # listed as not yet produced
@@ -1661,11 +1729,13 @@ class Seat(unittest.TestCase):
         merge and sync, feature finish and push request REF write one push request and read its result; gate run and gate merge
         push no record; the marshal verbs that pushed change nothing (R27); the owner's verbs run through qargi host; what a token
         would read (the checks of a pull request, OWNER_SIGNERS) is read below the projection directory, where the authority side
-        publishes it.
+        publishes qargi.remote-checks/1 for each open pull request's head and qargi.remote-owner-signers/1 for display
+        and rehearsal only. A failed or partial fetch leaves both alone.
         Observable: with git and the hosting client replaced by programs that record every call, no verb of the table on a seated
         project makes a push or a call of the hosting client, and each of the first three rows leaves exactly one push-request
         envelope in the spool; the same verbs on an unseated project push as before; a verb that reads the checks of a pull
-        request or OWNER_SIGNERS on a seated project reads the published record and nothing else; in accepted a verb of the
+        request or OWNER_SIGNERS on a seated project reads the published record and nothing else; a missing record or one
+        older than 15 minutes for checks or 45 minutes for signers is unknown and never a pass; in accepted a verb of the
         table exits 77 with transfer-in-progress and writes no envelope."""
 
     @unbuilt(105)
@@ -1682,23 +1752,26 @@ class Seat(unittest.TestCase):
 
     @unbuilt(106)
     def test_R106_the_push_result(self):
-        """R106: the relay answers each request that intake took with one record qargi.push-result/1 at
-        <projection_dir>/<project>/push/<id>.json, created exclusively and renamed inside that directory; state is pushed,
-        refused or unreachable; checks have the form of R49 with the ids seat, policy, objects, lease, secret-scan, gate and grant;
+        """R106: the relay answers a request whose content parses and whose id checks out with one record qargi.push-result/1
+        at <projection_dir>/<project>/push/<id>.json, created exclusively and renamed inside that directory, with written_at
+        in UTC; pushed and refused are final, only unreachable can be replaced on collection of the same request;
+        checks have the form of R49 with the ids seat, policy, objects, lease, secret-scan, gate and grant and a closed code list;
         no approval text and no token; unsigned in phase 1.
         Observable: the lead side reads a result only at that path, with no-follow on every component (R88), and finds it by
-        the request's id; a result with another state, a check id outside the list or an unknown field is not read as pushed."""
+        the request's id; a result with another state, a check id or code outside the list or an unknown field is not read as
+        pushed; an intake refusal gives refused with intake-refused and intake's code in detail, a wrong id gives no result."""
 
     @unbuilt(107)
     def test_R107_what_the_verb_waits_for_and_reports(self):
         """R107: the verb records the request's id in its intent record; a feature branch push does not wait; feature finish and
-        push request wait for the result for at most 10 minutes by default, reading the projection directory only, and exit 0
-        on pushed with refs equal to the updates, 1 with push-refused on refused, 3 with push-remote-unreachable on
-        unreachable, 4 with nothing within the bound, 70 on pushed with other refs, 77 when the gate refuses.
+        push request wait for a result with written_at later than this write of the request for at most 10 minutes by default,
+        reading the projection directory only, and exit 0 on pushed with refs equal to the updates, 1 with push-refused on
+        refused, 3 with push-remote-unreachable on unreachable, 4 with nothing within the bound, 70 on pushed with other refs,
+        77 when the gate refuses.
         Observable: with a result of each kind placed in the projection directory the verb exits 0, 1, 3, 70 as the table says
         and moves its local branches only on 0; without a result it exits 4 after the bound, the request stays, and the same
-        command run again writes the same request and exits 0 once a pushed result is placed; the refusal line of a refused
-        result names push-refused and the failed check ids and none of the result's own text."""
+        command run again writes the same request, ignores a stale unreachable and exits 0 once a fresh pushed result is placed;
+        the refusal line of a refused result names push-refused and the failed check ids and none of the result's own text."""
 
     @unbuilt(108)
     def test_R108_what_the_relay_does_and_checks(self):
@@ -1706,14 +1779,15 @@ class Seat(unittest.TestCase):
         project, epoch and tx, checked by broker intake), the closed policy (feature and agent branches create or fast-forward;
         develop only a --no-ff merge onto its old tip with a grant; refs/check-record/1 only for the authority side's own gate;
         refs/qargi, master and tags refused), the objects (exact ids fetched from the clone with hooks, filters, alternates and
-        config ignored, then fsck), its own secret scan from the destination's tip, the gate record of develop looked up by key
-        and made by a gate user whose key is in no sandbox, and grants read from the authority side's import all pass; it takes
-        no field of the request as evidence; a managed lead fetches from the mirror; results are unsigned in phase 1; until grants
-        exist the owner's qargi host feature finish moves develop.
+        config ignored, then fsck), its own secret scan in the mirror from the destination's tip, the gate record of develop
+        looked up by key and made by a gate user whose key is in no sandbox, and grants read from the authority side's import
+        all pass. It takes no field of the request as evidence; a managed lead fetches from the mirror; results are unsigned in
+        phase 1; until grants exist the owner's qargi host feature finish moves develop.
         Observable: what the relay does is not observable by qargi; on qargi's side broker intake refuses a push-request whose
         project, epoch or tx is not the seat record's with exit 1 and content-invalid (R32), takes none while the seat is not
         held by a lead, and appends its audit line either way; the relay's own conformance shows the rest, by a request for each row of
-        the policy and a request whose scan and gate fields name a range and a record that do not exist."""
+        the policy and a request whose scan and gate fields name a range and a record that do not exist. A changed projection
+        just before the push gives seat-changed, one just after it gives a seat-changed-after-push journal entry and no undo."""
 
 
 if __name__ == "__main__":
