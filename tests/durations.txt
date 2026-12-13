@@ -251,3 +251,4 @@
 57 bash tests/test_finish_secret_scan.sh
 17 bash tests/test_push_secret_scan.sh
 4 python3 tests/test_run_evidence.py
+133 bash tests/test_live_harness.sh
