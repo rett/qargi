@@ -517,6 +517,55 @@ class Import(Env):
         self.assertNotIn("would add or change", r.stderr)
         self.assertIs(jd(stored)["packs"]["member_skills"], False)
 
+    def test_the_archive_cannot_change_or_remove_the_owner_answers(self):
+        # owner, grants and release.tag_sign take a plan token and the owner's words in project set and unset (lib/gated_answers.py OWNER_ANSWERS): an archive
+        # neither adds, changes nor removes them, and an absent or false release.tag_sign (an unsigned release tag) is no narrowing it may bring
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        base = jd(src)
+        t, conf, state, fake = self.target()
+        stored = os.path.join(conf, "projects", "alpha.json")
+        own = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"},
+               "owner": {"principal": "owner@example.org", "application": "ssh:example-owner", "grant_application": "ssh:example-grant"},
+               "grants": {"enabled": True, "epoch": 2}, "release": {"tag_sign": True}}
+        held = {k: own[k] for k in ("owner", "grants")}
+        note = "the owner answers, which only qargi project set and unset change"
+
+        def imported(doc, name):
+            self.write(src, json.dumps(doc))
+            self.write(stored, json.dumps(own))
+            r = self.run_import(self.export(name), ["config", "alpha", "2", "y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            return jd(stored), r.stderr
+
+        cases = (   # what the archive holds, and the keys the note names
+            ({"owner": {"principal": "someone@example.org", "application": "ssh:example-other"}, "grants": {"enabled": False},
+              "release": {"tag_sign": False, "finish_check": ["make", "check"]}}, "owner, grants, release.tag_sign"),        # each changed
+            ({"release": {"finish_check": ["make", "check"]}}, "owner, grants, release.tag_sign"),                          # each removed
+            ({"owner": held["owner"], "grants": held["grants"], "release": {"tag_sign": 1, "finish_check": ["make", "check"]}}, "release.tag_sign"),  # 1 is not true
+            ({"owner": held["owner"], "grants": dict(held["grants"], epoch=0), "release": {"tag_sign": True, "finish_check": ["make", "check"]}}, "grants"))
+        for i, (theirs, keys) in enumerate(cases):
+            got, err = imported(dict(base, **theirs), "c%d.tar.gz" % i)
+            self.assertEqual({k: got.get(k) for k in ("owner", "grants")}, held, theirs)
+            self.assertEqual(got["release"], {"tag_sign": True, "finish_check": ["make", "check"]}, theirs)    # the rest of release comes in
+            self.assertIn("would add, change or remove %s, %s" % (keys, note), err)
+            self.assertEqual(got["repo"], {"path": "/x/alpha"})
+        # an archive with no release object at all: release.tag_sign is kept in an object of its own
+        got, err = imported(dict(base, **held), "d.tar.gz")
+        self.assertEqual(got["release"], {"tag_sign": True})
+        self.assertIn("would add, change or remove release.tag_sign, " + note, err)
+        # a machine that stores none: the archive's owner answers are left out, the rest comes in
+        own = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
+        got, err = imported(dict(base, **cases[0][0]), "e.tar.gz")
+        self.assertNotIn("owner", got)
+        self.assertNotIn("grants", got)
+        self.assertEqual(got["release"], {"finish_check": ["make", "check"]})
+        self.assertIn("would add, change or remove owner, grants, release.tag_sign, " + note, err)
+        # the same answers as stored need no note
+        own = dict(own, release={"tag_sign": True}, **held)
+        got, err = imported(dict(base, release={"tag_sign": True}, **held), "f.tar.gz")
+        self.assertNotIn("would add", err)
+        self.assertEqual({k: got[k] for k in ("owner", "grants", "release")}, {k: own[k] for k in ("owner", "grants", "release")})
+
     def test_the_archive_cannot_set_the_render_answers(self):
         # render.owner is the key whose envelopes authorize spend and render.broker the command the lead's render gate runs: an archive never adds or changes them
         keys = jd(os.path.join(ROOT, "tests", "fixtures", "render-broker", "vectors", "common", "keys.json"))
