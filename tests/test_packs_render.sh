@@ -401,10 +401,9 @@ print("toml ok")' 2>&1)
 
 # --- codex: the tool packs become [mcp_servers.PACK] tables of config.toml, and each lists in enabled_tools the tools a member may call for the roles
 # the pack reaches (lib/packs_mcp.py: never an always_ask tool, for a role of the read-only class only a declared read); a server whose list would be
-# empty is left out. Two tools the runtime names alike are refused as for Claude Code. The shipped codex claims skills unverified, so the render (which
-# needs a verified skills capability) is refused for it; cxv is its definition with that one claim dated, in the copy of the tool.
+# empty is left out. Two tools the runtime names alike are refused as for Claude Code. Only the undated copy lacks verified skills support.
 tomljson() { python3 -I -c 'import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], "rb")), sort_keys=True))' "$1"; }
-mk_cx() { jq --arg n "$1" '.provider = $n | .session.render_target = $n | del(.resources.contract_addenda) | .capabilities.skills.verified_on = "2026-11-11" | '"${2:-.}" "$ROOT/lib/providers/codex.json" > "$TOOL/lib/providers/$1.json"; }
+mk_cx() { jq --arg n "$1" '.provider = $n | .session.render_target = $n | del(.resources.contract_addenda) | '"${2:-.}" "$ROOT/lib/providers/codex.json" > "$TOOL/lib/providers/$1.json"; }
 eps() { jq -n --arg p "$1" '{schema:1,project:"eps",repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},
   roles:{build:{base:"@dispatcher",push:{mode:"none"},model:"gpt-6.1-terra",effort:"high",apt:[],skills:[]},
          review:{base:"@dispatcher",push:{mode:"none"},model:"gpt-6.1-terra",effort:"high",apt:[],skills:[]}},
@@ -417,8 +416,16 @@ mktool askx '{"name":"askx","url":"https://mcp.example.net/askx","tools":{"appro
 eps codex
 $DA tool link cx --scope project --project eps >/dev/null; $DA tool link rox --scope project-role --project eps --role review >/dev/null
 $DA tool link askx --scope project-role --project eps --role build >/dev/null; $DA skill link s-all --scope project --project eps >/dev/null
-out=$($DA packs apply --target codex eps 2>&1); rc=$?
-[ "$rc" = 3 ] && grep -q "provider codex has no skills support on the local surface" <<<"$out" && ok "the shipped codex: its render waits for its skills claim to be verified (exit 3)" || no "shipped codex render (rc=$rc): $out"
+CD=$T/s/render/eps/codex
+ctok=$($DA packs apply --target codex eps | tok_of)
+out=$($DA packs apply --target codex eps --plan "$ctok" --approved test 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ -n "$ctok" ] && cmp -s "$CD/.agents/skills/s-all/SKILL.md" "$T/c/packs/skills/s-all/SKILL.md" \
+  && cmp -s "$CD/.agents/skills/s-all/refs/r.md" "$T/c/packs/skills/s-all/refs/r.md" && [ ! -e "$CD/.claude" ]; } \
+  && ok "the shipped codex renders skills under .agents/skills" || no "shipped codex render (rc=$rc): $out"
+mk_cx cxundated '.capabilities.skills |= (.verified_on = null | del(.qualified_with))'; eps cxundated
+out=$($FX packs apply --target cxundated eps 2>&1); rc=$?
+[ "$rc" = 3 ] && grep -q "provider cxundated has no skills support on the local surface" <<<"$out" && [ ! -e "$T/s/render/eps/cxundated" ] \
+  && ok "an undated codex skills claim still refuses the render (exit 3)" || no "undated codex render (rc=$rc): $out"
 mk_cx cxv; eps cxv
 CD=$T/s/render/eps/cxv
 out=$($FX packs apply --target cxv eps 2>&1); ctok=$(tok_of <<<"$out")

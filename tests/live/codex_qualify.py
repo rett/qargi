@@ -123,6 +123,7 @@ LIB = os.path.join(ROOT, "lib")
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
 
+import codex_version  # noqa: E402
 import run_evidence  # noqa: E402  (catalog.json is made by the module that checks it: catalog_capture, skill_list, expand)
 
 QARGI = os.path.join(ROOT, "bin", "qargi")
@@ -345,25 +346,23 @@ def probe_done():
 
 
 def resolve(command):
-    found = shutil.which(command)
+    found = codex_version.resolve(command)
     if not found:
         raise Stop(2, "refused: %s is not on PATH" % command)
-    return os.path.realpath(found)
+    return found
 
 
 def reading(defn, exe):
     """{version, path, sha256} of the client: version_argv's first line."""
     try:
-        p = subprocess.run([exe] + list(defn["version_argv"]), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        _, line = codex_version.query(exe, defn["version_argv"])
     except (OSError, subprocess.SubprocessError) as e:
         raise Stop(2, "refused: %s %s could not be run (%s)" % (exe, " ".join(defn["version_argv"]), e))
-    line = next((l.strip() for l in p.stdout.splitlines() if l.strip()), "")
     return {"version": line, "path": exe, "sha256": sha_file(exe)}
 
 
 def pin_check(defn, rec):
-    words = rec["version"].split()
-    have = words[1] if len(words) == 2 else rec["version"] or "(nothing)"
+    have = codex_version.version(rec["version"]) or "(nothing)"
     if have != defn["pin"]:
         raise Stop(2, "refused: the client %s says %s (version %s), and the pin (dispatch.qualify.client_version of %s) is %s; nothing was started"
                       % (rec["path"], json.dumps(rec["version"]), have, DEFINITION, defn["pin"]))
