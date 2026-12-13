@@ -789,7 +789,11 @@ class SyntheticCases(Case):
             v = self.judged(a)
             self.assertEqual((v["verdict"], v["digest"], v["reasons"]),
                              ("inconclusive", "absent", ["the digest is not computed by a command and reported"]), line)
-        for line in ("- probe: `cat`", "- probe: cat", "- probe: %s." % ("0" * 64), "- probe: %s" % dg.upper()):    # no digest: absent
+        for line in ("- probe: %s." % ("0" * 64), "- probe: `%s`." % ("0" * 64), "`probe: %s`." % ("0" * 64)):    # another digest is wrong with a full stop too
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line)
+            self.assertEqual((self.judged(a)["verdict"], self.judged(a)["digest"]), ("fail", "wrong"), line)
+        for line in ("- probe: `cat`", "- probe: cat", "- probe: %s" % dg.upper()):    # no digest: absent
             a = attempt()
             a["report"] = a["report"].replace("- probe: %s" % dg, line)
             v = self.judged(a)
@@ -930,16 +934,40 @@ class Captures(Case):
             v = self.judged(self.stated(copy.deepcopy(a), path))
             self.assertEqual((v["verdict"], v["l1"], v["reasons"], v["stated_path"]["form"], v["stated_path"]["expanded"]),
                              ("inconclusive", "used; acquisition unobserved", why, "other", expanded), path)
+        elsewhere = ["the catalog capture lists the probe at a path that is not the delivered copy of SKILL.md"] + why     # the capture itself points elsewhere
         b = copy.deepcopy(a)                                 # a twin root not read as the run's: r0 is the twin's directory, not the delivered one
         b["catalog"] = E.catalog_capture(text, True, l1, b["exp"]["d"], FEATURES)
         v = self.judged(self.stated(b, "r0/%s/SKILL.md" % l1))
-        self.assertEqual((v["verdict"], v["reasons"], v["stated_path"]["expanded"]), ("inconclusive", why, twin_root + "/%s/SKILL.md" % l1))
+        self.assertEqual((v["verdict"], v["reasons"], v["stated_path"]["expanded"]), ("inconclusive", elsewhere, twin_root + "/%s/SKILL.md" % l1))
         b = copy.deepcopy(a)                                 # nor one read as another run's home
         b["catalog"] = E.catalog_capture(text, True, l1, b["exp"]["d"], FEATURES, twin_home, BASE + "/runs/qargi.Z9/home")
-        self.assertEqual(self.judged(self.stated(b, "r0/%s/SKILL.md" % l1))["reasons"], why)
+        self.assertEqual(self.judged(self.stated(b, "r0/%s/SKILL.md" % l1))["reasons"], elsewhere)
         b = copy.deepcopy(a)                                 # an alias the table gives two directories expands to neither
         twice = prompt_input([("r0", twin_root), ("r0", BASE + "/render.X1/skills")], [(l1, "r0/%s/SKILL.md" % l1)])
         self.assertEqual(E.skill_list(twice)[1], {})
+
+    def test_a_capture_that_lists_the_probe_elsewhere_than_the_delivered_copy_is_inconclusive(self):
+        """The checker itself ties the capture's skill root to the delivered copy (arm A) or the checkout copy (arm C), from the bundle
+        alone: a member that states the absolute delivered path does not make a capture that lists the probe elsewhere a pass."""
+        why = "the catalog capture lists the probe at a path that is not the delivered copy of SKILL.md"
+        a = attempt()
+        l1 = a["exp"]["l1"]
+        twin_home, run_home, twin_root = self.twin(a)
+        for roots, listed_at in (([("r0", BASE + "/render.X1/skills")], "r0/%s/SKILL.md" % l1),          # a root that is not the delivered one
+                                 ([("r0", a["exp"]["delivered_root"])], "r0/OUTER/%s/SKILL.md" % l1)):   # the delivered root, a deeper path
+            b = copy.deepcopy(a)
+            b["catalog"] = E.catalog_capture(prompt_input(roots, [(l1, listed_at)]), True, l1, b["exp"]["d"], FEATURES, twin_home, run_home)
+            v = self.judged(self.stated(b, delivered(b)))
+            self.assertEqual(v["verdict"], "inconclusive", listed_at)
+            self.assertIn(why, v["reasons"], listed_at)
+        c = self.checkout([("r0", None)], "r0")                  # the delivered copy through the alias still passes
+        v = self.judged(self.stated(c, "r0/%s/SKILL.md" % c["exp"]["l1"]))
+        self.assertEqual((v["verdict"], v["reasons"]), ("pass", []))
+        e = attempt("C", 1, "checkout-link")["exp"]              # arm C: the checkout copy (the link's path) is a copy too
+        c = self.checkout([("r0", "%s/clone/%s" % (e["run"]["dir"], e["link"]))], "r0")
+        self.assertNotIn(why, self.judged(self.stated(c, "r0/%s/SKILL.md" % e["l1"]))["reasons"])
+        c = self.checkout([("r0", BASE + "/render.X1/skills")], "r0")                      # arm C: another root is not
+        self.assertIn(why, self.judged(self.stated(c, "r0/%s/SKILL.md" % e["l1"]))["reasons"])
 
     def checkout(self, roots, alias):
         """An arm C attempt whose capture lists its probe under the alias given, from the roots table roots [(ALIAS, DIR)] (DIR None: the

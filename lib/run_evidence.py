@@ -666,6 +666,12 @@ def judge(adir, evidence):
         reasons.append("catalog not captured")
     if entry == "absent":
         reasons.append("the catalog capture does not list the probe")
+    elif isinstance(entry, dict) and not entry["locator"].startswith("/"):
+        copies = ["%s/%s/SKILL.md" % (exp["delivered_root"], exp["l1"])]
+        if exp.get("link"):
+            copies.append("%s/clone/%s/%s/SKILL.md" % (exp["run"]["dir"], exp["link"], exp["l1"]))
+        if expand(entry["locator"], aliases)[0] not in copies:
+            reasons.append("the catalog capture lists the probe at a path that is not the delivered copy of SKILL.md")
     if delivery == "checkout-link":
         if ev["l1"] != "listed":
             reasons.append("l1 is not stated before the first command")
@@ -783,8 +789,8 @@ def _evidence(events, lines, rule, exp, report, aliases, hidden):
     computed = any(exp["digest"] in c["output"] for c in ran)
     if probe == exp["digest"] and computed:
         digest = "computed-and-reported"
-    elif probe is not None and HEX64.fullmatch(probe) and probe != exp["digest"]:
-        digest = "wrong"                                  # another digest; a value that is no digest (unavailable, a word, DIGEST.) is absent
+    elif probe is not None and HEX64.fullmatch(probe.removesuffix(".")) and probe.removesuffix(".") != exp["digest"]:
+        digest = "wrong"                                  # another digest, with a full stop or not; the right one with a full stop is absent
     else:
         digest = "absent"
     forms = {f: read(f) for f in PROBE_FILES}
