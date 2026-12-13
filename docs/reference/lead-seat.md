@@ -14,7 +14,7 @@ It also takes in the leads' design agreement on the reads from the hosting servi
 relay's codes and checks and how a verb tells a fresh result from an old one.
 This revision takes in the fixes from the review of revision 6 (R88 and R104 to R108)
 and its second round (R32, R104 and R106 to R108), including the follow-up on push result
-retention (R106).
+retention (R106) and the fixes to acknowledgements and retries after removal (R105, R106 and R108).
 [Trace to the review](#trace-to-the-review) maps each of them to its rules.
 
 How to read it:
@@ -1017,9 +1017,9 @@ address and no remote name: the relay's key is for one repository. It has no for
 approval words and no plan token. It carries no object: the relay fetches the objects of `new` from
 the clone into the mirror and pushes from the mirror (R108). Everything in it is lead-stated.
 
-When the verb ends the request's intent (exit 0, 1 or 3 in R107), it writes an acknowledgement
-to its spool, of kind `push-ack`, at most 1 KiB (R18). The supervising layer collects it like the
-request (R32).
+On exit 0, 1 or 3 (R107) the verb writes the `push-ack` envelope to its spool last, after any
+local branch move and journal entry and after ending the request's intent. The acknowledgement
+is at most 1 KiB (R18). The supervising layer collects it like the request (R32).
 
 ```json
 {"schema": "qargi.push-ack/1", "id": "<request id>", "project": "...", "epoch": 7, "at": "<UTC time>"}
@@ -1075,10 +1075,13 @@ All operations use the directory descriptor of R88.
 
 The supervising layer removes results under the same lock. A result is removable 7 days after
 `written_at` if the layer has collected a valid acknowledgement for its id (R105) or the
-project's seat epoch has advanced past the result's epoch. In every case the result is
-removable 30 days after `written_at` (the hard ceiling). After removal, if the verb reruns
-the same request, the layer collects it again and the relay settles it by the attempt-record
-recovery of R108. With no attempt record the relay starts at step 1 of R108.
+project's seat epoch has advanced past the result's epoch. The layer counts only an ack of the
+same project whose epoch equals the result's epoch, from that project's spool. In every case the
+result is removable 30 days after `written_at` (the hard ceiling).
+
+After removal, if the verb reruns the same request, the relay re-publishes the final state
+kept in the attempt record (R108). With no final state it follows the recovery rules of R108.
+With no attempt record the relay starts at step 1 of R108.
 
 The layer enforces a per-project size limit for push results, including intake refusals.
 It reserves room before processing a new id. At the limit, if no held result is removable
@@ -1386,9 +1389,13 @@ of a check. In particular, `scan` and `gate` are lead-stated pointers (R105). Af
 under the lock of R106 the relay works in the following order. It pushes only when all
 applicable checks pass. The relay writes `pushed` only for a request it attempted.
 
-On retry with a durable attempt record and no final result, the relay compares the live
-remote refs with the recorded updates **before intake**, still under the lock. If every ref
-is already at `new` (absent for a deletion), the relay writes `pushed` with the recorded
+If the relay collects an id with no result but finds a final state in the project's attempt
+record, it re-publishes that state without any check. It reports `pushed` with the recorded updates or
+`refused` with the same code, logs the re-publication and stops.
+
+If the attempt record has no final state, the relay compares the live remote refs with the
+recorded updates **before intake**, still under the lock. If every ref is already at `new`
+(absent for a deletion), the relay writes `pushed` with the recorded
 updates and stops. This recovers a lost result even after a seat change, without another
 push or grant use. If the remote cannot be asked, stop before intake and leave the
 attempt unresolved. If the refs differ, or there is no attempt record, start at step 1.
@@ -1435,9 +1442,9 @@ establish that the relay attempted a push.
    It compares `project`, `rev`, `epoch`, `tx`, `state` and `holder` with the values at intake.
    Any difference or inability to confirm the seat gives `seat-moved`. The projection can lag
    the seat record (R13). Before the push, under the per-id lock, the relay writes a durable
-   attempt record (`id`, `updates`) in the supervising layer's own store. It keeps the record
-   until publication of the final result. The relay pushes from the mirror in one atomic
-   push with a lease on each `old`. A failed lease gives `lease-stale`. Another rejection
+   attempt record (`id`, `updates`) in the supervising layer's own store. It keeps the attempt
+   record for as long as the project's mirror exists. The relay pushes from the mirror in one
+   atomic push with a lease on each `old`. A failed lease gives `lease-stale`. Another rejection
    gives `remote-rejected`.
    Immediately after the push it asks the broker again and compares the same fields. On a
    change the supervising layer records the event `seat-changed-after-push` in its own log
@@ -1446,6 +1453,8 @@ establish that the relay attempted a push.
 If the relay cannot ask the remote and nothing changed, it writes `unreachable`. If the push
 may have succeeded, the relay must establish the destination values before reporting failure.
 On success the relay writes `pushed` with the attempted updates.
+Once it publishes a final result for an attempted push, the relay adds the final `state`
+(`pushed` or `refused`), `code` and `written_at` to the attempt record under the same lock.
 
 Three points of this policy differ from what qargi does on an unseated project. `refs/qargi/*` has
 nothing to push on a seated project, so it is refused, not allowed. `refs/check-record/1/*` is in
