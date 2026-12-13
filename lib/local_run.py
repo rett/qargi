@@ -3110,6 +3110,9 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     # of the runner's process, as the lane record names it (lib/lane.py token), so that qargi local list can tell a runner that lives from a pid that was reused.
     waited0 = home.get("lock_wait_s", 0.0) if home else 0.0
     begun = dict(head, started=PE.now(started), outcome="running", runner=os.getpid(), runner_start=LN.token(os.getpid()) or "", member=None, lock_wait_s=round(waited0, 2))
+    checkout = (plan.get("prepared") or {}).get("checkout_skills")
+    if checkout:                                         # beside skills: the names the clone commits under .agents/skills at the base (prepare's CHECKOUT_SKILLS=), which a client loads on its own
+        begun["checkout_skills"] = list(checkout)
 
     def own_seconds():
         """The seconds of the run itself: since the runner began, less what it waited for a lock after that (a wait before the record, --wait, is not in them)."""

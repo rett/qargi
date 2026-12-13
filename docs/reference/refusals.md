@@ -139,6 +139,7 @@ compares them with that page.
 | [`runtime-not-enabled`](#runtime-not-enabled) | project-rule | 1 | live | A run uses a runtime the project enabled |
 | [`runtime-profile-model`](#runtime-profile-model) | project-rule | 1 | live | A profile's model belongs to the runtime the profile is resolved in |
 | [`runtime-hidden-path`](#runtime-hidden-path) | project-rule | 1 | planned | A member sees its clone, contract and OUT |
+| [`member-skills-name-collision`](#member-skills-name-collision) | project-rule | 1 | live | A run's managed member skills share no name with a skill its checkout commits |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
 | [`research-online-needed`](#research-online-needed) | research | 1 | live | A verb reaches the network only when it is given --online |
@@ -1107,6 +1108,15 @@ compares them with that page.
 - Fields: `name` (label).
 - Message: `the member of this run on {name} would not see what it works with: the runtime's sandbox hides the place the run is in`
 - Next, for a lead: prepare the run again with --scratch on another filesystem, for example a directory under your home such as ~/.cache/qargi-runs; when only its TMP is hidden, prepare the run again: its TMP is then made on disk in the run
+
+### member-skills-name-collision
+
+- Rule: A run's managed member skills share no name with a skill its checkout commits.
+- Why: a client such as codex loads the skills a checkout commits under .agents/skills on its own, beside the managed skills qargi delivers; with two skills of one name, which one the model followed cannot be told, so the approved source of what the member read would be ambiguous.
+- Exit 1, live.
+- Fields: `names` (name-list).
+- Message: `the clone commits a skill under .agents/skills at the base with the name of a managed member skill selected for this run ({names}): the run was not made, prepare removed what it made, and nothing was registered`
+- Next, for a lead: the skill that the repository commits under .agents/skills at the base takes another name (rename or remove it there, on a commit of the base branch), or the role's selection leaves that pack out (qargi skill effective PROJECT ROLE --runtime RUNTIME shows the selection; a link removed with qargi packs, or the role's packs_off), then run qargi local prepare again
 
 ## Class release
 
