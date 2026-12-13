@@ -53,6 +53,11 @@ has $RO 'run the applicable pack, profile and repository lint' && has $RO 'under
   && has $W 'is a failed check, never `not run` or `pass`' \
   && ok "the read-only part has a reviewer run the lint and the secret scan, and record under # Checked what the card prevents or a missing scanner" || no "the read-only part's lint and secret-scan rule"
 
+has $RO 'Recorded by qargi for this run.*SECRET_SCAN=.*qargi ran the scan before you started' \
+  && has $RO 'Quote that whole line once under `# Checked` and do not run the scan yourself' \
+  && has $RO 'Report any recorded verdict other than a pass as failed' \
+  && ok "a reviewer quotes the recorded secret scan without rerunning it" || no "the recorded secret scan rule"
+
 # P5: one review vocabulary, in every text that describes a report
 F=contract/read-only.md
 has $F 'severity high\|medium\|low' && has $F '# Checked' && has $F 'ends with one line: `verdict: accept` or `verdict: revise`' && ok "the output format gives the report shape: severity high|medium|low, # Checked, a last verdict line" || no "the output format's read-only paragraph"
