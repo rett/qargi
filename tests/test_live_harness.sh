@@ -346,12 +346,13 @@ skill=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import codex
   && grep -qF 'report it under # Checked as the line `probe: DIGEST`, with nothing after the digest.' <<<"$skill"; } \
   && ok "the probe skill: the read of ref/part.txt is a command of its own (cat and the absolute path alone), the probe: line a code span" \
   || no "probe skill: $skill"
-# a probe run: the task text says so (no review gate beyond what it asks, the verdict about the probe only), and every arm's DONE is the
-# absolute path of an executable true, which a member can see is a command (a bare `true` was read as none)
+# a probe run: the task text says so (the member runs no review gate, the gates named as what not to run; the verdict about the probe
+# only), and every arm's DONE is the absolute path of an executable true, which a member can see is a command (a bare `true` was read as none)
 dones=$(for a in A/1 B/1 C/1; do sed -n 's/^DONE: //p' "$B/$a/prompt.md"; done | sort -u)
-{ grep -qF 'This is a probe run: no review gate applies beyond what this task asks (such as a secret scan or a lint), and the verdict of your report is about the probe only.' "$B/B/1/task.md" \
+{ grep -qF 'This is a probe run. Run no review gate for it (no secret scan, no lint, no test): do only what this task asks. The verdict of your report is about the probe only.' "$B/B/1/task.md" \
+  && ! grep -qF 'beyond what this task asks' "$B/B/1/task.md" \
   && [ "$(wc -l <<<"$dones")" = 1 ] && [[ $dones == /*/true ]] && [ -x "$dones" ] && [ "$("$dones"; echo $?)" = 0 ]; } \
-  && ok "a probe run: the task text says no review gate applies beyond it, and DONE is the absolute path of true ($dones) in every arm" \
+  && ok "a probe run: the task text says to run no review gate (no secret scan, no lint, no test), and DONE is the absolute path of true ($dones) in every arm" \
   || no "probe run: DONE '$dones' $(cat "$B/B/1/task.md" 2>&1)"
 hbad=''
 for a in A/1 B/1 C/1; do

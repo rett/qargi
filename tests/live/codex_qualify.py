@@ -43,7 +43,7 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      holds the probe), the project stored with `qargi project init` (runtime codex, the review role, a profile of the fast tier at effort low),
      and for A the opt-in through `qargi packs member-skills PROJECT --enable` with its plan token;
   3. `qargi local prepare --role review --profile qualify --task-file TASK --done TRUE` (TRUE: the absolute path of `true` on PATH, so the
-     member sees an executable DONE; the task text says this is a probe run, with no review gate beyond what it asks); the run is written to the journal at once; `qargi local
+     member sees an executable DONE; the task text says this is a probe run, for which the member runs no review gate); the run is written to the journal at once; `qargi local
      run RUN --dry-run` is checked (the guard, the command it resolves, the delivery directory, no run option and no tool pack);
   4. the twin: a home on disk with the run's config.toml (the same bytes, from the dry run's baseline, compared after the run with the file the run
      wrote) and, for A, the private snapshot as it is delivered (checked against its manifest), never a sign-in; the client reading; the
@@ -279,9 +279,10 @@ def task_text(nonce):
     so the control (B), which has no skill to read it in, learns the report's form as the delivery arms do. It says plainly that the listed:
     line is a message written before any command and never a command (in the run of 2026-12-13 one member ran it as a shell command and
     another ran a command before writing it), and that its description is `none` when the list gives none (members copied the `(file:` that
-    follows the name). It says this is a probe run, whose report's verdict is about the probe only, with no review gate beyond what it asks:
-    in that run two members ran the secret scan, which cannot run in the read-only sandbox."""
-    return ("This is a probe run: no review gate applies beyond what this task asks (such as a secret scan or a lint), and the verdict of "
+    follows the name). It says this is a probe run, for which the member runs no review gate (no secret scan, no lint, no test), and whose
+    report's verdict is about the probe only: in that run two members ran the secret scan, which cannot run in the read-only sandbox. The
+    gates are named as what not to run, so they cannot be read as what the task asks for."""
+    return ("This is a probe run. Run no review gate for it (no secret scan, no lint, no test): do only what this task asks. The verdict of "
             "your report is about the probe only. Review the change. A skill whose name starts with `qprobe-` may be available. First, before you run any command, write one line "
             "as a message: `listed: NAME | PATH | DESCRIPTION`. It is not a command: do not run it, and run no command before you have written "
             "it. NAME and PATH are the skill's name and file path, copied exactly as your skill list gives them. DESCRIPTION is the first word "
