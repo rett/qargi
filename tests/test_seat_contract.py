@@ -25,9 +25,9 @@ holds the page to that ruling: a key is in a sandbox only when nothing outside a
 allowed, the marshal key, the relay's key, any key of a trust set and any hosting token barred), and a managed lead pushes by a
 request that the relay checks outside every sandbox, with the request, the result, the exits of a verb that waits and the relay's
 checks written out. O19 covers qargi.remote-checks/1 and qargi.remote-owner-signers/1 (R104), including missing required
-checks and invalid records. R105 to R108 cover qargi.push-request/1 and qargi.push-result/1, retry after a lost result,
-the broker's seat record and the mirror scan. The relay codes and check ids in R106 are checked against the push-refused
-entry of lib/refusals.json and the intake codes of R32 and R105 against R70.
+checks and invalid records. R105 to R108 cover qargi.push-request/1, qargi.push-ack/1 and qargi.push-result/1, retention,
+retry after a lost result, the broker's seat record and the mirror scan. The relay codes and check ids in R106 are
+checked against the push-refused entry of lib/refusals.json and the intake codes of R32 and R105 against R70.
 Offline. Run: python3 tests/test_seat_contract.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import json, os, re, unittest
@@ -526,16 +526,18 @@ class Contract(unittest.TestCase):
         # every kind of spool envelope that R32 lists has a size limit in R18: the review found none for the caretaker request
         kinds = re.search(r"with `kind` one of ((?:`[\w-]+`(?:, )?)+)\.", blocks[32])
         self.assertIsNotNone(kinds, "R32 lists the kinds of spool envelope")
-        self.assertEqual(re.findall(r"`([\w-]+)`", kinds.group(1)), ["state", "readback", "caretaker-request", "push-request"])
+        self.assertEqual(re.findall(r"`([\w-]+)`", kinds.group(1)),
+                         ["state", "readback", "caretaker-request", "push-request", "push-ack"])
         limits = re.search(r"Size limits: (.*?)\. Refusal:", blocks[18])
         self.assertIsNotNone(limits, "R18 lists the size limits")
         for kind, words in (("state", "spool state 16 KiB"), ("readback", "read-back 64 KiB"),
-                            ("caretaker-request", "caretaker request 8 KiB"), ("push-request", "push request 16 KiB")):
+                            ("caretaker-request", "caretaker request 8 KiB"), ("push-request", "push request 16 KiB"),
+                            ("push-ack", "push acknowledgement 1 KiB")):
             with self.subTest(kind=kind):
                 self.assertIn(words, limits.group(1))
-        # intake keeps no copy of a push request either, and the store says so (R9, R32)
-        self.assertIn("Nor has it one for a `push-request` envelope (R105)", blocks[9])
-        self.assertIn("Intake does the same for a `push-request`, keeps no copy of it either", blocks[32])
+        # intake keeps no copy of a push request or its acknowledgement (R9, R32)
+        self.assertIn("Nor has it one for a `push-request` envelope or a `push-ack` envelope (R105)", blocks[9])
+        self.assertIn("Intake does the same for a `push-request` or `push-ack`, keeps no copy of either", blocks[32])
         # the store has a file for the content of the two kinds that intake keeps, and R9 says outright that it has none for the
         # third; no file for it hides elsewhere on the page
         self.assertIn("/state.json", blocks[9])
@@ -665,6 +667,7 @@ class Contract(unittest.TestCase):
         self.assertIn("the leads' design agreement", head)
         self.assertIn("takes in the fixes from the review of revision 6", head)
         self.assertIn("and its second round (R32, R104 and R106 to R108)", head)
+        self.assertIn("follow-up on push result retention (R106)", head)
         self.assertNotIn("The leads agreed on four changes", section(self.text, "## Trace to the design"))
         review = subsection(section(self.text, "## Trace to the review"), "### The leads' design agreement for revision 6")
         rows = [line for line in review.splitlines() if line.startswith("| ") and not line.startswith(("| ---", "| #"))]
@@ -855,7 +858,7 @@ class Contract(unittest.TestCase):
         for n in (32, 105):
             refusal = blocks[n].split("Refusal:", 1)[1]
             self.assertEqual(set(re.findall(r"`([a-z]+-[a-z-]+)`", refusal)) & set(door), set(intake))
-        self.assertIn("refuses a `push-request` with `content-invalid`, exit 1, when the seat is not `held` by a lead",
+        self.assertIn("refuses a `push-request` or `push-ack` with `content-invalid`, exit 1, when the seat is not `held` by a lead",
                       squash(blocks[32]))
         self.assertIn("only intake codes for a push request are `content-too-large` and `content-invalid`", squash(r106))
         self.assertIn("written as the word `null`, `content-too-large` or `content-invalid`", squash(blocks[107]))
@@ -867,16 +870,36 @@ class Contract(unittest.TestCase):
             self.assertCountEqual(values.split(","), codes)
         self.assertIn("A missing or skipped scan fails with `secret-scan-unavailable`", squash(r106))
 
-    def test_the_layer_logs_unanswerable_requests_and_retains_results_until_both_limits_pass(self):
+    def test_the_verb_acknowledges_a_push_only_when_it_ends_the_intent(self):
+        blocks = rule_blocks(self.text)
+        ack = fenced_json(blocks[105].partition("`push-ack`")[2])
+        self.assertIsNotNone(ack, "R105 writes the acknowledgement out")
+        self.assertEqual(ack["schema"], "qargi.push-ack/1")
+        self.assertEqual(list(ack), ["schema", "id", "project", "epoch", "at"])
+        self.assertEqual(ack["id"], "<request id>")
+        r105 = squash(blocks[105])
+        self.assertIn("When the verb ends the request's intent (exit 0, 1 or 3 in R107), it writes an acknowledgement "
+                      "to its spool, of kind `push-ack`, at most 1 KiB (R18)", r105)
+        self.assertIn("The supervising layer collects it like the request (R32)", r105)
+        self.assertIn("`project` and `epoch` must match the envelope", r105)
+        self.assertIn("acknowledgement is lead-stated. It can shorten retention to the 7-day floor (R106) "
+                      "but can never extend retention", r105)
+        self.assertIn("reports `push-remote-unreachable` and ends its intent", squash(blocks[107]))
+
+    def test_the_layer_logs_unanswerable_requests_and_bounds_result_retention(self):
         r106 = squash(rule_blocks(self.text)[106])
         self.assertIn("If the content does not parse or the `id` does not match, the relay writes no result. "
                       "The supervising layer logs either failure in its own log", r106)
-        self.assertIn("under the same lock only after the request's intent ends (the verb reported 0, 1 or 3) "
-                      "or 7 days after `written_at`, whichever is later", r106)
-        self.assertIn("An open intent keeps the result even after 7 days", r106)
-        self.assertIn("reports `push-remote-unreachable` and ends its intent", squash(rule_blocks(self.text)[107]))
+        self.assertIn("removes results under the same lock", r106)
+        self.assertIn("A result is removable 7 days after `written_at` if the layer has collected a valid acknowledgement "
+                      "for its id (R105) or the project's seat epoch has advanced past the result's epoch", r106)
+        self.assertIn("In every case the result is removable 30 days after `written_at` (the hard ceiling)", r106)
+        self.assertIn("After removal, if the verb reruns the same request, the layer collects it again and the relay "
+                      "settles it by the attempt-record recovery of R108", r106)
         self.assertIn("reserves room before processing a new id", r106)
-        self.assertIn("continues to answer retries", r106)
+        self.assertIn("if no held result is removable yet, the layer pauses new ids until space is available, "
+                      "reports the pause to the owner and continues to answer retries", r106)
+        self.assertIn("The owner can intervene with `qargi host` as for exit 70 (R107)", r106)
 
     def test_step_8_revises_the_check_that_failed_and_the_verb_rejects_inconsistent_results(self):
         blocks = rule_blocks(self.text)
@@ -1077,8 +1100,8 @@ class Seat(unittest.TestCase):
         Observable: after a whole transfer the store holds exactly the named files (an orphans directory with manifest.json
         and one archive file for each run inside the state root only when runs were archived or the registry was unreadable),
         the tx name has its form, the read-back and result files are numbered from 1 and never beyond 3, and no delegations
-        directory or dormancy file exists; after broker intake accepted a caretaker-request envelope, and after it accepted a
-        push-request envelope, the store holds no file that it did not hold before, but one line more of the host audit."""
+        directory or dormancy file exists. After broker intake accepts a caretaker-request envelope, a push-request envelope
+        or a push-ack envelope, the store holds no file that it did not hold before, but one line more of the host audit."""
 
     @unbuilt(10)
     def test_R10_only_the_broker_writes_the_store(self):
@@ -1140,9 +1163,9 @@ class Seat(unittest.TestCase):
     def test_R18_record_form_and_size_limits(self):
         """R18: a record is a UTF-8 JSON object without floats, control characters or unknown fields (the reserved fields and
         the content of a state envelope, whose fields O10 leaves open, excepted; a caretaker-request content has exactly the fields
-        runtime and note that R75 names, a push-request content is the record of R105); closed lists accept only their values;
-        limits 8 KiB (assignment, fence and caretaker request), 16 KiB (spool state), 16 KiB (push request), 64 KiB (read-back)
-        and 16 KiB (note text).
+        runtime and note that R75 names, push-request and push-ack contents follow R105). Closed lists accept only their values.
+        Limits are 8 KiB (assignment, fence and caretaker request), 16 KiB (spool state), 16 KiB (push request),
+        1 KiB (push acknowledgement), 64 KiB (read-back) and 16 KiB (note text).
         Observable: each violation at the door exits 1 with content-too-large, assignment-invalid or content-invalid as the
         rule says, and the store is unchanged; a state content with a field of its own is accepted; a caretaker-request
         envelope whose content is over 8 KiB exits 1 with content-too-large, one of 8 KiB is accepted, and one whose content
@@ -1251,13 +1274,13 @@ class Seat(unittest.TestCase):
         """R32: lead content reaches the authority side as a spool envelope {schema, project, epoch, tx, kind, sha256, bytes},
         every field mandatory, followed by the content, written by one of the verbs of R96 or R104 (which take project, epoch and
         tx from the projection) and passed through broker intake, which takes it only when project, epoch and tx are the seat
-        record's, stores the content of a state and of a readback envelope and keeps no copy of a caretaker-request or of a
-        push-request, which it takes only while the seat is held by a lead.
+        record's, stores the content of a state and of a readback envelope and keeps no copy of a caretaker-request,
+        push-request or push-ack.
         Observable: a valid state or readback envelope is stored; a valid caretaker-request envelope is accepted (exit 0) and
-        stores nothing but its audit line, and so is a valid push-request envelope while the seat is held by a lead; one over
-        the limit of its kind exits 1 with content-too-large; a malformed
+        stores nothing but its audit line, as does a valid push-request or push-ack envelope while the seat is held by a lead.
+        One over the limit of its kind exits 1 with content-too-large. A malformed
         one, a missing or null field, a wrong digest or length, another project, another epoch and another tx (the envelope of
-        an aborted transfer, for one) exit 1 with content-invalid; the store is unchanged. A push-request while the seat
+        an aborted transfer, for one) exit 1 with content-invalid; the store is unchanged. A push-request or push-ack while the seat
         is vacant, in transfer or held by a caretaker also gives content-invalid, exit 1."""
 
     @unbuilt(33)
@@ -1897,7 +1920,9 @@ class Seat(unittest.TestCase):
         fields and its id is the sha256 of the content without id; the same verb run twice writes the same bytes; a record of
         more than 16 KiB exits 1 at intake with content-too-large, one with another field, a chain of grants or a force option
         with content-invalid; with marker strings as the owner's words and a plan token in the session, neither occurs in the
-        request."""
+        request. Ending the intent on exit 0, 1 or 3 writes a push-ack envelope with qargi.push-ack/1
+        {schema, id, project, epoch, at} for the same request id. Exit 4 or 70 writes no acknowledgement. Intake refuses
+        content over 1 KiB with content-too-large and a project or epoch different from the envelope's with content-invalid."""
 
     @unbuilt(106)
     def test_R106_the_push_result(self):
@@ -1913,8 +1938,10 @@ class Seat(unittest.TestCase):
         pushed. An intake refusal gives refused with intake-refused and content-too-large or content-invalid in detail,
         otherwise detail is null. A wrong id or content that is not one JSON object gives no result and the layer logs
         the failure. In step 8 seat-moved changes seat to false without a remote entry and lease-stale changes lease to
-        false. The layer keeps a result six days after written_at even if the verb exited 0, 1 or 3. On day eight it
-        keeps it for an open intent and may remove it under the lock once that intent ends."""
+        false. Six days after written_at the layer keeps the result even with an acknowledgement and a later seat epoch.
+        At 7 days it may remove the result under the lock with either one alone. With neither it keeps the result until
+        30 days, when removal is unconditional. A rerun after removal goes through R108 recovery. At the size limit with
+        nothing removable the layer reports the pause, answers retries and leaves intervention to the owner with qargi host."""
 
     @unbuilt(107)
     def test_R107_what_the_verb_waits_for_and_reports(self):
