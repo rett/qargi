@@ -1710,6 +1710,11 @@ def owner_check(signers_data, principal, application, namespace, message, armore
     if rc != 0 or not first.startswith('Good "%s" signature for %s with ' % (namespace, principal)):
         raise OwnerRefusal('sig-invalid', 'ssh-keygen does not verify the signature (status %d): %s'
                            % (rc, ''.join(c for c in first if ' ' <= c <= '~')[:200]))
+    named = first[len('Good "%s" signature for %s with ' % (namespace, principal)):].split()[-1:]   # `TYPE key SHA256:...`: its last word
+    if named != [fp]:
+        raise OwnerRefusal('sig-tool-key', 'ssh-keygen verifies the signature with the key %s, and the signature carries the key %s: the key tool '
+                           'and the parser do not agree about which key signed'
+                           % (''.join(c for c in (named[0] if named else '(none named)') if ' ' <= c <= '~')[:120], fp))
     if sig['type'] in OW_SK and sig['flags'] & mask != mask:
         raise OwnerRefusal('sig-flags', 'flags 0x%02x lack 0x%02x: %s needs %s'
                            % (sig['flags'], mask & ~sig['flags'], namespace, ow_flag_words(mask)))

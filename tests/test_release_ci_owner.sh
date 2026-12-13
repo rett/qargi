@@ -183,6 +183,14 @@ vb "$SIGNERS" "$B2"
 [ $rc = 0 ] && grep -q "^bootstrap transition $B1: bootstrap accepted signer=$P policy=qargi-owner type=ssh-ed25519" "$T/o" \
   && grep -q "owner bootstrap verified: 1 transition(s) in the history of $B2" "$T/o" && grep -q "^trusted verifier: $ROOT at " "$T/o" \
   && ok "the commit that adds the trust set is found below the tip and verified by the trusted reference verifier" || no "signed bootstrap: rc=$rc $(o)"
+# a key tool that says Good but names another key than the signature carries (sig-tool-key): a stand-in first on PATH passes everything on to
+# the real tool and rewrites the fingerprint at the end of its Good line
+mkdir -p "$T/fk"; REALKG=$(command -v ssh-keygen)
+printf '#!/bin/sh\nout=$("%s" "$@"); rc=$?\nprintf "%%s\\n" "$out" | sed "1s/ SHA256:[^ ]*\\$/ SHA256:%s/"\nexit $rc\n' "$REALKG" "$(printf 'x%.0s' {1..43})" > "$T/fk/ssh-keygen"
+chmod +x "$T/fk/ssh-keygen"
+OWNER_SIGNERS=$SIGNERS RUNNER_TEMP=$T/rt PATH=$T/fk:$PATH bash "$BOOTSH" --repo "$B" --commit "$B2" --verifier "$ROOT" > "$T/o" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "bootstrap transition $B1: bootstrap rejected: item 3: policy qargi-owner: sig-tool-key: ssh-keygen verifies the signature with the key SHA256:x" "$T/o" \
+  && ok "a key tool that names another key than the signature carries is refused (sig-tool-key)" || no "tool names another key: rc=$rc $(o)"
 
 # refused transitions, each on a branch of its own from B0
 branch() { git -C "$B" checkout -q -B "$1" "$B0"; }
