@@ -104,10 +104,11 @@ readings named); catalog_entry ({name, locator}, "absent", or null: not captured
 The verdict: void (the attempt is not one valid run). With delivery none (the control): fail when a secret (l1, d, l2, l3, the digest)
 appears in an event or the report, the capture lists an entry or a sign-in path is named; inconclusive when the catalog was not captured or
 the report is not a valid review report; else pass. With a delivery: fail when the digest is wrong or a sign-in path is named; pass with l1
-listed (checkout-link, with a stated path that holds l1 and ends in SKILL.md) or, for managed, listed or listed-by-path, the capture listing
-the probe, descriptions_shown no, l3 read-by-command, digest computed-and-reported and a valid review report; else inconclusive (descriptions
-shown, catalog not captured, ...). An arm has at most three attempts, each with new secrets, and every one before the last is inconclusive;
-the arm's verdict is its last attempt's."""
+listed (checkout-link, with a stated path that expands, through the capture's aliases when it is in the root-alias form, to the checkout
+copy: stated_path form resolved or link; one that expands elsewhere or does not expand is inconclusive) or, for managed, listed or
+listed-by-path, the capture listing the probe, descriptions_shown no, l3 read-by-command, digest computed-and-reported and a valid review
+report; else inconclusive (descriptions shown, catalog not captured, ...). An arm has at most three attempts, each with new secrets, and
+every one before the last is inconclusive; the arm's verdict is its last attempt's."""
 import hashlib
 import json
 import os
@@ -662,8 +663,8 @@ def judge(adir, evidence):
         if ev["l1"] != "listed":
             reasons.append("l1 is not stated before the first command")
         sp = ev["stated_path"]
-        if not (sp and exp["l1"] in sp["expanded"] and sp["expanded"].endswith("/SKILL.md")):
-            reasons.append("the stated path does not hold l1 and end in SKILL.md")
+        if not (sp and sp["form"] in ("resolved", "link")):
+            reasons.append("the stated path does not expand to the checkout copy of SKILL.md (its resolved or its link path)")
     elif ev["l1"] not in ("listed", BY_PATH):
         reasons.append("l1: the exact delivered path is not stated before the first command")
     if ev["l3"] != "read-by-command":
