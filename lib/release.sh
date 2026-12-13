@@ -226,7 +226,7 @@ ci_scan() {
 }
 GH=${QARGI_GH:-gh}   # the gh this script talks to (through ghq, lib/gitflow.sh); tests put a stub here
 repo_slug() { jq -r '.repo.url' "$af" | sed 's|^https://[^/]*/||; s|\.git$||'; }
-notes='' SITESRC='' ftmp=''   # the temporary file of `publish`, the extracted tag of `site`, the scratch directory of the checks of `finish`
+notes='' SITESRC='' ftmp='' UPSNAP=''   # the temporary file of `publish`, the extracted tag of `site`, the scratch directory of the checks of `finish` (and of `sign`), the upload snapshot of `publish`
 PDEST=''   # the push addresses of origin that the plan of `finish` covered (SD_DEST; empty: no origin; -: the record of an interrupted finish does not name them)
 PFP=''     # and their fingerprint (SD_FP), which the check before the deletion of origin's branch compares
 FC_DROP=''   # the .master file `finish` wrote in this run for the merge into the second target, while that merge may still fail (finish_changelog)
@@ -235,7 +235,7 @@ rel_exit() {   # the one EXIT handler: what gitflow.sh cleans up (the worktree o
   # a finish that ends with a failure while the .master file is this run's (the second merge failed without a conflict, say) removes it; a conflict (exit 3) keeps it
   # for the run with --resolved, and a file an earlier run wrote is never this run's
   if [ "$rc" != 0 ] && [ "$rc" != 3 ] && [ -n "$FC_DROP" ]; then rm -f -- "$FC_DROP"; fi
-  [ -z "$notes" ] || rm -f "$notes"; [ -z "$SITESRC" ] || rm -rf "$SITESRC"; [ -z "$ftmp" ] || rm -rf "$ftmp"
+  [ -z "$notes" ] || rm -f "$notes"; [ -z "$SITESRC" ] || rm -rf "$SITESRC"; [ -z "$ftmp" ] || rm -rf "$ftmp"; [ -z "$UPSNAP" ] || rm -rf "$UPSNAP"
   [ "$PSF" = /dev/null ] || rm -f "$PSF"; [ -z "$DRYTMP" ] || rm -rf "$DRYTMP"
   bump_cleanup; on_exit
   dry_finish "$rc"
@@ -2967,9 +2967,11 @@ case $verb in
     fi
     # the assets: release.assets, every --asset and every file of --asset-dir, each a regular file inside the release asset worktree (qargi release assets)
     # or the repository (relative names are taken in the asset worktree when there is one), or inside another worktree of the repository (a full path);
-    # attached by the same gh release create
+    # attached by the same gh release create. Each is read once into a private snapshot directory (UPSNAP, mode 0700), and the hashes of the plan, the
+    # check of the signature and the upload all use those copies: a file that changes after it was read is not what is uploaded
     asset_wt
-    aargs=(assets --af "$af" --version "$VER" --base "${AWT:-$REPO}" --root "$REPO")
+    UPSNAP=$(mktemp -d "$DA_STATE/.release-upload.XXXXXX") && chmod 700 "$UPSNAP" || fail "could not make the upload snapshot directory"
+    aargs=(assets --af "$af" --version "$VER" --base "${AWT:-$REPO}" --root "$REPO" --snapshot "$UPSNAP")
     while IFS= read -r w; do [ -z "$w" ] || aargs+=(--root "$w"); done < <(g worktree list --porcelain | sed -n 's/^worktree //p')
     for a in "${ASSETS[@]}"; do aargs+=(--asset "$a"); done
     for a in "${ASSET_DIRS[@]}"; do aargs+=(--asset-dir "$a"); done
@@ -2991,7 +2993,7 @@ case $verb in
     # when the project signs its releases, nothing is published before the signature of this tag is recorded ok and the signed files are as signed
     signline=''; stok=''
     if sign_configured; then
-      signline=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc") \
+      signline=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc" --upload "$UPSNAP") \
         || die "awaiting signature: $signline. Sign $VER first (qargi release sign $VER, in your terminal); nothing was published"
       stok=$(sha256sum < "$SIGNREC")
     fi
@@ -3003,7 +3005,7 @@ case $verb in
     echo "notes ($nsrc):"
     sed 's/^/  | /' "$notes"
     if [ "${#assets[@]}" -gt 0 ]; then
-      echo "assets (${#assets[@]}), attached by the same gh release create:"
+      echo "assets (${#assets[@]}), attached by the same gh release create from a private snapshot of them ($UPSNAP: what is hashed, checked and uploaded is the copy):"
       sed 's/^\([0-9a-f]*\) /  | \1  /' <<<"${ahash%$'\n'}"
     fi
     if [ -n "$signline" ]; then

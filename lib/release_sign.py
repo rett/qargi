@@ -35,7 +35,8 @@ types (the passphrase or the PIN) ever reaches this file or any argument of it.
                                                  print "sha256<TAB>absolute path<TAB>path in its root" per file to attach: the release.assets of AF
                                                  (globs expanded), every --asset and every regular file of every --asset-dir. A relative name is taken
                                                  in DIR; the file must be a regular file inside DIR or one of the --root directories (the worktrees of the repository),
-                                                 with no .git component in its name or where a symbolic link leads, and no two files may have the same base name
+                                                 with no .git component in its name or where a symbolic link leads, and no two files may have the same base name.
+                                                 With --snapshot DIR each file is read once and copied into DIR under its base name, and the line names the copy
   release_sign.py asset-status AF VERSION        read the names of the assets of a GitHub release on stdin; print a line per entry of release.assets
                                                  ({version} replaced; a glob matched by its base name, with fnmatch): "asset X: present" or "asset X: MISSING from the release"
   release_sign.py after-steps AF VERSION         print the steps of release.after_steps, {version} replaced, as a JSON list of {name, command, who, evidence}
@@ -43,7 +44,10 @@ types (the passphrase or the PIN) ever reaches this file or any argument of it.
                                                  file inside the repository
   release_sign.py record --state F --repo R --af AF --project P --version V --commit C --sign-rc N --verify-rc N|none [--signed FILE]
                                                  the record; with FILE (what sign-files wrote) a file or signature that is not what was signed is sign-failed
-  release_sign.py check --state F --repo R --af AF --commit C     print the verdict; exit 0 only when the record is ok and still true
+  release_sign.py check --state F --repo R --af AF --commit C [--upload DIR]
+                                                 print the verdict; exit 0 only when the record is ok and still true. With DIR (the snapshot of what
+                                                 publish uploads): an asset named as a signed file or its .sig must be it, and when a signed file is a
+                                                 checksum manifest (sha256sum's lines) every other asset must be listed in one by name and sha256
   release_sign.py sign-tag --af AF --repo R --key KEY --target C --tag V --tagger IDENT --lines FILE --out FILE
                                                  the owner's signature of the release tag V on the commit C (release sign-tag): lib/owner_sig.py sign() in
                                                  the namespace git, by owner.principal with the key file KEY, under the owner signers file (fixed place); the
@@ -346,7 +350,7 @@ def cmd_record(argv):
 
 
 def cmd_check(argv):
-    a = args_of(argv, ("--state", "--repo", "--af", "--commit"))
+    a = args_of(argv, ("--state", "--repo", "--af", "--commit", "--upload"))
     try:
         with open(a["--state"], encoding="utf-8") as f:
             rec = json.load(f)
@@ -376,8 +380,101 @@ def cmd_check(argv):
         if cur[rel][1] != h["sig_sha256"]:
             print("%s.sig changed since it was recorded" % rel)
             return 1
-    print("signed and verified at %s (%s)" % (rec["at"], ", ".join(sorted(rec["files"]))))
+    notes = []
+    if a.get("--upload"):
+        try:
+            problems, notes = coverage(rec, a["--af"], a["--repo"], a["--upload"])
+        except (OSError, ValueError) as e:
+            problems = ["a signed file cannot be read: %s" % e]
+        if problems:
+            print("; ".join(problems))
+            return 1
+    print("signed and verified at %s (%s)%s" % (rec["at"], ", ".join(sorted(rec["files"])), "".join("; " + n for n in notes)))
     return 0
+
+
+# ---- what publish uploads: a private snapshot of the exact bytes, and their coverage by the signature ---------------------------------------------
+
+SUM_RE = re.compile(r"([0-9a-f]{64}) [ *](\S(?:.*\S)?)\Z")   # a line of sha256sum: the digest, a space, a space or *, the name
+
+
+def snapshot(files, directory):
+    """Copy each (absolute path, name in its root) of FILES into DIRECTORY under its base name (the name gh gives the asset), each read once:
+    [(sha256 of the bytes copied, the copy, the name)]. Hashing, checking and uploading then all use the copy."""
+    out = []
+    for full, rel in files:
+        data = read_once(full)
+        dest = os.path.join(directory, os.path.basename(full))
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        out.append((hashlib.sha256(data).hexdigest(), dest, rel))
+    return out
+
+
+def manifest_entries(data, rel):
+    """{base name: sha256} of a checksum manifest (the lines of sha256sum, `SHA256  NAME` or `SHA256 *NAME`; blank lines skipped), or None when
+    DATA has no such line. ValueError for a file that is partly one, or that lists one name with two digests."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    lines = [(n, ln.rstrip("\r")) for n, ln in enumerate(text.split("\n"), 1) if ln.strip()]
+    hits = [(n, SUM_RE.match(ln)) for n, ln in lines]
+    if not any(m for _, m in hits):
+        return None
+    out = {}
+    for n, m in hits:
+        if not m:
+            raise ValueError("%s is a checksum manifest, but its line %d is not `SHA256  NAME`: it cannot say what it covers" % (rel, n))
+        name = os.path.basename(m.group(2))     # an asset is named by its base name
+        if out.get(name, m.group(1)) != m.group(1):
+            raise ValueError("%s lists %s twice, with two digests" % (rel, name))
+        out[name] = m.group(1)
+    return out
+
+
+def coverage(rec, af, root, upload):
+    """(problems, notes) of the files in the snapshot directory UPLOAD against the signature record REC: an asset named as a signed file (or its
+    .sig) must be that file (or that signature) as recorded; when a signed file is a checksum manifest, every other asset must be listed in a signed
+    manifest by its name with its sha256, and nothing else is uploaded. The signed files are read once from ROOT, and each must still be what was
+    signed before its lines count."""
+    allowed, manifests = {}, {}
+    for full, rel in sign_files(af, root):
+        h = rec["files"].get(rel) or {}
+        data = read_once(full)
+        if hashlib.sha256(data).hexdigest() != h.get("sha256"):
+            return ["%s changed since it was signed" % rel], []
+        base = os.path.basename(rel)
+        allowed[base], allowed[base + ".sig"] = h.get("sha256"), h.get("sig_sha256")
+        try:
+            m = manifest_entries(data, rel)
+        except ValueError as e:
+            return [str(e)], []
+        if m is not None:
+            manifests[rel] = m
+    problems, by_manifest = [], 0
+    for name in sorted(os.listdir(upload)):
+        digest = sha256(os.path.join(upload, name))
+        if name in allowed:
+            if digest != allowed[name]:
+                problems.append("the asset %s (sha256 %s) is not the %s that was signed" % (name, digest, "signature" if name.endswith(".sig") else "file"))
+            continue
+        if not manifests:
+            continue
+        listed = {rel: m[name] for rel, m in manifests.items() if name in m}
+        if not listed:
+            problems.append("the asset %s is in no signed checksum manifest (%s): with a signed manifest, only what it lists is uploaded"
+                            % (name, ", ".join(sorted(manifests))))
+        elif any(d != digest for d in listed.values()):
+            problems.append("the asset %s has sha256 %s, and the signed manifest %s lists %s" % (name, digest, ", ".join(sorted(listed)),
+                                                                                               ", ".join(sorted(set(listed.values())))))
+        else:
+            by_manifest += 1
+    notes = []
+    if manifests:
+        notes.append("%d asset(s) covered by the signed checksum manifest %s, name and sha256" % (by_manifest, ", ".join(sorted(manifests))))
+    return problems, notes
 
 
 # ---- the owner's signed release tag (release.tag_sign: release sign-tag and the push plan of release finish) ----------------------------
@@ -724,7 +821,7 @@ def main(argv, trust=None, sign_context=None):
     if cmd == "assets":
         a, i = {}, 0
         while i < len(rest):
-            if rest[i] in ("--af", "--version", "--base", "--root", "--asset", "--asset-dir") and i + 1 < len(rest):
+            if rest[i] in ("--af", "--version", "--base", "--root", "--asset", "--asset-dir", "--snapshot") and i + 1 < len(rest):
                 a.setdefault(rest[i], []).append(rest[i + 1])
                 i += 2
             else:
@@ -733,9 +830,10 @@ def main(argv, trust=None, sign_context=None):
         if not all(k in a for k in ("--af", "--version", "--base")):
             return 2
         try:
-            for full, rel in asset_files(a, a["--af"][0], a["--version"][0]):
-                print("%s\t%s\t%s" % (sha256(full), full, rel))
-        except ValueError as e:
+            files = asset_files(a, a["--af"][0], a["--version"][0])
+            for h, full, rel in (snapshot(files, a["--snapshot"][0]) if "--snapshot" in a else [(sha256(f), f, r) for f, r in files]):
+                print("%s\t%s\t%s" % (h, full, rel))
+        except (ValueError, OSError) as e:
             print("qargi: %s" % e, file=sys.stderr)
             return 1
         return 0

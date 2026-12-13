@@ -24,7 +24,8 @@ case "\$*" in
       unauth) echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4;;
     esac;;
   *"release create"*)
-    while [ \$# -gt 0 ]; do [ "\$1" = --notes-file ] && cp "\$2" "$T/notes.copy"; shift; done
+    : > "$T/upload.sha"
+    while [ \$# -gt 0 ]; do case "\$1" in --notes-file) cp "\$2" "$T/notes.copy"; shift;; */.release-upload.*/*) (cd "\${1%/*}" && sha256sum "\${1##*/}") >> "$T/upload.sha";; esac; shift; done
     echo "https://github.com/acme/relpub/releases/tag/0.1.0"; exit 0;;
 esac
 G
@@ -92,7 +93,7 @@ out=$(QARGI_PROJECT=reltpl $REL publish 0.5.0 2>&1) && no "published a version w
 
 # --- publish: assets in the same create call, a notes file, and the signature gate
 ROOT=$PWD; cd "$T" || exit 1   # the lead works outside any run directory (inside one, release sign is refused as a member's)
-RR=$(realpath "$R"); mkdir -p "$R/dist" "$T/fakebin"
+mkdir -p "$R/dist" "$T/fakebin"
 echo "binary" > "$R/dist/a.tar.gz"; echo "other" > "$R/dist/b.zip"; printf 'Notes of 0.1.0.\n\n- the file notes\n' > "$R/dist/NOTES-0.1.0.md"; : > "$R/dist/EMPTY.md"
 echo "abc  a.tar.gz" > "$R/dist/SHA256SUMS"
 setans() { jq "$1" "$T/c/projects/relpub.json" > "$T/ans.tmp" && mv "$T/ans.tmp" "$T/c/projects/relpub.json"; }   # the fixture's answers are not a whole project
@@ -100,9 +101,10 @@ creates() { grep -c "release create" "$T/gh.log"; }
 mode missing
 out=$($REL publish 0.1.0 --asset dist/a.tar.gz 2>&1); t=$(tok <<<"$out")
 sum=$(sha256sum < "$R/dist/a.tar.gz" | cut -d' ' -f1)
-grep -q "^assets (1), attached by the same gh release create:" <<<"$out" && grep -q "| $sum  dist/a.tar.gz" <<<"$out" && grep -q "^run: .*--notes-file NOTES $RR/dist/a.tar.gz\$" <<<"$out" && ok "the plan lists the asset with its hash and the command that attaches it" || no "asset plan: $out"
+grep -q "^assets (1), attached by the same gh release create from a private snapshot of them" <<<"$out" && grep -q "| $sum  dist/a.tar.gz" <<<"$out" && grep -q "^run: .*--notes-file NOTES [^ ]*/\.release-upload\.[^/ ]*/a.tar.gz\$" <<<"$out" && ok "the plan lists the asset with its hash and the command that attaches its snapshot copy" || no "asset plan: $out"
 $REL publish 0.1.0 --asset dist/a.tar.gz --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
-[ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -Eq "release create 0.1.0 --verify-tag --title relpub 0.1.0 --notes-file [^ ]+ $RR/dist/a.tar.gz\$" "$T/gh.log" && ok "the asset is attached in the one gh release create call" || no "asset apply: rc=$rc $(cat "$T/o") $(cat "$T/gh.log")"
+[ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -Eq "release create 0.1.0 --verify-tag --title relpub 0.1.0 --notes-file [^ ]+ [^ ]*/\.release-upload\.[^/ ]*/a.tar.gz\$" "$T/gh.log" && [ "$(cat "$T/upload.sha")" = "$sum  a.tar.gz" ] \
+  && [ -z "$(find "$T/s" -name '.release-upload.*')" ] && ok "the snapshot copy of the asset, the bytes the plan hashed, is attached in the one gh release create call, and the snapshot is removed" || no "asset apply: rc=$rc $(cat "$T/o") $(cat "$T/gh.log")"
 mode missing
 out=$($REL publish 0.1.0 --asset dist/a.tar.gz 2>&1); t=$(tok <<<"$out"); echo "changed" >> "$R/dist/a.tar.gz"
 $REL publish 0.1.0 --asset dist/a.tar.gz --plan "$t" --approved go >/dev/null 2>&1 && no "applied a plan whose asset changed" || { [ "$(creates)" = 0 ] && ok "an asset that changed since the plan refuses the token" || no "changed asset created"; }
@@ -193,7 +195,7 @@ grep -q "^signature: signed and verified at" <<<"$out" && ! grep -q "awaiting si
 out=$($REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS 2>&1); t=$(tok <<<"$out")
 grep -q "^signature: signed and verified at .*dist/SHA256SUMS" <<<"$out" && grep -q "note: dist/SHA256SUMS.sig is not among the assets" <<<"$out" && ok "the plan shows the signature and warns about an unattached .sig" || no "signed plan: $out"
 $REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig --plan "$(tok <<<"$($REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig)")" --approved go > "$T/o" 2>&1; rc=$?
-[ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -q "$RR/dist/b.zip $RR/dist/SHA256SUMS $RR/dist/SHA256SUMS.sig\$" "$T/gh.log" && ok "signed: publish attaches the files and the signature" || no "signed apply: rc=$rc $(cat "$T/o") $(cat "$T/gh.log")"
+[ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -q "[^ ]*/\.release-upload\.[^/ ]*/b.zip [^ ]*/\.release-upload\.[^/ ]*/SHA256SUMS [^ ]*/\.release-upload\.[^/ ]*/SHA256SUMS.sig\$" "$T/gh.log" && ok "signed: publish attaches the files and the signature" || no "signed apply: rc=$rc $(cat "$T/o") $(cat "$T/gh.log")"
 mode missing
 echo "tampered" >> "$R/dist/SHA256SUMS"
 out=$($REL publish 0.1.0 --asset dist/b.zip 2>&1); rc=$?
@@ -220,6 +222,25 @@ else
   grep -q "without a sandbox" <<<"$out" && grep -q "reach the device nodes" <<<"$out" && ok "without bwrap the output says that verify_command can still reach this user's files and the device nodes" || no "unsandboxed verify: $out"
   rm -f "$R/dist/written"
 fi
+# with a signed checksum manifest (sha256sum's lines) every other asset must be listed in it by its name and sha256, and nothing else is uploaded
+(cd "$R/dist" && sha256sum a.tar.gz) > "$R/dist/SHA256SUMS"
+setans '.release.sign.verify_command=["test","-s","dist/SHA256SUMS.sig"]'
+$SIGN >/dev/null 2>&1 || no "(setup) sign the checksum manifest"
+mode missing
+out=$($REL publish 0.1.0 --asset dist/a.tar.gz --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); t=$(tok <<<"$out")
+[ -n "$t" ] && grep -q "^signature: signed and verified at .*; 1 asset(s) covered by the signed checksum manifest dist/SHA256SUMS, name and sha256" <<<"$out" \
+  && ok "an asset the signed manifest lists with its sha256 is covered, and the plan says so" || no "covered: $out"
+out=$($REL publish 0.1.0 --asset dist/a.tar.gz --asset dist/b.zip 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the asset b.zip is in no signed checksum manifest (dist/SHA256SUMS)" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(creates)" = 0 ] \
+  && ok "an asset the signed manifest does not list is refused: nothing else is uploaded" || no "not listed: rc=$rc $out"
+cp "$R/dist/a.tar.gz" "$T/a.keep"; echo "other bytes" >> "$R/dist/a.tar.gz"
+out=$($REL publish 0.1.0 --asset dist/a.tar.gz 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the asset a.tar.gz has sha256 [0-9a-f]*, and the signed manifest dist/SHA256SUMS lists" <<<"$out" && ! grep -q "plan token" <<<"$out" \
+  && ok "an asset whose bytes are not the ones the signed manifest lists is refused, though the manifest and its signature are unchanged" || no "digest differs: rc=$rc $out"
+cp "$T/a.keep" "$R/dist/a.tar.gz"; echo "not the signed one" > "$T/SHA256SUMS"; mkdir -p "$R/other"; cp "$T/SHA256SUMS" "$R/other/SHA256SUMS"
+out=$($REL publish 0.1.0 --asset dist/a.tar.gz --asset other/SHA256SUMS 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the asset SHA256SUMS (sha256 [0-9a-f]*) is not the file that was signed" <<<"$out" && ok "an asset named as the signed file must be that file" || no "same name: rc=$rc $out"
+rm -rf "$R/other"
 cd "$ROOT" || exit 1
 shellcheck -x -S warning tests/test_release_publish.sh >/dev/null 2>&1 && ok "shellcheck clean" || no "shellcheck"
 rm -rf "$T"; exit $fail

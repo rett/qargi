@@ -97,10 +97,10 @@ setans '.release.assets_command=["bash","build.sh","{version}"]'
 asset_plan() { $REL publish 0.1.0 "$@" 2>&1; }
 setans '.release.assets=["dist/app-{version}.tar","dist/*.zip"]'
 out=$(asset_plan); t=$(tok <<<"$out")
-grep -q "^assets (2), attached" <<<"$out" && grep -q "  dist/app-0.1.0.tar\$" <<<"$out" && grep -q "  dist/docs.zip\$" <<<"$out" && grep -q "^run: .*--notes-file NOTES $AW/dist/app-0.1.0.tar $AW/dist/docs.zip\$" <<<"$out" \
+grep -q "^assets (2), attached" <<<"$out" && grep -q "  dist/app-0.1.0.tar\$" <<<"$out" && grep -q "  dist/docs.zip\$" <<<"$out" && grep -q "^run: .*--notes-file NOTES [^ ]*/\.release-upload\.[^/ ]*/app-0.1.0.tar [^ ]*/\.release-upload\.[^/ ]*/docs.zip\$" <<<"$out" \
   && ok "release.assets (a name and a glob, {version} replaced) are taken in the asset worktree" || no "glob plan: $out"
 $REL publish 0.1.0 --plan "$t" --approved go >/dev/null 2>&1
-grep -Eq "release create 0.1.0 --verify-tag --title relas 0.1.0 --notes-file [^ ]+ $AW/dist/app-0.1.0.tar $AW/dist/docs.zip\$" "$T/gh.log" && ok "gh release create attaches the files of the worktree" || no "apply: $(cat "$T/gh.log")"
+grep -Eq "release create 0.1.0 --verify-tag --title relas 0.1.0 --notes-file [^ ]+ [^ ]*/\.release-upload\.[^/ ]*/app-0.1.0.tar [^ ]*/\.release-upload\.[^/ ]*/docs.zip\$" "$T/gh.log" && ok "gh release create attaches the snapshot copies of the files of the worktree" || no "apply: $(cat "$T/gh.log")"
 setans '.release.assets=["dist/*.nothing"]'
 out=$(asset_plan) && no "a glob with no match was accepted" || { grep -q "no file matches" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "a glob that matches nothing refuses" || no "no match: $out"; }
 setans 'del(.release.assets)'
