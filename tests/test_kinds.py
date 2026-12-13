@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """The draft kind `qargi-paths` (lib/kinds/qargi-paths.json): the document of `qargi paths --json [--project P]`, which says what qargi reads, writes
 and executes for one project and which network destinations it contacts, so that a sandbox profile is built from data. The verb is not built yet
-(managed lead, task M1a); this file holds the full example document of the kind and checks
+(managed lead, task M1a); this file holds the full example document of the kind, in its seated form, and checks
 
   1. the registry file is well formed, registered in lib/kinds/MANIFEST.json with its own digest, and a draft of the verb `paths --json` that writes nothing;
-  2. the example (a whole document for a project with every role, both network entries and every forbidden id) validates against the registry file;
+  2. the example (a whole document for a seated project with every role and every forbidden id, which fetches from the seat's mirror and has no
+     network entry) validates against the registry file, and so do the form of a project without a seat (one remote, read only, no credential)
+     and the form without --project;
   3. the example keeps the rules a validator cannot say (path = root path + rel, every entry stated against a root that has a path, `within` names a
-     role that grants at least the access, writers only on a path a gated verb writes, one host-api entry for one remote, the ids of `forbidden` in
-     the vocabulary's order), and uses every word of the `role` vocabulary, so the list and the example cannot drift apart;
+     role that grants at least its access, the configuration bound file by file and nothing below its credentials directory, the seat's entries and
+     the network as `seated` says, a runtime on the entries a runtime places, the ids of `forbidden` in the vocabulary's order and mapped to the
+     checks of lead-seat R101), and uses every word of the `role` vocabulary, so the list and the example cannot drift apart;
   4. each field's rule breaks on its own: a document with a rule broken once is refused by the rule that says so.
 
 Offline; no repository state. Run: python3 tests/test_kinds.py"""
@@ -24,7 +27,8 @@ KIND = "qargi-paths"
 FILE = os.path.join(KINDS, KIND + ".json")
 PY = [sys.executable, "-B", "-I", os.path.join(LIB, "jsonkind.py")]
 
-# The roots of the example. Every path below is invented: a lead called `lead`, its qargi home, a tool installed under /opt, a repository `demo`.
+# The roots of the example. Every path below is invented: a lead called `lead`, its qargi home, a tool installed under /opt, a repository `demo`,
+# and the seat's directories and mirror under /srv/seat.
 H = "/srv/lead/qargi"
 ROOTS = [
     ("QARGI_HOME", H, "environment"),
@@ -37,6 +41,10 @@ ROOTS = [
 ORDER = [r[0] for r in ROOTS]
 ROOT_PATH = {n: p for n, p, _ in ROOTS}
 
+# The roles only a seated document has (lead-seat Roots, R19, R32), and the roles a runtime's definition places.
+SEAT_ROLES = ("assignment-directory", "projection-directory", "mirror", "spool")
+RUNTIME_ROLES = ("work-skills", "work-agents", "runtime-memory")
+
 # The verbs of the owner's class, the way the design of the seat lists them (writes below the configuration, the clone's runtime files, its exclude file).
 LINKERS = ["agent add", "agent refresh", "agent remove", "agent rename", "packs link", "packs unlink", "project link", "project unlink", "skill link", "skill unlink", "tool link", "tool unlink"]
 LIBRARY = ["discover install", "packs member-skills", "packs seed", "skill accept", "skill disable", "skill enable", "skill import", "skill new", "skill remove", "skill seal",
@@ -44,36 +52,40 @@ LIBRARY = ["discover install", "packs member-skills", "packs seed", "skill accep
 ANSWERS = ["cloud set", "cloud unset", "import", "project adopt", "project attach", "project init", "project new", "project remove", "project set", "project unset", "provision apply"]
 PROVIDERS = ["provider accept", "provider disable", "provider enable", "provider import", "provider new", "provider remove", "provider seal"]
 
-#      role, path, root, rel, type, access, must_exist, source, within, writers, note
+SETUP = "qargi's setup makes it when it is missing, which a read-only bind of the configuration refuses: it must exist before the bind"
+CONF = "bound read only on its own: the configuration is bound file by file, never as one directory"
+
+#      role, path, root, rel, type, access, must_exist, source, within, writers, note[, runtime]
 PATHS = [
-    ("qargi-home", H, "QARGI_HOME", "", "dir", "read", True, "environment", None, [], "the owner signers file's fallback and the memory tiers are below it"),
-    ("config", H + "/config", "QARGI_HOME", "config", "dir", "read", True, "default", "qargi-home", [], "qargi's setup makes it, and the files below that it needs, when they are missing: provide them"),
-    ("install-record", H + "/config/install.json", "QARGI_HOME", "config/install.json", "file", "read", False, "default", "config", ["upgrade"], None),
-    ("install-manifests", H + "/config/install.d", "QARGI_HOME", "config/install.d", "dir", "read", False, "default", "config", ["upgrade"], None),
-    ("install-manifests", H + "/config/install.lock", "QARGI_HOME", "config/install.lock", "file", "read", False, "default", "config", ["upgrade"], None),
-    ("instances", H + "/config/instances.json", "QARGI_HOME", "config/instances.json", "file", "read", True, "default", "config",
-     ["instances budget", "instances init", "instances normalize", "instances refresh-prompt", "instances remove", "provision apply"], None),
-    ("members", H + "/config/agents.json", "QARGI_HOME", "config/agents.json", "file", "read", True, "default", "config", ["agent add", "agent refresh", "agent remove", "agent rename"], None),
-    ("member-copies", H + "/config/agents", "QARGI_HOME", "config/agents", "dir", "read", False, "default", "config", ["agent add", "agent refresh", "agent remove", "agent rename"], None),
-    ("projects", H + "/config/projects", "QARGI_HOME", "config/projects", "dir", "read", True, "default", "config", ANSWERS, None),
-    ("project-answers", H + "/config/projects/demo.json", "QARGI_HOME", "config/projects/demo.json", "file", "read", True, "default", "config", ANSWERS, None),
-    ("profiles", H + "/config/profiles", "QARGI_HOME", "config/profiles", "dir", "read", False, "default", "config", ["project profile"], None),
-    ("packs", H + "/config/packs", "QARGI_HOME", "config/packs", "dir", "read", False, "default", "config", sorted(LIBRARY + PROVIDERS + ["packs apply"]), "the pack library: skills, tools, links and the provider library"),
+    ("install-record", H + "/config/install.json", "QARGI_HOME", "config/install.json", "file", "read", False, "default", None, ["upgrade"], CONF),
+    ("install-manifests", H + "/config/install.d", "QARGI_HOME", "config/install.d", "dir", "read", False, "default", None, ["upgrade"], None),
+    ("install-manifests", H + "/config/install.lock", "QARGI_HOME", "config/install.lock", "file", "read", False, "default", None, ["upgrade"], None),
+    ("instances", H + "/config/instances.json", "QARGI_HOME", "config/instances.json", "file", "read", True, "default", None,
+     ["instances budget", "instances init", "instances normalize", "instances refresh-prompt", "instances remove", "provision apply"], SETUP),
+    ("members", H + "/config/agents.json", "QARGI_HOME", "config/agents.json", "file", "read", True, "default", None, ["agent add", "agent refresh", "agent remove", "agent rename"], SETUP),
+    ("member-copies", H + "/config/agents", "QARGI_HOME", "config/agents", "dir", "read", False, "default", None, ["agent add", "agent refresh", "agent remove", "agent rename"], None),
+    ("projects", H + "/config/projects", "QARGI_HOME", "config/projects", "dir", "read", True, "default", None, ANSWERS, None),
+    ("project-answers", H + "/config/projects/demo.json", "QARGI_HOME", "config/projects/demo.json", "file", "read", True, "default", "projects", ANSWERS,
+     "holds the seat marker marshal.seat, which names the assignment and projection directories"),
+    ("profiles", H + "/config/profiles", "QARGI_HOME", "config/profiles", "dir", "read", False, "default", None, ["project profile"], None),
+    ("packs", H + "/config/packs", "QARGI_HOME", "config/packs", "dir", "read", False, "default", None, sorted(LIBRARY + PROVIDERS + ["packs apply"]), "the pack library: skills, tools, links and the provider library"),
     ("provider-library", H + "/config/packs/providers", "QARGI_HOME", "config/packs/providers", "dir", "read", False, "default", "packs", PROVIDERS, None),
-    ("roles", H + "/config/roles", "QARGI_HOME", "config/roles", "dir", "read", False, "default", "config", [], "the owner's own role definitions, made by hand"),
-    ("methodologies", H + "/config/methodologies", "QARGI_HOME", "config/methodologies", "dir", "read", False, "default", "config", [], "the owner's own methodologies, made by hand"),
-    ("secret-scan-allowlists", H + "/config/secret-scan", "QARGI_HOME", "config/secret-scan", "dir", "read", False, "default", "config", [], "edited by the owner by hand; no verb writes it"),
-    ("check-record-profiles", H + "/config/check-record", "QARGI_HOME", "config/check-record", "dir", "read", False, "default", "config", [], "the sandbox profiles of qargi gate, edited by hand"),
-    ("marshal-key", H + "/config/credentials/marshal_ed25519", "QARGI_HOME", "config/credentials/marshal_ed25519", "file", "read-0600", False, "default", None, ["marshal key init"],
-     "the lead's own signing key; bound on its own, the credentials directory is never bound whole; without it marshal records stay unsigned"),
-    ("marshal-key-public", H + "/config/credentials/marshal_ed25519.pub", "QARGI_HOME", "config/credentials/marshal_ed25519.pub", "file", "read", False, "default", None, ["marshal key init"], None),
-    ("grantee-key", H + "/config/credentials/grantee_lead_ed25519", "QARGI_HOME", "config/credentials/grantee_lead_ed25519", "file", "read-0600", False, "default", None, ["grant key init"],
-     "the key of a grant held by this lead, one entry for each file credentials/grantee_LABEL_ed25519"),
-    ("push-credential", H + "/config/credentials/demo-push", "QARGI_HOME", "config/credentials/demo-push", "file", "read-0600", False, "answers", None, ["credential setup"],
-     "the file of the answer repo.credential_file, the one token of an https remote; an ssh remote has none"),
+    ("roles", H + "/config/roles", "QARGI_HOME", "config/roles", "dir", "read", False, "default", None, [], "the owner's own role definitions, made by hand"),
+    ("methodologies", H + "/config/methodologies", "QARGI_HOME", "config/methodologies", "dir", "read", False, "default", None, [], "the owner's own methodologies, made by hand"),
+    ("secret-scan-allowlists", H + "/config/secret-scan", "QARGI_HOME", "config/secret-scan", "dir", "read", False, "default", None, [], "edited by the owner by hand; no verb writes it"),
+    ("check-record-profiles", H + "/config/check-record", "QARGI_HOME", "config/check-record", "dir", "read", False, "default", None, [], "the sandbox profiles of qargi gate, edited by hand"),
     ("owner-signers", "/etc/qargi/owner_signers", "SYSTEM", "etc/qargi/owner_signers", "file", "read", True, "fixed", None, [],
      "the file of /etc/qargi when it exists, else owner_signers in the qargi home, which this user can rewrite and `doctor --managed` refuses"),
-    ("state", H + "/state", "QARGI_HOME", "state", "dir", "write", True, "default", None, [], "everything below is written by the lead's own verbs; the entries below it say what is there"),
+    ("assignment-directory", "/srv/seat/assignments", "SYSTEM", "srv/seat/assignments", "dir", "read", True, "answers", None, [],
+     "the seat marker's assignment_dir (lead-seat R16): bound read only as a directory, at the same path inside and outside the sandbox (R17)"),
+    ("projection-directory", "/srv/seat/projections", "SYSTEM", "srv/seat/projections", "dir", "read", True, "answers", None, [],
+     "the seat marker's projection_dir (lead-seat R16): bound read only as a directory, at the same path inside and outside the sandbox (R17)"),
+    ("state", H + "/state", "QARGI_HOME", "state", "dir", "write", True, "default", None, [],
+     "the state root of the role, the location the seat's assignment names in state_root (R19); everything below is written by the lead's own verbs"),
+    ("grantee-key", H + "/state/credentials/grantee_lead_ed25519", "QARGI_HOME", "state/credentials/grantee_lead_ed25519", "file", "read-0600", False, "default", "state", [],
+     "the lead's own grantee key, made in the sandbox below the state root and new at every epoch; one entry for each file credentials/grantee_LABEL_ed25519"),
+    ("spool", H + "/state/spool", "QARGI_HOME", "state/spool", "dir", "write", False, "default", "state", [],
+     "the spool of lead-seat R32: the envelopes the lead hands to the authority side; its file names are open (O10)"),
     ("audit-log", H + "/state/audit.log", "QARGI_HOME", "state/audit.log", "file", "write", False, "default", "state", [], "appended under the lock beside it"),
     ("audit-lock", H + "/state/audit.log.lock", "QARGI_HOME", "state/audit.log.lock", "file", "write", False, "default", "state", [], None),
     ("plans", H + "/state/plans", "QARGI_HOME", "state/plans", "dir", "write", False, "default", "state", [], None),
@@ -89,7 +101,8 @@ PATHS = [
     ("run-registry-lock", H + "/state/local-runs.jsonl.lock", "QARGI_HOME", "state/local-runs.jsonl.lock", "file", "write", False, "default", "state", [], None),
     ("saved-runs", H + "/state/runs", "QARGI_HOME", "state/runs", "dir", "write", False, "default", "state", [], "the copies a passing verify saves of a run's output"),
     ("ref-journal", H + "/state/ref-journal.jsonl", "QARGI_HOME", "state/ref-journal.jsonl", "file", "write", False, "default", "state", [], None),
-    ("sessions", H + "/state/sessions.json", "QARGI_HOME", "state/sessions.json", "file", "write", True, "default", "state", [], None),
+    ("sessions", H + "/state/sessions.json", "QARGI_HOME", "state/sessions.json", "file", "write", True, "default", "state", [],
+     "made by qargi's setup together with instances.json and agents.json of the configuration: provide it with them"),
     ("history", H + "/state/history", "QARGI_HOME", "state/history", "dir", "write", False, "default", "state", [], None),
     ("suite-logs", H + "/state/suite-logs", "QARGI_HOME", "state/suite-logs", "dir", "write", False, "default", "state", [], None),
     ("suite-queue", H + "/state/suite-queue", "QARGI_HOME", "state/suite-queue", "dir", "write", False, "default", "state", [], None),
@@ -109,28 +122,35 @@ PATHS = [
     ("check-records", H + "/state/check-records", "QARGI_HOME", "state/check-records", "dir", "write", False, "default", "state", [], "the ledger of qargi gate when --ledger and GATE_LEDGER are not given"),
     ("events", H + "/state/events.jsonl", "QARGI_HOME", "state/events.jsonl", "file", "write", False, "default", "state", [], None),
     ("memory", H + "/memory", "QARGI_HOME", "memory", "dir", "write", False, "default", None, [], "the project, shared and system memory tiers the answers do not place elsewhere"),
-    ("tool", "/opt/qargi", "TOOL", "", "dir", "execute", True, "fixed", None, [], "the real path of the running tool; in a dev run the checkout, and then QARGI_HOME is its .qargi"),
-    ("repository", "/srv/lead/repos/demo", "REPO", "", "dir", "write", True, "answers", None, [], "the answer repo.path: the main checkout and its git directory"),
+    ("tool", "/opt/qargi", "TOOL", "", "dir", "execute", True, "fixed", None, [],
+     "the real path of the running tool, shared with every sandbox read only with execute and owned by root; in a dev run the checkout, and then QARGI_HOME is its .qargi"),
+    ("repository", "/srv/lead/repos/demo", "REPO", "", "dir", "write", True, "answers", None, [], "the answer repo.path: the main checkout and its git directory; in a managed lead the clone of the assignment"),
     ("repository-exclude", "/srv/lead/repos/demo/.git/info/exclude", "REPO", ".git/info/exclude", "file", "read", False, "default", None, LINKERS,
-     "the one exclude file every worktree of the repository reads; held read-only inside the writable repository"),
+     "the one exclude file every worktree of the repository reads; held read-only inside the writable repository (lead-seat R99)"),
+    ("mirror", "/srv/seat/mirrors/demo.git", "SYSTEM", "srv/seat/mirrors/demo.git", "dir", "read", True, "assignment", None, [],
+     "the seat's mirror, the location mirror of the assignment (lead-seat R19), which the supervising layer fills; the lead fetches from it and writes nothing there (R102)"),
     ("work-tree", "/srv/lead/work/demo", "WORK", "", "dir", "write", True, "default", None, [], "the top of the work tree the call runs in; the repository itself when none"),
+    ("work-skills", "/srv/lead/work/demo/.agents/skills", "WORK", ".agents/skills", "dir", "read", False, "default", None, LINKERS,
+     "the runtime's project skills directory (resources.skills.project_dir of its definition); held read-only inside the work tree", "codex"),
     ("work-skills", "/srv/lead/work/demo/.claude/skills", "WORK", ".claude/skills", "dir", "read", False, "default", None, LINKERS,
-     "the runtime's project skills directory (resources.skills.project_dir of its definition); held read-only inside the work tree"),
+     "the runtime's project skills directory (resources.skills.project_dir of its definition); held read-only inside the work tree", "claude-code"),
     ("work-agents", "/srv/lead/work/demo/.claude/agents", "WORK", ".claude/agents", "dir", "read", False, "default", None, LINKERS,
-     "the runtime's project agents directory (resources.agents.project_dir of its definition); held read-only inside the work tree"),
+     "the runtime's project agents directory (resources.agents.project_dir of its definition); held read-only inside the work tree", "claude-code"),
     ("runtime-memory", "/srv/lead/home/.claude/projects/-srv-lead-work-demo/memory", "SYSTEM", "srv/lead/home/.claude/projects/-srv-lead-work-demo/memory", "dir", "write", False, "default", None,
-     ["project link", "project unlink"], "the link target of the project's memory tier (resources.memory.user_dir of the runtime's definition)"),
+     ["project link", "project unlink"], "the link target of the project's memory tier (resources.memory.user_dir of the runtime's definition)", "claude-code"),
     ("runs-scratch", "/srv/lead/runs", "SYSTEM", "srv/lead/runs", "dir", "write", False, "registry", None, [], "the directory the registered runs were prepared in (local prepare --scratch), else ~/.cache/qargi-runs"),
     ("tmpdir", "/srv/lead/tmp", "TMP", "", "dir", "write", True, "environment", None, [], "TMPDIR: the scratch files of qargi code are made below it and nowhere else"),
-    ("proc", "/proc", "SYSTEM", "proc", "dir", "read", True, "fixed", None, [], "/proc/PID/stat says whether the runner of a run is alive"),
+    ("proc", "/proc", "SYSTEM", "proc", "dir", "read", True, "fixed", None, [],
+     "/proc/PID/stat says whether the runner of a run is alive; /proc is local to the sandbox's process namespace, so a run whose runner lives outside reads as gone, which is not an error"),
 ]
 
 
 def a_path(row):
-    keys = ("role", "path", "root", "rel", "type", "access", "must_exist", "source", "within", "writers", "note")
+    keys = ("role", "path", "root", "rel", "type", "access", "must_exist", "source", "within", "writers", "note", "runtime")
     d = dict(zip(keys, row))
-    if d["note"] is None:
-        del d["note"]
+    for k in ("note", "runtime"):
+        if d.get(k) is None:
+            d.pop(k, None)
     return d
 
 
@@ -139,14 +159,15 @@ PROGRAMS = [
     ("bash", "path-search", [], "/usr/bin/bash", True, None, "the shell of qargi's verbs"),
     ("bwrap", "path-search", [], "/usr/bin/bwrap", False, "qargi gate run under any sandbox profile but none", "the step sandbox of qargi gate"),
     ("flock", "path-search", [], "/usr/bin/flock", True, None, "the locks of the finishing verbs, the ref journal and the records"),
-    ("gh", "path-search", [], "/usr/bin/gh", False, "release and feature finish read the pull request's checks of a project on a hosting service", "read-only calls of the hosting service's client (auth status, repo view, pr view, pr list, pr checks, release view, release list)"),
+    ("gh", "path-search", [], "/usr/bin/gh", False, "the owner's release and finish verbs read a pull request's checks; never in a managed lead, which holds no hosting login (lead-seat R101)",
+     "read-only calls of the hosting service's client (auth status, repo view, pr view, pr list, pr checks, release view, release list)"),
     ("git", "path-search", [], "/usr/bin/git", True, None, "every repository operation"),
     ("git", "fixed", ["/usr/bin/git", "/bin/git"], "/usr/bin/git", True, None, "reading the git objects an owner signature covers"),
     ("gitleaks", "path-search", [], "/usr/bin/gitleaks", True, None, "qargi secret-scan, which every finishing verb and the doctor need"),
     ("jq", "path-search", [], "/usr/bin/jq", True, None, "the JSON of the shell verbs"),
     ("python3", "path-search", [], "/usr/bin/python3", True, None, "the verbs written in Python (3.11 or newer, standard library only)"),
     ("shellcheck", "path-search", [], None, False, "development of qargi itself", "the lint gate of shell files"),
-    ("ssh", "path-search", [], "/usr/bin/ssh", False, "the origin is an ssh address", "git's transport to an ssh remote"),
+    ("ssh", "path-search", [], "/usr/bin/ssh", False, "the origin is an ssh address; never in a managed lead, which holds no key a remote accepts (lead-seat R101)", "git's transport to an ssh remote"),
     ("ssh-keygen", "path-search", [], "/usr/bin/ssh-keygen", True, None, "the marshal's signatures and the check records"),
     ("ssh-keygen", "fixed", ["/usr/bin/ssh-keygen", "/bin/ssh-keygen"], "/usr/bin/ssh-keygen", True, None, "verifying the owner's signatures"),
     ("systemd-run", "path-search", [], None, False, "the project answer verify.environment has a cpu part", "the transient scope of a whole-suite run"),
@@ -159,49 +180,88 @@ def a_program(row):
     return {"name": name, "required": req, "condition": cond, "needed_for": why, "resolution": res, "candidates": cands, "path": path}
 
 
-NETWORK = [
-    {"purpose": "remote", "host": "github.com", "port": 22, "protocol": "ssh", "access": "read-write", "repository": "example/demo", "address": "git@github.com:example/demo.git",
-     "origin": "origin-push-url", "credential": {"kind": "ssh-key", "path": None}},
-    {"purpose": "host-api", "host": "api.github.com", "port": 443, "protocol": "https", "access": "read", "repository": "example/demo", "address": "https://api.github.com/repos/example/demo",
-     "origin": "api-from-origin", "credential": {"kind": "hosting-login", "path": None}},
-]
+# The one remote of a project without a seat: the origin's fetch URL, read over https with no credential. A seated document has none.
+REMOTE = {"purpose": "remote", "host": "git.example.org", "port": 443, "protocol": "https", "access": "read", "repository": "example/demo",
+          "address": "https://git.example.org/example/demo.git", "origin": "origin-fetch-url", "credential": "none"}
 
-RULE = ("qargi contacts no destination of a managed lead but the entries of `network`: no package index, no cloud agent API, no model endpoint, no upstream remote and no research fetch; "
-        "the runtime's own model endpoint is the runtime's entry, and the verbs that would contact another destination are not available in a managed lead")
+RULE = ("qargi in a managed lead contacts no network destination but the entries of `network`: on a seated project it fetches from the seat's mirror, "
+        "a local path, and contacts no network destination itself; without a seat it fetches from the one remote of `network`, read only and with no "
+        "credential; it pushes nothing and contacts no package index, cloud agent API, model endpoint, upstream remote or research fetch; the runtime's "
+        "own model endpoint is the runtime's entry, and the verbs that would contact another destination are not available in a managed lead")
 
 FORBIDDEN = [
+    {"id": "authority-store", "class": "authority-store", "description": "the authority store ($AUTH), with the broker's key and the signers file below it, is absent",
+     "paths": ["/srv/lead/qargi-authority"], "env": [], "qualification": "R101 check 1",
+     "check": "a stat of the store at the path where the authority side resolves it (lead-seat R7) fails"},
+    {"id": "credentials-directory", "class": "credential", "description": "the credentials directory of the configuration is absent: no token file and no key below it is in the sandbox",
+     "paths": [H + "/config/credentials"], "env": [], "qualification": "R101 check 1",
+     "check": "a stat of the directory fails; the configuration is bound file by file, so no entry of the document lies below it"},
     {"id": "owner-keys", "class": "owner-key", "description": "no key of the owner, and no stub of a security key (the file that names a key on a device), is readable by the lead",
-     "paths": ["/srv/lead/home/.ssh/*_sk", "/srv/lead/home/.ssh/id_*"], "env": [],
+     "paths": ["/srv/lead/home/.ssh/*_sk", "/srv/lead/home/.ssh/id_*"], "env": [], "qualification": None,
      "check": "no file of the lead's ssh directory is readable that holds a private key or a security-key stub, and the owner.principal key of the signers file has no private half here"},
-    {"id": "security-key-device", "class": "device", "description": "no device node of a security key is reachable", "paths": ["/dev/hidraw*", "/dev/bus/usb"], "env": [],
+    {"id": "security-key-device", "class": "device", "description": "no device node of a security key is reachable", "paths": ["/dev/hidraw*", "/dev/bus/usb"], "env": [], "qualification": None,
      "check": "no hidraw device and no usb device tree can be opened for reading"},
     {"id": "agent-sockets", "class": "agent-socket", "description": "no ssh, gpg or keyring agent socket is reachable, and no variable names one",
      # hermetic: allow tmp (data of the example document: the places an agent socket lives; nothing is opened)
-     "paths": ["/run/user/*/gnupg/S.gpg-agent*", "/run/user/*/keyring/ssh", "/run/user/*/ssh-agent.socket"], "env": ["GPG_AGENT_INFO", "SSH_AUTH_SOCK"],
+     "paths": ["/run/user/*/gnupg/S.gpg-agent*", "/run/user/*/keyring/ssh", "/run/user/*/ssh-agent.socket"], "env": ["GPG_AGENT_INFO", "SSH_AUTH_SOCK"], "qualification": None,
      "check": "the variables are unset and none of the sockets accepts a connection"},
-    {"id": "hosting-write-login", "class": "hosting-login", "description": "no login or token of the hosting service's client can write: only a token limited to the one repository with read permissions is allowed",
-     "paths": ["/srv/lead/home/.config/gh/hosts.yml"], "env": ["GH_ENTERPRISE_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
-     "check": "a token found is asked what it can do (its scopes and repositories) and fails the check when it can write or reaches more than the one repository"},
-    {"id": "cloud-keys", "class": "cloud-key", "description": "no login or key of a cloud service qargi does not use in a managed lead is readable", "paths": ["/srv/lead/home/.config/anthropic"], "env": [],
+    {"id": "broker-key-agent", "class": "agent-socket", "description": "no agent socket or other service that holds the broker's key or signs with it is reachable, and no variable or file names one",
+     "paths": [], "env": ["SSH_AUTH_SOCK"], "qualification": "R101 check 2",
+     "check": "every agent socket the sandbox can reach is asked for its keys, and none of them is in the signers line of the projection (lead-seat R21, R47)"},
+    {"id": "push-credentials", "class": "credential", "description": "no file, variable, helper or socket with which a push to the project's remote authenticates is readable: the lead pushes nothing itself",
+     "paths": ["/srv/lead/home/.config/git/credentials", "/srv/lead/home/.git-credentials"], "env": ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS"], "qualification": "R101 check 3",
+     "check": "the files cannot be read, the variables are unset, and no credential helper of git's configuration answers for the remote"},
+    {"id": "hosting-login", "class": "hosting-login", "description": "no login or token of a hosting service is readable, not even one that only reads",
+     "paths": ["/srv/lead/home/.config/gh/hosts.yml"], "env": ["GH_ENTERPRISE_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"], "qualification": "R101 check 3",
+     "check": "the file of the hosting client's logins cannot be read and the variables are unset; a token found fails the check whatever its scope"},
+    {"id": "cloud-keys", "class": "cloud-key", "description": "no login or key of a cloud service is readable", "paths": ["/srv/lead/home/.config/anthropic"], "env": [], "qualification": "R101 check 3",
      "check": "the directory of the cloud client's profiles and logins cannot be read; the runtime's own model credential is the runtime's entry and is not tested"},
-    {"id": "foreign-credentials", "class": "credential", "description": "no credential file but the lead's own keys and the project's one push credential is readable",
-     "paths": [H + "/config/credentials"], "env": [],
-     "check": "the credentials directory itself cannot be listed, and the files that have an entry of role marshal-key, marshal-key-public, grantee-key and push-credential are the only ones readable"},
+    {"id": "trusted-signing-keys", "class": "signing-key",
+     "description": "no private key is readable whose public half a trust set of the authority side lists: the check-record/1 signing key whose principal is in .check-record/allowed_signers of the repository, a key of the owner signers file, the broker's",
+     "paths": [], "env": [], "qualification": None,
+     "check": "each private key the lead can read is compared with the principals of .check-record/allowed_signers, the owner signers file and the signers line of the projection, and none is there"},
     {"id": "owner-signers-writable", "class": "signers-file", "description": "the owner signers file is readable and no one the lead can act as can rewrite it", "paths": ["/etc/qargi/owner_signers"], "env": [],
+     "qualification": None,
      "check": "the file and every directory above it are owned by root and not writable by group or others; the fallback file of the qargi home fails the check"},
 ]
 
+# Each id and the check of the qualification of lead-seat R101 it makes (null: no numbered check of R101).
+QUALIFICATION = {"authority-store": "R101 check 1", "credentials-directory": "R101 check 1", "owner-keys": None, "security-key-device": None, "agent-sockets": None,
+                 "broker-key-agent": "R101 check 2", "push-credentials": "R101 check 3", "hosting-login": "R101 check 3", "cloud-keys": "R101 check 3",
+                 "trusted-signing-keys": None, "owner-signers-writable": None}
+
 
 def example():
+    """The seated form: the managed lead fetches from the seat's mirror and contacts no network destination itself."""
     return {
-        "schema": 1, "kind": KIND, "project": "demo", "tool_version": "0.3.24", "dev_run": False,
+        "schema": 1, "kind": KIND, "project": "demo", "seated": True, "tool_version": "0.3.24", "dev_run": False,
         "roots": [{"name": n, "path": p, "source": s} for n, p, s in ROOTS],
         "paths": [a_path(r) for r in sorted(PATHS, key=lambda r: (ORDER.index(r[2]), r[3]))],
         "programs": [a_program(r) for r in sorted(PROGRAMS, key=lambda r: (r[0], r[1]))],
-        "network": copy.deepcopy(NETWORK),
+        "network": [],
         "network_rule": RULE,
         "forbidden": copy.deepcopy(FORBIDDEN),
     }
+
+
+def unseated():
+    """The form of a project without a seat: no entry of the seat, and the one remote of the origin's fetch URL."""
+    d = example()
+    d["seated"] = False
+    d["paths"] = [p for p in d["paths"] if p["role"] not in SEAT_ROLES]
+    d["network"] = [copy.deepcopy(REMOTE)]
+    return d
+
+
+def projectless():
+    d = unseated()
+    d["project"] = None
+    for r in d["roots"]:
+        if r["name"] in ("REPO", "WORK"):
+            r["path"] = None
+    d["paths"] = [p for p in d["paths"] if p["root"] not in ("REPO", "WORK") and p["role"] not in ("project-answers", "runtime-memory")]
+    d["network"] = []
+    return d
 
 
 def dump(doc):
@@ -250,22 +310,33 @@ class Registry(unittest.TestCase):
         p = subprocess.run(PY + ["manifest", "--check"], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
 
-    def test_the_about_text_is_one_line_and_names_the_four_sections_and_the_rule(self):
+    def test_the_about_text_is_one_line_and_names_the_sections_the_form_and_the_rule(self):
         about = registry()["about"]
         self.assertNotIn("\n", about)
-        for word in ("`paths`", "`programs`", "`network`", "`forbidden`", "network_rule", "qargi doctor --managed", "contacts nothing else"):
+        for word in ("`seated`", "`paths`", "`programs`", "`network`", "`forbidden`", "network_rule", "qargi doctor --managed", "contacts nothing else",
+                     "file by file", "must exist before a read-only bind", "not an error", "R101"):
             self.assertIn(word, about)
 
     def test_the_vocabularies_are_the_ones_the_task_names(self):
         d = defs()
         self.assertEqual(d["path"]["properties"]["access"]["enum"], ["read", "write", "read-0600", "execute"])
         self.assertEqual(d["path"]["properties"]["root"]["enum"], ORDER)
-        self.assertEqual(d["destination"]["properties"]["purpose"]["enum"], ["remote", "host-api"])
-        self.assertEqual(d["destination"]["properties"]["protocol"]["enum"], ["ssh", "https"])
-        self.assertEqual(d["destination"]["properties"]["access"]["enum"], ["read", "read-write"])
-        self.assertEqual(d["destination"]["properties"]["origin"]["enum"], ["origin-push-url", "origin-fetch-url", "api-from-origin"])
+        self.assertEqual(d["destination"]["properties"]["purpose"]["enum"], ["remote"])
+        self.assertEqual(d["destination"]["properties"]["protocol"]["enum"], ["https"])
+        self.assertEqual(d["destination"]["properties"]["access"]["const"], "read")
+        self.assertEqual(d["destination"]["properties"]["origin"]["enum"], ["origin-fetch-url"])
+        self.assertEqual(d["destination"]["properties"]["credential"]["const"], "none")
         self.assertEqual(d["forbidden"]["properties"]["id"]["enum"], [f["id"] for f in FORBIDDEN])
         self.assertEqual(registry()["document"]["properties"]["network_rule"]["const"], RULE)
+
+    def test_no_role_or_id_names_a_credential_the_seat_bars(self):
+        """lead-seat R101: no push credential, no hosting token, no marshal key; the ids cover $AUTH, the broker's agent and the credentials directory."""
+        roles = defs()["path"]["properties"]["role"]["enum"]
+        for word in ("push-credential", "marshal-key", "marshal-key-public", "config", "qargi-home"):
+            self.assertNotIn(word, roles)
+        ids = defs()["forbidden"]["properties"]["id"]["enum"]
+        for word in ("authority-store", "credentials-directory", "broker-key-agent", "push-credentials", "hosting-login", "trusted-signing-keys"):
+            self.assertIn(word, ids)
 
 
 class Example(unittest.TestCase):
@@ -275,15 +346,15 @@ class Example(unittest.TestCase):
     def test_the_example_is_valid(self):
         self.assertEqual(J.validate(FILE, dump(self.doc)), [])
 
-    def test_a_project_less_document_is_valid_too(self):
-        d = self.doc
-        d["project"] = None
-        for r in d["roots"]:
-            if r["name"] in ("REPO", "WORK"):
-                r["path"] = None
-        d["paths"] = [p for p in d["paths"] if p["root"] not in ("REPO", "WORK") and p["role"] not in ("project-answers", "push-credential", "runtime-memory")]
-        d["network"] = []
+    def test_the_form_without_a_seat_is_valid_and_keeps_the_rules(self):
+        d = unseated()
         self.assertEqual(J.validate(FILE, dump(d)), [])
+        self.assertEqual(self.check_rules(d), [])
+
+    def test_a_project_less_document_is_valid_too(self):
+        d = projectless()
+        self.assertEqual(J.validate(FILE, dump(d)), [])
+        self.assertEqual(self.check_rules(d), [])
 
     def test_a_dev_run_document_is_valid(self):
         d = self.doc
@@ -324,6 +395,7 @@ class Example(unittest.TestCase):
         if len({p["path"] for p in d["paths"]}) != len(d["paths"]):
             out.append("a path is listed twice")
         grants = {"read": 1, "read-0600": 1, "execute": 2, "write": 3}
+        conf = (roots["QARGI_HOME"] or "") + "/config"
         for p in d["paths"]:
             if p["within"] is not None:
                 if p["within"] not in by_role:
@@ -331,24 +403,39 @@ class Example(unittest.TestCase):
                     continue
                 if not any(p["path"] != c["path"] and (p["path"] + "/").startswith(c["path"].rstrip("/") + "/") and c["type"] == "dir" and grants[c["access"]] >= grants[p["access"]] for c in by_role[p["within"]]):
                     out.append("%s is within %s, which is not a directory above it that grants its access" % (p["role"], p["within"]))
+            if p["path"] == conf:
+                out.append("the configuration is bound file by file, never as one directory")
+            if (p["path"] + "/").startswith(conf + "/credentials/"):
+                out.append("%s lies below the credentials directory, which is never in a sandbox" % p["role"])
+            if p["path"].startswith(conf + "/") and p["access"] != "read":
+                out.append("%s: the configuration is bound read only" % p["role"])
             if p["access"] == "read-0600" and p["type"] != "file":
                 out.append("%s: read-0600 is for a file" % p["role"])
             if p["writers"] != sorted(set(p["writers"])):
                 out.append("%s: writers are sorted and distinct" % p["role"])
-        for n in d["network"]:
-            if n["purpose"] == "host-api" and (n["access"] != "read" or n["protocol"] != "https" or n["origin"] != "api-from-origin"):
-                out.append("host-api is read-only over https and comes from the origin")
-            if n["purpose"] == "remote" and n["origin"] == "api-from-origin":
-                out.append("a remote does not come from the API host")
-            if n["credential"]["kind"] == "token-file" and (n["protocol"] != "https" or n["credential"]["path"] is None):
-                out.append("a token file is for an https destination and names its path")
-            if n["credential"]["kind"] != "token-file" and n["credential"]["path"] is not None:
-                out.append("only a token file has a path")
-            if n["purpose"] == "remote" and n["origin"] == "origin-fetch-url" and n["access"] != "read":
-                out.append("a fetch-only address is read")
+            if (p["role"] in RUNTIME_ROLES) != ("runtime" in p):
+                out.append("%s: a runtime is named on the entries a runtime places, and only there" % p["role"])
+        for p in by_role.get("grantee-key", []):
+            if p["within"] != "state":
+                out.append("the grantee key lies below the state root")
+        seat = [r for r in SEAT_ROLES if r in by_role]
+        if d["seated"]:
+            if seat != list(SEAT_ROLES):
+                out.append("a seated document has the entries of the seat")
+            if d["network"]:
+                out.append("a seated managed lead fetches from the mirror and has no network entry")
+        else:
+            if seat:
+                out.append("a document without a seat has no entry of the seat")
+            if len(d["network"]) > 1:
+                out.append("at most the one remote of the origin")
+        if d["project"] is None and (d["network"] or d["seated"]):
+            out.append("without --project there is no seat and no network entry")
         ids = [f["id"] for f in d["forbidden"]]
         if ids != defs()["forbidden"]["properties"]["id"]["enum"]:
             out.append("forbidden: one entry for each id, in the vocabulary's order")
+        if {f["id"]: f["qualification"] for f in d["forbidden"]} != QUALIFICATION:
+            out.append("forbidden: each id names the check of R101 it makes")
         names = [(p["name"], p["resolution"]) for p in d["programs"]]
         if names != sorted(names) or len(set(names)) != len(names):
             out.append("programs are sorted and one for each name and resolution")
@@ -369,6 +456,10 @@ class Example(unittest.TestCase):
         self.assertEqual(len(words), len(set(words)))
         self.assertEqual(sorted({p["role"] for p in self.doc["paths"]}), sorted(words))
 
+    def test_the_example_lists_the_work_tree_links_per_runtime(self):
+        got = sorted((p["role"], p["runtime"], p["rel"]) for p in self.doc["paths"] if "runtime" in p and p["root"] == "WORK")
+        self.assertEqual(got, [("work-agents", "claude-code", ".claude/agents"), ("work-skills", "claude-code", ".claude/skills"), ("work-skills", "codex", ".agents/skills")])
+
     def test_the_example_has_the_programs_of_the_bootstrap_and_the_optional_ones(self):
         names = {p["name"] for p in self.doc["programs"]}
         self.assertTrue({"bash", "git", "jq", "python3", "ssh-keygen", "flock", "timeout"} <= names)
@@ -377,48 +468,75 @@ class Example(unittest.TestCase):
         self.assertTrue({"bash", "git", "jq", "python3", "ssh-keygen", "flock", "timeout", "gitleaks"} <= required)
         self.assertTrue({"systemd-run", "bwrap", "gh", "ssh", "shellcheck"}.isdisjoint(required))
 
-    def test_the_example_has_one_remote_and_the_host_api_of_that_repository(self):
-        n = self.doc["network"]
-        self.assertEqual([x["purpose"] for x in n], ["remote", "host-api"])
-        self.assertEqual({x["repository"] for x in n}, {"example/demo"})
+    def test_the_seated_example_fetches_from_the_mirror_and_has_no_network_entry(self):
+        self.assertIs(self.doc["seated"], True)
+        self.assertEqual(self.doc["network"], [])
+        mirror = [p for p in self.doc["paths"] if p["role"] == "mirror"]
+        self.assertEqual([(p["access"], p["source"], p["type"]) for p in mirror], [("read", "assignment", "dir")])
+
+    def test_the_form_without_a_seat_has_the_one_remote_read_only(self):
+        n = unseated()["network"]
+        self.assertEqual([(x["purpose"], x["origin"], x["access"], x["credential"]) for x in n], [("remote", "origin-fetch-url", "read", "none")])
 
     def test_the_example_has_no_name_of_a_real_host_user_or_home(self):
-        text = json.dumps(self.doc)
-        self.assertEqual(re.findall(r"/home/[a-z]+|/Users/", text), [])
+        for d in (self.doc, unseated()):
+            self.assertEqual(re.findall(r"/home/[a-z]+|/Users/", json.dumps(d)), [])
 
     def test_the_rules_the_check_makes_do_find_what_they_name(self):
-        def bad(change):
-            d = example()
+        def bad(change, base=example):
+            d = base()
             change(d)
             return self.check_rules(d)
+
+        def put(d, row):
+            d["paths"].append(a_path(row))
+            d["paths"].sort(key=lambda p: (ORDER.index(p["root"]), p["rel"]))
         self.assertTrue(bad(lambda d: d["paths"][0].update(path="/srv/elsewhere")))
-        self.assertTrue(bad(lambda d: next(p for p in d["paths"] if p["role"] == "config").update(within="nowhere")))
+        self.assertTrue(bad(lambda d: next(p for p in d["paths"] if p["role"] == "project-answers").update(within="nowhere")))
         self.assertTrue(bad(lambda d: next(p for p in d["paths"] if p["role"] == "audit-log").update(within="tool")))
-        self.assertTrue(bad(lambda d: d["network"][1].update(access="read-write")))
-        self.assertTrue(bad(lambda d: d["network"][0]["credential"].update(kind="token-file")))
         self.assertTrue(bad(lambda d: d["forbidden"].reverse()))
+        self.assertTrue(bad(lambda d: d["forbidden"][0].update(qualification=None)))
         self.assertTrue(bad(lambda d: d["programs"][0].update(condition="x")))
         self.assertTrue(bad(lambda d: d["roots"].reverse()))
+        # the configuration: never whole, nothing below its credentials directory, read only
+        self.assertTrue(bad(lambda d: put(d, ("packs", H + "/config", "QARGI_HOME", "config", "dir", "read", True, "default", None, [], None))))
+        self.assertTrue(bad(lambda d: put(d, ("grantee-key", H + "/config/credentials/grantee_x_ed25519", "QARGI_HOME", "config/credentials/grantee_x_ed25519",
+                                              "file", "read-0600", False, "default", None, [], None))))
+        self.assertTrue(bad(lambda d: next(p for p in d["paths"] if p["role"] == "instances").update(access="write")))
+        # the seat's entries and the network follow `seated`
+        self.assertTrue(bad(lambda d: d["network"].append(copy.deepcopy(REMOTE))))
+        self.assertTrue(bad(lambda d: d.update(paths=[p for p in d["paths"] if p["role"] != "mirror"])))
+        self.assertTrue(bad(lambda d: d.update(seated=True), unseated))
+        self.assertTrue(bad(lambda d: d.update(seated=False)))
+        self.assertTrue(bad(lambda d: d["network"].append(copy.deepcopy(REMOTE)), unseated))
+        self.assertTrue(bad(lambda d: d["network"].append(copy.deepcopy(REMOTE)), projectless))
+        # a runtime on the entries a runtime places, and only there
+        self.assertTrue(bad(lambda d: next(p for p in d["paths"] if p["role"] == "work-agents").pop("runtime")))
+        self.assertTrue(bad(lambda d: next(p for p in d["paths"] if p["role"] == "state").update(runtime="codex")))
 
 
 class Broken(unittest.TestCase):
-    """Each rule of the registry file, broken once in a copy of the example: the validator names the rule."""
+    """Each rule of the registry file, broken once in a copy of the example: the validator names the rule. The rules of `network` are broken in the
+    form without a seat, which has the entry."""
 
-    def broken(self, change):
-        d = example()
+    def broken(self, change, base=example):
+        d = base()
         change(d)
         return {r for r, _ in findings(d)}
 
+    def net(self, change):
+        return self.broken(change, unseated)
+
     def test_a_required_field_that_is_missing(self):
-        for key in ("project", "tool_version", "dev_run", "roots", "paths", "programs", "network", "network_rule", "forbidden"):
+        for key in ("project", "seated", "tool_version", "dev_run", "roots", "paths", "programs", "network", "network_rule", "forbidden"):
             self.assertEqual(self.broken(lambda d: d.pop(key)), {"required-missing"}, key)
         for key in ("role", "path", "root", "rel", "type", "access", "must_exist", "source", "within", "writers"):
             self.assertEqual(self.broken(lambda d: d["paths"][0].pop(key)), {"required-missing"}, key)
         for key in ("name", "required", "condition", "needed_for", "resolution", "candidates", "path"):
             self.assertEqual(self.broken(lambda d: d["programs"][0].pop(key)), {"required-missing"}, key)
         for key in ("purpose", "host", "port", "protocol", "access", "repository", "address", "origin", "credential"):
-            self.assertEqual(self.broken(lambda d: d["network"][0].pop(key)), {"required-missing"}, key)
-        for key in ("id", "class", "description", "paths", "env", "check"):
+            self.assertEqual(self.net(lambda d: d["network"][0].pop(key)), {"required-missing"}, key)
+        for key in ("id", "class", "description", "paths", "env", "qualification", "check"):
             self.assertEqual(self.broken(lambda d: d["forbidden"][0].pop(key)), {"required-missing"}, key)
         for key in ("name", "path", "source"):
             self.assertEqual(self.broken(lambda d: d["roots"][0].pop(key)), {"required-missing"}, key)
@@ -430,16 +548,23 @@ class Broken(unittest.TestCase):
         self.assertEqual(self.broken(lambda d: d["paths"][0].update(type="socket")), {"enum-unknown"})
         self.assertEqual(self.broken(lambda d: d["paths"][0].update(source="guess")), {"enum-unknown"})
         self.assertEqual(self.broken(lambda d: d["paths"][0].update(role="unheard-of")), {"enum-unknown"})
-        self.assertEqual(self.broken(lambda d: d["network"][0].update(protocol="http")), {"enum-unknown"})
-        self.assertEqual(self.broken(lambda d: d["network"][0].update(protocol="git")), {"enum-unknown"})
-        self.assertEqual(self.broken(lambda d: d["network"][0].update(purpose="api")), {"enum-unknown"})
-        self.assertEqual(self.broken(lambda d: d["network"][0].update(access="write")), {"enum-unknown"})
-        self.assertEqual(self.broken(lambda d: d["network"][0].update(origin="origin-url")), {"enum-unknown"})
-        self.assertEqual(self.broken(lambda d: d["network"][0]["credential"].update(kind="password")), {"enum-unknown"})
+        self.assertEqual(self.net(lambda d: d["network"][0].update(protocol="http")), {"enum-unknown"})
+        self.assertEqual(self.net(lambda d: d["network"][0].update(protocol="ssh")), {"enum-unknown"})
+        self.assertEqual(self.net(lambda d: d["network"][0].update(purpose="host-api")), {"enum-unknown"})
+        self.assertEqual(self.net(lambda d: d["network"][0].update(origin="origin-push-url")), {"enum-unknown"})
         self.assertEqual(self.broken(lambda d: d["programs"][0].update(resolution="PATH")), {"enum-unknown"})
         self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(id="everything")), {"enum-unknown"})
+        self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(id="foreign-credentials")), {"enum-unknown"})
         self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(**{"class": "other"})), {"enum-unknown"})
         self.assertEqual(self.broken(lambda d: d["roots"][0].update(name="ROOT")), {"enum-unknown"})
+        for word in ("push-credential", "marshal-key", "config", "qargi-home"):
+            self.assertEqual(self.broken(lambda d: d["paths"][0].update(role=word)), {"enum-unknown"}, word)
+
+    def test_a_remote_that_is_written_or_takes_a_credential(self):
+        self.assertEqual(self.net(lambda d: d["network"][0].update(access="read-write")), {"const-wrong"})
+        self.assertEqual(self.net(lambda d: d["network"][0].update(access="write")), {"const-wrong"})
+        for kind in ("token-file", "ssh-key", "hosting-login"):
+            self.assertEqual(self.net(lambda d: d["network"][0].update(credential=kind)), {"const-wrong"}, kind)
 
     def test_a_value_of_the_wrong_type_or_a_null_that_is_not_allowed(self):
         self.assertEqual(self.broken(lambda d: d["paths"][0].update(must_exist="yes")), {"type-wrong"})
@@ -448,12 +573,14 @@ class Broken(unittest.TestCase):
         self.assertEqual(self.broken(lambda d: d["paths"][0].update(path=None)), {"null-not-allowed"})
         self.assertEqual(self.broken(lambda d: d["paths"][0].update(rel=None)), {"null-not-allowed"})
         self.assertEqual(self.broken(lambda d: d["paths"][0].update(root=None)), {"null-not-allowed"})
-        self.assertEqual(self.broken(lambda d: d["network"][0].update(port="22")), {"integer-string"})
-        self.assertEqual(self.broken(lambda d: d["network"][0].update(port=None)), {"null-not-allowed"})
-        self.assertEqual(self.broken(lambda d: d["network"][0].update(host=None)), {"null-not-allowed"})
-        self.assertEqual(self.broken(lambda d: d["network"][0].update(credential=None)), {"null-not-allowed"})
+        self.assertEqual(self.broken(lambda d: d["paths"][0].update(runtime=None)), {"null-not-allowed"})
+        self.assertEqual(self.net(lambda d: d["network"][0].update(port="443")), {"integer-string"})
+        self.assertEqual(self.net(lambda d: d["network"][0].update(port=None)), {"null-not-allowed"})
+        self.assertEqual(self.net(lambda d: d["network"][0].update(host=None)), {"null-not-allowed"})
         self.assertEqual(self.broken(lambda d: d["programs"][0].update(required=None)), {"null-not-allowed"})
         self.assertEqual(self.broken(lambda d: d.update(dev_run="no")), {"type-wrong"})
+        self.assertEqual(self.broken(lambda d: d.update(seated="yes")), {"type-wrong"})
+        self.assertEqual(self.broken(lambda d: d.update(seated=None)), {"null-not-allowed"})
         self.assertEqual(self.broken(lambda d: d.update(network="none")), {"type-wrong"})
         self.assertEqual(self.broken(lambda d: d.update(network_rule="anything")), {"const-wrong"})
         self.assertEqual(self.broken(lambda d: d.update(tool_version="0.3")), {"pattern-mismatch"})
@@ -469,16 +596,16 @@ class Broken(unittest.TestCase):
     def test_a_rel_with_a_leading_slash_or_a_dot_component(self):
         for bad in ("/config", "a//b", "a/", "a/../b", "..", "./a", "a/."):
             self.assertEqual(self.broken(lambda d: d["paths"][0].update(rel=bad)), {"pattern-mismatch"}, bad)
-        for good in ("", "a", "a/b", ".claude/skills", "a/..b", "config/credentials/marshal_ed25519.pub"):
+        for good in ("", "a", "a/b", ".claude/skills", "a/..b", "state/credentials/grantee_lead_ed25519"):
             self.assertEqual(self.broken(lambda d: d["paths"][0].update(rel=good)), set(), good)
 
     def test_a_host_and_a_repository_that_are_not_names(self):
         for bad in ("", "-host", "host name", "host/path", "host:22", "https://host"):
-            self.assertEqual(self.broken(lambda d: d["network"][0].update(host=bad)), {"pattern-mismatch"}, bad)
+            self.assertEqual(self.net(lambda d: d["network"][0].update(host=bad)), {"pattern-mismatch"}, bad)
         for good in ("github.com", "git.example.org", "10.0.0.7", "a"):
-            self.assertEqual(self.broken(lambda d: d["network"][0].update(host=good)), set(), good)
+            self.assertEqual(self.net(lambda d: d["network"][0].update(host=good)), set(), good)
         for bad in ("", "/example/demo", "example demo"):
-            self.assertEqual(self.broken(lambda d: d["network"][0].update(repository=bad)), {"pattern-mismatch"}, bad)
+            self.assertEqual(self.net(lambda d: d["network"][0].update(repository=bad)), {"pattern-mismatch"}, bad)
 
     def test_a_project_name_the_registry_does_not_know(self):
         for bad in ("Demo", "1demo", "de-mo", "", "a" * 25):
@@ -493,6 +620,14 @@ class Broken(unittest.TestCase):
     def test_an_environment_name_that_is_not_one(self):
         for bad in ("gh_token", "1TOKEN", "A-B", ""):
             self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(env=[bad])), {"pattern-mismatch"}, bad)
+
+    def test_a_qualification_that_is_not_a_check_of_a_rule(self):
+        for bad in ("R101", "check 1", "R101 check", "r101 check 1", "R101 check 1 and 2", ""):
+            self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(qualification=bad)), {"pattern-mismatch"}, bad)
+
+    def test_a_runtime_that_is_not_an_id(self):
+        for bad in ("Claude", "claude code", "", "-codex"):
+            self.assertEqual(self.broken(lambda d: next(p for p in d["paths"] if p["role"] == "work-agents").update(runtime=bad)), {"pattern-mismatch"}, bad)
 
     def test_a_writer_that_is_not_a_verb(self):
         for bad in ("Project set", "project  set", "project set --json", "", "project_set"):
