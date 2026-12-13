@@ -13,7 +13,8 @@ the owner's ruling of 2026-12-13 on what a managed lead's sandbox holds and how 
 It also takes in the leads' design agreement on the reads from the hosting service (O19), the
 relay's codes and checks and how a verb tells a fresh result from an old one.
 This revision takes in the fixes from the review of revision 6 (R88 and R104 to R108)
-and its second round (R32, R104 and R106 to R108).
+and its second round (R32, R104 and R106 to R108), including the follow-up on push result
+retention (R106).
 [Trace to the review](#trace-to-the-review) maps each of them to its rules.
 
 How to read it:
@@ -166,8 +167,8 @@ inside the state root (R91). Beside the projects it holds `$AUTH/audit-host.log`
 `$AUTH/credentials/broker_ed25519` and `$AUTH/signers`. The names `$AUTH/<project>/delegations/` and
 `$AUTH/<project>/dormancy.json` are reserved and not created. The store has no file for a
 `caretaker-request` envelope: `broker intake` keeps no copy of it (R32). Nor has it one for a
-`push-request` envelope (R105), and the results of the relay (R106) lie below the projection
-directory, not here. `<tx>` has the form
+`push-request` envelope or a `push-ack` envelope (R105). The results of the relay (R106) lie below
+the projection directory. `<tx>` has the form
 `tx-<UTC time>-<four hex digits>`, and `<k>` is the number of a compared read-back, 1 to 3 (R39).
 Refusal: none.
 
@@ -233,12 +234,12 @@ Refusal: none.
 **R18** (record form). Every record of this page is a UTF-8 JSON object with no float, no control
 character in a string and no field this page does not name, but for the reserved fields (R22) and
 the fields of the content of a `state` envelope, which O10 leaves open; the content of a
-`caretaker-request` envelope is a record of the two fields that R75 names, and that of a
-`push-request` envelope the record of R105. A closed list accepts only its values. Size limits:
-assignment, fence and caretaker request 8 KiB, spool state 16 KiB, push request 16 KiB, read-back
-64 KiB, note text 16 KiB. Refusal: `content-too-large` for a record over its limit,
-`assignment-invalid` for an assignment and `content-invalid` for any other record that breaks the
-form; all exit 1, and the store is unchanged.
+`caretaker-request` envelope is a record of the two fields that R75 names. R105 gives the records
+for `push-request` and `push-ack`. A closed list accepts only its values. Size limits:
+assignment, fence and caretaker request 8 KiB, spool state 16 KiB, push request 16 KiB, push
+acknowledgement 1 KiB, read-back 64 KiB, note text 16 KiB. Refusal: `content-too-large` for a
+record over its limit, `assignment-invalid` for an assignment and `content-invalid` for any other
+record that breaks the form. All exit 1, and the store is unchanged.
 
 **R19** (assignment). The supervising layer writes `<assignment_dir>/<project>.json` and passes the
 same record through the door:
@@ -355,10 +356,10 @@ none.
 **R32** (spool envelope) `[OPEN O10]`. A lead hands content to the authority side by writing it to a
 spool below its `$STATE`, with one of the verbs of R96 or R104. The content is preceded by one line
 `{"schema": "qargi.spool/1", "project", "epoch", "tx", "kind", "sha256", "bytes"}`, with `kind` one
-of `state`, `readback`, `caretaker-request`, `push-request`. Every field is mandatory: none is
+of `state`, `readback`, `caretaker-request`, `push-request`, `push-ack`. Every field is mandatory: none is
 missing, null or empty. The verb that writes the envelope takes `project`, `epoch` and `tx` from the
 projection that is bound into the sandbox (R21), never from an option or a variable; `tx` is the
-open transfer's or, for a `caretaker-request` and a `push-request`, which are written while no
+open transfer's or, for a `caretaker-request`, `push-request` or `push-ack`, which are written while no
 transfer is open, the last completed one (R11).
 The supervising layer collects the envelope. For a `push-request` its relay first checks for a
 final result under the lock of R106 and tries to recover any lost result before intake (R108).
@@ -369,23 +370,24 @@ the envelope of the open transfer only, and no envelope that an earlier transfer
 an aborted one for example, is taken (R35, R39, R96). Intake stores the content of a `state` and of
 a `readback` envelope (R9) and keeps no copy of a `caretaker-request`: it checks the envelope and
 appends its audit line (R15), nothing else changes, and the supervising layer, which collected the
-envelope, holds the content. Intake does the same for a `push-request`, keeps no copy of it either,
-and takes it only while the seat is `held` by a lead (R108); the relay then acts on the content. A
+envelope, holds the content. Intake does the same for a `push-request` or `push-ack`, keeps no copy
+of either and takes them only while the seat is `held` by a lead. The relay acts on the request
+(R108). The layer uses the acknowledgement only for retention (R106). A
 `readback` content names the same transfer as its envelope: its `transfer_id` is the envelope's
 `tx` (R48). The content of a `state` envelope may be empty (`bytes`
 is 0) or is one JSON object; it is lead-stated and its fields are open (O10), so until that is
 decided it is held to the form of R18 and to no field list. The content of a `caretaker-request` is
-the record of R75, with its two fields, and the content of a `push-request` is the record of R105.
+the record of R75, with its two fields. R105 gives the content of `push-request` and `push-ack`.
 Refusal: `content-too-large` over the limit of its kind (R18), `content-invalid` for a malformed
 envelope (a `readback` whose `transfer_id` is not the envelope's `tx` among them), a digest or
 length that does not match, or a `project`, `epoch` or `tx` other than the seat record's; exit 1.
-Intake also refuses a `push-request` with `content-invalid`, exit 1, when the seat is not
+Intake also refuses a `push-request` or `push-ack` with `content-invalid`, exit 1, when the seat is not
 `held` by a lead.
 
 **R96** (the spool-writing verbs). Three lead-side verbs write only a spool envelope (R32), each of
 one kind, and change nothing else: no record of the project, no run, nothing in the repository.
-The verbs of R104 write an envelope too, of kind `push-request`, as one step of their work; they
-are not verbs of this rule and pass where `lead-write` passes.
+The verbs of R104 write a `push-request` and, when they end its intent, a `push-ack` (R105).
+They are not verbs of this rule and pass where `lead-write` passes.
 
 | Verb | Kind | Run by | Passes |
 | --- | --- | --- | --- |
@@ -983,7 +985,8 @@ refused (R59 to R63). Refusal: the gate's code, exit 77; a verb of the last row 
 `qargi host` is refused as R27 and R76 say; a lead-side verb that pushes or calls a hosting service
 on a seated project is a defect.
 
-**R105** (the push request). A spool envelope of R32 of kind `push-request`, at most 16 KiB (R18).
+**R105** (the push request and its acknowledgement). A push request is a spool envelope of R32
+of kind `push-request`, at most 16 KiB (R18).
 The envelope gives `project`, `epoch` and `tx`, taken from the bound projection and never from an
 option (R32). The content:
 
@@ -1013,10 +1016,22 @@ So a verb run again writes the same request, byte for byte, with the same `id`. 
 address and no remote name: the relay's key is for one repository. It has no force option, no
 approval words and no plan token. It carries no object: the relay fetches the objects of `new` from
 the clone into the mirror and pushes from the mirror (R108). Everything in it is lead-stated.
-Refusal: `content-too-large` over 16 KiB and `content-invalid` for a record that breaks this form,
-exit 1, at intake (R32).
 
-**R106** (the push result). The content parses if it is one JSON object. The relay recomputes
+When the verb ends the request's intent (exit 0, 1 or 3 in R107), it writes an acknowledgement
+to its spool, of kind `push-ack`, at most 1 KiB (R18). The supervising layer collects it like the
+request (R32).
+
+```json
+{"schema": "qargi.push-ack/1", "id": "<request id>", "project": "...", "epoch": 7, "at": "<UTC time>"}
+```
+
+`project` and `epoch` must match the envelope. `at` is the time of acknowledgement. The
+acknowledgement is lead-stated. It can shorten retention to the 7-day floor (R106) but can
+never extend retention.
+Refusal: `content-too-large` over the limit of either kind and `content-invalid` for a record
+that breaks its form, exit 1, at intake (R32).
+
+**R106** (the push result). The request content parses if it is one JSON object. The relay recomputes
 the `id` from that object (R105). If the content does not parse or the `id` does not match,
 the relay writes no result. The supervising layer logs either failure in its own log.
 For a parsed request with a matching id the relay looks up the result at
@@ -1056,12 +1071,19 @@ request are `content-too-large` and `content-invalid` (R32, R105). For `pushed` 
 The relay creates a temporary file exclusively in the result directory and flushes it to disk.
 It links the first result into place without replacing any file, then removes the temporary
 name. It may rename over a result only if it read that result as `unreachable` under the lock.
-All operations use the directory descriptor of R88. The supervising layer enforces a
-per-project size limit for push results, including intake refusals. It may remove a result
-under the same lock only after the request's intent ends (the verb reported 0, 1 or 3)
-or 7 days after `written_at`, whichever is later. An open intent keeps the result even
-after 7 days. The layer reserves room before processing a new id. At the limit it pauses
-new ids until space is available and continues to answer retries.
+All operations use the directory descriptor of R88.
+
+The supervising layer removes results under the same lock. A result is removable 7 days after
+`written_at` if the layer has collected a valid acknowledgement for its id (R105) or the
+project's seat epoch has advanced past the result's epoch. In every case the result is
+removable 30 days after `written_at` (the hard ceiling). After removal, if the verb reruns
+the same request, the layer collects it again and the relay settles it by the attempt-record
+recovery of R108. With no attempt record the relay starts at step 1 of R108.
+
+The layer enforces a per-project size limit for push results, including intake refusals.
+It reserves room before processing a new id. At the limit, if no held result is removable
+yet, the layer pauses new ids until space is available, reports the pause to the owner and
+continues to answer retries. The owner can intervene with `qargi host` as for exit 70 (R107).
 
 `checks` has the form of R49, with the ids `seat`, `policy`, `objects`, `lease`, `secret-scan`,
 `gate`, `grant` and `remote` and reasons from the table below. The list of relay codes is closed.
@@ -1639,7 +1661,7 @@ The leads agreed on the following details of the push by request. The owner's ru
 | # | Change | Rules |
 | --- | --- | --- |
 | 1 | Publish checks and signers atomically. Reject invalid, incomplete or stale evidence. | R104, R88, O19 decided |
-| 2 | Lock each id, retain results through the intent and for seven days, and record at most one failure with its check id. | R106 |
+| 2 | Lock each id and record at most one failure with its check id. Allow removal after 7 days with an acknowledgement or a later seat epoch, and after 30 days in all cases. | R106 |
 | 3 | Accept consistent final results on retry. Keep the intent on a defect. Compare the relay's time and run only for `unreachable`. | R107 |
 | 4 | Recover an attempted push before intake, scan from live remote tips and ask the broker about the seat before and after a push. | R108 |
 
