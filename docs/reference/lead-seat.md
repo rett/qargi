@@ -12,7 +12,8 @@ those that the review of revision 2 required and those that the review of revisi
 the owner's ruling of 2026-12-13 on what a managed lead's sandbox holds and how it pushes.
 It also takes in the leads' design agreement on the reads from the hosting service (O19), the
 relay's codes and checks and how a verb tells a fresh result from an old one.
-This revision takes in the fixes from the review of revision 6 (R88 and R104 to R108).
+This revision takes in the fixes from the review of revision 6 (R88 and R104 to R108)
+and its second round (R32, R104 and R106 to R108).
 [Trace to the review](#trace-to-the-review) maps each of them to its rules.
 
 How to read it:
@@ -360,7 +361,8 @@ projection that is bound into the sandbox (R21), never from an option or a varia
 open transfer's or, for a `caretaker-request` and a `push-request`, which are written while no
 transfer is open, the last completed one (R11).
 The supervising layer collects the envelope. For a `push-request` its relay first checks for a
-final result under the lock of R106. If work remains, the layer passes the envelope to
+final result under the lock of R106 and tries to recover any lost result before intake (R108).
+If work remains, the layer passes the envelope to
 `broker intake`, which takes it only when its `project`, `epoch` and `tx` are those of the
 seat record (R11). That is how S2 and S6 take
 the envelope of the open transfer only, and no envelope that an earlier transfer left in the spool,
@@ -377,6 +379,8 @@ the record of R75, with its two fields, and the content of a `push-request` is t
 Refusal: `content-too-large` over the limit of its kind (R18), `content-invalid` for a malformed
 envelope (a `readback` whose `transfer_id` is not the envelope's `tx` among them), a digest or
 length that does not match, or a `project`, `epoch` or `tx` other than the seat record's; exit 1.
+Intake also refuses a `push-request` with `content-invalid`, exit 1, when the seat is not
+`held` by a lead.
 
 **R96** (the spool-writing verbs). Three lead-side verbs write only a spool envelope (R32), each of
 one kind, and change nothing else: no record of the project, no run, nothing in the repository.
@@ -953,13 +957,18 @@ for commits that no longer head an open pull request.
 Missing means unknown. For either record a read or parse error, a wrong schema, a missing,
 ill-typed or unknown field, or an invalid or future `fetched_at` also means unknown. A checks
 record older than 15 minutes is unknown, and `owner-signers.json` older than 45 minutes is unknown.
-Invalid base64 or a `sha256` mismatch makes the signers copy unknown.
+Invalid base64 or a `sha256` mismatch makes the signers copy unknown. The reader shows an
+unknown `owner-signers.json` as unknown. It never uses the copy for trust.
 
 Checks are unknown if `commit` differs from the requested commit or the file name, the requested
 pull request is absent or not open, or `required` is absent or empty. Every required name must
 have exactly one entry in `checks`. A missing or ambiguous entry makes the checks unknown.
 Only completed, successful results for all required names count as a pass. The reader never
 treats unknown as a pass.
+
+An empty `required` list is unknown by design. A project with no required checks cannot use
+the checks record. Its release verbs keep their existing behaviour. The rules below for
+reading checks apply to projects with required checks.
 
 `release status` is the lead-side reader of pull request checks. On unknown it reports checks
 awaited and exits 4 (R66). There is no refusal code for unreadable checks. A lead-side preview
@@ -1009,7 +1018,8 @@ exit 1, at intake (R32).
 
 **R106** (the push result). The content parses if it is one JSON object. The relay recomputes
 the `id` from that object (R105). If the content does not parse or the `id` does not match,
-the relay writes no result. Otherwise it looks up the result at
+the relay writes no result. The supervising layer logs either failure in its own log.
+For a parsed request with a matching id the relay looks up the result at
 `<projection_dir>/<project>/push/<id>.json`. The project directory is the project of the
 collected spool, never a name taken from the envelope or content.
 
@@ -1039,24 +1049,30 @@ the push. It reads the existing result first. A final result ends the work immed
 on a retry after a seat change. `pushed` and `refused` are final. Only `unreachable` may be
 replaced. With no final result, the relay follows R108. If intake refuses, the relay writes
 `refused` with `code` `intake-refused` and intake's own refusal code in `detail`. Thus `detail`
-is one R70 code for `intake-refused` and null otherwise. For `pushed` and `unreachable`, `code`
-is null too.
+is one R70 code for `intake-refused` and null otherwise. The only intake codes for a push
+request are `content-too-large` and `content-invalid` (R32, R105). For `pushed` and
+`unreachable`, `code` is null too.
 
 The relay creates a temporary file exclusively in the result directory and flushes it to disk.
 It links the first result into place without replacing any file, then removes the temporary
 name. It may rename over a result only if it read that result as `unreachable` under the lock.
-All operations use the directory descriptor of R88. The supervising layer sets and enforces a
-finite retention period and a per-project size limit for push results, including intake refusals.
-It removes expired results under the same lock only after the request can no longer be retried.
-It reserves room before processing a new id. At the limit it pauses new ids until space is
-available and continues to answer retries.
+All operations use the directory descriptor of R88. The supervising layer enforces a
+per-project size limit for push results, including intake refusals. It may remove a result
+under the same lock only after the request's intent ends (the verb reported 0, 1 or 3)
+or 7 days after `written_at`, whichever is later. An open intent keeps the result even
+after 7 days. The layer reserves room before processing a new id. At the limit it pauses
+new ids until space is available and continues to answer retries.
 
 `checks` has the form of R49, with the ids `seat`, `policy`, `objects`, `lease`, `secret-scan`,
 `gate`, `grant` and `remote` and reasons from the table below. The list of relay codes is closed.
 A new code needs a revision of this page. For `refused`, the top-level `code` is the reason
-of the first failing check in R108 order. List only the checks made, with `reason` null for
-each success. An intake refusal carries no unchecked request data. Use an empty `refs` list
-and null for an invalid or missing `at` or `epoch`.
+of the first failing check in R108 order. The relay stops at the first failure, so `checks`
+holds at most one failure. List only the checks made, each check id at most once, with
+`reason` null for each success. List `remote` only after the relay has attempted the push.
+A failure in step 8 sets the entry for its code's check id to `ok: false` with that code
+as `reason`, replacing any earlier success. Thus `seat-moved` changes `seat` and
+`lease-stale` changes `lease`. An intake refusal carries no unchecked request data. Use an
+empty `refs` list and null for an invalid or missing `at` or `epoch`.
 
 | Relay code | Check id |
 | --- | --- |
@@ -1071,12 +1087,14 @@ and null for an invalid or missing `at` or `epoch`.
 | `objects-not-commit` | `objects` |
 | `policy-not-fast-forward` | `policy` |
 | `policy-develop-shape` | `policy` |
+| `secret-scan-found` | `secret-scan` |
 | `secret-scan-unavailable` | `secret-scan` |
 | `gate-no-pass` | `gate` |
 | `grant-refused` | `grant` |
 | `seat-moved` | `seat` |
 | `remote-rejected` | `remote` |
 
+A finding outside the allowlist gives `secret-scan-found`.
 A missing or skipped scan fails with `secret-scan-unavailable`. The result holds no approval text
 and no token (R78). Phase 1 does not sign it. No sandbox can write the projection directory (R102).
 Refusal: none.
@@ -1088,7 +1106,9 @@ one open file descriptor (R88), including that first read. A feature branch push
 request without waiting and keeps its exit status. `feature finish` and `push request` write
 the request and wait for a result in the projection directory for at most 10 minutes by default.
 
-The verb accepts `pushed` and `refused` whatever their `written_at`, including on a rerun.
+The verb checks the result against R106 before acting on it. A defect takes precedence
+over every result state. The verb accepts `pushed` and `refused` whatever their `written_at`,
+including on a rerun.
 The id already covers the intent's `at` (R105). Freshness applies only to `unreachable`.
 The verb accepts it only if there was no result before the write or the pair differs from
 the pair it noted. Otherwise it keeps waiting. It never compares the relay's clock with its own.
@@ -1097,14 +1117,21 @@ the pair it noted. Otherwise it keeps waiting. It never compares the relay's clo
 | --- | --- | --- |
 | `pushed`, and `refs` are its `updates` | moves its local branches, journals from the result, ends its intent | 0 |
 | `refused` with a listed code | prints `push-refused` (R65) and drops the intent | 1 |
-| `unreachable` | the relay could not ask the remote and nothing changed: code `push-remote-unreachable` | 3 |
+| `unreachable` | the relay could not ask the remote and nothing changed. The verb reports `push-remote-unreachable` and ends its intent | 3 |
 | none within the bound | says that the push is awaited; the request stays, and the same command run again writes the same request (R105) and reads its result | 4 |
-| `pushed` with `refs` different from `updates`, or `refused` with a code outside R106 | a defect, nothing local moves | 70 |
+| `pushed` with `refs` different from `updates`, `refused` with a code outside R106 or any inconsistent checks | a defect, nothing local moves | 70 |
 | the gate refuses the session | nothing is written | 77 |
 
 In the R65 refusal line, `detail` gives `relay_code` (the R106 code), `intake_code` (the R106
-`detail`, written as the word `null` or one R70 code) and `checks` (the failed check ids).
-An unknown check id, reason or intake code is also a defect (exit 70).
+`detail`, written as the word `null`, `content-too-large` or `content-invalid`) and `checks`
+(the failed check id).
+
+A `pushed` result with any `ok: false` or a `refused` result with no `ok: false` is a defect
+(exit 70). So is a repeated check id, more than one failure, a failure that disagrees with
+the code or an unknown check id, reason or intake code. On exit 70 the verb keeps the intent.
+If the defect persists, the owner settles it with `qargi host`, checking the actual remote
+refs against the intent. The intent stays until then.
+
 Exit 4 has the meaning that it has for a release finish that awaits the owner's signature (R66).
 Refusal: `push-refused`, exit 1 (R70); `push-remote-unreachable`, exit 3 (R66); the gate's code,
 exit 77.
@@ -1335,14 +1362,21 @@ the relay, so this binds the supervising layer. A push request is not an approva
 rests on something that no sandbox made, and the relay takes no field of the request as evidence
 of a check. In particular, `scan` and `gate` are lead-stated pointers (R105). After the lookup
 under the lock of R106 the relay works in the following order. It pushes only when all
-applicable checks pass.
+applicable checks pass. The relay writes `pushed` only for a request it attempted.
+
+On retry with a durable attempt record and no final result, the relay compares the live
+remote refs with the recorded updates **before intake**, still under the lock. If every ref
+is already at `new` (absent for a deletion), the relay writes `pushed` with the recorded
+updates and stops. This recovers a lost result even after a seat change, without another
+push or grant use. If the remote cannot be asked, stop before intake and leave the
+attempt unresolved. If the refs differ, or there is no attempt record, start at step 1.
+Matching refs alone never
+establish that the relay attempted a push.
 
 1. Seat. `broker intake` checks the project's seat record (R11). The request's `project`,
    `epoch` and `tx` must match and the seat must be `held` by a lead. Intake keeps no copy
    (R32) and appends its audit line (R15). On refusal the relay answers as R106 says and stops.
-   Otherwise it asks the remote for the current refs. If every ref is already at `new` (absent
-   for a deletion), the relay writes `pushed` with the requested updates and stops. This recovers
-   a lost result after an atomic push without a second push, grant use or stale lease refusal.
+   Otherwise the relay asks the remote live for its current ref tips.
 2. Policy. The relay may create or fast-forward `refs/heads/feature/*` and `refs/heads/agent/*`
    without a grant. On `refs/heads/develop` it accepts only a merge commit made with `--no-ff`
    whose first parent is the old tip of develop. It requires a grant and computes the operation
@@ -1359,9 +1393,13 @@ applicable checks pass.
 5. Secret scan. For each update with a non-null `new`, the relay itself runs
    `qargi secret-scan --allow FILE --range A..B` in its mirror. The authority side holds FILE.
    It never comes from `new`, the clone or the request. For an existing ref the range runs
-   from the destination's current tip (A) to `new` (B). For a ref creation A is the merge base
-   of B with the mirror's develop. Only verdict `pass` with exit 0 passes. Every other outcome, including a finding,
-   no merge base or a missing or skipped scan, gives `secret-scan-unavailable` (R106).
+   from the destination's current tip (A) to `new` (B). For a ref creation the relay takes A
+   from the remote tips read in step 1, never from the mirror's develop. It uses a merge base
+   of B with a live remote tip so the range excludes only commits the remote already has.
+   Only verdict `pass` with exit 0 passes. A finding outside the allowlist gives
+   `secret-scan-found`. If the scan cannot run (including for lack of a merge base),
+   its result cannot be trusted or the scan is missing or skipped, the relay gives
+   `secret-scan-unavailable` (R106).
 6. Gate. Feature and agent branches need no gate record. Develop needs a `pass` for the exact
    tree, which the relay looks up by its key (tree, base, checks digest, env) and never takes
    from the request. The record must come from a run of the gate on the authority side,
@@ -1374,15 +1412,18 @@ applicable checks pass.
 8. Remote. Immediately before the push the relay asks the broker for the seat record again.
    It compares `project`, `rev`, `epoch`, `tx`, `state` and `holder` with the values at intake.
    Any difference or inability to confirm the seat gives `seat-moved`. The projection can lag
-   the seat record (R13). The relay pushes from the mirror in one atomic push with a lease
-   on each `old`. A failed lease gives `lease-stale`, another rejection gives `remote-rejected`.
+   the seat record (R13). Before the push, under the per-id lock, the relay writes a durable
+   attempt record (`id`, `updates`) in the supervising layer's own store. It keeps the record
+   until publication of the final result. The relay pushes from the mirror in one atomic
+   push with a lease on each `old`. A failed lease gives `lease-stale`. Another rejection
+   gives `remote-rejected`.
    Immediately after the push it asks the broker again and compares the same fields. On a
    change the supervising layer records the event `seat-changed-after-push` in its own log
    and reports it to the owner. This event is outside the relay code list. Nothing is undone.
 
 If the relay cannot ask the remote and nothing changed, it writes `unreachable`. If the push
 may have succeeded, the relay must establish the destination values before reporting failure.
-On retry the same lookup and all-ref comparison apply.
+On success the relay writes `pushed` with the attempted updates.
 
 Three points of this policy differ from what qargi does on an unseated project. `refs/qargi/*` has
 nothing to push on a seated project, so it is refused, not allowed. `refs/check-record/1/*` is in
@@ -1598,9 +1639,9 @@ The leads agreed on the following details of the push by request. The owner's ru
 | # | Change | Rules |
 | --- | --- | --- |
 | 1 | Publish checks and signers atomically. Reject invalid, incomplete or stale evidence. | R104, R88, O19 decided |
-| 2 | Lock each id, preserve final results and name each relay code with its check. | R106 |
-| 3 | Accept final results on retry. Compare the relay's time and run only for `unreachable`. | R107 |
-| 4 | Recover a lost result, scan in the mirror and ask the broker about the seat before and after a push. | R108 |
+| 2 | Lock each id, retain results through the intent and for seven days, and record at most one failure with its check id. | R106 |
+| 3 | Accept consistent final results on retry. Keep the intent on a defect. Compare the relay's time and run only for `unreachable`. | R107 |
+| 4 | Recover an attempted push before intake, scan from live remote tips and ask the broker about the seat before and after a push. | R108 |
 
 ## Reconciliation with the design's wave 0 (task F)
 
@@ -1659,7 +1700,8 @@ decision, and none is marked in a rule any more.
 - **O19** (R104). Decided by the leads. The authority side publishes the checks and the value of
   `OWNER_SIGNERS` in separate records below `<projection_dir>/<project>/remote/`. Each can be
   refreshed without writing the seat projection (R13). The reader checks age, form and identity.
-  Unknown checks leave `release status` awaiting a complete record (exit 4).
+  Where the project has required checks, unknown checks leave `release status` awaiting a
+  complete record (exit 4).
 
 ## Open points
 

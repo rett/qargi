@@ -162,19 +162,27 @@ class TheCatalogue(unittest.TestCase):
         fields = push["fields"]
         relay, intake = (R.split_type(fields[name]) for name in ("relay_code", "intake_code"))
         self.assertEqual((relay[0], intake[0]), ("enum", "enum"))
-        self.assertCountEqual(intake[1], ["null"] + [c for c, e in cat["codes"].items() if e["class"] == "seat-door"])
+        self.assertCountEqual(intake[1], ["null", "content-too-large", "content-invalid"])
         self.assertTrue(set(relay[1]).isdisjoint(intake[1]))
         # Exercise the renderer with this planned entry in a private test catalogue.
         push["status"] = "live"
-        for code, detail in (("seat-moved", "null"), ("intake-refused", "seat-changed")):
-            text, rc = R.render(cat, "push-refused", [("relay_code", code), ("intake_code", detail), ("checks", "seat")])
+        for code, detail, check in (("seat-moved", "null", "seat"), ("intake-refused", "content-invalid", "seat"),
+                                    ("intake-refused", "content-too-large", "seat"),
+                                    ("secret-scan-found", "null", "secret-scan"),
+                                    ("secret-scan-unavailable", "null", "secret-scan")):
+            values = dict(verb="push request", relay_code=code, intake_code=detail, checks=check)
+            text, rc = R.render(cat, "push-refused", list(values.items()))
             self.assertEqual(rc, 1)
             line = json.loads(text.splitlines()[0].split(" ", 1)[1])
-            self.assertEqual(line["detail"], f"relay_code={code} intake_code={detail} checks=seat")
+            self.assertEqual(line["verb"], "push request")
+            self.assertEqual(line["detail"], f"relay_code={code} intake_code={detail} checks={check}")
         for field, value in (("relay_code", "seat-changed"), ("relay_code", "seat-changed-after-push"),
-                             ("relay_code", "unknown-code"), ("intake_code", "seat-moved")):
-            with self.subTest(field=field, value=value), self.assertRaises(R.Defect):
-                R.render(cat, "push-refused", [(field, value)])
+                             ("relay_code", "unknown-code"), ("intake_code", "seat-moved"),
+                             ("intake_code", "seat-changed"), ("intake_code", "push-refused")):
+            values = dict(verb="push request", relay_code="intake-refused", intake_code="content-invalid", checks="seat")
+            values[field] = value
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(R.Defect, f"the field {field}:"):
+                R.render(cat, "push-refused", list(values.items()))
 
     def test_the_key_refusal_names_the_principal_and_the_key_file(self):
         e = real()["codes"]["marshal-key-old"]

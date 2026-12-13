@@ -27,7 +27,7 @@ request that the relay checks outside every sandbox, with the request, the resul
 checks written out. O19 covers qargi.remote-checks/1 and qargi.remote-owner-signers/1 (R104), including missing required
 checks and invalid records. R105 to R108 cover qargi.push-request/1 and qargi.push-result/1, retry after a lost result,
 the broker's seat record and the mirror scan. The relay codes and check ids in R106 are checked against the push-refused
-entry of lib/refusals.json and the door codes of R70.
+entry of lib/refusals.json and the intake codes of R32 and R105 against R70.
 Offline. Run: python3 tests/test_seat_contract.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import json, os, re, unittest
@@ -664,6 +664,7 @@ class Contract(unittest.TestCase):
         self.assertIn("This is revision 6 of the page", head)
         self.assertIn("the leads' design agreement", head)
         self.assertIn("takes in the fixes from the review of revision 6", head)
+        self.assertIn("and its second round (R32, R104 and R106 to R108)", head)
         self.assertNotIn("The leads agreed on four changes", section(self.text, "## Trace to the design"))
         review = subsection(section(self.text, "## Trace to the review"), "### The leads' design agreement for revision 6")
         rows = [line for line in review.splitlines() if line.startswith("| ") and not line.startswith(("| ---", "| #"))]
@@ -810,8 +811,13 @@ class Contract(unittest.TestCase):
         for words in ("read or parse error", "wrong schema", "missing, ill-typed or unknown field",
                       "invalid or future `fetched_at` also means unknown",
                       "Invalid base64 or a `sha256` mismatch makes the signers copy unknown",
+                      "shows an unknown `owner-signers.json` as unknown", "never uses the copy for trust",
+                      f"The trust root stays `{OWNER_SIGNERS}`",
                       "`commit` differs from the requested commit or the file name",
                       "requested pull request is absent or not open", "`required` is absent or empty",
+                      "An empty `required` list is unknown by design",
+                      "A project with no required checks cannot use the checks record",
+                      "Its release verbs keep their existing behaviour",
                       "Every required name must have exactly one entry in `checks`",
                       "A missing or ambiguous entry makes the checks unknown",
                       "Only completed, successful results for all required names count as a pass",
@@ -833,7 +839,7 @@ class Contract(unittest.TestCase):
             "seat": ["intake-refused", "seat-moved"],
             "lease": ["lease-stale"],
             "objects": ["objects-unavailable", "objects-too-large", "objects-fsck", "objects-not-commit"],
-            "secret-scan": ["secret-scan-unavailable"],
+            "secret-scan": ["secret-scan-found", "secret-scan-unavailable"],
             "gate": ["gate-no-pass"],
             "grant": ["grant-refused"],
             "remote": ["remote-rejected"],
@@ -845,13 +851,66 @@ class Contract(unittest.TestCase):
         door = re.findall(r"^\| `([a-z-]+)` \|", blocks[70], re.M)
         self.assertIn("seat-changed", door)
         self.assertFalse(set(relay) & set(door))
+        intake = ["content-too-large", "content-invalid"]
+        for n in (32, 105):
+            refusal = blocks[n].split("Refusal:", 1)[1]
+            self.assertEqual(set(re.findall(r"`([a-z]+-[a-z-]+)`", refusal)) & set(door), set(intake))
+        self.assertIn("refuses a `push-request` with `content-invalid`, exit 1, when the seat is not `held` by a lead",
+                      squash(blocks[32]))
+        self.assertIn("only intake codes for a push request are `content-too-large` and `content-invalid`", squash(r106))
+        self.assertIn("written as the word `null`, `content-too-large` or `content-invalid`", squash(blocks[107]))
         with open(os.path.join(ROOT, "lib", "refusals.json"), encoding="utf-8") as f:
             fields = json.load(f)["codes"]["push-refused"]["fields"]
-        for name, codes in (("relay_code", relay), ("intake_code", ["null", *door])):
+        for name, codes in (("relay_code", relay), ("intake_code", ["null", *intake])):
             kind, values = fields[name].split(":", 1)
             self.assertEqual(kind, "enum")
             self.assertCountEqual(values.split(","), codes)
         self.assertIn("A missing or skipped scan fails with `secret-scan-unavailable`", squash(r106))
+
+    def test_the_layer_logs_unanswerable_requests_and_retains_results_until_both_limits_pass(self):
+        r106 = squash(rule_blocks(self.text)[106])
+        self.assertIn("If the content does not parse or the `id` does not match, the relay writes no result. "
+                      "The supervising layer logs either failure in its own log", r106)
+        self.assertIn("under the same lock only after the request's intent ends (the verb reported 0, 1 or 3) "
+                      "or 7 days after `written_at`, whichever is later", r106)
+        self.assertIn("An open intent keeps the result even after 7 days", r106)
+        self.assertIn("reports `push-remote-unreachable` and ends its intent", squash(rule_blocks(self.text)[107]))
+        self.assertIn("reserves room before processing a new id", r106)
+        self.assertIn("continues to answer retries", r106)
+
+    def test_step_8_revises_the_check_that_failed_and_the_verb_rejects_inconsistent_results(self):
+        blocks = rule_blocks(self.text)
+        for n, words in ((106, "stops at the first failure, so `checks` holds at most one failure"),
+                         (106, "each check id at most once"),
+                         (106, "List `remote` only after the relay has attempted the push"),
+                         (106, "A failure in step 8 sets the entry for its code's check id to `ok: false`"),
+                         (106, "replacing any earlier success"),
+                         (106, "`seat-moved` changes `seat` and `lease-stale` changes `lease`"),
+                         (107, "A `pushed` result with any `ok: false` or a `refused` result with no `ok: false` "
+                               "is a defect (exit 70)"),
+                         (107, "On exit 70 the verb keeps the intent"),
+                         (107, "If the defect persists, the owner settles it with `qargi host`")):
+            with self.subTest(rule=n, words=words):
+                self.assertIn(words, squash(blocks[n]))
+
+    def test_recovery_requires_an_attempt_and_precedes_intake(self):
+        blocks = rule_blocks(self.text)
+        self.assertIn("tries to recover any lost result before intake", squash(blocks[32]))
+        before, steps = squash(blocks[108]).split("1. Seat.", 1)
+        self.assertIn("writes `pushed` only for a request it attempted", before)
+        self.assertIn("On retry with a durable attempt record and no final result, the relay compares the live "
+                      "remote refs with the recorded updates **before intake**, still under the lock", before)
+        self.assertIn("If every ref is already at `new` (absent for a deletion), the relay writes `pushed` "
+                      "with the recorded updates and stops", before)
+        self.assertIn("even after a seat change, without another push or grant use", before)
+        self.assertIn("If the remote cannot be asked, stop before intake", before)
+        self.assertIn("or there is no attempt record, start at step 1", before)
+        seat, rest = steps.split("2. Policy.", 1)
+        self.assertNotIn("`pushed`", seat)
+        remote = rest.split("8. Remote.", 1)[1]
+        attempt = "Before the push, under the per-id lock, the relay writes a durable attempt record (`id`, `updates`)"
+        self.assertLess(remote.index(attempt), remote.index("The relay pushes from the mirror"))
+        self.assertIn("until publication of the final result", remote)
 
     def test_retries_preserve_final_results_and_only_compare_relay_times_for_unreachable(self):
         blocks = rule_blocks(self.text)
@@ -873,8 +932,7 @@ class Contract(unittest.TestCase):
                          (107, "reads each result through one open file descriptor"),
                          (107, "accepts `pushed` and `refused` whatever their `written_at`"),
                          (107, "Freshness applies only to `unreachable`"),
-                         (107, "no result before the write or the pair differs from the pair it noted"),
-                         (108, "If every ref is already at `new` (absent for a deletion), the relay writes `pushed`")):
+                         (107, "no result before the write or the pair differs from the pair it noted")):
             with self.subTest(rule=n, words=words):
                 self.assertIn(words, squash(blocks[n]))
         self.assertRegex(blocks[107], r"\| .*`refused` with a code outside R106 .*\| 70 \|")
@@ -892,8 +950,11 @@ class Contract(unittest.TestCase):
                       "Nothing is undone", "supervising layer must configure a byte limit",
                       "the relay itself runs `qargi secret-scan --allow FILE --range A..B` in its mirror",
                       "The authority side holds FILE. It never comes from `new`, the clone or the request",
-                      "For a ref creation A is the merge base of B with the mirror's develop",
-                      "Only verdict `pass` with exit 0 passes", "missing or skipped scan, gives `secret-scan-unavailable`"):
+                      "asks the remote live for its current ref tips",
+                      "For a ref creation the relay takes A from the remote tips read in step 1, never from the mirror's develop",
+                      "Only verdict `pass` with exit 0 passes", "A finding outside the allowlist gives `secret-scan-found`",
+                      "If the scan cannot run (including for lack of a merge base)",
+                      "the scan is missing or skipped, the relay gives `secret-scan-unavailable`"):
             with self.subTest(words=words):
                 self.assertIn(words, r108)
         for words in ("every ref at new", "authority side's allowlist", "pass with exit 0", "seat-moved",
@@ -1196,7 +1257,8 @@ class Seat(unittest.TestCase):
         stores nothing but its audit line, and so is a valid push-request envelope while the seat is held by a lead; one over
         the limit of its kind exits 1 with content-too-large; a malformed
         one, a missing or null field, a wrong digest or length, another project, another epoch and another tx (the envelope of
-        an aborted transfer, for one) exit 1 with content-invalid; the store is unchanged."""
+        an aborted transfer, for one) exit 1 with content-invalid; the store is unchanged. A push-request while the seat
+        is vacant, in transfer or held by a caretaker also gives content-invalid, exit 1."""
 
     @unbuilt(33)
     def test_R33_owner_verbs_go_through_host(self):
@@ -1819,8 +1881,10 @@ class Seat(unittest.TestCase):
         request or OWNER_SIGNERS on a seated project reads the published record and nothing else; a missing record or one
         older than 15 minutes for checks or 45 minutes for signers is unknown and never a pass. The same holds for malformed
         or future records, unknown fields, the wrong schema, a different commit, no open matching pull request, an absent
-        required list or missing required check, invalid base64 or a signers digest mismatch. With unknown checks release
-        status and a release finish preview report checks awaited and exit 4 without a token. In accepted a verb of the table
+        or empty required list, a missing required check, invalid base64 or a signers digest mismatch. Unknown signers are
+        shown as unknown and the copy never supplies trust. With required checks, unknown checks make release status and a
+        release finish preview report checks awaited and exit 4 without a token. Without required checks the release verbs
+        behave as before and do not use the record. In accepted a verb of the table
         exits 77 with transfer-in-progress and writes no envelope."""
 
     @unbuilt(105)
@@ -1842,11 +1906,15 @@ class Seat(unittest.TestCase):
         stamps written_at in UTC with microseconds. Under the per-id lock the first result is linked without replacement.
         Pushed and refused are final. Only a result read as unreachable under the lock may be replaced by rename.
         Checks have the form of R49 with ids seat, policy, objects, lease, secret-scan, gate, grant and remote. The first
-        failure in R108 order sets code. There is no approval text or token and no signature in phase 1.
+        failure in R108 order sets code and stops the checks. Each id appears at most once. There is no approval text
+        or token and no signature in phase 1.
         Observable: the lead side reads a result only at that path, with no-follow on every component (R88), and finds it by
         the request's id; a result with another state, a check id or code outside the list or an unknown field is not read as
-        pushed. An intake refusal gives refused with intake-refused and intake's R70 code in detail, otherwise detail is null.
-        A wrong id or content that is not one JSON object gives no result."""
+        pushed. An intake refusal gives refused with intake-refused and content-too-large or content-invalid in detail,
+        otherwise detail is null. A wrong id or content that is not one JSON object gives no result and the layer logs
+        the failure. In step 8 seat-moved changes seat to false without a remote entry and lease-stale changes lease to
+        false. The layer keeps a result six days after written_at even if the verb exited 0, 1 or 3. On day eight it
+        keeps it for an open intent and may remove it under the lock once that intent ends."""
 
     @unbuilt(107)
     def test_R107_what_the_verb_waits_for_and_reports(self):
@@ -1858,7 +1926,8 @@ class Seat(unittest.TestCase):
         An unchanged unreachable is ignored. A new one or a change in either field alone gives push-remote-unreachable,
         exit 3, even with clock skew. With no accepted result by the bound the verb exits 4 and leaves the request for
         an identical retry. Mismatched pushed refs or an unknown refusal code give exit 70. The gate refuses with 77.
-        Only exit 0 moves local branches."""
+        A pushed result with a failed check or refused without one also gives exit 70 and keeps the intent until the
+        owner settles a persistent defect with qargi host. Only exit 0 moves local branches."""
 
     @unbuilt(108)
     def test_R108_what_the_relay_does_and_checks(self):
@@ -1867,16 +1936,19 @@ class Seat(unittest.TestCase):
         develop only a --no-ff merge onto its old tip with a grant; refs/check-record/1 only for the authority side's own gate;
         refs/qargi, master and tags refused), the objects (exact ids fetched from the clone with hooks, filters, alternates and
         config ignored, then fsck and a byte limit), the destination leases, its own secret scan in the mirror from the
-        destination's tip (for creation the merge base with the mirror's develop), the gate record of develop
+        destination's tip (for creation a merge base with a remote tip read live in step 1), the gate record of develop
         looked up by key and made by a gate user whose key is in no sandbox, and grants read from the authority side's import
         all pass. It takes no field of the request as evidence; a managed lead fetches from the mirror; results are unsigned in
         phase 1; until grants exist the owner's qargi host feature finish moves develop.
         Observable: what the relay does is not observable by qargi; on qargi's side broker intake refuses a push-request whose
-        project, epoch or tx is not the seat record's with exit 1 and content-invalid (R32), takes none while the seat is not
-        held by a lead, and appends its audit line either way; the relay's own conformance shows the rest, by a request for each row of
+        project, epoch or tx is not the seat record's with exit 1 and content-invalid (R32), does the same while the seat is
+        not held by a lead, and appends its audit line either way; the relay's own conformance shows the rest, by a request for each row of
         the policy and a request whose scan and gate fields name a range and a record that do not exist. A final result
-        stops work under the lock. With the result lost and every ref at new the relay records pushed without pushing again.
-        The scan uses only the authority side's allowlist. Anything except pass with exit 0 gives secret-scan-unavailable.
+        stops work under the lock. The relay durably records id and updates under the lock before pushing. With the result
+        lost, the seat changed and every ref at new, it recovers pushed before intake without pushing again. With no
+        attempt, matching refs do not suffice. The scan uses only the authority side's allowlist and covers commits on
+        the mirror's develop absent from the remote. Only pass with exit 0 passes. A finding outside the allowlist gives
+        secret-scan-found and a scan that cannot run gives secret-scan-unavailable.
         A changed broker seat record before the push gives seat-moved even when the projection lags. A change just after
         it gives a seat-changed-after-push event in the supervising layer's own log and a report to the owner, with no undo."""
 
