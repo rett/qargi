@@ -225,7 +225,7 @@ full | par | 300 | 51 | bash tests/test_marshal_sign.sh review-b | lib/marshal*.
 fast | par | 300 | 13 | python3 tests/test_marshal_sign_unit.py | lib/marshal*.sh lib/marshal*.py tests/conformance/check-record/skforge.py tests/owner_sig_harness.py lib/owner_sig.py
 # Owner signatures (lib/owner_sig.py): signers file location and safe read, grammar, namespace policy, the SSHSIG wire parser of the three owner key
 # types against the fixed vectors of tests/sk_forge.py, with the real ssh-keygen: 0.6s on this host (not the reference machine); budget ceil(0.6 * 1.10) = 1s.
-fast | par | 300 | 1 | python3 tests/test_owner_sig.py | lib/owner_sig.py tests/sk_forge.py tests/fixtures/owner-sig/*
+fast | par | 300 | 1 | python3 tests/test_owner_sig.py | lib/owner_sig.py lib/refusals.json tests/sk_forge.py tests/fixtures/owner-sig/*
 # Owner signing (lib/owner_sig.py sign()): the fixed key tool, the context refusals, the minimal environment, the software-key rules, the display
 # before signing, sk key files answered from the fixed vectors, and a passphrase typed on a pseudo-terminal to the real ssh-keygen: 4.0s on this
 # host (not the reference machine; most of it the bcrypt of the encrypted test keys); budget ceil(4.0 * 1.10) = 5s.

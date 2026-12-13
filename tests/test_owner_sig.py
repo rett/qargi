@@ -16,9 +16,10 @@
                  flagged unprotected; links, modes, owners, link counts and file types; one snapshot, hashed, used by ssh-keygen
   distinct       an owner key that is an automated signer's key refuses the file
   keygen         the key tool's minimal environment and arguments
+  catalogue      every code the module raises is in the header's list of codes and in the catalogue of refusals (lib/refusals.json)
 Offline; needs the real ssh-keygen (a bootstrap tool). Run: python3 tests/test_owner_sig.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import base64, datetime, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
+import ast, base64, datetime, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "..", "lib")
@@ -852,6 +853,40 @@ class Keygen(Base):
             f.write('#!/bin/sh\ncat >/dev/null; echo "Good \\"git\\" signature for someone with ED25519-SK key SHA256:x"; exit 0\n')
         os.chmod(fake, 0o755)
         self.refused("sig-invalid", self.verify, "ske-owner-file-05", keygen=fake)
+
+
+class Catalogue(unittest.TestCase):
+    """The codes of OwnerSigError are refusals of the catalogue: docs/reference/refusals.md lists them, and docs/reference/owner-signers.md points there."""
+    CODE = re.compile(r"(?:sig|sign|signers|object|keygen|git)(?:-[a-z]+)+|owner-key(?:-unprotected)?")
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(LIB, "owner_sig.py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        doc = ast.get_docstring(tree)
+        cls.listed = set(doc.split("Refusal codes (OwnerSigError.code):")[1].split())
+        # every string constant of the module that has the shape of one of its codes (a code is passed to OwnerSigError, _object_error, _root_owned and _system_tool)
+        cls.raised = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and cls.CODE.fullmatch(n.value)}
+        with open(os.path.join(LIB, "refusals.json"), encoding="utf-8") as f:
+            cls.catalogue = json.load(f)["codes"]
+
+    def test_the_module_header_lists_every_code_the_module_raises(self):
+        # usage is a caller's mistake in the call (a code of one word, not a refusal of the catalogue)
+        self.assertEqual(sorted(self.raised), sorted(self.listed - {"usage"}))
+
+    def test_every_code_the_module_raises_is_a_live_code_of_the_catalogue_that_lists_where_it_prints(self):
+        missing = sorted(c for c in self.raised if c not in self.catalogue)
+        self.assertEqual(missing, [], "add each to lib/refusals.json (class owner-signature) and regenerate docs/reference/refusals.md")
+        for code in sorted(self.raised):
+            with self.subTest(code=code):
+                e = self.catalogue[code]
+                self.assertEqual(e["status"], "live")
+                self.assertTrue(e["sites"] and all(s["verbs"] for s in e["sites"]), "a code that no refuse call raises lists the verbs that print it")
+                # a refusal that exits 2 is a guard's (a member run or a nested call cannot sign); every other one exits 1
+                self.assertEqual((e["class"], e["exit"]), ("guard", 2) if code == "sign-context" else ("owner-signature", 1))
+
+    def test_the_class_holds_the_codes_of_the_module_and_no_other(self):
+        self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-signature"), sorted(self.raised - {"sign-context"}))
 
 
 if __name__ == "__main__":
