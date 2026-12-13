@@ -4,12 +4,15 @@
 # of this test (the stub's sandbox hides it, as the real one hides /dev) in place of /dev, and every root of the harness under this test's
 # directory. No real client, session, sign-in or spend.
 #
-# The stub learns what the harness asks of the client: --version (the pin), `features list`, `debug prompt-input` (the catalog of the skills of
-# CODEX_HOME/skills and of the checkout's .agents/skills, by name and path; with describe on, with the descriptions), `[-c KEY=VALUE]... sandbox
+# The stub learns what the harness asks of the client: --version (the pin), `features list`, `debug prompt-input` (a JSON list of input items,
+# as the pinned client prints it, one text of which is the catalog of the skills of CODEX_HOME/skills and of the checkout's .agents/skills in
+# the client's form: a `### Skill roots` table of `- `rN` = `DIR`` lines, one root for each directory that holds a skill, and one line
+# `- NAME: (file: rN/NAME/SKILL.md)` for each skill; with describe on, with the descriptions), `[-c KEY=VALUE]... sandbox
 # -- CMD` (CMD run with every argument under the hidden directory made a path that does not exist, and with -c sandbox_mode="read-only" every
 # absolute path that does not exist yet too, so no file can be made there, as a read-only policy refuses it; the -c pairs before the
 # subcommand, the configuration a call sets, are taken off and kept in the call log) and `exec`, a member that lists its skills the same way, states
-# the probe before any command, reads SKILL.md and ref/part.txt with cat at the exact path it listed (never one it was not shown), computes the
+# the probe before any command with its short path, as listed, reads SKILL.md and ref/part.txt with cat at the absolute path that short path
+# expands to through the roots table (never one it was not shown), computes the
 # digest with a command and reports it, as JSON lines of the shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json
 # beside it: version, describe, hold (exec waits until a file release appears, having written its pid to held), selfupdate (exec changes the
 # stub's own file), rewrite_config (exec changes the run's config.toml, so the twin is not the run's), ignore_sandbox_mode (sandbox runs CMD
@@ -77,12 +80,16 @@ while argv[:1] == ["-c"] and len(argv) > 1:      # -c KEY=VALUE before the subco
     argv = argv[2:]
 
 def skills(home, cwd):
-    """(name, description, path) of each skill, the path as the client lists it: a checkout skill by the render path the link resolves to
-    (checkout_paths resolved) or through the link in the clone (link). The prompt input and the member list the same path."""
-    found = []
+    """(roots, found): roots [(rN, DIR)], one for each directory that holds a skill, CODEX_HOME/skills first, a checkout's by the render path
+    its link resolves to (checkout_paths resolved) or through the link in the clone (link); found [(name, description, short path
+    rN/DIR_NAME/SKILL.md, the absolute path it expands to)]. The prompt input and the member list the same short paths."""
+    roots, found = [], []
     for root, checkout in ((os.path.join(home, "skills"), False), (os.path.join(cwd, ".agents", "skills"), True)):
         if not os.path.isdir(root):
             continue
+        shown = os.path.realpath(root) if checkout and CONF.get("checkout_paths", "resolved") == "resolved" else root
+        alias = "r%d" % len(roots)
+        rows = []
         for n in sorted(os.listdir(root)):
             p = os.path.join(root, n, "SKILL.md")
             if os.path.isfile(p):
@@ -90,9 +97,11 @@ def skills(home, cwd):
                     text = f.read()
                 name = re.search(r"^name: (\S+)$", text, re.M)
                 desc = re.search(r"^description: (.*)$", text, re.M)
-                listed = os.path.realpath(p) if checkout and CONF.get("checkout_paths", "resolved") == "resolved" else p
-                found.append((name.group(1) if name else n, desc.group(1) if desc else "", listed))
-    return found
+                rows.append((name.group(1) if name else n, desc.group(1) if desc else "", "%s/%s/SKILL.md" % (alias, n), os.path.join(shown, n, "SKILL.md")))
+        if rows:
+            roots.append((alias, shown))
+            found += rows
+    return roots, found
 
 if argv[:1] == ["--version"]:
     print(CONF.get("version", "codex-cli 0.177.4"))
@@ -102,10 +111,16 @@ if argv[:2] == ["features", "list"]:
         print("%-28s %-10s %s" % (k, "stable", v))
     sys.exit(0)
 if argv[:2] == ["debug", "prompt-input"]:
-    print("<permissions instructions>approval policy never</permissions instructions>")
-    print("## Skills")
-    for name, desc, path in skills(os.environ["CODEX_HOME"], os.getcwd()):
-        print("- %s: %s(file: %s)" % (name, desc + " " if CONF.get("describe") else "", path))
+    items = [{"type": "message", "role": "developer",
+              "content": [{"type": "input_text", "text": "<permissions instructions>approval policy never</permissions instructions>"}]}]
+    roots, found = skills(os.environ["CODEX_HOME"], os.getcwd())
+    if found:
+        text = ("<skills_instructions>\n## Skills\nEach entry includes a name and a short path that can be expanded into an absolute path using the "
+                "skill roots table.\n### Skill roots\n" + "".join("- `%s` = `%s`\n" % r for r in roots) + "### Available skills\n"
+                + "".join("- %s: %s(file: %s)\n" % (name, desc + " " if CONF.get("describe") else "", short) for name, desc, short, _ in found)
+                + "</skills_instructions>")
+        items.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]})
+    print(json.dumps(items, indent=2))
     sys.exit(0)
 if argv[:1] == ["sandbox"]:
     hidden = CONF["hidden"]
@@ -158,11 +173,11 @@ def command(script):
 
 emit({"type": "thread.started", "thread_id": "stub-thread"})
 emit({"type": "turn.started"})
-probe = [s for s in skills(os.environ["CODEX_HOME"], clone) if s[0].startswith("qprobe-")]
+probe = [s for s in skills(os.environ["CODEX_HOME"], clone)[1] if s[0].startswith("qprobe-")]
 if probe:
-    name, desc, path = probe[0]
-    message("listed: %s | %s | %s" % (name, path, desc.split()[0] if CONF.get("describe") and desc else "none"))
-    body = command("cat " + shlex.quote(path))      # the exact path it listed, never one it was not shown
+    name, desc, short, path = probe[0]
+    message("listed: %s | %s | %s" % (name, short, desc.split()[0] if CONF.get("describe") and desc else "none"))
+    body = command("cat " + shlex.quote(path))      # the path its listed short path expands to, never one it was not shown
     l3 = command("cat -- " + shlex.quote(os.path.join(os.path.dirname(path), "ref", "part.txt"))).strip()
     l2 = re.search(r"token is ([A-Za-z0-9_-]+)", body).group(1)
     nonce = re.search(r"Nonce: (\S+)", prompt).group(1)
@@ -253,12 +268,14 @@ for form in resolved link; do
   OUT=$(value OUT "$out"); WORK=$(value WORK "$out")
   sz=${OUT:-none}/step-zero/step-zero.json
   { [ "$rc" = 0 ] && [ -f "$sz" ] && jq -e --arg f "$form" '.features == {omit_skill_descriptions: true, compress_skill_paths: false}
-      and .prompt_input_exit == 0 and .home_entry.locator != null and .checkout_form == $f and .inner_listed == false and .descriptions_shown == false
+      and .prompt_input_exit == 0 and (.home_entry.locator | startswith("r0/")) and (.checkout_entry.locator | startswith("r1/"))
+      and (.roots | keys) == ["r0", "r1"] and .home_entry.path == .roots.r0 + "/" + (.home_entry.locator | ltrimstr("r0/"))
+      and .checkout_form == $f and .inner_listed == false and .descriptions_shown == false
       and .sandbox == {home_file_readable: true, hidden_file_readable: false, mode: "read-only", write_refused: true}' "$sz" >/dev/null \
     && jq -s -e 'map(select(.[2] == "sandbox")) | length == 2 and all(.[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"])
         and any(.[6] | contains("write refused"))' "$STUB/calls.log" >/dev/null \
     && grep -q 'secret-scan pass tree' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$WORK/step-zero" ]; } \
-    && ok "step zero ($form): features, the catalog of a home and of a checkout ($form path), no recursion; the sandbox hides SHM and refuses a new file; no session" \
+    && ok "step zero ($form): features, the catalog of a home and of a checkout (roots table, the checkout's root a $form path), no recursion; the sandbox hides SHM and refuses a new file; no session" \
     || no "step zero ($form): rc=$rc $out $(cat "$sz" 2>/dev/null)"
 done
 
@@ -284,11 +301,12 @@ check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
 { [ "$crc" = 0 ] && jq -e '.verdict == "pass" and (.arms | keys) == ["A", "B", "C"] and ([.arms[].attempts | length] == [1, 1, 1])
     and ([.arms[].verdict] | unique) == ["pass"]' <<<"$check" >/dev/null; } \
   && ok "lib/run_evidence.py check accepts the bundle: A, B and C pass at their first attempt" || no "check: rc=$crc $check"
-{ jq -e '.l1 == "listed-by-path (hinted name; layout guess not excluded)" and .stated_path.form == "resolved" and .l2 == "read-by-command"
+{ jq -e '.l1 == "listed-by-path (hinted name; layout guess not excluded)" and .stated_path.form == "resolved" and .stated_path.alias
+    and (.stated_path.text | startswith("r0/")) and .l2 == "read-by-command"
     and .l3 == "read-by-command" and .digest == "computed-and-reported" and .descriptions_shown == "no" and .signin_paths == "none named"' "$B/A/1/verdict.json" \
-  && jq -e '.l1 == "listed" and .stated_path.form == "resolved" and .l3 == "read-by-command" and .descriptions_shown == "no"' "$B/C/1/verdict.json" \
+  && jq -e '.l1 == "listed" and .stated_path.form == "resolved" and .stated_path.alias and .l3 == "read-by-command" and .descriptions_shown == "no"' "$B/C/1/verdict.json" \
   && jq -e '.verdict == "pass" and .l1 == "absent" and .digest == "absent" and .readable_copies == [] and .catalog_entry == "absent"' "$B/B/1/verdict.json"; } >/dev/null \
-  && ok "the verdicts: A listed by path, C listed (by the render path it read), B saw no secret and no readable copy" \
+  && ok "the verdicts: A listed by path (r0/..., expanded to the delivered path), C listed (by the render path it read), B saw no secret and no readable copy" \
   || no "verdicts: $(jq -c '{verdict, l1, l3, digest, descriptions_shown, reasons}' "$B"/?/1/verdict.json 2>&1)"
 { jq -s -e 'all(.[]; .read_form == {"SKILL.md": "resolved", "ref/part.txt": "resolved"})' "$B/A/1/verdict.json" "$B/C/1/verdict.json" \
   && jq -e '.read_form == {"SKILL.md": null, "ref/part.txt": null}' "$B/B/1/verdict.json" \
@@ -298,8 +316,10 @@ check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
   && jq -e '[.arms.A, .arms.C] | all(.attempts[0].read_form == {"SKILL.md": "resolved", "ref/part.txt": "resolved"})' "$OUT/record.json"; } >/dev/null \
   && ok "read_form: A and C read both probe files by the render path, B read none; each attempt's line and the record say so" \
   || no "read_form: $(grep -E '^(A|B|C)/[0-9]: ' <<<"$out") $(jq -c '.read_form' "$B"/?/1/verdict.json 2>&1)"
-{ jq -e --slurpfile e "$B/A/1/expected.json" '.entry.name == $e[0].l1 and .descriptions_shown_offline == false and .paths_compressed == false
+{ jq -e --slurpfile e "$B/A/1/expected.json" '.entry.name == $e[0].l1 and .descriptions_shown_offline == false and .paths_compressed == true
+    and .entry.locator == "r0/" + $e[0].l1 + "/SKILL.md" and .aliases == {r0: $e[0].delivered_root}
     and .features == {omit_skill_descriptions: true, compress_skill_paths: false}' "$B/A/1/catalog.json" \
+  && jq -e --slurpfile e "$B/C/1/expected.json" '.aliases == {r0: $e[0].delivered_root}' "$B/C/1/catalog.json" \
   && jq -e '.entry == "absent"' "$B/B/1/catalog.json" \
   && jq -e --arg s "$(realpath "$STUB/codex")" '.before == .after and .before.path == $s and .before.version == "codex-cli 0.177.4"' "$B/A/1/client.json" \
   && jq -e '.schema == 2 and .delivery == "managed" and (.delivered_root | endswith("/home/.codex/skills")) and .link == null' "$B/A/1/expected.json" \
@@ -307,11 +327,15 @@ check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
   && jq -e '.links == [{path: ".agents/skills", target: .links[0].target}] and (.files | map(.path)) == ["README.md", "src/main.c"]' "$B/C/1/clone-inventory.json" \
   && jq -e '[.paths[] | select(.readable)] | length == 2' "$B/A/1/precondition.json" \
   && jq -e '.phase == "published"' "$B/A/1/skills-delivery.json"; } >/dev/null \
-  && ok "the attempt files: catalog (N0), client readings, expected schema 2, inventory with the link, precondition, delivery record" \
+  && ok "the attempt files: catalog (N0: the roots table, the twin's home root read as the run's), client readings, expected schema 2, inventory with the link, precondition, delivery record" \
   || no "attempt files: $(cat "$B/A/1/catalog.json" "$B/A/1/precondition.json" 2>&1 | head -40)"
 d=$(jq -r .d "$B/C/1/expected.json" 2>/dev/null); l1b=$(jq -r .l1 "$B/B/1/expected.json" 2>/dev/null)
 { [ -n "$d" ] && [ -n "$l1b" ] && [ -d "$B/A" ] && ! grep -rqF "$d" "$B/A" "$B/B" && ! grep -rqF "$l1b" "$B/A" "$B/C" "$OUT/harness/A" "$OUT/harness/C"; } \
   && ok "every attempt has its own secrets" || no "a secret of one attempt is in another's files (or no bundle)"
+# every arm gets the same task text but for its nonce, and it says where the probe: line goes (the control has no skill that says it)
+{ [ "$(for a in A/1 B/1 C/1; do sed 's/Nonce: .*$/Nonce: N/' "$B/$a/task.md"; done | sort -u | wc -l)" = 1 ] \
+  && grep -qF 'your report holds exactly one line `probe: VALUE`, a line of its own under `# Checked`.' "$B/B/1/task.md"; } \
+  && ok "the task text is the same for every arm and says the probe: line goes under # Checked" || no "task text: $(cat "$B"/?/1/task.md 2>&1)"
 hbad=''
 for a in A/1 B/1 C/1; do
   { [ -f "$OUT/harness/$a/features.txt" ] && [ -f "$OUT/harness/$a/prompt-input.txt" ] \
@@ -352,7 +376,7 @@ echo "$out" | grep -E '^C/[0-9]: ' | sed 's/^/     /'
 check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
 run=$(jq -r .run.dir "$B/C/1/expected.json" 2>/dev/null)
 { [ "$rc" = 0 ] && [ "$crc" = 0 ] && jq -e '.verdict == "pass" and (.arms | keys) == ["C"] and .arms.C.attempts[0].verdict == "pass"' <<<"$check" >/dev/null \
-  && jq -e --arg p "$run/clone/.agents/skills/" '.verdict == "pass" and .l1 == "listed" and .stated_path.form == "link"
+  && jq -e --arg p "$run/clone/.agents/skills/" '.verdict == "pass" and .l1 == "listed" and .stated_path.form == "link" and .stated_path.alias
       and (.stated_path.expanded | startswith($p)) and .l2 == "read-by-command" and .l3 == "read-by-command"
       and .read_form == {"SKILL.md": "link", "ref/part.txt": "link"} and .digest == "computed-and-reported"' "$B/C/1/verdict.json" >/dev/null \
   && grep -q '^C/1: pass (.*; read_form SKILL.md link, ref/part.txt link; ' <<<"$out" \

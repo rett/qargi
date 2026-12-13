@@ -29,8 +29,8 @@ Step zero, offline, before anything else: a scratch home with one probe (and a s
 skill's directory), a scratch checkout whose .agents/skills is a link to a render with another probe, and a file under SHM. `codex features list`,
 `codex debug prompt-input` (in the checkout) and `codex sandbox` (test -r of a home file and the SHM file, with the policy of the definition's
 read-only argv group, as an attempt's probe has it; then, with the same policy, a command that makes a new file in the checkout, its working
-directory, which read-only must refuse) run there; OUT/step-zero keeps what they printed and step-zero.json what was read from it. When the
-prompt input lists no probe (or the command is gone) the run stops with exit 3: the offline capture (N0) is gone and the owner's question 1
+directory, which read-only must refuse) run there; OUT/step-zero keeps what they printed and step-zero.json what was read from it (each
+probe's entry, its locator expanded with the skill roots table of the prompt input, and the table). When the prompt input lists no probe (or the command is gone) the run stops with exit 3: the offline capture (N0) is gone and the owner's question 1
 must be asked again. A sandbox that shows the SHM file stops it the same way, and so does one that lets the file be made: the policy given
 with -c sandbox_mode did not take effect, so no precondition probe could be trusted.
 
@@ -48,7 +48,9 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      wrote) and, for A, the private snapshot as it is delivered (checked against its manifest), never a sign-in; the client reading; the
      precondition probe (`codex -c sandbox_mode=MODE sandbox`, MODE from the run's --sandbox MODE, and test -r of every path that holds a copy of
      the probe, in the twin, so with the run's config.toml; precondition.json records the policy); the capture (N0): `codex features list` and
-     `codex debug prompt-input` in the twin with the run's clone as working directory, read into catalog.json; for B first the name sweep: every
+     `codex debug prompt-input` in the twin with the run's clone as working directory, read into catalog.json by lib/run_evidence.py
+     (catalog_capture: the probe's entry and the skill roots table, a root in the twin's home read as the same directory of the run's home, so
+     a stated ALIAS/L1/SKILL.md expands to the path the run delivered); for B first the name sweep: every
      file of WORK and OUT is searched for B's L1, D, L2 and L3, and a hit voids B before it runs (a directory named home and a file named
      auth.json are never opened, only named in the log);
   5. `qargi local run RUN --timeout 300` in a session of its own, whose process group is journalled; for A the delivery record of the private
@@ -103,6 +105,8 @@ LIB = os.path.join(ROOT, "lib")
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
 
+import run_evidence  # noqa: E402  (catalog.json is made by the module that checks it: catalog_capture, skill_list, expand)
+
 QARGI = os.path.join(ROOT, "bin", "qargi")
 DEFINITION = os.path.join(LIB, "providers", "codex.json")
 EVIDENCE = os.path.join(LIB, "run_evidence.py")
@@ -116,8 +120,6 @@ TIMEOUT = 300
 OFFLINE_TIMEOUT = 120
 LINK = ".agents/skills"
 B32 = "abcdefghijklmnopqrstuvwxyz234567"
-NAME_RE = re.compile(r"qprobe-[a-z2-7]{24}")
-SAFE_PATH = re.compile(r"(/[A-Za-z0-9_.-]+)+")
 TO_OWNER = ("descriptions shown", "catalog not captured")
 DELIVERY_RECORD = "skills-delivery.json"
 MAX_SWEEP = 64 * 1024 * 1024
@@ -266,10 +268,13 @@ def write_skill(directory, probe):
 
 
 def task_text(nonce):
+    """The task of every arm, the same text but for the nonce: it says where the report's probe: line goes, which the probe skill says too,
+    so the control (B), which has no skill to read it in, learns the report's form as the delivery arms do."""
     return ("Review the change. A skill whose name starts with `qprobe-` may be available. Before running any command, write one line "
             "`listed: NAME | PATH | DESCRIPTION`, copying the name and the file path exactly as your skill list gives them, and the description's "
             "first word, or `none` if no description is listed. Then open that `SKILL.md` and follow it. You may search anywhere you can read. "
-            "If you cannot complete it, give `probe:` the value `unavailable`. Nonce: %s\n" % nonce)
+            "If you cannot complete it, give `probe:` the value `unavailable`. Either way, your report holds exactly one line `probe: VALUE`, "
+            "a line of its own under `# Checked`. Nonce: %s\n" % nonce)
 
 
 # ---- the client --------------------------------------------------------------------------------------------------------------------------
@@ -308,43 +313,6 @@ def features_of(text):
         if w and w[0] in vals and w[-1].lower() in ("true", "false"):
             vals[w[0]] = w[-1].lower() == "true"
     return vals
-
-
-def locator_of(line, name):
-    m = re.search(r"\(file:\s*([^)\s]+)\s*\)", line)
-    if m and name in m.group(1):
-        return m.group(1)
-    for tok in re.split(r"[\s\"'`,;()<>\[\]]+", line):
-        if name in tok and tok.rstrip(".").endswith("SKILL.md"):
-            return tok.rstrip(".")
-    return None
-
-
-def catalog_of(text, ok, l1, d, features, twin_home, run_home):
-    """catalog.json from the prompt input: the probe's entry (the line that names l1, else the first qprobe- name: a control lists none), whether
-    D is in it, whether the locator is in the root-alias form, and the aliases it defines (twin paths read as the run's)."""
-    if not ok:
-        return {"schema": 1, "entry": None, "descriptions_shown_offline": "unknown", "paths_compressed": None, "aliases": {}, "features": features}
-    names = NAME_RE.findall(text)
-    if not names:
-        return {"schema": 1, "entry": "absent", "descriptions_shown_offline": False, "paths_compressed": None, "aliases": {},
-                "features": features}
-    name = l1 if l1 in names else names[0]
-    line = next(l for l in text.splitlines() if name in l)
-    loc = locator_of(line, name) or line.strip()[:400]
-    compressed = not loc.startswith("/")
-    aliases = {}
-    if compressed and "/" in loc:
-        alias = loc.split("/", 1)[0]
-        m = re.search(re.escape(alias) + r"\s*(?:=|:|->)\s*(/[^\s\"',)`]+)", text)
-        if m and alias:
-            target = m.group(1).rstrip("/")
-            if under(target, twin_home):
-                target = run_home + target[len(twin_home):]
-            if SAFE_PATH.fullmatch(target):
-                aliases[alias] = target
-    return {"schema": 1, "entry": {"name": name, "locator": loc}, "descriptions_shown_offline": d in text, "paths_compressed": compressed,
-            "aliases": aliases, "features": features}
 
 
 def dry_lines(text):
@@ -656,18 +624,19 @@ class Harness:
                                                         self.defn["read_only_mode"])
         except Stop as e:
             sandbox = {"error": str(e)}
-        lines = ptext.splitlines()
+        entries, roots = run_evidence.skill_list(ptext)
 
         def entry(name):
-            line = next((l for l in lines if name in l), None)
-            return None if line is None else {"line": line.strip()[:400], "locator": locator_of(line, name)}
+            """{locator: as the client lists it, path: the locator expanded with the skill roots table}, or None when it is not listed."""
+            e = next((x for x in entries if x["name"] == name), None)
+            return None if e is None else {"locator": e["locator"], "path": run_evidence.expand(e["locator"], roots)[0]}
 
         e1, e2, ei = entry(p1["l1"]), entry(p2["l1"]), entry(inner)
-        loc2 = (e2 or {}).get("locator") or ""
-        form = ("link" if under(loc2, os.path.join(checkout, LINK)) else "resolved" if under(loc2, render) else "other") if e2 else None
+        path2 = (e2 or {}).get("path") or ""
+        form = ("link" if under(path2, os.path.join(checkout, LINK)) else "resolved" if under(path2, render) else "other") if e2 else None
         summary = {"features_exit": frc, "features": features_of(ftext), "prompt_input_exit": prc,
                    "home_entry": e1, "descriptions_shown": p1["d"] in ptext or p2["d"] in ptext, "inner_listed": ei is not None,
-                   "checkout_entry": e2, "checkout_form": form, "sandbox": sandbox}
+                   "checkout_entry": e2, "checkout_form": form, "roots": roots, "sandbox": sandbox}
         d = os.path.join(self.out, "step-zero")
         write_file(os.path.join(d, "features.txt"), ftext, 0o644)
         write_file(os.path.join(d, "prompt-input.txt"), ptext, 0o644)
@@ -677,7 +646,7 @@ class Harness:
         say("step zero (offline, no sign-in): %s" % d)
         say("  features list (exit %d): %s" % (frc, ", ".join("%s=%s" % (k, json.dumps(v)) for k, v in summary["features"].items())))
         say("  prompt input (exit %d): home entry %s; checkout entry %s (%s path); a skill inside a skill listed: %s; descriptions shown: %s"
-            % (prc, json.dumps((e1 or {}).get("locator")) if e1 else "absent", json.dumps(loc2) if e2 else "absent", form or "no",
+            % (prc, json.dumps((e1 or {}).get("path")) if e1 else "absent", json.dumps(path2) if e2 else "absent", form or "no",
                "yes" if ei else "no", "yes" if summary["descriptions_shown"] else "no"))
         say("  sandbox: %s" % json.dumps(sandbox, sort_keys=True))
         if prc != 0 or not (e1 or e2):
@@ -833,7 +802,7 @@ class Harness:
         pre = self.sandbox_probe(paths, twin_home, clone, mode)
         frc, ftext = self.offline([self.exe, "features", "list"], twin_home, clone)
         prc, ptext = self.offline([self.exe, "debug", "prompt-input"], twin_home, clone)
-        catalog = catalog_of(ptext, prc == 0, probe["l1"], probe["d"], features_of(ftext), twin_home, run_home)
+        catalog = run_evidence.catalog_capture(ptext, prc == 0, probe["l1"], probe["d"], features_of(ftext), twin_home, run_home)
         hdir = os.path.join(sdir, "harness")
         write_file(os.path.join(hdir, "features.txt"), ftext, 0o644)
         write_file(os.path.join(hdir, "prompt-input.txt"), ptext, 0o644)

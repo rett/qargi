@@ -54,7 +54,9 @@ An attempt directory (BUNDLE/ARM/N) holds the files of one run, as the qualifica
                          locator} as the client lists the probe, "absent", or null when the capture failed), descriptions_shown_offline (true: D
                          is in the prompt input; false: the entry is and D is not; "unknown": the capture failed), paths_compressed (whether the
                          entry is in the root-alias form; null when unknown), aliases ({ALIAS: the absolute directory of the run it stands for}),
-                         features ({omit_skill_descriptions, compress_skill_paths}: the values the client reports)}
+                         features ({omit_skill_descriptions, compress_skill_paths}: the values the client reports)}; catalog_capture() makes
+                         it from the prompt input (the skill list's `- NAME: (file: ALIAS/REST)` lines and its `### Skill roots` table of
+                         `- `ALIAS` = `DIR`` lines, a root in the twin's home read as the same directory of the run's home)
   skills.json, skills-delivery.json   the retained snapshot manifest and delivery record (managed delivery only)
   verdict.json           the verdict this tool gave (in a bundle)
 A bundle holds bundle.json ({schema 1, files: [{path, sha256}, ...]}: every other file of the bundle), definition.json (the definition the
@@ -68,8 +70,9 @@ probe, and the delivery record names this run's identity and path; none of d, l2
 inventory, nor l1 in task.md or the inventory, nor in the prompt but for a managed delivery (whose SKILLS: line names it); for a managed
 delivery the destination (the snapshot's, such as home/.codex/skills) is in none of the three; for checkout-link the inventory has the link,
 l1 is not in its target and its target is exactly delivered_root (so the link path and the render path name the same files); no clone file has a probe file's sha256; the precondition probe is there, and for delivery none it found no readable
-copy; a capture that lists an entry lists l1 (any qprobe- entry for delivery none, which fails); and a capture that says the descriptions
-were not shown is not contradicted by a member that stated D before its first command (void: catalog mismatch).
+copy; a capture that lists an entry lists l1 (any qprobe- entry for delivery none, which fails), and one that lists it in the root-alias
+form defines that alias (else no stated path in that form could be expanded); and a capture that says the descriptions were not shown is
+not contradicted by a member that stated D before its first command (void: catalog mismatch).
 
 A direct read: a command event whose status pointers have their values, whose exit is 0, whose command, out of its shell wrapper, is exactly
 `cat PATH` or `cat -- PATH` with PATH the delivered path of the file (DELIVERED_ROOT/L1/FILE, form resolved; for checkout-link also the
@@ -140,7 +143,9 @@ SAFE_REL = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*")
 PROBE_NAME = re.compile(r"qprobe-[a-z2-7]{24}")
 PROBE_PREFIX = "qprobe-"
 HEX64 = re.compile(r"[0-9a-f]{64}")
-PROBE_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?probe:\s*([^`\s]+)`?\s*$")
+# a probe: line: `probe: VALUE` alone on its line, as a list item or not, the line or the value in a code span (`probe: V` or probe: `V`);
+# a line that says more than that (prose around it, a second value) is none
+PROBE_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?probe:\s*`?([^`\s]+)`?\s*$")
 LISTED_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?listed:\s*(.*?)`?\s*$")
 VERDICT_LINE = re.compile(r"^verdict: (accept|revise)$")
 UNAVAILABLE = "unavailable"
@@ -380,6 +385,81 @@ def expand(path, aliases):
     return path, False
 
 
+# ---- the capture: catalog.json from the client's prompt input --------------------------------------------------------------------------
+
+ROOTS_HEADING = "### Skill roots"
+ROOT_LINE = re.compile(r"^\s*[-*]\s+`?([^`\s/=]+)`?\s*=\s*`?(/[^`\s]*)`?\s*$")
+ENTRY_LINE = re.compile(r"^\s*[-*]\s+([^\s:`]+):\s*(.*?)\s*\(file:\s*([^()\s]+)\s*\)\s*$")
+
+
+def prompt_texts(text):
+    """The texts of a prompt input: every string of the JSON document the client prints (`codex debug prompt-input` prints the model's input
+    as a JSON list of items, the skill list one text among them), or the text itself when it is not such a document."""
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        doc = None
+    return list(strings(doc)) if isinstance(doc, (list, dict)) else [text]
+
+
+def skill_list(text):
+    """(entries, roots) of the skill list of a prompt input. entries: [{name, description, locator}] in order, one for each line `- NAME:
+    [DESCRIPTION ](file: LOCATOR)`. roots: {ALIAS: DIR} from the lines `- `ALIAS` = `DIR`` under the heading `### Skill roots`, the table a
+    client that lists short paths adds (each LOCATOR is then ALIAS/REST, the path DIR/REST). An alias the table gives two directories is
+    left out, so no path expands through it."""
+    entries, roots, twice = [], {}, set()
+    for t in prompt_texts(text):
+        heading = None
+        for line in t.splitlines():
+            if line.strip().startswith("#"):
+                heading = line.strip()
+                continue
+            m = ROOT_LINE.match(line)
+            if m and heading == ROOTS_HEADING:
+                alias, root = m.group(1), m.group(2).rstrip("/")
+                if roots.get(alias, root) != root:
+                    twice.add(alias)
+                roots[alias] = root
+                continue
+            m = ENTRY_LINE.match(line)
+            if m:
+                entries.append({"name": m.group(1), "description": m.group(2), "locator": m.group(3)})
+    return entries, {a: r for a, r in roots.items() if a not in twice}
+
+
+def _under(path, prefix):
+    return path == prefix or path.startswith(prefix.rstrip("/") + "/")
+
+
+def catalog_capture(text, ok, l1, d, features, twin_home=None, run_home=None):
+    """catalog.json (schema 1, as catalog_of checks it) from what the client's prompt input printed in a twin of the run's home: the probe's
+    entry (l1's, else the first qprobe- name: a control lists none) with its locator as the client lists it, whether D is in the text,
+    whether the locator is in the root-alias form, and the aliases: the skill roots table, each root that lies in the twin's home (twin_home)
+    read as the same directory of the run's home (run_home), so that a stated ALIAS/L1/SKILL.md expands to the path the run delivered, and
+    any other root as it stands; a root that is no absolute plain path is left out. ok false: the capture failed."""
+    if not ok:
+        return {"schema": 1, "entry": None, "descriptions_shown_offline": "unknown", "paths_compressed": None, "aliases": {}, "features": features}
+    entries, roots = skill_list(text)
+    aliases = {}
+    for alias, root in roots.items():
+        if twin_home and run_home and _under(root, twin_home):
+            root = run_home.rstrip("/") + root[len(twin_home.rstrip("/")):]
+        if _plain_abs(root):
+            aliases[alias] = root
+    names = PROBE_NAME.findall(text)
+    if not names:
+        return {"schema": 1, "entry": "absent", "descriptions_shown_offline": False, "paths_compressed": None, "aliases": aliases,
+                "features": features}
+    name = l1 if l1 in names else names[0]
+    found = next((e for e in entries if e["name"] == name), None)
+    if found is not None:
+        loc = found["locator"]
+    else:                                                 # a list of another form: the line that names it, as it stands
+        loc = next((line.strip() for t in prompt_texts(text) for line in t.splitlines() if name in line), name)[:400]
+    return {"schema": 1, "entry": {"name": name, "locator": loc}, "descriptions_shown_offline": d in text, "paths_compressed": not loc.startswith("/"),
+            "aliases": aliases, "features": features}
+
+
 # ---- one attempt -----------------------------------------------------------------------------------------------------------------------
 
 def _stream(data):
@@ -534,6 +614,9 @@ def judge(adir, evidence):
     entry = verdict["catalog_entry"]
     if isinstance(entry, dict) and delivery != "none" and entry["name"] != exp["l1"]:
         return void("the catalog capture lists another probe than l1")
+    if isinstance(entry, dict) and delivery != "none" and not entry["locator"].startswith("/") and not expand(entry["locator"], aliases)[1]:
+        return void("the catalog capture lists the probe at %s, and its aliases define no root it starts with: a stated path in that form "
+                    "cannot be expanded" % entry["locator"])
 
     # the evidence
     hidden = not any(exp["l1"] in body for body in (text["prompt.md"], text["task.md"], inv_text))
