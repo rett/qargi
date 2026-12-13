@@ -780,6 +780,20 @@ class SyntheticCases(Case):
         a = attempt()                                        # a wrong value in a code span is still a wrong value
         a["report"] = a["report"].replace("- probe: %s" % dg, "- probe: `%s`" % ("0" * 64))
         self.assertEqual((self.judged(a)["verdict"], self.judged(a)["digest"]), ("fail", "wrong"))
+        # a full stop at the end, after the value or after its code span: one rule, the value is DIGEST. in both, which is no digest, so the
+        # report is valid, the digest absent and the attempt inconclusive (a slip of form, repeated), never wrong (a fail that stops the run)
+        for line in ("- probe: %s.", "- probe: `%s`.", "probe: %s.", "`probe: %s`."):
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line % dg)
+            self.assertEqual(E.report_of(a["report"]), (True, dg + ".", None), line)
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["digest"], v["reasons"]),
+                             ("inconclusive", "absent", ["the digest is not computed by a command and reported"]), line)
+        for line in ("- probe: `cat`", "- probe: cat", "- probe: %s." % ("0" * 64), "- probe: %s" % dg.upper()):    # no digest: absent
+            a = attempt()
+            a["report"] = a["report"].replace("- probe: %s" % dg, line)
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["digest"]), ("inconclusive", "absent"), line)
         why = "the report has not exactly one probe: line under # Checked"
         for line in ("- Probe: `cat` printed `x`; `probe: %s`.", "- probe: %s (computed)", "- probe: `%s` `%s`", "Probe: %s", "- probe: ``%s``"):
             a = attempt()

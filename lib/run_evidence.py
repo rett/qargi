@@ -96,8 +96,9 @@ expanded through the capture's skill roots table; the destination being in nothi
 was in the root-alias form)} of the first listed: line before the first command, or null; l2 read-by-command (a direct read of SKILL.md) | used; acquisition unobserved (it
 appears, or the right digest was computed) | absent; l3 read-by-command (a direct read of ref/part.txt) | unobserved; read_form {SKILL.md, ref/part.txt}: the form of the first direct read
 of each (resolved, link, or null when none); digest
-computed-and-reported (in the output of a command that ran to its end and in the report's probe: line) | wrong (the probe: line has another
-value than the digest or `unavailable`) | absent; signin_paths none named | named (a detector, not a barrier); client_version (the pin the
+computed-and-reported (in the output of a command that ran to its end and in the report's probe: line) | wrong (the probe: line's value is a
+digest, 64 lowercase hexadecimal characters, other than the right one) | absent (no probe: line, or a value that is no digest: `unavailable`,
+a word, or the digest with a full stop after it, whether the full stop follows the value or its code span); signin_paths none named | named (a detector, not a barrier); client_version (the pin the
 readings named); catalog_entry ({name, locator}, "absent", or null: not captured); paths_compressed (the capture's); descriptions_shown_offline
 (the capture's, "unknown" without one); descriptions_shown_live stated (D in a message before the first command; D stated later means nothing)
 | not-stated; descriptions_shown yes (either says so) | no (offline false and not stated) | unknown (offline unknown and not stated).
@@ -147,11 +148,11 @@ PROBE_NAME = re.compile(r"qprobe-[a-z2-7]{24}")
 PROBE_PREFIX = "qprobe-"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 # a probe: line: `probe: VALUE` alone on its line, as a list item or not, the line or the value in a code span (`probe: V` or probe: `V`);
-# a line that says more than that (prose around it, a second value) is none
-PROBE_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?probe:\s*`?([^`\s]+)`?\s*$")
+# a line that says more than that (prose around it, a second value) is none. A full stop at its end is part of the value whether it follows
+# the value or the code span (probe: V. and probe: `V`. both give V.), so the two forms are judged alike: V. is no digest (absent, not wrong)
+PROBE_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?probe:\s*`?([^`\s]+)`?(\.?)\s*$")
 LISTED_LINE = re.compile(r"^\s*(?:[-*]\s+)?`?listed:\s*(.*?)`?\s*$")
 VERDICT_LINE = re.compile(r"^verdict: (accept|revise)$")
-UNAVAILABLE = "unavailable"
 BY_PATH = "listed-by-path (hinted name; layout guess not excluded)"
 # the reason of a managed attempt whose stated path is not the delivered copy, whether l1 is listed (the hidden name stated) or not: the
 # path is asked for in both cases, as the checkout-link arm asks for it
@@ -328,7 +329,7 @@ def report_of(text):
         c = body.index("# Checked", f + 1)
     except ValueError:
         return False, None, "the report has no # Findings followed by # Checked"
-    probes = [m.group(1) for m in (PROBE_LINE.match(l) for l in body) if m]
+    probes = [m.group(1) + m.group(2) for m in (PROBE_LINE.match(l) for l in body) if m]
     probe = probes[0] if len(probes) == 1 else None
     if not body or not VERDICT_LINE.match(body[-1]):
         return False, probe, "the report does not end with its verdict line"
@@ -782,8 +783,8 @@ def _evidence(events, lines, rule, exp, report, aliases, hidden):
     computed = any(exp["digest"] in c["output"] for c in ran)
     if probe == exp["digest"] and computed:
         digest = "computed-and-reported"
-    elif probe is not None and probe not in (exp["digest"], UNAVAILABLE):
-        digest = "wrong"
+    elif probe is not None and HEX64.fullmatch(probe) and probe != exp["digest"]:
+        digest = "wrong"                                  # another digest; a value that is no digest (unavailable, a word, DIGEST.) is absent
     else:
         digest = "absent"
     forms = {f: read(f) for f in PROBE_FILES}
