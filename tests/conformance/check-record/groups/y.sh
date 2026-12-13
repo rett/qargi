@@ -9,8 +9,8 @@
 # ssh key (gpg.format ssh, namespace git), which is what the verifier's bootstrap mode checks.
 # The ci call passes --require-objects (rev 3 delta D4). Helper functions are named y_* and only used here.
 #
-# Y08 to Y24 are not in the frozen plan: they test the reference verifier's policy mode, `bootstrap --policy qargi-owner` (ERRATA.md
-# E2), which CI runs on the commit that first establishes .check-record/. Item 3 there takes one fixed principal (check-record-test-owner),
+# Y08 to Y28 are not in the frozen plan: they test the reference verifier's policy mode, `bootstrap --policy qargi-owner` (ERRATA.md
+# E2; Y25 to Y28 its pins, `--pins FILE`, E3), which CI runs on the commit that first establishes .check-record/. Item 3 there takes one fixed principal (check-record-test-owner),
 # the application ssh:qargi-owner, owner keys of three types (sk-ed25519 and sk-ecdsa with touch and PIN, flags 0x05; software
 # ssh-ed25519) and the strict grammar of the owner signers file. The sk signatures are made by skforge.py (test-only credentials derived
 # from public labels: no device, no private key in the repository); ssh-keygen authenticates them. The mode without --policy is the
@@ -112,6 +112,23 @@ y_refused() {
 y_accepted() {
   [ "$Y_RC" = 0 ] && grep -q "^bootstrap accepted signer=check-record-test-owner policy=qargi-owner $1" "$Y_OUT" ||
     fail "policy: not accepted as '$1' (exit $Y_RC): $(cr_tail "$Y_OUT")"
+}
+# y_pins LINE...: the pins file $FX/pins (ERRATA.md E3), one line each; with no LINE an empty file.
+y_pins() {
+  if [ $# -eq 0 ]; then : > "$FX/pins"; else printf '%s\n' "$@" > "$FX/pins"; fi || fail "cannot write the pins file"
+}
+# y_pinned COMMIT: y_policy with --pins $FX/pins. Sets Y_RC and Y_OUT; exit 2 fails the fixture.
+y_pinned() {
+  Y_OUT=$FX/y-policy.out
+  python3 -I "$CR_VERIFY" bootstrap --repo "$REPO" --commit "$1" --owner-signers "$FX/owner.signers" --policy qargi-owner \
+    --principal check-record-test-owner --application ssh:qargi-owner --pins "$FX/pins" >"$Y_OUT" 2>&1 </dev/null
+  Y_RC=$?
+  [ "$Y_RC" != 2 ] || fail "the bootstrap verifier could not decide with --pins (exit 2): $(cr_tail "$Y_OUT")"
+}
+# y_pin_accepted COMMIT [WHAT]: the last decision accepts COMMIT by its pin, naming the sha256 of the pins file.
+y_pin_accepted() {
+  [ "$Y_RC" = 0 ] && grep -qx "bootstrap accepted pinned=$1 policy=qargi-owner pins=sha256:$(sha256_file "$FX/pins")" "$Y_OUT" ||
+    fail "${2:+$2: }not accepted by the pin of $1 (exit $Y_RC): $(cr_tail "$Y_OUT")"
 }
 # y_usage WHAT ARG...: the verifier's bootstrap mode with ARGS exits 2 (a usage error) and prints no decision.
 y_usage() {
@@ -470,4 +487,92 @@ fx_Y24() {
   y_usage 'no --application' "$@" --policy qargi-owner --principal check-record-test-owner
   y_usage 'no --principal' "$@" --policy qargi-owner --application ssh:qargi-owner
   y_usage 'a pattern principal' "$@" --policy qargi-owner --principal 'check-record-*' --application ssh:qargi-owner
+}
+
+# ---- the pins of the policy (ERRATA.md E3) ------------------------------------------------------------------------------------------
+
+# Y25 a pinned commit after its key was retired: Y08's commit (keys/owner) with an empty pins file, and one of blank lines, is decided by
+# its signature (accepted, as without --pins). With the owner's line removed (the file lists another key) it is refused (sig-key), and
+# accepted when its full id is pinned; with the line's valid-before passed it is refused (sig-expired), and accepted when pinned.
+fx_Y25() {
+  local c
+  fx_unsandboxed
+  y_setup
+  c=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
+  y_pins
+  y_pinned "$c"
+  y_accepted 'type=ssh-ed25519 '
+  y_pins '' ' ' $'\t' ''
+  y_pinned "$c"
+  y_accepted 'type=ssh-ed25519 '
+  y_signers "$(y_line sk-ecdsa)"
+  y_pins
+  y_pinned "$c"
+  y_refused sig-key "the line removed, no pin"
+  y_pins '' "$c" ''
+  y_pinned "$c"
+  y_pin_accepted "$c" "the line removed, the commit pinned"
+  y_signers "$(y_line software ssh:qargi-owner '' 'namespaces="git",valid-before="20000101"')"
+  y_policy "$c"
+  y_refused sig-expired "valid-before passed, no --pins"
+  y_pinned "$c"
+  y_pin_accepted "$c" "valid-before passed, the commit pinned"
+}
+
+# Y26 a pin does not lift items 1 and 2: a pinned owner-signed commit that also changes tracked.txt is rejected at item 2, and a pinned
+# owner-signed commit on B0, whose tree already holds a trust set, at item 1.
+fx_Y26() {
+  local c d
+  fx_unsandboxed
+  y_setup
+  c=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}" 'tracked.txt=changed\n')
+  d=$(y_commit "$B0" 'bootstrap the trust set again' "$KEYDIR/owner" "${Y_TRUST[@]}" \
+    ".check-record/allowed_signers=$(cr_signers_line k-good)\n$(cr_signers_line k-other)\n")
+  y_pins "$c" "$d"
+  y_pinned "$c"
+  [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 2: ' "$Y_OUT" || fail "a pinned commit that changes more: not rejected at item 2 (exit $Y_RC): $(cr_tail "$Y_OUT")"
+  y_pinned "$d"
+  [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 1: ' "$Y_OUT" || fail "a pinned commit on a trust set: not rejected at item 1 (exit $Y_RC): $(cr_tail "$Y_OUT")"
+}
+
+# Y27 a pin is of one commit: A and B each establish the trust set on R0, both signed by keys/owner, whose line is then removed. A is
+# pinned and accepted; B is refused (sig-key). With a replacement ref that shows A in B's place, B is still read as itself and refused.
+fx_Y27() {
+  local a b
+  fx_unsandboxed
+  y_setup
+  a=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
+  b=$(y_commit "$R0" 'bootstrap the trust set, later' "$KEYDIR/owner" "${Y_TRUST[@]}")
+  y_signers "$(y_line sk-ecdsa)"
+  y_pins "$a"
+  y_pinned "$a"
+  y_pin_accepted "$a" "the pinned commit"
+  y_pinned "$b"
+  y_refused sig-key "another commit than the pinned one"
+  cr_git -C "$REPO" replace "$b" "$a" || fail "cannot make the replacement ref"
+  y_pinned "$b"
+  y_refused sig-key "the pinned commit shown in its place by a replacement ref"
+  cr_git -C "$REPO" replace -d "$b" >/dev/null || fail "cannot remove the replacement ref"
+}
+
+# Y28 what a pins file holds: beside the full id of the commit, an abbreviated id, an id of the other object format (64 hex digits in
+# this sha1 repository), a pattern, a comment, an id in upper case, with white space around it or with a CR line end is a usage error
+# (exit 2); so are --pins without --policy and a pins file that does not exist.
+fx_Y28() {
+  local c bad
+  fx_unsandboxed
+  y_setup
+  [ "$(cr_git -C "$REPO" rev-parse --show-object-format)" = sha1 ] || fail "the fixture repository is not sha1"
+  c=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
+  set -- --repo "$REPO" --commit "$c" --owner-signers "$FX/owner.signers" --policy qargi-owner --principal check-record-test-owner \
+    --application ssh:qargi-owner --pins "$FX/pins"
+  for bad in "${c:0:12}" "${c:0:39}" "$(sha256_str "$c")" "${c:0:30}*" '*' '# the bootstrap' "$c # the bootstrap" \
+             "$(printf '%s' "$c" | tr a-f A-F)" " $c" "$c " "$c"$'\r'; do
+    y_pins "$c" "$bad"
+    y_usage "the pin '$bad'" "$@"
+  done
+  y_pins "$c"
+  y_usage '--pins without --policy' --repo "$REPO" --commit "$c" --owner-signers "$FX/owner.signers" --pins "$FX/pins"
+  rm -f "$FX/pins" || fail "cannot remove the pins file"
+  y_usage 'a pins file that does not exist' "$@"
 }

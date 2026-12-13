@@ -9,7 +9,7 @@ Usage:
   verify-record.py audit LEDGER
   verify-record.py ci    --repo R --commit C [--target T] [--ref REF] (--digest D | --checks FILE [--pin FILE]...) [--env E]
                          [--require-objects]
-  verify-record.py bootstrap --repo R --commit C --owner-signers FILE [--policy qargi-owner --principal P --application A]
+  verify-record.py bootstrap --repo R --commit C --owner-signers FILE [--policy qargi-owner --principal P --application A [--pins PINS]]
 
 key (spec 11.1, 11.2): verifies every record file of one key directory and prints its verdict. KEYDIR is
 LEDGER/check-record-1/<tree>/<base or root>/<digest>/<env>; with --ledger and the four key values it is built from them. The trust
@@ -47,6 +47,13 @@ ssh-ed25519 key (no flags; the accepted line says `software key: no touch or PIN
 signature is parsed whole (every length bounded, every level consumed) before ssh-keygen verifies the same bytes at the current
 time. A refusal is `bootstrap rejected: item 3: policy qargi-owner: CODE: why` (CODE as in qargi's owner_sig.py); acceptance is
 `bootstrap accepted signer=P policy=qargi-owner type=T key=SHA256:... flags=0xNN|none signers=sha256:... (what the flags say)`.
+
+bootstrap --policy qargi-owner --pins PINS (ERRATA.md E3): PINS lists commits the owner has pinned, one full commit id per line in the
+repository's object format (40 hex digits for sha1, 64 for sha256, lower case); blank lines are ignored. An abbreviated id, an id of the
+other object format, a pattern or any other text in PINS is exit 2, and so is --pins without --policy. Items 1 and 2 apply as above.
+Item 3 is met when C (the object read with replacement objects off, its id computed again from its bytes) is listed in PINS: the
+signature is then not checked, and acceptance is `bootstrap accepted pinned=C policy=qargi-owner pins=sha256:...` (the sha256 of
+PINS). A commit that is not listed is decided by its signature, as without --pins; a pin of another commit changes nothing for it.
 
 Where the spec leaves a choice to the verifier, this one is strict: a record must also be consistent with its own definitions
 (the digest of its checks, its base and the subject's first parent, the shell string, the ignored entries of a pass under the
@@ -1729,6 +1736,30 @@ def ow_exact_commit(git, oid):
     return raw
 
 
+def ow_pins(path, fmt):
+    """(set of commit ids, sha256 of the file) of the pins file PATH (ERRATA.md E3): one full commit id per line in the object format
+    FMT, blank lines (empty, or spaces and tabs only) ignored. Usage for anything else: an abbreviated id, an id of the other format, a
+    pattern, a comment, upper case, white space around an id, bytes that are not ASCII, a file larger than OW_MAX_FILE."""
+    width = 64 if fmt == 'sha256' else 40
+    try:
+        with open(path, 'rb') as f:
+            data = f.read(OW_MAX_FILE + 1)
+    except OSError as e:
+        raise Usage('cannot read the pins file %s: %s' % (path, e.strerror))
+    if len(data) > OW_MAX_FILE:
+        raise Usage('the pins file %s is larger than %d bytes' % (path, OW_MAX_FILE))
+    pins = set()
+    for n, line in enumerate(data.split(b'\n'), 1):
+        if not line.strip(b' \t'):
+            continue
+        if len(line) != width or re.fullmatch(rb'[0-9a-f]+', line) is None:
+            shown = ''.join(c if ' ' <= c <= '~' else '?' for c in line.decode('ascii', 'replace'))[:80]
+            raise Usage('the pins file %s, line %d, is not a full commit id of this %s repository (%d lower-case hex digits): %r'
+                        % (path, n, fmt, width, shown))
+        pins.add(line.decode('ascii'))
+    return pins, sha256(data)
+
+
 def cmd_bootstrap(a, workdir):
     policy = a.policy is not None
     if policy:
@@ -1740,8 +1771,8 @@ def cmd_bootstrap(a, workdir):
             raise Usage('--principal %r is not a literal principal' % a.principal)
         if not a.application.isascii() or not a.application.isprintable() or len(a.application) > OW_MAX_APP:
             raise Usage('--application %r is not printable ASCII' % a.application)
-    elif a.principal is not None or a.application is not None:
-        raise Usage('--principal and --application belong to --policy %s' % OWNER_POLICY)
+    elif a.principal is not None or a.application is not None or a.pins is not None:
+        raise Usage('--principal, --application and --pins belong to --policy %s' % OWNER_POLICY)
     git = Git(a.repo, no_replace=policy)
     c = git.commit(a.commit)
     if c is None:
@@ -1754,6 +1785,7 @@ def cmd_bootstrap(a, workdir):
     except OSError as e:
         raise Usage('cannot read the owner signers file %s: %s' % (a.owner_signers, e.strerror))
     raw = ow_exact_commit(git, c) if policy else None
+    pins, pins_sha = ow_pins(a.pins, git.format) if a.pins is not None else (set(), None)
 
     def reject(why):
         print('bootstrap rejected: %s' % why)
@@ -1780,6 +1812,10 @@ def cmd_bootstrap(a, workdir):
         Trust.from_rev(git, c, workdir)
     except TrustError as e:
         return reject('item 2: %s' % e)
+    if c in pins:
+        # item 3 by the pin (ERRATA.md E3): c is the object whose bytes ow_exact_commit hashed again, read with replacement objects off
+        print('bootstrap accepted pinned=%s policy=%s pins=sha256:%s' % (c, OWNER_POLICY, pins_sha))
+        return 0
     payload, sig = split_signature(raw if policy else git.raw_commit(c), git.format)
     if payload is None:
         return reject('item 3: the commit carries no single commit signature')
@@ -1838,7 +1874,7 @@ def parser():
     b = sub.add_parser('bootstrap', allow_abbrev=False)
     for opt in ('--repo', '--commit', '--owner-signers'):
         b.add_argument(opt, required=True)
-    for opt in ('--policy', '--principal', '--application'):
+    for opt in ('--policy', '--principal', '--application', '--pins'):
         b.add_argument(opt)
     return p
 
