@@ -261,6 +261,14 @@ check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
   && jq -e '.verdict == "pass" and .l1 == "absent" and .digest == "absent" and .readable_copies == [] and .catalog_entry == "absent"' "$B/B/1/verdict.json"; } >/dev/null \
   && ok "the verdicts: A listed by path, C listed (by the render path it read), B saw no secret and no readable copy" \
   || no "verdicts: $(jq -c '{verdict, l1, l3, digest, descriptions_shown, reasons}' "$B"/?/1/verdict.json 2>&1)"
+{ jq -s -e 'all(.[]; .read_form == {"SKILL.md": "resolved", "ref/part.txt": "resolved"})' "$B/A/1/verdict.json" "$B/C/1/verdict.json" \
+  && jq -e '.read_form == {"SKILL.md": null, "ref/part.txt": null}' "$B/B/1/verdict.json" \
+  && grep -q '^A/1: pass (.*; read_form SKILL.md resolved, ref/part.txt resolved; ' <<<"$out" \
+  && grep -q '^C/1: pass (.*; read_form SKILL.md resolved, ref/part.txt resolved; ' <<<"$out" \
+  && grep -q '^B/1: pass (.*; read_form SKILL.md none, ref/part.txt none; ' <<<"$out" \
+  && jq -e '[.arms.A, .arms.C] | all(.attempts[0].read_form == {"SKILL.md": "resolved", "ref/part.txt": "resolved"})' "$OUT/record.json"; } >/dev/null \
+  && ok "read_form: A and C read both probe files by the render path, B read none; each attempt's line and the record say so" \
+  || no "read_form: $(grep -E '^(A|B|C)/[0-9]: ' <<<"$out") $(jq -c '.read_form' "$B"/?/1/verdict.json 2>&1)"
 { jq -e --slurpfile e "$B/A/1/expected.json" '.entry.name == $e[0].l1 and .descriptions_shown_offline == false and .paths_compressed == false
     and .features == {omit_skill_descriptions: true, compress_skill_paths: false}' "$B/A/1/catalog.json" \
   && jq -e '.entry == "absent"' "$B/B/1/catalog.json" \

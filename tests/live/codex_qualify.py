@@ -61,12 +61,15 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      nothing later (the name sweep before B) meets a run home left with its copy of the members' sign-in.
 An attempt that passes ends its arm. One that is inconclusive is repeated with new secrets (A and C, at most three attempts), unless it is so
 because the descriptions were shown or the catalog was not captured: that goes to the owner and stops the qualification, as a failed or void
-attempt does (and a twin whose config.toml differs from the run's). B runs once.
+attempt does (and a twin whose config.toml differs from the run's). B runs once. Each attempt prints one line: ARM/N: VERDICT (l1, l3,
+read_form: the form of the first direct read of SKILL.md and of ref/part.txt, resolved, link or none, then digest and descriptions_shown) and
+its reasons.
 
 The end: definition.json and bundle.json complete the bundle, `run_evidence.py check` judges it again (OUT/check.json), `qargi secret-scan --tree
-OUT` scans everything kept, and OUT/record.json is the digest record (the date, the client, each arm's attempts and verdicts, descriptions_shown,
-the sha256 of bundle.json, the scan's verdict line). A scan that fails or does not run removes the content of OUT and leaves only OUT/verdict.json
-with the verdict scan-failed. When a sign-in path is named or the scan fails, the message names `CODEX_HOME=~/.codex-members codex login`.
+OUT` scans everything kept, and OUT/record.json is the digest record (the date, the client, each arm's attempts and verdicts with their
+stated_path and read_form, descriptions_shown, the sha256 of bundle.json, the scan's verdict line). A scan that fails or does not run removes
+the content of OUT and leaves only OUT/verdict.json with the verdict scan-failed. When a sign-in path is named or the scan fails, the message
+names `CODEX_HOME=~/.codex-members codex login`.
 
 Interruption. Each run is written to WORK/journal.jsonl when prepare made it and its runner's process group when it starts. On every exit (and on
 SIGTERM, SIGINT and SIGHUP) the runners still alive are stopped (SIGTERM to the processes of their group, by pid, and only while the group's
@@ -387,6 +390,14 @@ def sweep(values, roots):
                     continue
                 hits += [(k, p) for k, v in values.items() if v.encode() in data]
     return hits, skipped
+
+
+def forms_text(forms):
+    """The read_form of a verdict for the summary line: the form of the first direct read of each probe file (resolved, link, or none when
+    it was not read directly), or none when the verdict has no read_form (a void attempt)."""
+    if not isinstance(forms, dict):
+        return "none"
+    return ", ".join("%s %s" % (f, forms.get(f) or "none") for f in ("SKILL.md", "ref/part.txt"))
 
 
 # ---- processes -----------------------------------------------------------------------------------------------------------------------------
@@ -920,9 +931,9 @@ class Harness:
             for n in range(1, ATTEMPTS[arm] + 1):
                 verdict, model = self.attempt(arm, n)
                 self.attempts[arm].append(verdict)
-                say("%s/%d: %s (l1 %s; l3 %s; digest %s; descriptions_shown %s)%s" % (
-                    arm, n, verdict["verdict"], verdict.get("l1"), verdict.get("l3"), verdict.get("digest"), verdict.get("descriptions_shown"),
-                    (": " + "; ".join(verdict.get("reasons") or [])) if verdict.get("reasons") else ""))
+                say("%s/%d: %s (l1 %s; l3 %s; read_form %s; digest %s; descriptions_shown %s)%s" % (
+                    arm, n, verdict["verdict"], verdict.get("l1"), verdict.get("l3"), forms_text(verdict.get("read_form")), verdict.get("digest"),
+                    verdict.get("descriptions_shown"), (": " + "; ".join(verdict.get("reasons") or [])) if verdict.get("reasons") else ""))
                 if verdict.get("harness"):
                     self.stopped = "%s/%d: %s" % (arm, n, verdict["harness"])
                     return model
@@ -981,7 +992,8 @@ class Harness:
                                      "descriptions_shown": vs[-1].get("descriptions_shown") if vs else None,
                                      "attempts": [{k: v.get(k) for k in ("attempt", "verdict", "reasons", "l1", "l2", "l3", "digest", "signin_paths",
                                                                        "client_version", "catalog_entry", "paths_compressed", "descriptions_shown",
-                                                                       "descriptions_shown_offline", "descriptions_shown_live", "stated_path")}
+                                                                       "descriptions_shown_offline", "descriptions_shown_live", "stated_path",
+                                                                       "read_form")}
                                                   for v in vs]}
                                for arm, vs in self.attempts.items()}}
             write_json(os.path.join(self.out, "record.json"), record, 0o644)
