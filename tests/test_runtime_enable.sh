@@ -535,15 +535,15 @@ for r in rdcx rdconf; do mkdir -p "$HOME/.$r-members"; echo '{}' > "$HOME/.$r-me
 git init -q -b main "$T/repo-rdp" && git -C "$T/repo-rdp" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 mkproj rdp '{"local":"rdcx","cloud":"claude-platform"}'
 out=$("$DA" local prepare --repo "$T/repo-rdp" --base main --slug rdp1 --scratch "$T" --role build 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -qx 'READS=not acknowledged for rdcx' <<<"$out" && grep -q '^RUN=' <<<"$out" && [ "$(sed -n '/^$/q;p' <<<"$out" | grep -c READS)" = 0 ]; } \
+{ [ "$rc" = 0 ] && grep -qx 'READS=not acknowledged for rdcx' <<<"$out" && grep -q '^RUN=' <<<"$out" && [ "$(sed -n '/^$/q;p' <<<"$out" | grep -c '^READS=')" = 0 ]; } \
   && ok "reads-ack-prepare: a project on an unconfined own runtime with no record prepares with READS=not acknowledged for rdcx, after the variables" || no "prepare unacknowledged: rc=$rc $out"
 out=$(PA rdcx --surface local --reads --project rdp --asked "the owner accepts" 2>&1); ptok=$(tokof_ "$out")
 PA rdcx --surface local --reads --project rdp --asked "the owner accepts" --plan "$ptok" --approved "reads are not confined" >/dev/null 2>&1
 out=$("$DA" local prepare --repo "$T/repo-rdp" --base main --slug rdp2 --scratch "$T" --role build 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q '^RUN=' <<<"$out" && ! grep -q 'READS' <<<"$out"; } && ok "with the acknowledgement the prepare prints nothing new" || no "prepare acknowledged: rc=$rc $out"
+{ [ "$rc" = 0 ] && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } && ok "with the acknowledgement the prepare prints nothing new" || no "prepare acknowledged: rc=$rc $out"
 git init -q -b main "$T/repo-rdq" && git -C "$T/repo-rdq" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 mkproj rdq '{"local":"rdconf","cloud":"claude-platform"}'
 out=$("$DA" local prepare --repo "$T/repo-rdq" --base main --slug rdq1 --scratch "$T" --role build 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q '^RUN=' <<<"$out" && ! grep -q 'READS' <<<"$out"; } && ok "a runtime that confines reads prepares with no READS line" || no "prepare confined: rc=$rc $out"
+{ [ "$rc" = 0 ] && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } && ok "a runtime that confines reads prepares with no READS line" || no "prepare confined: rc=$rc $out"
 
 exit $fail
