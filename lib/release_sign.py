@@ -23,8 +23,9 @@ Answers, under `release` in the project's answers file:
   release.hotfix_preflight, release.finish_check
                                the layout of what a release updates and runs; lib/release_layout.py describes and checks them
 
-The record is $STATE/release/PROJECT-VERSION.sign.json: the tag's commit, the sha256 of every signed file and of its signature, and the
-result of the signing and of verify_command. Nothing the person types (the passphrase) ever reaches this file or any argument of it.
+The record is $STATE/release/PROJECT-VERSION.sign.json: the tag's commit, the sha256 of every signed file and of its signature, the owner key that
+signed (its receipt: fingerprint, type, flags, the signers file's digest), and the result of the signing and of verify_command. Nothing the person
+types (the passphrase or the PIN) ever reaches this file or any argument of it.
 
   release_sign.py problems AF                    print the problems of the `release` answers; exit 1 if there are any
   release_sign.py config AF [--need-sign]        the same, quiet on success; --need-sign also wants release.sign
@@ -34,14 +35,19 @@ result of the signing and of verify_command. Nothing the person types (the passp
                                                  print "sha256<TAB>absolute path<TAB>path in its root" per file to attach: the release.assets of AF
                                                  (globs expanded), every --asset and every regular file of every --asset-dir. A relative name is taken
                                                  in DIR; the file must be a regular file inside DIR or one of the --root directories (the worktrees of the repository),
-                                                 with no .git component in its name or where a symbolic link leads, and no two files may have the same base name
+                                                 with no .git component in its name or where a symbolic link leads, and no two files may have the same base name.
+                                                 With --snapshot DIR each file is read once and copied into DIR under its base name, and the line names the copy
   release_sign.py asset-status AF VERSION        read the names of the assets of a GitHub release on stdin; print a line per entry of release.assets
                                                  ({version} replaced; a glob matched by its base name, with fnmatch): "asset X: present" or "asset X: MISSING from the release"
   release_sign.py after-steps AF VERSION         print the steps of release.after_steps, {version} replaced, as a JSON list of {name, command, who, evidence}
   release_sign.py resolve REPO FILE...           print "sha256<TAB>absolute path<TAB>path in the repository" per file; exit 1 if one is no regular
                                                  file inside the repository
-  release_sign.py record --state F --repo R --af AF --project P --version V --commit C --sign-rc N --verify-rc N|none
-  release_sign.py check --state F --repo R --af AF --commit C     print the verdict; exit 0 only when the record is ok and still true
+  release_sign.py record --state F --repo R --af AF --project P --version V --commit C --sign-rc N --verify-rc N|none [--signed FILE]
+                                                 the record; with FILE (what sign-files wrote) a file or signature that is not what was signed is sign-failed
+  release_sign.py check --state F --repo R --af AF --commit C [--upload DIR]
+                                                 print the verdict; exit 0 only when the record is ok and still true. With DIR (the snapshot of what
+                                                 publish uploads): an asset named as a signed file or its .sig must be it, and when a signed file is a
+                                                 checksum manifest (sha256sum's lines) every other asset must be listed in one by name and sha256
   release_sign.py sign-tag --af AF --repo R --key KEY --target C --tag V --tagger IDENT --lines FILE --out FILE
                                                  the owner's signature of the release tag V on the commit C (release sign-tag): lib/owner_sig.py sign() in
                                                  the namespace git, by owner.principal with the key file KEY, under the owner signers file (fixed place); the
@@ -51,7 +57,17 @@ result of the signing and of verify_command. Nothing the person types (the passp
   release_sign.py verify-tag --af AF --repo R --git-dir D --oid OID --tag V --target C
                                                  the owner's signature on the tag object OID by its id (lib/owner_sig.py verify_object): an annotated tag
                                                  of exactly V on exactly C, by owner.principal with a key listed now; prints the receipt as one JSON line
-  The two read the owner signers file at its fixed place. main(argv, trust=, sign_context=) takes a scratch trust root and a sign context
+  release_sign.py sign-files --af AF --repo REPO --root R --key KEY --lines FILE --out FILE
+                                                 the owner's signature of every file of release.sign.files under R (release sign): lib/owner_sig.py
+                                                 sign() in the namespace qargi-release-file/1, by owner.principal with the key file KEY; each file read once,
+                                                 shown (with the lines of FILE) before the key is asked, and FILE.sig written whole; the digests of what
+                                                 was signed go to the new file --out. A refusal is as for sign-tag, and removes the signatures of the run
+  release_sign.py verify-run --root R --repo REPO --key KEY -- COMMAND...
+                                                 release.sign.verify_command, confined: an environment built from nothing, a private HOME, stdin
+                                                 /dev/null, no terminal (its output through a pipe, shown with `  | `), and where /usr/bin/bwrap or /bin/bwrap
+                                                 can make its namespaces a new /dev with only the standard nodes, no network, empty tmpfs over /tmp, /var/tmp,
+                                                 /run and the home directories, R and REPO read-only and KEY hidden; exits with the command's status
+  The three owner commands read the owner signers file at its fixed place. main(argv, trust=, sign_context=) takes a scratch trust root and a sign context
   (tests/owner_sig_harness.py) from a test by function argument; no option or variable of the command line does.
 """
 import fnmatch, glob, hashlib, json, os, re, sys, time
@@ -299,12 +315,21 @@ def sign_files(af, repo):
 
 
 def cmd_record(argv):
-    a = args_of(argv, ("--state", "--repo", "--af", "--project", "--version", "--commit", "--sign-rc", "--verify-rc"))
+    a = args_of(argv, ("--state", "--repo", "--af", "--project", "--version", "--commit", "--sign-rc", "--verify-rc", "--signed"))
     s = (load_release(a["--af"]) or {}).get("sign") or {}
+    signed = {}
+    if a.get("--signed"):
+        try:
+            with open(a["--signed"], encoding="utf-8") as f:
+                signed = json.load(f)
+        except (OSError, ValueError):
+            signed = {}
     files, result = {}, "ok"
     for full, rel in sign_files(a["--af"], a["--repo"]):
         files[rel] = {"sha256": sha256(full), "sig_sha256": sig_hash(full)}
         if files[rel]["sig_sha256"] is None:
+            result = "sign-failed"
+        if files[rel] != (signed.get("files") or {}).get(rel):   # the bytes signed, and the signature written, are the ones there now
             result = "sign-failed"
     if a["--sign-rc"] != "0":
         result = "sign-failed"
@@ -312,7 +337,7 @@ def cmd_record(argv):
         result = "verify-failed"
     rec = {"schema": 1, "project": a["--project"], "version": a["--version"], "commit": a["--commit"], "at": now(), "result": result,
            "namespace": FILE_NAMESPACE, "key": s.get("key"), "verify_command": s.get("verify_command"),
-           "verify_exit": None if a["--verify-rc"] == "none" else int(a["--verify-rc"]), "files": files}
+           "verify_exit": None if a["--verify-rc"] == "none" else int(a["--verify-rc"]), "files": files, "owner": signed.get("receipt")}
     os.makedirs(os.path.dirname(a["--state"]), exist_ok=True)
     tmp = a["--state"] + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -325,7 +350,7 @@ def cmd_record(argv):
 
 
 def cmd_check(argv):
-    a = args_of(argv, ("--state", "--repo", "--af", "--commit"))
+    a = args_of(argv, ("--state", "--repo", "--af", "--commit", "--upload"))
     try:
         with open(a["--state"], encoding="utf-8") as f:
             rec = json.load(f)
@@ -355,8 +380,101 @@ def cmd_check(argv):
         if cur[rel][1] != h["sig_sha256"]:
             print("%s.sig changed since it was recorded" % rel)
             return 1
-    print("signed and verified at %s (%s)" % (rec["at"], ", ".join(sorted(rec["files"]))))
+    notes = []
+    if a.get("--upload"):
+        try:
+            problems, notes = coverage(rec, a["--af"], a["--repo"], a["--upload"])
+        except (OSError, ValueError) as e:
+            problems = ["a signed file cannot be read: %s" % e]
+        if problems:
+            print("; ".join(problems))
+            return 1
+    print("signed and verified at %s (%s)%s" % (rec["at"], ", ".join(sorted(rec["files"])), "".join("; " + n for n in notes)))
     return 0
+
+
+# ---- what publish uploads: a private snapshot of the exact bytes, and their coverage by the signature ---------------------------------------------
+
+SUM_RE = re.compile(r"([0-9a-f]{64}) [ *](\S(?:.*\S)?)\Z")   # a line of sha256sum: the digest, a space, a space or *, the name
+
+
+def snapshot(files, directory):
+    """Copy each (absolute path, name in its root) of FILES into DIRECTORY under its base name (the name gh gives the asset), each read once:
+    [(sha256 of the bytes copied, the copy, the name)]. Hashing, checking and uploading then all use the copy."""
+    out = []
+    for full, rel in files:
+        data = read_once(full)
+        dest = os.path.join(directory, os.path.basename(full))
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        out.append((hashlib.sha256(data).hexdigest(), dest, rel))
+    return out
+
+
+def manifest_entries(data, rel):
+    """{base name: sha256} of a checksum manifest (the lines of sha256sum, `SHA256  NAME` or `SHA256 *NAME`; blank lines skipped), or None when
+    DATA has no such line. ValueError for a file that is partly one, or that lists one name with two digests."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    lines = [(n, ln.rstrip("\r")) for n, ln in enumerate(text.split("\n"), 1) if ln.strip()]
+    hits = [(n, SUM_RE.match(ln)) for n, ln in lines]
+    if not any(m for _, m in hits):
+        return None
+    out = {}
+    for n, m in hits:
+        if not m:
+            raise ValueError("%s is a checksum manifest, but its line %d is not `SHA256  NAME`: it cannot say what it covers" % (rel, n))
+        name = os.path.basename(m.group(2))     # an asset is named by its base name
+        if out.get(name, m.group(1)) != m.group(1):
+            raise ValueError("%s lists %s twice, with two digests" % (rel, name))
+        out[name] = m.group(1)
+    return out
+
+
+def coverage(rec, af, root, upload):
+    """(problems, notes) of the files in the snapshot directory UPLOAD against the signature record REC: an asset named as a signed file (or its
+    .sig) must be that file (or that signature) as recorded; when a signed file is a checksum manifest, every other asset must be listed in a signed
+    manifest by its name with its sha256, and nothing else is uploaded. The signed files are read once from ROOT, and each must still be what was
+    signed before its lines count."""
+    allowed, manifests = {}, {}
+    for full, rel in sign_files(af, root):
+        h = rec["files"].get(rel) or {}
+        data = read_once(full)
+        if hashlib.sha256(data).hexdigest() != h.get("sha256"):
+            return ["%s changed since it was signed" % rel], []
+        base = os.path.basename(rel)
+        allowed[base], allowed[base + ".sig"] = h.get("sha256"), h.get("sig_sha256")
+        try:
+            m = manifest_entries(data, rel)
+        except ValueError as e:
+            return [str(e)], []
+        if m is not None:
+            manifests[rel] = m
+    problems, by_manifest = [], 0
+    for name in sorted(os.listdir(upload)):
+        digest = sha256(os.path.join(upload, name))
+        if name in allowed:
+            if digest != allowed[name]:
+                problems.append("the asset %s (sha256 %s) is not the %s that was signed" % (name, digest, "signature" if name.endswith(".sig") else "file"))
+            continue
+        if not manifests:
+            continue
+        listed = {rel: m[name] for rel, m in manifests.items() if name in m}
+        if not listed:
+            problems.append("the asset %s is in no signed checksum manifest (%s): with a signed manifest, only what it lists is uploaded"
+                            % (name, ", ".join(sorted(manifests))))
+        elif any(d != digest for d in listed.values()):
+            problems.append("the asset %s has sha256 %s, and the signed manifest %s lists %s" % (name, digest, ", ".join(sorted(listed)),
+                                                                                               ", ".join(sorted(set(listed.values())))))
+        else:
+            by_manifest += 1
+    notes = []
+    if manifests:
+        notes.append("%d asset(s) covered by the signed checksum manifest %s, name and sha256" % (by_manifest, ", ".join(sorted(manifests))))
+    return problems, notes
 
 
 # ---- the owner's signed release tag (release.tag_sign: release sign-tag and the push plan of release finish) ----------------------------
@@ -449,11 +567,185 @@ def cmd_verify_tag(argv, trust=None):
     return 0
 
 
-def owner_cmd(cmd, rest, trust=None, context=None):
-    """sign-tag or verify-tag; an owner signature refused is exit 1 with `qargi: [CODE] ...` (2 for a member run or a nested call, sign-context)."""
-    import owner_sig as O
+# ---- release files: the owner's signature (release sign) and the confined verify_command -------------------------------------------------------
+
+BWRAP = ("/usr/bin/bwrap", "/bin/bwrap")   # the sandbox of verify_command, from a fixed place (never a PATH lookup)
+VERIFY_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "TZ": "UTC", "TERM": "dumb"}
+VERIFY_HOME = "/tmp/home"                  # HOME inside the sandbox (an empty tmpfs)
+
+
+def read_once(path):
+    """The bytes of the regular file PATH, read once through one descriptor that does not follow a symbolic link at the last component."""
+    import stat
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
-        return cmd_sign_tag(rest, trust, context) if cmd == "sign-tag" else cmd_verify_tag(rest, trust)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("%s: not a regular file" % path)
+        chunks = []
+        while True:
+            b = os.read(fd, 1 << 20)
+            if not b:
+                return b"".join(chunks)
+            chunks.append(b)
+    finally:
+        os.close(fd)
+
+
+def write_whole(path, data, mode=0o644):
+    """DATA as the file PATH: a new temporary file beside it, renamed over it, so a reader sees the old file or the new one, never a part."""
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+RECEIPT_KEEP = ("principal", "key_fingerprint", "key_type", "software_key", "note", "flags", "signers_path", "signers_sha256", "unprotected", "verified_at")
+
+
+def cmd_sign_files(argv, trust=None, context=None):
+    """sign-files: the owner's signature of every file of release.sign.files under --root, each through lib/owner_sig.py sign() in the fixed namespace
+    qargi-release-file/1, by owner.principal with the key file --key, under the owner signers file (fixed place). Each file is read once: the bytes shown,
+    signed and verified are the bytes whose sha256 goes to --out (a new file of mode 0600: {files: {NAME: {sha256, sig_sha256}}, receipt}), and FILE.sig
+    is written whole. A FILE.sig an earlier run left is removed first; when a file is refused, the signatures this run wrote are removed again and --out
+    is not written."""
+    a = args_of(argv, ("--af", "--repo", "--root", "--key", "--lines", "--out"))
+    for k in ("--af", "--repo", "--root", "--key", "--lines", "--out"):
+        if k not in a:
+            raise ValueError("sign-files needs %s" % k)
+    import owner_sig as O
+    principal, app = owner_of(a["--af"], tag_sign=False)
+    files = sign_files(a["--af"], a["--root"])
+    if not files:
+        raise ValueError("release.sign.files names nothing to sign")
+    signers, automated = _owner_signers(O, a["--repo"], trust)
+    context_lines = _lines(a["--lines"])
+    for full, _ in files:
+        try:
+            os.unlink(full + ".sig")
+        except FileNotFoundError:
+            pass
+    wrote, out, receipt = [], {}, {}
+    try:
+        for full, rel in files:
+            payload = read_once(full)
+            armored, receipt = O.sign(a["--key"], O.NS_FILE, payload, signers=signers, principal=principal, automated=automated,
+                                      environ=os.environ, application=app, name=rel, lines=context_lines, context=context)
+            write_whole(full + ".sig", armored)
+            wrote.append(full + ".sig")
+            out[rel] = {"sha256": hashlib.sha256(payload).hexdigest(), "sig_sha256": hashlib.sha256(armored).hexdigest()}
+    except BaseException:
+        for p in wrote:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+        raise
+    fd = os.open(a["--out"], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"files": out, "receipt": {k: receipt[k] for k in RECEIPT_KEEP if k in receipt}}, f, sort_keys=True)
+    print("signed %d file(s) with the owner key %s %s (%s)" % (len(out), receipt.get("key_type"), receipt.get("key_fingerprint"), receipt.get("note")))
+    return 0
+
+
+def find_bwrap(candidates=BWRAP):
+    for p in candidates:
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def bwrap_works(bwrap):
+    """Whether bwrap can make the namespaces of the sandbox on this host (a host without unprivileged user namespaces cannot)."""
+    import subprocess
+    try:
+        return subprocess.run([bwrap, "--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--", "/bin/sh", "-c", "exit 0"],
+                              env=dict(VERIFY_ENV), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def verify_argv(bwrap, root, repo, key, homes, command):
+    """The bwrap command line of verify_command: / read-only, a new /dev with only the standard nodes (no security key, no hidraw or usb device), a new
+    /proc, empty tmpfs over /tmp, /var/tmp, /run and every home directory (no agent socket, no ~/.ssh, no qargi state), then ROOT and REPO bound back
+    read-only (what was signed cannot change), the key file hidden (/dev/null bound over it), new user, pid, network, ipc and uts namespaces, a new session (no
+    controlling terminal), death with the caller."""
+    argv = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+    for d in ("/tmp", "/var/tmp", "/run") + tuple(homes):
+        if os.path.isdir(d):
+            argv += ["--tmpfs", d]
+    argv += ["--dir", VERIFY_HOME]
+    for d in sorted({os.path.realpath(repo), os.path.realpath(root)}, key=len):
+        argv += ["--ro-bind", d, d]
+    if key and os.path.lexists(key):
+        argv += ["--ro-bind", "/dev/null", os.path.abspath(key)]
+    return argv + ["--chdir", os.path.realpath(root), "--"] + list(command)
+
+
+def cmd_verify_run(argv, bwraps=BWRAP):
+    """verify-run --root R --repo REPO --key KEY -- COMMAND...: release.sign.verify_command, after signing has ended, confined: an environment built
+    from nothing (VERIFY_ENV and a private HOME), stdin /dev/null, no terminal (a new session; its output comes through a pipe and is shown with a
+    `  | ` prefix), and under bwrap when the host can make its namespaces (verify_argv). Without it the command still gets the environment and no
+    terminal, and can reach this user's files and the device nodes: that is said. Exits with the command's status."""
+    import subprocess, shutil, tempfile
+    if "--" not in argv:
+        raise ValueError("verify-run needs -- COMMAND")
+    i = argv.index("--")
+    a, command = args_of(argv[:i], ("--root", "--repo", "--key")), argv[i + 1:]
+    if not command or not all(k in a for k in ("--root", "--repo", "--key")):
+        raise ValueError("verify-run needs --root, --repo, --key and -- COMMAND")
+    env = dict(VERIFY_ENV)
+    bwrap = find_bwrap(bwraps)
+    scratch = None
+    if bwrap and bwrap_works(bwrap):
+        import pwd
+        homes = {os.path.realpath(h) for h in (os.environ.get("HOME"), pwd.getpwuid(os.getuid()).pw_dir) if h and os.path.isdir(h)}
+        env["HOME"] = VERIFY_HOME
+        run = verify_argv(bwrap, a["--root"], a["--repo"], a["--key"], sorted(homes), command)
+        print("verify_command runs in a sandbox (bwrap): no device but the standard ones, no network, an empty home, /tmp and /run, the key file hidden, "
+              "the files read-only, a minimal environment and no terminal")
+        cwd = "/"
+    else:
+        scratch = tempfile.mkdtemp(prefix="release-verify.")
+        env["HOME"] = scratch
+        run = list(command)
+        cwd = a["--root"]
+        print("verify_command runs with a minimal environment and no terminal, without a sandbox (%s): it can still read this user's files and "
+              "reach the device nodes; a security key would still need its touch" % ("bwrap cannot make its namespaces here" if bwrap else "no bwrap on this host"))
+    try:
+        p = subprocess.Popen(run, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             start_new_session=True, close_fds=True)
+    except OSError as e:
+        if scratch:
+            shutil.rmtree(scratch, ignore_errors=True)
+        print("  | cannot run %s: %s" % (command[0], e.strerror or e))
+        return 127
+    try:
+        for line in p.stdout:
+            sys.stdout.write("  | " + line.decode("utf-8", "replace").rstrip("\n") + "\n")
+            sys.stdout.flush()
+        return p.wait()
+    finally:
+        if scratch:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def owner_cmd(cmd, rest, trust=None, context=None):
+    """sign-tag, verify-tag or sign-files; an owner signature refused is exit 1 with `qargi: [CODE] ...` (2 for a member run or a nested call,
+    sign-context)."""
+    import owner_sig as O
+    run = {"sign-tag": lambda: cmd_sign_tag(rest, trust, context), "verify-tag": lambda: cmd_verify_tag(rest, trust),
+           "sign-files": lambda: cmd_sign_files(rest, trust, context)}[cmd]
+    try:
+        return run()
     except O.OwnerSigError as e:
         print("qargi: the owner signature is refused [%s]: %s" % (e.code, str(e)[len(e.code) + 2:]), file=sys.stderr)
         return 2 if e.code == "sign-context" else 1
@@ -467,8 +759,14 @@ def main(argv, trust=None, sign_context=None):
         print(__doc__, file=sys.stderr)
         return 2
     cmd, rest = argv[0], argv[1:]
-    if cmd in ("sign-tag", "verify-tag"):
+    if cmd in ("sign-tag", "verify-tag", "sign-files"):
         return owner_cmd(cmd, rest, trust, sign_context)
+    if cmd == "verify-run":
+        try:
+            return cmd_verify_run(rest)
+        except ValueError as e:
+            print("qargi: %s" % e, file=sys.stderr)
+            return 2
     if cmd in ("problems", "config"):
         if not rest:
             return 2
@@ -523,7 +821,7 @@ def main(argv, trust=None, sign_context=None):
     if cmd == "assets":
         a, i = {}, 0
         while i < len(rest):
-            if rest[i] in ("--af", "--version", "--base", "--root", "--asset", "--asset-dir") and i + 1 < len(rest):
+            if rest[i] in ("--af", "--version", "--base", "--root", "--asset", "--asset-dir", "--snapshot") and i + 1 < len(rest):
                 a.setdefault(rest[i], []).append(rest[i + 1])
                 i += 2
             else:
@@ -532,9 +830,10 @@ def main(argv, trust=None, sign_context=None):
         if not all(k in a for k in ("--af", "--version", "--base")):
             return 2
         try:
-            for full, rel in asset_files(a, a["--af"][0], a["--version"][0]):
-                print("%s\t%s\t%s" % (sha256(full), full, rel))
-        except ValueError as e:
+            files = asset_files(a, a["--af"][0], a["--version"][0])
+            for h, full, rel in (snapshot(files, a["--snapshot"][0]) if "--snapshot" in a else [(sha256(f), f, r) for f, r in files]):
+                print("%s\t%s\t%s" % (h, full, rel))
+        except (ValueError, OSError) as e:
             print("qargi: %s" % e, file=sys.stderr)
             return 1
         return 0

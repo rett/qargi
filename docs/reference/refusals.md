@@ -141,6 +141,9 @@ compares them with that page.
 | [`runtime-hidden-path`](#runtime-hidden-path) | project-rule | 1 | planned | A member sees its clone, contract and OUT |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
+| [`tag-foreign`](#tag-foreign) | release | 1 | live | An owner-signed release uses only the tag object its finish signed and recorded, here and at the publication repository |
+| [`push-dest-multiple`](#push-dest-multiple) | release | 1 | live | The push of an owner-signed release goes to one receiving repository |
+| [`push-uncertain`](#push-uncertain) | release | 1 | live | A push of an owner-signed release whose outcome is unknown is resolved by looking at the push address, never by guessing |
 | [`research-online-needed`](#research-online-needed) | research | 1 | live | A verb reaches the network only when it is given --online |
 | [`research-host-not-listed`](#research-host-not-listed) | research | 1 | live | Research and discovery reach only the hosts their source lists, at every hop |
 | [`research-address-refused`](#research-address-refused) | research | 1 | live | A request goes only to a public address, the one that was checked |
@@ -1127,6 +1130,33 @@ compares them with that page.
 - Fields: `verb` (verb), `count` (count).
 - Message: `{count} changelog fragments are left unfolded, or the released section of the changelog is empty`
 - Next, for a lead: fold them in the fix worktree, commit, then run qargi release fix VER --record
+
+### tag-foreign
+
+- Rule: An owner-signed release uses only the tag object its finish signed and recorded, here and at the publication repository.
+- Why: a tag of the release's name at another object (made by hand, by another run, or a lightweight one on the same commit), here or at the publication repository where publish creates the release, is not the one the owner signed: the steps after finish (assets, sign, site, publish) would build, sign or publish another tag, and deleting it could lose someone's work.
+- Exit 1, live.
+- Fields: `verb` (verb), `tag` (name).
+- Message: `the tag {tag} is not the object the owner signed and the release recorded: it is neither used nor deleted`
+- Next, for a lead: look at the tag (git show {tag}); when it is not wanted remove it yourself, then run {verb} again; nothing was changed
+
+### push-dest-multiple
+
+- Rule: The push of an owner-signed release goes to one receiving repository.
+- Why: master, the second target and the tag go in one atomic push, and git makes a push all or none at one receiving repository only.
+- Exit 1, live.
+- Fields: `verb` (verb), `count` (count).
+- Message: `origin pushes to {count} addresses, and the push of an owner-signed release goes to one`
+- Next, for a lead: give origin one push address (git remote set-url --push origin ADDRESS), then run {verb} again; nothing was changed
+
+### push-uncertain
+
+- Rule: A push of an owner-signed release whose outcome is unknown is resolved by looking at the push address, never by guessing.
+- Why: a lost answer or a death after the push leaves origin with the new refs, the old ones or a mix of them, and only the first two say what comes next.
+- Exit 1, live.
+- Fields: `verb` (verb), `tag` (name).
+- Message: `the push address holds neither what the finish of {tag} pushes nor what was there before`
+- Next, for a lead: look at origin; once it holds the three new ids or the three old ones, run {verb} again; every ref here and the record are kept
 
 ## Class research
 

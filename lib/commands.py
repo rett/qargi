@@ -155,6 +155,7 @@ GATES_NOTE = ("Declared gates: the project answer gates is an ordered list of {n
               "(its result is 'covered by NAME' when NAME passed, 'not run' when NAME failed or was not reached); feature verify still runs it. The name must be a release gate.")
 OTHER_RUNS_NOTE = ("Before it starts it warns on standard error, and goes on, when another suite may be running: a whole-suite run of the project in progress, a local run "
                    "of the repository with a file changed in the last QARGI_ACTIVE_MINUTES minutes (default 10), or a tests/run.sh process in the repository (Linux); a run of this user that holds or waits in the queue of the whole-suite runs is named by the queue (below), not warned about.")
+RELEASE_TAG_OWNER_NOTE = "With release.tag_sign the tag is taken by its object id: refs/tags/VERSION, read with replace objects off, must be an annotated tag that verifies by its id now as the owner's signed tag of VERSION on its commit (against the owner signers file as it is now) and be the object the owner receipt records when there is one (tag-foreign otherwise); while an owner-signed finish of VERSION is prepared, signed and not pushed, or past an attempted push, the tag is refused. "
 TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no GitHub release (asked with a read-only gh release view, through QARGI_GH, default gh; "
             "a gh that is missing or not logged in is a note) and about a tagged commit that lacks .github/workflows/release.yml while the branch has it, because "
             "a pushed tag starts that workflow only when its own commit contains it. Warnings and notes never fail the verb.")
@@ -1084,7 +1085,10 @@ COMMANDS = {
                           examples=["qargi release start 0.2.4 --dry-run", "qargi release start 0.2.4 --dry-run --plan TOKEN"]),
             "status": verb("Show the branch, its commits and whether the whole suite passed at its head", [("VERSION", "none")], [PROJECT_OPT, HOTFIX_OPT],
                          desc=("The full-suite verdict names the command that produced it, when it ran, how long it took and the mode the command names (-j N, shard I/K), from the suite record (a record made before the duration was kept shows the command and the time only). When release.test_command is set and is not that command, "
-                               "a line of its own says so: the pass is then not the release gate (release verify runs release.test_command). With declared gates a 'gates:' line lists each with its result at the last run. " + REMOTE_NOTE + " " + TAG_NOTE + " Only when the optional answer release.sign is set (the default is not) and the tag has no GitHub release, it also says 'awaiting signature' "
+                               "a line of its own says so: the pass is then not the release gate (release verify runs release.test_command). With declared gates a 'gates:' line lists each with its result at the last run. " + REMOTE_NOTE + " " + TAG_NOTE + " "
+                               "With release.tag_sign a 'tag_sign:' line says where the owner-signed finish is: 'prepared' (awaiting the owner's signature), 'signed, not pushed', 'push attempted' (the outcome is not known here) "
+                               "or 'pushed' with the local steps of finish left, each with the command to run next; while the tag is not released the checks of the GitHub release, the signature and the after-steps are left out. "
+                               "Once the finish is done it says whether the tag verifies by its id as the owner's signed tag, or warns that it is not (assets, sign, site and publish then refuse it). Only when the optional answer release.sign is set (the default is not) and the tag has no GitHub release, it also says 'awaiting signature' "
                                "until qargi release sign recorded a signature that still holds (no signed file or signature changed), and then 'VERSION is ready for signing: "
                                "qargi release sign VERSION' when the repository is at the tag with the files built, or what stands in the way. "
                                "When site.enabled is true a site line says 'site: not built for VERSION', 'site: built at SHA, not pushed (WHY)' or 'site: pushed' "
@@ -1227,7 +1231,7 @@ COMMANDS = {
                                  "(a command line, run by bash -c, or a list of words with {version} replaced and no shell; QARGI_RELEASE_VERSION is set) and records the worktree, so the "
                                  "repository's own checkout is never touched. It prints where the files are and the next command: qargi release sign VERSION when release.sign is set, "
                                  "else qargi release publish VERSION. release sign and release publish then take the files from the worktree: release.sign.files, release.assets "
-                                 "and relative --asset or --asset-dir names are looked up there. Refused when release.assets_command is not set, when the tag is missing, when the "
+                                 "and relative --asset or --asset-dir names are looked up there. " + RELEASE_TAG_OWNER_NOTE + "Refused when release.assets_command is not set, when the tag is missing, when the "
                                  "worktree exists already (--recreate removes it and builds again; its files may be signed) and in a member run or when QARGI_NESTED is set (exit 2). "
                                  "A command that fails leaves the worktree for you to look at and records nothing. It changes no branch and needs no plan token: it runs the command "
                                  "the lead put in the answers."),
@@ -1236,13 +1240,21 @@ COMMANDS = {
                          desc=("Signing is optional and off by default: it applies only to a project whose answers hold release.sign (otherwise this exits 2 and nothing else changes). "
                                "Run it in your terminal, in the project's repository checked out at the tag (git checkout --detach VERSION, with the release files built from it), or after qargi release assets VERSION, "
                                "which builds them in a worktree of the tag that sign then uses in place of the repository (the files are signed, verified and recorded there): "
-                               "after finish, before publish. For each file of the answer release.sign.files it runs ssh-keygen -Y sign -f KEY -n qargi-release-file/1 FILE (the namespace is fixed: no answer names it, so a file signature is never valid as a tag, a grant or a check record) attached to "
-                               "your terminal (stdin, stdout and stderr are yours; nothing is captured and no input is logged), so you type the key's passphrase there and it "
-                               "never passes through qargi, a log or an agent; no ssh agent is asked. Then it runs release.sign.verify_command (a list of words, no shell) in the "
-                               "repository and records the result, the tag's commit and the hash of every signed file and signature under the state's release directory. "
+                               "after finish, before publish. " + RELEASE_TAG_OWNER_NOTE + "Each file of the answer release.sign.files is signed with the owner's key by the owner signing helper (lib/owner_sig.py), as release sign-tag signs the tag: "
+                               "only from the installed copy of qargi, with ssh-keygen from a fixed system path (never PATH), in an environment built from nothing (no ssh agent, askpass program or security key provider), "
+                               "in the fixed namespace qargi-release-file/1 (no answer names it, so a file signature is never valid as a tag, a grant or a check record), by owner.principal: "
+                               "release.sign.key must be a key the owner signers file lists for that principal and namespace (a security key, which asks for its touch and PIN, or a passphrase-encrypted "
+                               "software key kept outside every repository, run and qargi directory; owner.application names the security key's application). Each file is read once: "
+                               "what is signed is shown first (the file, its size and sha256, the project, the version and the tag's commit), the bytes shown are the bytes signed and verified, "
+                               "and FILE.sig is written whole; ssh-keygen asks on your terminal, so the passphrase or PIN never passes through qargi, a log or an agent. A key that is not listed, a "
+                               "member run, a checkout or no terminal is refused ('the owner signature is refused [CODE]') and nothing is recorded as signed. Then release.sign.verify_command (a list of words, no shell) "
+                               "runs after the signing has ended, confined: an environment built from nothing and a private HOME, stdin /dev/null, no terminal (its output is shown through a pipe), "
+                               "and where the host has bwrap also a new /dev with only the standard nodes (no security key), no network, an empty home directory, /tmp and /run, the key file hidden and "
+                               "the signed files read-only; without bwrap it says that the command can still reach this user's files and the device nodes. The result, the tag's commit, the hash of every signed file and signature "
+                               "(those that were signed: a file that changed between signing and recording is sign-failed) and the owner key's fingerprint are recorded under the state's release directory. "
                                "Refused (exit 1) when stdin is no terminal, HEAD is not exactly the tag VERSION, on a branch other than master, or a tracked file is modified; "
-                               "refused (exit 2) in a member run, when QARGI_NESTED is set or when release.sign is not set. A member run cannot sign. The answers: release.sign.key (an ssh private key), "
-                               "release.sign.files (relative to the repository) and optionally release.sign.verify_command.")),
+                               "refused (exit 2) in a member run, when QARGI_NESTED is set or when release.sign is not set. A member run cannot sign. The answers: release.sign.key (the owner's private key file), "
+                               "release.sign.files (relative to the repository), optionally release.sign.verify_command, and owner.principal and owner.application.")),
             "publish": verb("Create the GitHub release of an existing tag, with its changelog section (or a notes file) as the notes and the assets attached", [("VERSION", "none")],
                             [PROJECT_OPT, PLAN, APPROVED,
                              opt("--asset", "attach this file to the release; repeat for several, on top of the answer release.assets. A relative name is taken in the release asset worktree (qargi release assets) when there is one, else in the repository; a full path must lie in a worktree of the repository", "FILE"),
@@ -1253,12 +1265,17 @@ COMMANDS = {
                                   "--verify-tag --title \"PROJECT VERSION\" --notes-file FILE ASSET... (gh is run through QARGI_GH, default gh, and must be logged in); the token covers "
                                   "the notes and the assets. The assets are --asset, the files of --asset-dir and release.assets (names or globs, {version} replaced; a glob that matches nothing refuses), regular files inside the asset worktree "
                                   "of qargi release assets, the repository or another worktree of it (a symbolic link that leaves them, a path with a .git component and two files of one base name are refused), attached by the same call that creates the release. "
+                                  "Each asset is read once into a private snapshot (a directory of mode 0700 under the state directory, removed when the verb ends): the sha256 the plan shows, the checks and the files gh uploads are those copies, so a file that changes after it was read is not what is uploaded. "
                                   "It refuses when GitHub has the release already, when the tag is missing, when the notes are empty, and, when the answer release.sign is set, until "
                                   "qargi release sign recorded an ok for VERSION and none of the signed files or signatures changed since (without release.sign, which is the default, there is no such wait); --verify-tag makes gh refuse a tag that is not on origin. "
+                                  "With release.sign, an asset named as a signed file or its .sig must be that file or signature as signed, and when a signed file is a checksum manifest (sha256sum lines) every other asset must be listed in it with its name and sha256, or the plan refuses. "
+                                  + RELEASE_TAG_OWNER_NOTE + "Publish then also asks the publication repository (repo.url, gh api repos/OWNER/REPO/git/ref/tags/VERSION) which object its tag is: another object refuses the plan (tag-foreign), no tag refuses it, "
+                                  "and a question not answered is said in the plan and refuses the apply. The plan shows the tag object and the token covers its id; after the release is created the apply asks again, "
+                                  "says so when the tag there changed meanwhile (the release may be of another tag), and else adds its verification to the owner receipt (receipts.publish). "
                                   "Needs the plan token and an approval; a member run cannot publish. The token of a release plan (the cut) is refused for it: publish has its own plan.")),
             "site": verb("Build the documentation site of the tag VERSION, commit it on the detached site branch and push the branch to origin", [("VERSION", "none")],
                          [PROJECT_OPT, PLAN, APPROVED],
-                         desc=("Only when the answer site.enabled is true. The source is the tree of the tag VERSION (its CHANGELOG.md, VERSION, README.md and "
+                         desc=("Only when the answer site.enabled is true. " + RELEASE_TAG_OWNER_NOTE + "The plan then shows the tag object and its token covers the id. The source is the tree of the tag VERSION (its CHANGELOG.md, VERSION, README.md and "
                                "lib/commands.py, from which the reference is generated); the hand pages and site.json are those of the site branch (site.branch, "
                                "default gh-pages when repo.detached lists it; site.config, default site/site.json, with the hand pages in pages/ beside it). "
                                "lib/site.py builds it in a temporary worktree of the site branch: the site.json records release VERSION. The build checks the site, "
