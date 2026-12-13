@@ -704,16 +704,30 @@ def check_distinct(entries, automated):
     """OwnerSigError signers-not-distinct when an owner key of ENTRIES is a key of AUTOMATED ((source, key) pairs or bare keys, as
     automated_keys() gives them): by fingerprint, and for the Ed25519 family by the raw public key, so the same key under another type
     is caught too. An owner key is never an automated key."""
+    known = _known_automated(automated)
+    for e in entries:
+        source = _automated_source(e.key, known)
+        if source is not None:
+            raise OwnerSigError("signers-not-distinct", "line %d: the owner key %s is also a key of %s: an owner key is never an "
+                                "automated signer's key" % (e.lineno, e.key.fingerprint, source))
+
+
+def _known_automated(automated):
+    """[(source, fingerprints, raw Ed25519 keys)] of AUTOMATED ((source, key) pairs or bare keys)."""
     known = []
     for item in automated:
         source, key = item if isinstance(item, tuple) else ("an automated signer", item)
         fps, raws = _key_ids(key)
         known.append((source, fps, raws))
-    for e in entries:
-        for source, fps, raws in known:
-            if e.key.fingerprint in fps or (e.key.type in (ED, SK_ED) and e.key.public in raws):
-                raise OwnerSigError("signers-not-distinct", "line %d: the owner key %s is also a key of %s: an owner key is never an "
-                                    "automated signer's key" % (e.lineno, e.key.fingerprint, source))
+    return known
+
+
+def _automated_source(key, known):
+    """The source of KNOWN (_known_automated()) whose key is KEY (Key), or None."""
+    for source, fps, raws in known:
+        if key.fingerprint in fps or (key.type in (ED, SK_ED) and key.public in raws):
+            return source
+    return None
 
 
 # ---- verification -------------------------------------------------------------------------------------------------
@@ -759,6 +773,34 @@ def _keygen_verify(keygen, signers, sig_bytes, message, principal, namespace, wh
         shutil.rmtree(d, ignore_errors=True)
 
 
+def _listed(signers, principal, namespace, key, when, application):
+    """The line of the snapshot SIGNERS that lets KEY (Key) sign NAMESPACE for PRINCIPAL at WHEN, with APPLICATION for an sk key;
+    OwnerSigError sig-type, sig-principal, sig-key, sig-namespace, sig-expired or sig-application otherwise."""
+    row = POLICY[namespace]
+    if key.type not in row["types"]:
+        raise OwnerSigError("sig-type", "a %s key does not sign %s, which admits only %s (a software key never signs a grant)"
+                            % (key.type, namespace, ", ".join(row["types"])))
+    mine = [e for e in signers.entries if e.principal == principal]
+    if not mine:
+        raise OwnerSigError("sig-principal", "the signers file lists no key for %s" % principal)
+    mine = [e for e in mine if e.key.blob == key.blob]
+    if not mine:
+        raise OwnerSigError("sig-key", "the key %s is not listed for %s (currently unlisted)" % (key.fingerprint, principal))
+    mine = [e for e in mine if namespace in e.namespaces]
+    if not mine:
+        raise OwnerSigError("sig-namespace", "the key %s is not listed for %s in namespace %s" % (key.fingerprint, principal, namespace))
+    live = [e for e in mine if e.valid_before is None or when < e.valid_before]
+    if not live:
+        raise OwnerSigError("sig-expired", "the line of the key %s is valid before %s UTC, not at %s"
+                            % (key.fingerprint, mine[0].valid_before_text, when.strftime("%Y-%m-%dT%H:%M:%SZ")))
+    if key.type in SK_TYPES:
+        if not isinstance(application, str) or not application:
+            raise OwnerSigError("sig-application", "no application is configured for %s: an sk key is refused" % namespace)
+        if key.application != application:
+            raise OwnerSigError("sig-application", "the key's application is %r, not %r" % (key.application, application))
+    return live[0]
+
+
 def verify(message, armored, *, signers, principal, namespace, application=None, require_uv=False, now=None, keygen=None,
            git_object=False):
     """The receipt (dict) of an owner signature ARMORED over MESSAGE (bytes) by PRINCIPAL in NAMESPACE, checked against the snapshot
@@ -791,28 +833,7 @@ def verify(message, armored, *, signers, principal, namespace, application=None,
     if sig.namespace != namespace:
         raise OwnerSigError("sig-namespace", "the signature is for namespace %r, not %r" % (sig.namespace, namespace))
     key = sig.key
-    if key.type not in row["types"]:
-        raise OwnerSigError("sig-type", "a %s key does not sign %s, which admits only %s (a software key never signs a grant)"
-                            % (key.type, namespace, ", ".join(row["types"])))
-    mine = [e for e in signers.entries if e.principal == principal]
-    if not mine:
-        raise OwnerSigError("sig-principal", "the signers file lists no key for %s" % principal)
-    mine = [e for e in mine if e.key.blob == key.blob]
-    if not mine:
-        raise OwnerSigError("sig-key", "the key %s is not listed for %s (currently unlisted)" % (key.fingerprint, principal))
-    mine = [e for e in mine if namespace in e.namespaces]
-    if not mine:
-        raise OwnerSigError("sig-namespace", "the key %s is not listed for %s in namespace %s" % (key.fingerprint, principal, namespace))
-    live = [e for e in mine if e.valid_before is None or when < e.valid_before]
-    if not live:
-        raise OwnerSigError("sig-expired", "the line of the key %s is valid before %s UTC, not at %s"
-                            % (key.fingerprint, mine[0].valid_before_text, when.strftime("%Y-%m-%dT%H:%M:%SZ")))
-    entry = live[0]
-    if key.type in SK_TYPES:
-        if not isinstance(application, str) or not application:
-            raise OwnerSigError("sig-application", "no application is configured for %s: an sk key is refused" % namespace)
-        if key.application != application:
-            raise OwnerSigError("sig-application", "the key's application is %r, not %r" % (key.application, application))
+    entry = _listed(signers, principal, namespace, key, when, application)
 
     rc, out = _keygen_verify(keygen, signers, _rearmor(sig), bytes(message), principal, namespace, when)
     first = out.strip().splitlines()[0] if out.strip() else ""
