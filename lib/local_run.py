@@ -3035,22 +3035,74 @@ def client_record(plan):
 CATALOG_FEATURES = ("omit_skill_descriptions", "compress_skill_paths")   # the client features that change what the skills catalog shows
 
 
-def catalog_settings(rc):
-    """{feature: value} of dispatch.json's catalog_settings for CATALOG_FEATURES: what the run configuration qargi writes (rc, plan["run_config"]) sets under
-    its features table, read back from the file's own bytes and never asked of the client, or "unset" for a feature it does not set (and for a run with no file)."""
-    out = {k: "unset" for k in CATALOG_FEATURES}
-    if not rc or rc.get("data") is None:
-        return out
+def argv_overrides(argv):
+    """The configuration overrides an argv sets, in order: (key, value text) of each -c KEY=VALUE, -cKEY=VALUE, --config KEY=VALUE and --config=KEY=VALUE,
+    and (features.NAME, "true" or "false") of each --enable NAME and --disable NAME (the client's own short forms of -c features.NAME=true|false)."""
+    out, i, args = [], 0, [a for a in argv if isinstance(a, str)]
+    while i < len(args):
+        a, val = args[i], None
+        if a in ("-c", "--config", "--enable", "--disable"):
+            if i + 1 < len(args):
+                val = args[i + 1]
+                i += 1
+        elif a.startswith("--config=") or a.startswith("--enable=") or a.startswith("--disable="):
+            a, val = a.split("=", 1)
+        elif a.startswith("-c") and not a.startswith("--") and len(a) > 2:
+            a, val = "-c", a[2:]
+        i += 1
+        if val is None:
+            continue
+        if a in ("--enable", "--disable"):
+            out.append(("features." + val.strip(), "true" if a == "--enable" else "false"))
+        elif "=" in val:
+            k, v = val.split("=", 1)
+            out.append((k.strip(), v.strip()))
+    return out
+
+
+def catalog_settings(rc, argv=()):
+    """{feature: value} of dispatch.json's catalog_settings for CATALOG_FEATURES: what the run sets, never asked of the client. First the run configuration
+    qargi writes (rc, plan["run_config"]) under its features table, read back from the file's own bytes; then the overrides of the run's argv (argv_overrides:
+    -c features.NAME=VALUE, a -c features={...} table, --enable or --disable NAME), which the client applies over the file, the last one winning. A value is
+    recorded as it parses (an override's value as a TOML value). "unset" for a feature neither sets (and for a run with no file); "unparsed" when the file
+    does not parse, or an override names the feature with a key or a value that does not parse, and nothing later sets it."""
     import tomllib
-    try:
-        doc = tomllib.loads(rc["data"].decode("utf-8")) if rc.get("format") == "toml" else json.loads(rc["data"])
-    except ValueError:
-        return out
-    feats = doc.get("features") if isinstance(doc, dict) else None
-    if isinstance(feats, dict):
-        for k in CATALOG_FEATURES:
-            if k in feats:
-                out[k] = feats[k]
+    out = {k: "unset" for k in CATALOG_FEATURES}
+    if rc and rc.get("data") is not None:
+        try:
+            doc = tomllib.loads(rc["data"].decode("utf-8")) if rc.get("format") == "toml" else json.loads(rc["data"])
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict):                    # a file that does not parse (or a JSON one that is not an object): what it sets is not known
+            out = {k: "unparsed" for k in CATALOG_FEATURES}
+        elif isinstance(doc.get("features"), dict):
+            for k in CATALOG_FEATURES:
+                if k in doc["features"]:
+                    out[k] = doc["features"][k]
+    for key, text in argv_overrides(argv):
+        named = [k for k in CATALOG_FEATURES if k in key or k in text]
+        try:
+            if not re.fullmatch(r"[A-Za-z0-9_.\- \"']+", key):
+                raise ValueError(key)
+            path = tomllib.loads("%s = 0" % key)         # the key as the client reads it: dotted, a part quoted or bare
+        except ValueError:
+            out.update((k, "unparsed") for k in named)
+            continue
+        if list(path) != ["features"]:                   # a key outside the features table
+            continue
+        try:
+            value = tomllib.loads("%s = %s" % (key, text))["features"]
+        except (ValueError, KeyError):
+            value = None
+        sub = path["features"]
+        if isinstance(sub, dict):                        # features.NAME = VALUE
+            name = next(iter(sub))
+            if name in CATALOG_FEATURES and not isinstance(sub[name], dict):
+                out[name] = value[name] if isinstance(value, dict) and name in value else "unparsed"
+        elif isinstance(value, dict):                    # features = {NAME = VALUE, ...}: the table replaces the file's
+            out.update((k, value.get(k, "unset")) for k in CATALOG_FEATURES)
+        else:
+            out.update((k, "unparsed") for k in named)
     return out
 
 
@@ -3215,7 +3267,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     head = {"runtime": plan["runtime"], "class": plan["class"], "argv": plan["argv"], "command_from": plan["exe_from"], "cwd": plan["cwd"],
             "command": plan["exe"] if plan["exe_from"] == "on PATH" else None,
             "model": plan["model"], "effort_native": plan["effort_native"], "prompt_via": plan["via"], "timeout_s": plan["timeout_s"],
-            "catalog_settings": catalog_settings(plan["run_config"])}      # what the run's configuration sets of the client features that change what the skills catalog shows
+            "catalog_settings": catalog_settings(plan["run_config"], plan["argv"])}      # what the run's configuration sets of the client features that change what the skills catalog shows
     started = time.time()
     # the start record: an earlier run's outcome never stays, and a runner killed with SIGKILL leaves "running" with its process and the member's, and
     # the links the run home will hold (qargi local list and verify name the ones left)

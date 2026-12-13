@@ -1154,6 +1154,31 @@ setprov fakecfgt; prep "$T/r" mc8; task
 out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":false,"omit_skill_descriptions":"unset"}' ] && grep -q '^compress_skill_paths = false' "$RUN/config/mcp.toml"; } \
   && ok "catalog_settings reads a TOML configuration file too: a feature set to false is recorded as false, not unset" || no "catalog_settings toml: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json") $(cat "$RUN/config/mcp.toml" 2>&1)"
+# the run's argv is read too, over the file as the client applies it: a -c features.NAME=VALUE and an --enable NAME show their value, where the file says
+# false or nothing; a -c whose value does not parse gives unparsed
+mk fakecfga "$(jq '.provider = "fakecfga" | .dispatch.argv |= [.[0], "-c", "features.omit_skill_descriptions=true", "--enable", "compress_skill_paths"] + .[1:]' "$LIB/fakecfgt/definition.json")"
+setprov fakecfga; prep "$T/r" mc9; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":true,"omit_skill_descriptions":true}' ] && grep -q '^compress_skill_paths = false' "$RUN/config/mcp.toml" \
+  && grep -q '^ARG\[features.omit_skill_descriptions=true\]$' "$OUT/transcript"; } \
+  && ok "catalog_settings records a feature the argv sets (-c, --enable), over the file's false" || no "catalog_settings argv: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+mk fakecfgu "$(jq '.provider = "fakecfgu" | .dispatch.argv |= [.[0], "--config", "features.omit_skill_descriptions=not a value"] + .[1:]' "$LIB/fakecfgt/definition.json")"
+setprov fakecfgu; prep "$T/r" mc10; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":false,"omit_skill_descriptions":"unparsed"}' ]; } \
+  && ok "an argv value that does not parse is recorded unparsed, never unset" || no "catalog_settings argv unparsed: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+# a configuration file that does not parse is unparsed for both features (qargi writes the file itself, so this is the function on its own), unless the argv sets one
+got=$(python3 -I - "$T/tool/lib" <<'PY' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import local_run as L
+bad = {"data": b"[features\nomit_skill_descriptions = ", "format": "toml"}
+print(json.dumps([L.catalog_settings(bad), L.catalog_settings(bad, ["x", "-c", "features.compress_skill_paths=false"]),
+                  L.catalog_settings({"data": b"[1]", "format": "json"}), L.catalog_settings(None, ["x", "-c", "model_reasoning_effort=low"])], sort_keys=True))
+PY
+)
+[ "$got" = '[{"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": false, "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": "unset", "omit_skill_descriptions": "unset"}]' ] \
+  && ok "a configuration file that does not parse gives unparsed, not unset; an argv override still shows; another -c key changes nothing" || no "catalog_settings unparsed file: $got"
 rm -f "$T/bin/codex"
 # without the fake, the first codex on PATH is the stub of tests/hermetic.sh: a real codex installed on the machine never runs in a test
 out=$(codex exec 2>&1); rc=$?
