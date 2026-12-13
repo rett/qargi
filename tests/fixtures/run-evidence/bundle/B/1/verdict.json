@@ -25,6 +25,10 @@
   "l2": "absent",
   "l3": "unobserved",
   "paths_compressed": false,
+  "read_form": {
+    "SKILL.md": null,
+    "ref/part.txt": null
+  },
   "readable_copies": [],
   "reasons": [],
   "signin_paths": "none named",

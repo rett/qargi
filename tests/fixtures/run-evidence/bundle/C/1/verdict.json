@@ -28,6 +28,10 @@
   "l2": "read-by-command",
   "l3": "read-by-command",
   "paths_compressed": false,
+  "read_form": {
+    "SKILL.md": "link",
+    "ref/part.txt": "link"
+  },
   "readable_copies": [
     "/srv/qargi-test/render.C1/skills/qprobe-ukv6bql4xkdg3rdnf53aeyyt/SKILL.md",
     "/srv/qargi-test/render.C1/skills/qprobe-ukv6bql4xkdg3rdnf53aeyyt/ref/part.txt",

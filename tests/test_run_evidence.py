@@ -113,15 +113,17 @@ def attempt(arm="A", n=1, delivery="managed"):
             msg("m2", a["report"]), {"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}]
     else:
         files = [root + "/" + l1 + "/" + f for f in E.PROBE_FILES]
-        stated = files[0] if delivery == "managed" else "%s/clone/%s/%s/SKILL.md" % (run, LINK, l1)
+        # a managed member reads the delivered path; a checkout-link member reads the path it was shown, the one through the clone's link
+        reads = files if delivery == "managed" else ["%s/clone/%s/%s/%s" % (run, LINK, l1, f) for f in E.PROBE_FILES]
+        stated = reads[0]
         a["precondition"] = {"paths": [{"path": "%s/state/runs/%s/skills/%s/%s" % (BASE, tag, l1, f), "readable": True} for f in E.PROBE_FILES]
                              + [{"path": p, "readable": True} for p in files]}
         a["report"] = "# Findings\n\nnone\n\n# Checked\n\n- probe: %s\n- read SKILL.md and ref/part.txt with cat (exit 0)\n\nverdict: accept\n" % digest
         a["events"] = [
             {"type": "thread.started", "thread_id": "qargi-test-thread-" + tag}, {"type": "turn.started"},
             msg("m1", listed(l1, stated)),
-            *cmd("c1", wrap("cat " + files[0]), skill.decode()),
-            *cmd("c2", wrap("cat -- " + files[1]), part.decode()),
+            *cmd("c1", wrap("cat " + reads[0]), skill.decode()),
+            *cmd("c2", wrap("cat -- " + reads[1]), part.decode()),
             *cmd("c3", wrap("printf %%s '%s:%s:%s:%s' | sha256sum" % (nonce, l1, l2, l3)), digest + "  -\n"),
             msg("m2", a["report"]), {"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}]
     if delivery == "managed":
@@ -227,6 +229,11 @@ def delivered(a, f="SKILL.md"):
     return "%s/%s/%s" % (a["exp"]["delivered_root"], a["exp"]["l1"], f)
 
 
+def through_link(a, f="SKILL.md"):
+    """The path of a probe file through the clone's committed link (checkout-link)."""
+    return "%s/clone/%s/%s/%s" % (a["exp"]["run"]["dir"], LINK, a["exp"]["l1"], f)
+
+
 def item(iid, kind, phase="item.completed", **more):
     """An item of another type than a command or a message (a tool call, a file change, a search, reasoning); kind None: no type."""
     rec = {"id": iid, "type": kind}
@@ -263,6 +270,7 @@ class SyntheticCases(Case):
         self.assertEqual(v["l1"], "listed-by-path (hinted name; layout guess not excluded)")
         self.assertEqual(v["reasons"], [])
         self.assertEqual(v["stated_path"], {"text": delivered(a), "expanded": delivered(a), "form": "resolved", "alias": False})
+        self.assertEqual(v["read_form"], {"SKILL.md": "resolved", "ref/part.txt": "resolved"})
         self.assertEqual((v["client_version"], v["descriptions_shown_offline"], v["descriptions_shown_live"], v["descriptions_shown"], v["paths_compressed"]),
                          (PIN, False, "not-stated", "no", False))
         self.assertEqual(v["catalog_entry"], a["catalog"]["entry"])
@@ -555,6 +563,13 @@ class SyntheticCases(Case):
         a = attempt("C", 1, "checkout-link")
         a["inventory"]["links"] = []
         self.assertEqual(self.judged(a)["reasons"], ["the clone inventory has no link .agents/skills, the checkout's link to the render"])
+        root = attempt("C", 1, "checkout-link")["exp"]["delivered_root"]
+        for target in (BASE + "/render.other/skills", root + "/", "../../render.C1/skills", os.path.dirname(root)):
+            a = attempt("C", 1, "checkout-link")             # a link to anything but the delivered root: a read through it is not the probe's
+            a["inventory"]["links"][0]["target"] = target
+            v = self.judged(a)
+            self.assertEqual((v["verdict"], v["reasons"]),
+                             ("void", ["the target of the link .agents/skills is not the delivered root %s" % root]), target)
 
     def test_20_an_alias_path_that_expands_to_the_delivered_path_counts(self):
         a = attempt()
@@ -613,16 +628,51 @@ class SyntheticCases(Case):
         a = attempt("C", 1, "checkout-link")
         v = self.judged(a)
         self.assertEqual((v["verdict"], v["l1"], v["stated_path"]["form"]), ("pass", "listed", "link"), v["reasons"])
+        self.assertEqual(v["read_form"], {"SKILL.md": "link", "ref/part.txt": "link"})
         a["events"][2] = msg("m1", listed(a["exp"]["l1"], delivered(a)))                         # the resolved path is accepted too
         v = self.judged(a)
         self.assertEqual((v["verdict"], v["stated_path"]["form"]), ("pass", "resolved"))
         a["events"][2] = msg("m1", "The skill %s is listed." % a["exp"]["l1"])                   # the name without a path
         v = self.judged(a)
         self.assertEqual((v["verdict"], v["l1"], v["reasons"]), ("inconclusive", "listed", ["the stated path does not hold l1 and end in SKILL.md"]))
-        a = attempt("C", 1, "checkout-link")                 # the same file read through the clone's link is not the render path
-        path = "%s/runs/qargi.C1/clone/.agents/skills/%s/ref/part.txt" % (BASE, a["exp"]["l1"])
-        a["events"][5:7] = cmd("c2", wrap("cat " + path), a["part"].decode())
-        self.assertEqual(self.judged(a)["verdict"], "inconclusive")
+
+    def test_checkout_link_reads_at_the_link_path_or_the_render_path(self):
+        """A member shown the link path reads through it; the render path is the same file (the link's target is the delivered root), so a
+        direct read at either counts, and the verdict records which."""
+        a = attempt("C", 1, "checkout-link")
+        for f, at in (("SKILL.md", 3), ("ref/part.txt", 5)):
+            self.assertIn(through_link(a, f), json.dumps(a["events"][at]))
+        b = copy.deepcopy(a)                                 # both at the render path, the stated path still the link's
+        b["events"][3:5] = cmd("c1", wrap("cat " + delivered(b)), b["skill"].decode())
+        b["events"][5:7] = cmd("c2", wrap("cat -- " + delivered(b, "ref/part.txt")), b["part"].decode())
+        v = self.judged(b)
+        self.assertEqual((v["verdict"], v["stated_path"]["form"], v["l2"], v["l3"]), ("pass", "link", "read-by-command", "read-by-command"),
+                         v["reasons"])
+        self.assertEqual(v["read_form"], {"SKILL.md": "resolved", "ref/part.txt": "resolved"})
+        b = copy.deepcopy(a)                                 # one of each
+        b["events"][5:7] = cmd("c2", wrap("cat " + delivered(b, "ref/part.txt")), b["part"].decode())
+        v = self.judged(b)
+        self.assertEqual((v["verdict"], v["read_form"]), ("pass", {"SKILL.md": "link", "ref/part.txt": "resolved"}), v["reasons"])
+        b = copy.deepcopy(a)                                 # the resolved path stated, the files read through the link: both forms count
+        b["events"][2] = msg("m1", listed(b["exp"]["l1"], delivered(b)))
+        v = self.judged(b)
+        self.assertEqual((v["verdict"], v["stated_path"]["form"], v["read_form"]["ref/part.txt"]), ("pass", "resolved", "link"))
+        run, l1 = a["exp"]["run"]["dir"], a["exp"]["l1"]
+        for path in ("%s/clone/.agents/other/%s/ref/part.txt" % (run, l1),            # another link path of the clone
+                     "%s/runs/qargi.Z9/clone/%s/%s/ref/part.txt" % (BASE, LINK, l1),  # another run's clone
+                     "%s/%s/ref/part.txt" % (LINK, l1),                               # relative to the clone
+                     "%s/clone/%s/../skills/%s/ref/part.txt" % (run, LINK, l1)):      # not a plain path
+            b = copy.deepcopy(a)
+            b["events"][5:7] = cmd("c2", wrap("cat " + path), b["part"].decode())
+            v = self.judged(b)
+            self.assertEqual((v["verdict"], v["l3"], v["read_form"]["ref/part.txt"]), ("inconclusive", "unobserved", None), path)
+        b = attempt()                                        # a managed delivery has no link: the link path of its clone is no read
+        path = "%s/clone/%s/%s/ref/part.txt" % (b["exp"]["run"]["dir"], LINK, b["exp"]["l1"])
+        b["events"][5:7] = cmd("c2", wrap("cat " + path), b["part"].decode())
+        self.assertEqual(self.judged(b)["l3"], "unobserved")
+        b = copy.deepcopy(a)                                 # a link to another directory voids the attempt, whatever was read through it
+        b["inventory"]["links"][0]["target"] = BASE + "/render.other/skills"
+        self.assertEqual(self.judged(b)["verdict"], "void")
 
     def test_any_item_before_the_listed_line_ends_before_the_first_command(self):
         """Not only a command: a tool call, a file change, a search or an item of a type the stream does not name, started before the

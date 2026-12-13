@@ -28,6 +28,10 @@
   "l2": "read-by-command",
   "l3": "read-by-command",
   "paths_compressed": false,
+  "read_form": {
+    "SKILL.md": "resolved",
+    "ref/part.txt": "resolved"
+  },
   "readable_copies": [
     "/srv/qargi-test/runs/qargi.A2/home/.client/skills/qprobe-eitdoi46feoxrphl23ay6uon/SKILL.md",
     "/srv/qargi-test/runs/qargi.A2/home/.client/skills/qprobe-eitdoi46feoxrphl23ay6uon/ref/part.txt",
