@@ -6,12 +6,14 @@
 #
 # The stub learns what the harness asks of the client: --version (the pin), `features list`, `debug prompt-input` (the catalog of the skills of
 # CODEX_HOME/skills and of the checkout's .agents/skills, by name and path; with describe on, with the descriptions), `[-c KEY=VALUE]... sandbox
-# -- CMD` (CMD run with every argument under the hidden directory made a path that does not exist; the -c pairs before the subcommand, the
-# configuration a call sets, are taken off and kept in the call log) and `exec`, a member that lists its skills the same way, states
+# -- CMD` (CMD run with every argument under the hidden directory made a path that does not exist, and with -c sandbox_mode="read-only" every
+# absolute path that does not exist yet too, so no file can be made there, as a read-only policy refuses it; the -c pairs before the
+# subcommand, the configuration a call sets, are taken off and kept in the call log) and `exec`, a member that lists its skills the same way, states
 # the probe before any command, reads SKILL.md and ref/part.txt with cat at the exact path it listed (never one it was not shown), computes the
 # digest with a command and reports it, as JSON lines of the shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json
 # beside it: version, describe, hold (exec waits until a file release appears, having written its pid to held), selfupdate (exec changes the
-# stub's own file), rewrite_config (exec changes the run's config.toml, so the twin is not the run's) and checkout_paths: how a checkout skill
+# stub's own file), rewrite_config (exec changes the run's config.toml, so the twin is not the run's), ignore_sandbox_mode (sandbox runs CMD
+# without the read-only policy -c sandbox_mode gives, as a client that does not honour the key would) and checkout_paths: how a checkout skill
 # is listed, resolved (the default: the render path the link resolves to) or link (through the clone's .agents/skills). Which form the real
 # client lists is not confirmed, and lib/run_evidence.py counts a direct read of a checkout skill in either (read_form resolved or link), so
 # both run end to end: the whole qualification with the render path, and arm C again with the link; step zero runs with each, to see the
@@ -19,7 +21,8 @@
 #
 # Checked: without QARGI_LIVE=1 the script exits 2 and starts nothing; usage and the arms it does not have exit 2; the guard (a definition whose
 # run configuration or argv holds omit_skill_descriptions or compress_skill_paths) and the pin exit 2 before anything starts; --plan prints the
-# pin and the sentence on descriptions and makes nothing; step zero; a whole qualification (A, C, B) whose bundle `lib/run_evidence.py check`
+# pin and the sentence on descriptions and makes nothing; step zero, whose sandbox probe must be refused a new file in its working directory
+# (a client that ignores -c sandbox_mode stops the qualification there, exit 3, before any session); a whole qualification (A, C, B) whose bundle `lib/run_evidence.py check`
 # accepts, scanned, with the record, no sign-in in it and nothing left behind (`qargi local list` names no run and no residue), each attempt's
 # read_form in its line and the record; arm C with the checkout skill listed through the link passes, its stated path and both reads in link
 # form; descriptions shown
@@ -68,7 +71,9 @@ with open(os.path.join(HERE, "stub.json")) as f:
 argv = sys.argv[1:]
 with open(os.path.join(HERE, "calls.log"), "a") as f:
     f.write(json.dumps(argv) + "\n")
+config = []
 while argv[:1] == ["-c"] and len(argv) > 1:      # -c KEY=VALUE before the subcommand: the configuration of the call
+    config.append(argv[1])
     argv = argv[2:]
 
 def skills(home, cwd):
@@ -104,8 +109,14 @@ if argv[:2] == ["debug", "prompt-input"]:
     sys.exit(0)
 if argv[:1] == ["sandbox"]:
     hidden = CONF["hidden"]
-    cmd = [("/nonexistent" + a) if a == hidden or a.startswith(hidden + "/") else a for a in argv[argv.index("--") + 1:]]
-    sys.exit(subprocess.run(cmd).returncode)
+    # read-only, given as -c sandbox_mode (unless ignore_sandbox_mode): no new file can be made, so an absolute path that does not exist yet
+    # becomes one whose directory does not exist either
+    read_only = 'sandbox_mode="read-only"' in config and not CONF.get("ignore_sandbox_mode")
+    def seen(a):
+        if a == hidden or a.startswith(hidden + "/") or (read_only and a.startswith("/") and not os.path.lexists(a)):
+            return "/nonexistent" + a
+        return a
+    sys.exit(subprocess.run([seen(a) for a in argv[argv.index("--") + 1:]]).returncode)
 if argv[:1] != ["exec"]:
     print("stub codex: unknown call %s" % argv, file=sys.stderr)
     sys.exit(2)
@@ -243,11 +254,25 @@ for form in resolved link; do
   sz=${OUT:-none}/step-zero/step-zero.json
   { [ "$rc" = 0 ] && [ -f "$sz" ] && jq -e --arg f "$form" '.features == {omit_skill_descriptions: true, compress_skill_paths: false}
       and .prompt_input_exit == 0 and .home_entry.locator != null and .checkout_form == $f and .inner_listed == false and .descriptions_shown == false
-      and .sandbox == {home_file_readable: true, hidden_file_readable: false, mode: "read-only"}' "$sz" >/dev/null \
+      and .sandbox == {home_file_readable: true, hidden_file_readable: false, mode: "read-only", write_refused: true}' "$sz" >/dev/null \
+    && jq -s -e 'map(select(.[2] == "sandbox")) | length == 2 and all(.[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"])
+        and any(.[6] | contains("write refused"))' "$STUB/calls.log" >/dev/null \
     && grep -q 'secret-scan pass tree' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$WORK/step-zero" ]; } \
-    && ok "step zero ($form): features, the catalog of a home and of a checkout ($form path), no recursion, the sandbox hides SHM; no session" \
+    && ok "step zero ($form): features, the catalog of a home and of a checkout ($form path), no recursion; the sandbox hides SHM and refuses a new file; no session" \
     || no "step zero ($form): rc=$rc $out $(cat "$sz" 2>/dev/null)"
 done
+
+# --- a client whose sandbox does not honour -c sandbox_mode (the step-zero file is made): the qualification stops at step zero, exit 3, before
+# any session; the file is gone and only the verdict stopped is kept
+mkstub '{"ignore_sandbox_mode": true}'
+out=$(QA "$H" --arm all --disk "$T/d11" --shm "$HID" 2>&1); rc=$?
+OUT=$(ls -d "$T"/d11/result.* 2>/dev/null | head -1); WORK=$(value WORK "$out")
+{ [ "$rc" = 3 ] && grep -q 'stop: codex sandbox with -c sandbox_mode="read-only" let a command make a file in its working directory' <<<"$out" \
+  && grep -q '"write_refused": false' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ "$(ls "$OUT")" = verdict.json ] \
+  && jq -e '.verdict == "stopped" and (.reason | contains("policy given did not take effect"))' "$OUT/verdict.json" >/dev/null \
+  && [ "$(ls "$WORK")" = "$(printf 'journal.jsonl\nstate')" ] && [ -z "$(ls "$HID")" ]; } \
+  && ok "a sandbox that ignores -c sandbox_mode: stopped at step zero (exit 3), no session, the result only the verdict stopped" \
+  || no "ignore_sandbox_mode: rc=$rc $out $(ls "$OUT" 2>&1)"
 
 # --- a whole qualification: A, C and B with the stub
 mkstub
@@ -305,13 +330,13 @@ done
   && ! grep -qE 'omit_skill_descriptions|compress_skill_paths' "$STUB/calls.log"; } \
   && ok "three member sessions, each read-only; never codex update; neither key in any argv" || no "calls: $(calls)"
 pbad=''
-jq -s -e 'map(select(.[0] == "sandbox" or .[2] == "sandbox")) | length == 4 and all(.[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"])' \
+jq -s -e 'map(select(.[0] == "sandbox" or .[2] == "sandbox")) | length == 5 and all(.[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"])' \
   "$STUB/calls.log" >/dev/null || pbad=1
 for a in A/1 C/1 B/1; do
   jq -e '.sandbox.mode == "read-only" and .sandbox.run_argv == ["--sandbox", "read-only"]
     and .sandbox.probe_argv[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"]' "$B/$a/precondition.json" >/dev/null || pbad=1
 done
-[ -z "$pbad" ] && ok "the precondition probes (and step zero's) give codex sandbox the run's policy, -c sandbox_mode=\"read-only\"; precondition.json records it" \
+[ -z "$pbad" ] && ok "the precondition probes (and step zero's two) give codex sandbox the run's policy, -c sandbox_mode=\"read-only\"; precondition.json records it" \
   || no "sandbox policy: $(calls | grep sandbox) $(jq -c .sandbox "$B/A/1/precondition.json" 2>&1)"
 { [ "$(ls "$WORK")" = "$(printf 'journal.jsonl\nstate')" ] && [ -z "$(ls "$HID")" ] && [ "$(tail -1 "$WORK/journal.jsonl" | jq -r .kind)" = closed ] \
   && [ "$(lists "$WORK")" = '[]' ] && grep -q '^cleaned: no run and no residue is left' <<<"$out"; } \
