@@ -49,6 +49,9 @@ NOT_PLAIN = {
     'a flow mapping': '---\n{"name": "fixture", "description": "x"}\n---\n',
     'a tagged value with a comment': '---\nname: !!str fixture # the pack\n---\n',
     'a folded value': '---\nname: >-\n  fixture\n---\n',
+    'a next line (U+0085) before the name': '---\ndescription: A helper.\x85name: fixture\n---\n',
+    'a line separator (U+2028) before the name': '---\ndescription: A helper.\u2028name: fixture\n---\n',
+    'a paragraph separator (U+2029) before the name': '---\ndescription: A helper.\u2029name: fixture\n---\n',
 }
 
 
@@ -1722,7 +1725,15 @@ class FrontMatterNames(unittest.TestCase):
                 (b'---\n# name: commented\n---\n', []),
                 (b'no front matter\nname: body\n', []),
                 (b'---\n---\nname: after\n', []),
-                (b'\n\n---\nname: after-blank-lines\n---\n', ['after-blank-lines'])):
+                (b'\n\n---\nname: after-blank-lines\n---\n', ['after-blank-lines']),
+                # common, harmless front matter the subset accepts: a list at the margin under a key other than name, a closing line with
+                # spaces after it, a key with a space in it; a name beside each is still read
+                (b'---\nallowed-tools:\n- Read\n-\n- Grep\nname: after-a-list\n---\n', ['after-a-list']),
+                (b'---\nname: before-a-list\nallowed-tools:\n- Read\n---\n', ['before-a-list']),
+                (b'---\nname: closed\n---  \nBody.\n', ['closed']),
+                (b'---\nname: closed-with-a-tab\n---\t\nBody.\nA line about a name that is not a key.\n', ['closed-with-a-tab']),
+                (b'---\nmy key: a value\nname: after-a-spaced-key\n---\n', ['after-a-spaced-key']),
+                (b'---\nname: before a spaced key\nmy other key: x\n---\n', ['before a spaced key'])):
             with self.subTest(body=body):
                 self.assertEqual(MS._front_names(body), (names, True))
 
@@ -1750,6 +1761,18 @@ class FrontMatterNames(unittest.TestCase):
                 self.assertFalse(MS._front_names(body)[1])
         # the names read before the front matter left the subset are kept; the closing line is exactly ---
         self.assertEqual(MS._front_names(b'---\nname: first\n--- \nname: second\n---\n'), (['first'], False))
+        # a name that a plain subset form could hide is found or the front matter fails closed: a list at the margin under name (its value),
+        # a name after a closing line with spaces (a client that closes only on an exact --- reads it, in any form), a name after a list or a key with a space
+        self.assertEqual(MS._front_names(b'---\nname:\n- fixture\n---\n'), ([], False))
+        self.assertEqual(MS._front_names(b'---\nallowed-tools:\n- Read\nname: fixture\n---\n'), (['fixture'], True))
+        self.assertEqual(MS._front_names(b'---\nmy key: x\nname: fixture\n---\n'), (['fixture'], True))
+        for body in (b'---\nx: y\n--- \n"name": fixture\n---\n',
+                     b'---\nx: y\n--- \n"n\\x61me": fixture\n---\n',
+                     b'---\nx: y\n---\t\n&k name: fixture\n',
+                     b'---\nx: y\n---  \nname : fixture\n'):
+            with self.subTest(body=body):
+                self.assertFalse(MS._front_names(body)[1])
+        self.assertEqual(MS._front_names(b'---\nx: y\n--- \nname: fixture\n---\nname: later\n'), ([], False))
 
     def test_the_reason_names_the_skill_whose_front_matter_is_not_plain(self):
         with tempfile.TemporaryDirectory() as temporary:

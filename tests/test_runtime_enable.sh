@@ -139,7 +139,7 @@ out=$("$DA" provider reads-warning nosuch 2>&1); rc=$?
 
 # --- provider enable|disable PROJECT --runtime NAME: the plan, the token, the approval
 ok() { echo "ok $1"; }            # the named cases below print `ok NAME`
-EN() { "$DA" provider enable "$@"; }
+EN() { (cd "$T" && "$DA" provider enable "$@"); }      # not from inside a run directory: a member run stores no acknowledgement
 tokof_() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$1"; }
 answers_of() { jq -c '.models.extra_runtimes // "none"' "$T/c/projects/$1.json"; }
 nlines() { local n; n=$(grep -c "provider:$1" "$T/s/audit.log" 2>/dev/null); echo "${n:-0}"; }
@@ -447,7 +447,7 @@ out=$("$DA" project show st1 2>&1); ! grep -q 'warning:' <<<"$out" && ok "so do 
 # --- the owner's acknowledgement of read exposure: models.reads_ack.local.RUNTIME, once per project and runtime
 # one statement in both flows (the enable plan of an extra runtime, the plan of the own-runtime acknowledgement and the line project set prints), the phrase in the owner's
 # words, a record {by, at} stored only by the gated flows, and a prepare that says READS=not acknowledged for a runtime with none (the run goes on)
-PA() { "$DA" provider accept "$@"; }
+PA() { (cd "$T" && "$DA" provider accept "$@"); }      # likewise
 ack_of() { jq -c '.models.reads_ack // "none"' "$T/c/projects/$1.json"; }
 mkproj rd1 '{"local":"fakecx","cloud":"claude-platform"}'
 mkproj rd2 "$CC"

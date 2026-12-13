@@ -238,7 +238,7 @@
       }
     },
     "version_argv": ["--version"],
-    "qualify": {"client_version": "0.177.3"},
+    "qualify": {"client_version": "0.177.4"},
     "exit": {
       "0": "ok",
       "*": "failed"
