@@ -16,6 +16,13 @@ PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
 - `valid-before` is a calendar date and means 00:00:00 UTC of that day. A key removed from the file is `currently unlisted` whatever its date.
 - Refused, and with it the whole file: `cert-authority`, any other option or an option twice, a key on two lines, non-ASCII or control characters, and a key that is also a key of the marshal, the gate or a render signer.
 
+## The repository variables
+
+The `release` and `owner-trust` workflows of a repository that uses an owner-signed release read two repository variables, as data and never run; [Owner keys](../flow/owner-keys.md) describes how each is set, checked and changed. Only the repository's admins can edit them, and `qargi owner signers status` reads neither.
+
+- `OWNER_SIGNERS`: the text of the signers file (public keys, not a secret), which the workflows verify the owner's tag and bootstrap commit against ([The repository variable OWNER_SIGNERS](../flow/owner-keys.md#the-repository-variable-owner_signers)). A missing, empty or invalid value fails every run (`signers-check`).
+- `OWNER_BOOTSTRAP`: the pins of the bootstrap commits, one full commit id per line (40 lower-case hex digits, 64 in a sha256 repository; blank lines are ignored, unset or empty is no pin). `owner-trust` accepts a pinned commit by its id, whichever key signed it and whether that key is still listed, so that retiring the key that signed the bootstrap does not fail every later run; the commit must still have one parent and add the three trust files and nothing else. A line that is not a full id fails every run (`pins-check`). A signed bootstrap that is not pinned verifies, with a notice (`Pin the owner bootstrap`) that names the id to pin ([Pinning the bootstrap commit](../flow/owner-keys.md#pinning-the-bootstrap-commit)).
+
 ## `qargi owner signers status`
 
 ```
@@ -50,14 +57,7 @@ Exit status: 0 the file was read; 1 it is refused (nothing on standard output; t
 
 ## Codes
 
-The owner signature checks print their code in the message (`qargi owner signers status: refused: CODE: reason`; `the owner signature is refused [CODE]`). They are not in the catalogue of [Refusals](refusals.md) except `tag-foreign`, `push-dest-multiple` and `push-uncertain` of an owner-signed release finish.
-
-| Group | Codes |
-|---|---|
-| the signers file | `signers-missing` (neither place has one), `signers-unsafe` (a directory or the file is not root's or the user's, is writable by others or is not a regular file), `signers-grammar` (a line breaks the grammar: the number is given), `signers-not-distinct` (an owner key is also an automated key) |
-| a signature | `sig-armor`, `sig-malformed`, `sig-kind`, `sig-mismatch`, `sig-namespace`, `sig-reserved` (the namespace `git` is for tag and commit objects only), `sig-type`, `sig-principal`, `sig-key` (the key is not listed), `sig-expired`, `sig-application`, `sig-invalid`, `sig-flags` (a security key did not report the touch or the PIN its namespace needs) |
-| signing | `sign-checkout`, `sign-terminal`, `sign-context` (a member run or a nested call), `sign-payload`, `sign-failed`, `owner-key` (the file is not an owner key), `owner-key-unprotected` (a software key that is not passphrase-encrypted, 0600 and outside the repositories and qargi's directories) |
-| objects and tools | `object-read`, `object-id`, `object-grafts`, `object-type`, `object-shape`, `object-target`, `object-tag-name`, `object-sig`, `object-trust` (the tag or commit is not the one that was asked for, or its trust inputs lie inside the repository), `keygen-missing`, `keygen-unsafe`, `git-missing`, `git-unsafe` (the tool is not root's in a fixed system path) |
+The owner signature checks print their code in the message (`qargi owner signers status: refused: CODE: reason`; `the owner signature is refused [CODE]`). Every code, with its rule, why it exists, the verbs that print it and what to do next, is in the catalogue of [Refusals](refusals.md): the class `owner-signature` holds the codes of the signers file (`signers-*`), of a signature (`sig-*`), of signing (`sign-*`, `owner-key`, `owner-key-unprotected`), of the objects that are verified (`object-*`) and of the tools (`keygen-*`, `git-*`); `sign-context`, which exits 2 as a guard's refusal does, is in the class `guard`. The change of an owner answer is refused with `owner-answer-unapproved` (class `project-rule`), and `tag-foreign`, `push-dest-multiple` and `push-uncertain` belong to an owner-signed release finish.
 
 A receipt of a verified signature (schema `qargi.owner-sig-receipt/1`) names the principal, the namespace, the key fingerprint and type, the application, the flags it reported and the flags required, the line of the file, the digest of the file, whether it was unprotected and the time. A release's receipt is `PROJECT-VERSION.owner.json` in the state's `release` directory.
 
