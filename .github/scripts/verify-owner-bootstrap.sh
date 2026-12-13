@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# The owner's signature on the bootstrap transition of the check-record trust set, for .github/workflows/owner-trust.yml.
+#
+#   verify-owner-bootstrap.sh --repo DIR --commit C --verifier TRUSTED
+#
+# The commit that first adds .check-record/ cannot be gated (no trusted revision holds a trust set yet), so it lands outside the gate
+# and counts only when the owner signed it (docs/flow/gate.md). This script finds that commit in the history of C (the full id of the
+# commit under test) and verifies exactly it with the reference verifier of TRUSTED (the checkout of a trusted revision: the base of a
+# pull request, the branch before a push, master on a manual run; never the change under test):
+#
+#   verify-record.py bootstrap --repo DIR --commit T --owner-signers FILE --policy qargi-owner --principal P --application A
+#
+# with P and A fixed (owner-trust.sh) and FILE written from OWNER_SIGNERS. A bootstrap transition is a commit reachable from C whose
+# tree has a .check-record entry while none of its parents' trees has one (a root commit with the entry is one); every such commit is
+# verified, so a trust set that was removed and added again, or two added on two branches, is each the owner's. The history is read
+# whole (a shallow repository or a grafts file is refused) with replacement objects off. No transition: nothing to verify, exit 0.
+#
+# Environment: OWNER_SIGNERS and RUNNER_TEMP, as owner-trust.sh says: missing, empty or invalid trust input is refused on every run,
+# also when there is no transition. Exit 0 accepted (or no transition), 1 refused, 2 usage. Advisory (owner-trust.sh).
+set -u
+OT_NAME=verify-owner-bootstrap
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || exit 2
+# shellcheck source-path=SCRIPTDIR source=owner-trust.sh
+. "$here/owner-trust.sh"
+
+repo="" commit="" verifier=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --repo|--commit|--verifier)
+      [ $# -ge 2 ] || ot_die 2 "$1 needs a value"
+      case $1 in --repo) repo=$2 ;; --commit) commit=$2 ;; --verifier) verifier=$2 ;; esac
+      shift 2 ;;
+    *) ot_die 2 "unknown argument $1 (usage: verify-owner-bootstrap.sh --repo DIR --commit C --verifier TRUSTED)" ;;
+  esac
+done
+[[ $commit =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || ot_die 2 "--commit takes the full object id of the commit under test, not ${commit:-(none)}"
+[ -n "$repo" ] && [ -d "$repo" ] || ot_die 2 "the repository ${repo:-(none)} is not a directory"
+ot_verifier "$verifier"
+reference=$OT_VERIFIER/tests/conformance/check-record/verify-record.py
+[ -f "$reference" ] || ot_die 2 "the trusted checkout $OT_VERIFIER has no tests/conformance/check-record/verify-record.py"
+OT_REPO=$(cd "$repo" && pwd -P) || ot_die 2 "cannot enter $repo"
+trusted_rev=$(git -C "$OT_VERIFIER" rev-parse --verify --quiet HEAD 2>/dev/null) || trusted_rev="(not a git checkout)"
+echo "trusted verifier: $OT_VERIFIER at $trusted_rev"
+
+ot_signers
+
+[ "$(ot_git rev-parse --is-shallow-repository)" = false ] ||
+  ot_die 2 "$OT_REPO is a shallow clone: the bootstrap transition is found in the whole history (fetch-depth 0)"
+grafts=$(ot_git rev-parse --path-format=absolute --git-path info/grafts) || ot_die 2 "$OT_REPO is not a git repository"
+[ ! -s "$grafts" ] || ot_die 2 "$OT_REPO has a grafts file: the history it shows is not the objects' own"
+[ "$(ot_git cat-file -t "$commit" 2>/dev/null)" = commit ] || ot_die 2 "$commit is not a commit of $OT_REPO"
+
+# has_trust REV: the tree of REV has a .check-record entry
+has_trust() { [ -n "$(ot_git ls-tree "$1" -- .check-record)" ]; }
+
+transitions=()
+candidates=$(ot_git rev-list --full-history --topo-order --reverse "$commit" -- .check-record) || ot_die 2 "cannot read the history of $commit"
+for c in $candidates; do
+  has_trust "$c" || continue
+  parents=$(ot_git rev-parse "$c^@") || ot_die 2 "cannot read the parents of $c"
+  first=1
+  for p in $parents; do
+    if has_trust "$p"; then first=0; break; fi
+  done
+  [ "$first" = 0 ] || transitions+=("$c")
+done
+
+if [ ${#transitions[@]} -eq 0 ]; then
+  echo "no bootstrap transition: .check-record/ is not in the history of $commit; nothing to verify"
+  exit 0
+fi
+
+failed=0
+for c in "${transitions[@]}"; do
+  out=$(python3 -I "$reference" bootstrap --repo "$OT_REPO" --commit "$c" --owner-signers "$OT_SIGNERS" \
+          --policy qargi-owner --principal "$OWNER_PRINCIPAL" --application "$OWNER_APPLICATION" 2>&1 </dev/null)
+  rc=$?
+  case $rc in
+    0) echo "bootstrap transition $c: $out" ;;
+    1) echo "bootstrap transition $c: $out" >&2; failed=1 ;;
+    *) echo "bootstrap transition $c: the trusted verifier could not decide (exit $rc): $out" >&2; failed=1 ;;
+  esac
+done
+[ "$failed" = 0 ] || ot_die 1 "a bootstrap transition of $commit is not signed by the owner (${#transitions[@]} transition(s) checked)"
+echo "owner bootstrap verified: ${#transitions[@]} transition(s) in the history of $commit"
+exit 0

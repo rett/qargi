@@ -1,0 +1,59 @@
+# The owner's signature on the bootstrap transition of the check-record trust set (docs/flow/gate.md: the commit that first adds
+# .check-record/ cannot be gated, lands outside the gate and counts only when the owner signed it).
+#
+# One job, `bootstrap` (contents: read), on a push to master or develop, a pull request into either, and a manual run, with the same
+# rules on each. It checks out the commit under test with its whole history and, beside it, a trusted revision: the base of the pull
+# request, the branch as it was before the push, or master on a manual run (or when a push has no earlier commit). Both the script and
+# the verifier come from the trusted revision, never from the change under test: .github/scripts/verify-owner-bootstrap.sh finds every
+# commit in the history that establishes .check-record/ (its tree has the entry, no parent's tree has it) and verifies exactly that
+# commit with the reference verifier tests/conformance/check-record/verify-record.py bootstrap --policy qargi-owner, a fixed principal
+# and application, and the owner signers file written from the repository variable OWNER_SIGNERS. OWNER_SIGNERS reaches the step
+# through `env:` only, never as an expression in the text of a script; a missing, empty or invalid value fails the run
+# (signers-check), also when the history has no transition yet. A trusted revision that has no verifier yet fails the run too.
+#
+# The check is advisory: a pull request or a push supplies this workflow file itself, and only the repository's admins can edit
+# OWNER_SIGNERS. The branch rules of the repository are the control over who writes master and develop.
+name: owner-trust
+
+on:
+  push:
+    branches: [master, develop]
+  pull_request:
+    branches: [master, develop]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: owner-trust-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: The trusted revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && !startsWith(github.event.before, '0000000000') && github.event.before) || 'refs/heads/master' }}
+          path: trusted
+          persist-credentials: false
+          fetch-depth: 1
+      - name: The commit under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: subject
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The owner signed the bootstrap transition
+        shell: bash
+        env:
+          OWNER_SIGNERS: ${{ vars.OWNER_SIGNERS }}
+          SUBJECT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          [ -f trusted/.github/scripts/verify-owner-bootstrap.sh ] || { echo "the trusted revision $(git -C trusted rev-parse HEAD) has no .github/scripts/verify-owner-bootstrap.sh: the bootstrap transition cannot be verified"; exit 1; }
+          bash trusted/.github/scripts/verify-owner-bootstrap.sh --repo subject --commit "$SUBJECT" --verifier trusted
