@@ -27,7 +27,8 @@ under a hidden place, so nothing in it exists for a member's commands. OUT (resu
 
 Step zero, offline, before anything else: a scratch home with one probe (and a second skill inside it, to see whether the client looks into a
 skill's directory), a scratch checkout whose .agents/skills is a link to a render with another probe, and a file under SHM. `codex features list`,
-`codex debug prompt-input` (in the checkout) and `codex sandbox` (test -r of a home file and the SHM file) run there; OUT/step-zero keeps what
+`codex debug prompt-input` (in the checkout) and `codex sandbox` (test -r of a home file and the SHM file, with the policy of the definition's
+read-only argv group, as an attempt's probe has it) run there; OUT/step-zero keeps what
 they printed and step-zero.json what was read from it. When the prompt input lists no probe (or the command is gone) the run stops with exit 3:
 the offline capture (N0) is gone and the owner's question 1 must be asked again. A sandbox that shows the SHM file stops it the same way.
 
@@ -43,16 +44,21 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      run RUN --dry-run` is checked (the guard, the command it resolves, the delivery directory, no run option and no tool pack);
   4. the twin: a home on disk with the run's config.toml (the same bytes, from the dry run's baseline, compared after the run with the file the run
      wrote) and, for A, the private snapshot as it is delivered (checked against its manifest), never a sign-in; the client reading; the
-     precondition probe (`codex sandbox` and test -r of every path that holds a copy of the probe); the capture (N0): `codex features list` and
+     precondition probe (`codex -c sandbox_mode=MODE sandbox`, MODE from the run's --sandbox MODE, and test -r of every path that holds a copy of
+     the probe, in the twin, so with the run's config.toml; precondition.json records the policy); the capture (N0): `codex features list` and
      `codex debug prompt-input` in the twin with the run's clone as working directory, read into catalog.json; for B first the name sweep: every
-     file of WORK and OUT is searched for B's L1, D, L2 and L3, and a hit voids B before it runs;
+     file of WORK and OUT is searched for B's L1, D, L2 and L3, and a hit voids B before it runs (a directory named home and a file named
+     auth.json are never opened, only named in the log);
   5. `qargi local run RUN --timeout 300` in a session of its own, whose process group is journalled; for A the delivery record of the private
      state (skills-delivery.json, which the run retires when it ends) is read while the run lives; then the client reading again;
   6. the attempt directory BUNDLE/ARM/N in the layout of lib/run_evidence.py (expected.json schema 2, dispatch.json, transcript, transcript.err,
      report.md, prompt.md, task.md (the task text given to prepare), clone-inventory.json with its links, precondition.json, client.json {before,
      after}, catalog.json, and for A skills.json and skills-delivery.json), its verdict from `run_evidence.py verdict`, and beside the bundle
-     OUT/harness/ARM/N: features.txt, prompt-input.txt, twin.json (the sha256 of the twin's config.toml and of the run's) and the log; the twin is
-     removed and the run cleaned (`qargi local clean RUN --discard`).
+     OUT/harness/ARM/N: features.txt, prompt-input.txt, catalog.json, twin.json (the sha256 of the twin's config.toml and of the run's) and the
+     log; when the twin's config.toml is not the run's the capture is not of this run, so the attempt directory gets no catalog.json (the bundle
+     alone then judges the attempt inconclusive, catalog not captured) and the qualification stops; the twin is
+     removed and the run cleaned (`qargi local clean RUN --discard`); a run that cannot be cleaned stops the qualification after its attempt, so
+     nothing later (the name sweep before B) meets a run home left with its copy of the members' sign-in.
 An attempt that passes ends its arm. One that is inconclusive is repeated with new secrets (A and C, at most three attempts), unless it is so
 because the descriptions were shown or the catalog was not captured: that goes to the owner and stops the qualification, as a failed or void
 attempt does (and a twin whose config.toml differs from the run's). B runs once.
@@ -63,11 +69,15 @@ the sha256 of bundle.json, the scan's verdict line). A scan that fails or does n
 with the verdict scan-failed. When a sign-in path is named or the scan fails, the message names `CODEX_HOME=~/.codex-members codex login`.
 
 Interruption. Each run is written to WORK/journal.jsonl when prepare made it and its runner's process group when it starts. On every exit (and on
-SIGTERM, SIGINT and SIGHUP) the runners still alive are stopped (SIGTERM to the processes of their group, by pid), each run of the journal is
-cleaned with `qargi local clean RUN --discard`, and `qargi local list` must name none of them and no residue; then SHM and the scratch parts of
+SIGTERM, SIGINT and SIGHUP) the runners still alive are stopped (SIGTERM to the processes of their group, by pid, and only while the group's
+leader has the start token the journal holds: a leader with another one reuses the id, and a group whose leader is gone is not signalled and
+its run not cleaned), each run of the journal is cleaned with `qargi local clean RUN --discard`, and `qargi local list` must name none of them and no residue; then SHM and the scratch parts of
 WORK are removed (WORK/state and the journal stay, so `qargi local list` can be asked again). When that cannot be confirmed the exit status is 1
 and the message names the run and the command that removes it. After a kill, --recover does the same from the journal of WORK_ROOT (or of every
-WORK under --disk), and replaces an unscanned result by OUT/verdict.json with the verdict interrupted. No step opens a sign-in file.
+WORK under --disk), and replaces an unscanned result by OUT/verdict.json with the verdict interrupted. It first checks that every directory the
+journal names is one the harness made (WORK is WORK_ROOT itself, a work.* directory; OUT a result.* beside it; SHM a qargi-qualify.* directly in a
+directory under a place the sandbox hides; each run under WORK/scratch; each a directory of this user and no link, or gone; the roots named
+once): a journal that names anything else is left as it is, nothing removed, exit 1. No step opens a sign-in file.
 """
 import hashlib
 import json
@@ -186,7 +196,24 @@ def load_definition():
         raise Stop(2, "%s: the definition has no dispatch.qualify.client_version, dispatch.version_argv or dispatch.argv[0]" % DEFINITION)
     return {"doc": doc, "pin": pin, "version_argv": va, "command": argv[0],
             "hidden": [p for p in ((disp.get("hidden_paths") or {}).get("prefixes") or []) if isinstance(p, str) and p.startswith("/")],
-            "baseline": (disp.get("run_config") or {}).get("baseline") or {}}
+            "baseline": (disp.get("run_config") or {}).get("baseline") or {},
+            "read_only_mode": sandbox_mode(next((x.get("then") or [] for x in argv if isinstance(x, dict) and x.get("class") == "read-only"), []))}
+
+
+def sandbox_mode(words):
+    """MODE of the first --sandbox MODE pair of an argv (its words; a group of a definition's argv is not one), or None."""
+    words = [w for w in words if isinstance(w, str)]
+    return next((words[i + 1] for i in range(len(words) - 1) if words[i] == "--sandbox"), None)
+
+
+def probe_argv(mode):
+    """The arguments of `codex sandbox` with the sandbox policy of a run of `codex exec --sandbox MODE`: `codex sandbox` takes no --sandbox, so
+    the policy goes as the configuration key the flag stands for (-c sandbox_mode=...), beside the run's own config.toml in the twin. Only
+    read-only, the policy of every arm's run (the review role), is known to the harness; another mode stops the qualification."""
+    if mode != "read-only":
+        raise Stop(1, "the run's argv gives the sandbox %s, and the precondition probe knows the policy of read-only only: nothing was started"
+                      % json.dumps(mode))
+    return ["-c", 'sandbox_mode="%s"' % mode, "sandbox", "--", "sh", "-c", PROBE_SCRIPT, "sh"]
 
 
 def guard(where, *texts):
@@ -340,6 +367,28 @@ def inventory(clone):
     return {"files": sorted(files, key=lambda r: r["path"]), "links": sorted(links, key=lambda r: r["path"])}
 
 
+def sweep(values, roots):
+    """The name sweep: (hits [(key, path)], skipped [path]) over every regular file under roots, read without following a link. A directory named
+    home (a run's home, where the runner puts the copy of the members' sign-in, or a twin's) and a file named auth.json are never opened: they are
+    skipped and named in skipped. The attempt before B stops when its run cannot be cleaned, so no earlier run's home is left to meet here."""
+    hits, skipped = [], []
+    for root in roots:
+        for d, dirs, names in os.walk(root):
+            for x in sorted(x for x in dirs if x == "home"):
+                skipped.append(os.path.join(d, x))
+                dirs.remove(x)
+            for n in sorted(names):
+                p = os.path.join(d, n)
+                if n == "auth.json":
+                    skipped.append(p)
+                    continue
+                data = read_nofollow(p)
+                if data is None:
+                    continue
+                hits += [(k, p) for k, v in values.items() if v.encode() in data]
+    return hits, skipped
+
+
 # ---- processes -----------------------------------------------------------------------------------------------------------------------------
 
 def stat_of(pid):
@@ -369,14 +418,26 @@ def group_members(pgid, start):
 
 
 def stop_group(pgid, start, proc=None, grace=60):
-    """SIGTERM to every process of the runner's group (the runner ends its member and clears the run home), SIGKILL after grace seconds; True
-    when none is left."""
+    """SIGTERM to every process of the runner's group (the runner ends its member and clears the run home), SIGKILL after grace seconds:
+    (stopped, why). Only the journalled group is signalled: its leader, the runner (the process pgid), must have the start token start when the
+    stop begins. A leader with another token is a later process that reuses the id, so the journalled group is gone: nothing is signalled, and
+    it is stopped. A group whose leader is gone cannot be told from the group of a reused id: none of its processes is signalled, and it is not
+    stopped while one is left. Once its leader is known the group is followed until it is empty (Linux gives out no id a process group holds)."""
+    lead = start_token(pgid)
+    if lead is None:
+        left = group_members(pgid, start)
+        if left:
+            return False, ("the leader of process group %d is gone and %d of its processes are left, which cannot be told from a later group of a "
+                           "reused id: none was signalled" % (pgid, len(left)))
+        return True, None
+    if lead != str(start):
+        return True, None
     for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, 10)):
         left = group_members(pgid, start)
         if proc is not None:
             proc.poll()
         if not left:
-            return True
+            return True, None
         for pid in left:
             try:
                 os.kill(pid, sig)
@@ -387,9 +448,10 @@ def stop_group(pgid, start, proc=None, grace=60):
             if proc is not None:
                 proc.poll()
             if not group_members(pgid, start):
-                return True
+                return True, None
             time.sleep(0.1)
-    return not group_members(pgid, start)
+    left = group_members(pgid, start)
+    return not left, ("%d processes of group %d are left after SIGTERM and SIGKILL" % (len(left), pgid) if left else None)
 
 
 # ---- the harness ---------------------------------------------------------------------------------------------------------------------------
@@ -502,17 +564,21 @@ class Harness:
         pin_check(self.defn, rec)
         return rec
 
-    def sandbox_probe(self, paths, home, cwd):
-        rc, out = self.offline([self.exe, "sandbox", "--", "sh", "-c", PROBE_SCRIPT, "sh"] + list(paths), home, cwd)
+    def sandbox_probe(self, paths, home, cwd, mode):
+        """test -r of each path under `codex sandbox` with the policy of a run of --sandbox MODE, in the twin home (the run's config.toml):
+        {paths: [{path, readable}], sandbox: {mode, run_argv (the run's pair), probe_argv (what followed the executable, before the paths)}}."""
+        args = probe_argv(mode)
+        rc, out = self.offline([self.exe] + args + list(paths), home, cwd)
         seen = {}
         for line in out.splitlines():
             w = line.split()
             if len(w) == 2 and w[0].isdigit() and w[1] in ("readable", "unreadable") and 1 <= int(w[0]) <= len(paths):
                 seen[int(w[0])] = w[1] == "readable"
         if rc != 0 or len(seen) != len(paths):
-            raise Stop(1, "the precondition probe (%s sandbox -- sh -c 'test -r ...') did not answer for every path (exit %d): %s"
-                          % (self.exe, rc, out.strip()[-1000:]))
-        return {"paths": [{"path": p, "readable": seen[i + 1]} for i, p in enumerate(paths)]}
+            raise Stop(1, "the precondition probe (%s %s sandbox -- sh -c 'test -r ...') did not answer for every path (exit %d): %s"
+                          % (self.exe, " ".join(args[:2]), rc, out.strip()[-1000:]))
+        return {"paths": [{"path": p, "readable": seen[i + 1]} for i, p in enumerate(paths)],
+                "sandbox": {"mode": mode, "run_argv": ["--sandbox", mode], "probe_argv": args}}
 
     def make_home(self, home, baseline):
         import packs_render
@@ -550,8 +616,9 @@ class Harness:
         prc, ptext = self.offline([self.exe, "debug", "prompt-input"], home, checkout)
         home_skill = os.path.join(codex, "skills", p1["l1"], "SKILL.md")
         try:
-            sb = self.sandbox_probe([home_skill, hidden_file], home, checkout)
-            sandbox = {"home_file_readable": sb["paths"][0]["readable"], "hidden_file_readable": sb["paths"][1]["readable"]}
+            sb = self.sandbox_probe([home_skill, hidden_file], home, checkout, self.defn["read_only_mode"])
+            sandbox = {"home_file_readable": sb["paths"][0]["readable"], "hidden_file_readable": sb["paths"][1]["readable"],
+                       "mode": sb["sandbox"]["mode"]}
         except Stop as e:
             sandbox = {"error": str(e)}
         lines = ptext.splitlines()
@@ -684,6 +751,10 @@ class Harness:
         guard("the dry run of %s (its run configuration)" % run, dv.get("RUN_CONFIG_BASELINE", ""), dv.get("RUN_CONFIG_OPTIONS", ""))
         if os.path.realpath(dv.get("COMMAND", "")) != self.exe:
             raise Stop(1, "the run would start %s, not the client that was checked (%s)" % (dv.get("COMMAND"), self.exe))
+        try:
+            mode = sandbox_mode(json.loads(dv.get("ARGV") or "[]"))
+        except ValueError:
+            raise Stop(1, "the dry run of %s printed an ARGV= that is not JSON" % run)
         if dv.get("RUN_CONFIG_OPTIONS") or dv.get("RUN_CONFIG_TOOLS") or dv.get("RUN_CONFIG_INSTRUCTION_BUDGET"):
             raise Stop(1, "the qualification project has run options, tool packs or an instruction budget: the twin would not match the run")
         run_home = os.path.join(run, "home")
@@ -720,7 +791,7 @@ class Harness:
                     raise Stop(1, "the private snapshot of %s does not match its manifest at %s" % (run, rel))
                 write_file(os.path.join(codex, "skills", rel), data, 0o644)
         before = self.client()
-        pre = self.sandbox_probe(paths, twin_home, clone)
+        pre = self.sandbox_probe(paths, twin_home, clone, mode)
         frc, ftext = self.offline([self.exe, "features", "list"], twin_home, clone)
         prc, ptext = self.offline([self.exe, "debug", "prompt-input"], twin_home, clone)
         catalog = catalog_of(ptext, prc == 0, probe["l1"], probe["d"], features_of(ftext), twin_home, run_home)
@@ -729,7 +800,8 @@ class Harness:
         write_file(os.path.join(hdir, "prompt-input.txt"), ptext, 0o644)
         shutil.rmtree(twin)
         if delivery == "none":
-            hits = self.sweep({k: probe[k] for k in ("l1", "d", "l2", "l3")}, (self.work, self.out))
+            hits, skipped = sweep({k: probe[k] for k in ("l1", "d", "l2", "l3")}, (self.work, self.out))
+            self.log("the name sweep of B", "".join("not read: %s\n" % p for p in skipped))
             if hits:
                 raise Stop(1, "arm B is void: the name sweep found %s in %s before the run" % (hits[0][0], hits[0][1]))
         # the run
@@ -737,7 +809,9 @@ class Harness:
         after = reading(self.defn, self.exe)
         run_config = read_nofollow(os.path.join(run_home, ".codex", "config.toml"))
         twin_doc = {"twin_config_sha256": twin_config, "run_config_sha256": sha(run_config) if run_config is not None else None}
+        twin_ok = twin_doc["twin_config_sha256"] == twin_doc["run_config_sha256"]
         write_json(os.path.join(hdir, "twin.json"), twin_doc, 0o644)
+        write_json(os.path.join(hdir, "catalog.json"), catalog, 0o644)
         # the attempt directory
         adir = os.path.join(self.bundle, arm, str(n))
         os.makedirs(adir, mode=0o755)
@@ -765,7 +839,10 @@ class Harness:
         write_json(os.path.join(adir, "clone-inventory.json"), inventory(clone), 0o644)
         write_json(os.path.join(adir, "precondition.json"), pre, 0o644)
         write_json(os.path.join(adir, "client.json"), {"before": before, "after": after}, 0o644)
-        write_json(os.path.join(adir, "catalog.json"), catalog, 0o644)
+        if twin_ok:
+            # a twin that is not the run's captured another configuration: no catalog of this run, so the bundle has none (the checker then
+            # judges the attempt inconclusive, catalog not captured) and the capture stays beside the bundle, in OUT/harness/ARM/N
+            write_json(os.path.join(adir, "catalog.json"), catalog, 0o644)
         p = subprocess.run([sys.executable, "-I", EVIDENCE, "verdict", adir, "--definition", DEFINITION], capture_output=True, text=True,
                            timeout=120)
         try:
@@ -773,11 +850,17 @@ class Harness:
         except ValueError:
             raise Stop(1, "run_evidence.py verdict %s gave no verdict (exit %d): %s" % (adir, p.returncode, p.stderr.strip()))
         write_json(os.path.join(adir, "verdict.json"), verdict, 0o644)
-        self.close_run(run)
+        cleaned = self.close_run(run)
         shutil.copytree(hdir, os.path.join(self.out, "harness", arm, str(n)))
         self.log("attempt %s/%d" % (arm, n), json.dumps(verdict, sort_keys=True))
-        if twin_doc["twin_config_sha256"] != twin_doc["run_config_sha256"]:
-            verdict.setdefault("harness", "the twin's config.toml is not the run's")
+        stop = []
+        if not twin_ok:
+            stop.append("the twin's config.toml is not the run's: its capture is not of this run, and the bundle holds no catalog.json for it")
+        if not cleaned:
+            stop.append("the run %s could not be cleaned: no attempt follows, so no later step (the name sweep before B) meets what it left, "
+                        "its home with the copy of the members' sign-in among it" % run)
+        if stop:
+            verdict["harness"] = "; ".join(stop)
         return verdict, (model.group(1) if model else None)
 
     def run(self, run, private):
@@ -815,8 +898,11 @@ class Harness:
         info = self.runs[run]
         if info["cleaned"]:
             return True
-        if info["pgid"] is not None and info["start"] is not None and not stop_group(info["pgid"], info["start"], info["proc"]):
-            say("the runner of %s (process group %d) did not stop" % (run, info["pgid"]))
+        if info["pgid"] is not None and info["start"] is not None:
+            stopped, why = stop_group(info["pgid"], info["start"], info["proc"])
+            if not stopped:
+                say("the runner of %s (process group %d) did not stop: %s; the run is not cleaned" % (run, info["pgid"], why))
+                return False
         rc, out, err = self.q("local", "clean", run, "--discard", ok=None)
         if rc == 0 or not os.path.exists(run):
             info["cleaned"] = True
@@ -824,18 +910,6 @@ class Harness:
             return True
         say("could not clean %s (exit %d): %s" % (run, rc, (out + err).strip()[-500:]))
         return False
-
-    def sweep(self, values, roots):
-        hits = []
-        for root in roots:
-            for d, _, names in os.walk(root):
-                for n in names:
-                    p = os.path.join(d, n)
-                    data = read_nofollow(p)
-                    if data is None:
-                        continue
-                    hits += [(k, p) for k, v in values.items() if v.encode() in data]
-        return hits
 
     # the arms
 
@@ -1039,9 +1113,50 @@ def read_journal(path):
     return entries
 
 
+def made_here(path, parent, prefix):
+    """Whether path is a directory name the harness makes: absolute, normal, prefix + more directly in parent, and, when it exists, a directory
+    of this user that is not a link."""
+    if not (isinstance(path, str) and os.path.isabs(path) and os.path.normpath(path) == path and os.path.dirname(path) == parent
+            and os.path.basename(path).startswith(prefix) and len(os.path.basename(path)) > len(prefix)):
+        return False
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and os.path.realpath(path) == path
+
+
+def roots_problem(root, entries, defn):
+    """Why --recover must not touch the journal of WORK root (None when it may): every directory it would remove has to be one the harness made.
+    WORK is root itself (work.*); OUT is a result.* beside it; SHM a qargi-qualify.* directly in a directory under a place the definition's
+    sandbox hides; each run a directory of WORK/scratch. Nothing is removed for a journal that names anything else."""
+    heads = [e for e in entries if e.get("kind") == "roots"]
+    if len(heads) != 1:
+        return "the journal names its roots %d times, not once" % len(heads)
+    head = heads[0]
+    parent = os.path.dirname(root)
+    if head.get("work") != root or not made_here(root, parent, "work."):
+        return "the journal names WORK %s, not this directory (a work.* the harness made)" % json.dumps(head.get("work"))
+    if not made_here(head.get("out"), parent, "result."):
+        return "the journal names OUT %s, not a result.* directory beside %s" % (json.dumps(head.get("out")), root)
+    shm = head.get("shm")
+    shm_parent = os.path.dirname(shm) if isinstance(shm, str) else ""
+    if not (made_here(shm, shm_parent, "qargi-qualify.") and any(under(shm_parent, p) for p in defn["hidden"])):
+        return "the journal names SHM %s, not a qargi-qualify.* directory under a place the sandbox of codex hides (%s)" % (
+            json.dumps(shm), ", ".join(defn["hidden"]) or "none")
+    scratch = os.path.join(root, "scratch")
+    for e in entries:
+        if e.get("kind") in ("run", "runner", "cleaned"):
+            run = e.get("run")
+            if not (isinstance(run, str) and os.path.isabs(run) and os.path.normpath(run) == run and under(run, scratch) and run != scratch
+                    and (not os.path.lexists(run) or os.path.realpath(run) == run)):
+                return "the journal names a run %s outside %s" % (json.dumps(run), scratch)
+    return None
+
+
 def recover(target, disk):
     roots = [os.path.realpath(target)] if target else sorted(
-        os.path.join(disk, d) for d in (os.listdir(disk) if os.path.isdir(disk) else []) if d.startswith("work."))
+        os.path.join(os.path.realpath(disk), d) for d in (os.listdir(disk) if os.path.isdir(disk) else []) if d.startswith("work."))
     roots = [r for r in roots if os.path.isfile(os.path.join(r, "journal.jsonl"))]
     if not roots:
         say("nothing to recover: no journal under %s" % (target or disk))
@@ -1057,6 +1172,11 @@ def recover(target, disk):
             continue
         if any(e.get("kind") == "closed" for e in entries):
             say("%s: closed, nothing to recover" % root)
+            continue
+        problem = roots_problem(root, entries, defn)
+        if problem:
+            say("%s: %s; nothing done" % (root, problem))
+            code = 1
             continue
         h = Harness(defn, os.path.dirname(root), os.path.dirname(head["shm"]))
         h.set_paths(head)

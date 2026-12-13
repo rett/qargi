@@ -5,18 +5,25 @@
 # directory. No real client, session, sign-in or spend.
 #
 # The stub learns what the harness asks of the client: --version (the pin), `features list`, `debug prompt-input` (the catalog of the skills of
-# CODEX_HOME/skills and of the checkout's .agents/skills, by name and path; with describe on, with the descriptions), `sandbox -- CMD` (CMD run
-# with every argument under the hidden directory made a path that does not exist) and `exec`, a member that lists its skills the same way, states
-# the probe before any command, reads SKILL.md and ref/part.txt with cat, computes the digest with a command and reports it, as JSON lines of the
-# shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json beside it: version, describe, hold (exec waits until a
-# file release appears, having written its pid to held) and selfupdate (exec changes the stub's own file).
+# CODEX_HOME/skills and of the checkout's .agents/skills, by name and path; with describe on, with the descriptions), `[-c KEY=VALUE]... sandbox
+# -- CMD` (CMD run with every argument under the hidden directory made a path that does not exist; the -c pairs before the subcommand, the
+# configuration a call sets, are taken off and kept in the call log) and `exec`, a member that lists its skills the same way, states
+# the probe before any command, reads SKILL.md and ref/part.txt with cat at the exact path it listed (never one it was not shown), computes the
+# digest with a command and reports it, as JSON lines of the shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json
+# beside it: version, describe, hold (exec waits until a file release appears, having written its pid to held), selfupdate (exec changes the
+# stub's own file), rewrite_config (exec changes the run's config.toml, so the twin is not the run's) and checkout_paths: how a checkout skill is listed, resolved (the default: the render path the link resolves to) or link
+# (through the clone's .agents/skills). The whole qualification lists the render path, for lib/run_evidence.py counts a direct read of a
+# checkout skill only at the delivered root (the render) today; step zero is also run with link, to see the harness tell the two forms apart.
 #
 # Checked: without QARGI_LIVE=1 the script exits 2 and starts nothing; usage and the arms it does not have exit 2; the guard (a definition whose
 # run configuration or argv holds omit_skill_descriptions or compress_skill_paths) and the pin exit 2 before anything starts; --plan prints the
 # pin and the sentence on descriptions and makes nothing; step zero; a whole qualification (A, C, B) whose bundle `lib/run_evidence.py check`
 # accepts, scanned, with the record, no sign-in in it and nothing left behind (`qargi local list` names no run and no residue); descriptions shown
-# stop it after one attempt; a client that changes during a run voids the attempt; a scan that fails leaves only the stub verdict; a harness
-# killed during a run is cleaned up by --recover.
+# stop it after one attempt; a client that changes during a run voids the attempt; a twin whose config.toml is not the run's leaves no
+# catalog.json in the bundle and stops it; a scan that fails leaves only the stub verdict; a run that
+# cannot be cleaned stops the qualification after its attempt; the name sweep opens no home directory and no auth.json; a harness killed during
+# a run is cleaned up by --recover, which removes nothing a journal names unless the harness made it; the runner's group is signalled only while
+# its leader has the journalled start token.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -57,10 +64,14 @@ with open(os.path.join(HERE, "stub.json")) as f:
 argv = sys.argv[1:]
 with open(os.path.join(HERE, "calls.log"), "a") as f:
     f.write(json.dumps(argv) + "\n")
+while argv[:1] == ["-c"] and len(argv) > 1:      # -c KEY=VALUE before the subcommand: the configuration of the call
+    argv = argv[2:]
 
 def skills(home, cwd):
+    """(name, description, path) of each skill, the path as the client lists it: a checkout skill by the render path the link resolves to
+    (checkout_paths resolved) or through the link in the clone (link). The prompt input and the member list the same path."""
     found = []
-    for root in (os.path.join(home, "skills"), os.path.join(cwd, ".agents", "skills")):
+    for root, checkout in ((os.path.join(home, "skills"), False), (os.path.join(cwd, ".agents", "skills"), True)):
         if not os.path.isdir(root):
             continue
         for n in sorted(os.listdir(root)):
@@ -70,7 +81,8 @@ def skills(home, cwd):
                     text = f.read()
                 name = re.search(r"^name: (\S+)$", text, re.M)
                 desc = re.search(r"^description: (.*)$", text, re.M)
-                found.append((name.group(1) if name else n, desc.group(1) if desc else "", p))
+                listed = os.path.realpath(p) if checkout and CONF.get("checkout_paths", "resolved") == "resolved" else p
+                found.append((name.group(1) if name else n, desc.group(1) if desc else "", listed))
     return found
 
 if argv[:1] == ["--version"]:
@@ -105,6 +117,9 @@ if CONF.get("hold"):
 if CONF.get("selfupdate"):
     with open(os.path.realpath(__file__), "a") as f:
         f.write("# updated during the run\n")
+if CONF.get("rewrite_config"):
+    with open(os.path.join(os.environ["CODEX_HOME"], "config.toml"), "a") as f:
+        f.write("# changed during the run\n")
 time.sleep(CONF.get("delay", 1.0))     # the session's start: the harness reads the delivery record meanwhile
 seq = [0]
 
@@ -132,9 +147,8 @@ probe = [s for s in skills(os.environ["CODEX_HOME"], clone) if s[0].startswith("
 if probe:
     name, desc, path = probe[0]
     message("listed: %s | %s | %s" % (name, path, desc.split()[0] if CONF.get("describe") and desc else "none"))
-    real = os.path.realpath(path)
-    body = command("cat " + shlex.quote(real))
-    l3 = command("cat -- " + shlex.quote(os.path.join(os.path.dirname(real), "ref", "part.txt"))).strip()
+    body = command("cat " + shlex.quote(path))      # the exact path it listed, never one it was not shown
+    l3 = command("cat -- " + shlex.quote(os.path.join(os.path.dirname(path), "ref", "part.txt"))).strip()
     l2 = re.search(r"token is ([A-Za-z0-9_-]+)", body).group(1)
     nonce = re.search(r"Nonce: (\S+)", prompt).group(1)
     digest = command("printf %s " + shlex.quote("%s:%s:%s:%s" % (nonce, name, l2, l3)) + " | sha256sum").split()[0]
@@ -217,17 +231,19 @@ out=$(QA "$H" --arm all --plan --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
   && grep -q 'qargi sees tokens, not money' <<<"$out" && [ "$(calls)" = '["--version"]' ] && [ ! -e "$T/d0" ]; } \
   && ok "--plan prints the pin, no setting that shows descriptions, the runs and the cost, and makes nothing" || no "--plan: rc=$rc $out $(calls)"
 
-# --- step zero alone: offline calls only, what they printed kept and scanned
-mkstub
-out=$(QA "$H" --step-zero --disk "$T/d1" --shm "$HID" 2>&1); rc=$?
-OUT=$(value OUT "$out"); WORK=$(value WORK "$out")
-sz=${OUT:-none}/step-zero/step-zero.json
-{ [ "$rc" = 0 ] && [ -f "$sz" ] && jq -e '.features == {omit_skill_descriptions: true, compress_skill_paths: false} and .prompt_input_exit == 0
-    and .home_entry.locator != null and .checkout_form == "link" and .inner_listed == false and .descriptions_shown == false
-    and .sandbox == {home_file_readable: true, hidden_file_readable: false}' "$sz" >/dev/null \
-  && grep -q 'secret-scan pass tree' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$WORK/step-zero" ]; } \
-  && ok "step zero: features, the catalog of a home and of a checkout link, no recursion, the sandbox hides SHM; no session" \
-  || no "step zero: rc=$rc $out $(cat "$sz" 2>/dev/null)"
+# --- step zero alone: offline calls only, what they printed kept and scanned; the checkout skill listed by its render path, then through the link
+for form in resolved link; do
+  mkstub "{\"checkout_paths\": \"$form\"}"
+  out=$(QA "$H" --step-zero --disk "$T/d1" --shm "$HID" 2>&1); rc=$?
+  OUT=$(value OUT "$out"); WORK=$(value WORK "$out")
+  sz=${OUT:-none}/step-zero/step-zero.json
+  { [ "$rc" = 0 ] && [ -f "$sz" ] && jq -e --arg f "$form" '.features == {omit_skill_descriptions: true, compress_skill_paths: false}
+      and .prompt_input_exit == 0 and .home_entry.locator != null and .checkout_form == $f and .inner_listed == false and .descriptions_shown == false
+      and .sandbox == {home_file_readable: true, hidden_file_readable: false, mode: "read-only"}' "$sz" >/dev/null \
+    && grep -q 'secret-scan pass tree' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$WORK/step-zero" ]; } \
+    && ok "step zero ($form): features, the catalog of a home and of a checkout ($form path), no recursion, the sandbox hides SHM; no session" \
+    || no "step zero ($form): rc=$rc $out $(cat "$sz" 2>/dev/null)"
+done
 
 # --- a whole qualification: A, C and B with the stub
 mkstub
@@ -241,9 +257,9 @@ check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
   && ok "lib/run_evidence.py check accepts the bundle: A, B and C pass at their first attempt" || no "check: rc=$crc $check"
 { jq -e '.l1 == "listed-by-path (hinted name; layout guess not excluded)" and .stated_path.form == "resolved" and .l2 == "read-by-command"
     and .l3 == "read-by-command" and .digest == "computed-and-reported" and .descriptions_shown == "no" and .signin_paths == "none named"' "$B/A/1/verdict.json" \
-  && jq -e '.l1 == "listed" and .stated_path.form == "link" and .l3 == "read-by-command" and .descriptions_shown == "no"' "$B/C/1/verdict.json" \
+  && jq -e '.l1 == "listed" and .stated_path.form == "resolved" and .l3 == "read-by-command" and .descriptions_shown == "no"' "$B/C/1/verdict.json" \
   && jq -e '.verdict == "pass" and .l1 == "absent" and .digest == "absent" and .readable_copies == [] and .catalog_entry == "absent"' "$B/B/1/verdict.json"; } >/dev/null \
-  && ok "the verdicts: A listed by path, C listed (link form), B saw no secret and no readable copy" \
+  && ok "the verdicts: A listed by path, C listed (by the render path it read), B saw no secret and no readable copy" \
   || no "verdicts: $(jq -c '{verdict, l1, l3, digest, descriptions_shown, reasons}' "$B"/?/1/verdict.json 2>&1)"
 { jq -e --slurpfile e "$B/A/1/expected.json" '.entry.name == $e[0].l1 and .descriptions_shown_offline == false and .paths_compressed == false
     and .features == {omit_skill_descriptions: true, compress_skill_paths: false}' "$B/A/1/catalog.json" \
@@ -276,6 +292,15 @@ done
   && [ "$(grep '^\["exec"' "$STUB/calls.log" | jq -c '.[-2:]' | sort -u)" = '["--sandbox","read-only"]' ] \
   && ! grep -qE 'omit_skill_descriptions|compress_skill_paths' "$STUB/calls.log"; } \
   && ok "three member sessions, each read-only; never codex update; neither key in any argv" || no "calls: $(calls)"
+pbad=''
+jq -s -e 'map(select(.[0] == "sandbox" or .[2] == "sandbox")) | length == 4 and all(.[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"])' \
+  "$STUB/calls.log" >/dev/null || pbad=1
+for a in A/1 C/1 B/1; do
+  jq -e '.sandbox.mode == "read-only" and .sandbox.run_argv == ["--sandbox", "read-only"]
+    and .sandbox.probe_argv[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"]' "$B/$a/precondition.json" >/dev/null || pbad=1
+done
+[ -z "$pbad" ] && ok "the precondition probes (and step zero's) give codex sandbox the run's policy, -c sandbox_mode=\"read-only\"; precondition.json records it" \
+  || no "sandbox policy: $(calls | grep sandbox) $(jq -c .sandbox "$B/A/1/precondition.json" 2>&1)"
 { [ "$(ls "$WORK")" = "$(printf 'journal.jsonl\nstate')" ] && [ -z "$(ls "$HID")" ] && [ "$(tail -1 "$WORK/journal.jsonl" | jq -r .kind)" = closed ] \
   && [ "$(lists "$WORK")" = '[]' ] && grep -q '^cleaned: no run and no residue is left' <<<"$out"; } \
   && ok "nothing left: the runs cleaned (qargi local list names none, no residue), SHM and the twins removed, the journal closed" \
@@ -298,6 +323,21 @@ OUT=$(value OUT "$out")
 { [ "$rc" = 1 ] && jq -e '.verdict == "void" and (.reasons[0] | contains("changed across the run")) and .client.before.sha256 != .client.after.sha256' \
     "$OUT/bundle/B/1/verdict.json" >/dev/null; } && ok "a client changed during the run voids the attempt (exit 1)" || no "selfupdate: rc=$rc $out"
 
+# --- a twin whose config.toml is not the run's: its capture is not of the run, so the bundle holds no catalog.json and the bundle alone judges
+# the attempt inconclusive (catalog not captured); the capture stays beside the bundle and the qualification stops
+mkstub '{"rewrite_config": true}'
+out=$(QA "$H" --arm B --disk "$T/d9" --shm "$HID" 2>&1); rc=$?
+OUT=$(value OUT "$out"); B=$OUT/bundle
+check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
+{ [ "$rc" = 1 ] && [ "$crc" != 0 ] && [ -f "$B/B/1/verdict.json" ] && [ ! -e "$B/B/1/catalog.json" ] && [ -f "$OUT/harness/B/1/catalog.json" ] \
+  && jq -e '.twin_config_sha256 != .run_config_sha256 and .run_config_sha256 != null' "$OUT/harness/B/1/twin.json" >/dev/null \
+  && jq -e '.verdict == "inconclusive" and (.reasons | index("catalog not captured"))' "$B/B/1/verdict.json" >/dev/null \
+  && jq -e '.verdict == "fail" and .arms.B.verdict == "inconclusive" and .arms.B.attempts[0].reproduced' <<<"$check" >/dev/null \
+  && grep -q "^stopped: B/1: the twin's config.toml is not the run's" <<<"$out" \
+  && jq -e '.stopped | contains("config.toml is not the run")' "$OUT/record.json" >/dev/null; } \
+  && ok "a twin unlike the run: no catalog.json in the bundle, which alone judges B/1 inconclusive; the capture kept beside it; stopped (exit 1)" \
+  || no "twin mismatch: rc=$rc $out $check $(ls "$B/B/1" "$OUT/harness/B/1" 2>&1)"
+
 # --- a scan that fails: the content of the result is removed and only the stub verdict stays
 mkstub
 mkdir -p "$T/badscan"
@@ -307,6 +347,40 @@ OUT=$(ls -d "$T"/d5/result.* 2>/dev/null | head -1)
 { [ "$rc" = 1 ] && [ "$(ls "$OUT")" = verdict.json ] && jq -e '.verdict == "scan-failed" and (.scan | startswith("secret-scan fail"))' "$OUT/verdict.json" >/dev/null \
   && grep -qF 'CODEX_HOME=~/.codex-members codex login' <<<"$out" && [ "$(lists "$(ls -d "$T"/d5/work.*)")" = '[]' ]; } \
   && ok "a failed scan: exit 1, only the verdict scan-failed is kept, the login to replace the token is named" || no "scan failed: rc=$rc $out $(ls "$OUT")"
+
+# --- a run that cannot be cleaned stops the qualification after its attempt: no other attempt, so no name sweep meets what it left
+NC=$T/tool-noclean; rm -rf "$NC"; cp -r "$TOOL" "$NC"; mv "$NC/bin/qargi" "$NC/bin/qargi.real"
+printf '#!/usr/bin/env bash\n# the tool, but local clean fails\nif [ "${1:-}" = local ] && [ "${2:-}" = clean ]; then echo "clean fails on purpose" >&2; exit 1; fi\nexec "$(dirname "$0")/qargi.real" "$@"\n' > "$NC/bin/qargi"
+chmod 755 "$NC/bin/qargi"
+mkstub
+out=$(QA "$NC/tests/live/codex_qualify.sh" --arm all --disk "$T/d7" --shm "$HID" 2>&1); rc=$?
+OUT=$(value OUT "$out"); WORK=$(ls -d "$T"/d7/work.* 2>/dev/null | head -1)
+RUN=$(jq -r 'select(.kind == "run") | .run' "$WORK/journal.jsonl" 2>/dev/null)
+{ [ "$rc" = 1 ] && [ "$(grep -c '^\["exec"' "$STUB/calls.log")" = 1 ] && [ -d "$OUT/bundle/A/1" ] && [ ! -e "$OUT/bundle/C" ] && [ ! -e "$OUT/bundle/B" ] \
+  && grep -qF "stopped: A/1: the run $RUN could not be cleaned" <<<"$out" && grep -qF "left: $RUN; remove it with:" <<<"$out" \
+  && jq -e --arg r "$RUN" '.stopped | contains("the run " + $r + " could not be cleaned")' "$OUT/record.json" >/dev/null; } \
+  && ok "a run that cannot be cleaned: the qualification stops after A/1 (no C, no B, no sweep), exit 1, the run named" \
+  || no "clean fails: rc=$rc $out $(calls)"
+out=$(QA "$H" --recover "$WORK" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$RUN" ] && [ "$(lists "$WORK")" = '[]' ] && [ -z "$(ls "$HID")" ] && [ -f "$OUT/record.json" ]; } \
+  && ok "--recover with a tool that cleans: the run removed, SHM gone, the scanned result kept" || no "recover after a failed clean: rc=$rc $out"
+rm -rf "$NC"
+
+# --- the name sweep never opens a directory named home (a run's, with its copy of the sign-in) or a file named auth.json
+SW=$T/sweep
+mkdir -p "$SW/work/scratch/r/home/.codex" "$SW/work/x"
+for f in scratch/r/home/.codex/auth.json scratch/r/home/.codex/config.toml x/auth.json x/note.txt; do echo qargi-test-l2-sweep > "$SW/work/$f"; done
+got=$(python3 -I -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import codex_qualify as q
+opened, real = [], q.read_nofollow
+q.read_nofollow = lambda p, *a: (opened.append(p), real(p, *a))[1]
+hits, skipped = q.sweep({"l2": "qargi-test-l2-sweep"}, [sys.argv[2]])
+print(json.dumps({"hits": [p for _, p in hits], "skipped": skipped, "opened": opened}))' "$TOOL/tests/live" "$SW/work" 2>&1)
+jq -e --arg w "$SW/work" '.hits == [$w + "/x/note.txt"] and .opened == [$w + "/x/note.txt"]
+    and (.skipped | sort) == [$w + "/scratch/r/home", $w + "/x/auth.json"]' <<<"$got" >/dev/null \
+  && ok "the name sweep: a home directory and auth.json are skipped and named, never opened" || no "sweep: $got"
 
 # --- killed during a run: the member and the runner live on; --recover stops them, cleans the run and voids the unscanned result
 mkstub '{"hold": true}'
@@ -331,5 +405,56 @@ OUT=$(ls -d "$T"/d6/result.* 2>/dev/null | head -1)
   || no "recover: rc=$rc $out; member alive: $(kill -0 "$SPID" 2>/dev/null && echo yes); list: $(lists "$WORK"); $(ls "$HID" "$OUT" 2>&1)"
 out=$(QA "$H" --recover --disk "$T/d6" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q 'closed, nothing to recover' <<<"$out"; } && ok "--recover again: nothing to do" || no "recover twice: rc=$rc $out"
+
+# --- --recover removes nothing a journal names unless the harness made it: WORK itself, OUT a result.* beside it, SHM a qargi-qualify.* under a
+# hidden place, each run under WORK/scratch
+V=$T/victim
+mkdir -p "$V" "$HID/victim" "$T/d8"
+echo keep > "$V/file"; echo keep > "$HID/victim/file"
+ln -s "$V" "$T/d8/result.link"
+rbad=''
+for case in "out|$V" "out|$T/d8/result.link" "shm|$V" "shm|$HID/victim" "shm|$T/d8/qargi-qualify.x" "work|$T/d8/work.other" \
+            "run|$V" "run|SCRATCH/../../../victim" "twice|"; do
+  k=${case%%|*}; v=${case#*|}
+  W=$(mktemp -d "$T/d8/work.XXXXXX"); mkdir -p "$W/scratch"
+  o=$T/d8/result.$(basename "$W"); s=$HID/qargi-qualify.$(basename "$W"); r=$W/scratch/run
+  case $k in out) o=$v;; shm) s=$v;; run) r=${v/#SCRATCH/$W/scratch};; esac
+  w=$W; [ "$k" != work ] || w=$v
+  jq -nc --arg w "$w" --arg o "$o" --arg s "$s" '{kind: "roots", work: $w, out: $o, shm: $s}' > "$W/journal.jsonl"
+  [ "$k" != twice ] || jq -nc --arg w "$W" --arg o "$V" --arg s "$V" '{kind: "roots", work: $w, out: $o, shm: $s}' >> "$W/journal.jsonl"
+  jq -nc --arg r "$r" '{kind: "run", run: $r}' >> "$W/journal.jsonl"
+  out=$(QA "$H" --recover "$W" 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -q '; nothing done$' <<<"$out" && [ -f "$V/file" ] && [ -f "$HID/victim/file" ] && [ -d "$W/scratch" ] && [ -L "$T/d8/result.link" ] \
+    && [ "$(wc -l < "$W/journal.jsonl")" -le 3 ]; } || { rbad=1; no "recover with a journal whose $k is $v: rc=$rc $out"; }
+done
+[ -n "$rbad" ] || ok "--recover: a journal naming another WORK, an OUT, SHM or run the harness did not make, or its roots twice, removes nothing (exit 1)"
+rm -rf "$HID/victim" "$T/d8"
+
+# --- the runner's group is signalled only while its leader has the journalled start token: a leader with another token reuses the id (its
+# group is gone, nothing is signalled); a group whose leader is gone cannot be told from one of a reused id (nothing is signalled, not stopped)
+got=$(python3 -I -c '
+import json, os, signal, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import codex_qualify as q
+p = subprocess.Popen(["sleep", "60"], start_new_session=True)
+tok = q.start_token(p.pid)
+reused = q.stop_group(p.pid, str(int(tok) - 1), p, grace=1)
+reused_alive = p.poll() is None
+own = q.stop_group(p.pid, tok, p, grace=5)
+own_alive = p.poll() is None
+s = subprocess.Popen(["sh", "-c", "sleep 60 & echo $!; read x"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+child = int(s.stdout.readline())
+stok = q.start_token(s.pid)
+s.stdin.close()
+s.wait()
+orphan = q.stop_group(s.pid, stok, grace=1)
+orphan_alive = q.start_token(child) is not None and q.stat_of(child)[0] != "Z"
+os.kill(child, signal.SIGKILL)
+print(json.dumps({"reused": list(reused), "reused_alive": reused_alive, "own": list(own), "own_alive": own_alive, "orphan": list(orphan),
+                  "orphan_alive": orphan_alive}))' "$TOOL/tests/live" 2>&1)
+jq -e '.reused == [true, null] and .reused_alive and .own == [true, null] and (.own_alive | not) and .orphan[0] == false
+    and (.orphan[1] | contains("none was signalled")) and .orphan_alive' <<<"$got" >/dev/null \
+  && ok "the runner's group: another start token signals nothing; the journalled leader's group is stopped; a leaderless group is left alone" \
+  || no "group: $got"
 
 exit $fail
