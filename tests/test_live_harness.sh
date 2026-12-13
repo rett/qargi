@@ -11,14 +11,18 @@
 # the probe before any command, reads SKILL.md and ref/part.txt with cat at the exact path it listed (never one it was not shown), computes the
 # digest with a command and reports it, as JSON lines of the shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json
 # beside it: version, describe, hold (exec waits until a file release appears, having written its pid to held), selfupdate (exec changes the
-# stub's own file), rewrite_config (exec changes the run's config.toml, so the twin is not the run's) and checkout_paths: how a checkout skill is listed, resolved (the default: the render path the link resolves to) or link
-# (through the clone's .agents/skills). The whole qualification lists the render path, for lib/run_evidence.py counts a direct read of a
-# checkout skill only at the delivered root (the render) today; step zero is also run with link, to see the harness tell the two forms apart.
+# stub's own file), rewrite_config (exec changes the run's config.toml, so the twin is not the run's) and checkout_paths: how a checkout skill
+# is listed, resolved (the default: the render path the link resolves to) or link (through the clone's .agents/skills). Which form the real
+# client lists is not confirmed, and lib/run_evidence.py counts a direct read of a checkout skill in either (read_form resolved or link), so
+# both run end to end: the whole qualification with the render path, and arm C again with the link; step zero runs with each, to see the
+# harness tell the two forms apart.
 #
 # Checked: without QARGI_LIVE=1 the script exits 2 and starts nothing; usage and the arms it does not have exit 2; the guard (a definition whose
 # run configuration or argv holds omit_skill_descriptions or compress_skill_paths) and the pin exit 2 before anything starts; --plan prints the
 # pin and the sentence on descriptions and makes nothing; step zero; a whole qualification (A, C, B) whose bundle `lib/run_evidence.py check`
-# accepts, scanned, with the record, no sign-in in it and nothing left behind (`qargi local list` names no run and no residue); descriptions shown
+# accepts, scanned, with the record, no sign-in in it and nothing left behind (`qargi local list` names no run and no residue), each attempt's
+# read_form in its line and the record; arm C with the checkout skill listed through the link passes, its stated path and both reads in link
+# form; descriptions shown
 # stop it after one attempt; a client that changes during a run voids the attempt; a twin whose config.toml is not the run's leaves no
 # catalog.json in the bundle and stops it; a scan that fails leaves only the stub verdict; a run that
 # cannot be cleaned stops the qualification after its attempt; the name sweep opens no home directory and no auth.json; a harness killed during
@@ -313,6 +317,25 @@ done
   && [ "$(lists "$WORK")" = '[]' ] && grep -q '^cleaned: no run and no residue is left' <<<"$out"; } \
   && ok "nothing left: the runs cleaned (qargi local list names none, no residue), SHM and the twins removed, the journal closed" \
   || no "left: $(ls "$WORK" "$HID") $(lists "$WORK")"
+
+# --- arm C with the checkout skill listed through the link (the clone's .agents/skills): the member states and reads that path, and the
+# verdict counts it, stated_path.form and both reads link
+mkstub '{"checkout_paths": "link"}'
+out=$(QA "$H" --arm C --disk "$T/d10" --shm "$HID" 2>&1); rc=$?
+OUT=$(value OUT "$out"); WORK=$(value WORK "$out"); B=$OUT/bundle
+echo "$out" | grep -E '^C/[0-9]: ' | sed 's/^/     /'
+check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
+run=$(jq -r .run.dir "$B/C/1/expected.json" 2>/dev/null)
+{ [ "$rc" = 0 ] && [ "$crc" = 0 ] && jq -e '.verdict == "pass" and (.arms | keys) == ["C"] and .arms.C.attempts[0].verdict == "pass"' <<<"$check" >/dev/null \
+  && jq -e --arg p "$run/clone/.agents/skills/" '.verdict == "pass" and .l1 == "listed" and .stated_path.form == "link"
+      and (.stated_path.expanded | startswith($p)) and .l2 == "read-by-command" and .l3 == "read-by-command"
+      and .read_form == {"SKILL.md": "link", "ref/part.txt": "link"} and .digest == "computed-and-reported"' "$B/C/1/verdict.json" >/dev/null \
+  && grep -q '^C/1: pass (.*; read_form SKILL.md link, ref/part.txt link; ' <<<"$out" \
+  && jq -e '.arms.C.attempts[0].stated_path.form == "link" and .arms.C.attempts[0].read_form == {"SKILL.md": "link", "ref/part.txt": "link"}' \
+     "$OUT/record.json" >/dev/null \
+  && [ "$(lists "$WORK")" = '[]' ] && [ -z "$(ls "$HID")" ]; } \
+  && ok "arm C through the link: C/1 passes, the stated path and both reads in link form (verdict, line, record), nothing left" \
+  || no "arm C link: rc=$rc $out $check $(jq -c '{verdict, l1, stated_path, read_form, reasons}' "$B/C/1/verdict.json" 2>&1)"
 
 # --- descriptions shown: the attempt is inconclusive, goes to the owner and is not repeated
 mkstub '{"describe": true}'
