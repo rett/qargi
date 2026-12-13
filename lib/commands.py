@@ -3210,7 +3210,7 @@ for _area, _names, _words in (
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
     ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"), ("medium", "", "list show check lint"),
     ("capability", "", "list show"),
-    ("owner", "", "signers"),    # owner signers status only reads the signers file and writes nothing (its one subcommand; no key is asked for)
+    ("owner", "", "signers"),    # only with the subcommands of ACTOR_SUBVERBS (status reads the signers file, writes nothing and asks for no key)
     ("artifact", "", "check"),
     ("generator", "", "list show lint"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
@@ -3223,6 +3223,18 @@ for _area, _names, _words in (
 ):
     for _verb in (_words.split() or [""]):
         ACTOR_VERBS[(_area, _verb)] = _names
+# ACTOR_SUBVERBS  (area, verb) of ACTOR_VERBS whose script dispatches on the word after the verb -> the subcommands a coordinator may run. The first word
+#                 after the verb must be one of them, else the command line is refused as an unlisted verb is: a subcommand added to such a verb later is
+#                 the lead's until it is listed here (tests/test_gates.py, ActorSubverbTable, reads each one from the verb's dispatch, and checks that every
+#                 allowed verb whose first argument is a subcommand or a fixed word is a key here). No word after the verb is let through: the script prints its usage.
+#                 Every other row of ACTOR_VERBS takes no subcommand: its first word is a name or a value (a project, role, run, feature, version, id, file,
+#                 topic, query), not a word its script dispatches on, or it takes no word at all.
+ACTOR_SUBVERBS = {
+    ("owner", "signers"): ("status",),                  # lib/owner_sig.py main: status only reads the signers file
+    ("project", "profile"): ("check",),                 # lib/project.sh profile: check only reads the profile
+    ("backlog", "graph"): ("check", "show", "why"),     # lib/backlog_graph.py main: all three read the graph and the backlog and write nothing
+    ("flow", "plan"): ("check",),                       # lib/run_plan.py main: check only reads the plan file
+}
 ACTOR_OPTS = {
     ("local", "clean"): ("--discard", "--applied", "--legacy", "--stale", "--orphans", "--yes"),   # only clean RUN: the other forms reach runs of other features
     ("marshal", "handoff"): ("--write",),                                                # a coordinator does not change who leads
@@ -3247,7 +3259,9 @@ TOPICS = {
         "cloud and env that change stored configuration; local close, report, clean --discard, --applied, --stale and --orphans; review save and apply; discover search and show and packs outdated with --online, which reach outside hosts; packs check with --archive-unmanaged, which plans and makes a move of files out of a checkout; "
         "packs load, which writes the verified copies of the packs in the state.",
         "Allowed: the verbs that only read, local prepare, run, verify and clean RUN, local list, review check, feature status and verify, marshal check and status, role card, backlog list and graph, flow plan, history, suite status, plan show, "
-        "lead usage, provider notes, owner signers status and doctor. It is narrowed by feature: local prepare needs --base feature/<the label's feature>; a local or review verb that names a run is "
+        "lead usage, provider notes, owner signers status and doctor. Of a verb that takes a subcommand only the listed subcommands are allowed: owner signers status, "
+        "project profile check, backlog graph check, show and why, and flow plan check; any other subcommand is refused as an unlisted verb is, and so is one added later "
+        "until it is listed. It is narrowed by feature: local prepare needs --base feature/<the label's feature>; a local or review verb that names a run is "
         "refused when the run's base is another feature; a feature verb that names a feature is refused for another one. A coordinator may clean any run of its own feature, "
         "also one a stopped predecessor prepared (the narrowing is by feature, not by label). Where a verb that is narrowed by feature or run is given an option it does not declare, "
         "it is refused (exit 2): the verb may read the words after such an option differently than the narrowing does, so what it names could not be told. "
