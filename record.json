@@ -1,7 +1,7 @@
 {
  "purpose": "Owner hardware keys: owner_sig verifier (sk types, touch/PIN policy per namespace), root-owned signers file, signing helper, signed release tags with resume plan, publish binding, bootstrap CI (design t323/hwk-delegation-design-r3.md)",
  "started": "2026-12-13T05:56:15Z",
- "goal": "Owner hardware keys: owner_sig verifier (sk types, touch/PIN policy per namespace), root-owned signers file, signing helper, signed release tags with resume plan, publish binding, bootstrap CI (design t323/hwk-delegation-design-r3.md)",
+ "goal": "build keys feature K1-K10 per r3",
  "plan": "",
  "note": "",
  "status": "active",
@@ -11,12 +11,12 @@
   "since": "2026-12-13T05:56:15Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-13T05:56:15Z",
+ "renewed_at": "2026-12-13T05:56:19Z",
  "finished_at": null,
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 1,
- "updated_at": "2026-12-13T05:56:15Z",
+ "rev": 2,
+ "updated_at": "2026-12-13T05:56:19Z",
  "feature": "owner-hardware-keys",
  "project": "qargi"
 }
