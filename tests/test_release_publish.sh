@@ -138,7 +138,7 @@ mode missing
 # the signature gate. release sign signs the list of the release files (relpub-0.1.0.SHA256SUMS: the tag object, its commit and every file of release.assets by
 # name and sha256) through lib/owner_sig.py sign() with the owner's key: here a software ed25519 test key (passphrase-encrypted; the stand-in key tool of
 # tests/owner_sig_harness.py signs with an unencrypted copy), listed for qargi-release-file/1 in an owner signers file below a scratch root. A python3 first on
-# PATH runs release_sign.py sign-list and check (the owner's signature of the list verified again by status and publish) through a driver that
+# PATH runs release_sign.py sign-list, list-accept and check (the owner's signature of the list verified again by status and publish) through a driver that
 # calls its main() with the harness's sign context (a terminal, this checkout as the installed code) and the scratch trust root, by function argument: no
 # variable of qargi relocates anything.
 PYREAL=$(command -v python3); mkdir -p "$T/standin"
@@ -169,7 +169,7 @@ sys.exit(release_sign.main(sys.argv[3:], trust=trust, sign_context=ctx))
 PY
 cat > "$T/fakebin/python3" <<P
 #!/bin/sh
-if [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ]; then case "\${3:-}" in sign-list|check) exec "$PYREAL" -I "$T/driver.py" "\$@";; esac; fi
+if [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ]; then case "\${3:-}" in sign-list|check|list-accept) exec "$PYREAL" -I "$T/driver.py" "\$@";; esac; fi
 exec "$PYREAL" "\$@"
 P
 chmod +x "$T/fakebin/python3"; PATH=$T/fakebin:$PATH
@@ -335,6 +335,91 @@ out=$($REL publish 0.1.0 --asset "other/$LN" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "have the same base name $LN" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "an asset named like the list cannot be uploaded beside it" || no "same name: rc=$rc $out"
 rm -rf "$R/other"
 
+# --- the list signed on the owner's signing machine: release sign --request, then --signature FILE (no terminal, no key on this host)
+REQD=$T/s/sign-requests/relpub-0.1.0-files; LREQ=$T/s/release/relpub-0.1.0.sign-request.json; PL=$REQD/$LN
+cp -p "$LIST" "$T/list.before"; cp -p "$LIST.sig" "$T/sig.before"; cp -p "$rec" "$T/rec.before"
+out=$($REL sign 0.1.0 --request 2>&1 </dev/null); rc=$?
+[ $rc = 0 ] && [ "$(stat -c %a "$REQD")" = 700 ] && [ -f "$PL" ] && [ -f "$PL.request" ] && [ "$(stat -c %a "$LREQ")" = 600 ] && cmp -s "$LIST" "$T/list.before" && cmp -s "$LIST.sig" "$T/sig.before" && cmp -s "$rec" "$T/rec.before" \
+  && grep -q "^the signature request of the release files of relpub 0.1.0 is written: $REQD\$" <<<"$out" && grep -q "key         none here: signed elsewhere" <<<"$out" && grep -q "^next: qargi release sign 0.1.0 --signature FILE" <<<"$out" \
+  && grep -q '"verb":"release:sign-request"' "$T/s/audit.log" && ok "--request (no terminal, no key) writes the list and its request in a directory of mode 0700, records it, and changes nothing beside the release files" || no "request: rc=$rc $out"
+pcreated=$(sed -n 's/^created //p' "$PL.request"); expect_list "$pcreated" "$T/pl.expect"
+cmp -s "$PL" "$T/pl.expect" && [ "$(sed -n 's/^payload-sha256 //p' "$PL.request")" = "$(digest "$PL")" ] && [ "$(jq -r .payload_sha256 "$LREQ")" = "$(digest "$PL")" ] \
+  && ok "the payload is the list, byte for byte (its time is the request's), and the request and its record name its sha256" || no "payload: $(diff "$PL" "$T/pl.expect")"
+(cd "$R/dist" && sha256sum -c --quiet "$PL" >/dev/null 2>&1) && ok "sha256sum -c passes on the payload" || no "sha256sum -c payload"
+# the request as the checker on the signing machine reads it (bin/qargi-sign-check, kind release-files), against a remote that has the tag
+"$PYREAL" -I - "$ROOT/bin/qargi-sign-check" "$REQD" "$TOID" "$TCID" <<'PY' && ok "bin/qargi-sign-check parses the request (every line, in its order) and finds the payload's sha256" || no "the checker cannot parse the request: $(cat "$PL.request")"
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("qargi_sign_check", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(m)
+req, payload = m.load(sys.argv[2])
+sys.exit(not (req["kind"] == "release-files" and req["project"] == "relpub" and req["version"] == "0.1.0" and req["release-kind"] == "release"
+              and req["namespace"] == "qargi-release-file/1" and req["requires"] == "touch+pin" and req["principal"] == "owner@test.invalid"
+              and req["application"] == "ssh:relpub-owner" and req["tag-object"] == sys.argv[3] and req["commit"] == sys.argv[4] and req["files"] == "2"
+              and req["payload-file"] == "relpub-0.1.0.SHA256SUMS"))
+PY
+git -C "$R" push -q origin master refs/tags/0.1.0 >/dev/null 2>&1
+out=$("$ROOT/bin/qargi-sign-check" check "$REQD" --remote "$T/origin.git" 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "^PASS: payload sha256 $(digest "$PL")" <<<"$out" && grep -q "^file       $(digest "$R/dist/b.zip")  b.zip" <<<"$out" && grep -q "ssh-keygen -Y sign -f STUB -n qargi-release-file/1 $LN" <<<"$out" \
+  && ok "bin/qargi-sign-check check passes on the request against the remote" || no "checker: rc=$rc $out"
+cp "$PL" "$T/pl.1"; cp "$PL.request" "$T/plr.1"
+out=$($REL sign 0.1.0 --request 2>&1 </dev/null); rc=$?
+[ $rc = 0 ] && cmp -s "$PL" "$T/pl.1" && cmp -s "$PL.request" "$T/plr.1" && grep -q "is open already, shown again as it was written" <<<"$out" && ok "--request again gives the identical bytes" || no "request twice: rc=$rc $out"
+mv "$rec" "$T/rec.away"; out=$($REL status 0.1.0 2>&1); mv "$T/rec.away" "$rec"
+grep -q "^awaiting signature: no signature is recorded" <<<"$out" && grep -q "^  a signature request of the list is open (payload sha256 $(digest "$PL"), expires 20.*, in $REQD): qargi release sign 0.1.0 --signature FILE" <<<"$out" \
+  && ok "status, awaiting the signature, says the request is open" || no "status request: $out"
+# the owner signs the payload alone, on the signing machine: plain ssh-keygen -Y sign over a copy of it in another directory
+LAP=$T/laptop; mkdir -p "$LAP"; cp "$PL" "$LAP/"
+lsign() { rm -f "$1.sig"; env -i PATH=/usr/bin:/bin HOME="$LAP" LANG=C ssh-keygen -q -Y sign -f "${2:-$T/keys/owner.plain}" -n qargi-release-file/1 "$1" >/dev/null 2>&1 && printf '%s\n' "$1.sig"; }
+GOOD=$(lsign "$LAP/$LN"); cp "$GOOD" "$T/good.sig"; GOOD=$T/good.sig
+SIGR() { $REL sign 0.1.0 --signature "$1" 2>&1 </dev/null; }
+untouched() { cmp -s "$LIST" "$T/list.before" && cmp -s "$LIST.sig" "$T/sig.before" && cmp -s "$rec" "$T/rec.before" && [ "$(jq -r '.used_at // empty' "$LREQ")" = '' ]; }
+out=$($REL sign 0.1.0 --request --signature "$GOOD" 2>&1); rc=$?
+[ $rc = 2 ] && grep -q "exclude each other" <<<"$out" && untouched && ok "--request and --signature exclude each other (exit 2)" || no "both: rc=$rc $out"
+out=$($REL sign 0.1.0 --request --renew 2>&1); rc=$?
+[ $rc = 2 ] && grep -q -- "--renew belongs to release sign-tag" <<<"$out" && ok "--renew belongs to release sign-tag" || no "renew: rc=$rc $out"
+out=$(QARGI_NESTED=1 $REL sign 0.1.0 --signature "$GOOD" 2>&1); rc=$?
+[ $rc = 2 ] && grep -q "not available in a member run or a nested call" <<<"$out" && untouched && ok "--signature is refused in a nested call (exit 2)" || no "nested: rc=$rc $out"
+# a listed file changed between the request and the signature
+cp "$R/dist/b.zip" "$T/b.keep"; echo "more" >> "$R/dist/b.zip"
+out=$(SIGR "$GOOD"); rc=$?; cp "$T/b.keep" "$R/dist/b.zip"
+[ $rc = 1 ] && grep -q "the owner signature is refused \[sign-request-stale\]: b.zip changed since the list was made" <<<"$out" && grep -q "nothing was signed or recorded" <<<"$out" && untouched \
+  && ok "a file changed between the request and the signature: sign-request-stale, nothing signed" || no "stale file: rc=$rc $out"
+# the tag made again (another tag object) after the request
+git -C "$R" tag -f -a 0.1.0 -m "0.1.0 again" "$TCID" >/dev/null 2>&1
+out=$(SIGR "$GOOD"); rc=$?; git -C "$R" update-ref refs/tags/0.1.0 "$TOID"
+[ $rc = 1 ] && grep -q "\[sign-request-stale\]: the list was made for the tag object $TOID on $TCID, and the tag 0.1.0 is now the object" <<<"$out" && untouched \
+  && ok "a request made for another tag object: sign-request-stale, nothing signed" || no "stale tag: rc=$rc $out"
+cp "$LREQ" "$T/lreq.keep"
+jq '.created = "2001-01-01T00:00:00Z"' "$T/lreq.keep" > "$LREQ"
+out=$(SIGR "$GOOD"); rc=$?; cp "$T/lreq.keep" "$LREQ"
+[ $rc = 1 ] && grep -q "\[sign-request-mismatch\]" <<<"$out" && untouched && ok "a request record altered after the request: sign-request-mismatch, the good signature not used" || no "mismatch: rc=$rc $out"
+jq '.expires = "2001-01-01T00:00:00Z"' "$T/lreq.keep" > "$LREQ"
+out=$(SIGR "$GOOD"); rc=$?; mv "$rec" "$T/rec.away"; o2=$($REL status 0.1.0 2>&1); mv "$T/rec.away" "$rec"; cp "$T/lreq.keep" "$LREQ"
+[ $rc = 1 ] && grep -q "\[sign-request-expired\]" <<<"$out" && untouched && grep -q "^  the signature request of the list expired at 2001-01-01T00:00:00Z" <<<"$o2" \
+  && ok "an expired request: sign-request-expired, and status says it expired" || no "expired: rc=$rc $out / $o2"
+mv "$LREQ" "$T/lreq.away"
+out=$(SIGR "$GOOD"); rc=$?; mv "$T/lreq.away" "$LREQ"
+[ $rc = 1 ] && grep -q "\[sign-request-none\]: the release files of relpub 0.1.0 have no signature request" <<<"$out" && untouched && ok "no request: sign-request-none" || no "none: rc=$rc $out"
+cp "$LAP/$LN" "$LAP/s.list"; STR=$(lsign "$LAP/s.list" "$T/keys/stranger.plain")
+echo "other bytes" > "$LAP/other"; OTHER=$(lsign "$LAP/other")
+out=$(SIGR "$STR"); rc=$?
+[ $rc = 1 ] && grep -q "\[sig-key\]" <<<"$out" && untouched && ok "a signature of the payload by a key the owner signers file does not list: sig-key" || no "stranger request: rc=$rc $out"
+out=$(SIGR "$OTHER"); rc=$?
+[ $rc = 1 ] && grep -q "\[sig-invalid\].*the signature is not of the open request (payload sha256 $(digest "$PL")" <<<"$out" && untouched && ok "the owner's signature of other bytes: sig-invalid, with the request it is not of" || no "other bytes: rc=$rc $out"
+# the owner's signature of the payload: the list and its .sig written beside the files, recorded with origin request
+out=$(SIGR "$GOOD"); rc=$?
+[ $rc = 0 ] && cmp -s "$LIST" "$PL" && ssh-keygen -Y verify -f "$SG" -I owner@test.invalid -n qargi-release-file/1 -s "$LIST.sig" < "$LIST" >/dev/null 2>&1 \
+  && [ "$(jq -r '.result' "$rec")" = ok ] && [ "$(jq -r '.origin' "$rec")" = request ] && [ "$(jq -r '.owner.origin' "$rec")" = request ] && [ "$(jq -r '.owner.payload_sha256' "$rec")" = "$(digest "$PL")" ] \
+  && [ -n "$(jq -r '.used_at // empty' "$LREQ")" ] && grep -q "took in the owner's signature of the list $LN" <<<"$out" && grep -q '"verb":"release:sign".*by request' "$T/s/audit.log" \
+  && ok "--signature FILE takes the owner's signature in: the list and its .sig beside the files, recorded with origin request, the request used" || no "signature: rc=$rc $out"
+mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "^signature: signed and verified at .* (the list $LN of 2 file(s), signed elsewhere, by request)" <<<"$out" && grep -q "plan token" <<<"$out" && ok "publish takes the list signed elsewhere" || no "publish by request: rc=$rc $out"
+cp -p "$rec" "$T/rec.signed"
+out=$(SIGR "$GOOD"); rc=$?
+[ $rc = 0 ] && grep -q "is signed already with this signature" <<<"$out" && cmp -s "$rec" "$T/rec.signed" && ok "the same signature again verifies and changes nothing" || no "again: rc=$rc $out"
+out=$(SIGR "$OTHER"); rc=$?
+[ $rc = 1 ] && grep -q "\[sign-request-used\]" <<<"$out" && cmp -s "$rec" "$T/rec.signed" && ok "another signature of a request taken in already: sign-request-used, nothing changed" || no "used: rc=$rc $out"
 cd "$ROOT" || exit 1
 shellcheck -x -S warning tests/test_release_publish.sh >/dev/null 2>&1 && ok "shellcheck clean" || no "shellcheck"
 rm -rf "$T"; exit $fail

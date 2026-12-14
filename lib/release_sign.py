@@ -2,7 +2,8 @@
 """The signing answers of a release and the record of its signature (the part of `qargi release sign|publish|status` that is not shell).
 
 Answers, under `release` in the project's answers file:
-  release.sign                 an object: the project signs its release files, as one checksum list (below)
+  release.sign                 an object: the project signs its release files, as one checksum list (below); {} when every signature is made
+                               elsewhere, by request
   release.sign.key             optional: path of an ssh private key (not a .pub file: that would make ssh-keygen ask an agent), for a signature made
                                on this host (release sign without --request or --signature)
                                (no namespace answer: release files are signed in the fixed namespace qargi-release-file/1, FILE_NAMESPACE, which
@@ -42,7 +43,7 @@ qargi-release-file/1, by owner.principal; publish then uploads it, its .sig and 
 The record is $STATE/release/PROJECT-VERSION.sign.json (schema 2): the tag object and its commit, the sha256 of the list and of its signature,
 the files the list names, where it was signed (origin key or request), the owner key that signed (its receipt: fingerprint, type, flags, the
 signers file's digest), and the result of the signing and of verify_command. Nothing the person types (the passphrase or the PIN) ever reaches
-this file or any argument of it.
+this file or any argument of it. The open request of the list is $STATE/release/PROJECT-VERSION.sign-request.json.
 
   release_sign.py problems AF                    print the problems of the `release` answers; exit 1 if there are any
   release_sign.py config AF [--need-sign]        the same, quiet on success; --need-sign also wants release.sign
@@ -64,7 +65,7 @@ this file or any argument of it.
                                                  with the reason when one cannot be listed or there is none
   release_sign.py record --state F --repo R --af AF --project P --version V --commit C --tag-oid OID --origin key|request --sign-rc N
                          --verify-rc N|none [--signed FILE]
-                                                 the record of the list R/P-V.SHA256SUMS; with FILE (what sign-list wrote) a list or
+                                                 the record of the list R/P-V.SHA256SUMS; with FILE (what sign-list or list-accept wrote) a list or
                                                  signature that is not what was signed is sign-failed
   release_sign.py check --state F --repo R --af AF --commit C --tag-oid OID [--upload DIR] [--receipt FILE]
                                                  print the verdict; exit 0 only when the record is ok and still true (the list made for the tag object
@@ -105,6 +106,23 @@ this file or any argument of it.
                                                  file of release.assets read once), shown with the lines of FILE, then lib/owner_sig.py sign() in the
                                                  namespace qargi-release-file/1, by owner.principal with the key file KEY; the list and its .sig written
                                                  whole in R, the digests of what was signed to the new file --out. A refusal is as for sign-tag
+  release_sign.py list-request --af AF --repo REPO --root R --project P --version V --kind release|hotfix --tag-oid OID --commit C --state F
+                               --dir DIR --lines FILE
+                                                 the request for the owner's signature of the list, made elsewhere (release sign --request): in the new
+                                                 directory DIR (mode 0700) the payload P-V.SHA256SUMS, the list built now, and the request
+                                                 P-V.SHA256SUMS.request (qargi-sign-request/1, kind release-files, as bin/qargi-sign-check reads it),
+                                                 recorded in the new file F. Nothing is signed and nothing is written in R. While the request is open (72
+                                                 hours), made for the same tag object, and the files are as listed, it is kept as it is (the same bytes).
+                                                 Prints the request as one JSON line
+  release_sign.py list-accept --af AF --repo REPO --root R --project P --version V --tag-oid OID --commit C --state F --sign-state S
+                              --signature SIG (--precheck | --out FILE)
+                                                 the owner's signature SIG of that request (release sign --signature): the request is open
+                                                 (sign-request-none, sign-request-expired), made for the tag object OID on C and every listed file is
+                                                 still what it lists (sign-request-stale), the list rebuilt from the request record is the payload
+                                                 requested (sign-request-mismatch), then lib/owner_sig.py accept() in qargi-release-file/1; the list and
+                                                 its .sig (the canonical armour) are written whole in R and the digests go to the new file --out. A
+                                                 request taken in already (used_at) takes only the signature recorded in S again (exit 0, `same`),
+                                                 another one is sign-request-used. --precheck checks the request and the armour only
   release_sign.py verify-run --root R --repo REPO --key KEY -- COMMAND...
                                                  release.sign.verify_command, confined: an environment built from nothing, a private HOME, stdin
                                                  /dev/null, no terminal (its output through a pipe, shown with `  | `), and where /usr/bin/bwrap or /bin/bwrap
@@ -213,7 +231,7 @@ def problems(rel):
     if "sign" in rel:
         s = rel["sign"]
         if not isinstance(s, dict):
-            out.append("release.sign: an object like {key, verify_command}")
+            out.append("release.sign: an object like {key, verify_command} ({} when the owner signs every release elsewhere, by request)")
             return out
         for k in s:
             if k == "namespace":
@@ -1125,6 +1143,9 @@ def write_whole(path, data, mode=0o644):
 RECEIPT_KEEP = ("principal", "key_fingerprint", "key_type", "software_key", "note", "flags", "signers_path", "signers_sha256", "unprotected", "verified_at")
 
 
+LIST_KIND = "release-files"
+
+
 def _need(a, cmd, keys):
     for k in keys:
         if k not in a:
@@ -1158,6 +1179,198 @@ def cmd_sign_list(argv, trust=None, context=None):
                    "listed": entries, "receipt": {k: receipt[k] for k in RECEIPT_KEEP if k in receipt}}, f, sort_keys=True)
     print("signed the list %s of %d file(s) with the owner key %s %s (%s)" % (name, len(entries), receipt.get("key_type"), receipt.get("key_fingerprint"),
                                                                               receipt.get("note")))
+    return 0
+
+
+def list_request_text(project, kind, version, principal, application, name, payload, tag_oid, commit, count, created, expires):
+    """The request file of a list (not signed): qargi-sign-request/1, kind release-files, one `name value` line each, in the order
+    bin/qargi-sign-check reads them (its KINDS["release-files"])."""
+    lines = [REQUEST_FORMAT,
+             "kind %s" % LIST_KIND,
+             "project %s" % project,
+             "release-kind %s" % kind,
+             "version %s" % version,
+             "namespace %s" % FILE_NAMESPACE,
+             "principal %s" % principal,
+             "application %s" % _ascii_word(application),
+             "requires %s" % REQUIRES,
+             "payload-file %s" % name,
+             "payload-sha256 %s" % hashlib.sha256(payload).hexdigest(),
+             "tag-object %s" % tag_oid,
+             "commit %s" % commit,
+             "files %d" % count,
+             "created %s" % created,
+             "expires %s" % expires]
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
+LIST_REQ_KEYS = ("project", "version", "release_kind", "payload_sha256", "payload_file", "created", "expires", "tag_oid", "commit", "dir", "listed")
+
+
+def _list_request(path, project, version):
+    """The request record of the list at PATH, OwnerSigError sign-request-none when there is none, sign-request-mismatch when it is not one of PROJECT
+    VERSION or a value is missing (the record was altered)."""
+    import owner_sig as O
+    try:
+        req = _load_json(path)
+    except FileNotFoundError:
+        raise O.OwnerSigError("sign-request-none", "the release files of %s %s have no signature request: qargi release sign %s --request writes one"
+                              % (project, version, version)) from None
+    except (OSError, ValueError):
+        raise O.OwnerSigError("sign-request-mismatch", "the request record %s cannot be read: the record was altered" % path) from None
+    if not (isinstance(req, dict) and req.get("kind") == LIST_KIND):
+        raise O.OwnerSigError("sign-request-none", "%s is not the request of a list of release files: qargi release sign %s --request writes one"
+                              % (path, version))
+    for k in LIST_REQ_KEYS:
+        if k not in req:
+            raise O.OwnerSigError("sign-request-mismatch", "the request record has no %s: the record was altered" % k)
+    if (req["project"], req["version"]) != (project, version) or not isinstance(req["listed"], dict):
+        raise O.OwnerSigError("sign-request-mismatch", "the request record %s is not the request of %s %s: the record was altered" % (path, project, version))
+    return req
+
+
+def _list_expired(req, now_secs, version):
+    import owner_sig as O
+    if now_secs >= _secs(req["expires"], "the request's expiry"):
+        raise O.OwnerSigError("sign-request-expired", "the request of the release files of %s expired at %s, and a signature of it is not used: qargi "
+                              "release sign %s --request writes a new one, which the owner signs again" % (version, req["expires"], version))
+
+
+def cmd_list_request(argv):
+    """list-request: the request for the owner's signature of the list of the release files, made on the owner's signing machine. The list is built now
+    (build_list(); its created time is now) and written, with the request beside it, into --dir (mode 0700); the request is recorded in --state.
+    Nothing is written in --root and nothing is signed. While a request is open (not expired, not taken in) for the same tag object and commit, and the
+    list built with its time is the same bytes, it is kept: the same bytes again, missing files written again. Prints the request as one JSON line, with
+    `show`, the lines describe() shows, and `reused`."""
+    a = args_of(argv, ("--af", "--repo", "--root", "--project", "--version", "--kind", "--tag-oid", "--commit", "--state", "--dir", "--lines"))
+    _need(a, "list-request", ("--af", "--repo", "--root", "--project", "--version", "--kind", "--tag-oid", "--commit", "--state", "--dir", "--lines"))
+    if a["--kind"] not in ("release", "hotfix"):
+        raise ValueError("list-request --kind is release or hotfix")
+    import owner_sig as O
+    principal, app = owner_of(a["--af"], tag_sign=False)
+    now_secs = int(time.time())
+    old = None
+    try:
+        old = _list_request(a["--state"], a["--project"], a["--version"])
+        _list_expired(old, now_secs, a["--version"])
+    except (O.OwnerSigError, ValueError):
+        old = None
+    built = None
+    if old and not old.get("used_at") and (old["tag_oid"], old["commit"], old["dir"], old["release_kind"]) == (a["--tag-oid"], a["--commit"], a["--dir"], a["--kind"]):
+        built = build_list(a["--af"], a["--project"], a["--version"], a["--tag-oid"], a["--commit"], old["created"], a["--root"], a["--repo"])
+        if hashlib.sha256(built[1]).hexdigest() != old["payload_sha256"]:
+            built = None                                     # a file changed since: a new request
+    reuse = built is not None
+    if reuse:
+        created, expires = old["created"], old["expires"]
+    else:
+        created, expires = _iso(now_secs), _iso(now_secs + REQUEST_SECONDS)
+        built = build_list(a["--af"], a["--project"], a["--version"], a["--tag-oid"], a["--commit"], created, a["--root"], a["--repo"])
+    name, payload, entries = built
+    text = list_request_text(a["--project"], a["--kind"], a["--version"], principal, app, name, payload, a["--tag-oid"], a["--commit"], len(entries),
+                             created, expires)
+    show = O.describe(O.NS_FILE, payload, principal=principal, name=name, lines=_lines(a["--lines"]) + list_lines(entries))
+    _request_dir(a["--dir"], fresh=not reuse)
+    _keep_file(os.path.join(a["--dir"], name), payload)
+    _keep_file(os.path.join(a["--dir"], name + ".request"), text)
+    rec = {"schema": 1, "kind": LIST_KIND, "project": a["--project"], "version": a["--version"], "release_kind": a["--kind"],
+           "payload_sha256": hashlib.sha256(payload).hexdigest(), "payload_file": name, "created": created, "expires": expires,
+           "tag_oid": a["--tag-oid"], "commit": a["--commit"], "dir": a["--dir"], "listed": entries}
+    if not reuse:
+        os.makedirs(os.path.dirname(a["--state"]), exist_ok=True)
+        write_whole(a["--state"], (json.dumps(rec, indent=1, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+    print(json.dumps(dict(rec, reused=reuse, show=show), sort_keys=True))
+    return 0
+
+
+def _list_stale(req, entries, version):
+    """Why the files differ from the list of the request REQ ({name: sha256} ENTRIES as they are now): OwnerSigError sign-request-stale, or
+    sign-request-mismatch when they are as listed and the bytes still differ (the record was altered)."""
+    import owner_sig as O
+    was = req["listed"]
+    changed = sorted(n for n in entries if n in was and entries[n] != was[n])
+    added, gone = sorted(set(entries) - set(was)), sorted(set(was) - set(entries))
+    if not (changed or added or gone):
+        raise O.OwnerSigError("sign-request-mismatch", "the list rebuilt from the request record is not the payload it recorded (sha256 %s): the record "
+                              "was altered since the request was written, so nothing it holds is used. qargi release sign %s --request writes a new "
+                              "request" % (req["payload_sha256"], version))
+    why = ["%s changed since the list was made" % n for n in changed] + ["%s is new in release.assets" % n for n in added] \
+        + ["%s is no longer in release.assets" % n for n in gone]
+    raise O.OwnerSigError("sign-request-stale", "%s: the list the owner signed is not the files of the release, and the signature is not used. qargi "
+                          "release sign %s --request writes a new request" % ("; ".join(why), version))
+
+
+def cmd_list_accept(argv, trust=None, context=None):
+    """list-accept: the owner's signature --signature of the open request of the list, made elsewhere. Taken in already (used_at): only the signature
+    the sign record --sign-state holds, verified again (`same`, exit 0); another one is sign-request-used. Else: an open request (sign-request-none,
+    sign-request-expired), the signature file's armour (sig-armor, sig-malformed, sig-kind; --precheck stops here), made for the tag object --tag-oid on
+    --commit (sign-request-stale), the list rebuilt from the request record and the files as they are now is the payload requested (sign-request-stale
+    naming what changed, sign-request-mismatch when nothing did), then lib/owner_sig.py accept() in qargi-release-file/1, by owner.principal, under the
+    owner signers file (fixed place). The list and LIST.sig (the canonical armour) are then written whole in --root, and the digests go to the new
+    file --out, as sign-list writes them, with the receipt (origin request, payload_sha256)."""
+    a = args_of(argv, ("--af", "--repo", "--root", "--project", "--version", "--tag-oid", "--commit", "--state", "--sign-state", "--signature", "--out"),
+                flags=("--precheck",))
+    _need(a, "list-accept", ("--af", "--repo", "--root", "--project", "--version", "--tag-oid", "--commit", "--state", "--sign-state", "--signature"))
+    import owner_sig as O
+    req = _list_request(a["--state"], a["--project"], a["--version"])
+    armored = _read_signature(a["--signature"])
+    principal, app = owner_of(a["--af"], tag_sign=False)
+    if req.get("used_at"):
+        try:
+            done = _load_json(a["--sign-state"])
+            entry = done["files"][req["payload_file"]]
+            same = done.get("result") == "ok" and done.get("origin") == "request" \
+                and hashlib.sha256(O.canonical_armor(armored)).hexdigest() == entry["sig_sha256"] and entry["sha256"] == req["payload_sha256"]
+        except (OSError, ValueError, KeyError, TypeError, O.OwnerSigError):
+            same = False
+        if not same:
+            raise O.OwnerSigError("sign-request-used", "the request of the release files of %s was taken in already (%s), and %s is not the signature "
+                                  "recorded: a request is used once, and nothing was changed" % (a["--version"], req["used_at"], a["--signature"]))
+        data = read_once(os.path.join(a["--root"], req["payload_file"]))
+        if hashlib.sha256(data).hexdigest() != req["payload_sha256"]:
+            raise O.OwnerSigError("sign-request-stale", "the list %s changed since its signature was taken in: nothing was changed"
+                                  % req["payload_file"])
+        signers, _ = _owner_signers(O, a["--repo"], trust)
+        _, receipt = O.accept(O.NS_FILE, data, armored, signers=signers, principal=principal, application=app, environ=os.environ, context=context)
+        print(json.dumps({"same": True, "payload_sha256": req["payload_sha256"], "key_fingerprint": receipt.get("key_fingerprint")}, sort_keys=True))
+        return 0
+    _list_expired(req, int(time.time()), a["--version"])
+    if a.get("--precheck"):
+        O.canonical_armor(armored)
+        return 0
+    if "--out" not in a:
+        raise ValueError("list-accept needs --out")
+    if (req["tag_oid"], req["commit"]) != (a["--tag-oid"], a["--commit"]):
+        raise O.OwnerSigError("sign-request-stale", "the list was made for the tag object %s on %s, and the tag %s is now the object %s on %s: the "
+                              "signature is not used. qargi release sign %s --request writes a new request" % (req["tag_oid"], req["commit"], a["--version"],
+                                                                                                           a["--tag-oid"], a["--commit"], a["--version"]))
+    try:
+        name, payload, entries = build_list(a["--af"], a["--project"], a["--version"], req["tag_oid"], req["commit"], req["created"], a["--root"],
+                                            a["--repo"])
+    except ValueError as e:
+        raise O.OwnerSigError("sign-request-stale", "%s: the files of the list cannot be read as they were listed, and the signature is not used" % e) from None
+    if name != req["payload_file"]:
+        raise O.OwnerSigError("sign-request-mismatch", "the request record names the payload %s, not %s: the record was altered" % (req["payload_file"], name))
+    if hashlib.sha256(payload).hexdigest() != req["payload_sha256"]:
+        _list_stale(req, entries, a["--version"])
+    signers, _ = _owner_signers(O, a["--repo"], trust)
+    try:
+        canonical, receipt = O.accept(O.NS_FILE, payload, armored, signers=signers, principal=principal, application=app, environ=os.environ,
+                                      context=context)
+    except O.OwnerSigError as e:
+        if e.code != "sig-invalid":
+            raise
+        raise O.OwnerSigError(e.code, "%s; the signature is not of the open request (payload sha256 %s, created %s): was an older request signed, or "
+                              "another file?" % (str(e)[len(e.code) + 2:], req["payload_sha256"], req["created"])) from None
+    path = os.path.join(a["--root"], name)
+    write_whole(path, payload)
+    write_whole(path + ".sig", canonical)
+    receipt = dict({k: receipt[k] for k in RECEIPT_KEEP if k in receipt}, origin=receipt.get("origin"), payload_sha256=req["payload_sha256"])
+    fd = os.open(a["--out"], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"files": {name: {"sha256": req["payload_sha256"], "sig_sha256": hashlib.sha256(canonical).hexdigest()}}, "listed": entries,
+                   "receipt": receipt}, f, sort_keys=True)
+    print(json.dumps(receipt, sort_keys=True))
     return 0
 
 
@@ -1253,12 +1466,13 @@ def cmd_verify_run(argv, bwraps=BWRAP):
 
 
 def owner_cmd(cmd, rest, trust=None, context=None):
-    """sign-tag, verify-tag, sign-list, tag-request, tag-accept or covered; an owner signature refused is exit 1 with
+    """sign-tag, verify-tag, sign-list, tag-request, tag-accept, list-request, list-accept or covered; an owner signature refused is exit 1 with
     `qargi: [CODE] ...` (2 for a member run or a nested call, sign-context)."""
     import owner_sig as O
     run = {"sign-tag": lambda: cmd_sign_tag(rest, trust, context), "verify-tag": lambda: cmd_verify_tag(rest, trust),
            "sign-list": lambda: cmd_sign_list(rest, trust, context), "tag-request": lambda: cmd_tag_request(rest),
-           "tag-accept": lambda: cmd_tag_accept(rest, trust, context), "covered": lambda: cmd_covered(rest)}[cmd]
+           "tag-accept": lambda: cmd_tag_accept(rest, trust, context), "list-request": lambda: cmd_list_request(rest),
+           "list-accept": lambda: cmd_list_accept(rest, trust, context), "covered": lambda: cmd_covered(rest)}[cmd]
     try:
         return run()
     except O.OwnerSigError as e:
@@ -1274,7 +1488,7 @@ def main(argv, trust=None, sign_context=None):
         print(__doc__, file=sys.stderr)
         return 2
     cmd, rest = argv[0], argv[1:]
-    if cmd in ("sign-tag", "verify-tag", "sign-list", "tag-request", "tag-accept", "covered"):
+    if cmd in ("sign-tag", "verify-tag", "sign-list", "tag-request", "tag-accept", "list-request", "list-accept", "covered"):
         return owner_cmd(cmd, rest, trust, sign_context)
     if cmd == "verify-run":
         try:
@@ -1291,7 +1505,7 @@ def main(argv, trust=None, sign_context=None):
         rel = load_release(rest[0])
         found = problems(rel)
         if "--need-sign" in rest and not (isinstance(rel, dict) and "sign" in rel):
-            found.append("release.sign is not set: qargi project set PROJECT release.sign '{\"key\": ...}'")
+            found.append("release.sign is not set: qargi project set PROJECT release.sign '{\"key\": ...}' (or '{}' to sign every release by request)")
         if found:
             print("\n".join(found), file=sys.stderr if cmd == "config" else sys.stdout)
             return 1
@@ -1313,7 +1527,7 @@ def main(argv, trust=None, sign_context=None):
                 print("qargi: release assets is not available in a member run or a nested call: it runs the project's release.assets_command", file=sys.stderr)
             else:
                 print("qargi: release sign is not available in a member run or a nested call: the owner signs the list of the release files at their own "
-                      "terminal", file=sys.stderr)
+                      "terminal, or on their signing machine from a request that the lead or the owner writes and takes the signature of", file=sys.stderr)
             return 2
         return 0
     if cmd == "after-steps":
