@@ -270,8 +270,10 @@ fast | par | 300 | 5 | bash tests/test_leadcred.sh
 fast | par | 300 | 40 | bash tests/test_lead.sh | lib/lead.sh
 full | par | 300 | 42 | python3 tests/test_lead_usage.py | lib/lead*.sh lib/lead*.py lib/merged.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/feature.sh
 # The bundle of the lead's state (qargi lead state export|import, qargi lead move-check: lib/lead_state.py): 78 checks measured 19.4s in a member run
-# on a host under load (not the reference machine; 11.1s on a quieter run); recorded 20s, budget ceil(20 * 1.10) = 22s.
-fast | par | 300 | 22 | bash tests/test_lead_state.sh | lib/lead_state.py lib/lead.sh lib/kinds/qargi-lead-state.json lib/marshal_handoff.py lib/lead_usage.py
+# on a host under load (not the reference machine; 11.1s on a quieter run); recorded 20s, budget ceil(20 * 1.10) = 22s. The second fix round's
+# checks (185 in all) took 100.9s where the 158 before it took 68.3s, back to back on one host at load 10: 1.48x, so 20s * 1.48 = 29.6s,
+# budget ceil(29.6 * 1.10) = 33s.
+fast | par | 300 | 33 | bash tests/test_lead_state.sh | lib/lead_state.py lib/lead.sh lib/kinds/qargi-lead-state.json lib/kinds/qargi-history-entry.json lib/marshal_handoff.py lib/lead_usage.py lib/transfer.py lib/tiers.py lib/guard.py lib/marshal_store.py lib/check_record.py lib/gate.py
 fast | par | 300 | 1 | python3 tests/role_seed_sim.py shared
 fast | par | 300 | 1 | python3 tests/role_seed_sim.py build
 fast | par | 300 | 1 | python3 tests/role_seed_sim.py write

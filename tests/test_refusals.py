@@ -104,7 +104,8 @@ class TheCatalogue(unittest.TestCase):
                          "the URL, which may hold a credential, is never a field")
 
     LEAD_STATE = ("lead-state-member-run", "lead-state-out-invalid", "lead-state-unportable", "lead-state-manifest-invalid", "lead-state-project-mismatch",
-                  "lead-state-digest-mismatch", "lead-state-entry-refused", "lead-state-conflict", "lead-state-bundle-invalid", "lead-state-secret")
+                  "lead-state-digest-mismatch", "lead-state-entry-refused", "lead-state-conflict", "lead-state-bundle-invalid", "lead-state-secret",
+                  "lead-state-library-refused")
 
     def test_the_codes_of_the_lead_state_bundle_are_live_raised_by_lib_lead_state_and_name_a_path_only_as_a_digest(self):
         codes = real()["codes"]

@@ -28,7 +28,9 @@ Every path in the bundle is relative to one of three named roots, QARGI_HOME, RE
 backlog.file and backlog.archive) that names an absolute path outside them is refused (lead-state-unportable), and so is any other
 answer that still names a path of this machine (the home directory, the tool); a command answer that names another absolute path
 (/usr/bin/tool, /dev/shm) is copied as it is. The secret scan (lib/secret_scan.py, an empty allowlist) runs over the files of the bundle
-before repo.bundle and the manifest are written: a finding, or a scan that did not run, refuses the export (lead-state-secret). Never
+before repo.bundle and the manifest are written: a finding, or a scan that did not run, refuses the export (lead-state-secret). It reads
+the release records with the plan token of each known field masked (scan_view: the cut's token, start_token and own_plan, an intent's
+ctx.prep_token, by exact field), and writes their own bytes once the scan has passed. Never
 copied (table (iii) of the delegation design; lead-seat R101): the instance id, the keys and tokens of state/credentials/ and
 config/credentials/, plans and tokens, grants and their ledger, the audit log (its digest and length only), the handoff stamp, the env
 state and the runs.
@@ -37,17 +39,25 @@ import verifies, before it writes anything, the manifest against its kind, the p
 into, every file of the bundle (listed, a regular file, never a link, its length and sha256, repo.bundle hashed as a stream) and every
 target (inside the place its class allows, no link on the way). It is a planned verb (the rules of qargi import, lib/transfer.py): run
 without --plan it prints the plan, every item that bears authority among it (the links, the approvals and seals withheld, the signer
-lines, the switch, the held answers), and a plan token, and changes nothing; with --plan TOKEN --approved WORDS it takes its locks (the
+lines, the switch, the held answers, the answers dropped by the rule export applies (untransferable), each answer a lead executes and each path
+answer it adds or changes with its value, every other answer it adds by name), and a plan token, and changes nothing; with --plan TOKEN --approved WORDS it takes its locks (the
 import lock and the lock of the project's answers of lib/answers_lock.py, the pack library's lock when the library is written, its own
 lock), plans again, applies exactly that plan and writes the audit line lead-state-import with the bundle's digest. Approvals, seals and
-acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); the gated
+acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); a path answer is
+taken only relative, or absolute below QARGI_HOME/memory or the repository, never with `..` (path_answer_ok); the gated
 and owner answers and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
 signers, the switch and the accepted marks of the marshal are written only where this seat holds the same file; the cut, intent and
 receipt records of the releases are archived as facts below $STATE/lead-state/imported/, where no release verb reads them. On a seat
 in use the answers are merged (this seat's value wins, the bundle adds what is missing), the links are merged, and a file of another
-class that differs is kept and named in the record. The steps run in order and each completed step is recorded in
+class that differs is kept and named in the record. A note of a memory tier goes only into a tier this seat's stored answers place (memory_tops: the
+project tier alone on a fresh seat), never where the bundle's answers point one; any other is left out (named in the plan and the record). The marshal's
+local records are checked by the store's rules (plan_record; one naming this seat's lead comes in without its lead and lease), the ledger's
+records verified against this seat's trust set (plan_ledger) and the history's lines against the kind qargi-history-entry (plan_history):
+what fails is left out and named. A file the bundle would add to a pack this seat holds approved or sealed (a skill or a provider pack's
+directory, a tool's file: sealed_pack) is left out and named too, never written into what was approved. The steps run in order and each completed step is recorded in
 $STATE/lead-state/import-<digest>.json, so an interrupted import, planned and approved again, continues where it stopped and never
-redoes a step. repo.bundle is verified (git bundle verify), its heads compared with the manifest and fetched by exact refs into a
+redoes a step. An approved run first removes what a killed import left: the temporary files next to the files of the plan
+(NAME.qargi-import.PID, clean_leftovers) and the refs of its fetch namespace. repo.bundle is verified (git bundle verify), its heads compared with the manifest and fetched by exact refs into a
 namespace of its own (cleaned at the start and the end) with hooks off, no checkout, no filter, no submodule and only the file
 transport; then each ref is created, or moved forward when no work tree has it checked out, and never to a commit unrelated to the
 remote-tracking branch of the same name. Nothing of the bundle is executed, and no configuration, attribute, hook or alternate is taken
@@ -60,7 +70,7 @@ gate ledger outside what a bundle carries), 0 otherwise; it lists what a bundle 
 
 Exit status: 0 done, 1 refused or failed (a refusal prints the contract line of lib/refusals.json), 2 usage, 70 a defect.
 Run through lib/lead.sh; python3 -I, standard library only."""
-import argparse, contextlib, fcntl, hashlib, importlib.util, json, os, re, shlex, socket, stat, subprocess, sys, time
+import argparse, contextlib, fcntl, hashlib, importlib.util, io, json, os, re, shlex, socket, stat, subprocess, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
@@ -123,9 +133,12 @@ GIT_ASK = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", '--no
 GIT_DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
             "GIT_COMMON_DIR", "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_EXTERNAL_DIFF", "GIT_SSH", "GIT_SSH_COMMAND")
 IMPORT_NS = "refs/qargi-import/"
+LEFTOVER = re.compile(r"(.+)\.qargi-import\.[0-9]+")              # the temporary file of write_item a killed import left: NAME.qargi-import.PID
+RECORD_TMP = re.compile(r"import-[0-9a-f]{16}\.json\.[0-9]+\.tmp")  # the temporary file of a record of an import (save)
 # the answers that name a place: only these are held to the three roots (an absolute command line elsewhere is the project's own)
 PATH_KEYS = (("repo", "path"), ("memory", "tiers", "project", "path"), ("memory", "tiers", "shared", "path"), ("memory", "tiers", "system", "path"),
              ("backlog", "file"), ("backlog", "archive"))
+REPO_TIER = ("memory", "tiers", "repo", "path")      # a path inside the repository, relative (lib/tiers.py problems)
 PLACEHOLDER_RE = re.compile(r"\$\{(QARGI_HOME|REPO|WORK)\}")
 USERINFO_RE = re.compile(r"^([a-z][a-z0-9+.-]*://)[^/@\s]+@", re.I)
 SECRET_KEY = re.compile(r"token|secret|password|authorization|credential", re.I)      # the rule of lib/transfer.py scrub
@@ -150,8 +163,19 @@ class Defect(Exception):
 
 # ---- small helpers ---------------------------------------------------------------------------------------------------
 
+# what a line of the plan, the report or a refusal never shows from a bundle: the control characters (C0 with newline, carriage return and tab, DEL,
+# C1), the format characters (Unicode Cf: the bidi controls, zero-width characters, the tag characters), the line and paragraph separators and lone
+# surrogates. A bundle's text could otherwise start a forged line of the plan or reorder what the owner reads.
+UNSAFE_CATEGORIES = ("Cc", "Cf", "Zl", "Zp", "Cs")
+
+
+def unsafe_char(ch):
+    return unicodedata.category(ch) in UNSAFE_CATEGORIES
+
+
 def clean(s):
-    return re.sub(r"[\x00-\x1f\x7f]", "", s) if isinstance(s, str) else ""
+    """s without the characters a line never shows (UNSAFE_CATEGORIES); "" for a value that is no string."""
+    return "".join(ch for ch in s if not unsafe_char(ch)) if isinstance(s, str) else ""
 
 
 def iso(t=None):
@@ -305,6 +329,8 @@ def refuse(code, pairs, verb, project=None):
         raise Refused(refusal.refuse("lead-state-bundle-invalid", pairs, **kw))
     elif code == "lead-state-secret":
         raise Refused(refusal.refuse("lead-state-secret", pairs, **kw))
+    elif code == "lead-state-library-refused":
+        raise Refused(refusal.refuse("lead-state-library-refused", pairs, **kw))
     elif code == "plan-missing":
         raise Refused(refusal.refuse("plan-missing", pairs, **kw))
     elif code == "plan-stale":
@@ -314,6 +340,23 @@ def refuse(code, pairs, verb, project=None):
     elif code == "project-id-taken":
         raise Refused(refusal.refuse("project-id-taken", pairs, **kw))
     raise Defect("the refusal code %s is not one of this verb" % code)
+
+
+@contextlib.contextmanager
+def transfer_stop(why, verb, project):
+    """A stop of lib/transfer.py inside the body (its die: a message on standard error, then SystemExit) as the refusal lead-state-library-refused
+    with WHY, so an import never ends with another exit or no code: the message is printed first, each line clean of control characters (it can
+    name a pack of the bundle)."""
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(buf):
+            yield
+    except SystemExit:
+        for ln in buf.getvalue().splitlines():
+            print(clean_line(ln), file=sys.stderr)
+        refuse("lead-state-library-refused", [("verb", verb), ("why", why)], verb, project)
+    else:
+        sys.stderr.write(buf.getvalue())
 
 
 def answers_of(conf, project):
@@ -499,13 +542,6 @@ class Roots:
                 if v and v != "/":
                     out.append((v.rstrip("/"), tok))
         return sorted(set(out), key=lambda x: -len(x[0]))
-
-    def tops(self):
-        """The directories a path answer may name on this side."""
-        return [d for d in (self.home, self.conf, self.state, self.repo, self.work) if d]
-
-    def inside(self, p):
-        return any(below(os.path.normpath(p), os.path.normpath(t)) or below(os.path.realpath(p), os.path.realpath(t)) for t in self.tops())
 
     def expand(self, s):
         """A string of an answer with the placeholders replaced by this side's roots."""
@@ -711,18 +747,8 @@ class Export:
             return
         bpath = bundle_path("answers", "QARGI_HOME", rel)
         if path_rule and isinstance(obj, dict):
-            m = obj.get("marshal")
-            if isinstance(m, dict) and "seat" in m:
-                del m["seat"]
-                self.left_out("the answer marshal.seat (the seat marker)", "only the broker writes it (lead-seat R16): the new seat has its own, and an import never carries one")
-            lead = obj.get("lead")
-            if isinstance(lead, dict) and "push" in lead:
-                del lead["push"]
-                self.left_out("the answer lead.push (the push grant: its credential file and vault)", "a managed lead holds no push key and no hosting token (lead-seat R101): the new seat's grant is issued again (qargi lead grant)")
-            for ptr in drop_secret_keys(obj):
-                self.left_out("the answer %s" % ptr, "its key names a secret (token, secret, password, authorization, credential): its value is never copied")
-            for ptr in strip_userinfo(obj):
-                self.left_out("the user information of the URL %s" % ptr, "a URL's user information can hold a credential: the bundle has the URL without it")
+            for what, why in untransferable(obj):
+                self.left_out(what, why)
         for ptr, s in strings(obj):
             node, key = ptr_walk(obj, ptr)
             if path_rule and path_key(ptr):
@@ -938,10 +964,13 @@ class Export:
         try:
             if made_dir:
                 os.mkdir(out, 0o700)
-            files = []
+            files, masked = [], []
             for cls, rtn, rel, data, mode in sorted(self.entries, key=lambda e: bundle_path(e[0], e[1], e[2])):
                 path = bundle_path(cls, rtn, rel)
-                write_new(out, path, data, written)
+                view = scan_view(rel, data) if cls == "release" else data
+                write_new(out, path, view, written)          # a release record first as the scan reads it, its plan tokens masked
+                if view is not data:
+                    masked.append((path, data))
                 entry = {"path": path, "sha256": sha256_bytes(data), "bytes": len(data), "class": cls, "root": rtn, "rel": rel}
                 if cls == "library":
                     entry["mode"] = mode
@@ -950,6 +979,10 @@ class Export:
                 write_new(out, name, data, written)
                 files.append({"path": name, "sha256": sha256_bytes(data), "bytes": len(data), "class": "handoff", "root": None, "rel": None})
             self.secret_scan(out)
+            for path, data in masked:                          # the scan passed: each release record's own bytes, as the manifest's sha256 says
+                fd = os.open(os.path.join(out, path), os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
             refs = self.repo_refs()
             bundled, prereq = set(), []
             if refs:
@@ -1005,6 +1038,57 @@ class Export:
         return doc
 
 
+def untransferable(obj):
+    """Takes out of the answers obj, in place, what never travels with a bundle, in either direction (export and import apply this one rule): the
+    seat marker marshal.seat, the push grant lead.push, every value whose key names a secret (drop_secret_keys) and the user information of every
+    URL (strip_userinfo). Returns [(what, why)], one for each taken out, in that order."""
+    out = []
+    if not isinstance(obj, dict):
+        return out
+    m = obj.get("marshal")
+    if isinstance(m, dict) and "seat" in m:
+        del m["seat"]
+        out.append(("the answer marshal.seat (the seat marker)", "only the broker writes it (lead-seat R16): the new seat has its own, and an import never carries one"))
+    lead = obj.get("lead")
+    if isinstance(lead, dict) and "push" in lead:
+        del lead["push"]
+        out.append(("the answer lead.push (the push grant: its credential file and vault)",
+                    "a managed lead holds no push key and no hosting token (lead-seat R101): the new seat's grant is issued again (qargi lead grant)"))
+    for ptr in drop_secret_keys(obj):
+        out.append(("the answer %s" % ptr, "its key names a secret (token, secret, password, authorization, credential): its value is never copied"))
+    for ptr in strip_userinfo(obj):
+        out.append(("the user information of the URL %s" % ptr, "a URL's user information can hold a credential: the bundle has the URL without it"))
+    return out
+
+
+def leaves(obj, names=()):
+    """[(names, value)] of every value of obj that is no object with keys (a string, a number, a list, an empty object), in document order."""
+    if isinstance(obj, dict) and obj:
+        return [x for k, v in obj.items() for x in leaves(v, names + (k,))]
+    return [(names, obj)] if names else []
+
+
+ABSENT = object()
+
+
+def value_at(obj, names):
+    for n in names:
+        if not isinstance(obj, dict) or n not in obj:
+            return ABSENT
+        obj = obj[n]
+    return obj
+
+
+def shown(v):
+    """A value of an answer as a line of the plan shows it, whole: its JSON, with every character a line never shows written as an escape."""
+    t = json.dumps(v, ensure_ascii=False)
+    return "".join(("\\u%04x" % ord(c) if ord(c) <= 0xFFFF else "\\U%08x" % ord(c)) if unsafe_char(c) else c for c in t)
+
+
+def dotted(names):
+    return ".".join(str(n) for n in names)
+
+
 def drop_secret_keys(obj, ptr=""):
     """Removes, in place, every value whose key names a secret (lib/transfer.py SECRET_KEY: a name is kept by nobody, a value never travels) that
     is a non-empty plain value; returns their pointers."""
@@ -1033,6 +1117,50 @@ def strip_userinfo(obj):
             node[key] = USERINFO_RE.sub(r"\1", s)
             out.append(ptr)
     return out
+
+
+# The fields of the release records that hold a plan token (12 hex digits of a sha256: lib/lib.sh plan_token), each by its exact place: the cut's
+# token, start_token and the own_plan of each done step (lib/release.sh), a finish intent's ctx.prep_token. A token is no secret (it is the digest
+# of a plan text), but twelve hex digits under a key named token can read as one to the secret scan; the receipt (P-V.owner.json) holds none.
+TOKEN_FIELDS = ((re.compile(r"state/release/[^/]+\.cut\.json"), (("token",), ("start_token",), ("done", "*", "own_plan"))),
+                (re.compile(r"state/finish-intent/[^/]+\.json"), (("ctx", "prep_token"),)))
+PLAN_TOKEN = re.compile(r"[0-9a-f]{12}")
+TOKEN_MASK = "0" * 12
+JSON_LAYOUTS = (lambda o: json.dumps(o, indent=2, ensure_ascii=False) + "\n",                 # as jq writes a record
+                lambda o: json.dumps(o, separators=(",", ":"), ensure_ascii=False) + "\n",    # as jq -c writes one
+                lambda o: json.dumps(o, indent=1, ensure_ascii=False) + "\n")
+
+
+def scan_view(rel, data):
+    """The bytes the export's secret scan reads for the file rel: for a release record, the plan token of each field of TOKEN_FIELDS (by its exact
+    place, a value of 12 hex digits only) masked, laid out as the record was (jq's layout, compact or one-space) or, when it was laid out
+    otherwise, with every key and value on a line of its own; every other byte, the same value in any other field included, is scanned. Any other
+    file, and a record with no such token, is data itself."""
+    fields = next((f for r, f in TOKEN_FIELDS if r.fullmatch(rel)), None)
+    if not fields:
+        return data
+    try:
+        obj = json.loads(data)
+    except (ValueError, UnicodeError):
+        return data
+    if not isinstance(obj, dict):
+        return data
+    layout = next((d for d in JSON_LAYOUTS if d(obj).encode() == data), JSON_LAYOUTS[0])
+    hit = []
+
+    def mask(node, names):
+        if not isinstance(node, dict):
+            return
+        head, rest = names[0], names[1:]
+        for k in (list(node) if head == "*" else [head] if head in node else []):
+            if rest:
+                mask(node[k], rest)
+            elif isinstance(node[k], str) and PLAN_TOKEN.fullmatch(node[k]):
+                node[k] = TOKEN_MASK
+                hit.append(k)
+    for f in fields:
+        mask(obj, f)
+    return layout(obj).encode() if hit else data
 
 
 def write_new(top, rel, data, written):
@@ -1114,9 +1242,11 @@ def source_of(state):
 
 class Item:
     """What an import does with one file entry: the target, the bytes and mode it writes, the action (write, same, merge, extend, kept,
-    withheld) and, for a history, the lines it adds."""
-    def __init__(self, f, target, want=b"", action="write", mode=0o600, lines=None, why=""):
+    withheld, left: not written, named in the plan and the record), for a history the lines it adds, and the parts of the file it leaves out
+    [(what, why)] (the lines of a history that are no entry of its kind)."""
+    def __init__(self, f, target, want=b"", action="write", mode=0o600, lines=None, why="", left=()):
         self.f, self.target, self.want, self.action, self.mode, self.lines, self.why = f, target, want, action, mode, lines, why
+        self.left = list(left)
 
 
 class Import:
@@ -1331,25 +1461,30 @@ class Import:
         return Item(f, t, want, "kept", mode, why="this seat's file differs: kept, never written over")
 
     # -- the plan: what each entry does, decided on what this seat holds now
+    def path_answer_ok(self, names, v):
+        """True when the bundle's path answer v (its placeholders expanded) may be stored on this seat: no `..` component anywhere; the repo tier's path
+        relative to the repository; any other one relative (to the repository), or absolute below QARGI_HOME/memory or the verified repository, by its
+        written form and by its real path (a link out of them does not count)."""
+        if ".." in v.replace("\\", "/").split("/"):
+            return False
+        p = os.path.expanduser(v) if v.startswith("~") else v
+        if names == REPO_TIER:
+            return not os.path.isabs(p) and not v.startswith("~")
+        if not os.path.isabs(p):
+            return True
+        tops = [os.path.join(self.roots.home, "memory"), self.repo]
+        return any(below(os.path.normpath(p), os.path.normpath(t)) for t in tops) and any(below(os.path.realpath(p), os.path.realpath(t)) for t in tops)
+
     def plan_answers(self, f, data, T):
         P = self.project
         t = self.target(f)
         doc = self.expanded(f, data)
         lines = []
-        m = doc.get("marshal")
-        had_seat = isinstance(m, dict) and "seat" in m
-        if had_seat:
-            del m["seat"]                                   # the seat marker never comes from a bundle (lead-seat R16)
-        for names in PATH_KEYS:
+        dropped = untransferable(doc)                       # the rule export applies: no seat marker (R16), push grant (R101), secret or URL user information
+        for names in PATH_KEYS + (REPO_TIER,):
             v = get_in(doc, names)
-            if not isinstance(v, str) or names == ("repo", "path"):
-                continue
-            p = os.path.expanduser(v) if v.startswith("~") else v
-            if os.path.isabs(p) and not self.roots.inside(p):
+            if isinstance(v, str) and names != ("repo", "path") and not self.path_answer_ok(names, v):
                 self.entry_refused("%s: %s" % (f["path"], ".".join(names)), "answer-path")
-        rt = get_in(doc, ("memory", "tiers", "repo", "path"))
-        if isinstance(rt, str) and (rt.startswith(("/", "~")) or ".." in rt.split("/")):
-            self.entry_refused("%s: memory.tiers.repo.path" % f["path"], "answer-path")
         if not isinstance(doc.get("repo"), dict):
             doc["repo"] = {}
         doc["repo"]["path"] = self.repo                     # the answers name the repository the refs go into, never another
@@ -1361,12 +1496,11 @@ class Import:
         if refused:
             code, pairs, proj = refused
             refuse(code, pairs, self.verb, proj)
-        added = []
         if stored is not None:
             sp = repo_of(stored)
             if sp and os.path.realpath(sp) != os.path.realpath(self.repo):
                 self.conflict("%s: repo.path" % t)
-            merged = merge_keep(stored, doc, "", added)
+            merged = merge_keep(stored, doc, "", [])
         else:
             merged = doc
         arch = {key: (json_bytes(merged), P)}
@@ -1391,11 +1525,12 @@ class Import:
         for _, keys in hits:
             for k in keys:
                 lines.append("  held: %s (%s): this seat's value stays, the bundle's is not taken" % (k, held_why(k, T)))
-        if had_seat:
-            lines.append("  held: marshal.seat (the seat marker: only the broker writes it; the bundle's is not taken)")
-        if added:
-            lines.append("  adds the answers this seat lacks: %s" % ", ".join(a.lstrip("/").replace("/", ".") for a in added[:20])
-                         + (" and %d more" % (len(added) - 20) if len(added) > 20 else ""))
+        for what, why in dropped:
+            if what.startswith("the answer marshal.seat"):
+                lines.append("  held: marshal.seat (the seat marker: only the broker writes it; the bundle's is not taken)")
+            else:
+                lines.append("  dropped: %s (%s)" % (what, why))
+        lines += answer_changes(stored if isinstance(stored, dict) else {}, gated)
         return Item(f, t, want, act), ["  %s: %s; repo.path: %s" % (rel_shown(f), act, self.repo)] + lines
 
     def plan_library(self, entries, T):
@@ -1405,10 +1540,13 @@ class Import:
         if not entries:
             return items, lines
         archive = {f["rel"]: (data, None, f.get("mode") == "0700") for f, data in entries}
-        T.refuse_clashes(archive)
-        planned, marked = T.mark_restored(archive)
-        planned, withheld = T.withhold_approvals(planned)
-        planned, unaccepted = T.withhold_acceptances(planned)
+        with transfer_stop("name-clash", self.verb, self.project):
+            T.refuse_clashes(archive)
+        with transfer_stop("record-invalid", self.verb, self.project):
+            planned, marked = T.mark_restored(archive)
+            planned, withheld = T.withhold_approvals(planned)
+        with transfer_stop("acceptances-invalid", self.verb, self.project):
+            planned, unaccepted = T.withhold_acceptances(planned)
         for f, _ in entries:
             rel = f["rel"]
             t = self.target(f)
@@ -1418,7 +1556,12 @@ class Import:
                 items.append(it)
                 lines += ll
                 continue
-            items.append(self.create_item(f, t, want, mode))
+            it = self.create_item(f, t, want, mode)
+            sealed = self.sealed_pack(rel) if it.action == "write" else None
+            if sealed:                                 # a file added to an approved pack would change what was approved, unseen
+                it = Item(f, t, want, "left", mode, why="%s is %s on this seat: a file added to it would change what was approved; add it by hand and %s it "
+                          "again (qargi %s seal %s)" % (sealed[0], sealed[2], "seal" if sealed[2] == "sealed" else "approve", sealed[1], sealed[3]))
+            items.append(it)
         for k in sorted(withheld):
             if T.PROVIDER_RECORD.match(k):
                 lines.append("  seal withheld: %s (seal it here: qargi provider seal %s)" % (k, k.split("/")[3]))
@@ -1430,6 +1573,34 @@ class Import:
         if marked:
             lines.append("  pack origins marked restored: %d (confirm one here: qargi skill|tool update NAME --set-origin URL --ref REF)" % len(marked))
         return items, lines
+
+    def sealed_pack(self, rel):
+        """(what, the verb's kind, approved|sealed, NAME) of the pack of this seat a library file rel would be added to, when this seat holds that
+        pack approved (a skill's or a tool's record with its sha256) or sealed (a provider, catalog or extension pack's record: lib/provider.py
+        seal_state reads it so); None for a record itself, a file of no pack, or a pack this seat does not hold so."""
+        parts = rel.split("/")
+        packs = os.path.join(self.roots.conf, "packs")
+        if len(parts) >= 5 and parts[2] in ("skills", "providers") and parts[4:] != [".pack.json"]:
+            name = parts[3]
+            record = os.path.join(packs, parts[2], name, ".pack.json")
+            what, kind = ("the skill %s" % name, "skill") if parts[2] == "skills" else ("the provider pack %s" % name, "provider")
+        elif len(parts) == 4 and parts[2] == "tools" and parts[3].endswith(".json") and not parts[3].endswith(".pack.json") and len(parts[3]) > 5:
+            name = parts[3][:-len(".json")]
+            record = os.path.join(packs, "tools", name + ".pack.json")
+            what, kind = "the tool %s" % name, "tool"
+        else:
+            return None
+        try:
+            fd = os.open(record, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as fh:
+                d = json.loads(fh.read(FILE_MAX + 1))
+        except (OSError, ValueError, UnicodeError):
+            return None
+        if not isinstance(d, dict) or not isinstance(d.get("sha256"), str) or not d["sha256"]:
+            return None
+        if kind == "provider":
+            return None if d.get("sealed") is False else (what, kind, "sealed", name)
+        return what, kind, "approved", name
 
     def plan_links(self, f, t, want):
         """links.json: this seat's links stay, the bundle's that this seat lacks are added; every added link is named in the plan."""
@@ -1490,41 +1661,176 @@ class Import:
                 ["  accepted marks withheld: %d (this seat accepts the shared records again on first sight, under its own signers)" % n])
 
     def plan_history(self, f, data):
+        """The history's lines this seat lacks, each a valid entry of the kind qargi-history-entry of this project; any other line is left out
+        and named by its number."""
         t = self.target(f)
         have = self.have(t) or b""
         mine = set(have.splitlines())
-        add = [ln for ln in data.splitlines() if ln.strip() and ln not in mine]
+        good, left = [], []
+        for n, ln in enumerate(data.splitlines(), 1):
+            if not ln.strip():
+                continue
+            why = history_problem(ln, self.project)
+            if why:
+                left.append(("%s line %d" % (f["rel"], n), why))
+            else:
+                good.append(ln)
+        add = [ln for ln in good if ln not in mine]
         act = "same" if not add else ("write" if not os.path.lexists(t) else "extend")
-        return Item(f, t, data, act, lines=add)
+        return Item(f, t, b"".join(ln + b"\n" for ln in good), act, lines=add, left=left)
+
+    def plan_record(self, f, data, me):
+        """A local record of the marshal (state/features/P-NAME.json): imported only when it is one by the store's own rules (marshal_store
+        local_r2 and sane, the feature name); a record whose lead is this seat's lead (me: its lead id and instance id) comes in without its
+        lead and lease, so the import never makes this seat the lead of a feature. -> (Item, the lines of the plan)."""
+        MS = load_lib("marshal_store")
+        name = f["rel"][len("state/features/%s-" % self.project):-len(".json")]
+        try:
+            rec = json.loads(data.decode("utf-8"))
+        except (UnicodeError, ValueError):
+            rec = None
+        why = None
+        if not MS.NAME_RE.match(name) or len(name) > 40:
+            why = "its name is not a feature name"
+        elif not isinstance(rec, dict) or not MS.local_r2(rec):
+            why = "not a local record of the marshal of this release (record 2, a lead with an instance and no user or host)"
+        else:
+            why = MS.sane(rec)
+        if why:
+            return Item(f, self.target(f), data, "left", why=why), []
+        ld = MS.lead_of(rec)
+        note = ""
+        if ld and ((me["lead"] and ld.get("id") == me["lead"]) or (me["instance"] and ld.get("instance") == me["instance"])):
+            rec["lead"] = None
+            rec.pop("renewed_at", None)
+            data = (json.dumps(rec, indent=1) + "\n").encode("utf-8")      # the form of marshal_store write_local
+            note = " (it names this seat's lead %s: imported without its lead and lease, so the feature has none here)" % clean(str(ld.get("id")))[:128]
+        it = self.create_item(f, self.target(f), data)
+        return it, ["  record %s: %s%s" % (name, it.action, note)]
+
+    def plan_ledger(self, entries):
+        """The files of the gate's ledger (state/check-records/check-record-1/...): every record verified as qargi gate verifies a key directory
+        (lib/check_record.py verify_keydir: its form, its chain and its signature) against the trust set of this seat (CHECK_RECORD_TRUST, else the
+        .check-record/ of the record key's base commit in this repository). A record and its .sig that verify, and the logs of a key directory with
+        one, are written (create); every other file is left out and named, and so is the ledger's HEAD unless every record of the bundle verified
+        (it names the last record of the whole ledger). -> ([Item], the lines of the plan)."""
+        CR = load_lib("check_record")
+        top = "state/check-records/check-record-1/"
+        keyed, other = {}, []
+        for f, data in entries:
+            parts = f["rel"][len(top):].split("/")
+            if len(parts) == 5 and CR.OID_RE.fullmatch(parts[0]) and (parts[1] == "root" or CR.OID_RE.fullmatch(parts[1])) \
+                    and CR.HEX64_RE.fullmatch(parts[2]) and CR.ENV_RE.fullmatch(parts[3]):
+                keyed.setdefault(tuple(parts[:4]), []).append((parts[4], f, data))
+            else:
+                other.append((f, data))
+        env_trust = os.environ.get("CHECK_RECORD_TRUST")
+        trusts, items, lines, named, verified, refused = {}, [], [], [], 0, 0
+
+        def trust_of(base):
+            if base not in trusts:
+                try:
+                    if env_trust:
+                        trusts[base] = (CR.Trust.from_dir(env_trust), None)
+                    elif base is None:
+                        trusts[base] = (None, "its key has no base commit, so no trust set (set CHECK_RECORD_TRUST)")
+                    else:
+                        trusts[base] = (CR.GitRepo(self.repo).trust(base), None)
+                except (CR.UsageError, OSError, ValueError) as e:
+                    trusts[base] = (None, "no trust set to verify it against (%s)" % clean(str(e))[:200])
+            return trusts[base]
+        try:
+            for (tree, base, digest, env), files in sorted(keyed.items()):
+                trust, no_trust = trust_of(None if base == "root" else base)
+                good = set()
+                problems = {}
+                if trust is not None:
+                    ent = {n: CR.Entry(n, True, (lambda d=d: d)) for n, _, d in files}
+                    try:
+                        res = CR.verify_keydir(ent, CR.Ctx(trust, CR.Key(tree, None if base == "root" else base, digest, env), lock="free"))
+                        for r in res.records:
+                            if r.valid:
+                                good.update((r.name, r.name + ".sig"))
+                            else:
+                                problems[r.name] = (r.problems or ["not valid"])[0]
+                    except (CR.UsageError, ValueError, KeyError, TypeError) as e:
+                        no_trust = "the key directory cannot be verified (%s)" % clean(str(e))[:200]
+                        good = set()
+                for n, f, d in sorted(files, key=lambda x: x[0]):
+                    if n in good or (good and CR.REC_NAME_RE.fullmatch(n) is None and re.fullmatch(r"[0-9]{4}\.log", n)):
+                        it = self.create_item(f, self.target(f), d)
+                        items.append(it)
+                        if CR.REC_NAME_RE.fullmatch(n):
+                            verified += 1
+                            named.append("  ledger record %s: %s" % (f["rel"][len(top):], it.action))
+                        continue
+                    if CR.REC_NAME_RE.fullmatch(n):
+                        refused += 1
+                    if n == "lock":
+                        items.append(Item(f, self.target(f), d, "left", why="the lock of a key directory: no state"))
+                        continue
+                    why = no_trust or problems.get(n) or problems.get(n[:-len(".sig")] if n.endswith(".sig") else n) \
+                        or "not a verified record of the ledger, its signature or the log of a key with one"
+                    items.append(Item(f, self.target(f), d, "left", why="does not verify against this seat's trust set: %s" % why))
+        finally:
+            for tr, _ in trusts.values():
+                if tr is not None:
+                    tr.close()
+        for f, d in other:
+            name = f["rel"][len(top):]
+            if name == "HEAD" and not refused:
+                items.append(self.create_item(f, self.target(f), d))
+            elif name == "HEAD":
+                items.append(Item(f, self.target(f), d, "left", why="it names the last record of the whole ledger, and a record of the bundle was left out"))
+            else:
+                items.append(Item(f, self.target(f), d, "left", why="outside the layout of the ledger (check-record-1/TREE/BASE/DIGEST/ENV/)"))
+        if entries:
+            lines.append("  ledger: %d record(s) verified against %s, %d left out" % (verified, "CHECK_RECORD_TRUST" if env_trust else "the trust set of each key's base commit", refused))
+        return items, lines + named
 
     def plan_memory(self, f, data, tops):
+        """A note of a memory tier: written (create) only inside one of tops, the places this seat's stored answers give; one of another project's
+        tier is refused; any other is left out and named. A target outside the project tier is named in the plan by its path."""
         t = self.target(f)
-        if not any(below(os.path.normpath(t), d) for d in tops):
-            self.entry_refused(f["path"], "outside-class")       # only the tiers (and the backlog file) the answers of this seat name
-        return self.create_item(f, t, data)
+        nt = os.path.normpath(t)
+        top = next(((d, tier) for d, tier in tops if below(nt, d)), None)
+        if top is None:
+            projects = os.path.join(self.roots.home, "memory", "projects")
+            if below(nt, projects) and not below(nt, os.path.join(projects, self.project)):
+                self.entry_refused(f["path"], "outside-class")   # another project's tier
+            return Item(f, t, data, "left", why="no memory tier of this seat's answers holds it: copy it by hand if it is wanted"), []
+        it = self.create_item(f, t, data)
+        if top[1] == "project":
+            return it, []
+        return it, ["  outside the project tier (%s): %s: %s" % (top[1], t, it.action)]
 
     def memory_tops(self):
-        """The directories (and the backlog file) below QARGI_HOME/memory where an import may write a note: the directory tiers the answers in
-        effect name for this project."""
+        """[(directory or file, tier)] below QARGI_HOME/memory where an import may write a note, from this seat's stored answers alone (never the
+        bundle's): the project tier (where they place it, else its default place) and the shared and system tiers only where they place them, and
+        the backlog file they name there. A fresh seat, or one whose answers place no tier, takes notes into its project tier only."""
         import tiers
         base = os.path.join(self.roots.home, "memory")
-        ans = getattr(self, "effective", None) or answers_of(self.a.conf, self.project) or {}
+        stored = answers_of(self.a.conf, self.project)
+        ans = stored if isinstance(stored, dict) else {}
+        mem = ans.get("memory") if isinstance(ans.get("memory"), dict) else {}
+        placed = mem.get("tiers") if isinstance(mem.get("tiers"), dict) else {}
         out = []
         try:
             rows = tiers.resolve(ans, self.project)
         except Exception:                      # noqa: BLE001  (answers the tiers module refuses name no tier)
             rows = []
         for t in rows:
-            loc = t.get("location")
-            if t.get("kind") == "dir" and t.get("tier") != "repo" and isinstance(loc, str) and loc:
-                loc = os.path.normpath(os.path.abspath(os.path.expanduser(loc)))
-                if below(loc, base):
-                    out.append(loc)
+            loc, tier = t.get("location"), t.get("tier")
+            if t.get("kind") != "dir" or tier == "repo" or not isinstance(loc, str) or not loc or (tier != "project" and tier not in placed):
+                continue
+            loc = os.path.normpath(os.path.abspath(os.path.expanduser(loc)))
+            if below(loc, base):
+                out.append((loc, tier))
         bl = (ans.get("backlog") or {}).get("file") if isinstance(ans.get("backlog"), dict) else None
         if isinstance(bl, str) and bl:
             p = os.path.normpath(os.path.abspath(os.path.expanduser(bl)))
             if below(p, base):
-                out.append(p)
+                out.append((p, "backlog file"))
         return out
 
     def plan_refs(self, remote, fetched=False):
@@ -1588,12 +1894,21 @@ class Import:
             items["library"] += its
             lines["library"] += ll
         tops = self.memory_tops()
+        me = source_of(self.a.state)                     # this seat's lead id and instance id: a record that names them comes in without its lead
+        ledger = [(f, data[f["path"]]) for f in self.doc["files"] if f["class"] == "checks" and not f["rel"].endswith(".jsonl") and not done["checks"]["done"]]
+        if ledger:
+            its, ll = self.plan_ledger(ledger)
+            items["checks"] += its
+            lines["checks"] += ll
         for f in self.doc["files"]:
             c = f["class"]
-            if c in ("repo", "handoff", "answers", "library") or done[c]["done"]:
+            if c in ("repo", "handoff", "answers", "library") or done[c]["done"] or (c == "checks" and not f["rel"].endswith(".jsonl")):
                 continue
             d = data[f["path"]]
-            if c == "marshal":
+            if c == "records":
+                it, ll = self.plan_record(f, d, me)
+                lines[c] += ll
+            elif c == "marshal":
                 it, ll = self.plan_marshal(f, d)
                 lines[c] += ll
             elif c == "release":
@@ -1603,7 +1918,8 @@ class Import:
             elif c == "checks" and f["rel"].endswith(".jsonl"):
                 it = self.plan_history(f, d)
             elif c == "memory":
-                it = self.plan_memory(f, d, tops)
+                it, ll = self.plan_memory(f, d, tops)
+                lines[c] += ll
             else:
                 it = self.create_item(f, self.target(f), d)
             items[c].append(it)
@@ -1643,8 +1959,12 @@ class Import:
             for it in its:
                 if it.action in ("kept", "withheld") and name not in ("marshal",):
                     out.append("  %s: %s (%s)" % (it.action, rel_shown(it.f), it.why))
+                elif it.action == "left":
+                    out.append("  left out: %s (%s)" % (rel_shown(it.f), it.why))
                 elif it.action == "extend":
                     out.append("  extend: %s by %d line(s)" % (rel_shown(it.f), len(it.lines or [])))
+                for what, why in it.left:
+                    out.append("  left out: %s (%s)" % (what, why))
             out += lines[name]
         return "\n".join(clean_line(x) for x in out) + "\n"
 
@@ -1656,7 +1976,7 @@ class Import:
         p = self.record_path()
         if not os.path.lexists(p):
             rec = json.loads(self.raw)
-            rec["import"] = {"bundle": self.digest, "started": iso(), "finished": None, "plans": [], "kept": [], "withheld": []}
+            rec["import"] = {"bundle": self.digest, "started": iso(), "finished": None, "plans": [], "kept": [], "withheld": [], "left_out": []}
             return rec, False
         try:
             fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
@@ -1669,7 +1989,7 @@ class Import:
                 raise ValueError
         except (OSError, ValueError, UnicodeError):
             raise Fail("the record of this import, %s, cannot be read or is not the record of this bundle: nothing was changed; the owner removes it before the import is run again" % p)
-        for k in ("plans", "kept", "withheld"):
+        for k in ("plans", "kept", "withheld", "left_out"):
             rec["import"].setdefault(k, [])
         return rec, True
 
@@ -1745,6 +2065,10 @@ class Import:
                 rec["import"]["kept"].append(clean(it.target)[:300])
             elif act == "withheld":
                 rec["import"]["withheld"].append({"what": rel_shown(it.f), "why": it.why})
+            elif act == "left":
+                rec["import"]["left_out"].append({"what": rel_shown(it.f), "why": it.why})
+            for what, why in it.left:
+                rec["import"]["left_out"].append({"what": what, "why": why})
             n[act] = n.get(act, 0) + 1
         say("step %s: %s" % (name, ", ".join("%d %s" % (n[k], WORD.get(k, k)) for k in sorted(n)) or "nothing to do"))
 
@@ -1771,6 +2095,36 @@ class Import:
         if got != bundled:
             refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "heads")], self.verb, self.project)
         return bpath
+
+    def clean_leftovers(self, items, say):
+        """Removes the temporary files a killed import left: NAME.qargi-import.PID next to each file this plan writes (write_item makes them) and
+        import-DIGEST.json.PID.tmp next to the records of the imports (save). Only a regular file or a link of that name is removed, never a directory;
+        the import's lock is held, so no running import owns one."""
+        wanted = {}
+        for its in items.values():
+            for it in its:
+                d, base = os.path.split(it.target)
+                wanted.setdefault(d, set()).add(base)
+        found = []
+        for d in sorted(wanted):
+            try:
+                names = os.listdir(d)
+            except OSError:
+                continue
+            found += [os.path.join(d, n) for n in names if LEFTOVER.fullmatch(n) and LEFTOVER.fullmatch(n).group(1) in wanted[d]]
+        own = os.path.join(self.roots.state, "lead-state")
+        try:
+            found += [os.path.join(own, n) for n in os.listdir(own) if RECORD_TMP.fullmatch(n)]
+        except OSError:
+            pass
+        for p in sorted(found):
+            try:
+                if stat.S_ISDIR(os.lstat(p).st_mode):
+                    continue
+                os.unlink(p)
+            except FileNotFoundError:
+                continue
+            say("removed what a killed import left: %s" % p)
 
     def clean_ns(self):
         """Removes every ref of the import's own namespace, the ones a killed import left too."""
@@ -1827,6 +2181,8 @@ class Import:
             say("  withheld: %s (%s)" % (w["what"], w["why"]))
         for k in imp.get("kept") or []:
             say("  kept (this seat's file differs, the bundle's was not written): %s" % k)
+        for w in imp.get("left_out") or []:
+            say("  left out: %s (%s)" % (w["what"], w["why"]))
         say("next: read %s; report what you believe (host, repository, branch and HEAD, the feature tips, who leads, the skills you see) and have it checked against the note before you act;"
             % os.path.join(self.dir, "handoff.md"))
         say("      who leads after a move is the owner's takeover (qargi marshal takeover, a plan token and the owner's words); run qargi marshal status --all")
@@ -1838,7 +2194,10 @@ class Import:
         self.verify_files()
         self.resolve_repo()
         apply = bool(self.a.plan or self.a.approved)
-        say = (lambda s: print(s, file=sys.stderr)) if self.a.json else print     # with --json standard output is the record alone
+        out = sys.stderr if self.a.json else sys.stdout                             # with --json standard output is the record alone
+
+        def say(s):
+            print(clean_line(s), file=out)
         rec, resumed = self.load_record()
         done = {s["name"]: s for s in rec["steps"]}
         if all(s["done"] for s in rec["steps"]):
@@ -1878,7 +2237,8 @@ class Import:
                     raise Fail(str(e))
                 if any(f["class"] == "library" for f in self.doc["files"]) and not done["library"]["done"]:
                     os.makedirs(os.path.join(self.roots.conf, "packs"), mode=0o700, exist_ok=True)
-                    locks.enter_context(T.library_locked(os.path.join(self.roots.conf, "packs"), True))
+                    with transfer_stop("lock", self.verb, self.project):
+                        locks.enter_context(T.library_locked(os.path.join(self.roots.conf, "packs"), True))
                 rec, resumed = self.load_record()          # read again under the lock
                 done = {s["name"]: s for s in rec["steps"]}
                 items, refs, lines = self.make_plan(done)  # decided again under the locks: what is applied is what this plan says
@@ -1889,12 +2249,14 @@ class Import:
                 if self.a.plan != tok:
                     refuse("plan-stale", [("verb", self.verb), ("moved", "unrecorded"), ("token", tok)], self.verb, self.project)
                 try:
+                    # the audit line first: the owner's words and the bundle's digest are on record before anything of the bundle enters the repository
+                    load_lib("procenv").audit("lead-state-import", "project=%s bundle=sha256:%s plan=%s repo=%s" % (self.project, self.digest, tok, self.repo),
+                                              approved=self.a.approved, state=self.roots.state)
+                    self.clean_leftovers(items, say)
                     self.clean_ns()
                     if not done["repo"]["done"]:
                         self.fetch_bundle()
                         refs = self.plan_refs(self.remote, fetched=True)   # every commit is here now: the refs are checked whole before one is made
-                    load_lib("procenv").audit("lead-state-import", "project=%s bundle=sha256:%s plan=%s repo=%s" % (self.project, self.digest, tok, self.repo),
-                                              approved=self.a.approved, state=self.roots.state)
                     rec["import"]["plans"].append({"token": tok, "at": iso()})
                     if resumed:
                         say("resuming the import of %s (started %s)" % (self.project, rec["import"]["started"]))
@@ -1923,7 +2285,8 @@ class Import:
             os.close(lock)
 
 
-WORD = {"write": "written", "merge": "merged", "same": "already there", "kept": "kept (this seat's differ)", "withheld": "withheld", "extend": "extended"}
+WORD = {"write": "written", "merge": "merged", "same": "already there", "kept": "kept (this seat's differ)", "withheld": "withheld", "extend": "extended",
+        "left": "left out"}
 
 
 def json_equal(a, b):
@@ -1931,6 +2294,57 @@ def json_equal(a, b):
         return json.loads(a) == json.loads(b)
     except ValueError:
         return False
+
+
+def history_problem(line, project):
+    """Why a line of a bundle's history is no entry of this project's history (the kind qargi-history-entry, its project), or None."""
+    try:
+        text = line.decode("utf-8")
+        found = J.validate(J.registry_path("qargi-history-entry"), text)
+    except UnicodeError:
+        return "not UTF-8"
+    except J.RegistryError as e:
+        raise Defect("the kind qargi-history-entry cannot be checked: %s" % e)
+    if found:
+        return "not an entry of the kind qargi-history-entry (%s %s)" % (found[0][0], clean(found[0].message)[:120])
+    if json.loads(text).get("project") != project:
+        return "an entry of another project"
+    return None
+
+
+def executed_answers():
+    """The answers a lead runs, passes to a process, fetches from or builds from (lib/guard.py EXECUTED_ANSWERS, the list the guard keeps from a member)."""
+    return tuple(load_lib("guard").EXECUTED_ANSWERS)
+
+
+def canon(v):
+    return json.dumps(v, sort_keys=True, ensure_ascii=False)
+
+
+def answer_changes(stored, merged):
+    """The lines of the plan that say what the answers MERGED add to or change in STORED (this seat's, {} on a fresh seat), with no cap: each answer a
+    lead executes (executed_answers) and each path answer (PATH_KEYS) with its value, and the dotted name of every other one. repo.path is the
+    step's own line."""
+    run_keys = executed_answers()
+    lines, added, changed = [], [], []
+    for names, v in leaves(merged):
+        old = value_at(stored, names)
+        if names == ("repo", "path") or (old is not ABSENT and canon(old) == canon(v)):
+            continue
+        valued = "path" if names in PATH_KEYS else "executed" if names[0] in run_keys else None    # backlog.file is both: its place is what it says
+        if valued and old is ABSENT:
+            lines.append("  %s answer to add: %s = %s" % (valued, dotted(names), shown(v)))
+        elif valued:
+            lines.append("  %s answer to change: %s = %s (this seat's: %s)" % (valued, dotted(names), shown(v), shown(old)))
+        elif old is ABSENT:
+            added.append(dotted(names))
+        else:
+            changed.append(dotted(names))
+    if added:
+        lines.append("  adds the answers this seat lacks: %s" % ", ".join(added))
+    if changed:
+        lines.append("  changes the answers: %s" % ", ".join(changed))
+    return lines
 
 
 def held_why(key, T):
@@ -1964,7 +2378,9 @@ def rel_shown(f):
 
 
 def clean_line(s):
-    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", s)
+    """One line of the plan or the report: every character of UNSAFE_CATEGORIES taken out, a newline and a carriage return included, so text a bundle
+    chose can neither start a line of its own nor reorder the line it is in."""
+    return clean(s)
 
 
 # ---- move-check ---------------------------------------------------------------------------------------------------

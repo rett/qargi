@@ -84,7 +84,11 @@ bundle. `repo.bundle` is hashed as a stream, whatever its size.
 
 Before the bundle is complete, its files pass the secret scan (`lib/secret_scan.py`, gitleaks with qargi's rules and an empty allowlist).
 A finding, or a scan that did not run, refuses the export (`lead-state-secret`) and removes everything it wrote; the verdict line names the
-rule, the file and the line, never the secret.
+rule, the file and the line, never the secret. A plan token (twelve hex digits of a sha256) is no secret, but under a key named `token`
+it can read as one, so the scan reads the release records with the token of each field that holds one masked, by its exact place: a
+cut record's `token`, `start_token` and the `own_plan` of each done step, a finish intent's `ctx.prep_token` (the owner's receipt holds
+none). Every other byte is scanned, the same value in any other field included, and the records travel byte for byte: their own bytes
+are written once the scan has passed.
 
 ### Never copied
 
@@ -109,7 +113,10 @@ The manifest is not signed: its digests prove only that the bundle agrees with i
 `qargi lead state import DIR` without `--plan` verifies the bundle, writes nothing, and prints the plan and its token (`--json`: the plan
 object every gated verb prints, `{verb, plan, token, apply, exit}`). The plan names the bundle's digest, who exported it and when, the
 repository it imports into, and for each step what each file does: written (none is there), merged, already there, kept (this seat's file
-differs; it is never written over) or withheld. It shows every item that carries authority:
+differs; it is never written over) or withheld. Text the bundle chose (a name, a path, a link, a signer line, an answer) never starts a line
+of its own or reorders one: every line of the plan and of the report is printed without control characters (a newline, a carriage return,
+a tab, C1), format characters (the bidi controls, zero-width and tag characters) and line or paragraph separators. It shows every item that
+carries authority:
 
 | Item | In the plan | Taken in |
 | --- | --- | --- |
@@ -119,17 +126,22 @@ differs; it is never written over) or withheld. It shows every item that carries
 | a link of `config/packs/links.json` | each link to add | merged: this seat's links stay, the bundle's that it lacks are added |
 | the approval of a skill or tool record | each one | withheld (no `sha256`) unless this seat's record has the same; approve it here with `qargi skill\|tool seal` |
 | the seal of a provider pack | each one | the record comes in unsealed unless this seat's is sealed with the same hash; `qargi provider seal` |
+| a file added to a pack this seat holds approved or sealed (a skill's or a provider pack's directory, a tool's file) | each one, as `left out` | never written into what was approved: add it by hand and approve or seal the pack again |
 | an acceptance of `config/packs/accepted.json` | their number | withheld unless this seat holds the same; `qargi skill accept` |
 | the origin of a pack record | their number | marked restored, as `qargi import` does |
 | an owner answer (`owner`, `grants`, `release.tag_sign`) or a gated answer | each key | this seat's value stays (or none), the bundle's is not taken |
 | the seat marker `marshal.seat` | when the bundle holds one | never taken |
+| the push grant `lead.push`, a value whose key names a secret, the user information of a URL | each one, as `dropped` | never taken: the import applies the rule of the export to the bundle's answers (one function for both), so a crafted bundle cannot bring them either |
+| an answer a lead executes (`lib/guard.py` `EXECUTED_ANSWERS`: `test_command`, `gates`, `env`, `release`, `upstream`, `site`, `backlog`, `ci`, `methodology_accepted`, `verify`, `render`) and a path answer | each one the import adds or changes, with its whole value (a character a line never shows written as an escape), with no cap, on a fresh seat and a used one | as the merge says: this seat's value stays, the bundle's is added where this seat has none |
+| any other answer | each one the import adds, by its dotted name, with no cap | added where this seat has none |
 | the project id | | a bundle whose id differs from this seat's is refused (`project-id-change`), one another project holds too (`project-id-taken`) |
 
 `qargi lead state import DIR --plan TOKEN --approved WORDS` takes the import's own lock, the answers' import lock and the project's lock
 (`lib/answers_lock.py`) and, when the library is written, the library's lock, then makes the plan again: a different token is refused
-(`plan-stale`; `--approved` without `--plan` is `plan-missing`). It removes the refs a killed import left in its fetch namespace, fetches the
-bundle, checks the refs again with every commit present, writes the audit line `lead-state-import` with the bundle's digest, the plan token
-and the owner's words, and only then writes.
+(`plan-stale`; `--approved` without `--plan` is `plan-missing`). It writes the audit line `lead-state-import` with the bundle's digest, the
+plan token and the owner's words first, before anything of the bundle enters the repository; then it removes what a killed import left (the
+temporary files `NAME.qargi-import.PID` next to the files of the plan and `import-DIGEST.json.PID.tmp` of its record, each named, and the refs
+of its fetch namespace), fetches the bundle, checks the refs again with every commit present, and only then writes.
 
 Before anything is written, the plan checks:
 
@@ -141,12 +153,34 @@ Before anything is written, the plan checks:
 - every file of DIR: listed in the manifest, a regular file and no link, with its length and sha256 (`lead-state-entry-refused`,
   `lead-state-digest-mismatch`); the bytes are checked again right before they are written;
 - every target: one of the places its class may write (the answers of the project, the pack library, the project's marshal and release
-  records, its history and the gate's ledger, the memory tiers this seat's answers name below `QARGI_HOME/memory`; never a credentials
-  directory, another project's memory or a dot directory), with no link on the way; an executable mode only in the library
-  (`lead-state-entry-refused`);
-- the path answers: one that names an absolute path outside this seat's roots, and a repo tier path that is absolute or leaves the
-  repository, are refused (`lead-state-entry-refused`, `answer-path`); `repo.path` is the repository imported into, whatever the bundle says,
-  and stored answers that name another repository are refused (`lead-state-conflict`);
+  records, its history and the gate's ledger, a memory tier below `QARGI_HOME/memory`; never a credentials directory, another project's
+  memory or a dot directory), with no link on the way; an executable mode only in the library (`lead-state-entry-refused`);
+- the notes of the memory tiers: they go only where this seat's stored answers place a tier, never where the bundle's answers point one: the
+  project tier (where the answers place it, else its default place), the shared and system tiers only where the answers place them, and the
+  backlog file they name there; a fresh seat, or one whose answers place no tier, takes notes into its project tier alone. A note no tier of
+  this seat holds is left out, named in the plan (`left out`) and in the record (`import.left_out`); a target outside the project tier is
+  named in the plan by its path;
+- the marshal's local records (`state/features/P-NAME.json`): each one must be a record by the store's own rules (`lib/marshal_store.py`
+  `local_r2` and `sane`: record 2, a lead with an instance and no user or host, a known status; a feature name), since the marshal's record
+  has no kind of `lib/kinds`; the plan names each record with what it does (`record NAME: write`), and one that is not a record is left out
+  and named. A record whose lead is this seat's lead (the lead id, `QARGI_LEAD` or the instance id, or the instance id) comes in without its
+  lead and lease (`lead` null, no `renewed_at`): an import never makes this seat the lead of a feature;
+- the ledger of `qargi gate`: every record is verified as the gate verifies a key directory (`lib/check_record.py` `verify_keydir`: its form,
+  its chain, the profile and env it names and its signature) against this seat's trust set, `CHECK_RECORD_TRUST`, else the `.check-record/`
+  of the record key's base commit in this repository. A record that verifies, its `.sig` and the logs of its key directory are written and
+  the record is named (`ledger record ...`); every other file of the ledger is left out and named, and so is its `HEAD` unless every record of
+  the bundle verified (it names the last record of the whole ledger);
+- the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
+  number;
+- the path answers (`memory.tiers.*.path`, `backlog.file`, `backlog.archive`): one with a `..` component anywhere, a repo tier path that is
+  absolute, and an absolute one that is not below `QARGI_HOME/memory` or the repository imported into, by its written form and by its real
+  path (a link out of them does not count), are refused (`lead-state-entry-refused`, `answer-path`); a relative one names a place in the
+  repository; `repo.path` is the repository imported into, whatever the bundle says, and stored answers that name another repository are
+  refused (`lead-state-conflict`);
+- the pack library by the rules of `qargi import` (`lib/transfer.py`): a skill or tool name another kind holds on this seat or in the bundle,
+  a pack record or `accepted.json` the import cannot read, and a library that cannot be locked at one published generation are refused
+  (`lead-state-library-refused`, with `name-clash`, `record-invalid`, `acceptances-invalid` or `lock`, after the rule's own message): a
+  stop of those rules is always a refusal of this class, never another exit;
 - `repo.bundle`, with `git bundle verify`, its heads exactly the bundled refs and its prerequisites the ones the manifest lists, each a
   commit of the repository (`lead-state-bundle-invalid`);
 - every ref: one at a commit that is not an ancestor of the bundle's, one checked out in a work tree, and a branch the bundle's commit would
@@ -155,14 +189,15 @@ Before anything is written, the plan checks:
 Then it runs the steps in order and records each completed step in its own record, `STATE/lead-state/import-DIGEST.json` (the manifest with
 the step marked done and when, the plans applied, and what was kept and withheld). An interrupted import continues with the first step not
 done, under a new plan (the record changed, so the old token is stale), and never redoes a done one; a completed import changes nothing when
-it is run again. Each step's rule:
+it is run again. A member's guard refuses a write below `STATE/lead-state/` (its records, its lock and the archived release records): a
+step marked done there is a step the next import skips. Each step's rule:
 
 | Rule | Steps | What is there already |
 | --- | --- | --- |
 | fast-forward | repo | a ref is created; one at the same commit is left; one at an ancestor is moved forward unless a work tree has it checked out; anything else is refused |
 | merge | answers, library | the answers: this seat's values stay, the ones it lacks are added, the held keys keep this seat's value; `links.json`: the links it lacks are added; any other file of the library as create, with the approvals, seals and acceptances withheld |
 | withhold | marshal | nothing is written unless this seat holds the same file; the plan shows each item with the owner verb that makes it here |
-| create | records, memory | a file is written where none is; an identical one is left; a different one is kept and named in the record |
+| create | records, memory | a file is written where none is; an identical one is left; a different one is kept and named in the record; a note outside this seat's tiers is left out and named |
 | archive | release | the cut, intent and receipt records go below `STATE/lead-state/imported/DIGEST/`, where no release verb reads them: no cut, approval or finish carries over |
 | extend | checks | the history gets the lines this seat lacks, appended in the bundle's order under the history's lock; the gate's ledger as create |
 | report | handoff | nothing is written |

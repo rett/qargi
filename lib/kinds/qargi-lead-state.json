@@ -110,7 +110,8 @@
           "finished": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "When the last step completed; null while one is left."},
           "plans": {"type": "array", "items": {"type": "object", "required": ["token", "at"], "properties": {"token": {"type": "string", "pattern": "^[0-9a-f]{12}$"}, "at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"}}}, "x-ordered": true, "description": "The plan token of each run that applied a plan, and when: an interrupted import is planned and approved again."},
           "kept": {"type": "array", "items": {"type": "string", "x-text": true}, "x-ordered": true, "description": "The targets where this seat's file differed and was kept: the bundle's was not written."},
-          "withheld": {"type": "array", "items": {"$ref": "#/$defs/item"}, "x-ordered": true, "description": "What the import did not take because only the owner gives it on this seat (the signers, the switch, the accepted marks), and why."}
+          "withheld": {"type": "array", "items": {"$ref": "#/$defs/item"}, "x-ordered": true, "description": "What the import did not take because only the owner gives it on this seat (the signers, the switch, the accepted marks), and why."},
+          "left_out": {"type": "array", "items": {"$ref": "#/$defs/item"}, "x-ordered": true, "description": "The files of the bundle the import did not write because no place of this seat takes them (a note of a memory tier this seat's answers do not place), and why."}
         }
       }
     }

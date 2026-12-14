@@ -2555,6 +2555,16 @@
       "message": "{verb}: repo.bundle cannot be taken in ({why}); no ref was made",
       "next": {"lead": "fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again", "host": "fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again"}
     },
+    "lead-state-library-refused": {
+      "rule": "An import takes a bundle's pack library only as qargi import takes an archive's: every pack name unique across the kinds, every pack record and the acceptances readable, the library locked at one published generation",
+      "why": "a pack name another kind holds, a record or an acceptances file the import cannot read could carry an approval or count where it should not, and a library half replaced would mix two generations",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:name-clash,record-invalid,acceptances-invalid,lock"},
+      "message": "{verb}: the bundle's pack library cannot be taken in ({why}); nothing was written",
+      "next": {"lead": "read the line above it: remove or rename one of each clashing pair (qargi skill|tool remove NAME), or export the bundle again from a library that is whole, or finish the library's stopped verb, then run the import again", "host": "read the line above it: remove or rename one of each clashing pair (qargi skill|tool remove NAME), or export the bundle again from a library that is whole, or finish the library's stopped verb, then run the import again"}
+    },
     "owner-answer-unapproved": {
       "rule": "A change of an owner answer takes a plan token and the owner's words",
       "why": "owner.principal, owner.application, owner.grant_application, release.tag_sign, grants.enabled and grants.epoch say who the owner is to qargi, which credential of the owner's keys counts, whether release tags are signed by the owner and whether grants are honoured: a change of any of them decides who may approve what",
