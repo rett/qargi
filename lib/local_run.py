@@ -142,7 +142,7 @@ exists, passes through no link, or the run is refused: a sandbox may be told to 
                        outcome is ok, the report was published and OUT holds no patch, OUT/manifest.json is written in the minimal report-only format
                        of `qargi review save` (status, base, commits [], the report in artifacts), with what the lead recorded of the run (run: id,
                        role, runtime, class, model and effort as passed, start, seconds, exit, outcome), taken from the lead's registry and from
-                       RUN/refs.before as read before the member started, never from the member. No test result and no verdict is written: review
+                       RUN/refs.before as read before the member started, never from the member. The sole gate is the pre-launch secret scan. Review
                        check still reads the verdict in the report. The manifest of an earlier run is set aside as OUT/manifest.json.previous like
                        the report, and the MANIFEST= and PREVIOUS_MANIFEST= lines and dispatch.json (manifest) say what became of both.
 
@@ -2839,10 +2839,13 @@ def package(run, out, plan, report, text, outcome, code, started, seconds, previ
         rec["why"] = "no report was published"
     else:
         blocked = report_blocked(text.decode("utf-8"))                                            # the report as it was published
+        project = " --project " + plan["project"] if plan["project"] else ""
+        gate = {"name": "secret-scan", "command": "qargi secret-scan%s --range %s..HEAD" % (project, pk["base_sha"]),
+                "result": "pass", "exit_code": 0, "verdict_line": pk["secret_scan"]}
         man = {"status": "BLOCKED" if blocked else "DONE", "blocked_reason": "the member's report begins with BLOCKED" if blocked else "",
                "task": "read-only run %s %s: the report is the member's last message, packaged by the lead (qargi local run)" % (pk["role"], pk["slug"]),
                "base": {"branch": pk["base"], "sha": pk["base_sha"]}, "branch": "", "scope": [],
-               "done": {"command": "", "exit_code": None, "output_tail": ""}, "gates": [], "commits": [], "touched_paths": [],
+               "done": {"command": "", "exit_code": None, "output_tail": ""}, "gates": [gate], "commits": [], "touched_paths": [],
                "artifacts": [{"path": REPORT, "kind": "report"}],
                "run": {"id": os.path.basename(run), "role": pk["role"], "runtime": plan["runtime"], "class": plan["class"], "model": plan["model"],
                        "effort": pk["effort"], "effort_native": plan["effort_native"], "started": PE.now(started), "seconds": seconds, "exit": code,
@@ -2925,6 +2928,19 @@ def run_owned_lane(plan, run, pending, sig, pre):
         check_own(os.path.join(out, MANIFEST), "the manifest of an earlier run")
     for name in ("transcript", "transcript.err"):
         check_own(os.path.join(out, name), "the transcript")
+    if pk:                                              # no attempt or output replacement on scan failure, including --again
+        verdict = review_scan(run, plan["project"], pk["base_sha"])
+        if not verdict.startswith("secret-scan pass "):
+            print(verdict, file=sys.stderr)
+            return 1
+        pk["secret_scan"] = verdict
+        print("SECRET_SCAN=" + verdict, flush=True)
+        original = plan["prompt"]
+        plan["prompt"] = original + "SECRET_SCAN=" + verdict + "\n"
+        if plan["via"] == "arg":
+            if len(plan["prompt"].encode("utf-8")) > MAX_ARG:
+                fail("the prompt with the secret scan verdict is too long for an argument; use a runtime whose dispatch.prompt.via is stdin or file")
+            plan["argv"] = [arg.replace(original, plan["prompt"]) for arg in plan["argv"]]
     store = A.Store(run)
     store.begin(pending["pending"], pending["refs"].encode())
     dispatch_state = {"spawned": False, "recorded": False, "interrupted": False}
@@ -3256,14 +3272,6 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     out = os.path.join(run, "out")
     dispatch = os.path.join(run, "dispatch.json")
     fin, pk = plan["final"], plan["package"]
-    if pk:                                               # a read-only run returning its final message, after preflight and never on --dry-run
-        verdict = review_scan(run, plan["project"], pk["base_sha"])
-        original = plan["prompt"]
-        plan["prompt"] = original + "SECRET_SCAN=" + verdict + "\n"
-        if plan["via"] == "arg":
-            if len(plan["prompt"].encode("utf-8")) > MAX_ARG:
-                fail("the prompt with the secret scan verdict is too long for an argument; use a runtime whose dispatch.prompt.via is stdin or file")
-            plan["argv"] = [arg.replace(original, plan["prompt"]) for arg in plan["argv"]]
     write_prompt(run, plan["prompt_file"], plan["prompt"])
     clear_stale_finals(run)
     argv = [plan["exe"]] + plan["argv"][1:]
@@ -3283,7 +3291,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     waited0 = home.get("lock_wait_s", 0.0) if home else 0.0
     begun = dict(head, started=PE.now(started), outcome="running", runner=os.getpid(), runner_start=LN.token(os.getpid()) or "", member=None, lock_wait_s=round(waited0, 2))
     if pk:
-        begun["secret_scan"] = verdict
+        begun["secret_scan"] = pk["secret_scan"]
     if plan.get("member_skills"):
         begun["member_skills"] = plan["member_skills"]
     checkout = (plan.get("prepared") or {}).get("checkout_skills")

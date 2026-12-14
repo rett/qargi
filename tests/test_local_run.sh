@@ -1321,11 +1321,12 @@ setprov codexro; prep "$T/r" pk1 review; task
 BSHA=$(git -C "$T/r" rev-parse main)
 out=$($DA local run "$RUN" --effort low 2>&1); rc=$?
 scan=$(jq -r .secret_scan "$RUN/dispatch.json")
-{ [ "$scan" = "secret-scan pass 0 commits, 0 allowed" ] && jq -e --arg line "SECRET_SCAN=$scan" '.stdin | split("## Recorded by qargi for this run") | last | split("\n") | index($line) != null' "$T/review-prompts" >/dev/null; } \
+{ [ "$scan" = "secret-scan pass 0 commits, 0 allowed" ] && grep -Fxq "SECRET_SCAN=$scan" <<<"$out" && jq -e --arg line "SECRET_SCAN=$scan" '.stdin | split("## Recorded by qargi for this run") | last | split("\n") | index($line) != null' "$T/review-prompts" >/dev/null; } \
   && ok "the no-write reviewer gets the recorded range verdict in the prompt" || no "review scan: $scan"
 { [ "$rc" = 0 ] && cmp -s tests/providers/codex/final-message.md "$OUT/report.md" && grep -q "^MANIFEST=$OUT/manifest.json (written by the lead: status DONE" <<<"$out" \
   && [ "$(jq -r .manifest.state "$RUN/dispatch.json")" = written ]; } && ok "e2e: a read-only codex run (the stub) returns its report as OUT/report.md and the lead writes OUT/manifest.json" || no "e2e run: rc=$rc $out"
-jq -e --arg b "$BSHA" --arg id "${RUN##*/}" '.status == "DONE" and .commits == [] and .gates == [] and .done.exit_code == null and .touched_paths == [] and .scope == []
+jq -e --arg b "$BSHA" --arg id "${RUN##*/}" --arg scan "$scan" '.status == "DONE" and .commits == [] and .done.exit_code == null and .touched_paths == [] and .scope == []
+  and .gates == [{name:"secret-scan",command:("qargi secret-scan --project rproj --range " + $b + "..HEAD"),result:"pass",exit_code:0,verdict_line:$scan}]
   and .base == {branch: "main", sha: $b} and .artifacts == [{path: "report.md", kind: "report"}] and (has("verdict") | not)
   and .run.id == $id and .run.role == "review" and .run.runtime == "codexro" and .run.class == "read-only" and .run.model == "gpt-6.1-sol"
   and .run.effort == "low" and .run.effort_native == "low" and .run.outcome == "ok" and .run.exit == 0 and .run.packaged_by == "qargi local run"' "$OUT/manifest.json" >/dev/null \
@@ -1340,13 +1341,26 @@ out=$($DA local clean "$RUN" 2>&1); rc=$?
 # a rerun that returns no report leaves neither the report nor the lead's manifest of the earlier run as this run's
 prep "$T/r" pk2 review; task
 mkdir -p "$QARGI_CONF/secret-scan"
+cp "$T/review-prompts" "$T/prompts.before"
+state="$QARGI_STATE/attempts/${RUN##*/}/state.json"
+cp "$state" "$T/state.before"
 printf 'malformed\n' > "$QARGI_CONF/secret-scan/rproj.allow"
-out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 0 ] && [ -f "$OUT/manifest.json" ] || no "pk2 first run: rc=$rc $out"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q '^secret-scan fail: allowlist:' <<<"$out" && cmp -s "$state" "$T/state.before" \
+  && cmp -s "$T/review-prompts" "$T/prompts.before" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/manifest.json" ] && [ ! -e "$OUT/transcript" ]; } \
+  && ok "a failed scan starts no reviewer and consumes no attempt" || no "failed review scan: rc=$rc $out"
 rm -f "$QARGI_CONF/secret-scan/rproj.allow"
-scan=$(jq -r .secret_scan "$RUN/dispatch.json")
-{ [[ $scan == "secret-scan fail: allowlist:"* ]] && tail -1 "$T/review-prompts" | jq -e --arg line "SECRET_SCAN=$scan" '.stdin | split("\n") | index($line) != null' >/dev/null; } \
-  && ok "a scan that cannot run is recorded and given to the reviewer" || no "failed review scan: $scan"
+out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 0 ] && [ -f "$OUT/manifest.json" ] || no "pk2 first run: rc=$rc $out"
+sha256sum "$state" "$T/review-prompts" "$RUN/dispatch.json" "$OUT/report.md" "$OUT/manifest.json" > "$T/before.retry"
+printf 'malformed\n' > "$QARGI_CONF/secret-scan/rproj.allow"
+out=$($DA local run "$RUN" --again 2>&1); rc=$?
+rm -f "$QARGI_CONF/secret-scan/rproj.allow"
+{ [ "$rc" = 1 ] && grep -q '^secret-scan fail: allowlist:' <<<"$out" && sha256sum -c --status "$T/before.retry"; } \
+  && ok "a failed scan on retry preserves the previous attempt" || no "failed scan retry: rc=$rc $out"
+cp "$RUN/dispatch.json" "$T/passed.dispatch"
+jq '.secret_scan="secret-scan fail: nothing was scanned"' "$T/passed.dispatch" > "$RUN/dispatch.json"
 out=$($DA review check "$OUT" --lead 2>&1); rc=$?
+cp "$T/passed.dispatch" "$RUN/dispatch.json"
 { [ "$rc" = 1 ] && grep -q 'secret scan recorded in dispatch.json did not pass' <<<"$out"; } \
   && ok "review check refuses a claimed pass over a recorded failure" || no "review check on failed scan: rc=$rc $out"
 : > "$T/stub-final"
