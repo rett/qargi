@@ -85,6 +85,13 @@ out=$($REL assets 0.1.0 2>&1); rc=$?
 echo stray > "$AW/stray"; setans '.release.assets_command="bash build.sh \"$QARGI_RELEASE_VERSION\""'
 out=$($REL assets 0.1.0 --recreate 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "^running: bash -c bash build.sh" <<<"$out" && [ ! -e "$AW/stray" ] && [ -f "$AW/dist/app-0.1.0.tar" ] && ok "--recreate starts again from the tag (a command line runs by bash -c)" || no "recreate: rc=$rc $out"
+# with release.sign the next step is the signature: here or by --request, and with owner.signing request only the request, then --signature FILE
+setans '.release.assets=["dist/*"] | .release.sign={}'
+out=$($REL assets 0.1.0 --recreate 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "^next: qargi release sign 0.1.0   (signs relas-0.1.0.SHA256SUMS, .*, here or by --request; then qargi release publish 0.1.0)" <<<"$out" && ok "assets, with release.sign: the next step is signing, here or by --request" || no "assets sign hint: rc=$rc $out"
+setans '.owner.signing = "request"'; out=$($REL assets 0.1.0 --recreate 2>&1); rc=$?; setans 'del(.owner.signing) | del(.release.sign) | del(.release.assets)'
+[ $rc = 0 ] && grep -q "^next: qargi release sign 0.1.0 --request   (writes the request for the signature of relas-0.1.0.SHA256SUMS, .*; then --signature FILE, then qargi release publish 0.1.0)" <<<"$out" \
+  && ok "assets, with owner.signing request: the next step is the request, then --signature FILE (not signing here)" || no "assets sign hint under request: rc=$rc $out"
 # a failing command leaves the worktree to look at and no record
 setans '.release.assets_command=["bash","-c","exit 3"]'
 AW2=$(realpath -m "$T/s")/release-assets/relas-0.2.0

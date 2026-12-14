@@ -429,8 +429,15 @@ sign_configured() { jq -e '(.release // {}) | has("sign")' "$af" >/dev/null 2>&1
 # here (release sign-tag --key, release sign with release.sign.key) is refused (sign-on-host-off, exit 1) before any key file, terminal or tool is touched. Absent: no
 # effect. Called only where the way is a key on this host; --request and --signature FILE never reach it
 sign_on_host_gate() {
-  [ "$(jq -r '.owner.signing // empty' "$af" 2>/dev/null)" = request ] || return 0
+  sign_on_host_off || return 0
   refuse sign-on-host-off verb="release $verb"
+}
+# sign_on_host_off: owner.signing is request. The hints (ts_awaiting, ts_status, the plans of finish, the usage error of sign-tag) then offer no key that signs
+# here, only --request and then --signature FILE
+sign_on_host_off() { [ "$(jq -r '.owner.signing // empty' "$af" 2>/dev/null)" = request ]; }
+# ts_sign_cmd HOT -> the command that signs the tag of VERSION, as a hint (HOT is " --hotfix" or empty): --key FILE; with owner.signing request, the request and then its signature
+ts_sign_cmd() {
+  if sign_on_host_off; then echo "qargi release sign-tag $VER$1 --request, then --signature FILE"; else echo "qargi release sign-tag $VER$1 --key FILE"; fi
 }
 # The release files are signed as one checksum list, LISTNAME (lib/release_sign.py list_text), in the asset worktree (else the repository); the open request of
 # its signature made elsewhere is recorded in LISTREQ, and its files are written in LISTREQDIR (release sign --request)
@@ -2139,7 +2146,8 @@ ts_reqdir() { printf '%s/sign-requests/%s-%s-tag\n' "$DA_STATE" "$PROJ" "$VER"; 
 ts_request_drop() { [ ! -e "$(ts_reqdir)" ] || rm -rf -- "$(ts_reqdir)" || echo "qargi: warning: could not remove the signature request $(ts_reqdir)" >&2; }
 ts_awaiting() { # -> exit 4: prepared, the owner's signature is awaited
   echo "finish of $KIND $VER of $PROJ is prepared and awaits the owner's signature (release.tag_sign): the merges are held under refs/qargi/pending/$VER/ (master ${nm:0:12}, $second ${ns:0:12}); master, $second and $BR are not moved, and nothing is tagged or pushed"
-  echo "next: the owner, at their own terminal: qargi release sign-tag $VER${HOTFIX:+ --hotfix} --key FILE; or, signed on the owner's signing machine: qargi release sign-tag $VER${HOTFIX:+ --hotfix} --request, then --signature FILE; then qargi release finish $VER${HOTFIX:+ --hotfix} shows the plan of the push, which takes its own token and the owner's words"
+  if sign_on_host_off; then echo "next: the owner, signed on the owner's signing machine (owner.signing is request): $(ts_sign_cmd "${HOTFIX:+ --hotfix}"); then qargi release finish $VER${HOTFIX:+ --hotfix} shows the plan of the push, which takes its own token and the owner's words"
+  else echo "next: the owner, at their own terminal: qargi release sign-tag $VER${HOTFIX:+ --hotfix} --key FILE; or, signed on the owner's signing machine: qargi release sign-tag $VER${HOTFIX:+ --hotfix} --request, then --signature FILE; then qargi release finish $VER${HOTFIX:+ --hotfix} shows the plan of the push, which takes its own token and the owner's words"; fi
   exit 4
 }
 # ts_prepare -> the end of an approved finish with release.tag_sign (called where the unsigned finish writes its record and tag): the record in state prepared, then the
@@ -2523,7 +2531,7 @@ ts_status() {
   ts_held
   hot=''; [ "$TS_HELDKIND" != hotfix ] || hot=' --hotfix'
   case $TS_HELD in
-    prepared) echo "tag_sign: prepared: the finish of $VER awaits the owner's signature; the merges are held under refs/qargi/pending/$VER/ and nothing is tagged, moved or pushed. Next: the owner runs qargi release sign-tag $VER$hot --key FILE, or signs a request on their signing machine (qargi release sign-tag $VER$hot --request, then --signature FILE)"
+    prepared) echo "tag_sign: prepared: the finish of $VER awaits the owner's signature; the merges are held under refs/qargi/pending/$VER/ and nothing is tagged, moved or pushed. Next: $(if sign_on_host_off; then echo "the owner signs a request on their signing machine ($(ts_sign_cmd "$hot"))"; else echo "the owner runs qargi release sign-tag $VER$hot --key FILE, or signs a request on their signing machine (qargi release sign-tag $VER$hot --request, then --signature FILE)"; fi)"
               ts_status_request; return 0;;
     signed) echo "tag_sign: signed, not pushed: the owner's tag object $(jq -r '.refs[2].new // empty' "$TS_HELDREC" 2>/dev/null) of $VER is made here; master, the second target and the tag have not reached origin. Next: qargi release finish $VER$hot (the plan of the push)"; return 0;;
     push-attempted) echo "tag_sign: push attempted: the atomic push of $VER was sent and its outcome is not known here; master and the second target have not moved here. Next: qargi release finish $VER$hot asks the push address first"; return 0;;
@@ -2602,7 +2610,7 @@ case $verb in
       echo "   the push and finish steps push to origin at $pushshow (its push addresses, exactly: the approval records them, and a step is refused if a push to origin goes elsewhere when it runs)"
     else echo "$n. push: not in this cut: the repository has no origin remote, so no CI runs; finish then needs a passing local whole-suite run at the head (qargi release verify $VER${HOTFIX:+ --hotfix})"; fi
     n=3
-    echo "$n. finish: merge $BR into master with --no-ff (master is at ${msha:0:7}), tag $VER on that merge commit, merge the tag commit into $second with --no-ff$([ -n "$KEEP" ] && echo ", keep $BR" || echo ", delete $BR")$([ -n "$haspush" ] && echo ", then push master, $second and the tag together (all or none). THIS IS THE PUSH AND TAG GATE" || echo ". Nothing is pushed: the repository has no origin. THIS IS THE TAG GATE"): the approval words you give record that you released it.$([ -z "$TS_ON" ] || echo " release.tag_sign: the cut's approval covers finish up to its preparation (the merges held under refs/qargi/pending/$VER/, nothing moved, exit 4); the owner then signs the tag (qargi release sign-tag $VER${HOTFIX:+ --hotfix} --key FILE), and the push of the signed tag takes the plan finish shows then, its own token and the owner's words, which this approval does not cover.") $([ -n "$haspush" ] && echo "Needs the pull request's checks passed (a failing or pending check is refused; --ignore-checks \"...\" at the call, in your own words, is recorded) and the branch still at the head that was pushed." || echo "Needs a passing local whole-suite run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}) and the branch still at that head.")$(! has_answer finish_check || echo " release.finish_check runs in a copy of the branch first, before anything is merged, tagged or pushed (a non-zero exit refuses): $(answer_text finish_check).")"
+    echo "$n. finish: merge $BR into master with --no-ff (master is at ${msha:0:7}), tag $VER on that merge commit, merge the tag commit into $second with --no-ff$([ -n "$KEEP" ] && echo ", keep $BR" || echo ", delete $BR")$([ -n "$haspush" ] && echo ", then push master, $second and the tag together (all or none). THIS IS THE PUSH AND TAG GATE" || echo ". Nothing is pushed: the repository has no origin. THIS IS THE TAG GATE"): the approval words you give record that you released it.$([ -z "$TS_ON" ] || echo " release.tag_sign: the cut's approval covers finish up to its preparation (the merges held under refs/qargi/pending/$VER/, nothing moved, exit 4); the owner then signs the tag $(if sign_on_host_off; then echo "on their signing machine ($(ts_sign_cmd "${HOTFIX:+ --hotfix}"))"; else echo "($(ts_sign_cmd "${HOTFIX:+ --hotfix}"))"; fi), and the push of the signed tag takes the plan finish shows then, its own token and the owner's words, which this approval does not cover.") $([ -n "$haspush" ] && echo "Needs the pull request's checks passed (a failing or pending check is refused; --ignore-checks \"...\" at the call, in your own words, is recorded) and the branch still at the head that was pushed." || echo "Needs a passing local whole-suite run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}) and the branch still at that head.")$(! has_answer finish_check || echo " release.finish_check runs in a copy of the branch first, before anything is merged, tagged or pushed (a non-zero exit refuses): $(answer_text finish_check).")"
     echo "   merge into: master, then the tag into $second; push: $([ -n "$haspush" ] && echo "yes, to origin/master, origin/$second and the tag $VER" || echo "no, master and $second stay local (no origin)")"
     if [ -n "$site" ]; then
       if [ -n "$haspush" ]; then
@@ -2973,7 +2981,7 @@ case $verb in
     if g remote get-url origin >/dev/null 2>&1; then echo "push: yes, to origin/master, origin/$second and the tag $VER (all or none)"; else echo "push: no, master and $second stay local (the repository has no origin)"; fi
     echo "finish $KIND $VER of $PROJ: merge $BR into master with --no-ff, tag $VER on it, merge tag $VER (the master merge commit) into $second with --no-ff${KEEP:+, keep $BR}$([ -n "$KEEP" ] || echo ", delete $BR")$(! g remote get-url origin >/dev/null 2>&1 || echo ", push master, $second and the tag together (all or none)")"
     [ -z "$pdest" ] || echo "push addresses: $SD_SHOW (the approval covers these; the push, and the deletion of origin/$BR, are refused if a push to origin goes elsewhere when they are made)"
-    [ -z "$TS_ON" ] || echo "tag: signed by the owner (release.tag_sign, principal $TS_PRINCIPAL, application $TS_APP): applying this plan builds the merges, holds them under refs/qargi/pending/$VER/ and stops (exit 4) before anything is tagged, moved or pushed; the owner signs the tag at their own terminal (qargi release sign-tag $VER${HOTFIX:+ --hotfix} --key FILE), and finish then shows the plan of the push, which needs its own token and the owner's words: this token does not cover the push"
+    [ -z "$TS_ON" ] || echo "tag: signed by the owner (release.tag_sign, principal $TS_PRINCIPAL, application $TS_APP): applying this plan builds the merges, holds them under refs/qargi/pending/$VER/ and stops (exit 4) before anything is tagged, moved or pushed; the owner signs the tag $(if sign_on_host_off; then echo "on their signing machine"; else echo "at their own terminal"; fi) ($(ts_sign_cmd "${HOTFIX:+ --hotfix}")), and finish then shows the plan of the push, which needs its own token and the owner's words: this token does not cover the push"
     # the commits the lead made with git on the branch (a fix, the entries of a hotfix), which the deletion takes into the journal (journal_reach): how
     # many, and from where to where. For origin's branch when it is at the head that is released, as the apply requires (a push by hand is counted there)
     if [ -z "$KEEP" ]; then
@@ -3114,7 +3122,10 @@ case $verb in
     # the owner signs the tag of a prepared finish (ts_sign): only at the owner's own terminal, never in a member run or a nested call (exit 2)
     python3 -I "$RS" lead-only sign-tag || exit $?
     [ -n "$TS_ON" ] || { echo "qargi: release.tag_sign is not true for $PROJ: its release tags are made by release finish, not signed by the owner (the owner answers release.tag_sign, owner.principal and owner.application turn it on)" >&2; exit 2; }
-    [ -n "$SIGNKEY$SIGREQ$SIGFILE" ] || usage_die "release sign-tag needs --key FILE: the owner's private key file (a security key's handle file or a passphrase-encrypted software key), to sign here; or --request, to write the request the owner signs on their signing machine, then --signature FILE, to take that signature in"
+    if [ -z "$SIGNKEY$SIGREQ$SIGFILE" ]; then
+      if sign_on_host_off; then usage_die "release sign-tag needs --request, to write the request the owner signs on their signing machine, then --signature FILE, to take that signature in (owner.signing is request: no key signs on this host)"; fi
+      usage_die "release sign-tag needs --key FILE: the owner's private key file (a security key's handle file or a passphrase-encrypted software key), to sign here; or --request, to write the request the owner signs on their signing machine, then --signature FILE, to take that signature in"
+    fi
     SIGN_WAY=key; [ -z "$SIGREQ" ] || SIGN_WAY=request; [ -z "$SIGFILE_SET" ] || SIGN_WAY=signature
     [ "$SIGN_WAY" != key ] || sign_on_host_gate
     case $SIGNKEY in ''|/*) ;; *) SIGNKEY=$PWD/$SIGNKEY;; esac
@@ -3187,7 +3198,8 @@ case $verb in
     made=$( { git -C "$ASSETWT" ls-files --others; git -C "$ASSETWT" ls-files --modified; } | sort -u)
     echo "the release files are in $ASSETWT ($(printf '%s' "$made" | grep -c . || true) file(s) made or changed by the command):"
     printf '%s\n' "$made" | head -n 30 | sed -e '/^$/d' -e 's/^/  /'
-    if sign_configured; then echo "next: qargi release sign $VER   (signs $LISTNAME, the list of the files of release.assets in this worktree, here or by --request; then qargi release publish $VER)"
+    if sign_configured && sign_on_host_off; then echo "next: qargi release sign $VER --request   (writes the request for the signature of $LISTNAME, the list of the files of release.assets in this worktree; then --signature FILE, then qargi release publish $VER)"
+    elif sign_configured; then echo "next: qargi release sign $VER   (signs $LISTNAME, the list of the files of release.assets in this worktree, here or by --request; then qargi release publish $VER)"
     else echo "next: qargi release publish $VER   (release.assets and --asset FILE or --asset-dir DIR name the files; relative names are taken in this worktree)"; fi;;
   sign)
     # the release files are signed as one list, LISTNAME (lib/release_sign.py list_text: the tag object, its commit, and the name and sha256 of every
