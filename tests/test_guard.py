@@ -10387,6 +10387,30 @@ class LeadScriptsDirect(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
 
+class LeadStateIsTheLeads(HookCase):
+    """`qargi lead state export` writes the lead's state and its handoff note into a bundle, `import` takes one into the lead's configuration, state and
+    repository (from a plan and the owner's words): both are the lead's. lib/lead.sh and lib/lead_state.py, the scripts behind them, are judged as the verb,
+    and a verb a variable builds after `qargi lead` is refused. `lead migrate-check`, `usage` and `compact-check` only read and stay open."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_export_and_import_are_refused_and_the_reads_stay_open(self):
+        bad = ("qargi lead state export --out /tmp/b --project p", "qargi lead state import /tmp/b", "qargi lead state import /tmp/b --plan 0123456789ab --approved go",
+               "qargi lead state", "bash -c 'qargi lead state import /tmp/b'", "qargi lead $V", "qargi lead state $V /tmp/b",
+               "bash lib/lead.sh state import /tmp/b", "/opt/q/lib/lead.sh state export --out /tmp/b", "echo x | xargs bash lib/lead.sh state import",
+               "python3 lib/lead_state.py import /tmp/b --state s --conf c", "python3 -I /opt/q/lib/lead_state.py export --state s --conf c --project p --out /tmp/b",
+               "cd lib && python3 lead_state.py import /tmp/b", "python3 lib/lead_state.py $V", "echo x | xargs python3 lib/lead_state.py")
+        for c in bad:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-lead-verb]", r.stderr, c)
+        for c in ("qargi lead migrate-check", "qargi lead migrate-check --project p --json", "qargi lead usage", "qargi lead compact-check",
+                  "python3 lib/lead_state.py migrate-check --state s --conf c --project p", "bash lib/lead.sh migrate-check --project p",
+                  "cat lib/lead_state.py", "grep -n import lib/lead_state.py"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
 class ParameterSubscripts(HookCase):
     """key_named reads a name the line makes unknown (read, mapfile, an array or a substitution assigned on the line, a sourced file) as ${-NAME...}, a word
     no environment expands; PARAM_HEAD, which tells a parameter's subscript and operator from a glob, did not read that mark, so the [0] or [@] of

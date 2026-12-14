@@ -558,6 +558,9 @@ SCRIPTS, OWN_ONLY = SCRIPTS + ("gate.py", "gate_merge.py"), OWN_ONLY + ("gate.py
 # use ledger and grant_cond.py the conditions of a use: the last two are refused in any use, by name whether the file exists yet or not; a project may have files of
 # those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("grant.sh", "grant.py", "grant_ledger.py", "grant_cond.py"), OWN_ONLY + ("grant.sh", "grant.py", "grant_ledger.py", "grant_cond.py")
+# lead.sh is qargi lead and lead_state.py the script behind lead state export|import and lead migrate-check (read as AREA VERB: state is the lead's, usage,
+# compact-check and migrate-check only read); refused by name whether the file exists yet or not
+SCRIPTS = SCRIPTS + ("lead.sh", "lead_state.py")
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
@@ -632,7 +635,7 @@ MEDIUM_READ = ("", "list", "show", "check", "lint")           # the medium verbs
 CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
 ARTIFACT_READ = ("", "check")                                 # the artifact verb open to a member (lib/artifact.py reads no store in a member's run); import, show, list and any verb added later are the lead's
 GATE_READ = ("", "check")                                     # the gate verb open to a member (lib/gate.py check reads a ledger key and writes nothing); run, merge, gc-subjects, key and any verb added later are the lead's
-BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact", "grant"}
+BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact", "grant", "lead"}
 GRANT_READ = ("", "list", "show", "verify")                   # the grant verbs open to a member (they read a grant or the record file given them and write nothing); issue, sub, revoke, review, export, import, uses, key init and draft, and any verb added later, are the lead's
 GRANT_FLAG = "--grant"                                        # the option that uses a grant in place of the owner's words: refused in any qargi verb, also abbreviated (--gra) or with a value
 ONLINE ="--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
@@ -7575,9 +7578,19 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
             if words[:1] in (["apply"], ["plan-init"], ["plan-move"], ["plan"]) else None
     if name in ("memory.sh", "tierwrite.sh"):
         words = ["memory"] + words
+    if name == "lead.sh":                                # qargi lead VERB runs lib/lead.sh VERB
+        words = ["lead"] + words
+    if name == "lead_state.py":                          # lead state export|import and lead migrate-check run lib/lead_state.py VERB: any use but migrate-check is lead state
+        words = ["lead", "migrate-check"] if words[:1] == ["migrate-check"] and not via_xargs else ["lead", "state"] + words
     if name == "review.sh":                              # qargi review VERB runs lib/review.sh VERB: apply, save and widen are the lead's, check is open
         words = ["review"] + words
     area, verb = (words + ["", ""])[:2]
+    if area == "lead" and verb == "state":
+        # export writes the lead's state, its records and its handoff note into a bundle, which a member never holds; import takes a bundle into the lead's
+        # configuration, state and repository, from a plan, a token and the owner's words
+        return OwnReason("qargi lead state %s is the lead's (export writes the lead's state and its handoff note into a bundle, import takes a bundle into the lead's "
+                         "configuration, state and repository from a plan and the owner's words); qargi lead migrate-check only reads and is allowed; report in your task "
+                         "output what you need moved" % ((words + ["", "", ""])[2] or "(no verb)"))
     if area == "ref":
         return OwnReason("qargi ref %s writes the lead's ref journal, which local verify trusts (record --rewrite also moves a branch of the lead's repository), and is the lead's to run; "
                          "report in your task output a branch you think should be rewritten or noted" % (verb or "(no verb)"))
