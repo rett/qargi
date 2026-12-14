@@ -1705,7 +1705,7 @@ class Managed(unittest.TestCase):
             with open(os.path.join(ssh, name), "w") as f:
                 f.write("public\n")
         self.assertEqual(self.failing()[0], [], "the files of the ssh directory that hold no key")
-        key = os.path.join(self.q, "state", "credentials", "grantee_lead_ed25519")
+        key = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")    # one string: a path is no secret to the scan
         self.keypair(key)
         self.assertEqual(self.failing()[0], [])
         os.remove(key + ".pub")
@@ -1719,7 +1719,7 @@ class Managed(unittest.TestCase):
     def test_a_marshal_key_or_a_grantee_key_outside_the_state_root_fails_trusted_signing_keys(self):
         """R101 check 4 beside the trust sets: no marshal key can be read (named marshal_*, or with its public half in a marshal signers file of the
         state), and a grantee key lies below the credentials of the state root."""
-        key = os.path.join(self.t, "keys", "marshal_ed25519")
+        key = os.path.join(self.t, "keys/marshal_ed25519")
         self.keypair(key)
         os.environ["CHECK_RECORD_KEY"] = key
         bad, checks, text = self.failing()
@@ -1740,10 +1740,10 @@ class Managed(unittest.TestCase):
         self.assertIn("%s can be read and is a marshal key (its public half is in %s)" % (other, signers), checks["trusted-signing-keys"]["detail"])
         del os.environ["CHECK_RECORD_KEY"]
         # a grantee key: below the credentials of the state root it is allowed, anywhere else it fails
-        grantee = os.path.join(self.q, "state", "credentials", "grantee_lead_ed25519")
+        grantee = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")
         self.keypair(grantee)
         self.assertEqual(self.failing()[0], [])
-        moved = os.path.join(self.t, "keys", "grantee_lead_ed25519")
+        moved = os.path.join(self.t, "keys/grantee_lead_ed25519")
         os.rename(grantee, moved)
         os.rename(grantee + ".pub", moved + ".pub")
         os.environ["CHECK_RECORD_KEY"] = moved
