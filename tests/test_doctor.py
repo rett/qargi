@@ -1816,7 +1816,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], [])
 
     def test_the_gpg_agent_of_another_home_fails_agent_sockets(self):
-        """N7: the gpg agent of a home other than ~/.gnupg has its sockets in /run/user/UID/gnupg/d.HASH/: each is an agent socket, and its ssh
+        """N7: the gpg agent of a home other than ~/.gnupg has its sockets in gnupg/d.HASH/ of the user's run directory: each is an agent socket, and its ssh
         socket is asked for its keys."""
         d = os.path.join(self.sys, "run", "user", "1000", "gnupg", "d.k4x8yz")
         os.makedirs(d)
