@@ -740,7 +740,7 @@ class LeadStateExample(unittest.TestCase):
         for s in rec["steps"]:
             s.update(done=True, at="2026-01-02T03:05:00Z")
         rec["import"] = {"bundle": "c" * 64, "started": "2026-01-02T03:04:59Z", "finished": "2026-01-02T03:05:00Z",
-                         "plans": [{"token": "0123456789ab", "at": "2026-01-02T03:04:59Z"}], "kept": ["/seat/conf/packs/skills/s1/SKILL.md"],
+                         "plans": [{"token": "0" * 12, "at": "2026-01-02T03:04:59Z"}], "kept": ["/seat/conf/packs/skills/s1/SKILL.md"],
                          "withheld": [{"what": "state/marshal/demo.signers", "why": "the trusted signers are the owner's"}]}
         self.assertEqual(ls_rules(rec), set())
         rec["import"]["finished"] = None
