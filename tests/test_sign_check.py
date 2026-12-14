@@ -12,7 +12,8 @@ and runs the checker as a separate process.
                  tagger time over 72 hours old or ahead of the clock, a request created ahead of the clock;
                  not checkable (exit 3) with no remote release branch or master, or a remote that cannot be cloned; sha256 repositories;
                  a request directory that holds anything but the payload, its request and a .sig fails; every git runs in the checker's
-                 own temporary directory (a git first on PATH records where), relative paths of the caller still work
+                 own temporary directory (a git first on PATH records where), relative paths of the caller still work; a commit
+                 message over 20 lines is shown to line 20 and then `... N more lines`
   files          the release file list against the remote's release tag: pass, the tag's signature verified with a signers file
                  (--signers) or refused with another one, NOT VERIFIED and a warning without one, the principal given by --principal or
                  the one the signers file lists (never the request's; more than one is a usage error), `sign` needing --signers, the list compared with a checksum list made elsewhere (--compare: same, only
@@ -223,6 +224,21 @@ class Tag(Base):
         self.expect(self.check(d, p.remote, "--branch", "release/1.0"), 1, "the request names the release branch rel-1.0, not release/1.0 (--branch)")
         d = put(self.dir(), payload, fields)
         self.expect(self.check(d, p.remote, "--branch", "rel-1.0"), 1, "the request names the release branch release/1.0, not rel-1.0 (--branch)")
+
+    def test_a_long_message_ends_with_how_many_lines_are_not_shown(self):
+        p = self.same
+        tree = g(p.work, "rev-parse", p.nm + "^{tree}")
+        for count, tail in ((25, "           ... 5 more lines\n"), (20, None)):
+            text = "".join("line %d of the message\n" % n for n in range(1, count + 1))
+            oid = g(p.work, "commit-tree", tree, "-p", p.m0, "-p", p.h, input=text.encode())
+            payload, fields = p.tag_fields(target=oid)
+            out = self.expect(self.check(put(self.dir(), payload, fields), p.remote), 0, "PASS", "message    line 1 of the message\n",
+                              "           line 20 of the message\n")
+            self.assertNotIn("line 21 of the message", out)
+            if tail:
+                self.assertIn("           line 20 of the message\n" + tail, out)
+            else:
+                self.assertNotIn("more lines", out)
 
     def test_push_to_equal_to_the_remote_has_no_note(self):
         payload, fields = self.same.tag_fields()

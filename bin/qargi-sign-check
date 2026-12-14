@@ -170,7 +170,7 @@ def check_tag(req, payload, url, branch):
         fail("the request names the release branch %s, not %s%s" % (req["release-branch"], want, " (--branch)" if branch else ", the branch of %s %s "
              "(if the project names its release branches otherwise, give it with --branch NAME)" % (req["release-kind"], req["version"])))
     fields, message, tagger, when = target_commit(req, payload)
-    tree, mb, rh = fields[0][2].decode(), req["master-before"], req["release-head"]
+    tree, mb, rh, msg = fields[0][2].decode(), req["master-before"], req["release-head"], message.rstrip(b"\n").split(b"\n")
     with tempfile.TemporaryDirectory(prefix="qargi-sign-check.") as tmp:
         repo = clone(url, tmp, req["object-format"], False)
         for name, key in (("refs/heads/master", "master-before"), ("refs/heads/" + want, "release-head")):
@@ -193,7 +193,7 @@ def check_tag(req, payload, url, branch):
                                  if changed else "identical to the release head of %s (the tree the pull request's checks ran on)" % want))
     rows += ["             " + show(c.replace("\t", " ")) for c in changed]
     rows += ["%-10s %s" % (f[0].decode("ascii", "replace"), show(f[2])) for f in fields[3:]]
-    rows += ["message    " + "\n           ".join(show(x) for x in message.rstrip(b"\n").split(b"\n")[:20]),
+    rows += ["message    " + "\n           ".join([show(x) for x in msg[:20]] + ["... %d more lines" % (len(msg) - 20)] * (len(msg) > 20)),
              "release    %s commits on %s since master %s; what they change:" % (count, want, mb)]
     rows += ["             " + show(s) for s in diffstat]
     rows += ["tagger     %s (%.1f hours ago)" % (show(tagger), (datetime.datetime.now(UTC) - when).total_seconds() / 3600),
