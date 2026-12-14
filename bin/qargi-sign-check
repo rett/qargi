@@ -3,12 +3,8 @@
   qargi-sign-check check DIR --remote URL [--signers FILE] [--compare FILE]       exit 0 pass, 1 fail: do not sign, 2 usage, 3 not checkable
   qargi-sign-check sign DIR --remote URL --key STUB [--signers FILE] [--compare FILE]          check, show, ask, then ssh-keygen -Y sign
   qargi-sign-check inspect FILE.sig                      a signature's key, namespace and flags (touch, PIN), shown and not verified
-DIR holds PAYLOAD and PAYLOAD.request (qargi-sign-request/1; kinds release-tag and release-files) as qargi wrote them. URL is the
-public remote, given by you, never read from the request (its push-to is only shown). The remote is cloned bare into a new temporary
-directory; nothing from it is checked out or run; git reads no replacement objects, and no system or global configuration except for
-the clone (your credentials). `sign` signs a private copy of the very bytes checked, without an agent (SSH_AUTH_SOCK is not passed),
-and writes PAYLOAD.sig into DIR. release-files only: --signers FILE verifies the tag's signature with your allowed signers file;
---compare FILE (a sha256sum list you got elsewhere) shows each name same, differs (a failure) or only here. Standard library only.
+URL is the public remote, given by you, never read from the request (its push-to is only shown). Standard library only.
+What each step checks, and what it does not establish: the page owner-signing-laptop.md of qargi's documentation.
 """
 import argparse, base64, datetime, hashlib, os, pathlib, re, shutil, stat, subprocess, sys, tempfile
 
@@ -41,12 +37,9 @@ NOT_PROVEN = """Not established by this check:
 
 class Stop(Exception):
     pass                                                  # args: (exit code, why)
-
 def fail(why):
     raise Stop(1, why)
-
-def show(value):
-    """VALUE as printable ASCII: every other byte, and the backslash, as \\xNN."""
+def show(value):                                          # VALUE as printable ASCII: every other byte, and the backslash, as \xNN
     b = value if isinstance(value, bytes) else value.encode("utf-8", "replace")
     return "".join(chr(c) if 0x20 <= c <= 0x7E and c != 0x5C else "\\x%02x" % c for c in b)
 
@@ -56,18 +49,13 @@ def read_file(path, what):
     except OSError as e:
         fail("%s %s cannot be read: %s" % (what, show(path), e.strerror))
     with os.fdopen(fd, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            fail("%s %s is not a regular file" % (what, show(path)))
+        stat.S_ISREG(os.fstat(f.fileno()).st_mode) or fail("%s %s is not a regular file" % (what, show(path)))
         data = f.read(MAX_FILE + 1)
-    if len(data) > MAX_FILE:
-        fail("%s is over %d bytes" % (what, MAX_FILE))
-    return data
-
+    return data if len(data) <= MAX_FILE else fail("%s is over %d bytes" % (what, MAX_FILE))
 def text_lines(data, what):
     if not data.isascii() or b"\r" in data or not data.endswith(b"\n"):
         fail("%s is not ASCII text with LF line ends and a final newline" % what)
     return data[:-1].decode("ascii").split("\n")
-
 def parse_request(data):
     lines = text_lines(data, "the request")
     kind = lines[1][5:] if len(lines) > 1 and lines[1].startswith("kind ") else ""
@@ -81,9 +69,8 @@ def parse_request(data):
         if got != name or not re.fullmatch(RULES[name], value):
             fail("request line %d is not `%s VALUE`: %s" % (n, name, show(line[:120])))
         req[name] = value
-    for name, value in FIXED[kind].items():
-        if req[name] != value:
-            fail("the request's %s is %s; kind %s has %s" % (name, req[name], kind, value))
+    for name in [n for n, v in FIXED[kind].items() if req[n] != v]:
+        fail("the request's %s is %s; kind %s has %s" % (name, req[name], kind, FIXED[kind][name]))
     try:
         created, expires = (datetime.datetime.strptime(req[k], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) for k in ("created", "expires"))
     except ValueError:
@@ -93,7 +80,6 @@ def parse_request(data):
     if datetime.datetime.now(UTC) >= expires:
         fail("the request expired at %s: ask for a new one" % req["expires"])
     return req
-
 def load(directory):
     if not os.path.isdir(directory):
         raise Stop(2, "%s is not a directory" % show(directory))
@@ -118,25 +104,21 @@ def git(repo, *args, ok=(0,), net=False):
         err = p.stderr.decode("utf-8", "replace").strip().splitlines() or [""]
         raise Stop(3 if net else 1, "git %s failed (exit %d): %s" % (args[0], p.returncode, show(err[-1])))
     return p
-
 def out(repo, *args):
     return git(repo, *args).stdout.decode("utf-8", "replace").rstrip()
-
 def clone(url, tmp, fmt, tags):
     repo = os.path.join(tmp, "remote.git")
     git(None, "clone", "--bare", "--quiet", *([] if tags else ["--no-tags"]), "--", url, repo, net=True)
     if out(repo, "rev-parse", "--show-object-format") != fmt:
         fail("the remote's object format is not %s, the request's" % fmt)
     return repo
-
 def ref(repo, name):
     found = dict(x.split(" ") for x in out(repo, "for-each-ref", "--format=%(refname) %(objectname)", name).splitlines())
     if name not in found:
         raise Stop(3, "%s is not on the remote" % name)
     return found[name]
 
-def target_commit(req, payload):
-    """The parsed commit the payload's tag names, once the payload, the request and the commit's bytes agree."""
+def target_commit(req, payload):                          # the parsed commit the payload's tag names, once payload, request and commit agree
     fmt, target, version = req["object-format"], req["target"], req["version"].encode()
     if any(len(req[k]) != OID_LEN[fmt] for k in ("target", "master-before", "release-head", "second-before", "second-merge")):
         fail("an object id of the request is not a %s id" % fmt)
@@ -168,7 +150,6 @@ def target_commit(req, payload):
             or not re.fullmatch(b"[0-9a-f]{%d}" % OID_LEN[fmt], fields[0][2]):
         fail("the commit's header is not tree, parent, parent, author, committer (and an encoding): %s" % show(b", ".join(f[0] for f in fields)))
     return fields, message, tagger
-
 def check_tag(req, payload, url):
     fields, message, tagger = target_commit(req, payload)
     tree, mb, rh = fields[0][2].decode(), req["master-before"], req["release-head"]
@@ -189,8 +170,7 @@ def check_tag(req, payload, url):
         changed = out(repo, "diff-tree", "-r", "--no-renames", "--name-status", rh + "^{tree}", merged).splitlines()
         count = out(repo, "rev-list", "--count", mb + ".." + rh)
         diffstat = out(repo, "diff-tree", "-r", "--no-renames", "--stat=120", "--stat-count=40", "--merge-base", mb, rh).splitlines()
-    rows = ["request    %s %s of %s: the tag %s on the commit %s"
-            % tuple(req[k] for k in ("release-kind", "version", "project", "version", "target"))]
+    rows = ["request    %s %s of %s: the tag %s on the commit %s" % tuple(map(req.get, ("release-kind", "version", "project", "version", "target")))]
     rows.append("content    " + ("the clean merge of master and the release head; it differs from the release head in %d paths:"
                                  % len(changed) if changed else "identical to the release head (the tree the pull request's checks ran on)"))
     rows += ["             " + show(c.replace("\t", " ")) for c in changed]
@@ -254,8 +234,7 @@ def check_files(req, payload, url, signers, compare):
         fail("%d files differ from %s" % (verdicts.count("differs"), show(compare)))
     print("The digests are the host's statement about files it built; only a digest compared with one made elsewhere is confirmed.")
 
-def strings(buf, n):
-    """N length-prefixed strings of the SSH wire format from BUF, then the rest of BUF."""
+def strings(buf, n):                                      # N length-prefixed strings of the SSH wire format from BUF, then the rest of BUF
     out = []
     for _ in range(n):
         size = int.from_bytes(buf[:4], "big")
@@ -263,7 +242,6 @@ def strings(buf, n):
             fail("the signature is truncated")
         out, buf = out + [buf[4:4 + size]], buf[4 + size:]
     return out + [buf]
-
 def inspect_lines(data):
     if len(data) > 16 * 1024 or not data.isascii():
         fail("the signature is not an ASCII file of at most 16 KiB")
@@ -284,11 +262,9 @@ def inspect_lines(data):
         rows.append("application %s" % show(strings(key_blob, 3 if key_type == SK[0] else 4)[-2]))
     rows += ["namespace  %s" % show(ns), "hash       %s" % show(hash_alg)]
     rest = strings(sig, 2)[-1]
-    if key_type in SK and len(rest) == 5:
-        rows += ["flags      0x%02x: touch %s, PIN %s" % (rest[0], "yes" if rest[0] & 1 else "no", "yes" if rest[0] & 4 else "no"),
-                 "counter    %d" % int.from_bytes(rest[1:], "big")]
-    else:
-        rows.append("flags      none (%s)" % ("no flags and counter" if key_type in SK else "not a security key: no touch or PIN"))
+    rows += ["flags      0x%02x: touch %s, PIN %s" % (rest[0], "yes" if rest[0] & 1 else "no", "yes" if rest[0] & 4 else "no"),
+             "counter    %d" % int.from_bytes(rest[1:], "big")] if key_type in SK and len(rest) == 5 else \
+        ["flags      none (%s)" % ("no flags and counter" if key_type in SK else "not a security key: no touch or PIN")]
     return rows
 
 def sign(a, req, payload):
@@ -310,7 +286,6 @@ def sign(a, req, payload):
         f.write(sig)
     print("\n".join(inspect_lines(sig) + ["signed: %s; copy it back to the host for --signature" % show(sig_path)]))
     return 0
-
 def main(argv):
     ap = argparse.ArgumentParser(prog="qargi-sign-check", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="verb", required=True)
@@ -339,11 +314,8 @@ def main(argv):
         return 0 if a.verb == "check" else sign(a, req, payload)
     except Stop as e:
         code, why = e.args
-        if code == 2:
-            print("qargi-sign-check: %s" % why, file=sys.stderr)
-        else:
-            print("not checkable: %s\nSigning without this check is trust in the host alone." % why if code == 3 else
-                  "FAIL: %s\ndo not sign" % why)
+        print("qargi-sign-check: %s" % why if code == 2 else "not checkable: %s\nSigning without this check is trust in the host alone." % why
+              if code == 3 else "FAIL: %s\ndo not sign" % why, file=sys.stderr if code == 2 else sys.stdout)
         return code
 
 if __name__ == "__main__":
