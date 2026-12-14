@@ -58,9 +58,10 @@ resolves them.
 
 The answers are written in their portable form:
 
-- a path answer (`repo.path`, `memory.tiers.project|shared|system.path`, `backlog.file`, `backlog.archive`) is stated as `${REPO}`, `${WORK}`
-  or `${QARGI_HOME}` where it names those places; one that names an absolute path outside the three roots is refused
-  (`lead-state-unportable`); a relative one travels as it is;
+- a path answer (`repo.path`, `memory.tiers.project|shared|system|repo.path`, `backlog.file`, `backlog.archive`) is stated as `${REPO}`,
+  `${WORK}` or `${QARGI_HOME}` where it names those places; one an import would refuse is refused (`lead-state-unportable`), by the one
+  rule of both sides (`path_answer_ok`): a `..` component anywhere, an absolute repo tier path, and an absolute path that is not below
+  `QARGI_HOME/memory` or the repository, by its written form and its real path; a relative one travels as it is;
 - any other answer, a command line for one, is the project's own and travels as written (`make -C /dev/null check` included); where it
   names a root, that root becomes its placeholder. `placeholders` lists every string the export wrote a placeholder into, and an import
   expands those and no other, so a literal `${REPO}` the project wrote in a command stays literal. An answer that holds both a root and a

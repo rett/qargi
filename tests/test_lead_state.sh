@@ -12,7 +12,7 @@
 #     the remote asked with git ls-remote and the bundle's prerequisites recorded, read only, repeatable, --json, a secret in a memory note
 #     refused (lead-state-secret, nothing written) while the plan tokens of a cut record and a finish intent are not (by their exact fields),
 #     a remote that cannot be asked said, and its refusals (a directory that is not empty, inside
-#     the repository or the qargi directories, a path answer outside the three roots, a root beside a literal placeholder, a member run);
+#     the repository or the qargi directories, a path answer an import would refuse, a root beside a literal placeholder, a member run);
 #   import: a planned verb: the plan names every signer line, the switch, each link, each approval, seal and acceptance withheld and the answers
 #     held; without --plan nothing is written; the token and the owner's words apply it, with an audit line naming the bundle's digest;
 #     plan-missing and plan-stale; into a second seat every file at its place, the answers pointing at the verified clone, approvals, seals,
@@ -239,6 +239,22 @@ cp "$A/c/projects/app.json" "$T/answers.keep"
 jq '.backlog = {file: "/opt/elsewhere/backlog.md"}' "$T/answers.keep" > "$A/c/projects/app.json"
 run SA "$DA" lead state export --out "$X/unport" --project app; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-unportable ] && grep -q 'backlog/file' "$T/e" && [ ! -e "$X/unport" ] && ok "export: a path answer outside the three roots is refused (lead-state-unportable), no directory made" || no "unportable: rc=$rc $(out)"
+# the import's rule for a path answer (path_answer_ok) applies to the export: what an import would refuse is never written into a bundle
+unport() { # JQ-FILTER WHAT POINTER: the answers changed by the filter ($s the seat, $r its clone) are refused by the export
+  jq --arg s "$A" --arg r "$R" "$1" "$T/answers.keep" > "$A/c/projects/app.json"
+  run SA "$DA" lead state export --out "$X/unport" --project app; rc=$?
+  [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-unportable ] && grep -qF "$3" "$T/e" && [ ! -e "$X/unport" ] \
+    && ok "export: $2 is refused (lead-state-unportable), as an import would" || no "export $2: rc=$rc $(out)"
+}
+unport '.backlog = {archive: "notes/../../x.md"}' "a relative path answer with a .. component" 'backlog/archive'
+unport '.memory = {tiers: {repo: {path: ($r + "/notes")}}}' "an absolute repo tier path" 'memory/tiers/repo/path'
+unport '.memory = {tiers: {shared: {path: ($s + "/s/notes")}}}' "a tier path in the state directory" 'memory/tiers/shared/path'
+unport '.backlog = {file: ($s + "/c/backlog.md")}' "a backlog file in the configuration directory" 'backlog/file'
+jq --arg s "$A" '.memory = {tiers: {project: {path: ($s + "/home/.qargi/memory/projects/app")}}}' "$T/answers.keep" > "$A/c/projects/app.json"
+run SA "$DA" lead state export --out "$X/port" --project app; rc=$?
+[ "$rc" = 0 ] && [ "$(jq -r .memory.tiers.project.path "$X/port/config/projects/app.json")" = '${QARGI_HOME}/memory/projects/app' ] \
+  && ok "export: a tier path below QARGI_HOME/memory travels with its placeholder" || no "export tier path: rc=$rc $(out | tail -3)"
+rm -rf "$X/port"
 jq --arg r "$R" '.notes = ("see " + $r + "/NOTES and ${REPO}")' "$T/answers.keep" > "$A/c/projects/app.json"
 run SA "$DA" lead state export --out "$X/unport" --project app; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-unportable ] && [ ! -e "$X/unport" ] && ok "export: an answer with both a root and a literal placeholder is refused (an import could not tell them apart)" || no "literal beside root: rc=$rc $(out)"

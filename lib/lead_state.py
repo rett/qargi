@@ -25,7 +25,8 @@ file or audit line. The bundle:
                         prerequisites the tips the remote has now (git ls-remote)
 
 Every path in the bundle is relative to one of three named roots, QARGI_HOME, REPO and WORK. A path answer (repo.path, the tier paths,
-backlog.file and backlog.archive) that names an absolute path outside them is refused (lead-state-unportable), and so is any other
+backlog.file and backlog.archive) that an import would refuse (path_answer_ok, the one rule of both sides: a `..` component, an absolute
+repo tier path, an absolute path outside QARGI_HOME/memory and the repository) is refused (lead-state-unportable), and so is any other
 answer that still names a path of this machine (the home directory, the tool); a command answer that names another absolute path
 (/usr/bin/tool, /dev/shm) is copied as it is. The secret scan (lib/secret_scan.py, an empty allowlist) runs over the files of the bundle
 before repo.bundle and the manifest are written: a finding, or a scan that did not run, refuses the export (lead-state-secret). It reads
@@ -756,6 +757,10 @@ class Export:
                 self.left_out(what, why)
         for ptr, s in strings(obj):
             node, key = ptr_walk(obj, ptr)
+            names = tuple(ptr_parts(ptr))
+            if path_rule and names in PATH_KEYS + (REPO_TIER,) and names != ("repo", "path") \
+                    and not path_answer_ok(names, s, self.roots.home, self.repo):
+                self.unportable(ptr, s)                        # the import's rule: a bundle never carries a path answer an import refuses
             if path_rule and path_key(ptr):
                 v = os.path.expanduser(s) if s.startswith("~") else s
                 if not os.path.isabs(v):
@@ -1041,6 +1046,22 @@ class Export:
             print("qargi: note: the remote %s could not be asked: the bundle takes for granted the commits of its remote-tracking refs (manifest left_out)"
                   % (self.remote_name or "(none)"), file=sys.stderr)
         return doc
+
+
+def path_answer_ok(names, v, home, repo):
+    """True when the path answer at NAMES with the value v (placeholders expanded) may travel: no `..` component anywhere; the repo tier's path
+    relative to the repository; any other one relative (to the repository), or absolute below HOME/memory or the repository REPO, by its written
+    form and by its real path (a link out of them does not count). The one rule of both sides: export refuses any other (lead-state-unportable),
+    import refuses it in a bundle (lead-state-entry-refused, answer-path)."""
+    if ".." in v.replace("\\", "/").split("/"):
+        return False
+    p = os.path.expanduser(v) if v.startswith("~") else v
+    if names == REPO_TIER:
+        return not os.path.isabs(p) and not v.startswith("~")
+    if not os.path.isabs(p):
+        return True
+    tops = [os.path.join(home, "memory"), repo]
+    return any(below(os.path.normpath(p), os.path.normpath(t)) for t in tops) and any(below(os.path.realpath(p), os.path.realpath(t)) for t in tops)
 
 
 def untransferable(obj):
@@ -1470,20 +1491,6 @@ class Import:
         return Item(f, t, want, "kept", mode, why="this seat's file differs: kept, never written over")
 
     # -- the plan: what each entry does, decided on what this seat holds now
-    def path_answer_ok(self, names, v):
-        """True when the bundle's path answer v (its placeholders expanded) may be stored on this seat: no `..` component anywhere; the repo tier's path
-        relative to the repository; any other one relative (to the repository), or absolute below QARGI_HOME/memory or the verified repository, by its
-        written form and by its real path (a link out of them does not count)."""
-        if ".." in v.replace("\\", "/").split("/"):
-            return False
-        p = os.path.expanduser(v) if v.startswith("~") else v
-        if names == REPO_TIER:
-            return not os.path.isabs(p) and not v.startswith("~")
-        if not os.path.isabs(p):
-            return True
-        tops = [os.path.join(self.roots.home, "memory"), self.repo]
-        return any(below(os.path.normpath(p), os.path.normpath(t)) for t in tops) and any(below(os.path.realpath(p), os.path.realpath(t)) for t in tops)
-
     def plan_answers(self, f, data, T):
         P = self.project
         t = self.target(f)
@@ -1492,7 +1499,7 @@ class Import:
         dropped = untransferable(doc)                       # the rule export applies: no seat marker (R16), push grant (R101), secret or URL user information
         for names in PATH_KEYS + (REPO_TIER,):
             v = get_in(doc, names)
-            if isinstance(v, str) and names != ("repo", "path") and not self.path_answer_ok(names, v):
+            if isinstance(v, str) and names != ("repo", "path") and not path_answer_ok(names, v, self.roots.home, self.repo):
                 self.entry_refused("%s: %s" % (f["path"], ".".join(names)), "answer-path")
         if not isinstance(doc.get("repo"), dict):
             doc["repo"] = {}
