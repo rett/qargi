@@ -35,7 +35,9 @@ A skill pack holds one `SKILL.md`, the one at its top folder. A client lists a `
 - `qargi packs apply --target` (and `packs render` and `packs load` for a cloud agent) refuse the render and leave the current one as it is;
 - the managed snapshot into a member's private home (`qargi packs member-skills`, `qargi local prepare`, `qargi local run`) refuses and delivers nothing.
 
-A nested skill is a pack of its own: import it separately.
+An existing local render can still expose a nested skill until you replace it. Remove the nested file, seal the corrected pack and apply a fresh render. Import a nested skill separately if you need it.
+
+`qargi packs seed` reviews all shipped packs before storing any of them. It stops at a failing pack and names it. The structured `skill-md-nested` refusal comes from import, update, seal, apply, render and load. Checks and member selection report the paths in their own diagnostics.
 
 ## Explicit project targets
 

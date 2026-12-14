@@ -94,6 +94,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Managed member skills now require a verified `yes` or `partial` skills claim. For an opted-in project whose own runtime lacks that support, prepare and run explain why no snapshot is delivered and `dispatch.json` records the reason.
 - Codex version warnings use the executable selected for dispatch and name its path. Version probes accept a build suffix and stop the process group on timeout. Provider validation rejects a qualification pin that differs from the skills claim.
 - A failed pre-launch secret scan stops a read-only review with exit 1 and consumes no attempt. A pass appears in the run output and report manifest. Review accepts a matching quote in prose and tree verdicts for member-run scans.
+- The `skill-md-nested` catalogue now lists only commands that emit the structured refusal. The local session guide explains when to replace an existing render.
 
 ### Security
 - `qargi feature finish` and `qargi release finish` scan every commit their push sends when origin has no such branch. The range started at the branch here before the merge, while the push creates the branch on origin with its whole history, so on an origin without develop the first finish pushed every commit of develop older than the feature unscanned. The range now starts at the best commit origin has on any ref, asked live (`git ls-remote origin`), and is the whole history of the new tip when origin has none of it or cannot be asked.

@@ -50,6 +50,11 @@ class Tree(unittest.TestCase):
 
 
 class TheCatalogue(unittest.TestCase):
+    def test_nested_skill_sites_only_name_verbs_that_emit_the_structured_refusal(self):
+        sites = real()["codes"]["skill-md-nested"]["sites"]
+        self.assertEqual({v for site in sites for v in site["verbs"]},
+                         {"skill import", "skill update", "skill seal", "packs apply", "packs render", "packs load"})
+
     def test_the_real_catalogue_passes_the_lint(self):
         problems, notes = R.check(ROOT)
         self.assertEqual(problems, [])

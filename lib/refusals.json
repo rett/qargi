@@ -1604,7 +1604,7 @@
       "message": "{verb}: skill pack {name} holds a SKILL.md below its top folder: {paths}",
       "next": {"lead": "remove or rename each SKILL.md the review lists where the pack is made (a nested skill is a pack of its own: import it separately), then import or seal the pack again", "host": "remove or rename each SKILL.md the review lists where the pack is made (a nested skill is a pack of its own: import it separately), then import or seal the pack again"},
       "sites": [
-        {"verbs": ["skill import", "skill update", "skill seal", "skill check", "skill show", "skill lint", "packs check", "packs apply", "packs render", "packs load", "packs member-skills", "local prepare", "local run"], "text": "qargi: refused [skill-md-nested] VERB: skill pack NAME holds a SKILL.md below its top folder: PATHS"}
+        {"verbs": ["skill import", "skill update", "skill seal", "packs apply", "packs render", "packs load"], "text": "qargi: refused [skill-md-nested] VERB: skill pack NAME holds a SKILL.md below its top folder: PATHS"}
       ]
     },
     "medium-invalid": {
