@@ -317,6 +317,38 @@ def type_name(v):
     return None
 
 
+_PATTERNS = {}
+
+
+def pattern_matches(pattern, value):
+    """True when the pattern of a registry file matches the string as JSON Schema reads a pattern (ECMA-262, unanchored, no multiline): a `$`
+    outside a character class ends the string itself. Python's `$` also matches before a final newline, so each such `$` is read as `\\Z`, and
+    "a\\n" never matches ^a$."""
+    rx = _PATTERNS.get(pattern)
+    if rx is None:
+        out, i, cls = [], 0, False
+        while i < len(pattern):
+            c = pattern[i]
+            if c == "\\" and i + 1 < len(pattern):
+                out.append(pattern[i:i + 2])
+                i += 2
+                continue
+            if cls:
+                cls = c != "]"
+            elif c == "[":
+                cls = True
+                if pattern[i + 1:i + 2] == "]":            # a ] right after [ is a member of the class
+                    out.append("[]")
+                    i += 2
+                    continue
+            elif c == "$":
+                c = r"\Z"
+            out.append(c)
+            i += 1
+        rx = _PATTERNS[pattern] = re.compile("".join(out))
+    return rx.search(value) is not None
+
+
 def same(a, b):
     return type(a) is type(b) and a == b
 
@@ -819,7 +851,7 @@ def walk(v, node, defs, path, out, top=False):
         else:
             out.append(Finding("enum-unknown", path, "%s is not one of %s" % (q(v), ", ".join(q(e) for e in node["enum"]))))
         return
-    if "pattern" in node and isinstance(v, str) and not re.search(node["pattern"], v):
+    if "pattern" in node and isinstance(v, str) and not pattern_matches(node["pattern"], v):
         out.append(Finding("pattern-mismatch", path, "%s does not match %s" % (q(v), q(node["pattern"], 80))))
     if isinstance(v, dict):
         props = node.get("properties", {})

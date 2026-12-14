@@ -793,6 +793,13 @@ class LeadStateBroken(unittest.TestCase):
         self.assertEqual(self.broken(lambda d: d["steps"][0].update(at="yesterday")), {"pattern-mismatch"})
         self.assertEqual(self.broken(lambda d: d["source"].update(lead="a lead")), {"pattern-mismatch"})
 
+    def test_a_pattern_is_anchored_at_the_end_of_the_value(self):
+        """A pattern's $ is the end of the value (ECMA-262), not the place before a final newline (Python's re): a trailing newline breaks it."""
+        self.assertEqual(self.broken(lambda d: d.update(project="demo\n")), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d.update(root_commit="3" * 40 + "\n")), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d["files"][0].update(sha256="a" * 64 + "\n")), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d["refs"][0].update(ref="refs/heads/agent/a1\n")), {"pattern-mismatch"})
+
 
 if __name__ == "__main__":
     unittest.main()
