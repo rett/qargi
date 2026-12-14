@@ -27,7 +27,7 @@ scp FILE.sig HOST:DIR/
 
 A project can make this the only way. With the owner answer `owner.signing` set to `request` (a plan token and the owner's words, like the other owner answers), the host refuses signing with a key on the host, for the tag and for the release files, with `sign-on-host-off`, and only `--request` and `--signature FILE` sign; see [Owner keys](owner-keys.md#signing-with-a-key-on-the-host).
 
-Both files of a request are ASCII with LF line ends. The host prints the sha256 of the payload when it writes the request, the checker prints it on the laptop, and `--signature` prints it again; that is a transport check only. A request is open for 72 hours: the checker refuses an expired one, and so does the host.
+Both files of a request are ASCII with LF line ends. The host prints the sha256 of the payload when it writes the request, the checker prints it on the laptop, and `--signature` prints it again; that is a transport check only. A request is open for 72 hours: the checker refuses an expired one, and so does the host. The time the payload itself states, which is signed (the tagger time of a tag, the created time of a list), bounds a signature too: the checker refuses one over 72 hours old or ahead of the laptop's clock, and the host takes a signature in only within 72 hours of it (`sign-request-expired`), whatever the request's `expires` says, since that line is not signed.
 
 ## Prerequisites
 
@@ -66,11 +66,11 @@ The names `-K` writes include the application's suffix (`ssh:qargi-owner` gives 
 
 ## The checker
 
-`qargi-sign-check` is one Python file that uses only the standard library, `git` and `ssh-keygen`. It imports nothing from qargi, never checks out a work tree and never runs anything from the repository: the clone it makes is bare.
+`qargi-sign-check` is one Python file that uses only the standard library, `git` and `ssh-keygen`. It imports nothing from qargi, never checks out a work tree and never runs anything from the repository: the clone it makes is bare, in a new temporary directory, and every `git` and `ssh-keygen` it runs has that directory as its working directory, never one of yours. The request directory holds the payload, its request and, once signed, the `.sig`, and nothing else: the checker refuses a directory that holds any other file or directory, so copy each request into a directory of its own and keep your own files out of it.
 
 ```
-qargi-sign-check check DIR --remote URL [--signers FILE] [--compare FILE]
-qargi-sign-check sign DIR --remote URL --key STUB [--signers FILE] [--compare FILE]
+qargi-sign-check check DIR --remote URL [--branch NAME] [--signers FILE [--principal P]] [--compare FILE]
+qargi-sign-check sign DIR --remote URL --key STUB [--branch NAME] [--signers FILE [--principal P]] [--compare FILE]
 qargi-sign-check inspect FILE.sig
 ```
 
@@ -92,13 +92,13 @@ qargi-sign-check sign DIR --remote URL --key STUB
 
 The checker runs these steps, in order; any failure stops with `FAIL: ...` and `do not sign`:
 
-1. The request parses: exactly the lines of the format, in order, ASCII, bounded lengths, `kind release-tag`, `namespace git`, and a lifetime of at most 72 hours that has not passed.
-2. The payload's sha256 is the request's `payload-sha256`, and the payload is byte for byte `object TARGET`, `type commit`, `tag VERSION`, a tagger line, an empty line and `VERSION`, with TARGET and VERSION of the request. The request cannot describe one thing and the payload another.
+1. The request parses: exactly the lines of the format, in order, ASCII, bounded lengths, `kind release-tag`, `namespace git`, a lifetime of at most 72 hours that has not passed, and a created time not ahead of the laptop's clock (five minutes of slack).
+2. The payload's sha256 is the request's `payload-sha256`, and the payload is byte for byte `object TARGET`, `type commit`, `tag VERSION`, a tagger line, an empty line and `VERSION`, with TARGET and VERSION of the request. The request cannot describe one thing and the payload another. The tagger time is at most 72 hours old and not ahead of the laptop's clock.
 3. The request's `target-commit` (the raw bytes of the merge commit, which is local on the host until the push) hashes to `target`. From here on the bytes of the commit that the tag names are known.
 4. That commit has exactly two parents, `master-before` then `release-head`, and no header but tree, parent, parent, author, committer (and an encoding).
-5. A fresh bare clone of `--remote` into a new temporary directory shows `refs/heads/master` at `master-before` and the release branch at `release-head`.
-6. The commit's tree is the one `git merge-tree --write-tree master-before release-head` computes in that clone. Equal to the tree of the release head, the checker says `content: identical to the release head (the tree the pull request's checks ran on)`, the usual case for a git-flow release. Equal to the clean merge but different from the release head, it lists the paths that differ and you decide. Not equal, or the merge has conflicts, is `FAIL`: a release merge resolved by hand is not signed. Resolve the conflict on the release branch so that the merge is clean, and prepare the finish again.
-7. It prints the commit's author, committer and message (escaped), the number of commits and the diffstat of `master-before..release-head`, the tagger and its age, `expires`, a line that the merge into the second branch (`second`) is not covered by your signature (the push plan on the host covers it), and a closing paragraph of what the check does not establish.
+5. The request's `release-branch` is the branch of its version: `RELEASE-KIND/VERSION` from the request's `release-kind` and `version` (`release/1.2.3`, or `hotfix/1.2.4` for a hotfix). A project whose release branches are named otherwise is checked with `--branch NAME`, the name you give on the laptop; the request is never trusted for it. Any other branch is `FAIL`: the pull request whose checks you read is the one of that branch. A fresh bare clone of `--remote` into a new temporary directory then shows `refs/heads/master` at `master-before` and that branch at `release-head`.
+6. The commit's tree is the one `git merge-tree --write-tree master-before release-head` computes in that clone. Equal to the tree of the release head, the checker says `content: identical to the release head of BRANCH (the tree the pull request's checks ran on)`, the usual case for a git-flow release. Equal to the clean merge but different from the release head, it lists the paths that differ and you decide. Not equal, or the merge has conflicts, is `FAIL`: a release merge resolved by hand is not signed. Resolve the conflict on the release branch so that the merge is clean, and prepare the finish again.
+7. It prints the commit's author, committer and message (escaped; a message over 20 lines ends with `... N more lines`), the number of commits and the diffstat of `master-before..release-head`, the tagger and its age, `expires`, a line that the merge into the second branch (`second`) is not covered by your signature (the push plan on the host covers it), and a closing paragraph of what the check does not establish.
 8. `PASS`, the payload's sha256 and the command it runs for you: `ssh-keygen -Y sign -f STUB -n git PROJECT-VERSION.tag`.
 
 Then read, in your own browser session, the release pull request: its head is the report's `release-head` and its checks should be green. Copy `PROJECT-VERSION.tag.sig` back to the host (see [above](#what-the-laptop-does)) and the lead or you runs `qargi release sign-tag VERSION --signature FILE`.
@@ -117,35 +117,37 @@ It does not establish:
 - The laptop itself, and the checker's own copy.
 - What happens between the check and `qargi release finish`: the remote may move, and the host's push leases and its resume plan handle that.
 
-The checker names `refs/heads/master` as the branch the release merges into.
+The checker names `refs/heads/master` as the branch the release merges into, and `RELEASE-KIND/VERSION`, or your `--branch NAME`, as the branch the release comes from.
 
 ## The same check by hand
 
-For a laptop without Python. In the request directory (the clone goes inside it, so the files are one level up):
+For a laptop without Python. The clone goes beside the request directory, never inside it: the request directory holds the request alone (the checker refuses one that holds anything else). `D` is the request directory as you copied it; `B` is the release branch, `RELEASE-KIND/VERSION` from the request's `release-kind` and `version` (`release/1.2.3`, or `hotfix/1.2.4` for a hotfix), or the name your project gives its release branches, which you know without the request:
 
 ```
-git clone --bare URL chk && cd chk
-git rev-parse refs/heads/master refs/heads/release/VERSION    # = master-before, release-head of the request
-awk '$1=="target-commit"{print $2}' ../PROJECT-VERSION.tag.request | base64 -d > c
+D=~/PROJECT-VERSION-tag; B=release/VERSION                     # the request directory and the release branch, as you know them
+grep -x "release-branch $B" "$D/PROJECT-VERSION.tag.request"   # the request names that branch; no line printed: do not sign
+git clone --bare URL ~/chk && cd ~/chk                          # a new directory, outside D
+git rev-parse refs/heads/master "refs/heads/$B"                # = master-before, release-head of the request
+awk '$1=="target-commit"{print $2}' "$D/PROJECT-VERSION.tag.request" | base64 -d > c
 git hash-object -t commit c                                    # = target = the "object" line of the payload
 head -3 c                                                      # tree T, parent master-before, parent release-head
 git merge-tree --write-tree MASTER_BEFORE RELEASE_HEAD         # = T
 ```
 
-Compare the printed ids with the lines of the request (`master-before`, `release-branch`, `release-head`, `target`) and with the payload (`cat ../PROJECT-VERSION.tag`), and `sha256sum ../PROJECT-VERSION.tag` with `payload-sha256`. A repository with the sha256 object format has 64-digit ids throughout. Then sign the payload yourself:
+Compare the printed ids with the lines of the request (`master-before`, `release-head`, `target`) and with the payload (`cat "$D/PROJECT-VERSION.tag"`), and `sha256sum "$D/PROJECT-VERSION.tag"` with `payload-sha256`. The tagger line of the payload ends with its time in seconds and its zone; `date -d @SECONDS` must be within the last 72 hours. A repository with the sha256 object format has 64-digit ids throughout. Then sign the payload yourself; `ssh-keygen` writes `PROJECT-VERSION.tag.sig` beside it, in `D`:
 
 ```
-ssh-keygen -Y sign -f STUB -n git PROJECT-VERSION.tag
+ssh-keygen -Y sign -f STUB -n git "$D/PROJECT-VERSION.tag"
 ```
 
-The by-hand check covers steps 2 to 6 of the checker; it does not read the request's other lines for you. Reading the commit's author, committer and message (`cat c` after the first blank line) and the pull request is yours.
+The by-hand check covers steps 2 to 6 of the checker; it does not read the request's other lines for you. Reading the commit's author, committer and message (`cat c` after the first blank line) and the pull request is yours. Remove `~/chk` afterwards.
 
 ## The release files
 
 With the checksum list ([Owner keys](owner-keys.md#signing-the-release-files)), the same directory shape holds `PROJECT-VERSION.SHA256SUMS` as the payload (namespace `qargi-release-file/1`) and its request, `kind release-files`. The checker's test is smaller:
 
-1. The request and the list parse, the list has its six header lines (project, version, tag object, commit, created) and one line per file, sorted by name, and the list's sha256 is the request's.
-2. A fresh clone with tags shows `refs/tags/VERSION` as the tag object the list names, an annotated tag whose commit is the one the list names. With `--signers FILE` (your own public lines on the laptop) the tag's signature is verified with `ssh-keygen -Y verify`, which confirms that the list belongs to the tag you signed.
+1. The request and the list parse, the list has its six header lines (project, version, tag object, commit, created: each the request's, the created time too) and one line per file, sorted by name, and the list's sha256 is the request's.
+2. A fresh clone with tags shows `refs/tags/VERSION` as the tag object the list names, an annotated tag whose commit is the one the list names. With `--signers FILE` (your own public lines on the laptop) the tag's signature is verified with `ssh-keygen -Y verify`, which confirms that the list belongs to the tag you signed. The principal it is verified for is yours, never the request's: `--principal P`, else the one principal FILE lists (a file that lists more than one, or a pattern, is a usage error that asks for `--principal`). Without `--signers` the report says `NOT VERIFIED` and ends with a `WARNING: NOT VERIFIED` line, and `sign` refuses to sign a list (exit 2): give it your signers file.
 3. The entries are printed. With `--compare FILE`, any sha256sum list you got independently (for example the checksum file the release workflow builds from the tag, downloaded on the laptop from the hosting service's release), each name is `same`, `differs` (a failure) or `only here`.
 
 **The honest gap.** The digests are the host's statement about files the host built, and git cannot confirm them. A digest compared with one made elsewhere is confirmed, for the entry it covers; files only the host builds stay the host's claim, and the checker ends with that sentence. Whether the host's archive is byte for byte the workflow's is not assumed. Rebuilding on the laptop would run the project's build on the signing machine, which is not recommended. So the signature of the list means: the owner saw this list, for this tag, at this time. It is weaker than the signature of the tag.

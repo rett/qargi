@@ -81,7 +81,8 @@ this file or any argument of it. The open request of the list is $STATE/release/
                                                  the namespace git, by owner.principal with the key file KEY, under the owner signers file (fixed place); the
                                                  lines of FILE are shown with what is signed before the key is asked. Writes the signed tag object (for git
                                                  mktag) to the new file --out and prints the receipt as one JSON line; a refusal is `qargi: the owner
-                                                 signature is refused [CODE]: ...`, exit 1 (2 for a member run or a nested call)
+                                                 signature is refused [CODE]: ...`, exit 1 (2 for a member run or a nested call). With the owner answer
+                                                 owner.signing request no key signs on this host: sign-on-host-off, before the key or the terminal is looked at
   release_sign.py verify-tag --af AF --repo R --git-dir D --oid OID --tag V --target C
                                                  the owner's signature on the tag object OID by its id (lib/owner_sig.py verify_object): an annotated tag
                                                  of exactly V on exactly C, by owner.principal with a key listed now; prints the receipt as one JSON line
@@ -96,7 +97,8 @@ this file or any argument of it. The open request of the list is $STATE/release/
   release_sign.py tag-accept --af AF --repo R --record F --signature SIG (--precheck | --signed OID | --out FILE)
                                                  the owner's signature SIG of that request, made elsewhere (release sign-tag --signature): the record has an
                                                  open request (sign-request-none, sign-request-expired), SIG is one signature file (sig-armor), the payload
-                                                 rebuilt from the record is the one requested (sign-request-mismatch), then lib/owner_sig.py accept() in the
+                                                 rebuilt from the record is the one requested (sign-request-mismatch), its tagger time at most 72 hours
+                                                 old (sign-request-expired), then lib/owner_sig.py accept() in the
                                                  namespace git (its rules: the key listed now, touch and PIN for an sk key); the signed tag object (payload and
                                                  canonical armour) goes to the new file --out and the receipt is printed as one JSON line. --precheck checks
                                                  the request and the armour only; --signed OID says whether SIG makes the signed object OID (else
@@ -105,7 +107,8 @@ this file or any argument of it. The open request of the list is $STATE/release/
                                                  the owner's signature of the list of the release files under R (release sign): the list built now (each
                                                  file of release.assets read once), shown with the lines of FILE, then lib/owner_sig.py sign() in the
                                                  namespace qargi-release-file/1, by owner.principal with the key file KEY; the list and its .sig written
-                                                 whole in R, the digests of what was signed to the new file --out. A refusal is as for sign-tag
+                                                 whole in R, the digests of what was signed to the new file --out. A refusal is as for sign-tag,
+                                                 sign-on-host-off among them
   release_sign.py list-request --af AF --repo REPO --root R --project P --version V --kind release|hotfix --tag-oid OID --commit C --state F
                                --dir DIR --lines FILE
                                                  the request for the owner's signature of the list, made elsewhere (release sign --request): in the new
@@ -119,7 +122,8 @@ this file or any argument of it. The open request of the list is $STATE/release/
                                                  the owner's signature SIG of that request (release sign --signature): the request is open
                                                  (sign-request-none, sign-request-expired), made for the tag object OID on C and every listed file is
                                                  still what it lists (sign-request-stale), the list rebuilt from the request record is the payload
-                                                 requested (sign-request-mismatch), then lib/owner_sig.py accept() in qargi-release-file/1; the list and
+                                                 requested (sign-request-mismatch), its created time at most 72 hours old (sign-request-expired),
+                                                 then lib/owner_sig.py accept() in qargi-release-file/1; the list and
                                                  its .sig (the canonical armour) are written whole in R and the digests go to the new file --out. A
                                                  request taken in already (used_at) takes only the signature recorded in S again (exit 0, `same`),
                                                  another one is sign-request-used. --precheck checks the request and the armour only
@@ -718,7 +722,7 @@ def coverage(rec, root, upload):
 
 TAG_NAME_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
 OID_RE = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?\Z")
-TAGGER_RE = re.compile(r"[^<>\n]*<[^<>\n]*> [0-9]{1,20} [+-][0-9]{4}\Z")
+TAGGER_RE = re.compile(r"[^<>\n]*<[^<>\n]*> ([0-9]{1,11}) [+-][0-9]{4}\Z")    # a tagger, as bin/qargi-sign-check reads it (PERSON)
 
 
 def owner_of(af, tag_sign=True):
@@ -738,6 +742,27 @@ def owner_of(af, tag_sign=True):
     if not (isinstance(p, str) and p and isinstance(a, str) and a):
         raise ValueError("release.tag_sign needs owner.principal and owner.application (qargi project validate names what is missing)")
     return p, a
+
+
+def sign_on_host_off(af):
+    """True when the owner answer owner.signing of the answers file AF is request: no key signs on this host for the project (lib/gated_answers.py
+    owner_policy reads the effective value, as the gate of its changes compares it; lib/release.sh sign_on_host_off reads the same answer for the hints)."""
+    import gated_answers
+    try:
+        with open(af, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        raise ValueError("the answers file %s cannot be read" % af)
+    return gated_answers.owner_policy(doc).get("owner.signing") == "request"
+
+
+def sign_on_host_gate(af, verb):
+    """OwnerSigError sign-on-host-off when owner.signing is request: called first by the verbs that sign with a key on this host (sign-tag, sign-list),
+    before the key file, the terminal or the key tool are looked at. lib/release.sh refuses the same before it calls them; this holds when it does not."""
+    import owner_sig as O
+    if sign_on_host_off(af):
+        raise O.OwnerSigError("sign-on-host-off", "release %s does not sign with a key on this host: owner.signing is request for this project. Write the "
+                              "request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE)" % verb)
 
 
 def tag_payload(target, name, tagger):
@@ -775,6 +800,7 @@ def cmd_sign_tag(argv, trust=None, context=None):
         if k not in a:
             raise ValueError("sign-tag needs %s" % k)
     import owner_sig as O
+    sign_on_host_gate(a["--af"], "sign-tag")
     principal, app = owner_of(a["--af"])
     payload = tag_payload(a["--target"], a["--tag"], a["--tagger"])
     signers, automated = _owner_signers(O, a["--repo"], trust)
@@ -830,6 +856,16 @@ def _tagger_secs(tagger):
     return int(tagger.rsplit(" ", 2)[1])
 
 
+def _signed_recent(secs, now, what, again):
+    """OwnerSigError sign-request-expired unless SECS, the time the signed bytes state (a tag's tagger time, a list's created time), is at most
+    REQUEST_SECONDS before NOW (and FUTURE_SLACK) and not ahead of it: what a signature signed bounds its age, whatever the record's expiry says.
+    AGAIN is the command that writes a new request."""
+    import owner_sig as O
+    if secs > now + FUTURE_SLACK or now > secs + REQUEST_SECONDS + FUTURE_SLACK:
+        raise O.OwnerSigError("sign-request-expired", "%s, %s, is %s: a signature is taken in within 72 hours of the time it signs, and this one is "
+                              "not used; %s writes a new request" % (what, _iso(secs), "ahead of this host's clock" if secs > now else "over 72 hours ago", again))
+
+
 def _finish_record(path):
     """The values of the record of an owner-signed finish (gitflow.sh intent record, schema 2) that the tag and its request are made of."""
     try:
@@ -850,6 +886,9 @@ def _finish_record(path):
             raise ValueError("the record %s holds no name for %s" % (path, k))
     if not (isinstance(v["version"], str) and TAG_NAME_RE.match(v["version"])):
         raise ValueError("the record %s holds no version" % path)
+    if not PROJECT_RE.match(v["project"]):
+        raise ValueError("the record %s holds the project %r, which is not a project name as the checker on the signing machine reads one (letters, "
+                         "digits and ._-, starting with a letter or digit, at most 64): no request is named after it" % (path, v["project"]))
     return v
 
 
@@ -1082,6 +1121,8 @@ def cmd_tag_accept(argv, trust=None, context=None):
     if "--out" not in a:
         raise ValueError("tag-accept needs --out")
     payload = _request_payload(v, req)
+    _signed_recent(_tagger_secs(req["tagger"]), now, "the tagger time of the tag", "qargi release sign-tag %s%s --request --renew"
+                   % (v["version"], " --hotfix" if v["kind"] == "hotfix" else ""))
     principal, app = owner_of(a["--af"])
     signers, _ = _owner_signers(O, a["--repo"], trust)
     try:
@@ -1161,6 +1202,7 @@ def cmd_sign_list(argv, trust=None, context=None):
     a = args_of(argv, ("--af", "--repo", "--root", "--key", "--lines", "--out", "--project", "--version", "--tag-oid", "--commit"))
     _need(a, "sign-list", ("--af", "--repo", "--root", "--key", "--lines", "--out", "--project", "--version", "--tag-oid", "--commit"))
     import owner_sig as O
+    sign_on_host_gate(a["--af"], "sign")
     principal, app = owner_of(a["--af"], tag_sign=False)
     name, payload, entries = build_list(a["--af"], a["--project"], a["--version"], a["--tag-oid"], a["--commit"], now(), a["--root"], a["--repo"])
     signers, automated = _owner_signers(O, a["--repo"], trust)
@@ -1334,7 +1376,8 @@ def cmd_list_accept(argv, trust=None, context=None):
         _, receipt = O.accept(O.NS_FILE, data, armored, signers=signers, principal=principal, application=app, environ=os.environ, context=context)
         print(json.dumps({"same": True, "payload_sha256": req["payload_sha256"], "key_fingerprint": receipt.get("key_fingerprint")}, sort_keys=True))
         return 0
-    _list_expired(req, int(time.time()), a["--version"])
+    now_secs = int(time.time())
+    _list_expired(req, now_secs, a["--version"])
     if a.get("--precheck"):
         O.canonical_armor(armored)
         return 0
@@ -1353,6 +1396,8 @@ def cmd_list_accept(argv, trust=None, context=None):
         raise O.OwnerSigError("sign-request-mismatch", "the request record names the payload %s, not %s: the record was altered" % (req["payload_file"], name))
     if hashlib.sha256(payload).hexdigest() != req["payload_sha256"]:
         _list_stale(req, entries, a["--version"])
+    _signed_recent(_secs(req["created"], "the list's created time"), now_secs, "the created time of the list",
+                   "qargi release sign %s --request" % a["--version"])
     signers, _ = _owner_signers(O, a["--repo"], trust)
     try:
         canonical, receipt = O.accept(O.NS_FILE, payload, armored, signers=signers, principal=principal, application=app, environ=os.environ,

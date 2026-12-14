@@ -7,7 +7,7 @@
 # answer of the push, a death between a record and its ref and after the push, an uncertain push, two push addresses, stale inputs and their plan, the
 # cut, a hotfix, no origin. Signed on the owner's signing machine from a request (sign-tag --request, then --signature FILE): the request moves nothing and is
 # the same bytes when written again; the payload file alone, signed by ssh-keygen -Y sign in another directory, makes the signed tag object byte for byte; an
-# expired request, none, a used one, stale inputs (release head, master, a pending ref), a record altered since the request, the signature of a renewed
+# expired request or one whose tagger time is over 72 hours old, none, a used one, stale inputs (release head, master, a pending ref), a record altered since the request, the signature of a renewed
 # request's predecessor and an sk signature without the PIN flag (tests/conformance/check-record/skforge.py) are refused; finish pushes as before. After the finish: release status at each state, and publish, assets and site, which take the tag by its object id (the
 # owner's signed tag, verified now; the object the owner receipt records; for publish the same object at the publication repository, asked before and
 # after the release is created). Offline: a bare repository is the origin, gh is a fake (its api answers the tag of the origin, or $T/pubtag). The owner's key is a software test key; the owner's terminal, key
@@ -407,7 +407,21 @@ out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?; psha=$(jq -r '.request.payload_
   && grep -qx "master-before $m0" "$PF.request" && grep -qx "release-head $h" "$PF.request" && grep -qx "second-merge $ns" "$PF.request" && grep -qx "push-to $O" "$PF.request" \
   && [ "$(awk '$1 == "target-commit" {print $2}' "$PF.request" | base64 -d | git hash-object -t commit --stdin)" = "$nm" ] \
   && ok "the request file: every line in its order, the merge commit's raw bytes that hash to the target, the parents and the push address" || no "request file: $(cat "$PF.request")"
+# the request as the owner's checker reads it (bin/qargi-sign-check, as the owner runs it with the remote's URL): the project, the release branch of the
+# version, the tagger and every other line are within its rules, and the commit is the mechanical merge of the remote's master and release head
+out=$("$PYREAL" -I "$TOOL/bin/qargi-sign-check" check "$RD" --remote "$O" 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "^PASS: payload sha256 $psha" <<<"$out" && grep -q "identical to the release head of release/0.6.5 (the tree the pull request's checks ran on)" <<<"$out" \
+  && ok "bin/qargi-sign-check passes the request --request wrote, against the origin" || no "the checker on the request: rc=$rc $out"
 cp "$PF" "$T/pf.1"; cp "$PF.request" "$T/pfr.1"
+# the record's project names the payload file: one that is not a project name as the checker reads it is refused before any file is written
+cp "$(rec release-0.6.5)" "$T/rec.proj"
+for bad in ../app app/x -app; do
+  jq --arg p "$bad" '.project = $p' "$T/rec.proj" > "$(rec release-0.6.5)"
+  out=$(REL sign-tag 0.6.5 --request --renew 2>&1); rc=$?; cp "$T/rec.proj" "$(rec release-0.6.5)"
+  [ $rc = 1 ] && grep -q "holds the project '$bad', which is not a project name" <<<"$out" && [ ! -e "$T/s/sign-requests/app-0.6.5.tag" ] \
+    && [ -z "$(find "$T/s/sign-requests" -name '*0.6.5.tag*' ! -path "$RD/*")" ] && cmp -s "$PF" "$T/pf.1" && cmp -s "$PF.request" "$T/pfr.1" \
+    && ok "a record whose project is $bad: --request is refused, and no payload file is named after it" || no "record project $bad: rc=$rc $out"
+done
 out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?
 [ $rc = 0 ] && cmp -s "$PF" "$T/pf.1" && cmp -s "$PF.request" "$T/pfr.1" && [ "$(jq -r '.request.tagger' "$(rec release-0.6.5)")" = "$tagger" ] && grep -q "is open already, shown again as it was written" <<<"$out" && [ "$(snap 0.6.5)" = "$before" ] \
   && ok "--request again gives the identical bytes (the tagger read once) and moves nothing" || no "request twice: rc=$rc $out"
@@ -424,6 +438,13 @@ cp "$(rec release-0.6.5)" "$T/rec.kept"; old=$(lsign "$PF")
 jq --arg t "${tagger% * *} 1 +0000" '.request.tagger = $t' "$T/rec.kept" > "$(rec release-0.6.5)"
 out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; cp "$T/rec.kept" "$(rec release-0.6.5)"
 [ $rc = 1 ] && grep -q "refused \\[sign-request-mismatch\\]" <<<"$out" && nosign && ok "a record whose tagger was altered after the request: sign-request-mismatch, the good signature not used" || no "mismatch: rc=$rc $out"
+# the tagger time the owner signs bounds the signature's age, whatever the record's expiry says: a tagger time 73 hours old, with the record's payload
+# digest made to match it and its expiry still ahead, is refused before the signature is looked at
+t73="${tagger% * *} $(( $(date +%s) - 73 * 3600 )) +0000"; s73=$(printf 'object %s\ntype commit\ntag 0.6.5\ntagger %s\n\n0.6.5\n' "$nm" "$t73" | sha256sum | cut -c1-64)
+jq --arg t "$t73" --arg s "$s73" '.request.tagger = $t | .request.payload_sha256 = $s' "$T/rec.kept" > "$(rec release-0.6.5)"
+out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; cp "$T/rec.kept" "$(rec release-0.6.5)"
+[ $rc = 1 ] && grep -q "refused \\[sign-request-expired\\]: the tagger time of the tag, .*, is over 72 hours ago" <<<"$out" && grep -q -- "--request --renew writes a new request" <<<"$out" && nosign \
+  && ok "a tagger time over 72 hours old: sign-request-expired, though the record's expiry is ahead" || no "old tagger: rc=$rc $out"
 jq '.request.expires = "2001-01-01T00:00:00Z"' "$T/rec.kept" > "$(rec release-0.6.5)"
 out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; o2=$(REL status 0.6.5 2>&1)
 [ $rc = 1 ] && grep -q "refused \\[sign-request-expired\\]" <<<"$out" && nosign && grep -q "^tag_sign: prepared; the signature request expired at 2001-01-01T00:00:00Z" <<<"$o2" \

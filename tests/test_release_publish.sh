@@ -191,6 +191,8 @@ out=$("$PYREAL" -I "$ROOT/lib/release_sign.py" problems "$T/noassets.json"); rc=
 mode missing
 out=$($REL publish 0.1.0 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "awaiting signature: no signature is recorded" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(creates)" = 0 ] && ok "publish refuses until the release files are signed" || no "unsigned: rc=$rc $out"
+grep -q "Sign 0.1.0 first (qargi release sign 0.1.0 in your terminal, or on your signing machine: --request, then --signature FILE)" <<<"$out" \
+  && ok "publish, awaiting the signature, names signing here and on the signing machine" || no "unsigned hint: $out"
 out=$($REL status 0.1.0 2>&1)
 grep -q "^awaiting signature: no signature is recorded" <<<"$out" && grep -q "^0.1.0 is ready for signing: qargi release sign 0.1.0\$" <<<"$out" && ok "status says awaiting signature and that the release is ready for signing" || no "status unsigned: $out"
 git -C "$R" checkout -q --detach 0.3.0
@@ -380,6 +382,10 @@ grep -q "^awaiting signature: no signature is recorded" <<<"$out" && grep -q "^ 
   && ok "status, awaiting the signature, says the request is open" || no "status request: $out"
 grep -q "^0.1.0 is ready for signing: qargi release sign 0.1.0 --request, then --signature FILE\$" <<<"$out" && ! grep -q "^0.1.0 is ready for signing: qargi release sign 0.1.0\$" <<<"$out" \
   && ok "owner.signing request: status names --request, then --signature FILE as the way to sign, and not the plain command" || no "status ready, request: $out"
+mv "$rec" "$T/rec.away"; out=$($REL publish 0.1.0 2>&1); rc=$?; mv "$T/rec.away" "$rec"
+[ $rc = 1 ] && grep -q "awaiting signature: no signature is recorded. Sign 0.1.0 first (on your signing machine: qargi release sign 0.1.0 --request, then --signature FILE); nothing was published" <<<"$out" \
+  && ! grep -q "in your terminal" <<<"$out" && [ "$(creates)" = 0 ] \
+  && ok "owner.signing request: publish, awaiting the signature, names only --request, then --signature FILE" || no "publish hint, request: rc=$rc $out"
 # the owner signs the payload alone, on the signing machine: plain ssh-keygen -Y sign over a copy of it in another directory
 LAP=$T/laptop; mkdir -p "$LAP"; cp "$PL" "$LAP/"
 lsign() { rm -f "$1.sig"; env -i PATH=/usr/bin:/bin HOME="$LAP" LANG=C ssh-keygen -q -Y sign -f "${2:-$T/keys/owner.plain}" -n qargi-release-file/1 "$1" >/dev/null 2>&1 && printf '%s\n' "$1.sig"; }
@@ -406,6 +412,13 @@ cp "$LREQ" "$T/lreq.keep"
 jq '.created = "2001-01-01T00:00:00Z"' "$T/lreq.keep" > "$LREQ"
 out=$(SIGR "$GOOD"); rc=$?; cp "$T/lreq.keep" "$LREQ"
 [ $rc = 1 ] && grep -q "\[sign-request-mismatch\]" <<<"$out" && untouched && ok "a request record altered after the request: sign-request-mismatch, the good signature not used" || no "mismatch: rc=$rc $out"
+# the list's created time, which the owner signs, bounds the signature's age whatever the record's expiry says: 73 hours old, with the record's payload
+# digest made to match the list of that time and its expiry still ahead, it is refused before the signature is looked at
+c73=$(date -u -d '-73 hours' +%Y-%m-%dT%H:%M:%SZ); s73=$(sed "s/^# created .*/# created $c73/" "$PL" | sha256sum | cut -c1-64)
+jq --arg c "$c73" --arg s "$s73" '.created = $c | .payload_sha256 = $s' "$T/lreq.keep" > "$LREQ"
+out=$(SIGR "$GOOD"); rc=$?; cp "$T/lreq.keep" "$LREQ"
+[ $rc = 1 ] && grep -q "\[sign-request-expired\]: the created time of the list, $c73, is over 72 hours ago" <<<"$out" && untouched \
+  && ok "a list created over 72 hours ago: sign-request-expired, though the record's expiry is ahead" || no "old list: rc=$rc $out"
 jq '.expires = "2001-01-01T00:00:00Z"' "$T/lreq.keep" > "$LREQ"
 out=$(SIGR "$GOOD"); rc=$?; mv "$rec" "$T/rec.away"; o2=$($REL status 0.1.0 2>&1); mv "$T/rec.away" "$rec"; cp "$T/lreq.keep" "$LREQ"
 [ $rc = 1 ] && grep -q "\[sign-request-expired\]" <<<"$out" && untouched && grep -q "^  the signature request of the list expired at 2001-01-01T00:00:00Z" <<<"$o2" \

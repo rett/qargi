@@ -7,19 +7,26 @@ and runs the checker as a separate process.
                  listed); fail for a commit with a hand-made tree, swapped or other parents, a third parent, a merge that conflicts (a
                  hand-resolved commit), a payload that names another commit than the request, a payload or request that does not
                  match its sha256, remote master or release head elsewhere, bad base64, extra, missing or reordered request lines, a
-                 request with CR line ends, an expired request or one that lives over 72 hours, a remote of another object format;
-                 not checkable (exit 3) with no remote release branch or master, or a remote that cannot be cloned; sha256 repositories
+                 request with CR line ends, an expired request or one that lives over 72 hours, a remote of another object format, a
+                 release branch other than RELEASE-KIND/VERSION, or other than the owner's --branch NAME (the report names the branch), a
+                 tagger time over 72 hours old or ahead of the clock, a request created ahead of the clock;
+                 not checkable (exit 3) with no remote release branch or master, or a remote that cannot be cloned; sha256 repositories;
+                 a request directory that holds anything but the payload, its request and a .sig fails; every git runs in the checker's
+                 own temporary directory (a git first on PATH records where), relative paths of the caller still work; a commit
+                 message over 20 lines is shown to line 20 and then `... N more lines`
   files          the release file list against the remote's release tag: pass, the tag's signature verified with a signers file
-                 (--signers) or refused with another one, the list compared with a checksum list made elsewhere (--compare: same, only
+                 (--signers) or refused with another one, NOT VERIFIED and a warning without one, the principal given by --principal or
+                 the one the signers file lists (never the request's; more than one is a usage error), `sign` needing --signers, the list compared with a checksum list made elsewhere (--compare: same, only
                  here, differs fails), tag elsewhere fails, tag missing is not checkable, a header that is not the request's, an unsorted
-                 list or a count that is not the request's fail
+                 list or a count that is not the request's fail, and so does a list whose created time is not the request's
   inspect        every fixed vector of tests/fixtures/owner-sig/vectors.json shows its key's fingerprint (as lib/owner_sig.py reads it),
                  namespace, application and its flags (touch, PIN) or none for a software key; CR line ends and blank lines around are
                  read; two armours or text that is no signature fail
   sign           the checker signs a private copy of the checked payload with a stand-in software key after `yes` and writes
                  PAYLOAD.sig, which lib/owner_sig.py accept() takes in on the host and `git mktag` accepts as payload + armour; any other
                  answer signs nothing; a .pub key file is a usage error; a request that fails is never offered for signing
-  lint           the checker imports only the standard library, never qargi, and stays under its line limit
+  lint           the checker imports only the standard library, never qargi, and stays under its line limit; the project name, a listed
+                 name and the tagger line are read by the same pattern here and in lib/release_sign.py, which writes the request
 Offline; needs the real git (2.38 or newer) and ssh-keygen. No agent, no ~/.ssh and no device. Run: python3 tests/test_sign_check.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import ast, base64, datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
@@ -52,8 +59,8 @@ def write(path, text, mode="w"):
         f.write(text)
 
 
-def checker(*args, input=""):
-    p = subprocess.run([sys.executable, "-I", CHECKER] + list(args), input=input, capture_output=True, text=True)
+def checker(*args, input="", cwd=None, env=None):
+    p = subprocess.run([sys.executable, "-I", CHECKER] + list(args), input=input, capture_output=True, text=True, cwd=cwd, env=env)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -195,6 +202,45 @@ class Tag(Base):
                           "1 commits on release/1.0 since master %s; what they change:\n              a.txt | 2 +-\n" % p.m0)
         self.assertNotIn("b.txt |", out)                     # the release's own change, from the merge base: not master's fix
 
+    def test_the_release_branch_is_tied_to_the_version(self):
+        p = self.same
+        payload, fields = p.tag_fields()
+        out = self.expect(self.check(put(self.dir(), payload, fields), p.remote), 0, "PASS")
+        self.assertIn("content    identical to the release head of release/1.0 (the tree the pull request's checks ran on)", out)
+        for kv, want in (({"release_branch": "release/1.1"}, "release/1.0"), ({"release_branch": "develop"}, "release/1.0"),
+                         ({"release_kind": "hotfix"}, "hotfix/1.0")):
+            d = put(self.dir(), payload, setf(fields, **kv))
+            out = self.expect(self.check(d, p.remote), 1, "the request names the release branch %s, not %s, the branch of"
+                              % (dict(setf(fields, **kv))["release-branch"], want), "give it with --branch NAME")
+            self.assertNotIn("pull request's checks", out)
+
+    def test_another_branch_pattern_only_by_the_owners_branch_option(self):
+        p = Project(os.path.join(self.t, "pattern"))
+        g(p.work, "push", "-q", p.remote, "%s:refs/heads/rel-1.0" % p.h)
+        payload, fields = p.tag_fields()
+        d = put(self.dir(), payload, setf(fields, release_branch="rel-1.0"))
+        self.expect(self.check(d, p.remote), 1, "the request names the release branch rel-1.0, not release/1.0", "--branch NAME")
+        out = self.expect(self.check(d, p.remote, "--branch", "rel-1.0"), 0, "PASS", "1 commits on rel-1.0 since master")
+        self.assertIn("identical to the release head of rel-1.0 (the tree the pull request's checks ran on)", out)
+        self.expect(self.check(d, p.remote, "--branch", "release/1.0"), 1, "the request names the release branch rel-1.0, not release/1.0 (--branch)")
+        d = put(self.dir(), payload, fields)
+        self.expect(self.check(d, p.remote, "--branch", "rel-1.0"), 1, "the request names the release branch release/1.0, not rel-1.0 (--branch)")
+
+    def test_a_long_message_ends_with_how_many_lines_are_not_shown(self):
+        p = self.same
+        tree = g(p.work, "rev-parse", p.nm + "^{tree}")
+        for count, tail in ((25, "           ... 5 more lines\n"), (20, None)):
+            text = "".join("line %d of the message\n" % n for n in range(1, count + 1))
+            oid = g(p.work, "commit-tree", tree, "-p", p.m0, "-p", p.h, input=text.encode())
+            payload, fields = p.tag_fields(target=oid)
+            out = self.expect(self.check(put(self.dir(), payload, fields), p.remote), 0, "PASS", "message    line 1 of the message\n",
+                              "           line 20 of the message\n")
+            self.assertNotIn("line 21 of the message", out)
+            if tail:
+                self.assertIn("           line 20 of the message\n" + tail, out)
+            else:
+                self.assertNotIn("more lines", out)
+
     def test_push_to_equal_to_the_remote_has_no_note(self):
         payload, fields = self.same.tag_fields()
         out = self.expect(self.check(put(self.dir(), payload, setf(fields, push_to=self.same.remote)), self.same.remote), 0, "PASS")
@@ -323,6 +369,19 @@ class Tag(Base):
         bad = setf(fields, expires="2026-02-30T00:00:00Z")
         self.expect(self.check(put(self.dir(), payload, bad), p.remote), 1, "is not a date")
 
+    def test_the_signed_tagger_time_and_the_created_time_are_recent(self):
+        p = self.same
+        now = datetime.datetime.now(datetime.timezone.utc)
+        for hours, why in ((-73, "over 72 hours old"), (1, "ahead of this machine's clock")):
+            payload, fields = p.tag_fields(payload=p.payload(p.nm, when=(now + datetime.timedelta(hours=hours)).timestamp()))
+            self.expect(self.check(put(self.dir(), payload, fields), p.remote), 1, "the tagger time of the payload, ", why)
+        payload, fields = p.tag_fields(payload=p.payload(p.nm, when=(now - datetime.timedelta(hours=71)).timestamp()))
+        self.expect(self.check(put(self.dir(), payload, fields), p.remote), 0, "PASS", "(71.0 hours ago)")
+        ahead = now.replace(microsecond=0) + datetime.timedelta(hours=1)
+        payload, fields = p.tag_fields()
+        d = put(self.dir(), payload, setf(fields, created=stamp(ahead), expires=stamp(ahead + datetime.timedelta(hours=72))))
+        self.expect(self.check(d, p.remote), 1, "the request's created time %s is ahead of this machine's clock" % stamp(ahead))
+
     def test_the_directory_holds_one_request_named_after_a_regular_payload(self):
         p = self.same
         payload, fields = p.tag_fields()
@@ -330,11 +389,43 @@ class Tag(Base):
         write(os.path.join(d, "other.request"), "x\n")
         self.expect(self.check(d, p.remote), 1, "holds 2 request files")
         os.unlink(os.path.join(d, "other.request"))
-        os.rename(os.path.join(d, "proj-1.0.tag"), os.path.join(d, "real"))
-        os.symlink("real", os.path.join(d, "proj-1.0.tag"))
+        real = os.path.join(self.t, "real-payload")                            # outside: the directory holds nothing but the request
+        os.rename(os.path.join(d, "proj-1.0.tag"), real)
+        os.symlink(real, os.path.join(d, "proj-1.0.tag"))
         self.expect(self.check(d, p.remote), 1, "the payload", "cannot be read")
         self.assertEqual(checker("check", os.path.join(d, "nothing"), "--remote", p.remote)[0], 2)
         self.assertEqual(checker("check", d)[0], 2)
+
+    def test_the_directory_holds_the_request_alone(self):
+        p = self.same
+        payload, fields = p.tag_fields()
+        d = put(self.dir(), payload, fields)
+        write(os.path.join(d, "proj-1.0.tag.sig"), "a signature\n")
+        self.expect(self.check(d, p.remote), 0, "PASS")                          # a .sig beside them is the one other file
+        for extra in ("notes.txt", "chk", ".hidden", "proj-1.0.tag.sig.old"):
+            path = os.path.join(d, extra)
+            os.mkdir(path) if extra == "chk" else write(path, "x\n")
+            self.expect(self.check(d, p.remote), 1, "the directory holds %s besides the payload, its request and a .sig" % extra)
+            shutil.rmtree(path) if extra == "chk" else os.unlink(path)
+
+    def test_every_git_runs_in_the_checkers_own_directory(self):
+        p = self.same
+        payload, fields = p.tag_fields()
+        d = put(self.dir(), payload, fields)
+        fake, log = os.path.join(self.t, "fake"), os.path.join(self.t, "cwd.log")
+        os.mkdir(fake)
+        for tool in ("git", "ssh-keygen"):
+            write(os.path.join(fake, tool), '#!/bin/sh\necho "%s $(pwd)" >> %s\nexec %s "$@"\n' % (tool, log, shutil.which(tool)))
+            os.chmod(os.path.join(fake, tool), 0o755)
+        env = dict(os.environ, PATH=fake + os.pathsep + os.environ["PATH"])
+        here = os.path.dirname(d)                                               # relative paths of yours still name your files
+        self.expect(checker("check", os.path.basename(d), "--remote", os.path.relpath(p.remote, here), cwd=here, env=env), 0, "PASS")
+        with open(log) as f:
+            seen = [x.split(" ", 1) for x in f.read().splitlines()]
+        self.assertTrue(seen)
+        for tool, cwd in seen:
+            self.assertTrue(os.path.basename(cwd).startswith("qargi-sign-check."), (tool, cwd))
+            self.assertNotEqual(os.path.realpath(cwd), os.path.realpath(here))
 
     def test_no_remote_branch_is_not_checkable(self):
         p = Project(os.path.join(self.t, "gone"))
@@ -402,12 +493,47 @@ class Files(Base):
     def test_pass_and_the_tag_signature(self):
         payload, fields = self.files()
         d = put(self.dir(), payload, fields)
-        out = self.expect(self.check(d, self.p.remote), 0, "tag sig    not verified (no --signers)", "PASS",
+        out = self.expect(self.check(d, self.p.remote), 0, "tag sig    NOT VERIFIED (no --signers FILE)", "PASS", "\nWARNING: NOT VERIFIED: ",
                           "file       %s  proj-1.0.tar.gz" % ("a" * 64), "flags      none (not a security key",
                           "ssh-keygen -Y sign -f STUB -n qargi-release-file/1 proj-1.0.SHA256SUMS", "the host's statement")
         self.assertIn("the tag %s on the commit %s" % (self.tag, self.p.nm), out)
-        self.expect(self.check(d, self.p.remote, "--signers", self.signers), 0, "tag sig    verified with your signers file", "PASS")
+        out = self.expect(self.check(d, self.p.remote, "--signers", self.signers), 0, "tag sig    verified with your signers file", "PASS")
+        self.assertNotIn("NOT VERIFIED", out)
         self.expect(self.check(d, self.p.remote, "--signers", self.wrong), 1, "the tag's signature does not verify")
+
+    def test_the_principal_is_the_owners_never_the_requests(self):
+        payload, fields = self.files()
+        d = put(self.dir(), payload, setf(fields, principal="someone-else"))
+        self.expect(self.check(d, self.p.remote, "--signers", self.signers), 0, "verified with your signers file", "PASS")
+        self.expect(self.check(d, self.p.remote, "--signers", self.signers, "--principal", PRINCIPAL), 0, "verified with your signers file")
+        self.expect(self.check(d, self.p.remote, "--signers", self.signers, "--principal", "someone-else"), 1,
+                    "does not verify with %s for someone-else" % self.signers)
+        two = os.path.join(self.t, "two")
+        with open(self.signers) as f:
+            line = f.read()
+        for text in (line + line.replace(PRINCIPAL, "another"), line.replace(PRINCIPAL, PRINCIPAL + ",another"), line.replace(PRINCIPAL, "qargi-*"),
+                     "# only a comment\n"):
+            write(two, text)
+            rc, out = self.check(d, self.p.remote, "--signers", two)
+            self.assertEqual(rc, 2, out)
+            self.assertIn("give yours with --principal", out)
+        write(two, line + line.replace(PRINCIPAL, "another"))
+        self.expect(self.check(d, self.p.remote, "--signers", two, "--principal", PRINCIPAL), 0, "verified with your signers file", "PASS")
+        write(two, "# the owner's line\n\n" + line)
+        self.expect(self.check(d, self.p.remote, "--signers", two), 0, "verified with your signers file", "PASS")
+
+    def test_sign_needs_the_signers_file_for_a_list(self):
+        payload, fields = self.files()
+        d = put(self.dir(), payload, fields)
+        rc, out = checker("sign", d, "--remote", self.p.remote, "--key", "/nonexistent/key", input="no\n")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("sign needs --signers FILE for the release files", out)
+        self.assertNotIn("sign? [yes/NO]", out)
+        rc, out = checker("sign", d, "--remote", self.p.remote, "--key", "/nonexistent/key", "--signers", self.signers, input="no\n")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("sign? [yes/NO]", out)
+        self.assertIn("not signed", out)
+        self.assertNotIn("NOT VERIFIED", out)
 
     def test_compare_with_a_list_made_elsewhere(self):
         payload, fields = self.files()
@@ -436,6 +562,18 @@ class Files(Base):
             self.expect(self.check(put(self.dir(), payload, fields), self.p.remote), 1, needle)
         payload, fields = self.files()
         self.expect(self.check(put(self.dir(), payload, setf(fields, files="2")), self.p.remote), 1, "not 2 names sorted")
+
+    def test_the_lists_created_time_is_the_requests(self):
+        payload, fields = self.files()
+        created = dict(fields)["created"]
+        other = stamp(datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ") - datetime.timedelta(hours=100))
+        for header in (["# created " + other], ["# created " + created + " "], []):
+            head = payload.decode().split("\n")[:5] + header
+            p2, f2 = self.files(header=head)
+            self.expect(self.check(put(self.dir(), p2, setf(f2, created=created, expires=dict(fields)["expires"])), self.p.remote), 1,
+                        "the list's six header lines are not the request's project, version, tag, commit and created time")
+        out = self.expect(self.check(put(self.dir(), payload, fields), self.p.remote), 0, "PASS")
+        self.assertIn("created    %s; expires" % created, out)
 
 
 class Inspect(Base):
@@ -542,6 +680,16 @@ class Lint(unittest.TestCase):
         self.assertLessEqual(lines, LINE_LIMIT, "the checker has %d lines; the owner reads it whole: keep it under %d" % (lines, LINE_LIMIT))
         self.assertTrue(text.startswith("#!/usr/bin/env python3\n"))
         self.assertTrue(os.access(CHECKER, os.X_OK))
+
+    def test_the_host_writes_what_the_checker_reads(self):
+        import importlib.machinery, importlib.util
+        import release_sign as RS
+        loader = importlib.machinery.SourceFileLoader("qargi_sign_check", CHECKER)
+        c = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(c)
+        self.assertEqual(c.RULES["project"] + r"\Z", RS.PROJECT_RE.pattern)
+        self.assertEqual(c.NAME + r"\Z", RS.LIST_NAME_RE.pattern)
+        self.assertEqual(c.PERSON.pattern.decode(), RS.TAGGER_RE.pattern)     # the tagger seconds: the same limit on both sides
 
 
 if __name__ == "__main__":

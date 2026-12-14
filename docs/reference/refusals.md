@@ -1060,6 +1060,7 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `{verb} does not sign with a key on this host: owner.signing is request for this project`
 - Next, for a lead: write the request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE); to sign with a key here, the owner unsets owner.signing (qargi project unset PROJECT owner.signing: a plan token and the owner's words)
+- Printed at 1 site; the catalogue lists them.
 
 ### keygen-missing
 

@@ -20,6 +20,8 @@ accept(): the same checks without the terminal and the key file, for a signature
                  armoured again; wrong namespace, unlisted key, sk signatures without the PIN or touch flag (the forged vectors), other
                  bytes, an oversized file and two armours refused; a member run, a nested call, a coordinator and a checkout refused
                  before the signature is read; no terminal, no key file, no environment of the module's own; describe() with no key
+  sign-on-host   lib/release_sign.py sign-tag and sign-list under the owner answer owner.signing request: sign-on-host-off before the key,
+                 the display or the key tool; absent, they go on; one reader of the answer (gated_answers owner_policy)
  with the real ssh-keygen and an encrypted test key: the display comes before the passphrase prompt,
                  the passphrase is typed at the terminal, a wrong one signs nothing; a fake ssh-keygen first on PATH and the agent and
                  askpass variables of the caller are not used
@@ -31,6 +33,7 @@ import datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import owner_sig_harness as H  # noqa: E402
+import release_sign as RS  # noqa: E402  (lib/, on the path through the harness)
 
 O = H.O
 with open(os.path.join(HERE, "fixtures", "owner-sig", "vectors.json")) as _f:
@@ -820,6 +823,71 @@ class Accept(Base):
         self.assertIn("tagger    Owner <owner@test.invalid>", "\n".join(O.describe(O.NS_GIT, tag(), principal=PRINCIPAL)))
         self.refused("sign-payload", O.describe, O.NS_GIT, b"neither\n\nx\n", principal=PRINCIPAL)
         self.refused("usage", O.describe, O.NS_FILE, FILE_PAYLOAD, principal=PRINCIPAL, name="f", key_file="/k")
+
+
+# ---- the owner answer owner.signing request, in lib/release_sign.py itself --------------------------------------------------
+
+class SignOnHostOff(Base):
+    """sign-tag and sign-list of lib/release_sign.py refuse a key on this host under owner.signing request (sign-on-host-off), first: before the
+    answers' owner, the key file, the display or the key tool are looked at, whatever lib/release.sh did before calling them."""
+
+    def answers(self, **owner):
+        self.n += 1
+        af = os.path.join(self.root, "answers-%d.json" % self.n)
+        with open(af, "w") as f:
+            json.dump({"owner": owner, "release": {}}, f)
+        return af
+
+    def run_main(self, argv):
+        import contextlib, io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = RS.main(argv, trust={"root": self.root}, sign_context=self.ctx())
+        return rc, err.getvalue()
+
+    def argv(self, cmd, af):
+        out = os.path.join(self.root, "out-%d" % self.n)
+        if cmd == "sign-tag":
+            return [cmd, "--af", af, "--repo", self.root, "--key", "/nonexistent/key", "--target", OID, "--tag", "1.2.3",
+                    "--tagger", "Owner <owner@test.invalid> 1765540800 +0000", "--lines", "/nonexistent/lines", "--out", out]
+        return [cmd, "--af", af, "--repo", self.root, "--root", self.root, "--key", "/nonexistent/key", "--lines", "/nonexistent/lines", "--out", out,
+                "--project", "p", "--version", "1.2.3", "--tag-oid", OID, "--commit", OID]
+
+    def test_a_key_on_this_host_is_refused_first(self):
+        af = self.answers(signing="request")
+        for cmd, verb in (("sign-tag", "release sign-tag"), ("sign-list", "release sign")):
+            with self.subTest(cmd=cmd):
+                rc, err = self.run_main(self.argv(cmd, af))
+                self.assertEqual(rc, 1, err)
+                self.assertIn("qargi: the owner signature is refused [sign-on-host-off]: %s does not sign with a key on this host: owner.signing is "
+                              "request" % verb, err)
+                self.assertIn("--request", err)
+                self.assertIn("--signature FILE", err)
+                self.assertFalse(os.path.exists(os.path.join(self.root, "out-%d" % self.n)))
+                self.nothing_signed()
+                self.nothing_shown()
+
+    def test_absent_the_key_path_goes_on(self):
+        af = self.answers(principal=PRINCIPAL)
+        self.assertFalse(RS.sign_on_host_off(af))
+        rc, err = self.run_main(self.argv("sign-tag", af))
+        self.assertEqual(rc, 1, err)
+        self.assertNotIn("sign-on-host-off", err)
+        self.assertIn("release.tag_sign is not true", err)               # past the gate, at the owner answers of the tag
+        rc, err = self.run_main(self.argv("sign-list", af))
+        self.assertNotIn("sign-on-host-off", err)
+        self.nothing_signed()
+
+    def test_one_reader_of_the_answer(self):
+        import gated_answers
+        for owner, off in (({"signing": "request"}, True), ({}, False), ({"signing": "other"}, False)):
+            af = self.answers(**owner)
+            with open(af) as f:
+                doc = json.load(f)
+            self.assertEqual(RS.sign_on_host_off(af), off)
+            self.assertEqual(gated_answers.owner_policy(doc)["owner.signing"] == "request", off)
+        with self.assertRaises(ValueError):
+            RS.sign_on_host_off(os.path.join(self.root, "missing.json"))
 
 
 # ---- at a terminal, with the real ssh-keygen ---------------------------------------------------------------------------

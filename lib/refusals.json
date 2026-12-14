@@ -2241,7 +2241,10 @@
       "status": "live",
       "fields": {"verb": "verb"},
       "message": "{verb} does not sign with a key on this host: owner.signing is request for this project",
-      "next": {"lead": "write the request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE); to sign with a key here, the owner unsets owner.signing (qargi project unset PROJECT owner.signing: a plan token and the owner's words)", "host": "write the request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE); to sign with a key here, the owner unsets owner.signing (qargi project unset PROJECT owner.signing: a plan token and the owner's words)"}
+      "next": {"lead": "write the request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE); to sign with a key here, the owner unsets owner.signing (qargi project unset PROJECT owner.signing: a plan token and the owner's words)", "host": "write the request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE); to sign with a key here, the owner unsets owner.signing (qargi project unset PROJECT owner.signing: a plan token and the owner's words)"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-on-host-off]: REASON"}
+      ]
     },
     "keygen-missing": {
       "rule": "A system ssh-keygen exists at one of its fixed paths",
