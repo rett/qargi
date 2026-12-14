@@ -154,7 +154,7 @@ ran is told from the stream: TranscriptCopy), its standard error to OUT/transcri
 written to RUN/dispatch.json (argv, class, model, outcome; never an environment value): when the run starts (outcome running, with the process ids of
 the runner and its start token, and, once started, of the member), and again when it ends, whatever ended it: the member's exit, the bound, a run home, configuration file or
 transcript that cannot be made (refused, with the error), a command that cannot be started (transport), or SIGINT, SIGTERM or SIGHUP to the runner
-(interrupted, with the signal: the member's process group gets TERM, is watched for 5 seconds, then KILL for what is left of it, and the run
+(interrupted, with the signal: the runner watches the member's group for up to 5 seconds after TERM and up to 30 seconds after KILL if needed, and the run
 home's links are removed; the output says the group was stopped only when the kernel reports it absent, and otherwise that it remains busy or unknown). SIGKILL leaves the start
 record (and takes the reader of the member's output with it: the member's next write to its standard output ends it, SIGPIPE, and the transcript
 stops where the runner stopped, with no transcript_sha256; a client that ignores SIGPIPE and the failed write runs on with its output lost, and the refusal below, the
@@ -2031,9 +2031,9 @@ class Interrupted(BaseException):
 
 class Signals:
     """SIGINT, SIGTERM and SIGHUP while a run is under way. The first one is recorded: while the lead waits for the member (armed) it is raised there
-    (Interrupted), so the member's process group is stopped (kill_group: TERM, the group watched for 5 seconds, then KILL for what is left) and the
-    run home is cleared;
-    before the member starts it is acted on at the next check, and after the member has ended it is only noted, so the run's end is never cut short.
+    (Interrupted). The runner calls kill_group before clearing the run home. It watches the member's group for up to 5 seconds after TERM
+    and, if needed, up to 30 seconds after KILL. A signal before the member starts is acted on at the next check. After the member has ended
+    the signal is only noted, so the run's end is never cut short.
     A later one is recorded by nothing. A signal the runner was started with set to be ignored (nohup) stays ignored. SIGKILL cannot be caught:
     then private lifecycle evidence must prove member termination; an unknown spawn refuses recovery."""
     def __init__(self):
@@ -2128,7 +2128,8 @@ def earlier_start(run, again):
         fail("%s has been run already; --again opens a new unverified attempt" % run)
 
 
-KILL_GRACE = 5   # seconds kill_group watches the member's process group after TERM, and again after KILL
+KILL_GRACE = 5   # seconds for the member's process group to exit after TERM
+KILL_WATCH = 30  # allow time for reaping after KILL on a loaded host
 
 
 def group_left(pgid):
@@ -2163,20 +2164,23 @@ def group_left(pgid):
     return [pgid]
 
 
-def kill_group(proc, grace=KILL_GRACE):
-    """Stop the member's process group: TERM to the group, which is then watched (the group, not only the member: a descendant may ignore TERM
-    after the member has ended) until the kernel reports it absent or grace seconds have passed; then KILL to what is left, watched the same way. The member
-    is reaped. Returns an observed count or a nonzero unknown-membership sentinel: 0 only when the kernel reports the group gone. A process that moved to a process group of
-    its own is not in the group and is not reached."""
+def kill_group(proc, grace=KILL_GRACE, kill_watch=KILL_WATCH):
+    """Send TERM and watch the group for up to grace seconds (default 5).
+    If it remains, send KILL and watch for up to kill_watch seconds (default 30).
+    Reap the member and keep checking its group because descendants can outlive it.
+    Return 0 as soon as the kernel reports the group gone, otherwise an observed
+    count or a nonzero sentinel for unknown membership. Processes that moved to
+    another group are beyond reach.
+    """
     pg = proc.pid
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    for sig, watch in ((signal.SIGTERM, grace), (signal.SIGKILL, kill_watch)):
         try:
             os.killpg(pg, sig)
         except ProcessLookupError:
             break
         except PermissionError:
             pass
-        end = time.monotonic() + grace
+        end = time.monotonic() + watch
         while True:
             proc.poll()
             try:
