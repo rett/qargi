@@ -154,7 +154,7 @@ for r in feature/f1 agent/a1 feature/f2; do
   [ "$(git -C "$R2" rev-parse "refs/heads/$r")" = "$(git -C "$R" rev-parse "refs/heads/$r")" ] || { no "import: refs/heads/$r is not at the exported commit"; break; }
 done && ok "import: the refs made at the exported commits (bundled and not bundled)"
 [ -z "$(git -C "$R2" for-each-ref refs/qargi-import/)" ] && ok "import: no ref of its fetch namespace is left" || no "fetch namespace left: $(git -C "$R2" for-each-ref refs/qargi-import/)"
-[ "$(git -C "$R2" config --list --local)" = "$cfg2" ] && [ -z "$(ls "$R2/.git/hooks" | grep -v '\.sample$')" ] \
+[ "$(git -C "$R2" config --list --local)" = "$cfg2" ] && [ -z "$(find "$R2/.git/hooks" -type f ! -name '*.sample')" ] \
   && ok "import: nothing taken into the clone's configuration or hooks" || no "config changed: $(git -C "$R2" config --list --local)"
 [ ! -e "$B/s/marshal/instance.json" ] && [ ! -e "$B/s/credentials" ] && [ ! -e "$B/c/credentials" ] && [ ! -e "$B/s/audit.log" ] && [ ! -e "$B/s/plans/abc.json" ] && ok "import: no instance id, credential, audit log or plan in the new seat" || no "never-copied in the new seat: $(ls -R "$B/s" "$B/c" | head -30)"
 rec=$(ls "$B/s/lead-state/"import-*.json 2>/dev/null | head -1)
