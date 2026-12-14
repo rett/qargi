@@ -150,9 +150,11 @@ Before anything is written, the plan checks:
   records, its history and the gate's ledger, the memory tiers this seat's answers name below `QARGI_HOME/memory`; never a credentials
   directory, another project's memory or a dot directory), with no link on the way; an executable mode only in the library
   (`lead-state-entry-refused`);
-- the path answers: one that names an absolute path outside this seat's roots, and a repo tier path that is absolute or leaves the
-  repository, are refused (`lead-state-entry-refused`, `answer-path`); `repo.path` is the repository imported into, whatever the bundle says,
-  and stored answers that name another repository are refused (`lead-state-conflict`);
+- the path answers (`memory.tiers.*.path`, `backlog.file`, `backlog.archive`): one with a `..` component anywhere, a repo tier path that is
+  absolute, and an absolute one that is not below `QARGI_HOME/memory` or the repository imported into, by its written form and by its real
+  path (a link out of them does not count), are refused (`lead-state-entry-refused`, `answer-path`); a relative one names a place in the
+  repository; `repo.path` is the repository imported into, whatever the bundle says, and stored answers that name another repository are
+  refused (`lead-state-conflict`);
 - `repo.bundle`, with `git bundle verify`, its heads exactly the bundled refs and its prerequisites the ones the manifest lists, each a
   commit of the repository (`lead-state-bundle-invalid`);
 - every ref: one at a commit that is not an ancestor of the bundle's, one checked out in a work tree, and a branch the bundle's commit would

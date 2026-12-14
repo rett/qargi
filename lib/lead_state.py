@@ -41,7 +41,8 @@ lines, the switch, the held answers, the answers dropped by the rule export appl
 answer it adds or changes with its value, every other answer it adds by name), and a plan token, and changes nothing; with --plan TOKEN --approved WORDS it takes its locks (the
 import lock and the lock of the project's answers of lib/answers_lock.py, the pack library's lock when the library is written, its own
 lock), plans again, applies exactly that plan and writes the audit line lead-state-import with the bundle's digest. Approvals, seals and
-acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); the gated
+acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); a path answer is
+taken only relative, or absolute below QARGI_HOME/memory or the repository, never with `..` (path_answer_ok); the gated
 and owner answers and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
 signers, the switch and the accepted marks of the marshal are written only where this seat holds the same file; the cut, intent and
 receipt records of the releases are archived as facts below $STATE/lead-state/imported/, where no release verb reads them. On a seat
@@ -127,6 +128,7 @@ IMPORT_NS = "refs/qargi-import/"
 # the answers that name a place: only these are held to the three roots (an absolute command line elsewhere is the project's own)
 PATH_KEYS = (("repo", "path"), ("memory", "tiers", "project", "path"), ("memory", "tiers", "shared", "path"), ("memory", "tiers", "system", "path"),
              ("backlog", "file"), ("backlog", "archive"))
+REPO_TIER = ("memory", "tiers", "repo", "path")      # a path inside the repository, relative (lib/tiers.py problems)
 PLACEHOLDER_RE = re.compile(r"\$\{(QARGI_HOME|REPO|WORK)\}")
 USERINFO_RE = re.compile(r"^([a-z][a-z0-9+.-]*://)[^/@\s]+@", re.I)
 SECRET_KEY = re.compile(r"token|secret|password|authorization|credential", re.I)      # the rule of lib/transfer.py scrub
@@ -511,13 +513,6 @@ class Roots:
                 if v and v != "/":
                     out.append((v.rstrip("/"), tok))
         return sorted(set(out), key=lambda x: -len(x[0]))
-
-    def tops(self):
-        """The directories a path answer may name on this side."""
-        return [d for d in (self.home, self.conf, self.state, self.repo, self.work) if d]
-
-    def inside(self, p):
-        return any(below(os.path.normpath(p), os.path.normpath(t)) or below(os.path.realpath(p), os.path.realpath(t)) for t in self.tops())
 
     def expand(self, s):
         """A string of an answer with the placeholders replaced by this side's roots."""
@@ -1384,22 +1379,30 @@ class Import:
         return Item(f, t, want, "kept", mode, why="this seat's file differs: kept, never written over")
 
     # -- the plan: what each entry does, decided on what this seat holds now
+    def path_answer_ok(self, names, v):
+        """True when the bundle's path answer v (its placeholders expanded) may be stored on this seat: no `..` component anywhere; the repo tier's path
+        relative to the repository; any other one relative (to the repository), or absolute below QARGI_HOME/memory or the verified repository, by its
+        written form and by its real path (a link out of them does not count)."""
+        if ".." in v.replace("\\", "/").split("/"):
+            return False
+        p = os.path.expanduser(v) if v.startswith("~") else v
+        if names == REPO_TIER:
+            return not os.path.isabs(p) and not v.startswith("~")
+        if not os.path.isabs(p):
+            return True
+        tops = [os.path.join(self.roots.home, "memory"), self.repo]
+        return any(below(os.path.normpath(p), os.path.normpath(t)) for t in tops) and any(below(os.path.realpath(p), os.path.realpath(t)) for t in tops)
+
     def plan_answers(self, f, data, T):
         P = self.project
         t = self.target(f)
         doc = self.expanded(f, data)
         lines = []
         dropped = untransferable(doc)                       # the rule export applies: no seat marker (R16), push grant (R101), secret or URL user information
-        for names in PATH_KEYS:
+        for names in PATH_KEYS + (REPO_TIER,):
             v = get_in(doc, names)
-            if not isinstance(v, str) or names == ("repo", "path"):
-                continue
-            p = os.path.expanduser(v) if v.startswith("~") else v
-            if os.path.isabs(p) and not self.roots.inside(p):
+            if isinstance(v, str) and names != ("repo", "path") and not self.path_answer_ok(names, v):
                 self.entry_refused("%s: %s" % (f["path"], ".".join(names)), "answer-path")
-        rt = get_in(doc, ("memory", "tiers", "repo", "path"))
-        if isinstance(rt, str) and (rt.startswith(("/", "~")) or ".." in rt.split("/")):
-            self.entry_refused("%s: memory.tiers.repo.path" % f["path"], "answer-path")
         if not isinstance(doc.get("repo"), dict):
             doc["repo"] = {}
         doc["repo"]["path"] = self.repo                     # the answers name the repository the refs go into, never another
@@ -2005,7 +2008,7 @@ def answer_changes(stored, merged):
         old = value_at(stored, names)
         if names == ("repo", "path") or (old is not ABSENT and canon(old) == canon(v)):
             continue
-        valued = "executed" if names[0] in run_keys else "path" if any(names[:len(k)] == k for k in PATH_KEYS) else None
+        valued = "path" if names in PATH_KEYS else "executed" if names[0] in run_keys else None    # backlog.file is both: its place is what it says
         if valued and old is ABSENT:
             lines.append("  %s answer to add: %s = %s" % (valued, dotted(names), shown(v)))
         elif valued:

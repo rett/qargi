@@ -25,6 +25,7 @@
 #     control and a line separator of a bundle's text kept out of every line of the plan;
 #     the push grant, a secret-named answer and a URL's user information dropped on import too, and every executed answer the import
 #     adds shown with its value, every other added key by name, with no cap (a fresh seat and a used one);
+#     a path answer with a `..` component, or absolute outside QARGI_HOME/memory and the clone (a link out of the memory too), refused;
 #   move-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
 #     cut with steps not done, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a remote that cannot be asked, a
 #     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed;
@@ -363,6 +364,28 @@ jq '.memory = {tiers: {project: {path: "/etc/qargi-notes"}}}' "$X/b1/config/proj
 rehash "$T/cb"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && grep -q 'answer-path' "$T/e" && nothing_written && ok "crafted (H3): a tier path outside the roots is refused (answer-path), nothing written" || no "H3 tier: rc=$rc $(out)"
+# N4: a path answer of a bundle is stored only relative (to the repository) or absolute below QARGI_HOME/memory or the verified repository, never
+# with a `..` component: anything else is refused before a write (answer-path)
+n4() { # TAG JQ-FILTER WHAT: the bundle's answers changed by the filter ($s the new seat, $r its clone) are refused
+  fresh_seat "n4$1"; copy_bundle; mkdir -p "$S_/home/.qargi/memory"; ln -s "$T" "$S_/home/.qargi/memory/out"
+  jq --arg s "$S_" --arg r "$R_" "$2" "$X/b1/config/projects/app.json" > "$T/cb/config/projects/app.json"; rehash "$T/cb"
+  run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+  [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && grep -q 'answer-path' "$T/e" && nothing_written && [ ! -e "$S_/c/projects/app.json" ] \
+    && ok "crafted (N4): $3 is refused (answer-path), nothing written" || no "N4 $3: rc=$rc $(out)"
+}
+n4 a '.backlog = {file: ($s + "/c/backlog.md")}' "an absolute backlog file in the configuration directory"
+n4 b '.memory = {tiers: {shared: {path: ($s + "/s/notes")}}}' "an absolute tier path in the state directory"
+n4 c '.backlog = {archive: "notes/../../../etc/x.md"}' "a relative path answer with a .. component"
+n4 d '.memory = {tiers: {project: {path: ($s + "/home/.qargi/memory/../config")}}}' "an absolute tier path below the memory with a .. component"
+n4 e '.memory = {tiers: {repo: {path: "qargi/../../x"}}}' "a repo tier path that leaves the repository"
+n4 f '.memory = {tiers: {system: {path: ($s + "/home/.qargi/memory/out/x")}}}' "a tier path below the memory through a link that leaves it"
+fresh_seat n4ok; copy_bundle
+jq --arg s "$S_" --arg r "$R_" '.memory = {tiers: {project: {path: ($s + "/home/.qargi/memory/projects/app")}}} | .backlog = {file: ($r + "/BACKLOG.md")}' \
+  "$X/b1/config/projects/app.json" > "$T/cb/config/projects/app.json"; rehash "$T/cb"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && jq -e --arg s "$S_" --arg r "$R_" '.memory.tiers.project.path == ($s + "/home/.qargi/memory/projects/app") and .backlog.file == ($r + "/BACKLOG.md")' \
+  "$S_/c/projects/app.json" >/dev/null && grep -qF "  path answer to add: backlog.file = \"$R_/BACKLOG.md\"" "$T/plan" \
+  && ok "crafted (N4): a tier path below the memory and a backlog file in the repository are taken, each path shown with its value in the plan" || no "N4 allowed: rc=$rc $(grep "answer to" "$T/plan") $(cat "$S_/c/projects/app.json")"
 # N7: text a bundle chose can neither start a line of the plan nor reorder one: a newline, a carriage return, a C1 control, a bidi control and a
 # line separator in a link's pack name are taken out of the line that shows it
 fresh_seat n7; copy_bundle
