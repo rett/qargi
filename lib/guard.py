@@ -4116,6 +4116,7 @@ def _protected_roots():
     roots.update(state_sub("artifacts", P, home))              # the artifact store (lib/artifact.py): its objects and its index; a read below it is refused too (Stored)
     roots.update(switch_roots(P, home))
     roots.update(lead_state_roots(P, home))
+    roots.update(lead_import_roots(P, home))
     roots.update(saved_runs_roots(P, home))
     roots.update(scrub_ok_roots(P, home))
     roots.update(history_roots(P, home))
@@ -4189,6 +4190,13 @@ def lead_state_roots(P=None, home=None):
     """The handoff/ and busy/ directories of the state: when the lead's last handoff note was written, and the whole-suite runs in progress. `qargi lead
     compact-check` reads both to say whether a compact is safe, so a member must not write them."""
     return state_sub("handoff", P, home) | state_sub("busy", P, home)
+
+
+def lead_import_roots(P=None, home=None):
+    """The lead-state/ directory of the state: the record of each import of a lead's state bundle (which steps are done, so a resumed import never
+    redoes one), the import's lock and the release records it archived as facts (lib/lead_state.py). A member must not write them: a step marked
+    done there is a step the next import skips."""
+    return state_sub("lead-state", P, home)
 
 
 def saved_runs_roots(P=None, home=None):
@@ -4303,6 +4311,9 @@ def refusal_text(what, dest, root):
     if root in lead_state_roots():
         return MarshalReason("%s on %s would change %s, where the lead's handoff note and whole-suite runs are recorded (qargi lead compact-check reads them); %s"
                              % (what, dest, root, MARSHAL_NOTE))
+    if root in lead_import_roots():
+        return OwnReason("%s on %s would change %s, the lead's records of the imports of a lead's state (the steps an import has done, which a resumed import "
+                         "skips, and the release records it archived); a member does not write them" % (what, dest, root))
     if root in saved_runs_roots():
         return OwnReason("%s on %s would change %s, the lead's saved copies of passed local runs (review apply --from-saved applies them); "
                          "a member writes only its own OUT" % (what, dest, root))

@@ -189,7 +189,8 @@ Before anything is written, the plan checks:
 Then it runs the steps in order and records each completed step in its own record, `STATE/lead-state/import-DIGEST.json` (the manifest with
 the step marked done and when, the plans applied, and what was kept and withheld). An interrupted import continues with the first step not
 done, under a new plan (the record changed, so the old token is stale), and never redoes a done one; a completed import changes nothing when
-it is run again. Each step's rule:
+it is run again. A member's guard refuses a write below `STATE/lead-state/` (its records, its lock and the archived release records): a
+step marked done there is a step the next import skips. Each step's rule:
 
 | Rule | Steps | What is there already |
 | --- | --- | --- |

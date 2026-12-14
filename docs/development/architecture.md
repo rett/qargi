@@ -34,6 +34,7 @@ State (`state/`), what the commands write as they run:
 | `runs/ID/` | the lead's copy of a verified run's output, so `review apply --from-saved ID` works after the run directory is gone |
 | `apply/ID.json` | the record that a run was applied, and how far the apply got |
 | `scrub_ok/ID` | the hash of a series whose take-in scrub passed |
+| `lead-state/` | the record of each import of a lead's state bundle (the steps done, which a resumed import skips), its lock and the release records it archived as facts; a member's guard refuses a write there |
 | `finish-intent/` | the intent of a `feature finish` or `release finish`, so a re-run after a death completes it |
 | `conflicts/` | the kept worktree of a merge that conflicted, to resolve and resume |
 | `suite-logs/` | the last whole-suite log and gate list of each project and branch |

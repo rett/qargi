@@ -3011,6 +3011,24 @@ class Marshal(HookCase):
         self.refused(["qargi marshal claim f --as-successor-of old", "qargi marshal claim f --project proj --as-successor-of old",
                       "bash -c 'qargi marshal claim f --as-successor-of old'", "bash lib/marshal.sh claim f --as-successor-of old"])
 
+    def test_the_records_of_the_lead_state_imports_are_protected(self):
+        """$STATE/lead-state holds the record of each import of a lead's state bundle (the steps done, which a resumed import skips), its lock and the
+        release records it archived: a member does not write them, by a tool or by a command; a read stays allowed."""
+        p = os.path.join(self.state, "lead-state")
+        os.makedirs(p)
+        rec = "import-0000000000000000.json"
+        for tool, key in (("Edit", "file_path"), ("Write", "file_path")):
+            for cls in ((), ("--class", "read-only")):
+                res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: os.path.join(p, rec)}, "cwd": self.clone}, self.env())
+                self.assertEqual(res.returncode, 2, (tool, cls, res.stderr))
+                self.assertIn("records of the imports of a lead's state", res.stderr)
+        for c in ("echo '{}' > %s/%s" % (p, rec), "rm -rf %s" % p, "echo 1 > $QARGI_STATE/lead-state/%s" % rec, "touch %s/.lock" % p):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("qargi guard:", res.stderr, c)
+        res = self.bash("ls %s" % p)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
     def test_the_switch_directory_is_found_like_the_other_qargi_paths(self):
         for st, env in ((os.path.join(self.home, ".qargi/state"), dict(QARGI_STATE=None)),
                         (os.path.join(self.t, "qh/state"), dict(QARGI_STATE=None, QARGI_HOME=os.path.join(self.t, "qh"))),
