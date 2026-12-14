@@ -615,6 +615,20 @@ fresh_seat n10b; copy_bundle; echo '[1]' > "$T/cb/config/packs/skills/s1/.pack.j
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-library-refused ] && grep -q '(record-invalid)' "$T/e" && nothing_written \
   && ok "crafted (N10): a pack record that is no JSON object is refused (lead-state-library-refused, record-invalid), nothing written" || no "N10 record: rc=$rc $(out)"
+# L5: what the rules of qargi import wrote on standard error before an exception that is no stop is printed (cleaned), not lost
+l5=$(python3 -I - "$TOOL/lib" 2>&1 >/dev/null <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import lead_state
+try:
+    with lead_state.transfer_stop("lock", "lead state import", "app"):
+        print("qargi: the library said why\x1b[1m", file=sys.stderr)
+        raise ValueError("not a stop")
+except ValueError:
+    pass
+EOF
+)
+[ "$l5" = "qargi: the library said why[1m" ] && ok "import (L5): the message of the rules of qargi import before an exception that is no stop is printed, cleaned" || no "L5: [$l5]"
 # N6: the audit line is written before the bundle is fetched into the repository: a fetch that fails leaves it, with the owner's words
 fresh_seat n6; mkdir -p "$T/shim"
 printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = fetch ] && exit 1; done\nexec %s "$@"\n' "$(command -v git)" > "$T/shim/git"; chmod 755 "$T/shim/git"

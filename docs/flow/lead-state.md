@@ -191,7 +191,8 @@ Before anything is written, the plan checks:
 - the pack library by the rules of `qargi import` (`lib/transfer.py`): a skill or tool name another kind holds on this seat or in the bundle,
   a pack record or `accepted.json` the import cannot read, and a library that cannot be locked at one published generation are refused
   (`lead-state-library-refused`, with `name-clash`, `record-invalid`, `acceptances-invalid` or `lock`, after the rule's own message): a
-  stop of those rules is always a refusal of this class, never another exit;
+  stop of those rules is always a refusal of this class, never another exit, and what the rules wrote on standard error is printed, cleaned,
+  however their call ends;
 - `repo.bundle`, with `git bundle verify`, its heads exactly the bundled refs and its prerequisites the ones the manifest lists, each a
   commit of the repository (`lead-state-bundle-invalid`);
 - every ref: one at a commit that is not an ancestor of the bundle's, one checked out in a work tree, and a branch the bundle's commit would

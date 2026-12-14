@@ -349,17 +349,19 @@ def refuse(code, pairs, verb, project=None):
 def transfer_stop(why, verb, project):
     """A stop of lib/transfer.py inside the body (its die: a message on standard error, then SystemExit) as the refusal lead-state-library-refused
     with WHY, so an import never ends with another exit or no code: the message is printed first, each line clean of control characters (it can
-    name a pack of the bundle)."""
+    name a pack of the bundle). Whatever ends the body (a stop, another exception, a normal end), what it wrote is printed, in a finally."""
     buf = io.StringIO()
+    stopped = False
     try:
         with contextlib.redirect_stderr(buf):
             yield
     except SystemExit:
+        stopped = True
+    finally:
         for ln in buf.getvalue().splitlines():
             print(clean_line(ln), file=sys.stderr)
+    if stopped:
         refuse("lead-state-library-refused", [("verb", verb), ("why", why)], verb, project)
-    else:
-        sys.stderr.write(buf.getvalue())
 
 
 def answers_of(conf, project):
