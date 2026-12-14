@@ -11,12 +11,12 @@
   "since": "2026-12-14T13:58:13Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-14T16:59:41Z",
+ "renewed_at": "2026-12-14T17:32:53Z",
  "finished_at": null,
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 6,
- "updated_at": "2026-12-14T16:59:41Z",
+ "rev": 7,
+ "updated_at": "2026-12-14T17:32:53Z",
  "feature": "owner-laptop-signing",
  "project": "qargi"
 }
