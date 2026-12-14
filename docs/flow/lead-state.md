@@ -186,8 +186,11 @@ Before anything is written, the plan checks:
   no part of the ledger: an export leaves it out and names it, and a bundle that carries one was not made by an export, so its whole ledger is
   left out); then the chain of the whole ledger and its `HEAD` pass the gate's audit. The plan names each record (`ledger record ...`). Otherwise
   the whole ledger is left out with one line of the plan that says why and points at `qargi lead move-check` and [the gate](gate.md#the-ledger),
-  whose own means move and verify a ledger. A file outside the layout of the ledger, and the lock of a key directory, are left out and named
-  on their own;
+  whose own means move and verify a ledger. A ledger whose key has a base commit that only the refs the bundle brings reach is left out whole
+  too, since without `CHECK_RECORD_TRUST` no trust set is read from a commit the bundle brought: name the directory of the trust set in
+  `CHECK_RECORD_TRUST` and the ledger is verified against it, whatever the base commit, or fetch the base commit from the remote first, so
+  this repository holds it before the bundle is fetched, and plan again. A file outside the layout of the ledger, and the lock of a key
+  directory, are left out and named on their own;
 - the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
   number;
 - the path answers (`memory.tiers.*.path`, `backlog.file`, `backlog.archive`): one with a `..` component anywhere, a repo tier path that is
