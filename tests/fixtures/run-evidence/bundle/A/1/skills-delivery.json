@@ -1,0 +1,17 @@
+{
+  "identity": "qargi-test-identity-a1",
+  "inode": [
+    1,
+    4
+  ],
+  "parent": [
+    1,
+    2
+  ],
+  "path": "/srv/qargi-test/runs/qargi.A1/home/.client/skills",
+  "phase": "published",
+  "private": [
+    1,
+    3
+  ]
+}

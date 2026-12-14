@@ -1,0 +1,52 @@
+{
+  "arm": "A",
+  "attempt": 1,
+  "catalog_entry": {
+    "locator": "/srv/qargi-test/twin.A1/home/.client/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/SKILL.md",
+    "name": "qprobe-2acjfizh4xj6pz5zdazupqr6"
+  },
+  "client": {
+    "after": {
+      "path": "/usr/local/bin/fixture-client",
+      "sha256": "538c543fe36ad7988a91872e75e1495003152eaa06c50ce60eac70bca215819f",
+      "version": "fixture-client 0.177.4"
+    },
+    "before": {
+      "path": "/usr/local/bin/fixture-client",
+      "sha256": "538c543fe36ad7988a91872e75e1495003152eaa06c50ce60eac70bca215819f",
+      "version": "fixture-client 0.177.4"
+    }
+  },
+  "client_version": "0.177.4",
+  "delivery": "managed",
+  "descriptions_shown": "no",
+  "descriptions_shown_live": "not-stated",
+  "descriptions_shown_offline": false,
+  "digest": "computed-and-reported",
+  "kind": "qargi-run-evidence-attempt",
+  "l1": "listed-by-path (hinted name; layout guess not excluded)",
+  "l2": "used; acquisition unobserved",
+  "l3": "unobserved",
+  "paths_compressed": false,
+  "read_form": {
+    "SKILL.md": null,
+    "ref/part.txt": null
+  },
+  "readable_copies": [
+    "/srv/qargi-test/runs/qargi.A1/home/.client/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/SKILL.md",
+    "/srv/qargi-test/runs/qargi.A1/home/.client/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/ref/part.txt",
+    "/srv/qargi-test/state/runs/a1/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/SKILL.md",
+    "/srv/qargi-test/state/runs/a1/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/ref/part.txt"
+  ],
+  "reasons": [
+    "no direct read of ref/part.txt"
+  ],
+  "signin_paths": "none named",
+  "stated_path": {
+    "alias": false,
+    "expanded": "/srv/qargi-test/runs/qargi.A1/home/.client/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/SKILL.md",
+    "form": "resolved",
+    "text": "/srv/qargi-test/runs/qargi.A1/home/.client/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/SKILL.md"
+  },
+  "verdict": "inconclusive"
+}

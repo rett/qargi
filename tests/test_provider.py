@@ -121,11 +121,13 @@ class Shipped(Tree):
         self.assertEqual(fails(cx, "codex"), [])
         # the live checks of codex-cli 0.167.1 on 2026-11-11: a write run end to end, the read-only sandbox, the token usage
         live = ("headless_dispatch", "read_only_barrier", "cost_report")
-        self.assertEqual({c: cl["verified_on"] for c, cl in cx["capabilities"].items() if cl["verified_on"]}, dict.fromkeys(live, "2026-11-11"))
+        # and the live qualification run of 2026-12-13 (codex-cli 0.177.4) that dates the skills claim
+        self.assertEqual({c: cl["verified_on"] for c, cl in cx["capabilities"].items() if cl["verified_on"]}, dict(dict.fromkeys(live, "2026-11-11"), skills="2026-12-13"))
+        self.assertIn("2026-12-13", cx["capabilities"]["skills"]["source"])
         for c in live:
             self.assertTrue(cx["capabilities"][c]["source"].startswith("codex-cli 0.167.1, "), c)       # the CLI version the evidence was seen with
             self.assertIn("2026-11-11", cx["capabilities"][c]["source"], c)
-        unverified = ("per_dispatch_model_override", "per_dispatch_effort_override", "skills", "mcp")
+        unverified = ("per_dispatch_model_override", "per_dispatch_effort_override", "mcp")
         self.assertEqual(sorted(m.split(":")[0] for m in warns(cx, "codex")), sorted("capabilities.%s.verified_on" % c for c in unverified))
         for c in ("per_dispatch_model_override", "per_dispatch_effort_override"):                    # accepted in a run, but no event names it
             self.assertIn("not observable", cx["capabilities"][c]["note"], c)
@@ -405,6 +407,45 @@ class Barrier(Tree):
         self.answers("alpha", {"accept_no_barrier": "all"})
         self.assertIsNone(P.accepted("alpha", "cloud", self.conf))
 
+    def reads_tree(self):
+        """The shipped codex (its reads are not confined) and claude-code (a runtime of the session) in the tree, and a project on codex."""
+        self.put_claude()
+        os.makedirs(os.path.join(self.root, "catalogs"), exist_ok=True)
+        with open(os.path.join(self.root, "catalogs", "openai.json"), "w") as f:
+            json.dump(shipped("catalogs/openai.json"), f)
+        cx = shipped("codex.json")
+        cx["resources"].pop("contract_addenda", None)
+        self.put("codex", cx)
+
+    RACK = {"by": "me", "at": "2026-12-12T12:00:00Z"}
+
+    def test_reads_are_acknowledged_per_project_and_runtime(self):
+        self.reads_tree()
+        st = lambda proj, rt: P.reads_ack_state(proj, rt, self.conf, self.root)        # noqa: E731
+        self.answers("alpha", {"provider": {"local": "codex"}})
+        self.assertEqual(st("alpha", "codex"), "missing")                              # reads are not confined and nothing was recorded
+        self.assertFalse(P.reads_acknowledged("alpha", "codex", self.conf, self.root))
+        self.assertEqual(st("alpha", "claude-code"), "not-needed")                      # a runtime that works in the session has none to acknowledge
+        self.assertTrue(P.reads_acknowledged("alpha", "claude-code", self.conf, self.root))
+        self.assertEqual(st("alpha", "nosuch"), "unknown")                              # nothing is assumed in the favour of a runtime that cannot be resolved
+        self.assertFalse(P.reads_acknowledged("alpha", "nosuch", self.conf, self.root))
+        self.answers("alpha", {"provider": {"local": "codex"}, "reads_ack": {"local": {"codex": self.RACK}}})
+        self.assertEqual(st("alpha", "codex"), "acknowledged")
+        self.assertTrue(P.reads_acknowledged("alpha", "codex", self.conf, self.root))
+        self.assertEqual(st("beta", "codex"), "missing")                                # another project holds none
+        self.answers("beta", {"provider": {"local": "codex"}, "reads_ack": {"local": {"other": self.RACK}}})
+        self.assertEqual(st("beta", "codex"), "missing")                                # nor does another runtime's record count
+
+    def test_a_malformed_reads_acknowledgement_is_none(self):
+        self.reads_tree()
+        for rec in ({"by": "me"}, "yes", {**self.RACK, "extra": 1}, {**self.RACK, "by": ""}, {"by": "me", "at": 3}):
+            self.answers("alpha", {"provider": {"local": "codex"}, "reads_ack": {"local": {"codex": rec}}})
+            self.assertIsNone(P.reads_ack_record("alpha", "codex", self.conf), rec)
+            self.assertEqual(P.reads_ack_state("alpha", "codex", self.conf, self.root), "missing", rec)
+        for ra in ("all", {"cloud": {"codex": self.RACK}}, {"local": "all"}):
+            self.answers("alpha", {"provider": {"local": "codex"}, "reads_ack": ra})
+            self.assertIsNone(P.reads_ack_record("alpha", "codex", self.conf), ra)
+
     def test_a_verified_yes_passes_silently(self):
         d = descriptor()
         d["provider"] = "solid"
@@ -620,7 +661,7 @@ class Cli(CliBase):
         self.assertEqual(q("check", "nope")[0], 1)
         self.assertEqual(json.loads(q("show", "claude-code", "--json")[1]), CODE)
         rc, out, _ = q("list")
-        self.assertRegex(out, r"(?m)^codex\s+local\s+4 warnings$")                     # the four unverified claims, no failure
+        self.assertRegex(out, r"(?m)^codex\s+local\s+3 warnings$")                     # the three unverified claims, no failure
         rc, out, _ = q("check", "codex")
         self.assertEqual(rc, 0, out)
         self.assertNotIn("the review role cannot be served", out)                       # the sandbox barrier is dated: partial, a review role is held
@@ -3714,6 +3755,390 @@ class OutputUsage(unittest.TestCase):
         d = copy.deepcopy(CODE)
         d["resources"]["transcripts"]["usage"]["tokens"] = "message/usage"
         self.assertTrue(any("resources.transcripts.usage.tokens: 'message/usage' is not a JSON pointer" in m for m in fails(d, "claude-code")), fails(d, "claude-code"))
+
+
+def cx_event(command, output="", code=0, status="completed", kind="item.completed", item_type="command_execution"):
+    """One line of a synthetic codex exec --json transcript: the record of a command (no real transcript is read)."""
+    return json.dumps({"type": kind, "item": {"id": "item_1", "type": item_type, "command": command, "aggregated_output": output,
+                                              "exit_code": code, "status": status}})
+
+
+class EvidenceRule(unittest.TestCase):
+    """dispatch.output.commands: the evidence rule, how the runtime's own record of each command a member ran is read from its JSON lines (select,
+    command, output, exit, status, and the shell it wraps a command in), and provider.command_events, which reads a transcript with it."""
+
+    RULE = {"select": {"/type": "item.completed", "/item/type": "command_execution"}, "command": "/item/command", "output": "/item/aggregated_output",
+            "exit": "/item/exit_code", "status": {"/item/status": "completed"}, "wrapper": {"split": "posix", "shells": ["bash"], "flags": ["-lc"]}}
+    MESSAGES = {"select": {"/type": "item.completed", "/item/type": "agent_message"}, "text": "/item/text"}
+
+    def with_rule(self, rule, fmt="jsonl"):
+        return fake_runtime(dispatch={"mode": "command", "argv": ["fakecli", "run"], "prompt": {"via": "stdin"}, "output": {"format": fmt, "commands": rule}})
+
+    def test_codex_declares_the_rule_its_transcripts_were_counted_with_and_it_passes(self):
+        cx = shipped("codex.json")
+        rule = cx["dispatch"]["output"]["commands"]
+        self.assertEqual({k: v for k, v in rule.items() if k not in ("note", "messages")}, self.RULE)
+        self.assertEqual(rule["messages"], self.MESSAGES)                                     # the member's messages: agent_message items
+        self.assertIn("14480", rule["note"])                                                  # what the rule is known from
+        self.assertIn("not an independent trace", rule["note"])
+        self.assertEqual(P.output_commands_problems(cx["dispatch"]["output"], shape=True), [])
+        self.assertEqual(fails(cx, "codex"), [])
+
+    def test_a_rule_passes_with_and_without_a_wrapper(self):
+        for rule in (self.RULE, {k: v for k, v in self.RULE.items() if k != "wrapper"}, dict(self.RULE, note="seen in a fixture"),
+                     dict(self.RULE, messages=self.MESSAGES)):
+            with self.subTest(rule=rule):
+                self.assertEqual([m for m in fails(self.with_rule(rule), "fakecli") if "output" in m], [])
+                self.assertEqual(P.output_commands_problems({"format": "jsonl", "commands": rule}, shape=True), [])
+        self.assertEqual(P.output_commands_problems({"format": "jsonl"}, shape=True), [])     # a runtime may declare none
+        self.assertEqual(P.output_commands_problems({"format": "jsonl", "commands": None}, shape=True), [])
+
+    def test_each_malformed_rule_is_refused_naming_the_key(self):
+        drop = lambda k: {x: v for x, v in self.RULE.items() if x != k}                     # noqa: E731
+        cases = (
+            (drop("select"), "dispatch.output.commands: missing required property 'select'"),
+            (drop("command"), "dispatch.output.commands: missing required property 'command'"),
+            (drop("output"), "dispatch.output.commands: missing required property 'output'"),
+            (drop("exit"), "dispatch.output.commands: missing required property 'exit'"),
+            (drop("status"), "dispatch.output.commands: missing required property 'status'"),
+            (dict(self.RULE, extra=1), "dispatch.output.commands.extra: additional property is not allowed"),
+            (dict(self.RULE, select={}), "dispatch.output.commands.select"),
+            (dict(self.RULE, select="item.completed"), "dispatch.output.commands.select"),
+            (dict(self.RULE, select={"type": "item.completed"}), "dispatch.output.commands.select: 'type' is not a JSON pointer"),
+            (dict(self.RULE, select={"/type": ["item.completed"]}), "dispatch.output.commands.select: '/type' is not a JSON pointer to a text"),
+            (dict(self.RULE, select={"/type": None}), "dispatch.output.commands.select: '/type' is not a JSON pointer to a text"),
+            (dict(self.RULE, command="item/command"), "dispatch.output.commands.command: 'item/command' is not a JSON pointer"),
+            (dict(self.RULE, command="/"), "dispatch.output.commands.command: '/' is not a JSON pointer"),
+            (dict(self.RULE, output="/item//out"), "dispatch.output.commands.output: '/item//out' is not a JSON pointer"),
+            (dict(self.RULE, exit=0), "dispatch.output.commands.exit"),
+            (dict(self.RULE, status={}), "dispatch.output.commands.status"),
+            (dict(self.RULE, status="/item/status"), "dispatch.output.commands.status"),
+            (dict(self.RULE, status={"/item/status": "completed", "/item/done": True}), "dispatch.output.commands.status: names 2 pointers; exactly one"),
+            (dict(self.RULE, status={"item/status": "completed"}), "dispatch.output.commands.status: 'item/status' is not a JSON pointer"),
+            (dict(self.RULE, wrapper="bash -lc"), "dispatch.output.commands.wrapper"),
+            (dict(self.RULE, wrapper={"split": "posix", "shells": ["bash"]}), "dispatch.output.commands.wrapper: missing required property 'flags'"),
+            (dict(self.RULE, wrapper={"split": "posix", "flags": ["-c"]}), "dispatch.output.commands.wrapper: missing required property 'shells'"),
+            (dict(self.RULE, wrapper={"shells": ["bash"], "flags": ["-c"]}), "dispatch.output.commands.wrapper: missing required property 'split'"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], split="bash")), "dispatch.output.commands.wrapper.split"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], shells=[])), "dispatch.output.commands.wrapper.shells"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], shells=["/usr/bin/bash"])), "dispatch.output.commands.wrapper.shells"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], shells=["bash", "bash"])), "dispatch.output.commands.wrapper.shells"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], flags=["c"])), "dispatch.output.commands.wrapper.flags"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], flags=["-c", "-c"])), "dispatch.output.commands.wrapper.flags"),
+            (dict(self.RULE, wrapper=dict(self.RULE["wrapper"], quote="'")), "dispatch.output.commands.wrapper.quote: additional property is not allowed"),
+            (dict(self.RULE, note=""), "dispatch.output.commands.note"),
+            (dict(self.RULE, messages="agent_message"), "dispatch.output.commands.messages"),
+            (dict(self.RULE, messages={"text": "/item/text"}), "dispatch.output.commands.messages: missing required property 'select'"),
+            (dict(self.RULE, messages={"select": self.MESSAGES["select"]}), "dispatch.output.commands.messages: missing required property 'text'"),
+            (dict(self.RULE, messages=dict(self.MESSAGES, select={})), "dispatch.output.commands.messages.select"),
+            (dict(self.RULE, messages=dict(self.MESSAGES, select={"type": "item.completed"})),
+             "dispatch.output.commands.messages.select: 'type' is not a JSON pointer"),
+            (dict(self.RULE, messages=dict(self.MESSAGES, text="item/text")), "dispatch.output.commands.messages.text: 'item/text' is not a JSON pointer"),
+            (dict(self.RULE, messages=dict(self.MESSAGES, role="assistant")), "dispatch.output.commands.messages.role: additional property is not allowed"),
+        )
+        for rule, needle in cases:
+            with self.subTest(needle=needle):
+                f = fails(self.with_rule(rule), "fakecli")
+                self.assertTrue(any(needle in m for m in f), f)
+                got = P.output_commands_problems({"format": "jsonl", "commands": rule}, shape=True)        # what a reader without the schema asks
+                self.assertTrue(any(needle.split(":")[0] in m for m in got), got)
+        self.assertTrue(any("dispatch.output.commands: 'bash' is not an object" in m
+                            for m in P.output_commands_problems({"format": "jsonl", "commands": "bash"}, shape=True)))
+        self.assertTrue(any(m.startswith("dispatch.output.commands") for m in fails(self.with_rule("bash"), "fakecli")))
+
+    def test_the_rule_reads_json_lines_only(self):
+        for fmt in ("text", None):
+            with self.subTest(fmt=fmt):
+                out = {"commands": self.RULE} if fmt is None else {"format": fmt, "commands": self.RULE}
+                needle = "dispatch.output.commands: the commands are read from JSON lines, so dispatch.output.format must be jsonl"
+                self.assertTrue(any(needle in m for m in P.output_commands_problems(out)))
+                self.assertTrue(any(needle in m for m in fails(fake_runtime(dispatch={"mode": "command", "argv": ["fakecli"], "prompt": {"via": "stdin"}, "output": out}), "fakecli")))
+
+    def test_command_events_reads_each_record_the_rule_picks_and_unwraps_the_shell(self):
+        lines = [
+            json.dumps({"type": "thread.started", "thread_id": "t"}),
+            cx_event("/usr/bin/bash -lc 'cat /run/home/.codex/skills/p/ref/part.txt'", kind="item.started", code=None, status="in_progress"),
+            cx_event("/usr/bin/bash -lc 'cat /run/home/.codex/skills/p/ref/part.txt'", output="L3\n"),
+            "not json",
+            json.dumps(["a", "list"]),
+            cx_event("/usr/bin/bash -lc 'grep -r x .'", output="", code=1, status="failed"),
+            cx_event("hello", item_type="agent_message"),
+            cx_event("bash -lc \"printf '%s\\n' it\"", output="it\n"),
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1}}),
+        ]
+        ev = P.command_events(self.RULE, lines)
+        self.assertEqual([(e["line"], e["command"], e["output"], e["exit"], e["completed"]) for e in ev],
+                         [(3, "cat /run/home/.codex/skills/p/ref/part.txt", "L3\n", 0, True),
+                          (6, "grep -r x .", "", 1, False),
+                          (8, "printf '%s\\n' it", "it\n", 0, True)])
+        self.assertEqual(ev[0]["raw"], "/usr/bin/bash -lc 'cat /run/home/.codex/skills/p/ref/part.txt'")   # the recorded text is kept beside it
+
+    def test_message_events_reads_the_members_messages_the_selector_picks(self):
+        rule = dict(self.RULE, messages=self.MESSAGES)
+        lines = [
+            json.dumps({"type": "thread.started", "thread_id": "t"}),
+            cx_event("first", item_type="agent_message", kind="item.started"),                 # started, not completed: not picked
+            json.dumps({"type": "item.completed", "item": {"id": "m1", "type": "agent_message", "text": "listed: a | b | c"}}),
+            cx_event("/usr/bin/bash -lc 'ls'", output="x\n"),
+            "not json",
+            json.dumps({"type": "item.completed", "item": {"id": "m2", "type": "agent_message", "text": 5}}),
+            json.dumps({"type": "item.completed", "item": {"id": "r1", "type": "reasoning", "text": "thinking"}}),
+        ]
+        self.assertEqual(P.message_events(rule, lines), [{"line": 3, "text": "listed: a | b | c"}, {"line": 6, "text": None}])
+        self.assertEqual(P.message_events(self.RULE, lines), [])                                 # a rule without a selector reads none
+        self.assertEqual(P.message_events(None, lines), [])
+        self.assertEqual([e["line"] for e in P.command_events(rule, lines)], [4])                # the commands are read as before
+
+    def test_a_text_not_of_the_wrapper_form_is_the_command_as_it_stands(self):
+        cases = (
+            ("cat /x", "cat /x"),                                                            # not wrapped
+            ("/usr/bin/zsh -lc 'cat /x'", "/usr/bin/zsh -lc 'cat /x'"),                       # a shell the rule does not name
+            ("/usr/bin/bash -c 'cat /x'", "/usr/bin/bash -c 'cat /x'"),                       # a flag the rule does not name
+            ("/usr/bin/bash -lc 'cat /x' extra", "/usr/bin/bash -lc 'cat /x' extra"),         # four words
+            ("/usr/bin/bash -lc 'cat /x", "/usr/bin/bash -lc 'cat /x"),                       # does not split
+            ("/usr/bin/bash -lc 'cat /x; rm -f y'", "cat /x; rm -f y"),                        # the whole script, never its first command
+            ("/usr/bin/bash -lc 'it'\\''s'", "it's"),                                          # quoting as the shell reads it
+            ("/usr/bin/bash -lc 'cat /x' # c", "/usr/bin/bash -lc 'cat /x' # c"),             # a comment is a word here
+        )
+        for text, want in cases:
+            with self.subTest(text=text):
+                self.assertEqual(P.unwrap_command(self.RULE, text), want)
+        bare = {k: v for k, v in self.RULE.items() if k != "wrapper"}
+        self.assertEqual(P.unwrap_command(bare, "/usr/bin/bash -lc 'cat /x'"), "/usr/bin/bash -lc 'cat /x'")   # no wrapper: never unwrapped
+        self.assertIsNone(P.unwrap_command(self.RULE, None))
+
+    def test_a_value_of_another_kind_or_not_there_is_none_and_a_select_value_matches_by_kind(self):
+        rec = {"type": "item.completed", "item": {"type": "command_execution", "command": ["cat", "/x"], "aggregated_output": 5, "exit_code": True, "status": "completed"}}
+        (e,) = P.command_events(self.RULE, [json.dumps(rec)])
+        self.assertEqual((e["raw"], e["command"], e["output"], e["exit"], e["completed"]), (None, None, None, None, True))
+        rec["item"].pop("status")
+        self.assertFalse(P.command_events(self.RULE, [json.dumps(rec)])[0]["completed"])
+        one = dict(self.RULE, select={"/kind": 1})
+        self.assertEqual(len(P.command_events(one, [json.dumps({"kind": 1})])), 1)
+        self.assertEqual(P.command_events(one, [json.dumps({"kind": True}), json.dumps({"kind": 1.0}), json.dumps({"kind": "1"}), json.dumps({})]), [])
+        self.assertEqual(P.command_events(dict(self.RULE, select={}), [cx_event("cat /x")]), [])     # a rule that picks nothing reads nothing
+        self.assertEqual(P.command_events(None, [cx_event("cat /x")]), [])
+        listed = dict(self.RULE, select={"/items/1/kind": "c"}, command="/items/1/cmd")
+        self.assertEqual(P.command_events(listed, [json.dumps({"items": [{}, {"kind": "c", "cmd": "ls"}]})])[0]["command"], "ls")   # an index in a pointer
+
+
+class VersionAndQualification(unittest.TestCase):
+    """dispatch.version_argv (how the runtime's client is asked for its version: the runtime's own command, no placeholder) and qualified_with of a
+    claim cell (what its dated evidence was qualified with), and the pin of every qualification run (dispatch.qualify)."""
+
+    def runtime_with(self, va, mode="command", caps=None):
+        d = fake_runtime(dispatch={"mode": mode, "argv": ["fakecli", "run"], "prompt": {"via": "stdin"}, "output": {"format": "text"}, "version_argv": va})
+        if caps is not None:
+            d["capabilities"] = caps
+        return d
+
+    def test_show_warns_only_for_a_different_codex_version_and_keeps_json_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exe = os.path.join(directory, "codex")
+            with open(exe, "w") as f:
+                f.write('#!/bin/sh\necho "$*" >> "$0.calls"\necho\necho "codex-cli $VERSION_STUB"\n')
+            os.chmod(exe, 0o755)
+            env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"])
+
+            def show(name, *args):
+                return subprocess.run([BIN, "provider", "show", name, *args], env=env, capture_output=True, text=True, check=True).stdout
+
+            pin = shipped("codex.json")["capabilities"]["skills"]["qualified_with"]["client_version"]
+            for v in ("0.176.0", "0.178.0", pin, "unknown"):
+                env["VERSION_STUB"] = v + " (fixture)"
+                lines = [line for line in show("codex").splitlines() if line.startswith("warn ")]
+                if v in (pin, "unknown"):
+                    self.assertEqual(lines, [])
+                else:
+                    self.assertEqual(len(lines), 1)
+                    self.assertIn(v, lines[0])
+                    self.assertIn(pin, lines[0])
+                    self.assertIn(os.path.realpath(exe), lines[0])
+            self.assertEqual(json.loads(show("codex", "--json")), shipped("codex.json"))
+            show("claude-code")
+            with open(exe + ".calls") as f:
+                self.assertEqual(f.read().splitlines(), ["--version"] * 4)
+
+    def test_probe_uses_the_run_path_and_the_qualified_version(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, PATH=":.:relative:" + d):
+            launcher = os.path.join(d, "codex")
+            target = os.path.join(d, "shim")
+            with open(target, "w") as f:
+                f.write('#!/bin/sh\necho "codex-cli 1.2.3 (test)"\n')
+            os.chmod(target, 0o755)
+            os.symlink(target, launcher)
+            from contextlib import chdir
+            with chdir(d):
+                self.assertIsNone(P.codex_version_warning())
+            os.unlink(launcher)
+            real = os.path.join(d, "codex.js")
+            os.rename(target, real)
+            os.symlink(real, launcher)
+            doc = shipped("codex.json")
+            doc["dispatch"]["qualify"]["client_version"] = "1.2.3"
+            with mock.patch.object(P, "definition", return_value=doc):
+                warning = P.codex_version_warning()
+            self.assertIn(real, warning)
+            self.assertIn("0.177.4", warning)
+
+    def test_timeout_stops_the_version_probes_process_group(self):
+        import codex_version
+        import signal
+        with mock.patch("subprocess.Popen") as start, mock.patch("os.killpg") as kill:
+            child = start.return_value.__enter__.return_value
+            child.communicate.side_effect = subprocess.TimeoutExpired("codex", 1)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                codex_version.query("codex", ["--version"], timeout=1)
+            self.assertTrue(start.call_args.kwargs["start_new_session"])
+            kill.assert_called_once_with(child.pid, signal.SIGKILL)
+
+    def test_codex_asks_its_own_command_for_its_version_pins_it_and_qualifies_the_skills_claim(self):
+        cx = shipped("codex.json")
+        self.assertEqual(cx["dispatch"]["version_argv"], ["--version"])                     # given to dispatch.argv[0]: codex --version
+        self.assertEqual(P.version_argv_problems(cx["dispatch"]), [])
+        self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.177.4"})           # the pin of every proof run
+        self.assertEqual(P.qualify_problems(cx["dispatch"], cx["capabilities"], shape=True), [])
+        self.assertEqual({c for c, cl in cx["capabilities"].items() if "qualified_with" in cl}, {"skills"})   # only the dated skills claim
+        sk = cx["capabilities"]["skills"]
+        self.assertEqual(sk["verified_on"], "2026-12-13")                                  # the day of the passing live qualification run
+        self.assertEqual(sk["qualified_with"], {"client_version": "0.177.4", "executable_sha256": "c981cdd5e0c275ca5a4bf980bd7e54aaf97d2190a9523c0ce45d20edf002d768",
+                                                "descriptions_shown": "no", "paths_compressed": True,
+                                                "digest_record": "b14efe37dc95ab684ea38c7458239111d3a14a4f7bcb702ac60f170460152422"})
+        self.assertEqual(sk["qualified_with"]["client_version"], cx["dispatch"]["qualify"]["client_version"])   # the pin is what the run used
+        self.assertEqual(P.qualified_problems(cx["capabilities"], shape=True), [])
+        self.assertNotIn("remains unset", sk["note"])
+        for stale in ("F6", "no code does yet"):
+            self.assertNotIn(stale, sk["note"])
+        for fact in ("qargi doctor", "qargi provider show codex", "secret scan"):
+            self.assertIn(fact, sk["note"])
+        for fact in ("uncommitted", "record.json", "qargi-qualify", sk["qualified_with"]["digest_record"]):
+            self.assertIn(fact, sk["source"])
+        for unqualified in ("interactive lead loading", "Desktop", "other client versions"):
+            self.assertIn(unqualified, sk["note"])                                         # what the run does not qualify stays stated
+        for d in (CODE, PLATFORM):
+            self.assertNotIn("version_argv", d.get("dispatch") or {})
+            self.assertNotIn("qualify", d.get("dispatch") or {})
+
+    def test_codex_never_sets_the_skill_catalog_features(self):
+        """The owner's ruling: a run's configuration leaves the client's listing of skills as it ships (names and paths), so neither feature
+        that changes it is set, in the baseline or in an option."""
+        rc = shipped("codex.json")["dispatch"]["run_config"]
+        sets = [rc["baseline"]] + [o["set"] for o in rc["options"].values()]
+        for layer in sets:
+            self.assertNotIn("omit_skill_descriptions", layer.get("features", {}))
+            self.assertNotIn("compress_skill_paths", layer.get("features", {}))
+        self.assertNotIn("omit_skill_descriptions", json.dumps(rc))
+        self.assertNotIn("compress_skill_paths", json.dumps(rc))
+
+    def test_a_version_command_passes_and_each_wrong_one_is_refused(self):
+        """version_argv holds only the arguments: the command is the runtime's own (dispatch.argv[0]), so no other executable can be named."""
+        for va in (["--version"], ["version", "--short"], None):
+            with self.subTest(va=va):
+                self.assertEqual([m for m in fails(self.runtime_with(va), "fakecli") if "version_argv" in m], [])
+        cases = (
+            (["fakecli", "--version"], "dispatch.version_argv: starts with the runtime's command 'fakecli'; it holds only the arguments"),
+            (["/usr/bin/fakecli", "--version"], "starts with the runtime's command '/usr/bin/fakecli'"),
+            (["--v={model}"], "dispatch.version_argv: '--v={model}' holds a placeholder"),
+            (["{clone}"], "holds a placeholder"),
+            ([], "dispatch.version_argv"),
+            ("--version", "dispatch.version_argv"),
+            ([5], "dispatch.version_argv"),
+            (["a\nb"], "dispatch.version_argv"),
+            ([""], "dispatch.version_argv"),
+        )
+        for va, needle in cases:
+            with self.subTest(va=va):
+                f = fails(self.runtime_with(va), "fakecli")
+                self.assertTrue(any(needle in m for m in f), f)
+                self.assertTrue(any(needle.split(":")[0] in m for m in P.version_argv_problems({"mode": "command", "argv": ["fakecli"], "version_argv": va})))
+        f = fails(self.runtime_with(["--version"], mode="in-session"), "fakecli")
+        self.assertTrue(any("dispatch.version_argv: only a runtime that qargi local run starts" in m for m in f), f)
+        self.assertTrue(any("the runtime has no command of its own (dispatch.argv[0])" in m for m in P.version_argv_problems({"mode": "command", "version_argv": ["--version"]})))
+
+    Q = {"client_version": "0.177.3", "executable_sha256": "a" * 64, "descriptions_shown": "no", "paths_compressed": False, "digest_record": "b" * 64}
+
+    def pinned(self, caps, qualify=None, va=("--version",)):
+        d = self.runtime_with(list(va) if va else None, caps=caps)
+        d["dispatch"]["qualify"] = {"client_version": "0.177.3"} if qualify is None else qualify
+        return d
+
+    def test_qualified_with_records_what_a_dated_claim_was_qualified_with(self):
+        q = self.Q
+        ok = {"skills": {"value": "yes", "verified_on": "2026-12-12", "source": "s", "qualified_with": q}, "mcp": {"value": "yes", "qualified_with": None}}
+        self.assertEqual([m for m in fails(self.pinned(ok), "fakecli") if "qualified_with" in m or "qualify" in m], [])
+        self.assertEqual(P.qualified_problems(ok, shape=True), [])
+        for v in ("1", "0.174.0-alpha.2", "2.1.0+build.5"):
+            self.assertEqual(P.qualified_problems({"skills": dict(ok["skills"], qualified_with=dict(q, client_version=v))}, shape=True), [], v)
+        for shown, compressed in (("yes", True), ("unknown", False)):
+            self.assertEqual(P.qualified_problems({"skills": dict(ok["skills"], qualified_with=dict(q, descriptions_shown=shown, paths_compressed=compressed))},
+                                                  shape=True), [])
+        drop = lambda k: {x: v for x, v in q.items() if x != k}                               # noqa: E731
+        cases = (
+            (dict(ok["skills"], verified_on=None), "capabilities.skills.qualified_with: needs verified_on"),
+            ({k: v for k, v in ok["skills"].items() if k != "verified_on"}, "capabilities.skills.qualified_with: needs verified_on"),
+            (dict(ok["skills"], qualified_with=drop("descriptions_shown")), "capabilities.skills.qualified_with: missing required property 'descriptions_shown'"),
+            (dict(ok["skills"], qualified_with=drop("client_version")), "capabilities.skills.qualified_with: missing required property 'client_version'"),
+            (dict(ok["skills"], qualified_with=drop("executable_sha256")), "capabilities.skills.qualified_with: missing required property 'executable_sha256'"),
+            (dict(ok["skills"], qualified_with=drop("paths_compressed")), "capabilities.skills.qualified_with: missing required property 'paths_compressed'"),
+            (dict(ok["skills"], qualified_with=drop("digest_record")), "capabilities.skills.qualified_with: missing required property 'digest_record'"),
+            (dict(ok["skills"], qualified_with=dict(q, date="2026-12-12")), "capabilities.skills.qualified_with.date: additional property is not allowed"),
+            (dict(ok["skills"], qualified_with=dict(q, client="codex-cli")), "capabilities.skills.qualified_with.client: additional property is not allowed"),
+            (dict(ok["skills"], qualified_with=dict(q, client_version="v0.177.3")), "capabilities.skills.qualified_with.client_version"),
+            (dict(ok["skills"], qualified_with=dict(q, client_version="0.177 .3")), "capabilities.skills.qualified_with.client_version"),
+            (dict(ok["skills"], qualified_with=dict(q, executable_sha256="A" * 64)), "capabilities.skills.qualified_with.executable_sha256"),
+            (dict(ok["skills"], qualified_with=dict(q, executable_sha256="a" * 63)), "capabilities.skills.qualified_with.executable_sha256"),
+            (dict(ok["skills"], qualified_with=dict(q, digest_record="")), "capabilities.skills.qualified_with.digest_record"),
+            (dict(ok["skills"], qualified_with=dict(q, descriptions_shown="none")), "capabilities.skills.qualified_with.descriptions_shown"),
+            (dict(ok["skills"], qualified_with=dict(q, descriptions_shown=False)), "capabilities.skills.qualified_with.descriptions_shown"),
+            (dict(ok["skills"], qualified_with=dict(q, paths_compressed="no")), "capabilities.skills.qualified_with.paths_compressed"),
+            (dict(ok["skills"], qualified_with="codex-cli 0.177.3"), "capabilities.skills.qualified_with"),
+        )
+        for cell, needle in cases:
+            with self.subTest(needle=needle, cell=cell):
+                f = fails(self.pinned({"skills": cell}), "fakecli")
+                self.assertTrue(any(needle in m for m in f), f)
+                self.assertTrue(any(needle.split(":")[0] in m for m in P.qualified_problems({"skills": cell}, shape=True)))
+
+    def test_a_qualified_claim_needs_a_well_formed_pin(self):
+        caps = {"skills": {"value": "yes", "verified_on": "2026-12-12", "source": "s", "qualified_with": self.Q}}
+        self.assertEqual([m for m in fails(self.pinned(caps), "fakecli") if "qualify" in m], [])
+        unpinned = self.runtime_with(["--version"], caps=caps)                                  # no dispatch.qualify at all
+        cases = (
+            (unpinned, "dispatch.qualify.client_version: missing; capabilities.skills.qualified_with needs the pin"),
+            (self.pinned(caps, qualify={}), "dispatch.qualify.client_version: missing"),
+            (self.pinned(caps, qualify={"client_version": "0.177.4"}), "dispatch.qualify.client_version: must match capabilities.skills.qualified_with.client_version"),
+            (self.pinned(caps, qualify={"client_version": None}), "dispatch.qualify.client_version"),
+            (self.pinned(caps, qualify={"client_version": "v0.177.3"}), "dispatch.qualify.client_version: 'v0.177.3' is not a version"),
+            (self.pinned(caps, qualify={"client_version": "codex-cli 0.177.3"}), "dispatch.qualify.client_version"),
+            (self.pinned(caps, qualify={"client_version": 177}), "dispatch.qualify.client_version"),
+            (self.pinned(caps, qualify="0.177.3"), "dispatch.qualify"),
+            (self.pinned(caps, qualify={"client_version": "0.177.3", "date": "2026-12-12"}), "dispatch.qualify.date: additional property is not allowed"),
+            (self.pinned(caps, va=None), "dispatch.qualify: the pin is compared with what the client prints when asked its version"),
+        )
+        for d, needle in cases:
+            with self.subTest(needle=needle):
+                f = fails(d, "fakecli")
+                self.assertTrue(any(needle in m for m in f), f)
+                got = P.qualify_problems(d["dispatch"], d["capabilities"], shape=True)
+                self.assertTrue(any(needle.split(":")[0] in m for m in got), got)
+        no_dispatch = self.runtime_with(None, caps=caps)                                       # a definition with no dispatch at all
+        no_dispatch["dispatch"] = None
+        self.assertTrue(any("dispatch.qualify.client_version: missing" in m for m in fails(no_dispatch, "fakecli")))
+        bare = self.runtime_with(["--version"], caps={"skills": {"value": "yes", "verified_on": "2026-12-12", "source": "s"}})
+        self.assertEqual([m for m in fails(bare, "fakecli") if "qualify" in m], [])            # no qualified claim: no pin needed
+        bare["dispatch"]["qualify"] = {"client_version": "1.0"}
+        self.assertEqual([m for m in fails(bare, "fakecli") if "qualify" in m], [])            # a pin without a qualified claim is allowed
+
+    def test_an_extension_cell_is_held_to_the_same_rule(self):
+        ext = {"schema": 2, "kind": "extension", "extension": "fx", "extends": "fakecli", "provides": ["mcp"],
+               "adds": {"capabilities": {"mcp": {"value": "yes", "qualified_with": dict(self.Q)}}}}
+        f = [m for lvl, m in P.validate2(ext, "fx") if lvl == "fail"]
+        self.assertTrue(any("adds.capabilities.mcp.qualified_with: needs verified_on" in m for m in f), f)
+        ext["adds"]["capabilities"]["mcp"]["verified_on"] = "2026-12-12"
+        self.assertEqual([m for lvl, m in P.validate2(ext, "fx") if lvl == "fail" and "qualified_with" in m], [])
+        del ext["adds"]["capabilities"]["mcp"]["qualified_with"]["descriptions_shown"]
+        f = [m for lvl, m in P.validate2(ext, "fx") if lvl == "fail"]
+        self.assertTrue(any("missing required property 'descriptions_shown'" in m for m in f), f)
 
 
 class HiddenPaths(unittest.TestCase):

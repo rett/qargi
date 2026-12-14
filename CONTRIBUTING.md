@@ -14,6 +14,20 @@
   `qargi release verify <version>`, `qargi release push <version>` (the branch and a pull request, so CI
   runs on what will be released) and `qargi release finish <version>`. Fixes to a released version
   use `qargi release start <version> --hotfix` (planned and approved the same way).
+- At each qargi release cut, get the owner's go-ahead to rerun the
+  [Codex member skill qualification](docs/members-and-providers/codex.md#headless-skill-qualification).
+  Run the offline probe first. Confirm the executable and its version before
+  running all three arms, which can use up to seven member sessions. Check the
+  bundle with `python3 lib/run_evidence.py check BUNDLE_DIR`. Record a new
+  qualification only when the arms and bundle check pass. Keep `record.json`
+  outside the repository because it contains home paths. This checklist is
+  manual and the release commands do not enforce it.
+
+  ```sh
+  QARGI_LIVE=1 bash tests/live/codex_qualify.sh --step-zero
+  QARGI_LIVE=1 bash tests/live/codex_qualify.sh --arm all
+  ```
+
 - Pushing the tag publishes the GitHub release: `.github/workflows/release.yml` takes the version's section of `CHANGELOG.md` as the notes and attaches the
   source archive of the tag and its checksum. Only a tag on `master`'s history counts, and an existing release is left alone. A tag pushed before the
   workflow existed is published by running the workflow by hand with that tag.

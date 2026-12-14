@@ -10,6 +10,7 @@ find one here. The scans need gitleaks on PATH: test_gitleaks_is_installed fails
 pass), and the tests that need it are skipped with that reason.
 Run: python3 tests/test_secret_scan.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+from unittest import mock
 import hashlib, json, os, random, shutil, string, subprocess, sys, tempfile, unittest  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -171,6 +172,12 @@ class Missing(Base):
 
 @NEEDS
 class Scan(Base):
+    def test_no_private_directory_fails_with_a_verdict(self):
+        with mock.patch.object(S.tempfile, "mkdtemp", side_effect=PermissionError("read-only")):
+            result = self.scan(range=self.base + "..HEAD")
+        self.assertEqual(result.exit_code(), 1)
+        self.assertEqual(result.line(), "secret-scan fail: no private directory for the scan could be made (read-only); nothing was scanned")
+
     def test_a_clean_range_passes_and_counts_its_commits(self):
         self.put("a.txt", b"nothing here\n")
         self.commit("one")

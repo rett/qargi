@@ -1,0 +1,13 @@
+{
+  "class": "read-only",
+  "exit": 0,
+  "outcome": "ok",
+  "report": {
+    "previous": "none",
+    "state": "published"
+  },
+  "report_sha256": "2b6e3d21cb11973a37930d1201f256ece375c51b0ad8a29da8909d28ce46bb6f",
+  "runtime": "fixture-cmd",
+  "transcript": "/srv/qargi-test/runs/qargi.C1/out/transcript",
+  "transcript_sha256": "8126a0dda04fa7a392bd0e5f9a488ec9cf6019b9f91787295d7634ff19caa611"
+}

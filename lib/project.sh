@@ -193,8 +193,9 @@ gated_path() {
     models.extra_runtimes|models.extra_runtimes.*) echo "qargi provider enable PROJECT --runtime NAME (and disable)"; return 0;;
     models.run_options|models.run_options.*) echo "qargi provider enable PROJECT --runtime NAME --option OPTION (and disable)"; return 0;;
     models.accept_no_barrier|models.accept_no_barrier.*) echo "qargi provider accept NAME --surface S --no-barrier"; return 0;;
-    models) if jq -e 'type == "object" and (has("extensions") or has("extra_runtimes") or has("run_options") or has("accept_no_barrier"))' >/dev/null 2>&1 <<<"$2"; then
-              echo "qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME [--option OPTION], qargi provider accept NAME --surface S --no-barrier (models.extensions, models.extra_runtimes, models.run_options and models.accept_no_barrier are set by them)"; return 0; fi;;
+    models.reads_ack|models.reads_ack.*) echo "qargi provider accept NAME --surface local --reads (or qargi provider enable PROJECT --runtime NAME for an extra runtime)"; return 0;;
+    models) if jq -e 'type == "object" and (has("extensions") or has("extra_runtimes") or has("run_options") or has("accept_no_barrier") or has("reads_ack"))' >/dev/null 2>&1 <<<"$2"; then
+              echo "qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME [--option OPTION], qargi provider accept NAME --surface S --no-barrier|--reads (models.extensions, models.extra_runtimes, models.run_options, models.accept_no_barrier and models.reads_ack are set by them)"; return 0; fi;;
   esac
   return 1
 }
@@ -628,6 +629,21 @@ if anb is not None:
             for k in ("by", "reason"):
                 need(isinstance(rec[k], str) and rec[k].strip(), "%s.%s: a non-empty string" % (p, k))
             need(isinstance(rec["at"], str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", rec["at"]), "%s.at: a UTC time like 2026-10-31T12:00:00Z" % p)
+# models.reads_ack.local.RUNTIME = {by, at}: the owner's acknowledgement that members on a command runtime whose sandbox does not confine reads can read what the
+# account can read (written only by `qargi provider accept NAME --surface local --reads` and by the enable of an extra runtime that does not confine reads)
+rak = c.get("models", {}).get("reads_ack") if isinstance(c.get("models"), dict) else None
+if rak is not None:
+    if not isinstance(rak, dict) or set(rak) - {"local"}:
+        bad.append("models.reads_ack: an object like {local: {RUNTIME: {by, at}}} (only the local surface)")
+    elif "local" in rak:
+        if not isinstance(rak["local"], dict): bad.append("models.reads_ack.local: an object of runtime names, each {by, at}")
+        else:
+            for rn_, rec in rak["local"].items():
+                p = "models.reads_ack.local.%s" % rn_
+                if not (isinstance(rn_, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,40}", rn_)): bad.append("%s: a runtime name" % p); continue
+                if not isinstance(rec, dict) or set(rec) != {"by", "at"}: bad.append("%s: exactly {by, at}" % p); continue
+                need(isinstance(rec["by"], str) and rec["by"].strip(), "%s.by: a non-empty string" % p)
+                need(isinstance(rec["at"], str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", rec["at"]), "%s.at: a UTC time like 2026-10-31T12:00:00Z" % p)
 pk_ = c.get("packs")
 if pk_ is not None:
     need(isinstance(pk_, dict) and set(pk_) <= {"none", "member_skills"}
@@ -748,9 +764,15 @@ pack_warn() {
 # sessions among it. Prints nothing for a runtime that confines reads, works in the session or is unknown. The places that make a runtime the project's
 # own (new, attach, set) print it and ask for no phrase; validate and every other verb stay silent about it
 reads_warn() {
-  local w
+  local w rt
   w=$(pymod provider reads-warning "$1" </dev/null 2>/dev/null) || return 0
   [ -z "$w" ] || echo "${2:-}warning: $w"
+  # the same statement is acknowledged once per project and runtime (models.reads_ack.local.RUNTIME); until then every prepare of a run says so
+  # (READS=not acknowledged for RUNTIME), and the line below says how, when the project is named
+  if [ -n "$w" ] && [ -n "${3:-}" ]; then
+    rt=${w#members on }; rt=${rt%% *}
+    echo "${2:-}acknowledge it for the project with: qargi provider accept $rt --surface local --reads --project $3 --asked \"<your words>\""
+  fi
 }
 
 # no_provider FILE [NAME]: prints the findings and returns 0 when the answers name no provider (models.provider missing, not a string or an
@@ -848,13 +870,13 @@ gated_keys_changed() { # NEWFILE [STOREDFILE]
     def narrower($a; $b; $k): ($a[$k] | norm) as $x | ($b[$k] | norm) as $y
       | if $x == null then true elif $y == null then false else nar($x; $y) end;
     ($n[0] | keys_of) as $a | ($s[0] | keys_of) as $b
-    | (["extensions", "extra_runtimes", "run_options", "accept_no_barrier"][] | . as $k | select(narrower($a; $b; $k) | not) | "models." + $k),
+    | (["extensions", "extra_runtimes", "run_options", "accept_no_barrier", "reads_ack"][] | . as $k | select(narrower($a; $b; $k) | not) | "models." + $k),
       (select(($n[0].packs | type) == "object" and ($n[0].packs | has("member_skills")))
        | select(($n[0].packs.member_skills // false) != ($s[0].packs.member_skills // false)) | "packs.member_skills")'
 }
 gated_refuse() { # NEWFILE [STOREDFILE]: says so and returns 1 when the file would add or change a gated key
   local bad; bad=$(gated_keys_changed "$@" | paste -sd, | sed 's/,/, /g')
-  [ -z "$bad" ] || { echo "qargi: the answers would add or change $bad, which no project verb stores: they change what an agent may run on or accept a surface with no read-only barrier, so they take a plan token and an approval (qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME, and for a run option of a runtime qargi provider enable PROJECT --runtime NAME --option OPT; qargi provider accept NAME --surface S --no-barrier); leave them as they are stored, or out of the file; nothing stored" >&2; return 1; }
+  [ -z "$bad" ] || { echo "qargi: the answers would add or change $bad, which no project verb stores: they change what an agent may run on or accept a surface with no read-only barrier, so they take a plan token and an approval (qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME, and for a run option of a runtime qargi provider enable PROJECT --runtime NAME --option OPT; qargi provider accept NAME --surface S --no-barrier, and --reads for the acknowledgement models.reads_ack); leave them as they are stored, or out of the file; nothing stored" >&2; return 1; }
 }
 # render_refuse NEWFILE [STOREDFILE]: the check of render.owner and render.broker on the routes that store a whole answers file (init, new, attach, beside
 # gated_refuse). They decide whose envelopes authorize spend and which program the lead's gate runs, so only project set changes them, with a plan token and the
@@ -1150,7 +1172,7 @@ PY
     if [ -n "$url" ]; then echo "  qargi answers stored for $url (outside the repository)"; else echo "  no --url: the answers are stored later, when the remote exists: qargi project attach $dir --url URL"; fi
     echo "  deployment: ${dep:-not chosen (see below)}"
     echo "  provider: $ptxt"
-    reads_warn "${provl:-$prov}" "  "
+    reads_warn "${provl:-$prov}" "  " "$n"
     echo
     if [ -z "$APPROVED" ]; then
       python3 -I "$lib/methodology.py" deployment "$meth"
@@ -1293,7 +1315,7 @@ PY
     fi
     if [ -z "$APPROVED" ]; then
       echo "stored answers would be:"; jq . <<<"$ans"
-      reads_warn "$(jq -r '(.models.provider // "") | if type == "string" then . elif type == "object" then (.local // "") else "" end' <<<"$ans")"
+      reads_warn "$(jq -r '(.models.provider // "") | if type == "string" then . elif type == "object" then (.local // "") else "" end' <<<"$ans")" "" "$n"
       no_provider /dev/stdin "$n" <<<"$ans" || true   # attach does not guess a provider and stores none
       echo "plan token: $tok   (store with: qargi project attach $dir --plan $tok --approved \"...\"${force:+ --force})"
       exit 0
@@ -1507,7 +1529,7 @@ PY
     echo "was: $was"
     [ -z "$carry" ] || echo "note: models.provider was the single name '$carry'; it is now one name per surface, and the surface you did not set keeps '$carry'"
     case $path in models.provider|models.provider.*) no_provider "$PROJ_DIR/$n.json" "$n" || true;; esac
-    case $path in models.provider|models.provider.local) reads_warn "$(pymod provider of-if-set "$n" --conf "$DA_CONF" --surface local 2>/dev/null </dev/null)";; esac;;
+    case $path in models.provider|models.provider.local) reads_warn "$(pymod provider of-if-set "$n" --conf "$DA_CONF" --surface local 2>/dev/null </dev/null)" "" "$n";; esac;;
   unset)
     # remove one answer; the same refusals as set (the marshal backend, the answers that take a plan token), and a member never runs it: its guard
     # may not name this verb, so the refusal is made here, from the member's run directory or its marked environment

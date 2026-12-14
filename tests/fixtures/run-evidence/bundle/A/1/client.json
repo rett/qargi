@@ -1,0 +1,12 @@
+{
+  "after": {
+    "path": "/usr/local/bin/fixture-client",
+    "sha256": "538c543fe36ad7988a91872e75e1495003152eaa06c50ce60eac70bca215819f",
+    "version": "fixture-client 0.177.4"
+  },
+  "before": {
+    "path": "/usr/local/bin/fixture-client",
+    "sha256": "538c543fe36ad7988a91872e75e1495003152eaa06c50ce60eac70bca215819f",
+    "version": "fixture-client 0.177.4"
+  }
+}

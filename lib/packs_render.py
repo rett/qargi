@@ -496,9 +496,33 @@ def private_copies(inp, dest):
         if not p["approved"] or C.approved_of(copy) != p["approved"] or C.content_hash(copy) != p["approved"]:
             die("%s: library drift, the copy read for the render is not the content approved (%s); review it and seal it again; refusing"
                 % (e, C.esc(p["approved"])))
+        if p["kind"] == "skill":
+            refuse_nested(copy, p["name"])           # the copy that is rendered, checked by the one rule the review applies too
         if C.review(p["kind"], copy, name=p["name"])[1] != 0:
             die("%s: fails its review (qargi %s check); refusing" % (e, p["kind"]))
         p["path"] = copy
+
+
+def refuse_nested(path, name, verb="packs apply"):
+    """Exit with the refusal skill-md-nested when the skill at PATH holds a SKILL.md below its top folder (lib/packs_check.py nested_skill_md:
+    a client would list it as a skill no qargi list names); nothing otherwise."""
+    C = lib_module("packs_check")
+    found = C.nested_skill_md_at(path)
+    if found:
+        refusal = lib_module("refusal")
+        sys.exit(refusal.refuse("skill-md-nested", [("verb", verb), ("name", name), ("paths", C.nested_skill_text(found))], verb=verb))
+
+
+def nested_finding(p):
+    """The finding of vet about a skill of the inputs that holds a SKILL.md below its top folder, or None."""
+    if p["kind"] != "skill":
+        return None
+    C = lib_module("packs_check")
+    found = C.nested_skill_md_at(p["path"])
+    if not found:
+        return None
+    return ("skill:%s: [skill-md-nested] holds a SKILL.md below its top folder (%s); remove or rename each, then seal it again"
+            % (p["name"], ", ".join(C.nested_skill_text(found).split(","))))
 
 
 def vet(inp, strict):
@@ -510,6 +534,8 @@ def vet(inp, strict):
             bad.append("%s: not a pack name" % e)
         elif not p["exists"]:
             bad.append("%s: linked but not in the library" % e)
+        elif (nested := nested_finding(p)):
+            bad.append(nested)
         elif not p["review_ok"]:
             bad.append("%s: fails its review (qargi %s check)" % (e, p["kind"]))
         elif not p["approved"]:                      # a tool pack too: without an approval nothing proves what it holds was reviewed
@@ -966,6 +992,9 @@ def write_or_die(path, data):
 
 
 def cmd_plan(inp, tokenfile):
+    for p in inp["packs"]:
+        if p["kind"] == "skill" and p["exists"] and NAME_RE.match(p["name"]) and ".." not in p["name"]:
+            refuse_nested(p["path"], p["name"])
     bad = vet(inp, True)
     if bad:
         die("refusing to render:\n  " + "\n  ".join(bad))

@@ -1594,6 +1594,19 @@
         {"verbs": ["skill lint", "skill import", "skill update", "skill seal", "packs check", "packs link"], "text": "qargi: refused [skill-meta-invalid] VERB: the front matter of skill NAME breaks RULE at FILE line LINE"}
       ]
     },
+    "skill-md-nested": {
+      "rule": "A skill pack holds one SKILL.md, the one at its top folder",
+      "why": "a client lists a SKILL.md below a skill's top folder as a skill of its own, so a member would be shown a skill that no qargi list names: the approval hash covers its bytes, but its name is never shown for review; the file name is matched in any letter case, as a case-insensitive file system or client opens it",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "paths": "path-list"},
+      "message": "{verb}: skill pack {name} holds a SKILL.md below its top folder: {paths}",
+      "next": {"lead": "remove or rename each SKILL.md the review lists where the pack is made (a nested skill is a pack of its own: import it separately), then import or seal the pack again", "host": "remove or rename each SKILL.md the review lists where the pack is made (a nested skill is a pack of its own: import it separately), then import or seal the pack again"},
+      "sites": [
+        {"verbs": ["skill import", "skill update", "skill seal", "packs apply", "packs render", "packs load"], "text": "qargi: refused [skill-md-nested] VERB: skill pack NAME holds a SKILL.md below its top folder: PATHS"}
+      ]
+    },
     "medium-invalid": {
       "rule": "A medium pack is the format its one validator reads, and nothing more",
       "why": "a field the validator does not know is a promise nobody checks; a pack that names a credential, sets its own cap or accepts its own output would take a decision that is the owner's, and a judge without anchors gives scores nobody has proved",
@@ -1632,6 +1645,16 @@
       "sites": [
         {"verbs": ["medium check", "medium judge", "local prepare"], "text": "qargi: refused [medium-unapproved] VERB: the medium pack NAME is APPROVAL: its content is not the content its record approves; nothing was run"}
       ]
+    },
+    "member-skills-name-collision": {
+      "rule": "A run's managed member skills share no name with a skill its checkout commits",
+      "why": "a client such as codex loads the skills a checkout commits under .agents/skills on its own, beside the managed skills qargi delivers; with two skills of one name, which one the model followed cannot be told, so the approved source of what the member read would be ambiguous",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {"names": "name-list"},
+      "message": "the clone commits a skill under .agents/skills at the base with the name of a managed member skill selected for this run ({names}): the run was not made, prepare removed what it made, and nothing was registered",
+      "next": {"lead": "the skill that the repository commits under .agents/skills at the base takes another name (rename or remove it there, on a commit of the base branch), or the role's selection leaves that pack out (qargi skill effective PROJECT ROLE --runtime RUNTIME shows the selection; a link removed with qargi packs, or the role's packs_off), then run qargi local prepare again", "host": "the skill that the repository commits under .agents/skills at the base takes another name (rename or remove it there, on a commit of the base branch), or the role's selection leaves that pack out (qargi skill effective PROJECT ROLE --runtime RUNTIME shows the selection; a link removed with qargi packs, or the role's packs_off), then run qargi local prepare again"}
     },
     "medium-member-exec": {
       "rule": "A member's run checks no medium that declares an executable check",

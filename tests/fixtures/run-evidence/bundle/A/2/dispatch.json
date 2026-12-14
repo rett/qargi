@@ -1,0 +1,23 @@
+{
+  "class": "read-only",
+  "exit": 0,
+  "outcome": "ok",
+  "report": {
+    "previous": "none",
+    "state": "published"
+  },
+  "report_sha256": "934d012ff9177e3da529ba941644a7788671a81a6dfc15513b62e955fe753b2c",
+  "runtime": "fixture-cmd",
+  "skills": {
+    "destination": "home/.client/skills",
+    "manifest_sha256": "460a1cc03247802c324efe5131c13403723b3d33add01a5d345125a434a7e411",
+    "packs": [
+      {
+        "approved": "2687f86ed6784b8a",
+        "name": "qprobe-eitdoi46feoxrphl23ay6uon"
+      }
+    ]
+  },
+  "transcript": "/srv/qargi-test/runs/qargi.A2/out/transcript",
+  "transcript_sha256": "7b56773ee19f585b23bdcba1974eab13f488ff4492cd9d2563110a0b9cc8a1d6"
+}

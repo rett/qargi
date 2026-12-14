@@ -183,6 +183,7 @@
 0 python3 tests/test_prose_lint.py
 12 bash tests/test_audit_lock.sh
 3 python3 tests/test_attempts.py
+1 python3 tests/test_local_run_kill.py
 159 python3 tests/test_attempt_integration.py PrepareAndVerify
 159 python3 tests/test_attempt_integration.py ApplyAndSignals
 170 python3 tests/test_attempt_integration.py Cleanup
@@ -256,5 +257,8 @@
 7 python3 tests/test_secret_scan.py
 57 bash tests/test_finish_secret_scan.sh
 17 bash tests/test_push_secret_scan.sh
+4 python3 tests/test_run_evidence.py
+8 python3 tests/test_codex_qualify_names.py
+133 bash tests/test_live_harness.sh
 185 bash tests/test_release_tag_sign.sh
 1 python3 tests/test_owner_signers_status.py

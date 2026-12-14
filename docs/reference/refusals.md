@@ -143,6 +143,7 @@ compares them with that page.
 | [`object-sig`](#object-sig) | owner-signature | 1 | live | A signed Git object holds exactly one SSH signature, the last bytes of the object |
 | [`object-trust`](#object-trust) | owner-signature | 1 | live | The signers, the principal, the application, the key tool and git lie outside the repository being verified |
 | [`skill-meta-invalid`](#skill-meta-invalid) | packs | 1 | live | The front matter of a skill is the portable subset that the one strict reader reads |
+| [`skill-md-nested`](#skill-md-nested) | packs | 1 | live | A skill pack holds one SKILL.md, the one at its top folder |
 | [`medium-invalid`](#medium-invalid) | packs | 1 | live | A medium pack is the format its one validator reads, and nothing more |
 | [`generator-invalid`](#generator-invalid) | packs | 1 | live | A generator pack is the format its one validator reads, and nothing more |
 | [`medium-unapproved`](#medium-unapproved) | packs | 1 | live | A medium's checks run only from content its approval covers |
@@ -178,6 +179,7 @@ compares them with that page.
 | [`runtime-not-enabled`](#runtime-not-enabled) | project-rule | 1 | live | A run uses a runtime the project enabled |
 | [`runtime-profile-model`](#runtime-profile-model) | project-rule | 1 | live | A profile's model belongs to the runtime the profile is resolved in |
 | [`runtime-hidden-path`](#runtime-hidden-path) | project-rule | 1 | planned | A member sees its clone, contract and OUT |
+| [`member-skills-name-collision`](#member-skills-name-collision) | project-rule | 1 | live | A run's managed member skills share no name with a skill its checkout commits |
 | [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
@@ -1196,6 +1198,16 @@ compares them with that page.
 - Next, for a lead: fix the front matter (quote a value that holds ': ' or that a full reader would type), check it with qargi skill lint DIR --name {name}, then seal the pack
 - Printed at 1 site; the catalogue lists them.
 
+### skill-md-nested
+
+- Rule: A skill pack holds one SKILL.md, the one at its top folder.
+- Why: a client lists a SKILL.md below a skill's top folder as a skill of its own, so a member would be shown a skill that no qargi list names: the approval hash covers its bytes, but its name is never shown for review; the file name is matched in any letter case, as a case-insensitive file system or client opens it.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `paths` (path-list).
+- Message: `{verb}: skill pack {name} holds a SKILL.md below its top folder: {paths}`
+- Next, for a lead: remove or rename each SKILL.md the review lists where the pack is made (a nested skill is a pack of its own: import it separately), then import or seal the pack again
+- Printed at 1 site; the catalogue lists them.
+
 ### medium-invalid
 
 - Rule: A medium pack is the format its one validator reads, and nothing more.
@@ -1534,6 +1546,15 @@ compares them with that page.
 - Fields: `name` (label).
 - Message: `the member of this run on {name} would not see what it works with: the runtime's sandbox hides the place the run is in`
 - Next, for a lead: prepare the run again with --scratch on another filesystem, for example a directory under your home such as ~/.cache/qargi-runs; when only its TMP is hidden, prepare the run again: its TMP is then made on disk in the run
+
+### member-skills-name-collision
+
+- Rule: A run's managed member skills share no name with a skill its checkout commits.
+- Why: a client such as codex loads the skills a checkout commits under .agents/skills on its own, beside the managed skills qargi delivers; with two skills of one name, which one the model followed cannot be told, so the approved source of what the member read would be ambiguous.
+- Exit 1, live.
+- Fields: `names` (name-list).
+- Message: `the clone commits a skill under .agents/skills at the base with the name of a managed member skill selected for this run ({names}): the run was not made, prepare removed what it made, and nothing was registered`
+- Next, for a lead: the skill that the repository commits under .agents/skills at the base takes another name (rename or remove it there, on a commit of the base branch), or the role's selection leaves that pack out (qargi skill effective PROJECT ROLE --runtime RUNTIME shows the selection; a link removed with qargi packs, or the role's packs_off), then run qargi local prepare again
 
 ### owner-answer-unapproved
 

@@ -253,6 +253,13 @@ def shape(value, keys):
     need(type(value) is dict and set(value) == set(keys.split()), "invalid lifecycle fields")
 
 
+def checkout_names(value):
+    """The skill names a checkout commits under .agents/skills (member_skills.checkout_skills): a sorted list of unique one-line names, bounded."""
+    need(type(value) is list and 1 <= len(value) <= 4096
+         and all(isinstance(n, str) and 0 < len(n.encode("utf-8", "replace")) <= 255 and not re.search(r"[\x00-\x1f\x7f,]", n) for n in value)
+         and value == sorted(set(value)), "invalid checkout skill names")
+
+
 def stamp(value):
     need(isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value, flags=re.ASCII), "invalid timestamp")
     # strptime accepts some non-calendar values (leap seconds); schema uses UTC seconds.
@@ -544,7 +551,10 @@ class Store:
              "unsupported or mismatched lifecycle record")
         p = record["prepared"]
         shape(p, "epoch at base base_sha refs refs_sha256 identity" + (" request" if type(p) is dict and "request" in p else "")
-              + (" skills" if type(p) is dict and "skills" in p else ""))
+              + (" skills" if type(p) is dict and "skills" in p else "")
+              + (" checkout_skills" if type(p) is dict and "checkout_skills" in p else ""))
+        if "checkout_skills" in p:
+            checkout_names(p["checkout_skills"])
         if 'skills' in p:
             import member_skills as MS
             need('request' in p, 'member skills require prepared.request')
@@ -796,8 +806,15 @@ class Store:
         finally:
             os.close(pfd)
 
-    def init(self, refs, *, epoch, base, base_sha, tmp=None, request=None):
+    def init(self, refs, *, epoch, base, base_sha, tmp=None, request=None, skills_digest=None, checkout_skills=None):
+        """SKILLS_DIGEST is the digest of the managed-skill selection prepare wrote the task block from (member_skills.prepared), None when it
+        selected none: the freeze refuses another. CHECKOUT_SKILLS are the skill names the clone commits under .agents/skills at the base,
+        recorded when there are any (dispatch.json repeats them)."""
         self.require_lock()
+        need(skills_digest is None or (request is not None and isinstance(skills_digest, str) and re.fullmatch(r"[0-9a-f]{64}", skills_digest)),
+             "invalid member skill selection digest")
+        if checkout_skills:
+            checkout_names(checkout_skills)
         need(self.registry() is None, "run already registered; refusing lifecycle adoption")
         need(not os.path.lexists(self.root + "/runs/" + self.id), "leftover saved copy exists")
         need(not os.path.lexists(self.area + "/" + self.clean_name)
@@ -815,9 +832,11 @@ class Store:
                     prepared_request.validate(request)
                     record["prepared"]["request"] = request
                     import member_skills as MS
-                    skills = MS.freeze(self, request)
+                    skills = MS.freeze(self, request, skills_digest)
                     if skills is not None:
                         record['prepared']['skills'] = skills
+                if checkout_skills:
+                    record['prepared']['checkout_skills'] = list(checkout_skills)
                 self._commit(record)
                 work = dict(run=self._work_identity(self.run), tmp=None)
                 if tmp is not None:

@@ -50,6 +50,11 @@ class Tree(unittest.TestCase):
 
 
 class TheCatalogue(unittest.TestCase):
+    def test_nested_skill_sites_only_name_verbs_that_emit_the_structured_refusal(self):
+        sites = real()["codes"]["skill-md-nested"]["sites"]
+        self.assertEqual({v for site in sites for v in site["verbs"]},
+                         {"skill import", "skill update", "skill seal", "packs apply", "packs render", "packs load"})
+
     def test_the_real_catalogue_passes_the_lint(self):
         problems, notes = R.check(ROOT)
         self.assertEqual(problems, [])
@@ -71,7 +76,7 @@ class TheCatalogue(unittest.TestCase):
                      "research-entry-mismatch"),
         "acquisition": ("import-url-form", "import-path-form", "import-tree-entry", "import-too-large"),
         "library": ("origin-none", "origin-unconfirmed", "origin-unreachable", "library-drift", "library-local-fork", "library-unapproved"),
-        "packs": ("skill-meta-invalid", "tool-unlisted-unattended", "medium-invalid", "medium-unapproved", "medium-member-exec", "medium-judge-answer", "medium-unknown", "medium-role", "medium-mode",
+        "packs": ("skill-meta-invalid", "skill-md-nested", "tool-unlisted-unattended", "medium-invalid", "medium-unapproved", "medium-member-exec", "medium-judge-answer", "medium-unknown", "medium-role", "medium-mode",
                   "medium-egress", "generator-invalid"),
         "draft": ("draft-run-unverified", "draft-binding", "draft-write-ok", "draft-policy", "draft-not-mergeable", "draft-live-source"),
         "checkout": ("checkout-tracked-conflict",),
@@ -80,7 +85,7 @@ class TheCatalogue(unittest.TestCase):
     def test_the_codes_of_the_capability_research_import_library_draft_and_checkout_rules_are_live_with_the_verbs_that_raise_them(self):
         codes = real()["codes"]
         want = {c: cls for cls, cs in self.CAPABILITY_RULES.items() for c in cs}
-        self.assertEqual(len(want), 38)
+        self.assertEqual(len(want), 39)
         self.assertEqual(sorted(c for c, e in codes.items() if e["class"] in self.CAPABILITY_RULES), sorted(want), "the classes hold these codes and no other")
         for code, cls in want.items():
             with self.subTest(code=code):
