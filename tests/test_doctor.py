@@ -1698,6 +1698,77 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["push-credentials"])
         self.assertIn("git does not read the repository %s" % self.repo, checks["push-credentials"]["detail"])
 
+    def test_a_cookie_file_a_client_key_or_a_proxy_credential_fails_push_credentials(self):
+        """N7: git's configuration carries a credential in a cookie file (http.cookiefile), a client key or certificate (http.sslkey,
+        http.sslcert) and the user information of a proxy (http.proxy, http.*.proxy, remote.*.proxy, with a scheme or without); a proxy with no
+        user information is none. Every secret here is built, so that no literal of one is in the source."""
+        secret = "s" + "5" * 6 + "q"
+        host = "git.example.org"
+        per = "https://" + host + "/"
+        cases = (("http.cookieFile", "/x/cookies", "git's configuration sets http.cookiefile"),
+                 ("http." + per + ".sslKey", "/x/client", "git's configuration sets http.*.sslkey"),
+                 ("http.sslCert", "/x/client.crt", "git's configuration sets http.sslcert"),
+                 ("http.proxy", "http://user:" + secret + "@proxy.example.org:3128", "a credential in http.proxy"),
+                 ("http." + per + ".proxy", "user:" + secret + "@proxy.example.org:3128", "a credential in http.*.proxy"),
+                 ("remote.origin.proxy", "socks5://" + secret + "@proxy.example.org", "a credential in remote.origin.proxy"))
+        cfg = os.path.join(self.repo, ".git", "config")
+        with open(cfg) as f:
+            before = f.read()
+        for key, value, said in cases:
+            with self.subTest(key=key):
+                subprocess.run(["git", "-C", self.repo, "config", "--add", key, value], check=True)
+                bad, checks, text = self.failing()
+                self.assertEqual(bad, ["push-credentials"])
+                self.assertIn(said, checks["push-credentials"]["detail"])
+                self.assertNotIn(secret, text)
+                with open(cfg, "w") as f:
+                    f.write(before)
+        for key in ("http.proxy", "remote.origin.proxy"):
+            subprocess.run(["git", "-C", self.repo, "config", key, "http://proxy.example.org:3128"], check=True)
+        self.assertEqual(self.failing()[0], [], "a proxy with no user information holds no credential")
+
+    def test_the_socket_of_git_credential_cache_fails_push_credentials(self):
+        """N7: git credential-cache answers on a socket, below the cache directory or ~/.git-credential-cache: one that accepts fails."""
+        for rel in (".cache/git/credential/socket", ".git-credential-cache/socket"):
+            with self.subTest(rel=rel):
+                sock = os.path.join(self.home, rel)
+                if len(sock) > 100:
+                    self.skipTest("the scratch path is too long for a socket")
+                os.makedirs(os.path.dirname(sock), exist_ok=True)
+                agent = FakeAgent(sock, [])
+                bad, checks, _ = self.failing()
+                agent.close()
+                os.remove(sock)
+                self.assertEqual(bad, ["push-credentials"])
+                self.assertIn(sock + " accepts a connection", checks["push-credentials"]["detail"])
+        self.assertEqual(self.failing()[0], [])
+
+    def test_the_gpg_agent_of_another_home_fails_agent_sockets(self):
+        """N7: the gpg agent of a home other than ~/.gnupg has its sockets in /run/user/UID/gnupg/d.HASH/: each is an agent socket, and its ssh
+        socket is asked for its keys."""
+        d = os.path.join(self.sys, "run", "user", "1000", "gnupg", "d.k4x8yz")
+        os.makedirs(d)
+        for name in ("S.gpg-agent", "S.gpg-agent.extra", "S.gpg-agent.ssh"):
+            with self.subTest(name=name):
+                sock = os.path.join(d, name)
+                if len(sock) > 100:
+                    self.skipTest("the scratch path is too long for a socket")
+                agent = FakeAgent(sock, [])
+                bad, checks, _ = self.failing()
+                agent.close()
+                os.remove(sock)
+                self.assertEqual(bad, ["agent-sockets"])
+                self.assertIn(sock + " accepts a connection", checks["agent-sockets"]["detail"])
+        line = self.keypair(os.path.join(self.t, "k", "owner"))
+        with open(self.signers, "w") as f:
+            f.write('qargi-owner namespaces="git" %s\n' % line)
+        sock = os.path.join(d, "S.gpg-agent.ssh")
+        agent = FakeAgent(sock, [self.blob(line)])
+        self.addCleanup(agent.close)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["agent-sockets", "broker-key-agent"])
+        self.assertIn("the agent %s offers a key that %s lists" % (sock, self.signers), checks["broker-key-agent"]["detail"])
+
     def test_a_hosting_login_fails_whatever_it_can_do(self):
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
         os.makedirs(os.path.dirname(hosts))

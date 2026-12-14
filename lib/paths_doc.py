@@ -131,11 +131,13 @@ QUALIFICATION = (("authority-store", "R101 check 1"), ("credentials-directory", 
                  ("cloud-keys", "R101 check 3"), ("trusted-signing-keys", "R101 check 4"), ("owner-signers-writable", None))
 # The agent sockets that speak the ssh-agent protocol (broker-key-agent asks them for their keys), and the ones that do not: the gpg agent's, the
 # keyring's control and pkcs11 sockets, and the D-Bus session bus, through which the secret service (a keyring) answers.
-SSH_AGENT_SOCKETS = ("run/user/*/keyring/ssh", "run/user/*/ssh-agent.socket", "run/user/*/gnupg/S.gpg-agent.ssh")
+# the gpg agent of a home other than ~/.gnupg has its sockets in run/user/UID/gnupg/d.HASH/
+SSH_AGENT_SOCKETS = ("run/user/*/keyring/ssh", "run/user/*/ssh-agent.socket", "run/user/*/gnupg/S.gpg-agent.ssh", "run/user/*/gnupg/d.*/S.gpg-agent.ssh")
 # The files of the lead's ssh directory that hold no key by their name (owner-keys fails on any other readable file there): NAME.pub, known_hosts*,
 # and these.
 SSH_PUBLIC = ("allowed_signers", "authorized_keys", "config")
 OTHER_AGENT_SOCKETS = ("run/user/*/gnupg/S.gpg-agent", "run/user/*/gnupg/S.gpg-agent.browser", "run/user/*/gnupg/S.gpg-agent.extra",
+                       "run/user/*/gnupg/d.*/S.gpg-agent", "run/user/*/gnupg/d.*/S.gpg-agent.browser", "run/user/*/gnupg/d.*/S.gpg-agent.extra",
                        "run/user/*/keyring/control", "run/user/*/keyring/pkcs11", "run/user/*/bus")
 
 
@@ -624,6 +626,8 @@ def forbidden(ctx, sysroot="/"):
     cfg = norm(xdg) if xdg and xdg.startswith("/") else os.path.join(home, ".config") if home else None
     gh_dir = os.environ.get("GH_CONFIG_DIR")
     gh = norm(gh_dir) if gh_dir and gh_dir.startswith("/") else os.path.join(cfg, "gh") if cfg else None
+    xdg_cache = os.environ.get("XDG_CACHE_HOME")
+    cache = norm(xdg_cache) if xdg_cache and xdg_cache.startswith("/") else os.path.join(home, ".cache") if home else None
     no_home = None if home else HOME_UNRESOLVED
     no_cfg = None if cfg else HOME_UNRESOLVED
 
@@ -668,10 +672,13 @@ def forbidden(ctx, sysroot="/"):
          [], [], "every ssh agent the sandbox can reach (SSH_AUTH_SOCK and the ssh agent sockets of agent-sockets) is asked for its keys, and none of them "
          "is in the signers line of the projection (lead-seat R21, R47), the owner signers file or .check-record/allowed_signers of the repository", no_trust),
         ("push-credentials", "credential", "no file, variable, helper or socket with which a push to the project's remote authenticates is readable: the lead pushes nothing itself",
-         sorted(at(cfg, "git/credentials") + at(home, ".git-credentials", ".netrc")), ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS"],
-         "the files cannot be read, the variables are unset, and git's configuration, asked by key name, names no credential helper, askpass or ssh "
-         "command, sets no http extra header and has no credential in the user information of a remote's url or pushurl or of a url.*.insteadof "
-         "rewrite (a value is never printed)", no_home or no_cfg),
+         sorted(at(cfg, "git/credentials") + at(home, ".git-credentials", ".netrc", ".git-credential-cache/socket") + at(cache, "git/credential/socket")),
+         ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS"],
+         "the files cannot be read, the sockets of git's credential cache accept no connection, the variables are unset, and git's configuration, "
+         "asked by key name, names no credential helper, askpass or ssh command, sets no http extra header, cookie file or client key or "
+         "certificate (http.cookiefile, http.sslkey, http.sslcert, and each per address) and has no credential in the user information of a "
+         "remote's url, pushurl or proxy, of an http proxy (http.proxy, http.*.proxy) or of a url.*.insteadof rewrite (a value is never printed)",
+         no_home or no_cfg),
         ("hosting-login", "hosting-login", "no login or token of a hosting service is readable, not even one that only reads",
          sorted(at(gh, "hosts.yml") + at(cfg, "glab-cli/config.yml", "tea/config.yml")),
          ["GH_ENTERPRISE_TOKEN", "GH_TOKEN", "GITEA_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN"],

@@ -908,9 +908,11 @@ def private_keys(ctx):
 
 
 # The keys of git's configuration that push-credentials asks for, by name: a credential helper, an askpass, an ssh command, an http extra header
-# (an Authorization header) and the addresses whose user information can hold a credential (a remote's url and pushurl, a url.*.insteadof rewrite).
-GIT_CRED_KEYS = (r"^(credential\.helper|credential\..*\.helper|core\.askpass|core\.sshcommand|http\.extraheader|http\..*\.extraheader"
-                 r"|remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$")
+# (an Authorization header), a cookie file and a client key or certificate (http.cookiefile, http.sslkey, http.sslcert, each also per address),
+# and the addresses whose user information can hold a credential (a remote's url, pushurl and proxy, an http proxy, a url.*.insteadof rewrite).
+GIT_CRED_KEYS = (r"^(credential\.helper|credential\..*\.helper|core\.askpass|core\.sshcommand|http\.(.*\.)?(extraheader|cookiefile|sslkey|sslcert|proxy)"
+                 r"|remote\..*\.(url|pushurl|proxy)|url\..*\.(insteadof|pushinsteadof))$")
+PROXY_USERINFO = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/?#]*)@")
 URL_USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)@")
 
 
@@ -919,6 +921,13 @@ def url_credential(url):
     ftp(s) address, where a token is given as the user name. The user of an ssh address (git@host) is no credential."""
     m = URL_USERINFO.match(url or "")
     return bool(m) and (":" in m.group(2) or m.group(1).lower() in ("http", "https", "ftp", "ftps"))
+
+
+def proxy_credential(value):
+    """True when a proxy's address (with a scheme or without, as git takes it) has user information: a proxy's user and password, or a token
+    given as its user."""
+    m = PROXY_USERINFO.match(value or "")
+    return bool(m) and bool(m.group(1))
 
 
 def git_credentials(ctx):
@@ -954,10 +963,13 @@ def git_credentials(ctx):
         section, var = section.lower(), var.lower()
         named = "%s.*.%s" % (section, var) if sub else "%s.%s" % (section, var)
         if section == "remote":
-            if url_credential(value):
+            if proxy_credential(value) if var == "proxy" else url_credential(value):
                 found.add("a credential in remote.%s.%s" % (sub if re.fullmatch(r"[A-Za-z0-9._-]+", sub) else "*", var))
         elif section == "url":
             if url_credential(sub) or url_credential(value):
+                found.add("a credential in %s" % named)
+        elif section == "http" and var == "proxy":
+            if proxy_credential(value):
                 found.add("a credential in %s" % named)
         elif section == "http":
             found.add("git's configuration sets %s" % named)
@@ -1039,6 +1051,7 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
             found += ["%s can be reached" % p for pat in f["paths"] for p in expand(pat) if exists(p)]
         elif fid in ("push-credentials", "hosting-login", "cloud-keys"):
             found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if readable(p)]
+            found += ["%s accepts a connection" % p for pat in f["paths"] for p in expand(pat) if accepts(p)]   # git's credential cache
             if fid == "push-credentials":
                 creds, why = git_credentials(ctx)
                 if creds is None:
