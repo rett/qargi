@@ -27,9 +27,11 @@ mkdir -p "$T/tmp" "$T/bin" "$T/c/projects"
 CXHID=$(realpath "$T")/cxhid
 copy_tool . "$T/tool"
 # Only the offline fake claims verified overrides; the shipped runtime stays unverified.
+# The shipped codex declares dispatch.version_argv, which makes every run start the client once more to ask its version; the stubs of the cases below act on
+# every start, so the copy of the tool does not declare it (a run that asks the version is the case of fakever, below, and of tests/test_member_skills.py).
 # The shipped codex declares its sign-in as a private copy; the cases of this file are about the link of a run home (its lock, the file a runtime puts in place
 # of it, a write through it), so the copy of the tool declares it as a plain link. A private copy is tested in tests/test_signin_copy.sh.
-jq --arg h "$CXHID" 'del(.dispatch.home.link[0].private) | .dispatch.hidden_paths.prefixes = [$h] | .capabilities.per_dispatch_model_override.verified_on = "2026-11-02" | .capabilities.per_dispatch_effort_override.verified_on = "2026-11-02"' lib/providers/codex.json > "$T/tool/lib/providers/codex.json"
+jq --arg h "$CXHID" 'del(.dispatch.home.link[0].private) | del(.dispatch.version_argv) | .dispatch.hidden_paths.prefixes = [$h] | .capabilities.per_dispatch_model_override.verified_on = "2026-11-02" | .capabilities.per_dispatch_effort_override.verified_on = "2026-11-02"' lib/providers/codex.json > "$T/tool/lib/providers/codex.json"
 CX=$T/tool/lib/providers/codex.json
 DA=$T/tool/bin/qargi
 LC="git -c user.name=t -c user.email=t@example.net"
@@ -41,6 +43,7 @@ setprov() { jq --arg v "$1" '.models.provider = $v' "$T/c/projects/rproj.json" >
 # the fake CLI, on PATH: it shows what it was given and writes a report where --out says
 cat > "$T/bin/fakellm" <<'SH'
 #!/usr/bin/env bash
+if [ "${1-}" = --version ] && [ $# = 1 ]; then echo "fakellm 7.1 (fixture)"; echo "second line"; exit 0; fi   # the client asked its version (dispatch.version_argv): no run, no side effect
 out=''
 for a in "$@"; do printf 'ARG[%s]\n' "$a"; done
 while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done
@@ -49,6 +52,8 @@ echo "STDIN-BEGIN"; if [ -t 0 ]; then echo "(tty)"; else cat; fi; echo "STDIN-EN
 [ -z "$out" ] || echo "report of the fake" > "$out/report.md"
 case ${FAKE_MODE-} in
   exit3) exit 3;; exit5) exit 5;;
+  forge) n=0; until grep -qx STDIN-END "$out/transcript" 2>/dev/null || [ $n -ge 200 ]; do sleep 0.05; n=$((n + 1)); done   # once the runner has written all it printed:
+         cp "$out/transcript" "$FAKE_KEY"; printf 'forged by the member\n' > "$out/transcript";;               # a copy of it, then the file rewritten
   sleep) sleep 3571 & echo $! > "${out:-.}/child.pid"; wait;;
   branchcfg) printf '[branch "agent/other"]\n\tremote = origin\n\tmerge = refs/heads/main\n' >> .git/config;;
   gitcfg) printf '[core]\n\tfsmonitor = touch %s\n' "$FAKE_KEY" >> .git/config; printf '#!/bin/sh\ntouch %s\n' "$FAKE_KEY" > .git/hooks/pre-commit
@@ -69,6 +74,10 @@ mk fakecmd "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"prov
   dispatch:{mode:"command",argv:["fakellm","run","--model","{model}",{"if":"effort","then":["--effort","{effort}"]},"--clone","{clone}","--out","{out}"],
     class_argv:{"read-only":["--sandbox","read-only"]},prompt:{via:"stdin"},cwd:"{clone}",env_pass:["FAKE_KEY","FAKE_MODE"],timeout_s:60,
     output:{format:"text"},exit:{"0":"ok","3":"refused","*":"failed"}}}')"
+mk fakever "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"provider",provider:"fakever",family:null,surface:"local",models:$m,
+  capabilities:{read_only_barrier:$c,per_dispatch_model_override:$c,per_dispatch_effort_override:$c},agents:null,resources:{},barrier:{kind:"sandbox-args"},
+  dispatch:{mode:"command",argv:["fakellm","run","--out","{out}"],version_argv:["--version"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,
+    output:{format:"text"},exit:{"0":"ok","*":"failed"}}}')"
 mk fakearg "$(jq -n --argjson m "$M" '{schema:2,kind:"provider",provider:"fakearg",family:null,surface:"local",models:$m,
   capabilities:{},agents:null,resources:{},barrier:{kind:"none"},
   dispatch:{mode:"command",argv:["fakellm","-p","{prompt_arg}","--out","{out}"],prompt:{via:"arg"},cwd:"{clone}",output:{format:"text"}}}')"
@@ -93,6 +102,7 @@ P.record_verification(n, {k: {"hash": P.definition_hash(n), "by": "attest", "at"
 PY
 }
 verify_controls fakecmd
+verify_controls fakever
 proj rproj "$T/r" fakecmd; proj cproj "$T/r2" claude-code
 
 prep() { # repo slug [ability] -> exports RUN CLONE OUT
@@ -242,8 +252,55 @@ grep -q "^MEMBERMARK=$RUN\$" "$tr" && ok "it carries the member mark QARGI_MEMBE
 [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -r '.argv | join(" ")' "$RUN/dispatch.json")" = "fakellm run --model fake-m-1 --effort h --clone $CLONE --out $OUT" ] && ! grep -q 'envval-k1' "$RUN/dispatch.json" \
   && ok "dispatch.json records the argv and the outcome, not an environment value" || no "dispatch.json: $(jq -c . "$RUN/dispatch.json" 2>&1) (wanted outcome ok, argv: fakellm run --model fake-m-1 --clone $CLONE --out $OUT)"
 $DA local verify "$RUN" >/dev/null 2>&1 && ok "verify passes after the run" || no "verify after run"
+# dispatch.json binds the run's transcript and report by hash; a run with no managed skills and no version_argv has neither a skills nor a client key
+{ [ "$(jq -r .transcript_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$tr" | cut -c1-64)" ] && [ "$(jq -r .report_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$OUT/report.md" | cut -c1-64)" ] \
+  && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":"unset","omit_skill_descriptions":"unset"}' ] && [ "$(jq 'has("skills") or has("client")' "$RUN/dispatch.json")" = false ]; } \
+  && ok "dispatch.json holds the sha256 of the transcript and of the report, catalog_settings an object with both features unset, and no skills or client key when none applies" || no "hashes: $(jq -c . "$RUN/dispatch.json")"
+for what in transcript report.md; do
+  cp -- "$OUT/$what" "$T/hash.keep"; echo changed-after-the-run >> "$OUT/$what"
+  vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+  { [ "$vrc" = 1 ] && grep -qF "$OUT/$what changed after the run" <<<"$vout" && ! grep -q Traceback <<<"$vout"; } \
+    && ok "a $what changed after the run fails verify, named" || no "changed $what: rc=$vrc $vout"
+  cp -- "$T/hash.keep" "$OUT/$what"
+done
+$DA local verify "$RUN" >/dev/null 2>&1 && ok "verify passes again once they are as the run left them" || no "verify after restoring"
+cp -- "$RUN/dispatch.json" "$T/dispatch.hashes"; jq 'del(.transcript_sha256, .report_sha256)' "$T/dispatch.hashes" > "$RUN/dispatch.json"
+vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+{ [ "$vrc" = 0 ] && [ "$(grep -c 'records no transcript or report hash' <<<"$vout")" = 1 ]; } \
+  && ok "a run from before the hashes were recorded is not failed for that alone: verify says so on one line" || no "legacy record: rc=$vrc $vout"
+cp -- "$T/dispatch.hashes" "$RUN/dispatch.json"
 out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 2 ] && grep -q 'has been run already' <<<"$out" && ok "a second run is refused" || no "second run: rc=$rc $out"
+# the transcript's hash is of the member's output as the runner wrote it (a pipe, never the file): a member that rewrites OUT/transcript while it runs
+# (a write-class sandbox may write OUT) leaves a file that differs from it, which the run notes and verify names
+RUNW=$RUN OUTW=$OUT CLONEW=$CLONE; prep "$T/r" w2f; task
+out=$(FAKE_MODE=forge FAKE_KEY="$T/forge-seen" $DA local run "$RUN" 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && [ "$(cat "$OUT/transcript")" = "forged by the member" ] && grep -q '^STDIN-END$' "$T/forge-seen" \
+  && [ "$(jq -r .transcript_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$T/forge-seen" | cut -c1-64)" ] && [ "$(jq 'has("transcript_error")' "$RUN/dispatch.json")" = false ] \
+  && grep -qF "$OUT/transcript is not what the runner wrote from the member's output" "$T/err" && grep -q 'changed while the member ran' "$T/err"; } \
+  && ok "a transcript the member rewrote during its run: transcript_sha256 is of the stream the runner wrote, not of the forged file, and the run says so" \
+  || no "forged transcript: rc=$rc $out $(cat "$T/err") $(jq -c . "$RUN/dispatch.json")"
+vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+{ [ "$vrc" = 1 ] && grep -qF "$OUT/transcript changed after the run (or while the member ran" <<<"$vout" && ! grep -q Traceback <<<"$vout"; } \
+  && ok "and verify fails on it, naming the transcript" || no "forged transcript verify: rc=$vrc $vout"
+cp -- "$T/forge-seen" "$OUT/transcript"
+$DA local verify "$RUN" >/dev/null 2>&1 && ok "the bytes the member printed, put back, verify: the hash is of the stream" || no "forge restored: $($DA local verify "$RUN" 2>&1)"
+RUN=$RUNW OUT=$OUTW CLONE=$CLONEW   # the cases below go on with the run above
 out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^KEY=k2$' "$tr" && ok "--again runs it again and replaces the transcript" || no "again: rc=$rc $out"
+
+# a runtime that declares dispatch.version_argv: the client is asked once, on the executable the run starts, and dispatch.json records its first line and the path
+RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakever; prep "$T/r" wver; task
+out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .client "$RUN/dispatch.json")" = "$(jq -ncS --arg e "$(realpath "$T/bin/fakellm")" --arg h "$(sha256sum < "$T/bin/fakellm" | cut -c1-64)" '{argv:["--version"],executable:$e,sha256:$h,version:"fakellm 7.1 (fixture)"}')" ] \
+  && ! grep -q 'second line' "$RUN/dispatch.json" && grep -q '^ARG\[run\]' "$OUT/transcript" && ! grep -q '^ARG\[--version\]' "$OUT/transcript"; } \
+  && ok "version_argv: the client is asked its version once before the run and dispatch.json records the line, the executable and its sha256 (the transcript holds the run only)" || no "client version: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out $(cat "$T/err")"
+cp -- "$T/bin/fakellm" "$T/fakellm.keep"
+printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo broken >&2; exit 4; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -c '.client | [.version, .reason]' "$RUN/dispatch.json")" = '[null,"exited with status 4"]' ] \
+  && [ "$(jq -r .client.sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$T/bin/fakellm" | cut -c1-64)" ]; } \
+  && ok "a client that cannot say its version is recorded as version null with the reason, and the run goes on" || no "client version failure: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out"
+cp -- "$T/fakellm.keep" "$T/bin/fakellm"; chmod 755 "$T/bin/fakellm"; rm -f "$T/fakellm.keep"
+setprov fakecmd; RUN=$RUN0 OUT=$OUT0 CLONE=$CLONE0
 
 # the run's temporary directory is the registry's (as `local clean` reads it), never the run's own tmpdir file, which a member can write
 REGTMP=$(jq -r --arg r "$RUN" 'select(.run == $r) | .tmpdir' "$T/s/local-runs.jsonl" | tail -1)
@@ -988,6 +1045,8 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(tomljson "$CFG" | jq -cS .)" = "$BASE" ] && [ "$(stat -c %a "$CFG")" = 600 ] \
   && [ "$(jq -cS .run_config "$RUN/dispatch.json")" = "$(jq -ncS --arg f "$CFG" --argjson b "$BASE" '{file:$f,role:"build",tools:[],baseline:$b}')" ]; } \
   && ok "and the run writes the baseline alone over what an earlier run or a member left there (no server, no trust entry)" || no "no mcp run: rc=$rc $out $(cat "$CFG")"
+[ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":"unset","omit_skill_descriptions":"unset"}' ] \
+  && ok "the shipped codex's run sets neither catalog feature: both are recorded unset" || no "codex catalog_settings: $(jq -c .catalog_settings "$RUN/dispatch.json")"
 NOMCP=$(settings "$CFG")
 jq -e '.approval_policy == "never" and .sandbox_workspace_write.network_access == false and .sandbox_workspace_write.exclude_slash_tmp == true
   and .web_search == "disabled" and .features.hooks == false and .features.apps == false and .features.plugins == false and .skills.bundled.enabled == false
@@ -1083,6 +1142,72 @@ out=$($DA local run "$RUN" --again 2>&1); rc=$?
 setprov fakecfg; prep "$T/r" mc6; task
 out=$($DA local run "$RUN" --dry-run 2>&1)
 { ! grep -q -- '--mcp-file' <<<"$(arg0 <<<"$out")" && grep -q '^RUN_CONFIG=none' <<<"$out" && ! grep -q '^RUN_CONFIG_BASELINE=' <<<"$out"; } && ok "and without a baseline or a tool for the role the flag is left out" || no "fakecfg none: $out"
+# catalog_settings reads what the run's configuration file sets (never the client): a baseline that sets one of the two features shows its value, in the
+# file's own format, and the other stays unset; the shipped codex's run sets neither
+mk fakecfgf "$(jq '.provider = "fakecfgf" | .dispatch.run_config.baseline = {features: {omit_skill_descriptions: true, other: 1}}' "$LIB/fakecfg/definition.json")"
+setprov fakecfgf; prep "$T/r" mc7; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":"unset","omit_skill_descriptions":true}' ]; } \
+  && ok "catalog_settings records the value a baseline set for one feature (json file) and unset for the other" || no "catalog_settings json: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+mk fakecfgt "$(jq '.provider = "fakecfgt" | .resources.mcp.format = "toml" | .dispatch.run_config.file = "mcp.toml" | .dispatch.run_config.baseline = {features: {compress_skill_paths: false}}' "$LIB/fakecfg/definition.json")"
+setprov fakecfgt; prep "$T/r" mc8; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":false,"omit_skill_descriptions":"unset"}' ] && grep -q '^compress_skill_paths = false' "$RUN/config/mcp.toml"; } \
+  && ok "catalog_settings reads a TOML configuration file too: a feature set to false is recorded as false, not unset" || no "catalog_settings toml: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json") $(cat "$RUN/config/mcp.toml" 2>&1)"
+# the run's argv is read too, over the file as the client applies it: a -c features.NAME=VALUE and an --enable NAME show their value, where the file says
+# false or nothing; a -c whose value does not parse gives unparsed
+mk fakecfga "$(jq '.provider = "fakecfga" | .dispatch.argv |= [.[0], "-c", "features.omit_skill_descriptions=true", "--enable", "compress_skill_paths"] + .[1:]' "$LIB/fakecfgt/definition.json")"
+setprov fakecfga; prep "$T/r" mc9; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":true,"omit_skill_descriptions":true}' ] && grep -q '^compress_skill_paths = false' "$RUN/config/mcp.toml" \
+  && grep -q '^ARG\[features.omit_skill_descriptions=true\]$' "$OUT/transcript"; } \
+  && ok "catalog_settings records a feature the argv sets (-c, --enable), over the file's false" || no "catalog_settings argv: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+mk fakecfgu "$(jq '.provider = "fakecfgu" | .dispatch.argv |= [.[0], "--config", "features.omit_skill_descriptions=not a value"] + .[1:]' "$LIB/fakecfgt/definition.json")"
+setprov fakecfgu; prep "$T/r" mc10; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":false,"omit_skill_descriptions":"unparsed"}' ]; } \
+  && ok "an argv value that does not parse is recorded unparsed, never unset" || no "catalog_settings argv unparsed: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+# a configuration file that does not parse is unparsed for both features (qargi writes the file itself, so this is the function on its own), unless the argv sets one
+got=$(python3 -I - "$T/tool/lib" <<'PY' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import local_run as L
+bad = {"data": b"[features\nomit_skill_descriptions = ", "format": "toml"}
+print(json.dumps([L.catalog_settings(bad), L.catalog_settings(bad, ["x", "-c", "features.compress_skill_paths=false"]),
+                  L.catalog_settings({"data": b"[1]", "format": "json"}), L.catalog_settings(None, ["x", "-c", "model_reasoning_effort=low"])], sort_keys=True))
+PY
+)
+[ "$got" = '[{"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": false, "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": "unset", "omit_skill_descriptions": "unset"}]' ] \
+  && ok "a configuration file that does not parse gives unparsed, not unset; an argv override still shows; another -c key changes nothing" || no "catalog_settings unparsed file: $got"
+# the edges: a features table in -c (what it leaves out and the file set is not known, as the client may replace the table or merge into it; what nothing set stays
+# unset), and a profile (no shipped definition uses one, so what a profile sets, or a profile the run selects, is unparsed, over any later top-level setting)
+got=$(python3 -I - "$T/tool/lib" <<'PY' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import local_run as L
+t = {"data": b"[features]\nomit_skill_descriptions = true\n", "format": "toml"}
+p = {"data": b"[profiles.x.features]\ncompress_skill_paths = true\n", "format": "toml"}
+P = lambda *a: {"data": b"profile = 'x'\n[profiles.x]\nmodel = 'm'\n", "format": "toml"}
+print(json.dumps([
+    L.catalog_settings(None, ["x", "-c", "features={compress_skill_paths=true}"]),
+    L.catalog_settings(t, ["x", "-c", "features={compress_skill_paths=true}"]),
+    L.catalog_settings(t, ["x", "-c", "features={omit_skill_descriptions=false}"]),
+    L.catalog_settings(None, ["x", "-c", "features={omit_skill_descriptions=true, compress_skill_paths=false}"]),
+    L.catalog_settings(None, ["x", "-c", "features={omit_skill_descriptions=}"]),
+    L.catalog_settings(p),
+    L.catalog_settings(p, ["x", "-c", "features.compress_skill_paths=false"]),
+    L.catalog_settings(None, ["x", "-c", "profiles.q.features.omit_skill_descriptions=true"]),
+    L.catalog_settings(None, ["x", "-c", "profiles.q.model=\"m\""]),
+    L.catalog_settings(None, ["x", "--profile", "q"]),
+    L.catalog_settings(None, ["x", "-p", "q"]),
+    L.catalog_settings(None, ["x", "-c", "profile=\"q\""]),
+    L.catalog_settings(P()),
+], sort_keys=True))
+PY
+)
+U='{"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}'; N='{"compress_skill_paths": "unset", "omit_skill_descriptions": "unset"}'
+[ "$got" = "[{\"compress_skill_paths\": true, \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": true, \"omit_skill_descriptions\": \"unparsed\"}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": false}, {\"compress_skill_paths\": false, \"omit_skill_descriptions\": true}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": \"unparsed\"}, {\"compress_skill_paths\": \"unparsed\", \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": \"unparsed\", \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": \"unparsed\"}, $N, $U, $U, $U, $U]" ] \
+  && ok "catalog_settings: a -c features table gives what it names (what the file set and it leaves out is unparsed), and a profile's feature, or a selected profile, is unparsed" || no "catalog_settings edges: $got"
 rm -f "$T/bin/codex"
 # without the fake, the first codex on PATH is the stub of tests/hermetic.sh: a real codex installed on the machine never runs in a test
 out=$(codex exec 2>&1); rc=$?
@@ -1188,15 +1313,20 @@ c='' a=("\$@")
 while [ \$# -gt 0 ]; do [ "\$1" = -C ] && c=\$2; shift; done
 if [ -f "$T/stub-patch" ]; then mkdir -p "\$(dirname "\$c")/out/patches"; printf 'From 0 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] x\n\nx\n' > "\$(dirname "\$c")/out/patches/0001-x.patch"; fi
 if [ -f "$T/stub-final" ]; then QARGI_STUB_FINAL=\$(cat "$T/stub-final"); export QARGI_STUB_FINAL; fi
+export QARGI_STUB_LOG="$T/review-prompts"
 exec "$STUBX" "\${a[@]}"
 SH
 chmod 755 "$T/bin/codex"
 setprov codexro; prep "$T/r" pk1 review; task
 BSHA=$(git -C "$T/r" rev-parse main)
 out=$($DA local run "$RUN" --effort low 2>&1); rc=$?
+scan=$(jq -r .secret_scan "$RUN/dispatch.json")
+{ [ "$scan" = "secret-scan pass 0 commits, 0 allowed" ] && grep -Fxq "SECRET_SCAN=$scan" <<<"$out" && jq -e --arg line "SECRET_SCAN=$scan" '.stdin | split("## Recorded by qargi for this run") | last | split("\n") | index($line) != null' "$T/review-prompts" >/dev/null; } \
+  && ok "the no-write reviewer gets the recorded range verdict in the prompt" || no "review scan: $scan"
 { [ "$rc" = 0 ] && cmp -s tests/providers/codex/final-message.md "$OUT/report.md" && grep -q "^MANIFEST=$OUT/manifest.json (written by the lead: status DONE" <<<"$out" \
   && [ "$(jq -r .manifest.state "$RUN/dispatch.json")" = written ]; } && ok "e2e: a read-only codex run (the stub) returns its report as OUT/report.md and the lead writes OUT/manifest.json" || no "e2e run: rc=$rc $out"
-jq -e --arg b "$BSHA" --arg id "${RUN##*/}" '.status == "DONE" and .commits == [] and .gates == [] and .done.exit_code == null and .touched_paths == [] and .scope == []
+jq -e --arg b "$BSHA" --arg id "${RUN##*/}" --arg scan "$scan" '.status == "DONE" and .commits == [] and .done.exit_code == null and .touched_paths == [] and .scope == []
+  and .gates == [{name:"secret-scan",command:("qargi secret-scan --project rproj --range " + $b + "..HEAD"),result:"pass",exit_code:0,verdict_line:$scan}]
   and .base == {branch: "main", sha: $b} and .artifacts == [{path: "report.md", kind: "report"}] and (has("verdict") | not)
   and .run.id == $id and .run.role == "review" and .run.runtime == "codexro" and .run.class == "read-only" and .run.model == "gpt-6.1-sol"
   and .run.effort == "low" and .run.effort_native == "low" and .run.outcome == "ok" and .run.exit == 0 and .run.packaged_by == "qargi local run"' "$OUT/manifest.json" >/dev/null \
@@ -1210,7 +1340,29 @@ out=$($DA local clean "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$pkrun" ]; } && ok "e2e: qargi local clean closes it" || no "e2e clean: rc=$rc $out"
 # a rerun that returns no report leaves neither the report nor the lead's manifest of the earlier run as this run's
 prep "$T/r" pk2 review; task
+mkdir -p "$QARGI_CONF/secret-scan"
+cp "$T/review-prompts" "$T/prompts.before"
+state="$QARGI_STATE/attempts/${RUN##*/}/state.json"
+cp "$state" "$T/state.before"
+printf 'malformed\n' > "$QARGI_CONF/secret-scan/rproj.allow"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q '^secret-scan fail: allowlist:' <<<"$out" && cmp -s "$state" "$T/state.before" \
+  && cmp -s "$T/review-prompts" "$T/prompts.before" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/manifest.json" ] && [ ! -e "$OUT/transcript" ]; } \
+  && ok "a failed scan starts no reviewer and consumes no attempt" || no "failed review scan: rc=$rc $out"
+rm -f "$QARGI_CONF/secret-scan/rproj.allow"
 out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 0 ] && [ -f "$OUT/manifest.json" ] || no "pk2 first run: rc=$rc $out"
+sha256sum "$state" "$T/review-prompts" "$RUN/dispatch.json" "$OUT/report.md" "$OUT/manifest.json" > "$T/before.retry"
+printf 'malformed\n' > "$QARGI_CONF/secret-scan/rproj.allow"
+out=$($DA local run "$RUN" --again 2>&1); rc=$?
+rm -f "$QARGI_CONF/secret-scan/rproj.allow"
+{ [ "$rc" = 1 ] && grep -q '^secret-scan fail: allowlist:' <<<"$out" && sha256sum -c --status "$T/before.retry"; } \
+  && ok "a failed scan on retry preserves the previous attempt" || no "failed scan retry: rc=$rc $out"
+cp "$RUN/dispatch.json" "$T/passed.dispatch"
+jq '.secret_scan="secret-scan fail: nothing was scanned"' "$T/passed.dispatch" > "$RUN/dispatch.json"
+out=$($DA review check "$OUT" --lead 2>&1); rc=$?
+cp "$T/passed.dispatch" "$RUN/dispatch.json"
+{ [ "$rc" = 1 ] && grep -q 'secret scan recorded in dispatch.json did not pass' <<<"$out"; } \
+  && ok "review check refuses a claimed pass over a recorded failure" || no "review check on failed scan: rc=$rc $out"
 : > "$T/stub-final"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$OUT/report.md" ] && [ ! -e "$OUT/manifest.json" ] && [ -f "$OUT/report.md.previous" ] && [ -f "$OUT/manifest.json.previous" ] \
@@ -1449,7 +1601,7 @@ ir_start() { # [launcher...]: local run --again in the background; waits for the
   wait_until '[ -s "$T/ir-child" ] && [ -s "$T/ir-member" ] && [ "$(jq -r .member "$RUN/dispatch.json" 2>/dev/null)" = "$(cat "$T/ir-member")" ]' 30
 }
 ir_after() { # SIGNAL CODE: the run ended interrupted by SIGNAL with exit CODE, its processes are gone, the link removed, the source unchanged
-  wait_until '[ -s "$T/ir.rc" ]' 30
+  wait_until '[ -s "$T/ir.rc" ]' 45  # allow both watches (5 + 30 seconds) and cleanup
   { [ "$(cat "$T/ir.rc")" = "$2" ] && grep -q "^OUTCOME=interrupted (SIG$1: the member's process group was stopped)\$" "$T/ir.out" \
     && [ "$(jq -c '[.outcome, .signal]' "$RUN/dispatch.json")" = "[\"interrupted\",\"SIG$1\"]" ] && gone "$(cat "$T/ir-member")" && gone "$(cat "$T/ir-child")" \
     && [ ! -e "$LINK" ] && [ ! -L "$LINK" ] && [ "$(sha256sum < "$MEM/auth.json")" = "$ISUM" ] && ! grep -q 'interrupt"' "$T/ir.out" "$RUN/dispatch.json"; } \
@@ -1498,7 +1650,7 @@ else no "stubborn: the member did not start: $(cat "$T/ir.out")"; fi
 # a group that cannot be emptied is never said to be stopped: the count of what is left is said (group_left stands in for processes that survive KILL)
 got=$(python3 -I -c 'import subprocess, sys; sys.path.insert(0, "lib"); import local_run as L
 p = subprocess.Popen(["sleep", "30"], start_new_session=True); L.group_left = lambda pg: [pg, 1]
-n = L.kill_group(p, grace=0.1); print(n, p.wait(5), L.stopped_text(n), "|", L.stopped_text(1), "|", L.stopped_text(0))' 2>&1)
+n = L.kill_group(p, grace=0.1, kill_watch=0.1); print(n, p.wait(5), L.stopped_text(n), "|", L.stopped_text(1), "|", L.stopped_text(0))' 2>&1)
 [ "$got" = "2 -15 the member's process group remains busy or unknown after TERM and KILL | the member's process group remains busy or unknown after TERM and KILL | the member's process group was stopped" ] \
   && ok "survivors of TERM and KILL are counted and said, never called a stopped group" || no "survivors: $got"
 # a background job of a script starts with SIGINT ignored, which the runner keeps (as under nohup): this launcher restores it first, as a terminal has it
@@ -1554,7 +1706,7 @@ SH
 chmod 755 "$T/bin/codex"
 if ir_start; then
   kill -KILL "$(jq -r .runner "$RUN/dispatch.json")"; wait_until '[ -s "$T/ir.rc" ]' 30
-  { [ "$(jq -r .outcome "$RUN/dispatch.json")" = running ] && [ -L "$LINK" ] && ! gone "$(cat "$T/ir-member")"; } && ok "SIGKILL: the start record stays (running), the link stays, the member runs on" || no "sigkill state: $(jq -c . "$RUN/dispatch.json")"
+  { [ "$(jq -r .outcome "$RUN/dispatch.json")" = running ] && [ -L "$LINK" ] && ! gone "$(cat "$T/ir-member")"; } && ok "SIGKILL: the start record stays (running), the link stays, a member that prints nothing runs on" || no "sigkill state: $(jq -c . "$RUN/dispatch.json")"
   out=$($DA local run "$RUN" --again 2>&1); rc=$?
   { [ "$rc" = 2 ] && grep -q "member process group is busy" <<<"$out"; } \
     && ok "the next start refuses while the recorded member group of the killed runner still runs" || no "sigkill member alive: rc=$rc $out"
@@ -1582,6 +1734,30 @@ if ir_start; then
   { [ "$rc" = 0 ] && [ ! -e "$ir2" ] && grep -qF "removed with the run what its run home held: $LINK (a link a start" <<<"$out" && [ "$(sha256sum < "$MEM/auth.json")" = "$ISUM" ]; } \
     && ok "local clean --discard removes a SIGKILLed run with its link (the link only: the sign-in file is untouched)" || no "sigkill clean: rc=$rc $out"
 else no "SIGKILL 2: the member did not start: $(cat "$T/ir.out")"; fi
+# a member that keeps printing ends with its runner: the runner reads the member's output, and the member's next write after the SIGKILL gets SIGPIPE.
+# The start record and the link stay, the start refuses nothing (no process left), and --again ends the run clean
+cat > "$T/bin/codex" <<SH
+#!/usr/bin/env bash
+cat > /dev/null
+[ "\$(cat "$T/ir-mode" 2>/dev/null)" = quick ] && exit 0
+echo \$\$ > "$T/ir-member"; echo \$\$ > "$T/ir-child"
+while :; do echo '{"type":"item.completed"}'; sleep 0.1; done
+SH
+chmod 755 "$T/bin/codex"
+prep "$T/r" ir3; task; LINK=$RUN/home/.codex/auth.json
+if IR_MODE=print ir_start; then
+  kill -KILL "$(jq -r .runner "$RUN/dispatch.json")"; wait_until '[ -s "$T/ir.rc" ]' 30
+  wait_until 'gone "$(cat "$T/ir-member")"' 10 \
+    && ok "SIGKILL of the runner: a member that keeps printing is gone at its next write (SIGPIPE), with no one to stop it" || no "sigpipe: the member still runs"
+  { [ "$(jq -r .outcome "$RUN/dispatch.json")" = running ] && [ -L "$LINK" ] && [ "$(jq -r '.transcript_sha256 // "none"' "$RUN/dispatch.json")" = none ]; } \
+    && ok "and the start record stays (running, no transcript_sha256) and so does the link" || no "sigpipe state: $(jq -c . "$RUN/dispatch.json")"
+  [ -s "$OUT/transcript" ] && ok "and the transcript holds what the runner copied before it was killed" || no "sigpipe transcript: $(ls -l "$OUT")"
+  echo quick > "$T/ir-mode"
+  out=$($DA local run "$RUN" --again 2>&1); rc=$?
+  { [ "$rc" = 0 ] && [ ! -L "$LINK" ] && [ ! -e "$LINK" ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ]; } \
+    && ok "--again after it replaces the link and ends the run clean" || no "sigpipe again: rc=$rc $out"
+else no "SIGKILL 3: the member did not start: $(cat "$T/ir.out")"; fi
+for p in "$T/ir-member" "$T/ir-child"; do [ ! -s "$p" ] || kill -KILL "$(cat "$p")" 2>/dev/null; done
 rm -f "$T/ir-child" "$T/ir-member" "$T/ir.rc" "$T/ir.out" "$T/ir-mode" "$T/bin/codex"; rm -rf "$MEM"
 fi
 
@@ -1888,7 +2064,7 @@ signals = []
 with patch.object(L.os, "killpg", side_effect=lambda pg, sig: signals.append(sig)), \
      patch.object(L, "group_left", side_effect=PermissionError("fixture unreadable group")):
     try:
-        stop(Mock(pid=12345), grace=0)
+        stop(Mock(pid=12345), grace=0, kill_watch=0)
         raise AssertionError("unknown group reported stopped")
     except PermissionError:
         pass

@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Store dedicated gated answers: packs.member_skills, models.extensions, models.extra_runtimes.local, models.run_options.local.RUNTIME, models.run_options.declared.RUNTIME and models.accept_no_barrier.SURFACE.
+"""Store dedicated gated answers: packs.member_skills, models.extensions, models.extra_runtimes.local, models.run_options.local.RUNTIME, models.run_options.declared.RUNTIME, models.accept_no_barrier.SURFACE and models.reads_ack.local.RUNTIME.
 
 The member-skills path is boolean and stores only through its dedicated packs
 gate. Project validation is shared; ordinary project writes cannot bypass it.
 The provider answers are models.extensions (what a project adds to its runtime), models.extra_runtimes.local (the other runtimes of the local
 surface it may start members on), models.run_options.local.RUNTIME (the options of its runtime's definition that a profile of the project may select: a
 tool that runs outside the member's sandbox, say) and models.accept_no_barrier.SURFACE (the owner's acceptance of a provider surface with no read-only
-barrier). All four change what an agent may run on, so each has its own verb with a plan token and an approval (`qargi provider enable|disable`, with
-`--runtime` for the second, `--runtime NAME --option OPT` for the third, and `qargi provider accept`), and those verbs
+barrier) and models.reads_ack.local.RUNTIME (the owner's acknowledgement that a command runtime whose sandbox does not confine reads exposes what the account
+can read: {by, at}). All five change what an agent may run on or accept, so each has its own verb with a plan token and an approval (`qargi provider enable|disable`, with
+`--runtime` for the second, `--runtime NAME --option OPT` for the third, `qargi provider accept` with --no-barrier for the fourth and --reads for the fifth, which
+the enable of an extra runtime that does not confine reads stores too), and those verbs
 store through here, after their gate, and nowhere else: `qargi project set` and `qargi project init` refuse the keys always, and nothing a
 caller can set (no environment variable, no option) opens them there.
 
-  gated_answers.py store PROJECT PATH JSON [--conf DIR]     PATH is packs.member_skills, models.extensions, models.extra_runtimes.local, models.run_options.local.RUNTIME or models.accept_no_barrier.local|cloud
+  gated_answers.py store PROJECT PATH JSON [--conf DIR]     PATH is packs.member_skills, models.extensions, models.extra_runtimes.local, models.run_options.local.RUNTIME, models.accept_no_barrier.local|cloud or models.reads_ack.local.RUNTIME
 
 A module for lib/conformance/library.py (store()) and the script lib/provider.sh calls. The script has no gate of its own, as lib/project_link.py
 has none: the verb that calls it has passed its plan token first. The guard therefore refuses any use of the script to a member (lib/guard.py),
-like the other helpers behind a refused verb. It stores nothing the answers' own validation (project.sh validate) would not accept.
+like the other helpers behind a refused verb, and store() itself also refuses packs.member_skills and models.reads_ack (the owner's own answers,
+and any path under them) in a member run, whatever calls it. It stores nothing the answers' own validation (project.sh validate) would not accept.
 
 The owner answers are gated too, but not stored here: they say who the owner is to qargi and what the owner's keys sign, so every change of what
 they mean takes a plan token and the owner's words in qargi project set and unset (lib/project.sh owner_answer_gate), a member run never changes
@@ -152,16 +155,21 @@ def check_path(path):
         return
     if re.fullmatch(r"models\.run_options\.(local|declared)\.[a-z][a-z0-9-]{0,40}", path or ""):
         return
-    raise Refused("%s is not stored here: only models.extensions, models.extra_runtimes.local, models.run_options.local.RUNTIME, models.run_options.declared.RUNTIME, packs.member_skills and models.accept_no_barrier.%s" % (path, "|".join(SURFACES)))
+    if re.fullmatch(r"models\.reads_ack\.local\.[a-z][a-z0-9-]{0,40}", path or ""):
+        return
+    raise Refused("%s is not stored here: only models.extensions, models.extra_runtimes.local, models.run_options.local.RUNTIME, models.run_options.declared.RUNTIME, models.reads_ack.local.RUNTIME, packs.member_skills and models.accept_no_barrier.%s" % (path, "|".join(SURFACES)))
 
 
 def store(project, path, value, conf=None):
     """Set the answer at path (JSON value) in the stored answers of project, after the validation of project.sh; nothing changes when it fails."""
+    # the owner's own answers, before the path check so that no path at or under them gets further in a member run: the opt-in of member skills
+    # and the acknowledgement that a runtime's sandbox does not confine reads (models.reads_ack)
+    for own in ('packs.member_skills', 'models.reads_ack'):
+        if path == own or (path or '').startswith(own + '.'):
+            import marshal_refs
+            if os.environ.get('QARGI_MEMBER_RUN') or marshal_refs.in_member_run():
+                raise Refused('%s is not stored in a member run' % own)
     check_path(path)
-    if path == 'packs.member_skills':
-        import marshal_refs
-        if os.environ.get('QARGI_MEMBER_RUN') or marshal_refs.in_member_run():
-            raise Refused('packs.member_skills is not stored in a member run')
     conf = conf or paths.conf()
     if not re.fullmatch(r"[a-z][a-z0-9]{0,23}", project or ""):
         raise Refused("no project named %r" % project)

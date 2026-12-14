@@ -81,7 +81,7 @@ $DA review apply "$RB" >/dev/null 2>&1 && $F merge fa agent/b >/dev/null 2>&1 &&
 # the journal's shape: one JSON line per move with every field
 bad=$(jq -c 'select((keys - ["why"] | sort) != ["at","by","epoch","new","old","project","ref","repo","verb"] or (.old|test("^[0-9a-f]{40}$")|not) or (.new|test("^[0-9a-f]{40}$")|not) or (.epoch|type) != "number" or .project != "app" or (.by|length) == 0 or (.verb|length) == 0)' "$J" 2>&1 | head -3)
 [ -f "$J" ] && [ -z "$bad" ] && ok "every journal line has at, epoch, verb, project, repo, ref, old, new and by" || no "journal lines: $bad"
-[ "$(jq -r '.repo' "$J" | sort -u | wc -l)" = 1 ] && ok "every line names the same repository" || no "repo field"
+[ "$(jq -r '.repo' "$J" | sort -u)" = "$(readlink -f "$A/.git")" ] && ok "every line names the common git directory" || no "repo field"
 jq -e 'select(.verb | test("merge"))' "$J" >/dev/null && ok "the verb of a merge says so" || no "verb"
 
 # --- a refused or failed operation journals nothing
@@ -759,11 +759,11 @@ out=$(verify "$RD"); rc=$?
   && ok "a run prepared at the noted commit is refused after the prune, as the note said: the journal does not lead from it to the deleted tip" || no "verify of the run at the noted commit: rc=$rc $out"
 # merged.py: a run's applied tip is merged when a commit the lead rewrote it to is; a damaged line neither hides the rewrite nor goes unsaid
 mkdir -p "$T/ms"; hc=$(hand develop); dv=$(sha develop)
-{ printf '%s\n' 'not json at all'; jq -nc --arg r "$(readlink -f "$A")" --arg o "$hc" --arg n "$dv" '{verb:"ref:rewrite", repo:$r, ref:"refs/heads/agent/m", old:$o, new:$n}'; printf '%s' '{"verb":"review:apply","re'; } > "$T/ms/ref-journal.jsonl"
+{ printf '%s\n' 'not json at all'; jq -nc --arg r "$(readlink -f "$A/.git")" --arg o "$hc" --arg n "$dv" '{verb:"ref:rewrite", repo:$r, ref:"refs/heads/agent/m", old:$o, new:$n}'; printf '%s' '{"verb":"review:apply","re'; } > "$T/ms/ref-journal.jsonl"
 out=$(python3 -I "$ROOT/lib/merged.py" "$A" "$hc" --state "$T/ms" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(grep -c "^qargi: warning: 2 lines of the ref journal $T/ms/ref-journal.jsonl are not JSON" <<<"$out")" = 1 ] && [ "$(wc -l <<<"$out")" = 1 ] \
   && ok "merged.py follows a recorded rewrite past damaged lines (one cut off at the end) and warns once, naming how many" || no "merged.py with damaged lines: rc=$rc $out"
-mkdir -p "$T/ms2"; jq -nc --arg r "$(readlink -f "$A")" --arg o "$hc" --arg n "$dv" '{verb:"ref:rewrite", repo:$r, ref:"refs/heads/agent/m", old:$o, new:$n}' > "$T/ms2/ref-journal.jsonl"
+mkdir -p "$T/ms2"; jq -nc --arg r "$(readlink -f "$A/.git")" --arg o "$hc" --arg n "$dv" '{verb:"ref:rewrite", repo:$r, ref:"refs/heads/agent/m", old:$o, new:$n}' > "$T/ms2/ref-journal.jsonl"
 out=$(python3 -I "$ROOT/lib/merged.py" "$A" "$hc" --state "$T/ms2" 2>&1); rc=$?
 [ $rc = 0 ] && [ -z "$out" ] && ok "and says nothing about a journal whose every line is JSON" || no "merged.py with a clean journal: rc=$rc $out"
 
@@ -831,6 +831,53 @@ git -C "$A" branch agent/lb develop; lb0=$(sha agent/lb); lb1=$(hand "$lb0")
 # journal_line takes no word for an ahead line any more, and writes no such field: not for a ref of origin (the lines above), not for a local one
 jl "$A" refs/heads/agent/lc "$lb0" "$lb1" test:local ''
 [ "$(jq -c 'select(.verb == "test:local") | has("ahead")' "$J" | paste -sd' ')" = false ] && ok "a line of a local ref has no \"ahead\" field" || no "local line: $(tail -n 1 "$J")"
+
+# A run observes the same branch moves whichever worktree the lead used to journal them.
+W=$T/linked
+git -C "$A" worktree add -q --detach "$W" develop || no "(setup) linked worktree"
+git -C "$A" branch agent/shared develop
+gpush agent/shared develop
+for direction in from-linked from-main; do
+  if [ "$direction" = from-linked ]; then reader=$W writer=$A; else reader=$A writer=$W; fi
+  run=$(A=$reader mkrun "$direction")
+  old=$(sha agent/shared); new=$(hand "$old")
+  git -C "$writer" update-ref refs/heads/agent/shared "$new" "$old" || no "(setup) move agent/shared"
+  jl "$writer" refs/heads/agent/shared "$old" "$new" feature:finish ''
+  A=$writer gpush agent/shared "$new"
+  A=$writer jp refs/heads/agent/shared "$old" "$new" feature:finish
+  out=$(verify "$run"); rc=$?
+  [ "$rc" = 0 ] && grep -qF 'agent/shared moved by qargi feature finish' <<<"$out" \
+    && grep -qF 'agent/shared on origin moved by qargi feature finish' <<<"$out" \
+    && ok "$direction verifies a move journaled from the other checkout and names the verb" || no "$direction: rc=$rc $out"
+done
+# The last review:apply overrides a member's tip, and a rewrite from another worktree settles it.
+jl "$A" refs/heads/agent/shared '' "$new" review:apply ''
+python3 -I "$ROOT/lib/merged.py" "$W" "$(sha develop)" --state "$T/s" --branch agent/shared; rc=$?
+[ "$rc" = 1 ] && ok "the linked worktree sees the unmerged review tip from main" || no "merged.py ignored review:apply: rc=$rc"
+jl "$W" refs/heads/agent/shared "$new" "$(sha develop)" ref:rewrite ''
+python3 -I "$ROOT/lib/merged.py" "$A" "$new" --state "$T/s" \
+  && ok "main sees the rewrite from the linked worktree" || no "merged.py ignored the rewrite"
+
+# Without the checkout, Git cannot identify the repository for even a matching deletion.
+run=$(A=$W mkrun missing-worktree)
+jl "$W" refs/heads/agent/shared "$new" '' branch:prune '' '' strict || no "(setup) journal the deletion"
+git -C "$A" worktree remove "$W" || no "remove linked worktree"
+out=$(verify "$run"); rc=$?
+[ "$rc" = 2 ] && grep -qF "branch deleted: refs/heads/agent/shared (was $new) (not in the lead's ref journal)" <<<"$out" \
+  && ok "verify cannot explain a deletion when Git cannot resolve the checkout" || no "missing worktree: rc=$rc $out"
+
+run=$(fresh r-key)
+git -C "$A" branch agent/key develop
+jl "$A" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
+tamper '.repo |= rtrimstr("/.git")'
+refused "$run" "a move journaled under the old checkout path"
+jl "$T/solo" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
+refused "$run" "the same move journaled in an unrelated repository"
+
+ln -s "$T/origin.git" "$T/bare-link"
+jl "$T/bare-link" refs/heads/agent/shared "$old" "$new" feature:finish ''
+[ "$(tail -n 1 "$J" | jq -r .repo)" = "$(readlink -f "$T/origin.git")" ] \
+  && ok "a bare repository is keyed by its resolved directory" || no "bare journal key: $(tail -n 1 "$J")"
 
 # --- the guard protects the journal from a member; reading stays allowed
 RG=$(mkrun guard-run); cd "$RG/clone" || exit 1

@@ -114,7 +114,8 @@ from pathlib import Path
 run = Path.cwd().parent
 assert not Path('/proc/self/fd/7').exists(), 'member inherited lifecycle lock'
 assert not Path('/proc/self/fd/8').exists(), 'member inherited pending plan'
-if (run / 'wait-member').exists():
+# The pre-launch --version probe runs in the same clone. Only exec is the member.
+if sys.argv[1:2] == ['exec'] and (run / 'wait-member').exists():
     if (run / 'spawn-child').exists():
         subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
     (run / 'member-ready').write_text(str(os.getpid()))

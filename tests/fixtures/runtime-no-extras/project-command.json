@@ -58,6 +58,14 @@
   "models": {
     "provider": {
       "local": "codex"
+    },
+    "reads_ack": {
+      "local": {
+        "codex": {
+          "by": "fixture",
+          "at": "2026-12-12T12:00:00Z"
+        }
+      }
     }
   },
   "memory": {

@@ -714,25 +714,45 @@ case11() {
   finish 11 "$title"
 }
 
+run_call() {   # LOG VA OUT: the run's own call of the stub, written to OUT, from the calls LOG holds (one JSON line each); VA, the definition's
+  # dispatch.version_argv as compact JSON or empty. Without VA the stub is called exactly once. With it a run asks the client its version first,
+  # so exactly two calls: the first with exactly the arguments VA, the second the run (not VA). Any other count, order or extra call: the
+  # reason on standard output, status 1.
+  local log=$1 va=$2 out=$3 n nv
+  n=$(grep -c . "$log")
+  if [ -z "$va" ]; then
+    [ "$n" = 1 ] || { echo "the stub was called $n times, not once"; return 1; }
+    grep . "$log" > "$out"
+    return 0
+  fi
+  nv=$(jq -c --argjson va "$va" 'select(.argv == $va)' "$log" 2>/dev/null | grep -c .)
+  if [ "$n" != 2 ] || [ "$nv" != 1 ] || ! grep . "$log" | head -1 | jq -e --argjson va "$va" '.argv == $va' >/dev/null 2>&1; then
+    echo "the stub was called $n times ($nv with the version arguments $va), not once with them and then once for the run"
+    return 1
+  fi
+  grep . "$log" | tail -1 > "$out"
+}
+
 case12() {
   begin
-  local title="a run of the stub gets the argv, the prompt and the output" why cls pf fx m bad runs="" usage=""
+  local title="a run of the stub gets the argv, the prompt and the output" why cls pf fx m bad runs="" usage="" va
   why=$(cmd_skip)
   if [ -n "$why" ]; then nothing "$why"; finish 12 "$title"; return; fi
   stub_ready || { ran; problem "internal: could not put the stub in place of $CMD0"; finish 12 "$title"; return; }
+  va=$(jq -c '.dispatch.version_argv | select(type == "array")' "$DESC")   # a run asks the client its version once with exactly these
   for cls in write read-only; do
     if [ "$cls" = read-only ] && [ "$(jq -r '.capabilities.read_only_barrier.value // "no"' "$DESC")" = no ]; then note "no read-only run: read_only_barrier is no"; continue; fi
     cmdrun "$cls"; ran
     if [ "$CRC" != 0 ]; then problem "$cls: qargi local run exited $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; continue; fi
     grep -qx 'OUTCOME=ok' <<<"$COUT" || problem "$cls: the outcome is not ok: $(grep '^OUTCOME=' <<<"$COUT")"
-    if [ "$(grep -c . "$W/cmd.log")" != 1 ]; then problem "$cls: the stub was called $(grep -c . "$W/cmd.log") times, not once"; continue; fi
-    [ "$(jq -c .argv "$W/cmd.log")" = "$(jq -c '.argv[1:]' "$CRUN/dispatch.json")" ] || problem "$cls: the stub got other arguments than RUN/dispatch.json records"
+    m=$(run_call "$W/cmd.log" "$va" "$W/cmd.run") || { problem "$cls: $m"; continue; }
+    [ "$(jq -c .argv "$W/cmd.run")" = "$(jq -c '.argv[1:]' "$CRUN/dispatch.json")" ] || problem "$cls: the stub got other arguments than RUN/dispatch.json records"
     pf=$(find "$CRUN/prompt" -maxdepth 1 -type f | head -1)
     { [ -n "$pf" ] && grep -q '^TASK: conformance task$' "$pf" && grep -qx "CLASS=$cls" "$pf"; } || problem "$cls: the prompt lacks the task block or the class qargi recorded"
     case $(jq -r .prompt_via "$CRUN/dispatch.json") in
-      stdin) [ "$(jq -r .stdin "$W/cmd.log")" = "$(cat "$pf")" ] || problem "$cls: the stub's standard input is not the prompt";;
-      file) jq -e --arg p "$pf" '.argv | index([$p])' "$W/cmd.log" >/dev/null || problem "$cls: the prompt file is not among the stub's arguments";;
-      arg) jq -e --rawfile p "$pf" '.argv | any(. == $p)' "$W/cmd.log" >/dev/null || problem "$cls: the prompt is not among the stub's arguments";;
+      stdin) [ "$(jq -r .stdin "$W/cmd.run")" = "$(cat "$pf")" ] || problem "$cls: the stub's standard input is not the prompt";;
+      file) jq -e --arg p "$pf" '.argv | index([$p])' "$W/cmd.run" >/dev/null || problem "$cls: the prompt file is not among the stub's arguments";;
+      arg) jq -e --rawfile p "$pf" '.argv | any(. == $p)' "$W/cmd.run" >/dev/null || problem "$cls: the prompt is not among the stub's arguments";;
     esac
     bad=$(pycases '
 argv = json.loads(open(sys.argv[3]).readline())["argv"]
@@ -743,7 +763,7 @@ for g in cases.group_args(doc.get("dispatch") or {}, cls):
         print("the %s run lacks its arguments %s" % (cls, " ".join(g)))
 for g in cases.group_args(doc.get("dispatch") or {}, other):
     if cases.literal(g) and cases.carries(argv, g):
-        print("the %s run carries the arguments of the %s class: %s" % (cls, other, " ".join(g)))' "$W/cmd.log" "$cls") || bad="internal: the class arguments could not be compared"
+        print("the %s run carries the arguments of the %s class: %s" % (cls, other, " ".join(g)))' "$W/cmd.run" "$cls") || bad="internal: the class arguments could not be compared"
     [ -z "$bad" ] || while IFS= read -r m; do problem "$m"; done <<<"$bad"
     m=0; for fx in "$STUBDIR"/fixtures/*; do cmp -s "$fx" "$CRUN/out/transcript" && m=1; done
     [ "$m" = 1 ] || problem "$cls: OUT/transcript is not what the stub printed"

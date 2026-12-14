@@ -22,6 +22,7 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
                  move it aside). Nothing is written. (lib/agent_copies.py; qargi agent list prints the same lines.)
   tools          flock and timeout are on PATH: flock keeps two runs of a finishing verb, and the writers of the ref journal and the records, apart;
                  timeout bounds the questions put to a remote. A missing one warns, with what each is for and the package that has it.
+  codex-version  a warning only when the installed client differs from the one qualified for headless member skills.
   git            git on PATH, at least the version the secret scan needs (secret_scan.GIT_MIN, 2.36: it reads a merge commit as its remerge diff,
                  git log --diff-merges=remerge): `ok` with its version, `fail` when it is missing, older or its version cannot be read (exit 1,
                  never a warning and never `expected`), since with an older git every scan of commits fails.
@@ -1060,6 +1061,10 @@ def main(argv, sysroot="/", root_uid=0):
     if as_managed:
         return managed(project, as_json, strict, sysroot, root_uid)
     checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_git(), check_gitleaks(), check_owner_sk(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+    import provider as P
+    warning = P.codex_version_warning()
+    if warning:
+        checks.append(check("codex-version", "warn", warning, ["Use the qualified client version to reproduce the headless skills check."]))
     warns = sum(1 for c in checks if c["status"] == "warn")
     fails = sum(1 for c in checks if c["status"] == "fail")
     code = 1 if fails or (strict and warns) else 0

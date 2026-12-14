@@ -142,20 +142,23 @@ exists, passes through no link, or the run is refused: a sandbox may be told to 
                        outcome is ok, the report was published and OUT holds no patch, OUT/manifest.json is written in the minimal report-only format
                        of `qargi review save` (status, base, commits [], the report in artifacts), with what the lead recorded of the run (run: id,
                        role, runtime, class, model and effort as passed, start, seconds, exit, outcome), taken from the lead's registry and from
-                       RUN/refs.before as read before the member started, never from the member. No test result and no verdict is written: review
+                       RUN/refs.before as read before the member started, never from the member. The sole gate is the pre-launch secret scan. Review
                        check still reads the verdict in the report. The manifest of an earlier run is set aside as OUT/manifest.json.previous like
                        the report, and the MANIFEST= and PREVIOUS_MANIFEST= lines and dispatch.json (manifest) say what became of both.
 
 The process gets the environment of the run's git wrapper (RUN/git: HOME is RUN/home, no global git configuration, no ssh, no prompts,
 the author qargi) and TMPDIR of the run, plus QARGI_MEMBER_RUN (the run directory: the mark that tells the marshal a member is running, wherever the
 member changes to), PATH, the env_pass names and the variable of dispatch.home. It runs in its own session without a shell, its standard output goes
-to OUT/transcript and its standard error to OUT/transcript.err, and a process group that outlives the bound is stopped (kill_group). A record of what ran is
+into a pipe the runner copies to OUT/transcript, hashing it as it writes (transcript_sha256 in dispatch.json, so a transcript rewritten while the member
+ran is told from the stream: TranscriptCopy), its standard error to OUT/transcript.err, and a process group that outlives the bound is stopped (kill_group). A record of what ran is
 written to RUN/dispatch.json (argv, class, model, outcome; never an environment value): when the run starts (outcome running, with the process ids of
 the runner and its start token, and, once started, of the member), and again when it ends, whatever ended it: the member's exit, the bound, a run home, configuration file or
 transcript that cannot be made (refused, with the error), a command that cannot be started (transport), or SIGINT, SIGTERM or SIGHUP to the runner
-(interrupted, with the signal: the member's process group gets TERM, is watched for 5 seconds, then KILL for what is left of it, and the run
+(interrupted, with the signal: the runner watches the member's group for up to 5 seconds after TERM and up to 30 seconds after KILL if needed, and the run
 home's links are removed; the output says the group was stopped only when the kernel reports it absent, and otherwise that it remains busy or unknown). SIGKILL leaves the start
-record: the next start of the run refuses while that runner or its member still runs (the member is found by QARGI_MEMBER_RUN in its environment),
+record (and takes the reader of the member's output with it: the member's next write to its standard output ends it, SIGPIPE, and the transcript
+stops where the runner stopped, with no transcript_sha256; a client that ignores SIGPIPE and the failed write runs on with its output lost, and the refusal below, the
+member process group is busy, still catches it): the next start of the run refuses while that runner or its member still runs (the member is found by QARGI_MEMBER_RUN in its environment),
 and otherwise needs --again, which replaces the links left in the run home and removes the stale last-message directories; qargi local clean
 removes the run with them, and qargi local list and verify name the links left. A run home a member moved or replaced is searched for the links
 qargi made, which are removed where found and named where not. When the member could write the clone's .git (git_watch: the argv names it, or the
@@ -196,8 +199,10 @@ import refusal as RF
 import member_skills as MS
 import provider as P  # noqa: E402
 import paths  # noqa: E402
+import rolecard
+import secret_scan
 import procenv as PE  # noqa: E402
-from procenv import clean_path  # noqa: E402
+from procenv import clean_path, resolve_on_path  # noqa: E402
 from lead_usage import pointer  # noqa: E402  (the JSON pointer the transcript usage rule of a definition is read with)
 
 _print = print
@@ -1371,7 +1376,7 @@ def apply_set(doc, add):
 
 def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), declared=None, budget=None):
     """None, or the configuration file of the run: {in, file, path, data (bytes or None: no baseline and no tool for the run, the file is removed),
-    tools, servers, role, baseline, options ({name: the settings it applies}, {} for a run with none), note}. The role is the one the lead's registry
+    tools, servers, role, baseline, format (toml or json), options ({name: the settings it applies}, {} for a run with none), note}. The role is the one the lead's registry
     records for the run; the class is the run's; chosen are the options of the run's profile (prepared_request.run_options), declared what the definition
     declares; budget is the project's instruction-file budget the prepared request binds (prepared_request.current), None without one. The file is the
     baseline with each chosen option's settings applied and the budget; `baseline` stays the definition's own. The rules are provider.run_config_problems.
@@ -1386,7 +1391,7 @@ def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), decl
     mcp = (doc.get("resources") or {}).get("mcp")
     base = rc.get("baseline") or None
     plan = {"in": rc["in"], "file": rc["file"], "path": os.path.join(where, rc["file"]), "data": None, "tools": [], "servers": {}, "role": None,
-            "baseline": base, "options": {n: (declared or {})[n]["set"] for n in chosen}, "instruction_budget": None, "note": None}
+            "baseline": base, "format": (mcp or {}).get("format", "json"), "options": {n: (declared or {})[n]["set"] for n in chosen}, "instruction_budget": None, "note": None}
     effective = base
     if plan["options"]:
         import copy
@@ -1483,46 +1488,6 @@ def env_names(disp, runtime):
         if why:
             fail("dispatch.env_pass of %s names %s: it is never handed on (%s)" % (runtime, n, why))
     return ep
-
-
-EXTENSION = re.compile(r"[A-Za-z0-9]+\Z")
-SUFFIX = re.compile(r"[A-Za-z0-9_.-]+\Z")
-
-
-def program_named(real, exe):
-    """Is the file at the real path real the program exe names: its name is exe, exe with an extension (a launcher NAME.js or NAME.py
-    that a package manager links as NAME) or exe with a suffix after a dash (a release binary NAME-x86_64-unknown-linux-musl linked as NAME)?
-    A wrapper or a shim that is a link to a program of another name (a version manager's multi-call program) is not."""
-    b = os.path.basename(real)
-    return b == exe or (b.startswith(exe + ".") and bool(EXTENSION.match(b[len(exe) + 1:]))) \
-        or (b.startswith(exe + "-") and bool(SUFFIX.match(b[len(exe) + 1:])))
-
-
-def resolve_on_path(exe):
-    """(real path or None, passed over): the first entry of the lead's PATH, in order, that holds a regular executable file named exe whose real
-    path is the program exe names (program_named), as that real path; passed over is [(path, why)] for each entry before it that holds
-    something named exe and is not that. The member's own PATH is not changed by this: only what runs as argv[0] is."""
-    passed, seen = [], set()
-    for d in clean_path().split(os.pathsep):
-        if d in seen:
-            continue
-        seen.add(d)
-        cand = os.path.join(d, exe)
-        if not os.path.lexists(cand):
-            continue
-        real = os.path.realpath(cand)
-        if not os.path.exists(real):
-            passed.append((cand, "a link to nothing"))
-        elif not os.path.isfile(real):
-            passed.append((cand, "not a regular file"))
-        elif not os.access(real, os.X_OK):
-            passed.append((cand, "not executable"))
-        elif not program_named(real, exe):
-            passed.append((cand, "it resolves to %s, a program named %s, not %s: a wrapper or a shim, which under the run's home would look for "
-                                 "the tool there" % (real, os.path.basename(real), exe)))
-        else:
-            return real, passed
-    return None, passed
 
 
 def find_command(runtime, exe, run, keep):
@@ -1774,7 +1739,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     chosen, declared, ibudget = [], {}, None                 # the options of the profile the run was prepared with and its instruction budget, from the prepare that PR.current compares with the request
     if request is not None:
         chosen, declared, ibudget = PR.current(request, project, runtime, cls)
-    skills = MS.current(store, prepared, project, runtime) if prepared and request else None
+    skills, notice = MS.current(store, prepared, project, runtime) if prepared and request else (None, None)
     if prepared and request is None and project:
         MS.need(not MS.enabled(project), 'enabled request has no snapshot; re-prepare')
     if skills:
@@ -1894,7 +1859,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     if not member:
         fail("%s is missing or empty: a run made by qargi local prepare records its ability there" % os.path.join(run, "ability"))
     final = package = None
-    if "final_message" in used:                          # a name no earlier run used: the directory is made new when the run starts (make_final)
+    if rolecard.final_report(doc, cls):                  # the same class-specific choice as the card prepare gave the member
         stage = FINAL_PREFIX + secrets.token_hex(6)
         final = {"dir": stage, "path": os.path.join(run, stage, FINAL_NAME)}
         if cls == "read-only":                           # what the lead's manifest says of the run, read before the member starts
@@ -1920,9 +1885,9 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     watched = git_watch(argv_t, class_extra(disp, cls, runtime), cls, argv, clone)
     return {"runtime": runtime, "class": cls, "project": project, "argv": argv, "exe": exe, "exe_from": how, "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
             "timeout_s": to, "timeout_from": "timeout-option" if timeout is not None else "definition" if "timeout_s" in disp else "default", "env_pass": passed, "env": child_env(run, tmp, passed, home), "exit": ex, "model": mname, "effort_native": native,
-            "home": home, "skills": skills, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
+            "home": home, "skills": skills, "member_skills": notice, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
             "output_format": (disp.get("output") or {}).get("format", "text"), "usage": (disp.get("output") or {}).get("usage"), "run_config": rcfg,
-            "options_line": options_line, "final": final, "package": package, "git_watch": watched}
+            "options_line": options_line, "final": final, "package": package, "git_watch": watched, "version_argv": disp.get("version_argv")}
 
 
 def home_notes(home):
@@ -2066,9 +2031,9 @@ class Interrupted(BaseException):
 
 class Signals:
     """SIGINT, SIGTERM and SIGHUP while a run is under way. The first one is recorded: while the lead waits for the member (armed) it is raised there
-    (Interrupted), so the member's process group is stopped (kill_group: TERM, the group watched for 5 seconds, then KILL for what is left) and the
-    run home is cleared;
-    before the member starts it is acted on at the next check, and after the member has ended it is only noted, so the run's end is never cut short.
+    (Interrupted). The runner calls kill_group before clearing the run home. It watches the member's group for up to 5 seconds after TERM
+    and, if needed, up to 30 seconds after KILL. A signal before the member starts is acted on at the next check. After the member has ended
+    the signal is only noted, so the run's end is never cut short.
     A later one is recorded by nothing. A signal the runner was started with set to be ignored (nohup) stays ignored. SIGKILL cannot be caught:
     then private lifecycle evidence must prove member termination; an unknown spawn refuses recovery."""
     def __init__(self):
@@ -2163,7 +2128,8 @@ def earlier_start(run, again):
         fail("%s has been run already; --again opens a new unverified attempt" % run)
 
 
-KILL_GRACE = 5   # seconds kill_group watches the member's process group after TERM, and again after KILL
+KILL_GRACE = 5   # seconds for the member's process group to exit after TERM
+KILL_WATCH = 30  # allow time for reaping after KILL on a loaded host
 
 
 def group_left(pgid):
@@ -2198,20 +2164,23 @@ def group_left(pgid):
     return [pgid]
 
 
-def kill_group(proc, grace=KILL_GRACE):
-    """Stop the member's process group: TERM to the group, which is then watched (the group, not only the member: a descendant may ignore TERM
-    after the member has ended) until the kernel reports it absent or grace seconds have passed; then KILL to what is left, watched the same way. The member
-    is reaped. Returns an observed count or a nonzero unknown-membership sentinel: 0 only when the kernel reports the group gone. A process that moved to a process group of
-    its own is not in the group and is not reached."""
+def kill_group(proc, grace=KILL_GRACE, kill_watch=KILL_WATCH):
+    """Send TERM and watch the group for up to grace seconds (default 5).
+    If it remains, send KILL and watch for up to kill_watch seconds (default 30).
+    Reap the member and keep checking its group because descendants can outlive it.
+    Return 0 as soon as the kernel reports the group gone, otherwise an observed
+    count or a nonzero sentinel for unknown membership. Processes that moved to
+    another group are beyond reach.
+    """
     pg = proc.pid
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    for sig, watch in ((signal.SIGTERM, grace), (signal.SIGKILL, kill_watch)):
         try:
             os.killpg(pg, sig)
         except ProcessLookupError:
             break
         except PermissionError:
             pass
-        end = time.monotonic() + grace
+        end = time.monotonic() + watch
         while True:
             proc.poll()
             try:
@@ -2874,10 +2843,13 @@ def package(run, out, plan, report, text, outcome, code, started, seconds, previ
         rec["why"] = "no report was published"
     else:
         blocked = report_blocked(text.decode("utf-8"))                                            # the report as it was published
+        project = " --project " + plan["project"] if plan["project"] else ""
+        gate = {"name": "secret-scan", "command": "qargi secret-scan%s --range %s..HEAD" % (project, pk["base_sha"]),
+                "result": "pass", "exit_code": 0, "verdict_line": pk["secret_scan"]}
         man = {"status": "BLOCKED" if blocked else "DONE", "blocked_reason": "the member's report begins with BLOCKED" if blocked else "",
                "task": "read-only run %s %s: the report is the member's last message, packaged by the lead (qargi local run)" % (pk["role"], pk["slug"]),
                "base": {"branch": pk["base"], "sha": pk["base_sha"]}, "branch": "", "scope": [],
-               "done": {"command": "", "exit_code": None, "output_tail": ""}, "gates": [], "commits": [], "touched_paths": [],
+               "done": {"command": "", "exit_code": None, "output_tail": ""}, "gates": [gate], "commits": [], "touched_paths": [],
                "artifacts": [{"path": REPORT, "kind": "report"}],
                "run": {"id": os.path.basename(run), "role": pk["role"], "runtime": plan["runtime"], "class": plan["class"], "model": plan["model"],
                        "effort": pk["effort"], "effort_native": plan["effort_native"], "started": PE.now(started), "seconds": seconds, "exit": code,
@@ -2960,6 +2932,19 @@ def run_owned_lane(plan, run, pending, sig, pre):
         check_own(os.path.join(out, MANIFEST), "the manifest of an earlier run")
     for name in ("transcript", "transcript.err"):
         check_own(os.path.join(out, name), "the transcript")
+    if pk:                                              # no attempt or output replacement on scan failure, including --again
+        verdict = review_scan(run, plan["project"], pk["base_sha"])
+        if not verdict.startswith("secret-scan pass "):
+            print(verdict, file=sys.stderr)
+            return 1
+        pk["secret_scan"] = verdict
+        print("SECRET_SCAN=" + verdict, flush=True)
+        original = plan["prompt"]
+        plan["prompt"] = original + "SECRET_SCAN=" + verdict + "\n"
+        if plan["via"] == "arg":
+            if len(plan["prompt"].encode("utf-8")) > MAX_ARG:
+                fail("the prompt with the secret scan verdict is too long for an argument; use a runtime whose dispatch.prompt.via is stdin or file")
+            plan["argv"] = [arg.replace(original, plan["prompt"]) for arg in plan["argv"]]
     store = A.Store(run)
     store.begin(pending["pending"], pending["refs"].encode())
     dispatch_state = {"spawned": False, "recorded": False, "interrupted": False}
@@ -2985,6 +2970,308 @@ def run_owned_lane(plan, run, pending, sig, pre):
         # The foundation deliberately refuses recovery of that unknown window.
 
 
+CLIENT_VERSION_TIMEOUT = 20      # seconds the client may take to print its version; past it the version is recorded as unknown
+CLIENT_VERSION_MAX = 200         # characters of the version line kept in dispatch.json
+
+
+def skills_record(plan, run):
+    """What dispatch.json says of the managed member skills a run received (names and approval hashes, the sha256 of the delivered snapshot manifest and the
+    directory they went to; never a content), or None when none were delivered: a run without delivery has no skills key."""
+    if plan.get("skills") is None:
+        return None
+    facts = plan["skills"]["facts"]
+    return {"destination": os.path.join(run, facts["destination"]), "manifest_sha256": plan["prepared"]["skills"]["sha256"],
+            "skills": [{"name": p["name"], "approved": p["approved"]} for p in facts["packs"] if p["included"]]}
+
+
+def client_record(plan):
+    """What dispatch.json says of the runtime's client: {executable, sha256, version, argv} once the runtime's own command (plan["exe"], the resolution the
+    run starts) has been asked its version with dispatch.version_argv, or None when the definition declares none. sha256 is that of the executable file
+    (its real path), taken before the client is started for the request (null when the file cannot be read). A failure of any kind records version null
+    and the reason (reason): asking never fails the run. Run once, in the member's environment and directory, with no standard input and a bound."""
+    va = plan.get("version_argv")
+    if not va:
+        return None
+    argv = [plan["exe"]] + list(va)
+    rec = {"executable": plan["exe"], "sha256": file_sha256(os.path.realpath(plan["exe"])), "argv": list(va), "version": None}
+    try:
+        code, line = PE.query_version(argv[0], argv[1:], CLIENT_VERSION_TIMEOUT, cwd=plan["cwd"], env=plan["env"])
+    except subprocess.TimeoutExpired:
+        rec["reason"] = "no version after %d seconds" % CLIENT_VERSION_TIMEOUT
+        return rec
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        rec["reason"] = "could not start: %s" % (getattr(e, "strerror", None) or e)
+        return rec
+    if code != 0:
+        rec["reason"] = "exited with status %d" % code
+        return rec
+    line = "".join(c for c in line if c.isprintable())[:CLIENT_VERSION_MAX]
+    if line:
+        rec["version"] = line
+    else:
+        rec["reason"] = "printed no version on its standard output"
+    return rec
+
+
+CATALOG_FEATURES = ("omit_skill_descriptions", "compress_skill_paths")   # the client features that change what the skills catalog shows
+
+
+def argv_overrides(argv):
+    """The configuration overrides an argv sets, in order: (key, value text) of each -c KEY=VALUE, -cKEY=VALUE, --config KEY=VALUE and --config=KEY=VALUE,
+    and (features.NAME, "true" or "false") of each --enable NAME and --disable NAME (the client's own short forms of -c features.NAME=true|false)."""
+    out, i, args = [], 0, [a for a in argv if isinstance(a, str)]
+    while i < len(args):
+        a, val = args[i], None
+        if a in ("-c", "--config", "--enable", "--disable"):
+            if i + 1 < len(args):
+                val = args[i + 1]
+                i += 1
+        elif a.startswith("--config=") or a.startswith("--enable=") or a.startswith("--disable="):
+            a, val = a.split("=", 1)
+        elif a.startswith("-c") and not a.startswith("--") and len(a) > 2:
+            a, val = "-c", a[2:]
+        i += 1
+        if val is None:
+            continue
+        if a in ("--enable", "--disable"):
+            out.append(("features." + val.strip(), "true" if a == "--enable" else "false"))
+        elif "=" in val:
+            k, v = val.split("=", 1)
+            out.append((k.strip(), v.strip()))
+    return out
+
+
+def catalog_settings(rc, argv=()):
+    """{feature: value} of dispatch.json's catalog_settings for CATALOG_FEATURES: what the run sets, never asked of the client. First the run configuration
+    qargi writes (rc, plan["run_config"]) under its features table, read back from the file's own bytes; then the overrides of the run's argv (argv_overrides:
+    -c features.NAME=VALUE, a -c features={...} table, --enable or --disable NAME), which the client applies over the file, the last one winning. A value is
+    recorded as it parses (an override's value as a TOML value). "unset" for a feature neither sets (and for a run with no file); "unparsed" when the file
+    does not parse, or an override names the feature with a key or a value that does not parse, and nothing later sets it. Two edges are "unparsed" too,
+    because it is not known what the client makes of them: a features table given as -c features={...} that leaves out a feature the file or an earlier
+    override set (the client may replace the table or merge into it), and a feature a profile sets (profiles.NAME.features in the file or in a -c key), or
+    a profile the run selects (-p, --profile, -c profile=NAME, a profile key of the file): no definition qargi ships uses profiles, and a profile's
+    settings are not read, so they never show as "unset". These last never give way to a later top-level setting, which a profile may override."""
+    import tomllib
+    out = {k: "unset" for k in CATALOG_FEATURES}
+    profiled = set()                                         # features a profile may set: recorded unparsed at the end, whatever else sets them
+    if rc and rc.get("data") is not None:
+        try:
+            doc = tomllib.loads(rc["data"].decode("utf-8")) if rc.get("format") == "toml" else json.loads(rc["data"])
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict):                    # a file that does not parse (or a JSON one that is not an object): what it sets is not known
+            out = {k: "unparsed" for k in CATALOG_FEATURES}
+        else:
+            if isinstance(doc.get("features"), dict):
+                for k in CATALOG_FEATURES:
+                    if k in doc["features"]:
+                        out[k] = doc["features"][k]
+            profs = doc.get("profiles")
+            if "profile" in doc and profs:                  # a profile the file selects: what it sets is not read
+                profiled.update(CATALOG_FEATURES)
+            if isinstance(profs, dict):
+                profiled.update(k for k in CATALOG_FEATURES if any(isinstance(p, dict) and isinstance(p.get("features"), dict) and k in p["features"]
+                                                                    for p in profs.values()))
+    args = [a for a in argv if isinstance(a, str)]
+    if any(a in ("-p", "--profile") or a.startswith("--profile=") or (a.startswith("-p") and not a.startswith("--") and len(a) > 2) for a in args):
+        profiled.update(CATALOG_FEATURES)                    # a profile the argv selects
+    for key, text in argv_overrides(argv):
+        named = [k for k in CATALOG_FEATURES if k in key or k in text]
+        try:
+            if not re.fullmatch(r"[A-Za-z0-9_.\- \"']+", key):
+                raise ValueError(key)
+            path = tomllib.loads("%s = 0" % key)         # the key as the client reads it: dotted, a part quoted or bare
+        except ValueError:
+            out.update((k, "unparsed") for k in named)
+            continue
+        if list(path) == ["profile"]:                    # -c profile=NAME: the profile's settings are not read
+            profiled.update(CATALOG_FEATURES)
+            continue
+        if list(path) == ["profiles"]:                   # -c profiles.NAME.features.F=V, or a whole profiles table naming a feature
+            profiled.update(named)
+            continue
+        if list(path) != ["features"]:                   # a key outside the features table
+            continue
+        try:
+            value = tomllib.loads("%s = %s" % (key, text))["features"]
+        except (ValueError, KeyError):
+            value = None
+        sub = path["features"]
+        if isinstance(sub, dict):                        # features.NAME = VALUE
+            name = next(iter(sub))
+            if name in CATALOG_FEATURES and not isinstance(sub[name], dict):
+                out[name] = value[name] if isinstance(value, dict) and name in value else "unparsed"
+        elif isinstance(value, dict):                    # features = {NAME = VALUE, ...}: what it names shows; what it leaves out and was set before is not known
+            for k in CATALOG_FEATURES:                   # (the client may replace the table or merge into it), and what was never set stays unset either way
+                out[k] = value[k] if k in value else (out[k] if out[k] == "unset" else "unparsed")
+        else:
+            out.update((k, "unparsed") for k in named)
+    out.update((k, "unparsed") for k in profiled)
+    return out
+
+
+def file_sha256(path):
+    """The sha256 of the regular file at path (a link is not followed), or None when it is not one: the file as the run left it."""
+    import hashlib
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        h = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+        return h.hexdigest()
+    finally:
+        os.close(fd)
+
+
+TRANSCRIPT_DRAIN_S = 5    # seconds the copy of the member's output goes on once the member's group has ended, for what a process outside the group still writes
+
+
+class TranscriptCopy:
+    """The member's standard output, copied by the runner into OUT/transcript and hashed as it is written: the member writes into a pipe, never into
+    the file, so the sha256 dispatch.json records (transcript_sha256) is of the bytes the runner wrote, and a member that rewrites OUT/transcript while
+    it runs (a write-class sandbox may write OUT) leaves a file that differs from it, which qargi local verify names. A thread reads the pipe, so the
+    member never blocks on it; it ends at the end of the stream, or, once finish is called (the member's group has ended), when the pipe has been quiet
+    for a moment or after TRANSCRIPT_DRAIN_S seconds, whichever is first (a process that left the group may hold the pipe open). A write to the file that
+    fails is recorded (error) and what follows is read and dropped: the hash covers the bytes the file was given."""
+
+    def __init__(self, fd):
+        import hashlib
+        import threading
+        self.out = os.dup(fd)                            # the copy's own descriptor: the file may be closed by the caller before the copy ends
+        self.h = hashlib.sha256()
+        self.error = None
+        self.r = None
+        self.thread = None
+        self.stop = threading.Event()
+        self.deadline = None
+        self.threading = threading
+
+    def pipe(self):
+        """The write end of a new pipe, for the member's standard output (the caller closes it once the member has it)."""
+        self.r, w = os.pipe()
+        return w
+
+    def start(self):
+        self.thread = self.threading.Thread(target=self._run, name="transcript", daemon=True)
+        self.thread.start()
+
+    def _put(self, chunk):
+        view = memoryview(chunk)
+        while view and self.error is None:
+            try:
+                n = os.write(self.out, view)
+            except InterruptedError:
+                continue
+            except OSError as e:
+                self.error = "the transcript could not be written: %s" % (e.strerror or e)
+                return
+            self.h.update(view[:n])
+            view = view[n:]
+
+    def _run(self):
+        import select
+        try:
+            p = select.poll()
+            p.register(self.r, select.POLLIN | select.POLLHUP | select.POLLERR)
+            while True:
+                stopping = self.stop.is_set()
+                if stopping and time.monotonic() >= self.deadline:
+                    return
+                if not p.poll(100 if stopping else 250):
+                    if stopping:                         # the member's group has ended and nothing more is waiting
+                        return
+                    continue
+                chunk = os.read(self.r, 1 << 16)
+                if not chunk:
+                    return
+                self._put(chunk)
+        except BaseException as e:                       # noqa: BLE001  (the copy records why it ended; the run goes on)
+            if self.error is None:
+                self.error = "the transcript copy stopped: %s" % (getattr(e, "strerror", None) or e or type(e).__name__)
+
+    def finish(self):
+        """End the copy (after the member's group has ended) and close its descriptors. Returns the sha256 of what was written, or None when the copy did
+        not end within its bound (error says so; its descriptors are then left to the process's end)."""
+        if self.thread is not None:
+            self.deadline = time.monotonic() + TRANSCRIPT_DRAIN_S
+            self.stop.set()
+            self.thread.join(TRANSCRIPT_DRAIN_S + 5)
+            if self.thread.is_alive():
+                self.error = self.error or "the transcript copy did not end within %d seconds" % (TRANSCRIPT_DRAIN_S + 5)
+                return None
+        for fd in (self.r, self.out):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        self.r = self.out = None
+        return self.h.hexdigest()
+
+
+def hash_check(run):
+    """(status, messages) of the hashes dispatch.json binds the run's transcript and report with (transcript_sha256, report_sha256), recomputed from
+    RUN/out/transcript and RUN/out/report.md: status 1 with a message naming each file that no longer matches (changed after the run, or gone; the
+    transcript's hash is of the member's output as the runner wrote it, so a transcript changed while the member ran is named too), else 0.
+    A run with no dispatch.json is not one of qargi local run (0, nothing said); one whose record holds neither hash (made before they were recorded, or one
+    that did not run to its end) gets a note, and is not failed for that alone."""
+    path = os.path.join(run, "dispatch.json")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return 0, []
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return 0, []
+        data = os.read(fd, 8 << 20)
+    finally:
+        os.close(fd)
+    try:
+        rec = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return 0, []
+    if not isinstance(rec, dict):
+        return 0, []
+    keys = [(k, f) for k, f in (("transcript_sha256", "transcript"), ("report_sha256", REPORT)) if k in rec]
+    if not keys:
+        return 0, ["note: dispatch.json records no transcript or report hash (a run made before they were recorded, or one that did not run to its end): "
+                   "the transcript and the report are not checked against the run"]
+    bad = []
+    for key, name in keys:
+        want, have = rec[key], file_sha256(os.path.join(run, "out", name))
+        if not isinstance(want, str) or not re.fullmatch(r"[0-9a-f]{64}", want):
+            bad.append("%s: dispatch.json holds no valid %s" % (os.path.join(run, "out", name), key))
+        elif have is None:
+            bad.append("%s is missing or is not a plain file, but the run recorded it (%s %s): it changed after the run" % (os.path.join(run, "out", name), key, want))
+        elif have != want:
+            bad.append("%s changed after the run%s: its sha256 is %s, the run recorded %s (%s in dispatch.json)"
+                       % (os.path.join(run, "out", name), " (or while the member ran: the runner hashed the member's output as it wrote it)" if key == "transcript_sha256" else "",
+                          have, want, key))
+    return (1 if bad else 0), bad
+
+
+def review_scan(run, project, base):
+    """The range verdict for a member whose card forbids even temporary writes. Use the prepared base, never a value from the prompt."""
+    if not base:
+        return "secret-scan fail: no prepared base commit, nothing was scanned"
+    try:
+        result = secret_scan.scan(os.path.join(run, "clone"), project=project, range=base + "..HEAD")
+        if result.status == "usage":
+            return "secret-scan fail: " + result.line()
+        return result.line()
+    except Exception as e:
+        # Preserve a failed check even if the scanner itself breaks. Exception text can contain unredacted input.
+        return "secret-scan fail: the scan could not finish (%s)" % type(e).__name__
+
+
 def run_started(plan, run, store, dispatch_state, sig, pre=None):
     out = os.path.join(run, "out")
     dispatch = os.path.join(run, "dispatch.json")
@@ -2997,7 +3284,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
         home["recorded"] = True                          # the attempt is begun: a wait for the lock of a refresh that is needed only now has no bound (lock_one)
     head = {"runtime": plan["runtime"], "class": plan["class"], "argv": plan["argv"], "command_from": plan["exe_from"], "cwd": plan["cwd"],
             "command": plan["exe"] if plan["exe_from"] == "on PATH" else None,
-            "model": plan["model"], "effort_native": plan["effort_native"], "prompt_via": plan["via"], "timeout_s": plan["timeout_s"]}
+            "model": plan["model"], "effort_native": plan["effort_native"], "prompt_via": plan["via"], "timeout_s": plan["timeout_s"],
+            "catalog_settings": catalog_settings(plan["run_config"], plan["argv"])}      # what the run's configuration sets of the client features that change what the skills catalog shows
     started = time.time()
     # the start record: an earlier run's outcome never stays, and a runner killed with SIGKILL leaves "running" with its process and the member's, and
     # the links the run home will hold (qargi local list and verify name the ones left)
@@ -3006,6 +3294,13 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     # of the runner's process, as the lane record names it (lib/lane.py token), so that qargi local list can tell a runner that lives from a pid that was reused.
     waited0 = home.get("lock_wait_s", 0.0) if home else 0.0
     begun = dict(head, started=PE.now(started), outcome="running", runner=os.getpid(), runner_start=LN.token(os.getpid()) or "", member=None, lock_wait_s=round(waited0, 2))
+    if pk:
+        begun["secret_scan"] = pk["secret_scan"]
+    if plan.get("member_skills"):
+        begun["member_skills"] = plan["member_skills"]
+    checkout = (plan.get("prepared") or {}).get("checkout_skills")
+    if checkout:                                         # beside skills: the names the clone commits under .agents/skills at the base (prepare's CHECKOUT_SKILLS=), which a client loads on its own
+        begun["checkout_skills"] = list(checkout)
 
     def own_seconds():
         """The seconds of the run itself: since the runner began, less what it waited for a lock after that (a wait before the record, --wait, is not in them)."""
@@ -3029,6 +3324,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     git0 = git_state(os.path.join(run, "clone")) if plan["git_watch"] else None   # before the member starts: what git in the clone would run
     proc = code = error = outcome = left = drifted = None
     timed_out, stop_code = False, 2
+    opened = False                                       # the transcript of this run was made (an earlier run's file is not this run's)
+    copy = None                                          # the member's output, written into the transcript and hashed by the runner (TranscriptCopy)
     unexpected = None
     previous = prev_manifest = False
     try:
@@ -3046,6 +3343,12 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             if plan.get('skills') is not None:
                 MS.current(store, plan['prepared'], plan['prepared']['request']['project'], plan['runtime'])
                 MS.deliver(store, plan['prepared'])
+                begun["skills"] = skills_record(plan, run)
+            client = client_record(plan)
+            if client is not None:
+                begun["client"] = client
+            if "skills" in begun or client is not None:
+                write_private(dispatch, json.dumps(begun, indent=2, sort_keys=True) + "\n")
             sig.check()
             if plan["run_config"]:
                 put_run_config(run, plan["run_config"], home)
@@ -3053,6 +3356,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             try:
                 with os.fdopen(open_own(os.path.join(out, "transcript"), "the transcript"), "wb") as so, \
                         os.fdopen(open_own(os.path.join(out, "transcript.err"), "the error transcript"), "wb") as se:
+                    opened = True
+                    copy = TranscriptCopy(so.fileno())
                     if fin:                              # the last moment before the member starts: nothing of an earlier run is left as this run's
                         ofd = sub_fd(run, "out")
                         try:
@@ -3069,11 +3374,16 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
                     if launch_tmp(store, run) != plan["env"]["TMPDIR"]:   # the last moment, after any wait for the lane and the delivery: TMP is still the directory prepare made (a real launch needs its record), or the run is refused
                         fail("the TMP of %s is not the one this launch was made for; nothing is given to a runtime" % run)
                     try:
-                        proc = subprocess.Popen(argv, cwd=plan["cwd"], env=plan["env"], stdin=sin, stdout=so, stderr=se, shell=False, start_new_session=True, close_fds=True,
-                                                pass_fds=tuple(locks))   # the member keeps the lane: the lock descriptors go to it, so a runner killed with SIGKILL leaves them held until the member's group ends
+                        pw = copy.pipe()                 # the member writes into a pipe the runner copies into the transcript, never into the file itself
+                        try:
+                            proc = subprocess.Popen(argv, cwd=plan["cwd"], env=plan["env"], stdin=sin, stdout=pw, stderr=se, shell=False, start_new_session=True,
+                                                    close_fds=True, pass_fds=tuple(locks))   # the member keeps the lane: the lock descriptors go to it, so a runner killed with SIGKILL leaves them held until the member's group ends
+                        finally:
+                            os.close(pw)
                     except OSError as e:
                         outcome, error = "transport", "could not start %s: %s" % (plan["argv"][0], e.strerror or e)
                     if proc is not None:
+                        copy.start()
                         dispatch_state["spawned"] = True
                         for lp in (home.get("locked") or ()) if home else ():     # the lane record names the member too
                             LN.set_member(os.path.dirname(lp), proc.pid)
@@ -3132,6 +3442,13 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             code = proc.returncode
     finally:
         sig.armed = False
+        transcript_sha = None
+        if copy is not None:                             # after the member's group was stopped: what is left in the pipe is written, then the copy ends
+            try:
+                transcript_sha = copy.finish()
+            except BaseException as e:
+                copy.error = copy.error or "the transcript copy failed: %s" % (e or type(e).__name__)
+                unexpected = unexpected or e
         if plan.get('skills') is not None:
             try:
                 MS.clear(store, plan['skills']['facts']['delivery_root'], dispatch_state)
@@ -3207,6 +3524,17 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             rec["home"]["private"] = private_record(home)
     if plan["usage"] and proc is not None:
         rec["usage"] = read_usage(rec["transcript"], plan["usage"])
+    # what binds the run's record to its transcript and report: qargi local verify recomputes both, so a file changed after the run is named. The
+    # transcript's is of the stream as the runner wrote it (TranscriptCopy), so a member that rewrote OUT/transcript while it ran is named too.
+    th = transcript_sha if opened else None
+    if th:
+        rec["transcript_sha256"] = th
+    if copy is not None and copy.error:
+        rec["transcript_error"] = copy.error
+    forged = bool(th) and file_sha256(rec["transcript"]) != th
+    rh = file_sha256(os.path.join(out, REPORT))
+    if rh:
+        rec["report_sha256"] = rh
     rc = plan["run_config"]
     if rc:                                                 # names only, never the file
         rec["run_config"] = {"file": rc["path"] if rc["data"] is not None else None, "role": rc["role"], "tools": rc["tools"]}
@@ -3253,6 +3581,12 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     for n in (home["residue"] if home else []):
         print("HOME_RESIDUE=%s (the runtime replaced the link with a file of its own; qargi did not write it to your file: compare it with yours and "
               "reconcile it yourself)" % os.path.join(home["path"], n))
+    if copy is not None and copy.error:
+        print("qargi: note: %s; transcript_sha256 covers what was written" % copy.error if th else "qargi: note: %s; no transcript_sha256 is recorded" % copy.error,
+              file=sys.stderr)
+    if forged:
+        print("qargi: note: %s is not what the runner wrote from the member's output (transcript_sha256 in %s): it was changed while the member ran, "
+              "and qargi local verify fails on it" % (rec["transcript"], dispatch), file=sys.stderr)
     for n in home_left:
         print("qargi: note: " + n, file=sys.stderr)
     if left:
@@ -3315,6 +3649,8 @@ def main(argv):
         if not o["dry"]:
             earlier_start(run, o["again"])
         plan = build(run, o["project"], o["runtime"], o["class"], o["task"], o["model"], o["effort"], o["timeout"], keep, dry=o["dry"])
+        if plan.get("member_skills"):
+            print("MEMBER_SKILLS=" + plan["member_skills"])
         if plan["home"]:
             plan["home"]["wait"] = o["wait"]             # --wait SECONDS: how long a run waits for the lane (None: no bound)
         for n in plan["notes"]:

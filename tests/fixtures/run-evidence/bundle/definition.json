@@ -1,0 +1,48 @@
+{
+  "description": "A fixture for tests/test_run_evidence.py: a command runtime whose JSON-lines event stream records each command the member ran and its messages; its evidence rule (dispatch.output.commands) and pin (dispatch.qualify) are copies of the ones of lib/providers/codex.json, and only they are read",
+  "dispatch": {
+    "mode": "command",
+    "output": {
+      "commands": {
+        "command": "/item/command",
+        "exit": "/item/exit_code",
+        "messages": {
+          "select": {
+            "/item/type": "agent_message",
+            "/type": "item.completed"
+          },
+          "text": "/item/text"
+        },
+        "note": "codex exec --json writes an item.started and an item.completed event for each command a member runs; the item of type command_execution has exactly id, type, command, aggregated_output, exit_code and status. Counted (by event type, item type, word count, shell, status and exit code only) in the transcripts of qargi local runs of codex kept on one host on 2026-12-12: 14480 item.completed events of command_execution, each with the command /usr/bin/bash -lc and one script word, status completed with exit_code 0 (12684) or failed with a non-zero exit_code (1796). That the client wraps every command so on another host or version, and with another login shell, is not established; a text of another form is taken as it stands. The member's own messages are the item.completed events of an item of type agent_message, the message in text (messages). The events are the client's account of what it ran, not an independent trace",
+        "output": "/item/aggregated_output",
+        "select": {
+          "/item/type": "command_execution",
+          "/type": "item.completed"
+        },
+        "status": {
+          "/item/status": "completed"
+        },
+        "wrapper": {
+          "flags": [
+            "-lc"
+          ],
+          "shells": [
+            "bash"
+          ],
+          "split": "posix"
+        }
+      },
+      "format": "jsonl"
+    },
+    "qualify": {
+      "client_version": "0.177.4"
+    },
+    "version_argv": [
+      "--version"
+    ]
+  },
+  "kind": "provider",
+  "provider": "fixture-cmd",
+  "schema": 2,
+  "surface": "local"
+}

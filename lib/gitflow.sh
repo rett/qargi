@@ -139,14 +139,12 @@ journal_push() {
 # one first, in that same write, so the new lines never join the end of an old one into a line that is not JSON; the check is made under the lock.
 # The batch is a mode of this function and not a function of its own on purpose, and the helper is a script in it and not a file beside this one:
 # tests/test_release_cut.sh cuts journal_line out of this file with sed (from its name to the first line that is a lone closing brace) and runs it
-# alone for the lock cases, from another directory, so neither a second function that journal_line called nor a path to a file of lib/ would be there;
-# the one exception is lock_open9 with lock_open, lock_ok and lock_held, the opening and the checks of its lock, which that test cuts out of lib/lib.sh the same way.
+# from another directory for the lock cases, with git_common and the lock helpers extracted from lib/lib.sh the same way.
 journal_line() {
   dry_stop journal_line
   local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl jrc=0
   if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return; fi
-  repo=$(readlink -f "$1" 2>/dev/null) || repo=$1
-  [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
+  repo=$(git_common "$1") && [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
     && ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; lock_ok 9 "$f.lock"
          lines=$(jq -Rc --arg at "$(now)" --argjson ep "$(date +%s)" --arg v "$verb" --arg p "${PROJ:-}" --arg r "$repo" \
            --arg ref "$ref" --arg by "$(id -un 2>/dev/null || echo unknown)@$(hostname 2>/dev/null || echo unknown)" \
@@ -251,7 +249,7 @@ journal_reach_scan() {
   local chain=()
   REACH_STEPS=() REACH_URL='' REACH_NONE=''
   [ -n "${DA_STATE:-}" ] && [[ $tip =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 0
-  rp=$(readlink -f "$REPO" 2>/dev/null) || rp=$REPO
+  rp=$(git_common "$REPO") || { REACH_NONE="cannot resolve the common git directory"; return 0; }
   if [ "$side" = remote ]; then o=$(g remote get-url origin 2>/dev/null) || return 0; REACH_URL=$(url_key "$o"); [ -n "$REACH_URL" ] || return 0; fi
   # the lines of this branch on this side since it was last created (that line included) or deleted: OLD and NEW of each
   if [ -f "$f" ]; then
@@ -1016,12 +1014,6 @@ suite_failure_report() {
     [ -z "$dir" ] || echo "logs of the failed steps: $dir"
   fi
   [ -z "$f" ] || echo "log of the whole run: $f"
-}
-# git_common DIR -> the real path of the common git directory of the repository DIR belongs to
-git_common() {
-  local c; c=$(git -C "$1" rev-parse --git-common-dir 2>/dev/null) || return 1
-  case $c in /*) ;; *) c=$1/$c;; esac
-  readlink -f -- "$c"
 }
 # suite_cmdline PID -> 0 when the process is a shell running a tests/run.sh
 suite_cmdline() {
