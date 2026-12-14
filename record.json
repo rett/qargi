@@ -1,0 +1,22 @@
+{
+ "purpose": "Owner signs on the laptop by request file: release sign-tag and release sign --request/--signature, the laptop checker bin/qargi-sign-check, release files as one checksum list, owner.signing switch",
+ "started": "2026-12-14T13:58:13Z",
+ "goal": "Owner signs on the laptop by request file: release sign-tag and release sign --request/--signature, the laptop checker bin/qargi-sign-check, release files as one checksum list, owner.signing switch",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-14T13:58:13Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-14T13:58:13Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-14T13:58:13Z",
+ "feature": "owner-laptop-signing",
+ "project": "qargi"
+}
