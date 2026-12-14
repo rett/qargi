@@ -716,6 +716,30 @@ class TooDeep(TooSlow):
         self.unreadable = unreadable
 
 
+def member_kept_answer(path):
+    """Why a member may not set the answer at the dotted PATH with qargi project set (the models answers, EXECUTED_ANSWERS, runs, packs,
+    IDENTITY_ANSWERS, profiles.<name>.runtime and roles.<role>.tools, whole or below it), or None when it may. The one predicate of the answers the
+    guard keeps from a member: the plan of qargi lead state import (lib/lead_state.py answer_changes) shows the value of each such answer an import
+    adds or changes."""
+    if path == "models.reads_ack" or path.startswith("models.reads_ack."):
+        return "qargi project set of %s writes the owner's acknowledgement of a runtime's read exposure (models.reads_ack) and is not available to an agent: a member may never write it, and it has no plan token here (qargi provider accept --reads and qargi provider enable --runtime have)" % path
+    if path == "models" or path.startswith("models."):
+        return "qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent (qargi provider enable and qargi provider accept have a plan token)" % path
+    if path in EXECUTED_ANSWERS or path.startswith(tuple(a + "." for a in EXECUTED_ANSWERS)):
+        return "qargi project set of %s changes a command or an environment the lead later runs, the remote it fetches from or the site it builds (the release answers, test_command, gates, env, upstream, verify.environment, the site answers qargi release site builds from, the render answers: the owner key the render gate trusts and the broker command it runs) or the file that qargi backlog done rewrites (backlog.file) and is not available to an agent: propose the value in your report" % path
+    if path == "runs" or path.startswith("runs."):
+        return "qargi project set of %s declares which refs verify and clean accept as created by a runtime (runs.owned_refs), a way round the ref check of a run, and is not available to an agent: propose the pattern in your report" % path
+    if path == "packs" or path.startswith("packs."):
+        return "qargi project set of %s opts the project out of the packs render check (packs.none) and is not available to an agent: propose the value in your report" % path
+    if path in IDENTITY_ANSWERS or path.startswith(tuple(a + "." for a in IDENTITY_ANSWERS)):
+        return "qargi project set of %s changes whose name the commits qargi review apply puts on a member's work (git.author, review.keep_author), or the scrub command and trailer policy qargi review check runs on a returned series (review.scrub, review.trailer_policy: the command is the lead's, run with its rights), and is not available to an agent: propose the value in your report" % path
+    if PROFILE_RUNTIME_PATH.fullmatch(path):
+        return "qargi project set of %s changes which runtime the members of a profile run on (profiles.<name>.runtime: another barrier, another sign-in, another executable) and is not available to an agent: propose the answer in your report" % path
+    if ROLE_TOOLS_PATH.fullmatch(path):
+        return "qargi project set of %s changes the tools the lead later installs and checks out (roles.<role>.tools: go install, a downloaded binary, a submodule) and is not available to an agent: propose the entry in your report" % path
+    return None
+
+
 def tick():
     if _DEADLINE[0] is not None and _CLOCK[0]() > _DEADLINE[0]:
         raise TooSlow()
@@ -7712,23 +7736,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # builds, is not read here and is refused
         if via_xargs or len(words) <= 3 or any(c in words[3] for c in UNREADABLE):
             return "qargi project set takes a path the guard cannot read here (it is missing, or comes from xargs, a variable, a substitution, a brace or a glob), and a models answer is not available to an agent"
-        path = words[3]
-        if path == "models.reads_ack" or path.startswith("models.reads_ack."):
-            return "qargi project set of %s writes the owner's acknowledgement of a runtime's read exposure (models.reads_ack) and is not available to an agent: a member may never write it, and it has no plan token here (qargi provider accept --reads and qargi provider enable --runtime have)" % path
-        if path == "models" or path.startswith("models."):
-            return "qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent (qargi provider enable and qargi provider accept have a plan token)" % path
-        if path in EXECUTED_ANSWERS or path.startswith(tuple(a + "." for a in EXECUTED_ANSWERS)):
-            return "qargi project set of %s changes a command or an environment the lead later runs, the remote it fetches from or the site it builds (the release answers, test_command, gates, env, upstream, verify.environment, the site answers qargi release site builds from, the render answers: the owner key the render gate trusts and the broker command it runs) or the file that qargi backlog done rewrites (backlog.file) and is not available to an agent: propose the value in your report" % path
-        if path == "runs" or path.startswith("runs."):
-            return "qargi project set of %s declares which refs verify and clean accept as created by a runtime (runs.owned_refs), a way round the ref check of a run, and is not available to an agent: propose the pattern in your report" % path
-        if path == "packs" or path.startswith("packs."):
-            return "qargi project set of %s opts the project out of the packs render check (packs.none) and is not available to an agent: propose the value in your report" % path
-        if path in IDENTITY_ANSWERS or path.startswith(tuple(a + "." for a in IDENTITY_ANSWERS)):
-            return "qargi project set of %s changes whose name the commits qargi review apply puts on a member's work (git.author, review.keep_author), or the scrub command and trailer policy qargi review check runs on a returned series (review.scrub, review.trailer_policy: the command is the lead's, run with its rights), and is not available to an agent: propose the value in your report" % path
-        if PROFILE_RUNTIME_PATH.fullmatch(path):
-            return "qargi project set of %s changes which runtime the members of a profile run on (profiles.<name>.runtime: another barrier, another sign-in, another executable) and is not available to an agent: propose the answer in your report" % path
-        if ROLE_TOOLS_PATH.fullmatch(path):
-            return "qargi project set of %s changes the tools the lead later installs and checks out (roles.<role>.tools: go install, a downloaded binary, a submodule) and is not available to an agent: propose the entry in your report" % path
+        why = member_kept_answer(words[3])
+        if why:
+            return why
     if area == "provider" and verb == "accept":
         return "qargi provider accept records that you accept a provider with no read-only barrier and is not available to an agent"
     if area == "provider" and verb == "check":

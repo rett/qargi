@@ -39,8 +39,8 @@ import verifies, before it writes anything, the manifest against its kind, the p
 into, every file of the bundle (listed, a regular file, never a link, its length and sha256, repo.bundle hashed as a stream) and every
 target (inside the place its class allows, no link on the way). It is a planned verb (the rules of qargi import, lib/transfer.py): run
 without --plan it prints the plan, every item that bears authority among it (the links, the approvals and seals withheld, the signer
-lines, the switch, the held answers, the answers dropped by the rule export applies (untransferable), each answer a lead executes and each path
-answer it adds or changes with its value, every other answer it adds by name), and a plan token, and changes nothing; with --plan TOKEN --approved WORDS it takes its locks (the
+lines, the switch, the held answers, the answers dropped by the rule export applies (untransferable), each answer the guard keeps from a member (lib/guard.py
+member_kept_answer) and each path answer it adds or changes with its value, every other answer it adds by name), and a plan token, and changes nothing; with --plan TOKEN --approved WORDS it takes its locks (the
 import lock and the lock of the project's answers of lib/answers_lock.py, the pack library's lock when the library is written, its own
 lock), plans again, applies exactly that plan and writes the audit line lead-state-import with the bundle's digest. Approvals, seals and
 acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); a path answer is
@@ -2312,9 +2312,15 @@ def history_problem(line, project):
     return None
 
 
-def executed_answers():
-    """The answers a lead runs, passes to a process, fetches from or builds from (lib/guard.py EXECUTED_ANSWERS, the list the guard keeps from a member)."""
-    return tuple(load_lib("guard").EXECUTED_ANSWERS)
+def kept_from_member(names):
+    """True when the guard keeps the answer at NAMES from a member (lib/guard.py member_kept_answer, the one predicate of qargi project set), and for
+    a key with a dot in it, which no dotted path names alone."""
+    return any("." in n for n in names) or load_lib("guard").member_kept_answer(dotted(names)) is not None
+
+
+def path_answer(names):
+    """True for a path answer: PATH_KEYS, and the path of any memory tier (memory.tiers.NAME.path, the repo tier's included)."""
+    return names in PATH_KEYS or (len(names) == 4 and names[:2] == ("memory", "tiers") and names[3] == "path")
 
 
 def canon(v):
@@ -2322,16 +2328,16 @@ def canon(v):
 
 
 def answer_changes(stored, merged):
-    """The lines of the plan that say what the answers MERGED add to or change in STORED (this seat's, {} on a fresh seat), with no cap: each answer a
-    lead executes (executed_answers) and each path answer (PATH_KEYS) with its value, and the dotted name of every other one. repo.path is the
-    step's own line."""
-    run_keys = executed_answers()
+    """The lines of the plan that say what the answers MERGED add to or change in STORED (this seat's, {} on a fresh seat), with no cap: each path
+    answer (path_answer) and each answer the guard keeps from a member (kept_from_member: the commands, environments and remotes a lead runs, the
+    scrub and identity answers, runs, packs, a profile's runtime, a role's tools, the models answers) with its value, and the dotted name of every
+    other one. repo.path is the step's own line."""
     lines, added, changed = [], [], []
     for names, v in leaves(merged):
         old = value_at(stored, names)
         if names == ("repo", "path") or (old is not ABSENT and canon(old) == canon(v)):
             continue
-        valued = "path" if names in PATH_KEYS else "executed" if names[0] in run_keys else None    # backlog.file is both: its place is what it says
+        valued = "path" if path_answer(names) else "guarded" if kept_from_member(names) else None    # backlog.file is both: its place is what it says
         if valued and old is ABSENT:
             lines.append("  %s answer to add: %s = %s" % (valued, dotted(names), shown(v)))
         elif valued:
