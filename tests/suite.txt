@@ -247,6 +247,10 @@ fast | par | 300 | 5 | python3 tests/test_owner_sign.py | lib/owner_sig.py tests
 fast | par | 300 | 4 | python3 tests/test_owner_object.py | lib/owner_sig.py tests/owner_sig_harness.py tests/conformance/check-record/skforge.py
 # The read-only owner signers status (qargi owner signers status): the location, the protection, the hash and the verdict of each line, with and without a project's owner answers.
 fast | par | 300 | 3 | python3 tests/test_owner_signers_status.py | lib/owner_sig.py lib/commands.py lib/doctor.py bin/qargi tests/owner_sig_harness.py tests/fixtures/owner-sig/*
+# The owner's checker of a signature request (bin/qargi-sign-check: check, sign, inspect) against scratch bare remotes, sha1 and sha256, the fixed
+# vectors' flags, a stand-in software key whose signature lib/owner_sig.py accept() takes in, and its stdlib-only and line-limit lint: 13.9s on this
+# host at load 7.5 (not the reference machine); budget ceil(13.9 * 1.10) = 16s.
+fast | par | 300 | 16 | python3 tests/test_sign_check.py | bin/qargi-sign-check lib/owner_sig.py tests/owner_sig_harness.py tests/fixtures/owner-sig/*
 # Owner answers (lib/gated_answers.py OWNER_ANSWERS): owner.principal, owner.application, owner.grant_application, release.tag_sign and grants.*
 # validated, and every change of their meaning gated at leaf, parent and whole-file writes, also when nothing was stored: 87s as its builder
 # measured; budget 90s.
