@@ -27,7 +27,7 @@ scp FILE.sig HOST:DIR/
 
 A project can make this the only way. With the owner answer `owner.signing` set to `request` (a plan token and the owner's words, like the other owner answers), the host refuses signing with a key on the host, for the tag and for the release files, with `sign-on-host-off`, and only `--request` and `--signature FILE` sign; see [Owner keys](owner-keys.md#signing-with-a-key-on-the-host).
 
-Both files of a request are ASCII with LF line ends. The host prints the sha256 of the payload when it writes the request, the checker prints it on the laptop, and `--signature` prints it again; that is a transport check only. A request is open for 72 hours: the checker refuses an expired one, and so does the host.
+Both files of a request are ASCII with LF line ends. The host prints the sha256 of the payload when it writes the request, the checker prints it on the laptop, and `--signature` prints it again; that is a transport check only. A request is open for 72 hours: the checker refuses an expired one, and so does the host. The time the payload itself states, which is signed (the tagger time of a tag, the created time of a list), bounds a signature too: the checker refuses one over 72 hours old or ahead of the laptop's clock, and the host takes a signature in only within 72 hours of it (`sign-request-expired`), whatever the request's `expires` says, since that line is not signed.
 
 ## Prerequisites
 
@@ -92,8 +92,8 @@ qargi-sign-check sign DIR --remote URL --key STUB
 
 The checker runs these steps, in order; any failure stops with `FAIL: ...` and `do not sign`:
 
-1. The request parses: exactly the lines of the format, in order, ASCII, bounded lengths, `kind release-tag`, `namespace git`, and a lifetime of at most 72 hours that has not passed.
-2. The payload's sha256 is the request's `payload-sha256`, and the payload is byte for byte `object TARGET`, `type commit`, `tag VERSION`, a tagger line, an empty line and `VERSION`, with TARGET and VERSION of the request. The request cannot describe one thing and the payload another.
+1. The request parses: exactly the lines of the format, in order, ASCII, bounded lengths, `kind release-tag`, `namespace git`, a lifetime of at most 72 hours that has not passed, and a created time not ahead of the laptop's clock (five minutes of slack).
+2. The payload's sha256 is the request's `payload-sha256`, and the payload is byte for byte `object TARGET`, `type commit`, `tag VERSION`, a tagger line, an empty line and `VERSION`, with TARGET and VERSION of the request. The request cannot describe one thing and the payload another. The tagger time is at most 72 hours old and not ahead of the laptop's clock.
 3. The request's `target-commit` (the raw bytes of the merge commit, which is local on the host until the push) hashes to `target`. From here on the bytes of the commit that the tag names are known.
 4. That commit has exactly two parents, `master-before` then `release-head`, and no header but tree, parent, parent, author, committer (and an encoding).
 5. The request's `release-branch` is the branch of its version: `RELEASE-KIND/VERSION` from the request's `release-kind` and `version` (`release/1.2.3`, or `hotfix/1.2.4` for a hotfix). A project whose release branches are named otherwise is checked with `--branch NAME`, the name you give on the laptop; the request is never trusted for it. Any other branch is `FAIL`: the pull request whose checks you read is the one of that branch. A fresh bare clone of `--remote` into a new temporary directory then shows `refs/heads/master` at `master-before` and that branch at `release-head`.
@@ -144,7 +144,7 @@ The by-hand check covers steps 2 to 6 of the checker; it does not read the reque
 
 With the checksum list ([Owner keys](owner-keys.md#signing-the-release-files)), the same directory shape holds `PROJECT-VERSION.SHA256SUMS` as the payload (namespace `qargi-release-file/1`) and its request, `kind release-files`. The checker's test is smaller:
 
-1. The request and the list parse, the list has its six header lines (project, version, tag object, commit, created) and one line per file, sorted by name, and the list's sha256 is the request's.
+1. The request and the list parse, the list has its six header lines (project, version, tag object, commit, created: each the request's, the created time too) and one line per file, sorted by name, and the list's sha256 is the request's.
 2. A fresh clone with tags shows `refs/tags/VERSION` as the tag object the list names, an annotated tag whose commit is the one the list names. With `--signers FILE` (your own public lines on the laptop) the tag's signature is verified with `ssh-keygen -Y verify`, which confirms that the list belongs to the tag you signed.
 3. The entries are printed. With `--compare FILE`, any sha256sum list you got independently (for example the checksum file the release workflow builds from the tag, downloaded on the laptop from the hosting service's release), each name is `same`, `differs` (a failure) or `only here`.
 

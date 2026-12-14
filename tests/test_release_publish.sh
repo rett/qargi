@@ -406,6 +406,13 @@ cp "$LREQ" "$T/lreq.keep"
 jq '.created = "2001-01-01T00:00:00Z"' "$T/lreq.keep" > "$LREQ"
 out=$(SIGR "$GOOD"); rc=$?; cp "$T/lreq.keep" "$LREQ"
 [ $rc = 1 ] && grep -q "\[sign-request-mismatch\]" <<<"$out" && untouched && ok "a request record altered after the request: sign-request-mismatch, the good signature not used" || no "mismatch: rc=$rc $out"
+# the list's created time, which the owner signs, bounds the signature's age whatever the record's expiry says: 73 hours old, with the record's payload
+# digest made to match the list of that time and its expiry still ahead, it is refused before the signature is looked at
+c73=$(date -u -d '-73 hours' +%Y-%m-%dT%H:%M:%SZ); s73=$(sed "s/^# created .*/# created $c73/" "$PL" | sha256sum | cut -c1-64)
+jq --arg c "$c73" --arg s "$s73" '.created = $c | .payload_sha256 = $s' "$T/lreq.keep" > "$LREQ"
+out=$(SIGR "$GOOD"); rc=$?; cp "$T/lreq.keep" "$LREQ"
+[ $rc = 1 ] && grep -q "\[sign-request-expired\]: the created time of the list, $c73, is over 72 hours ago" <<<"$out" && untouched \
+  && ok "a list created over 72 hours ago: sign-request-expired, though the record's expiry is ahead" || no "old list: rc=$rc $out"
 jq '.expires = "2001-01-01T00:00:00Z"' "$T/lreq.keep" > "$LREQ"
 out=$(SIGR "$GOOD"); rc=$?; mv "$rec" "$T/rec.away"; o2=$($REL status 0.1.0 2>&1); mv "$T/rec.away" "$rec"; cp "$T/lreq.keep" "$LREQ"
 [ $rc = 1 ] && grep -q "\[sign-request-expired\]" <<<"$out" && untouched && grep -q "^  the signature request of the list expired at 2001-01-01T00:00:00Z" <<<"$o2" \

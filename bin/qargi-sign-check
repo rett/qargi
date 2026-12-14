@@ -4,13 +4,14 @@
   qargi-sign-check sign DIR --remote URL --key STUB [the options of check]        checkable; sign: check, show, ask, then ssh-keygen -Y sign
   qargi-sign-check inspect FILE.sig                      a signature's key, namespace and flags (touch, PIN), shown and not verified
 URL is the public remote, given by you, never read from the request (its push-to is only shown). Standard library only. The release branch
-is RELEASE-KIND/VERSION (release/1.2.3, hotfix/1.2.4), else the NAME of --branch, given by you when the project names it otherwise.
+is RELEASE-KIND/VERSION (release/1.2.3, hotfix/1.2.4), else the NAME of --branch, given by you when the project names it otherwise. The
+request and the time the payload states (the tagger's, the list's created) are at most 72 hours old and not ahead of this machine's clock.
 What each step checks, and what it does not establish: the page owner-signing-laptop.md of qargi's documentation.
 """
 import argparse, base64, datetime, hashlib, os, pathlib, re, shutil, stat, subprocess, sys, tempfile
 
 UTC = datetime.timezone.utc
-LIFETIME = datetime.timedelta(hours=72)
+LIFETIME, SLACK = datetime.timedelta(hours=72), datetime.timedelta(minutes=5)      # SLACK: how far ahead of this clock a time may be
 MAX_FILE = 256 * 1024
 OID_LEN = {"sha1": 40, "sha256": 64}
 HEX, TIME = r"[0-9a-f]{40}|[0-9a-f]{64}", r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
@@ -43,6 +44,10 @@ def fail(why):
 def show(value):                                          # VALUE as printable ASCII: every other byte, and the backslash, as \xNN
     b = value if isinstance(value, bytes) else value.encode("utf-8", "replace")
     return "".join(chr(c) if 0x20 <= c <= 0x7E and c != 0x5C else "\\x%02x" % c for c in b)
+def recent(when, what):                                   # a time the payload or the request states: at most 72 hours old, not ahead (SLACK)
+    now = datetime.datetime.now(UTC)
+    if not now - LIFETIME <= when <= now + SLACK:
+        fail("%s is %s: ask for a new request" % (what, "ahead of this machine's clock" if when > now else "over 72 hours old"))
 
 def read_file(path, what):
     try:
@@ -80,6 +85,7 @@ def parse_request(data):
         fail("the request's lifetime is not within 72 hours of its creation")
     if datetime.datetime.now(UTC) >= expires:
         fail("the request expired at %s: ask for a new one" % req["expires"])
+    recent(created, "the request's created time %s" % req["created"])
     return req
 def load(directory):
     if not os.path.isdir(directory):
@@ -131,6 +137,8 @@ def target_commit(req, payload):                          # the parsed commit th
             or not PERSON.match(tagger):
         fail("the payload is not the tag object of the request: object %s, type commit, tag and message %s, a tagger"
              % (target, req["version"]))
+    when = datetime.datetime.fromtimestamp(int(PERSON.match(tagger).group(1)), UTC)
+    recent(when, "the tagger time of the payload, %s," % when.strftime("%Y-%m-%dT%H:%M:%SZ"))
     try:
         raw = base64.b64decode(req["target-commit"], validate=True)
     except ValueError:
@@ -150,13 +158,13 @@ def target_commit(req, payload):                          # the parsed commit th
     if not sep or [f[0] for f in fields] not in (want, want + [b"encoding"]) or not all(f[1] for f in fields) \
             or not re.fullmatch(b"[0-9a-f]{%d}" % OID_LEN[fmt], fields[0][2]):
         fail("the commit's header is not tree, parent, parent, author, committer (and an encoding): %s" % show(b", ".join(f[0] for f in fields)))
-    return fields, message, tagger
+    return fields, message, tagger, when
 def check_tag(req, payload, url, branch):
     want = branch or "%s/%s" % (req["release-kind"], req["version"])
     if req["release-branch"] != want:
         fail("the request names the release branch %s, not %s%s" % (req["release-branch"], want, " (--branch)" if branch else ", the branch of %s %s "
              "(if the project names its release branches otherwise, give it with --branch NAME)" % (req["release-kind"], req["version"])))
-    fields, message, tagger = target_commit(req, payload)
+    fields, message, tagger, when = target_commit(req, payload)
     tree, mb, rh = fields[0][2].decode(), req["master-before"], req["release-head"]
     with tempfile.TemporaryDirectory(prefix="qargi-sign-check.") as tmp:
         repo = clone(url, tmp, req["object-format"], False)
@@ -183,8 +191,8 @@ def check_tag(req, payload, url, branch):
     rows += ["message    " + "\n           ".join(show(x) for x in message.rstrip(b"\n").split(b"\n")[:20]),
              "release    %s commits on %s since master %s; what they change:" % (count, want, mb)]
     rows += ["             " + show(s) for s in diffstat]
-    age = datetime.datetime.now(UTC) - datetime.datetime.fromtimestamp(int(PERSON.match(tagger).group(1)), UTC)
-    rows += ["tagger     %s (%.1f hours ago)" % (show(tagger), age.total_seconds() / 3600), "expires    " + req["expires"],
+    rows += ["tagger     %s (%.1f hours ago)" % (show(tagger), (datetime.datetime.now(UTC) - when).total_seconds() / 3600),
+             "expires    " + req["expires"],
              "second     the merge into %s (%s, before %s): not covered by your signature; the push plan on the host covers it"
              % (req["second-branch"], req["second-merge"], req["second-before"])]
     if req["push-to"] != url:
@@ -196,10 +204,10 @@ def check_files(req, payload, url, signers, compare):
     if len(req["commit"]) != OID_LEN[fmt]:
         fail("the request's tag-object and commit are not of one object format")
     lines = text_lines(payload, "the list")
-    head = ["# qargi-release-files/1"] + ["# %s %s" % (k, req[r]) for k, r in
-                                          (("project", "project"), ("version", "version"), ("tag", "tag-object"), ("commit", "commit"))]
-    if lines[:5] != head or len(lines) < 6 or not re.fullmatch("# created " + TIME, lines[5]):
-        fail("the list's six header lines are not the request's project, version, tag, commit and a created time")
+    head = ["# qargi-release-files/1"] + ["# %s %s" % (k, req[r]) for k, r in (("project", "project"), ("version", "version"),
+                                                                              ("tag", "tag-object"), ("commit", "commit"), ("created", "created"))]
+    if lines[:6] != head:
+        fail("the list's six header lines are not the request's project, version, tag, commit and created time")
     entries = [re.fullmatch("([0-9a-f]{64})  (%s)" % NAME, x) for x in lines[6:]]
     if not all(entries):
         fail("a line of the list is not `SHA256  NAME`")
@@ -228,7 +236,7 @@ def check_files(req, payload, url, signers, compare):
             verified = "verified with your signers file: " + show(p.stdout.strip())
     rows = ["request    release files of %s %s: the tag %s on the commit %s" % (req["project"], req["version"], tag, req["commit"]),
             "tag sig    " + verified] + ["           " + x for x in (inspect_lines(sig)[1:] if sig else ["no signature"])]
-    rows.append("created    %s; expires %s" % (lines[5][10:], req["expires"]))
+    rows.append("created    %s; expires %s" % (req["created"], req["expires"]))
     given = text_lines(read_file(compare, "the compare file"), "the compare file") if compare else []
     theirs = {m.group(2): m.group(1) for m in (re.fullmatch(r"([0-9a-f]{64}) [ *](\S+)", x) for x in given) if m}
     verdicts = [("" if not compare else "only here" if e.group(2) not in theirs else "same" if theirs[e.group(2)] == e.group(1)

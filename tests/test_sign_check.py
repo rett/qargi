@@ -8,12 +8,13 @@ and runs the checker as a separate process.
                  hand-resolved commit), a payload that names another commit than the request, a payload or request that does not
                  match its sha256, remote master or release head elsewhere, bad base64, extra, missing or reordered request lines, a
                  request with CR line ends, an expired request or one that lives over 72 hours, a remote of another object format, a
-                 release branch other than RELEASE-KIND/VERSION, or other than the owner's --branch NAME (the report names the branch);
+                 release branch other than RELEASE-KIND/VERSION, or other than the owner's --branch NAME (the report names the branch), a
+                 tagger time over 72 hours old or ahead of the clock, a request created ahead of the clock;
                  not checkable (exit 3) with no remote release branch or master, or a remote that cannot be cloned; sha256 repositories
   files          the release file list against the remote's release tag: pass, the tag's signature verified with a signers file
                  (--signers) or refused with another one, the list compared with a checksum list made elsewhere (--compare: same, only
                  here, differs fails), tag elsewhere fails, tag missing is not checkable, a header that is not the request's, an unsorted
-                 list or a count that is not the request's fail
+                 list or a count that is not the request's fail, and so does a list whose created time is not the request's
   inspect        every fixed vector of tests/fixtures/owner-sig/vectors.json shows its key's fingerprint (as lib/owner_sig.py reads it),
                  namespace, application and its flags (touch, PIN) or none for a software key; CR line ends and blank lines around are
                  read; two armours or text that is no signature fail
@@ -348,6 +349,19 @@ class Tag(Base):
         bad = setf(fields, expires="2026-02-30T00:00:00Z")
         self.expect(self.check(put(self.dir(), payload, bad), p.remote), 1, "is not a date")
 
+    def test_the_signed_tagger_time_and_the_created_time_are_recent(self):
+        p = self.same
+        now = datetime.datetime.now(datetime.timezone.utc)
+        for hours, why in ((-73, "over 72 hours old"), (1, "ahead of this machine's clock")):
+            payload, fields = p.tag_fields(payload=p.payload(p.nm, when=(now + datetime.timedelta(hours=hours)).timestamp()))
+            self.expect(self.check(put(self.dir(), payload, fields), p.remote), 1, "the tagger time of the payload, ", why)
+        payload, fields = p.tag_fields(payload=p.payload(p.nm, when=(now - datetime.timedelta(hours=71)).timestamp()))
+        self.expect(self.check(put(self.dir(), payload, fields), p.remote), 0, "PASS", "(71.0 hours ago)")
+        ahead = now.replace(microsecond=0) + datetime.timedelta(hours=1)
+        payload, fields = p.tag_fields()
+        d = put(self.dir(), payload, setf(fields, created=stamp(ahead), expires=stamp(ahead + datetime.timedelta(hours=72))))
+        self.expect(self.check(d, p.remote), 1, "the request's created time %s is ahead of this machine's clock" % stamp(ahead))
+
     def test_the_directory_holds_one_request_named_after_a_regular_payload(self):
         p = self.same
         payload, fields = p.tag_fields()
@@ -461,6 +475,18 @@ class Files(Base):
             self.expect(self.check(put(self.dir(), payload, fields), self.p.remote), 1, needle)
         payload, fields = self.files()
         self.expect(self.check(put(self.dir(), payload, setf(fields, files="2")), self.p.remote), 1, "not 2 names sorted")
+
+    def test_the_lists_created_time_is_the_requests(self):
+        payload, fields = self.files()
+        created = dict(fields)["created"]
+        other = stamp(datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ") - datetime.timedelta(hours=100))
+        for header in (["# created " + other], ["# created " + created + " "], []):
+            head = payload.decode().split("\n")[:5] + header
+            p2, f2 = self.files(header=head)
+            self.expect(self.check(put(self.dir(), p2, setf(f2, created=created, expires=dict(fields)["expires"])), self.p.remote), 1,
+                        "the list's six header lines are not the request's project, version, tag, commit and created time")
+        out = self.expect(self.check(put(self.dir(), payload, fields), self.p.remote), 0, "PASS")
+        self.assertIn("created    %s; expires" % created, out)
 
 
 class Inspect(Base):
