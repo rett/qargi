@@ -300,7 +300,7 @@ stop_member; rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$T/member.pid"
 echo hold > "$T/mode"; rm -f "$T/hold-ready" "$T/hold-go"; prep sig1; task; S1=$RUN
 ( $DA local run "$S1" > "$T/s.out" 2>&1; echo $? > "$T/s.rc" ) &
 wait_until '[ -e "$T/hold-ready" ] && [ -f "$S1/home/.fk/auth.json" ]' 30
-kill -TERM "$(jq -r .runner "$S1/dispatch.json")"; wait_until '[ -s "$T/s.rc" ]' 30
+kill -TERM "$(jq -r .runner "$S1/dispatch.json")"; wait_until '[ -s "$T/s.rc" ]' 45  # allow both watches (5 + 30 seconds) and cleanup
 { [ "$(cat "$T/s.rc")" = 143 ] && grep -q '^OUTCOME=interrupted' "$T/s.out" && [ ! -e "$S1/home/.fk/auth.json" ] && [ "$(sum "$SRC")" = "$BEFORE" ]; } \
   && ok "SIGTERM to the runner: the member is stopped (interrupted) and the copy is removed" || no "sigterm: rc=$(cat "$T/s.rc") $(cat "$T/s.out") $(ls -lA "$S1/home/.fk")"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go"

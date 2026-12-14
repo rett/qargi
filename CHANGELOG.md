@@ -92,6 +92,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A failed pre-launch secret scan stops a read-only review with exit 1 and consumes no attempt. A pass appears in the run output and report manifest. Review accepts a matching quote in prose and tree verdicts for member-run scans.
 - The `skill-md-nested` catalogue now lists only commands that emit the structured refusal. The local session guide explains when to replace an existing render.
 - `local prepare` keeps the unverified skills notice after the blank line so callers can still read the initial block as shell assignments.
+- `qargi local run` now watches the member's process group for up to 30 seconds after KILL so slow reaping on a busy host is less likely to turn an interruption into a cleanup failure. The runner still allows 5 seconds after TERM and stops waiting as soon as the kernel reports the group gone.
 
 ### Security
 - `qargi feature finish` and `qargi release finish` scan every commit their push sends when origin has no such branch. The range started at the branch here before the merge, while the push creates the branch on origin with its whole history, so on an origin without develop the first finish pushed every commit of develop older than the feature unscanned. The range now starts at the best commit origin has on any ref, asked live (`git ls-remote origin`), and is the whole history of the new tip when origin has none of it or cannot be asked.

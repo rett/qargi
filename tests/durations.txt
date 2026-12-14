@@ -183,6 +183,7 @@
 0 python3 tests/test_prose_lint.py
 12 bash tests/test_audit_lock.sh
 3 python3 tests/test_attempts.py
+1 python3 tests/test_local_run_kill.py
 159 python3 tests/test_attempt_integration.py PrepareAndVerify
 159 python3 tests/test_attempt_integration.py ApplyAndSignals
 170 python3 tests/test_attempt_integration.py Cleanup

@@ -1601,7 +1601,7 @@ ir_start() { # [launcher...]: local run --again in the background; waits for the
   wait_until '[ -s "$T/ir-child" ] && [ -s "$T/ir-member" ] && [ "$(jq -r .member "$RUN/dispatch.json" 2>/dev/null)" = "$(cat "$T/ir-member")" ]' 30
 }
 ir_after() { # SIGNAL CODE: the run ended interrupted by SIGNAL with exit CODE, its processes are gone, the link removed, the source unchanged
-  wait_until '[ -s "$T/ir.rc" ]' 30
+  wait_until '[ -s "$T/ir.rc" ]' 45  # allow both watches (5 + 30 seconds) and cleanup
   { [ "$(cat "$T/ir.rc")" = "$2" ] && grep -q "^OUTCOME=interrupted (SIG$1: the member's process group was stopped)\$" "$T/ir.out" \
     && [ "$(jq -c '[.outcome, .signal]' "$RUN/dispatch.json")" = "[\"interrupted\",\"SIG$1\"]" ] && gone "$(cat "$T/ir-member")" && gone "$(cat "$T/ir-child")" \
     && [ ! -e "$LINK" ] && [ ! -L "$LINK" ] && [ "$(sha256sum < "$MEM/auth.json")" = "$ISUM" ] && ! grep -q 'interrupt"' "$T/ir.out" "$RUN/dispatch.json"; } \
@@ -1650,7 +1650,7 @@ else no "stubborn: the member did not start: $(cat "$T/ir.out")"; fi
 # a group that cannot be emptied is never said to be stopped: the count of what is left is said (group_left stands in for processes that survive KILL)
 got=$(python3 -I -c 'import subprocess, sys; sys.path.insert(0, "lib"); import local_run as L
 p = subprocess.Popen(["sleep", "30"], start_new_session=True); L.group_left = lambda pg: [pg, 1]
-n = L.kill_group(p, grace=0.1); print(n, p.wait(5), L.stopped_text(n), "|", L.stopped_text(1), "|", L.stopped_text(0))' 2>&1)
+n = L.kill_group(p, grace=0.1, kill_watch=0.1); print(n, p.wait(5), L.stopped_text(n), "|", L.stopped_text(1), "|", L.stopped_text(0))' 2>&1)
 [ "$got" = "2 -15 the member's process group remains busy or unknown after TERM and KILL | the member's process group remains busy or unknown after TERM and KILL | the member's process group was stopped" ] \
   && ok "survivors of TERM and KILL are counted and said, never called a stopped group" || no "survivors: $got"
 # a background job of a script starts with SIGINT ignored, which the runner keeps (as under nohup): this launcher restores it first, as a terminal has it
@@ -2064,7 +2064,7 @@ signals = []
 with patch.object(L.os, "killpg", side_effect=lambda pg, sig: signals.append(sig)), \
      patch.object(L, "group_left", side_effect=PermissionError("fixture unreadable group")):
     try:
-        stop(Mock(pid=12345), grace=0)
+        stop(Mock(pid=12345), grace=0, kill_watch=0)
         raise AssertionError("unknown group reported stopped")
     except PermissionError:
         pass

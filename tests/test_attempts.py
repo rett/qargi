@@ -223,7 +223,7 @@ class Attempts(unittest.TestCase):
         with mock.patch.object(R, 'group_left', side_effect=PermissionError('unknown')), \
                 mock.patch.object(R.os, 'killpg') as kill:
             with self.assertRaises(PermissionError):
-                R.kill_group(proc, grace=0)
+                R.kill_group(proc, grace=0, kill_watch=0)
         self.assertEqual([c.args[1] for c in kill.call_args_list], [R.signal.SIGTERM, R.signal.SIGKILL])
         with mock.patch.object(R.os, 'listdir', return_value=[]), \
                 mock.patch.object(R.os, 'killpg', side_effect=PermissionError('unknown')):
