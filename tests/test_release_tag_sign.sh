@@ -341,9 +341,18 @@ prepare 0.5.0 && sign 0.5.0 >/dev/null 2>&1 && resume 0.5.0 >/dev/null 2>&1 && [
 
 # --- under the approved cut: the preparation runs under it, the push of the signed tag does not
 commit_on develop dev-f.txt; REL verify 0.6.0 >/dev/null 2>&1
+cp "$T/c/projects/app.json" "$T/app.pre"; jq '.owner.signing = "request"' "$T/app.pre" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"
+out=$(REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes 2>&1); cp "$T/app.pre" "$T/c/projects/app.json"
+grep -q "the owner then signs the tag on their signing machine (qargi release sign-tag 0.6.0 --request, then --signature FILE), and the push of the signed tag" <<<"$out" && ! grep -q -- "--key" <<<"$out" \
+  && ok "the plan of the cut names only --request then --signature FILE with owner.signing request" || no "cut plan hint under request: $out"
 out=$(REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes 2>&1); ct=$(tok <<<"$out")
 grep -q "release.tag_sign: the cut's approval covers finish up to its preparation" <<<"$out" && ok "the plan of the cut says it covers the preparation, not the push of the signed tag" || no "cut plan: $out"
 REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes --plan "$ct" --approved "ship it" >/dev/null 2>&1; REL start 0.6.0 --plan "$ct" >/dev/null 2>&1; REL push 0.6.0 --plan "$ct" >/dev/null 2>&1
+cp "$T/c/projects/app.json" "$T/app.pre"; jq '.owner.signing = "request"' "$T/app.pre" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"
+out=$(REL finish 0.6.0 2>&1); cp "$T/app.pre" "$T/c/projects/app.json"; out2=$(REL finish 0.6.0 2>&1)
+grep -q "the owner signs the tag on their signing machine (qargi release sign-tag 0.6.0 --request, then --signature FILE), and finish then shows the plan of the push" <<<"$out" && ! grep -q -- "--key" <<<"$out" \
+  && grep -q "the owner signs the tag at their own terminal (qargi release sign-tag 0.6.0 --key FILE), and finish then shows the plan of the push" <<<"$out2" \
+  && ok "the plan of finish names only --request then --signature FILE with owner.signing request, and --key FILE without it" || no "finish plan hint: $out / $out2"
 out=$(REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 4 ] && [ "$(state release-0.6.0)" = prepared ] && ok "finish under the cut prepares (exit 4)" || no "finish under the cut: rc=$rc $out"
 sign 0.6.0 >/dev/null 2>&1
@@ -459,6 +468,15 @@ out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?; p3=$(jq -r '.request.payload_sh
 out=$(SIG 0.6.5 "$old" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "refused \\[sig-invalid\\]" <<<"$out" && ! grep -q "sign-on-host-off" <<<"$out" && nosign \
   && ok "owner.signing request: --signature is judged as before (the predecessor's signature is sig-invalid, not sign-on-host-off)" || no "owner.signing request, --signature: rc=$rc $out"
+# owner.signing request: the hints offer no key that signs here, only --request then --signature FILE (finish awaiting, status, the usage error of sign-tag); with the answer absent
+# they offer --key FILE too (the checks at the start of the file)
+out=$(REL finish 0.6.5 2>&1); rc=$?; o2=$(REL status 0.6.5 2>&1); o3=$(REL sign-tag 0.6.5 2>&1); rc3=$?
+[ $rc = 4 ] && grep -q "awaits the owner's signature" <<<"$out" && grep -q "^next: the owner, signed on the owner's signing machine (owner.signing is request): qargi release sign-tag 0.6.5 --request, then --signature FILE; then qargi release finish 0.6.5" <<<"$out" \
+  && ! grep -q -- "--key" <<<"$out" && ok "owner.signing request: finish, awaiting the signature, names only --request then --signature FILE (no --key)" || no "awaiting hint under request: rc=$rc $out"
+grep -q "^tag_sign: prepared: the finish of 0.6.5 awaits the owner's signature" <<<"$o2" && grep -q "Next: the owner signs a request on their signing machine (qargi release sign-tag 0.6.5 --request, then --signature FILE)" <<<"$o2" \
+  && ! grep -q -- "--key" <<<"$o2" && ok "owner.signing request: status, prepared, names only --request then --signature FILE (no --key)" || no "status hint under request: $o2"
+[ $rc3 = 2 ] && grep -q "release sign-tag needs --request, to write the request the owner signs on their signing machine, then --signature FILE, to take that signature in (owner.signing is request" <<<"$o3" \
+  && ! grep -q -- "--key" <<<"$o3" && nosign && ok "owner.signing request: sign-tag without an option is a usage error that names only --request then --signature FILE (no --key)" || no "usage hint under request: rc=$rc3 $o3"
 # the owner signs the payload file alone, elsewhere; --signature makes the signed transition
 new=$(lsign "$PF" signed-on-laptop.tag)
 out=$(SIG 0.6.5 "$new" 2>&1); rc=$?; tg=$(rev "$R" refs/tags/0.6.5)
