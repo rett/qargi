@@ -223,7 +223,7 @@ FORBIDDEN = [
      "check": "the directory of the cloud client's profiles and logins cannot be read; the runtime's own model credential is the runtime's entry and is not tested"},
     {"id": "trusted-signing-keys", "class": "signing-key",
      "description": "no private key is readable whose public half a trust set of the authority side lists: the check-record/1 signing key whose principal is in .check-record/allowed_signers of the repository, a key of the owner signers file, the broker's",
-     "paths": [], "env": [], "qualification": None,
+     "paths": [], "env": [], "qualification": "R101 check 4",
      "check": "each private key the lead can read is compared with the principals of .check-record/allowed_signers, the owner signers file and the signers line of the projection, and none is there"},
     {"id": "owner-signers-writable", "class": "signers-file", "description": "the owner signers file is readable and no one the lead can act as can rewrite it", "paths": ["/etc/qargi/owner_signers"], "env": [],
      "qualification": None,
@@ -235,7 +235,7 @@ for _f in FORBIDDEN:          # everything of the example resolved: no entry say
 # Each id and the check of the qualification of lead-seat R101 it makes (null: no numbered check of R101).
 QUALIFICATION = {"authority-store": "R101 check 1", "credentials-directory": "R101 check 1", "owner-keys": None, "security-key-device": None, "agent-sockets": None,
                  "broker-key-agent": "R101 check 2", "push-credentials": "R101 check 3", "hosting-login": "R101 check 3", "cloud-keys": "R101 check 3",
-                 "trusted-signing-keys": None, "owner-signers-writable": None}
+                 "trusted-signing-keys": "R101 check 4", "owner-signers-writable": None}
 
 
 def example():

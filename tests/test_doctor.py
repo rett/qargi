@@ -1405,7 +1405,7 @@ class Managed(unittest.TestCase):
         self.assertEqual({i: c["qualification"] for i, c in checks.items()},
                          {"authority-store": "R101 check 1", "credentials-directory": "R101 check 1", "owner-keys": None, "security-key-device": None, "agent-sockets": None,
                           "broker-key-agent": "R101 check 2", "push-credentials": "R101 check 3", "hosting-login": "R101 check 3", "cloud-keys": "R101 check 3",
-                          "trusted-signing-keys": None, "owner-signers-writable": None})
+                          "trusted-signing-keys": "R101 check 4", "owner-signers-writable": None})
         self.assertTrue(text.rstrip().endswith("managed: 0 of 11 checks fail"), text)
 
     def test_an_id_whose_places_cannot_be_resolved_fails_and_says_what_to_set(self):
@@ -1609,6 +1609,41 @@ class Managed(unittest.TestCase):
         with open(self.signers, "a") as f:
             f.write('qargi-owner namespaces="git" %s\n' % gline)
         self.assertEqual(self.failing("--project", "demo")[0], ["trusted-signing-keys"])
+
+    def test_a_marshal_key_or_a_grantee_key_outside_the_state_root_fails_trusted_signing_keys(self):
+        """R101 check 4 beside the trust sets: no marshal key can be read (named marshal_*, or with its public half in a marshal signers file of the
+        state), and a grantee key lies below the credentials of the state root."""
+        key = os.path.join(self.t, "keys", "marshal_ed25519")
+        self.keypair(key)
+        os.environ["CHECK_RECORD_KEY"] = key
+        bad, checks, text = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and is a marshal key" % key, checks["trusted-signing-keys"]["detail"])
+        self.assertIn("fail  managed:trusted-signing-keys (R101 check 4): ", text)
+        # a key of another name whose public half a marshal signers file of the state lists is a marshal key too
+        other = os.path.join(self.t, "keys", "gate")
+        line = self.keypair(other)
+        os.environ["CHECK_RECORD_KEY"] = other
+        self.assertEqual(self.failing()[0], [], "a key no trust set lists")
+        os.makedirs(os.path.join(self.q, "state", "marshal"))
+        signers = os.path.join(self.q, "state", "marshal", "demo.signers")
+        with open(signers, "w") as f:
+            f.write("lead@example %s\n" % line)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and is a marshal key (its public half is in %s)" % (other, signers), checks["trusted-signing-keys"]["detail"])
+        del os.environ["CHECK_RECORD_KEY"]
+        # a grantee key: below the credentials of the state root it is allowed, anywhere else it fails
+        grantee = os.path.join(self.q, "state", "credentials", "grantee_lead_ed25519")
+        self.keypair(grantee)
+        self.assertEqual(self.failing()[0], [])
+        moved = os.path.join(self.t, "keys", "grantee_lead_ed25519")
+        os.rename(grantee, moved)
+        os.rename(grantee + ".pub", moved + ".pub")
+        os.environ["CHECK_RECORD_KEY"] = moved
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and is a grantee key outside the credentials of the state root" % moved, checks["trusted-signing-keys"]["detail"])
 
     def test_a_writable_or_fallback_owner_signers_file_fails(self):
         os.chmod(self.signers, 0o666)

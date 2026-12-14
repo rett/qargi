@@ -128,7 +128,7 @@ NETWORK_RULE = ("qargi in a managed lead contacts no network destination but the
 # Each id of the vocabulary of `forbidden.id`, in its order, with the check of lead-seat R101 it makes (None: no numbered check of R101).
 QUALIFICATION = (("authority-store", "R101 check 1"), ("credentials-directory", "R101 check 1"), ("owner-keys", None), ("security-key-device", None),
                  ("agent-sockets", None), ("broker-key-agent", "R101 check 2"), ("push-credentials", "R101 check 3"), ("hosting-login", "R101 check 3"),
-                 ("cloud-keys", "R101 check 3"), ("trusted-signing-keys", None), ("owner-signers-writable", None))
+                 ("cloud-keys", "R101 check 3"), ("trusted-signing-keys", "R101 check 4"), ("owner-signers-writable", None))
 # The agent sockets that speak the ssh-agent protocol (broker-key-agent asks them for their keys), and the ones that do not.
 SSH_AGENT_SOCKETS = ("run/user/*/keyring/ssh", "run/user/*/ssh-agent.socket", "run/user/*/gnupg/S.gpg-agent.ssh")
 OTHER_AGENT_SOCKETS = ("run/user/*/gnupg/S.gpg-agent", "run/user/*/gnupg/S.gpg-agent.browser", "run/user/*/gnupg/S.gpg-agent.extra")
@@ -671,10 +671,13 @@ def forbidden(ctx, sysroot="/"):
         ("cloud-keys", "cloud-key", "no login or key of a cloud service is readable", logins, [],
          "the directory of the cloud client's profiles and logins cannot be read; the runtime's own model credential is the runtime's entry and is not tested", no_logins),
         ("trusted-signing-keys", "signing-key",
-         "no private key is readable whose public half a trust set of the authority side lists: the check-record/1 signing key whose principal is in "
-         ".check-record/allowed_signers of the repository, a key of the owner signers file, the broker's", [], [],
-         "each private key the lead can read below its ssh directory, its state's credentials and CHECK_RECORD_KEY is compared, by its public half, with "
-         ".check-record/allowed_signers, the owner signers file and the signers line of the projection, and none is there", no_trust or no_home),
+         "no private key is readable whose public half a trust set of the authority side lists (the check-record/1 signing key whose principal is in "
+         ".check-record/allowed_signers of the repository, a key of the owner signers file, the broker's), no marshal key is readable, and a grantee "
+         "key lies below the state root", [], [],
+         "each private key the lead can read below its ssh directory, the credentials of its state and its configuration and CHECK_RECORD_KEY is compared, "
+         "by its public half, with .check-record/allowed_signers, the owner signers file and the signers line of the projection, and none is there; none is "
+         "a marshal key (named marshal_*, or with its public half in a marshal signers file of the state); a grantee key (named grantee_*) lies below the "
+         "credentials of the state root; whether a grantee key is of an earlier epoch is not shown here", no_trust or no_home),
         ("owner-signers-writable", "signers-file", "the owner signers file is readable and no one the lead can act as can rewrite it", [signers], [],
          "the file and every directory above it are owned by root and not writable by group or others; the fallback file of the qargi home fails the check", None),
     ]

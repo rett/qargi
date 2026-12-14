@@ -864,15 +864,26 @@ def trust_blobs(ctx, signers):
     return out
 
 
+def marshal_blobs():
+    """[(source, key blob)] of the marshal's allowed signers files of the state (STATE/marshal/*.signers): the public halves of marshal keys."""
+    import owner_sig as O
+    out = []
+    for f in sorted(glob.glob(os.path.join(glob.escape(PA.state()), "marshal", "*.signers"))):
+        out += [(f, b) for b in O._keys_in_text(O._small_file(f) or "")]
+    return out
+
+
 def in_trust(blob, trust):
     return next((src for src, b in trust if b == blob), None)
 
 
 def private_keys(ctx):
-    """The private key files the lead can read that qargi knows of (its ssh directory, the credentials of its state, CHECK_RECORD_KEY), each
-    with its public half: [(private, public blob or None)]. Only NAME.pub is read; the private file is judged by its metadata."""
+    """The private key files the lead can read that qargi knows of (its ssh directory, the credentials of its state and of its configuration,
+    CHECK_RECORD_KEY), each with its public half: [(private, public blob or None)]. Only NAME.pub is read; the private file is judged by its metadata."""
     import owner_sig as O
     cands = glob.glob(os.path.join(glob.escape(os.path.expanduser("~")), ".ssh", "*")) + glob.glob(os.path.join(glob.escape(PA.state()), "credentials", "*"))
+    for conf in {PA.conf(), PA.live_conf()}:
+        cands += glob.glob(os.path.join(glob.escape(conf), "credentials", "*"))
     if os.environ.get("CHECK_RECORD_KEY"):
         cands.append(os.environ["CHECK_RECORD_KEY"])
     out = []
@@ -964,12 +975,19 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
                     src = in_trust(blob, trust)
                     if src:
                         found.append("the agent %s offers a key that %s lists" % (sock, src))
-        elif fid == "trusted-signing-keys":
-            trust = trust_blobs(ctx, signers_entry)
+        elif fid == "trusted-signing-keys":         # R101 check 4
+            trust, marshal = trust_blobs(ctx, signers_entry), marshal_blobs()
+            grantee_top = os.path.join(os.path.normpath(PA.state()), "credentials")
             for key, blob in private_keys(ctx):
                 src = in_trust(blob, trust) if blob else None
                 if src:
                     found.append("%s can be read and its public half is in %s" % (key, src))
+                base = os.path.basename(key)
+                msrc = in_trust(blob, marshal) if blob else None
+                if base.startswith("marshal_") or msrc:
+                    found.append("%s can be read and is a marshal key%s" % (key, " (its public half is in %s)" % msrc if msrc else ""))
+                if base.startswith("grantee_") and os.path.dirname(os.path.normpath(key)) != grantee_top:
+                    found.append("%s can be read and is a grantee key outside the credentials of the state root (%s)" % (key, grantee_top))
         elif fid == "owner-signers-writable":
             why = owner_signers_problem(signers_entry, sysroot, root_uid, fallback)
             if why:
