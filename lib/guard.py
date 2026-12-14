@@ -116,7 +116,8 @@ lead's key), `qargi release site` (it commits the built documentation site on th
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
 and, with --push, pushes it) and `qargi release step` (it marks a project's after-release step done in the lead's record) are refused to a member, found like the skill verbs, also as a verb held in a variable and through
 lib/release.sh and lib/release_sign.py; the other release verbs stay allowed (they need a plan token and approval of their own).
-Owner's signing and grants: `qargi release sign-tag` (the owner signs the release tag with a key of the owner's own, on the owner's terminal) is refused like `release sign`.
+Owner's signing and grants: `qargi release sign-tag` (the owner signs the release tag with a key of the owner's own, on the owner's terminal) is refused like `release sign`; so are
+their `--request` (the request for a signature made on the owner's signing machine) and `--signature FILE` (the owner's signature, taken in), since the verb is refused whatever its options are.
 Every `qargi grant` verb but list and show (key init, draft, issue, sub, revoke, review, uses, export, import, and one added later) is refused, found like the skill verbs, also
 through lib/grant.sh, lib/grant.py (only its verify reads), lib/grant_ledger.py and lib/grant_cond.py (any use) when they are the tool's, and as a verb a variable or a
 substitution builds or xargs brings; `--grant` (with a value, or abbreviated down to --gr) uses a grant in place of the owner's words and is refused in any qargi verb. A
@@ -7765,9 +7766,11 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if area == "release" and any(w == "site" for w in words[1:4]):
         return "qargi release site commits the built documentation site on the lead's site branch and is not available to an agent; report that the site of the release needs building"
     if area == "release" and any(w == "sign" for w in words[1:4]):
-        return "qargi release sign signs the release files with the lead's key, whose passphrase only the person types, and is not available to an agent; report that the tag needs signing"
+        return ("qargi release sign signs the release files with the lead's key, whose passphrase only the person types, and is not available to an agent; "
+                "--request (which writes the request for the owner's signing machine) and --signature (which takes the owner's signature in) are refused with it; report that the release files need signing")
     if area == "release" and any(w == "sign-tag" for w in words[1:4]):
         return ("qargi release sign-tag signs the release tag with the owner's own key, on the owner's terminal, and is not available to an agent; "
+                "--request (which writes the request for the owner's signing machine) and --signature (which takes the owner's signature in) are refused with it; "
                 "report that the tag of the prepared release needs signing")
     if area == "release" and any(w == "assets" for w in words[1:4]):
         return "qargi release assets runs the project's release.assets_command, which is project code, with the lead's rights, and is not available to an agent; report that the release files need building"

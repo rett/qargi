@@ -128,7 +128,8 @@ VERIFY_ENV_UNSET = ("Removing verify.environment (or verify) turns the environme
 OWNER_ANSWERS_NOTE = ("The owner answers say who the owner is to qargi and what the owner's keys sign: owner.principal (the literal principal of the owner's lines in the owner signers file, "
                       "whose place is fixed: /etc/qargi/owner_signers, else owner_signers in the qargi home; owner.signers is not an answer), owner.application and owner.grant_application "
                       "(ssh: and printable characters, at most 64 bytes: the application of the owner's release credential, touch and PIN, and of the grant credential, touch only; "
-                      "never the same), release.tag_sign (true: the owner signs each release tag; it needs owner.principal and owner.application; false when absent), grants.enabled "
+                      "never the same), owner.signing (request, the only value: no key signs on this host, so release sign-tag --key and release sign with release.sign.key are refused "
+                      "with sign-on-host-off while --request and --signature FILE keep working; absent: a key may sign here too), release.tag_sign (true: the owner signs each release tag; it needs owner.principal and owner.application; false when absent), grants.enabled "
                       "(true: grants are honoured; it needs owner.principal and owner.grant_application; false when absent) and grants.epoch (a whole number, 0 when absent; a grant of "
                       "another epoch is dead, so raising it ends every grant of the project). Every set or unset that changes what one of them means, at the leaf or at the object that "
                       "holds it (owner, grants, release), also a first value and turning release.tag_sign off, is refused with a plan token (owner-answer-unapproved, exit 1, nothing "
@@ -1089,8 +1090,10 @@ COMMANDS = {
                                "With release.tag_sign a 'tag_sign:' line says where the owner-signed finish is: 'prepared' (awaiting the owner's signature), 'signed, not pushed', 'push attempted' (the outcome is not known here) "
                                "or 'pushed' with the local steps of finish left, each with the command to run next; while the tag is not released the checks of the GitHub release, the signature and the after-steps are left out. "
                                "Once the finish is done it says whether the tag verifies by its id as the owner's signed tag, or warns that it is not; for a tag whose key was retired (or whose key line expired) and whose owner receipt records the same tag object it reads 'verified at T by KEY, currently unlisted' instead of the warning (assets, sign, site and publish refuse the tag in both cases). Only when the optional answer release.sign is set (the default is not) and the tag has no GitHub release, it also says 'awaiting signature' "
-                               "until qargi release sign recorded a signature that still holds (no signed file or signature changed), and then 'VERSION is ready for signing: "
-                               "qargi release sign VERSION' when the repository is at the tag with the files built, or what stands in the way. "
+                               "until qargi release sign recorded a signature that still holds (the list, its .sig and every file it lists unchanged), and then 'VERSION is ready for signing: "
+                               "qargi release sign VERSION' when the repository is at the tag with the files built, or what stands in the way; it also says whether a request made by "
+                               "qargi release sign VERSION --request is open (its payload's sha256, its expiry and its directory) or expired. "
+                               "With owner.signing set to request the hint names only --request, then --signature FILE. "
                                "When site.enabled is true a site line says 'site: not built for VERSION', 'site: built at SHA, not pushed (WHY)' or 'site: pushed' "
                                "(the commit of qargi release site on the site branch). It is pushed only when every push address of origin has it, each asked live (git ls-remote, as the site step asks them), never the fetch address: "
                                "WHY names the push address that lacks it, or says 'origin not checked' and why when an address cannot be asked, or 'no origin remote'. "
@@ -1099,7 +1102,7 @@ COMMANDS = {
                                "With release.version_files set, a line says that every listed file contains VERSION on the branch, or warns of the ones that do not (bump these on the release branch). "
                                "A branch that shares no history with master (no merge base) gets a warning that release push joins it. "
                                "For a tag that exists it ends with a checklist of what is left after the release: whether origin has the tag, whether the GitHub release is published or missing, "
-                               "for each entry of the answer release.assets ({version} replaced; a glob by its base name) whether the release has it, for each file of release.sign.files whether its .sig is attached (UNSIGNED when not), "
+                               "for each entry of the answer release.assets ({version} replaced; a glob by its base name) whether the release has it, when the answer release.sign is set, the checksum list of the release files, PROJECT-VERSION.SHA256SUMS, and its .sig, each whether it is attached (UNSIGNED when the .sig is not), "
                                "and the project's own after-steps: the ones release finish recorded, else the optional answer release.after_steps ({version} replaced). Each is shown "
                                "as '[done] NAME (WHO, TIME, evidence: TEXT)' or '[pending] NAME (WHO): COMMAND', the done ones first and the pending ones last; a pending step of the owner reads "
                                "'waits for the owner: run COMMAND', and a step that needs evidence says so. qargi release step marks one done; the list is kept in a file under the state directory.")),
@@ -1193,7 +1196,7 @@ COMMANDS = {
                                  "When the answer release.tag_sign is true the owner signs the tag, and finish runs in two parts under one lock per release, with the state recorded under the state's "
                                  "intent directory (prepared, signed, push-attempted, completed). The first part (its plan says so; the cut's approval covers it) builds the two merges and holds them under "
                                  "refs/qargi/pending/VERSION/, moves no branch, makes no tag, pushes nothing and exits 4: the finish awaits the owner's signature "
-                                 "(qargi release sign-tag VERSION --key FILE). Run again then, finish prints the plan of the push with its own token, which binds the project, the version, "
+                                 "(qargi release sign-tag VERSION --key FILE at the owner's terminal, or --request and then --signature FILE for a signature made on the owner's signing machine). Run again then, finish prints the plan of the push with its own token, which binds the project, the version, "
                                  "the old and new ids of master, the second target and the tag ref, the exact signed tag object (verified again by its id against the owner's signers), the push "
                                  "addresses, the key's fingerprint, the signers file, --keep and --ignore-checks; the token of the first part and the cut's token are refused (plan-stale, "
                                  "cut-not-covering), so the push of a signed tag always takes the owner's words. Before the push it checks again the branch head, the pull request's checks, "
@@ -1203,9 +1206,23 @@ COMMANDS = {
                                  "When what the preparation was built from moved, the plan gives the preparation up: it deletes the pending refs and the tag ref it made, each by its id, and never a tag "
                                  "it did not make (a tag of that name that is not the signed one refuses, tag-foreign). Origin with more than one push address is refused (push-dest-multiple). "
                                  "With no origin the second part moves master and the second target here, under its own plan. With release.tag_sign false or unset, finish works as above in one step.")),
-            "sign-tag": verb("Sign the release tag of a prepared finish with your own key, on your own terminal", [("VERSION", "none")],
-                             [PROJECT_OPT, HOTFIX_OPT, opt("--key", "your signing key: an ssh private key file, or the handle of a security key (sk); a full path", "FILE")],
-                             desc=("For a project whose answer release.tag_sign is true (otherwise this exits 2 and nothing changes), after release finish VERSION prepared the finish "
+            "sign-tag": verb("Sign the release tag of a prepared finish with your own key, on your own terminal or on your signing machine", [("VERSION", "none")],
+                             [PROJECT_OPT, HOTFIX_OPT, opt("--key", "your signing key: an ssh private key file, or the handle of a security key (sk); a full path. Signs here, at your terminal; not with --request or --signature", "FILE", "file"),
+                              opt("--request", "write the request for a signature made elsewhere: the payload (the tag object without its signature) and its request file under the state directory (sign-requests/PROJECT-VERSION-tag/); nothing is signed and no ref moves; with no key and no terminal"),
+                              opt("--renew", "with --request: make a new request even though the open one has not expired (its payload has a later tagger time, so a signature of the old one fits nothing)"),
+                              opt("--signature", "take in the signature of the open request, made on your signing machine (ssh-keygen -Y sign -n git over the payload file): the .sig file", "FILE", "file")],
+                             desc=("There are three ways to give the signature, and one of --key, --request and --signature is needed (they exclude each other, exit 2). --key signs at this terminal, "
+                                   "as described below. --request is for an owner whose key is on another machine: it makes the checks --key makes, then writes the payload PROJECT-VERSION.tag "
+                                   "(exactly the tag object without its signature) and beside it the request PROJECT-VERSION.tag.request in a directory of mode 0700 under the state directory, "
+                                   "and records it in the prepared finish; the state stays prepared, no ref moves and nothing is signed. Run again while the request is open (72 hours) it shows the same bytes; "
+                                   "--renew, or a request past its expiry, makes a new one. On the signing machine ssh-keygen -Y sign -n git PROJECT-VERSION.tag writes PROJECT-VERSION.tag.sig. "
+                                   "--signature FILE takes that file in: the finish has an open request (sign-request-none, sign-request-expired), nothing moved since it was made (sign-request-stale), "
+                                   "the payload rebuilt from the record is the one requested (sign-request-mismatch) and the signature verifies against the owner signers file as it is now (a security key's "
+                                   "touch and PIN flags are checked in the signature); it then goes the way --key goes, with the payload and the signature as the tag object. The same file again "
+                                   "verifies and changes nothing; another one, or the finish past the signature, is sign-request-used. --request and --signature need no terminal. "
+                                   "With the owner answer owner.signing set to request, --key is refused (sign-on-host-off, exit 1, before the key is touched) and only --request and --signature sign the tag. "
+                                   "Under it the hints name only --request, then --signature FILE. "
+                                   "For a project whose answer release.tag_sign is true (otherwise this exits 2 and nothing changes), after release finish VERSION prepared the finish "
                                    "(the merges held under refs/qargi/pending/VERSION/). Before it signs it shows the project, the version, the full id of the commit the tag names "
                                    "(the master merge), the two merges and where the push goes; then it signs the annotated tag object VERSION in the git namespace with your key, "
                                    "attached to your terminal (a security key asks for its touch and PIN there; the passphrase of a file key never passes through qargi), "
@@ -1213,9 +1230,12 @@ COMMANDS = {
                                    "the tag ref create-only. It moves no branch and pushes nothing: release finish VERSION then shows the plan of the push, with its own token. "
                                    "Run again on a signed finish it verifies the tag again and makes a tag ref a cut-off run had not made. Refused: a tag of that name that is not "
                                    "the signed one (tag-foreign; it is left as it is), a preparation whose inputs moved, a finish that is not prepared, a key that is not the owner's "
-                                   "or not allowed by the signers, stdin that is no terminal and a qargi run from a checkout rather than the installed tool (code sign-checkout); "
-                                   "refused (exit 2) in a member run and when QARGI_NESTED or QARGI_ACTOR is set. Nothing is signed or recorded when it is refused."),
-                             examples=["qargi release sign-tag 0.4.0 --key ~/.ssh/id_ed25519_sk", "qargi release sign-tag 0.4.1 --hotfix --key /path/to/key"]),
+                                   "or not allowed by the signers, stdin that is no terminal (--key) and a qargi run from a checkout rather than the installed tool (code sign-checkout); "
+                                   "refused (exit 2) in a member run and when QARGI_NESTED or QARGI_ACTOR is set: the lead or the owner runs the three forms, never a member. "
+                                   "Nothing is signed or recorded when it is refused. release status says whether a request is open or expired; giving the preparation up, or completing the finish, "
+                                   "removes the request directory."),
+                             examples=["qargi release sign-tag 0.4.0 --key ~/.ssh/id_ed25519_sk", "qargi release sign-tag 0.4.1 --hotfix --key /path/to/key",
+                                       "qargi release sign-tag 0.4.0 --request", "qargi release sign-tag 0.4.0 --request --renew", "qargi release sign-tag 0.4.0 --signature acme-0.4.0.tag.sig"]),
             "step": verb("Mark an after-release step of VERSION done, with the evidence", [("VERSION", "none"), ("NAME", "none")],
                          [PROJECT_OPT, opt("--evidence", "what shows the step was done, one line (a line to quote); required when the step's answer has an evidence", "TEXT"),
                           opt("--again", "record a step that is marked done already once more")],
@@ -1230,31 +1250,47 @@ COMMANDS = {
                            desc=("Makes a clean detached worktree of the tag VERSION under the state directory (release-assets/PROJECT-VERSION), runs the answer release.assets_command in it "
                                  "(a command line, run by bash -c, or a list of words with {version} replaced and no shell; QARGI_RELEASE_VERSION is set) and records the worktree, so the "
                                  "repository's own checkout is never touched. It prints where the files are and the next command: qargi release sign VERSION when release.sign is set, "
-                                 "else qargi release publish VERSION. release sign and release publish then take the files from the worktree: release.sign.files, release.assets "
-                                 "and relative --asset or --asset-dir names are looked up there. " + RELEASE_TAG_OWNER_NOTE + "Refused when release.assets_command is not set, when the tag is missing, when the "
+                                 "else qargi release publish VERSION. release sign and release publish then take the files from the worktree: release.assets "
+                                 "and relative --asset or --asset-dir names are looked up there, and the checksum list of release sign, PROJECT-VERSION.SHA256SUMS, with its .sig, is written there. " + RELEASE_TAG_OWNER_NOTE + "Refused when release.assets_command is not set, when the tag is missing, when the "
                                  "worktree exists already (--recreate removes it and builds again; its files may be signed) and in a member run or when QARGI_NESTED is set (exit 2). "
                                  "A command that fails leaves the worktree for you to look at and records nothing. It changes no branch and needs no plan token: it runs the command "
                                  "the lead put in the answers."),
                            examples=["qargi release assets 0.2.3", "qargi release assets 0.2.3 --recreate"]),
-            "sign": verb("Sign the release files from the tag with your own key, on your own terminal, and record that they verify", [("VERSION", "none")], [PROJECT_OPT],
-                         desc=("Signing is optional and off by default: it applies only to a project whose answers hold release.sign (otherwise this exits 2 and nothing else changes). "
+            "sign": verb("Sign the release files as one checksum list, with your own key at your terminal or on your signing machine, and record that they verify", [("VERSION", "none")],
+                         [PROJECT_OPT,
+                          opt("--request", "write the request for a signature made elsewhere: the list PROJECT-VERSION.SHA256SUMS and its request file under the state directory (sign-requests/PROJECT-VERSION-files/); nothing is signed or written beside the release files; no key and no terminal"),
+                          opt("--signature", "take in the signature of the open request, made on your signing machine (ssh-keygen -Y sign -n qargi-release-file/1 over the list): the .sig file", "FILE", "file")],
+                         desc=("Signing is optional and off by default: it applies only to a project whose answers hold release.sign (otherwise this exits 2 and nothing else changes), and release.sign needs release.assets. "
+                               "What is signed is one file, the checksum list PROJECT-VERSION.SHA256SUMS: six header lines (# qargi-release-files/1, then # project, # version, # tag with the tag object's id, # commit and # created), "
+                               "then 'SHA256  NAME' for every file of release.assets, sorted by name, so sha256sum -c passes on it. The list covers every file release publish uploads and is itself published, with its .sig. "
+                               "It is written beside the release files (in the release asset worktree of qargi release assets, else the repository) with PROJECT-VERSION.SHA256SUMS.sig. "
                                "Run it in your terminal, in the project's repository checked out at the tag (git checkout --detach VERSION, with the release files built from it), or after qargi release assets VERSION, "
-                               "which builds them in a worktree of the tag that sign then uses in place of the repository (the files are signed, verified and recorded there): "
-                               "after finish, before publish. " + RELEASE_TAG_OWNER_NOTE + "Each file of the answer release.sign.files is signed with the owner's key by the owner signing helper (lib/owner_sig.py), as release sign-tag signs the tag: "
+                               "which builds them in a worktree of the tag that sign then uses in place of the repository (the files are listed, signed, verified and recorded there): "
+                               "after finish, before publish; the tag must be an annotated tag. " + RELEASE_TAG_OWNER_NOTE +
+                               "With no option the list is signed here with the owner's key by the owner signing helper (lib/owner_sig.py), as release sign-tag signs the tag: "
                                "only from the installed copy of qargi, with ssh-keygen from a fixed system path (never PATH), in an environment built from nothing (no ssh agent, askpass program or security key provider), "
-                               "in the fixed namespace qargi-release-file/1 (no answer names it, so a file signature is never valid as a tag, a grant or a check record), by owner.principal: "
+                               "in the fixed namespace qargi-release-file/1 (no answer names it, so a list signature is never valid as a tag, a grant or a check record), by owner.principal: "
                                "release.sign.key must be a key the owner signers file lists for that principal and namespace (a security key, which asks for its touch and PIN, or a passphrase-encrypted "
                                "software key kept outside every repository, run and qargi directory; owner.application names the security key's application). Each file is read once: "
-                               "what is signed is shown first (the file, its size and sha256, the project, the version and the tag's commit), the bytes shown are the bytes signed and verified, "
-                               "and FILE.sig is written whole; ssh-keygen asks on your terminal, so the passphrase or PIN never passes through qargi, a log or an agent. A key that is not listed, a "
-                               "member run, a checkout or no terminal is refused ('the owner signature is refused [CODE]') and nothing is recorded as signed. Then release.sign.verify_command (a list of words, no shell) "
+                               "what is signed is shown first (the list, with the size and sha256 of every file, the project, the version and the tag's commit), the bytes shown are the bytes signed and verified, "
+                               "and the .sig is written whole; ssh-keygen asks on your terminal, so the passphrase or PIN never passes through qargi, a log or an agent. A key that is not listed, a "
+                               "member run, a checkout or no terminal is refused ('the owner signature is refused [CODE]') and nothing is recorded as signed. "
+                               "--request is for an owner whose key is on another machine: it makes the checks, lists the files and writes the payload (the list) and its request file "
+                               "PROJECT-VERSION.SHA256SUMS.request (kind release-files) in a directory of mode 0700 under the state directory, and records the request; nothing is signed and nothing is written beside the release files. "
+                               "Run again while the request is open (72 hours) and the files are as listed it shows the same bytes. On the signing machine ssh-keygen -Y sign -n qargi-release-file/1 PROJECT-VERSION.SHA256SUMS writes the .sig. "
+                               "--signature FILE takes it in: the request is open (sign-request-none, sign-request-expired), was made for the tag object as it is now and every listed file is still what the list says "
+                               "(sign-request-stale, naming the file that changed), the list rebuilt from the record is the one requested (sign-request-mismatch) and the signature verifies against the owner signers file as it is now; "
+                               "the list and its .sig are then written beside the release files and recorded as if signed here. The same file again verifies and changes nothing; another one is sign-request-used. "
+                               "--request and --signature exclude each other (exit 2) and need no terminal. With the owner answer owner.signing set to request, signing here with release.sign.key (no option) "
+                               "is refused (sign-on-host-off, exit 1, before the key or the terminal is looked at) and only --request and --signature sign the list, and the hints name only --request, then --signature FILE. Then release.sign.verify_command (a list of words, no shell) "
                                "runs after the signing has ended, confined: an environment built from nothing and a private HOME, stdin /dev/null, no terminal (its output is shown through a pipe), "
                                "and where the host has bwrap also a new /dev with only the standard nodes (no security key), no network, an empty home directory, /tmp and /run, the key file hidden and "
-                               "the signed files read-only; without bwrap it says that the command can still reach this user's files and the device nodes. The result, the tag's commit, the hash of every signed file and signature "
-                               "(those that were signed: a file that changed between signing and recording is sign-failed) and the owner key's fingerprint are recorded under the state's release directory. "
-                               "Refused (exit 1) when stdin is no terminal, HEAD is not exactly the tag VERSION, on a branch other than master, or a tracked file is modified; "
-                               "refused (exit 2) in a member run, when QARGI_NESTED is set or when release.sign is not set. A member run cannot sign. The answers: release.sign.key (the owner's private key file), "
-                               "release.sign.files (relative to the repository), optionally release.sign.verify_command, and owner.principal and owner.application.")),
+                               "the signed files read-only; without bwrap it says that the command can still reach this user's files and the device nodes. The result, the tag object and commit, the hash of the list and its signature, "
+                               "the files it lists and the owner key's fingerprint are recorded under the state's release directory (a list that changed between signing and recording is sign-failed). "
+                               "Refused (exit 1) when stdin is no terminal (without an option), HEAD is not exactly the tag VERSION, on a branch other than master, or a tracked file is modified; "
+                               "refused (exit 2) in a member run, when QARGI_NESTED is set or when release.sign is not set. The lead or the owner runs it, never a member. The answers: release.assets, "
+                               "release.sign.key (the owner's private key file; only to sign on this host), optionally release.sign.verify_command, and owner.principal and owner.application."),
+                         examples=["qargi release sign 0.4.0", "qargi release sign 0.4.0 --request", "qargi release sign 0.4.0 --signature acme-0.4.0.SHA256SUMS.sig"]),
             "publish": verb("Create the GitHub release of an existing tag, with its changelog section (or a notes file) as the notes and the assets attached", [("VERSION", "none")],
                             [PROJECT_OPT, PLAN, APPROVED,
                              opt("--asset", "attach this file to the release; repeat for several, on top of the answer release.assets. A relative name is taken in the release asset worktree (qargi release assets) when there is one, else in the repository; a full path must lie in a worktree of the repository", "FILE"),
@@ -1267,8 +1303,9 @@ COMMANDS = {
                                   "of qargi release assets, the repository or another worktree of it (a symbolic link that leaves them, a path with a .git component and two files of one base name are refused), attached by the same call that creates the release. "
                                   "Each asset is read once into a private snapshot (a directory of mode 0700 under the state directory, removed when the verb ends): the sha256 the plan shows, the checks and the files gh uploads are those copies, so a file that changes after it was read is not what is uploaded. "
                                   "It refuses when GitHub has the release already, when the tag is missing, when the notes are empty, and, when the answer release.sign is set, until "
-                                  "qargi release sign recorded an ok for VERSION and none of the signed files or signatures changed since (without release.sign, which is the default, there is no such wait); --verify-tag makes gh refuse a tag that is not on origin. "
-                                  "With release.sign, an asset named as a signed file or its .sig must be that file or signature as signed, and when a signed file is a checksum manifest (sha256sum lines) every other asset must be listed in it with its name and sha256, or the plan refuses. "
+                                  "qargi release sign recorded an ok for VERSION and neither the signed checksum list nor its .sig changed since (without release.sign, which is the default, there is no such wait); --verify-tag makes gh refuse a tag that is not on origin. "
+                                  "With release.sign, the list PROJECT-VERSION.SHA256SUMS and its .sig are attached too, as signed (an asset of that name must be that file), and every other asset must be in the list with its name and sha256, "
+                                  "or the plan refuses (a list made for another tag object is refused too: sign again). "
                                   + RELEASE_TAG_OWNER_NOTE + "Publish then also asks the publication repository (repo.url, gh api repos/OWNER/REPO/git/ref/tags/VERSION) which object its tag is: another object refuses the plan (tag-foreign), no tag refuses it, "
                                   "and a question not answered is said in the plan and refuses the apply. The plan shows the tag object and the token covers its id; after the release is created the apply asks again, "
                                   "says so when the tag there changed meanwhile (the release may be of another tag), and else adds its verification to the owner receipt (receipts.publish). "

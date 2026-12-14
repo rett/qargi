@@ -129,7 +129,7 @@ full | par | 300 | 24 | bash tests/test_release_after_steps.sh | lib/release*.sh
 full | par | 300 | 30 | bash tests/test_release_assets.sh | lib/release*.sh lib/release*.py
 # The whole-suite run at 66b0c75e stopped it at its 300s limit after the site cases of release 0.3.14 were added; alone on an idle machine it passed in 318s (122s in a whole run before them): budget ceil(318 * 1.1) = 350s, the timeout 900s for the contention of a whole run.
 full | par | 1400 | 350 | bash tests/test_release_site.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
-full | par | 300 | 44 | python3 tests/test_home.py | install.sh lib/install_record.py lib/guard.py
+full | par | 300 | 44 | python3 tests/test_home.py | install.sh lib/install_record.py lib/guard.py bin/*
 full | par | 300 | 64 | bash tests/test_install.sh | install.sh bin/qargi lib/install_record.py lib/guard.py lib/provider.py
 full | par | 600 | 59 | bash tests/test_install_runtimes.sh | install.sh lib/install_record.py
 fast | par | 300 | 2 | python3 tests/test_install_record.py | lib/install_record.py
@@ -247,6 +247,10 @@ fast | par | 300 | 5 | python3 tests/test_owner_sign.py | lib/owner_sig.py tests
 fast | par | 300 | 4 | python3 tests/test_owner_object.py | lib/owner_sig.py tests/owner_sig_harness.py tests/conformance/check-record/skforge.py
 # The read-only owner signers status (qargi owner signers status): the location, the protection, the hash and the verdict of each line, with and without a project's owner answers.
 fast | par | 300 | 3 | python3 tests/test_owner_signers_status.py | lib/owner_sig.py lib/commands.py lib/doctor.py bin/qargi tests/owner_sig_harness.py tests/fixtures/owner-sig/*
+# The owner's checker of a signature request (bin/qargi-sign-check: check, sign, inspect) against scratch bare remotes, sha1 and sha256, the fixed
+# vectors' flags, a stand-in software key whose signature lib/owner_sig.py accept() takes in, and its stdlib-only and line-limit lint: 13.9s on this
+# host at load 7.5 (not the reference machine); budget ceil(13.9 * 1.10) = 16s.
+fast | par | 300 | 16 | python3 tests/test_sign_check.py | bin/qargi-sign-check lib/owner_sig.py tests/owner_sig_harness.py tests/fixtures/owner-sig/*
 # Owner answers (lib/gated_answers.py OWNER_ANSWERS): owner.principal, owner.application, owner.grant_application, release.tag_sign and grants.*
 # validated, and every change of their meaning gated at leaf, parent and whole-file writes, also when nothing was stored: 87s as its builder
 # measured; budget 90s.

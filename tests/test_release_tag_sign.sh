@@ -5,7 +5,10 @@
 # preparation token and the cut's are refused), rechecks everything and makes the one atomic push of the three refs. Covered: a duplicate finish and
 # sign-tag, the live owner context refusing a checkout run, a member or nested call, a foreign tag, changed pull-request checks across the pause, a lost
 # answer of the push, a death between a record and its ref and after the push, an uncertain push, two push addresses, stale inputs and their plan, the
-# cut, a hotfix, no origin. After the finish: release status at each state, and publish, assets and site, which take the tag by its object id (the
+# cut, a hotfix, no origin. Signed on the owner's signing machine from a request (sign-tag --request, then --signature FILE): the request moves nothing and is
+# the same bytes when written again; the payload file alone, signed by ssh-keygen -Y sign in another directory, makes the signed tag object byte for byte; an
+# expired request or one whose tagger time is over 72 hours old, none, a used one, stale inputs (release head, master, a pending ref), a record altered since the request, the signature of a renewed
+# request's predecessor and an sk signature without the PIN flag (tests/conformance/check-record/skforge.py) are refused; finish pushes as before. After the finish: release status at each state, and publish, assets and site, which take the tag by its object id (the
 # owner's signed tag, verified now; the object the owner receipt records; for publish the same object at the publication repository, asked before and
 # after the release is created). Offline: a bare repository is the origin, gh is a fake (its api answers the tag of the origin, or $T/pubtag). The owner's key is a software test key; the owner's terminal, key
 # tool and trust are injected by function argument (tests/owner_sig_harness.py): a python3 first on PATH runs lib/release_sign.py's sign-tag and
@@ -90,11 +93,11 @@ ctx = H.context(keygen=standin.path, out=sys.stderr)
 trust = {"root": os.path.join(T, "root"), "home": os.path.join(T, "root", "qargi-home"), "root_uid": os.geteuid()}
 sys.exit(release_sign.main(sys.argv[3:], trust=trust, sign_context=ctx))
 PY
-# the python3 of the verbs: release_sign.py sign-tag and verify-tag go to the driver unless $T/live exists (then the live owner context answers)
+# the python3 of the verbs: release_sign.py sign-tag, verify-tag and tag-accept go to the driver unless $T/live exists (then the live owner context answers)
 cat > "$T/bin/python3" <<P
 #!/bin/sh
 if [ ! -e "$T/live" ] && [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ]; then
-  case "\${3:-}" in sign-tag|verify-tag) exec "$PYREAL" -I "$T/driver.py" "\$@";; esac
+  case "\${3:-}" in sign-tag|verify-tag|tag-accept) exec "$PYREAL" -I "$T/driver.py" "\$@";; esac
 fi
 exec "$PYREAL" "\$@"
 P
@@ -338,9 +341,18 @@ prepare 0.5.0 && sign 0.5.0 >/dev/null 2>&1 && resume 0.5.0 >/dev/null 2>&1 && [
 
 # --- under the approved cut: the preparation runs under it, the push of the signed tag does not
 commit_on develop dev-f.txt; REL verify 0.6.0 >/dev/null 2>&1
+cp "$T/c/projects/app.json" "$T/app.pre"; jq '.owner.signing = "request"' "$T/app.pre" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"
+out=$(REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes 2>&1); cp "$T/app.pre" "$T/c/projects/app.json"
+grep -q "the owner then signs the tag on their signing machine (qargi release sign-tag 0.6.0 --request, then --signature FILE), and the push of the signed tag" <<<"$out" && ! grep -q -- "--key" <<<"$out" \
+  && ok "the plan of the cut names only --request then --signature FILE with owner.signing request" || no "cut plan hint under request: $out"
 out=$(REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes 2>&1); ct=$(tok <<<"$out")
 grep -q "release.tag_sign: the cut's approval covers finish up to its preparation" <<<"$out" && ok "the plan of the cut says it covers the preparation, not the push of the signed tag" || no "cut plan: $out"
 REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes --plan "$ct" --approved "ship it" >/dev/null 2>&1; REL start 0.6.0 --plan "$ct" >/dev/null 2>&1; REL push 0.6.0 --plan "$ct" >/dev/null 2>&1
+cp "$T/c/projects/app.json" "$T/app.pre"; jq '.owner.signing = "request"' "$T/app.pre" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"
+out=$(REL finish 0.6.0 2>&1); cp "$T/app.pre" "$T/c/projects/app.json"; out2=$(REL finish 0.6.0 2>&1)
+grep -q "the owner signs the tag on their signing machine (qargi release sign-tag 0.6.0 --request, then --signature FILE), and finish then shows the plan of the push" <<<"$out" && ! grep -q -- "--key" <<<"$out" \
+  && grep -q "the owner signs the tag at their own terminal (qargi release sign-tag 0.6.0 --key FILE), and finish then shows the plan of the push" <<<"$out2" \
+  && ok "the plan of finish names only --request then --signature FILE with owner.signing request, and --key FILE without it" || no "finish plan hint: $out / $out2"
 out=$(REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 4 ] && [ "$(state release-0.6.0)" = prepared ] && ok "finish under the cut prepares (exit 4)" || no "finish under the cut: rc=$rc $out"
 sign 0.6.0 >/dev/null 2>&1
@@ -360,6 +372,151 @@ out=$(sign 0.6.1 --hotfix 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(state hotfix-0.6.1)" = signed ] && ok "sign-tag --hotfix signs it" || no "hotfix sign: rc=$rc $out"
 out=$(resume 0.6.1 --hotfix 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$O" "refs/tags/0.6.1^{commit}")" = "$(rev "$R" master)" ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" master)" ] && [ ! -e "$(rec hotfix-0.6.1)" ] && ok "and finish --hotfix pushes it; develop takes the tagged master commit" || no "hotfix push: rc=$rc $out"
+
+# --- signed on the owner's signing machine, from a request: --request writes the payload and the request file and moves nothing; the owner signs the payload
+# file alone with ssh-keygen -Y sign, in another directory, with no qargi code; --signature takes that signature in and makes the same signed transition as --key
+LAPTOP=$T/laptop; mkdir -p "$LAPTOP"
+lsign() { # FILE [NAME] -> the path of the .sig the laptop made: a copy of FILE (as NAME) signed there with the owner's test key, as a person runs it (no agent)
+  local f=$LAPTOP/${2:-$(basename "$1")}; cp "$1" "$f"; rm -f "$f.sig"
+  env -i PATH=/usr/bin:/bin HOME="$LAPTOP" LANG=C ssh-keygen -q -Y sign -f "$T/keys/owner.plain" -n git "$f" >/dev/null 2>&1 && printf '%s\n' "$f.sig"
+}
+snap() { # VERSION -> every ref here and at origin, HEAD, and the record of the finish without its request
+  git -C "$R" for-each-ref --format='%(refname) %(objectname)'; git -C "$O" for-each-ref --format='%(refname) %(objectname)'; git -C "$R" rev-parse HEAD
+  jq -S 'del(.request)' "$(rec "release-$1")"
+}
+SIG() { REL sign-tag "$1" --signature "$2"; }
+nosign() { [ "$(state release-0.6.5)" = prepared ] && [ "$(rev "$R" refs/tags/0.6.5)" = none ] && [ "$(rev "$O" refs/tags/0.6.5)" = none ] && [ "$(rev "$R" master)" = "$m0" ]; }
+commit_on develop dev-r.txt; REL verify 0.6.5 >/dev/null 2>&1; rstart 0.6.5 --date 2026-01-07 --allow-empty-notes && rpush 0.6.5 && prepare 0.6.5 || no "(setup) prepare 0.6.5"
+RD=$T/s/sign-requests/app-0.6.5-tag; PF=$RD/app-0.6.5.tag
+m0=$(rev "$R" master); h=$(rev "$R" release/0.6.5); nm=$(jq -r '.refs[0].new' "$(rec release-0.6.5)"); ns=$(jq -r '.refs[1].new' "$(rec release-0.6.5)")
+out=$(REL sign-tag 0.6.5 --key "$T/keys/owner" --request 2>&1); rc=$?; o2=$(REL sign-tag 0.6.5 --request --signature "$T/x.sig" 2>&1); rc2=$?
+o3=$(REL sign-tag 0.6.5 --renew 2>&1); rc3=$?; o4=$(REL finish 0.6.5 --request 2>&1); rc4=$?
+[ $rc = 2 ] && [ $rc2 = 2 ] && grep -q "exclude each other" <<<"$out$o2" && [ $rc3 = 2 ] && grep -q -- "--renew belongs to --request" <<<"$o3" && [ $rc4 = 2 ] && grep -q "belong to release sign-tag" <<<"$o4" \
+  && nosign && [ "$(jq -r '.request // "none"' "$(rec release-0.6.5)")" = none ] && ok "--key, --request and --signature exclude each other, --renew needs --request, and they belong to sign-tag (exit 2)" || no "usage: $rc $rc2 $rc3 $rc4 $out $o2 $o3 $o4"
+printf 'not a signature\n' > "$T/x.sig"; out=$(SIG 0.6.5 "$T/x.sig" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "refused \\[sign-request-none\\]" <<<"$out" && nosign && ok "--signature with no request: sign-request-none, nothing signed" || no "no request: rc=$rc $out"
+before=$(snap 0.6.5)
+out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?; psha=$(jq -r '.request.payload_sha256' "$(rec release-0.6.5)"); tagger=$(jq -r '.request.tagger' "$(rec release-0.6.5)")
+[ $rc = 0 ] && [ "$(snap 0.6.5)" = "$before" ] && nosign && [ -f "$PF" ] && [ "$(stat -c %a "$RD")" = 700 ] && [ "$(stat -c %a "$PF")" = 600 ] && [ "$(stat -c %a "$PF.request")" = 600 ] \
+  && [ "$(sha256sum < "$PF" | cut -c1-64)" = "$psha" ] && [ "$(cat "$PF")" = "$(printf 'object %s\ntype commit\ntag 0.6.5\ntagger %s\n\n0.6.5' "$nm" "$tagger")" ] && [ "$(tail -c1 "$PF" | od -An -c | tr -d ' ')" = '\n' ] \
+  && grep -q "^the signature request of the tag 0.6.5 of app is written: $RD$" <<<"$out" && grep -q "payload .* sha256 $psha" <<<"$out" && grep -q "^    target $nm (the master merge commit)$" <<<"$out" \
+  && grep -q "next: qargi release sign-tag 0.6.5 --signature FILE" <<<"$out" && [ "$(jq -r '.request.dir + " " + .request.kind + " " + .state' "$(rec release-0.6.5)")" = "$RD release-tag prepared" ] \
+  && ok "--request writes the payload (the tag object without its signature) and the request in a directory of mode 0700, records them, and moves no ref: every ref and the record compared" || no "request: rc=$rc $out"
+[ "$(cut -d' ' -f1 "$PF.request" | paste -sd' ')" = "qargi-sign-request/1 kind project release-kind version namespace principal application requires payload-file payload-sha256 object-format target target-commit master-before release-branch release-head second-branch second-before second-merge push-to created expires" ] \
+  && grep -qx "kind release-tag" "$PF.request" && grep -qx "principal owner@test.invalid" "$PF.request" && grep -qx "payload-sha256 $psha" "$PF.request" && grep -qx "target $nm" "$PF.request" \
+  && grep -qx "master-before $m0" "$PF.request" && grep -qx "release-head $h" "$PF.request" && grep -qx "second-merge $ns" "$PF.request" && grep -qx "push-to $O" "$PF.request" \
+  && [ "$(awk '$1 == "target-commit" {print $2}' "$PF.request" | base64 -d | git hash-object -t commit --stdin)" = "$nm" ] \
+  && ok "the request file: every line in its order, the merge commit's raw bytes that hash to the target, the parents and the push address" || no "request file: $(cat "$PF.request")"
+# the request as the owner's checker reads it (bin/qargi-sign-check, as the owner runs it with the remote's URL): the project, the release branch of the
+# version, the tagger and every other line are within its rules, and the commit is the mechanical merge of the remote's master and release head
+out=$("$PYREAL" -I "$TOOL/bin/qargi-sign-check" check "$RD" --remote "$O" 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "^PASS: payload sha256 $psha" <<<"$out" && grep -q "identical to the release head of release/0.6.5 (the tree the pull request's checks ran on)" <<<"$out" \
+  && ok "bin/qargi-sign-check passes the request --request wrote, against the origin" || no "the checker on the request: rc=$rc $out"
+cp "$PF" "$T/pf.1"; cp "$PF.request" "$T/pfr.1"
+# the record's project names the payload file: one that is not a project name as the checker reads it is refused before any file is written
+cp "$(rec release-0.6.5)" "$T/rec.proj"
+for bad in ../app app/x -app; do
+  jq --arg p "$bad" '.project = $p' "$T/rec.proj" > "$(rec release-0.6.5)"
+  out=$(REL sign-tag 0.6.5 --request --renew 2>&1); rc=$?; cp "$T/rec.proj" "$(rec release-0.6.5)"
+  [ $rc = 1 ] && grep -q "holds the project '$bad', which is not a project name" <<<"$out" && [ ! -e "$T/s/sign-requests/app-0.6.5.tag" ] \
+    && [ -z "$(find "$T/s/sign-requests" -name '*0.6.5.tag*' ! -path "$RD/*")" ] && cmp -s "$PF" "$T/pf.1" && cmp -s "$PF.request" "$T/pfr.1" \
+    && ok "a record whose project is $bad: --request is refused, and no payload file is named after it" || no "record project $bad: rc=$rc $out"
+done
+out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?
+[ $rc = 0 ] && cmp -s "$PF" "$T/pf.1" && cmp -s "$PF.request" "$T/pfr.1" && [ "$(jq -r '.request.tagger' "$(rec release-0.6.5)")" = "$tagger" ] && grep -q "is open already, shown again as it was written" <<<"$out" && [ "$(snap 0.6.5)" = "$before" ] \
+  && ok "--request again gives the identical bytes (the tagger read once) and moves nothing" || no "request twice: rc=$rc $out"
+out=$(REL status 0.6.5 2>&1)
+grep -q "^tag_sign: prepared; a signature request is open (payload sha256 $psha, expires 20.*): $RD" <<<"$out" && ok "status: prepared, and the request is open" || no "status with a request: $out"
+# a signature that lacks the PIN flag (an sk key forged with touch only) is refused from its own bytes
+FORGE=$TOOL/tests/conformance/check-record/skforge.py; sg=$T/root/qargi-home/owner_signers; cp -p "$sg" "$T/signers.r"
+printf 'owner@test.invalid namespaces="git" %s\n' "$("$PYREAL" -I "$FORGE" pub sk-ed25519 ssh:app-owner)" >> "$sg"
+"$PYREAL" -I "$FORGE" sign sk-ed25519 ssh:app-owner git 0x01 9 < "$PF" > "$T/touch-only.sig"
+out=$(SIG 0.6.5 "$T/touch-only.sig" 2>&1); rc=$?; cp -p "$T/signers.r" "$sg"
+[ $rc = 1 ] && grep -q "refused \\[sig-flags\\]" <<<"$out" && nosign && ok "an sk signature of the request with touch and no PIN: sig-flags, nothing signed" || no "sig-flags: rc=$rc $out"
+# the record altered, the request expired
+cp "$(rec release-0.6.5)" "$T/rec.kept"; old=$(lsign "$PF")
+jq --arg t "${tagger% * *} 1 +0000" '.request.tagger = $t' "$T/rec.kept" > "$(rec release-0.6.5)"
+out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; cp "$T/rec.kept" "$(rec release-0.6.5)"
+[ $rc = 1 ] && grep -q "refused \\[sign-request-mismatch\\]" <<<"$out" && nosign && ok "a record whose tagger was altered after the request: sign-request-mismatch, the good signature not used" || no "mismatch: rc=$rc $out"
+# the tagger time the owner signs bounds the signature's age, whatever the record's expiry says: a tagger time 73 hours old, with the record's payload
+# digest made to match it and its expiry still ahead, is refused before the signature is looked at
+t73="${tagger% * *} $(( $(date +%s) - 73 * 3600 )) +0000"; s73=$(printf 'object %s\ntype commit\ntag 0.6.5\ntagger %s\n\n0.6.5\n' "$nm" "$t73" | sha256sum | cut -c1-64)
+jq --arg t "$t73" --arg s "$s73" '.request.tagger = $t | .request.payload_sha256 = $s' "$T/rec.kept" > "$(rec release-0.6.5)"
+out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; cp "$T/rec.kept" "$(rec release-0.6.5)"
+[ $rc = 1 ] && grep -q "refused \\[sign-request-expired\\]: the tagger time of the tag, .*, is over 72 hours ago" <<<"$out" && grep -q -- "--request --renew writes a new request" <<<"$out" && nosign \
+  && ok "a tagger time over 72 hours old: sign-request-expired, though the record's expiry is ahead" || no "old tagger: rc=$rc $out"
+jq '.request.expires = "2001-01-01T00:00:00Z"' "$T/rec.kept" > "$(rec release-0.6.5)"
+out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; o2=$(REL status 0.6.5 2>&1)
+[ $rc = 1 ] && grep -q "refused \\[sign-request-expired\\]" <<<"$out" && nosign && grep -q "^tag_sign: prepared; the signature request expired at 2001-01-01T00:00:00Z" <<<"$o2" \
+  && ok "an expired request: sign-request-expired, and status says it expired" || no "expired: rc=$rc $out / $o2"
+out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?; t2=$(jq -r '.request.tagger' "$(rec release-0.6.5)")
+[ $rc = 0 ] && grep -q "is written: $RD" <<<"$out" && [ "$t2" != "$tagger" ] && [ "${t2% * *}" = "${tagger% * *}" ] && ! cmp -s "$PF" "$T/pf.1" \
+  && ok "an expired request is replaced by --request without --renew (a later tagger time)" || no "replace expired: rc=$rc $out"
+cp "$T/rec.kept" "$(rec release-0.6.5)"; cp "$T/pf.1" "$PF"; cp "$T/pfr.1" "$PF.request"
+# what the preparation was made of moved: the release head, master, a pending ref
+commit_on release/0.6.5 late.txt
+out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; o2=$(REL sign-tag 0.6.5 --request 2>&1); rc2=$?; git -C "$R" update-ref refs/heads/release/0.6.5 "$h"
+[ $rc = 1 ] && grep -q "refused \\[sign-request-stale\\]" <<<"$out" && grep -q "release/0.6.5 is at .* not at the head" <<<"$out" && grep -q "the signature is not used" <<<"$out" && nosign \
+  && [ $rc2 = 1 ] && grep -q "No request was written" <<<"$o2" && cmp -s "$PF" "$T/pf.1" && ok "the release head moved: --signature is sign-request-stale, --request writes nothing" || no "stale head: rc=$rc $out / rc=$rc2 $o2"
+commit_on master late.txt
+out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; git -C "$R" update-ref refs/heads/master "$m0"
+[ $rc = 1 ] && grep -q "refused \\[sign-request-stale\\]" <<<"$out" && grep -q "master is at .* not at ${m0:0:12}" <<<"$out" && nosign && ok "master moved: sign-request-stale" || no "stale master: rc=$rc $out"
+git -C "$R" update-ref -d refs/qargi/pending/0.6.5/second
+out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; o2=$(REL sign-tag 0.6.5 --request 2>&1); rc2=$?
+[ $rc = 1 ] && grep -q "refused \\[sign-request-stale\\]" <<<"$out" && grep -q "refs/qargi/pending/0.6.5/second is missing" <<<"$out" && [ $rc2 = 1 ] && [ "$(rev "$R" refs/qargi/pending/0.6.5/second)" = none ] && nosign \
+  && ok "a pending ref removed: sign-request-stale, and neither --signature nor --request makes it again" || no "stale pending: rc=$rc $out / rc=$rc2 $o2"
+REL finish 0.6.5 >/dev/null 2>&1; rc=$?
+[ $rc = 4 ] && [ "$(rev "$R" refs/qargi/pending/0.6.5/second)" = "$ns" ] && ok "(setup) finish makes the pending ref again at the recorded id" || no "repair: rc=$rc"
+[ "$(snap 0.6.5)" = "$before" ] || no "(setup) the refs and the record are back as they were prepared"
+# renewed: the predecessor's signature fits nothing
+out=$(REL sign-tag 0.6.5 --request --renew 2>&1); rc=$?; t2=$(jq -r '.request.tagger' "$(rec release-0.6.5)"); p2=$(jq -r '.request.payload_sha256' "$(rec release-0.6.5)")
+[ $rc = 0 ] && [ "$t2" != "$tagger" ] && [ "$p2" != "$psha" ] && [ "$(sha256sum < "$PF" | cut -c1-64)" = "$p2" ] && [ "$(snap 0.6.5)" = "$before" ] && ok "--request --renew writes a new request, with a later tagger time, and moves nothing" || no "renew: rc=$rc $out"
+out=$(SIG 0.6.5 "$old" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "refused \\[sig-invalid\\]" <<<"$out" && grep -q "the signature is not of the open request (payload sha256 $p2" <<<"$out" && grep -q "was an older request signed" <<<"$out" && nosign \
+  && ok "the signature of the renewed request's predecessor: sig-invalid, with the request it is not of" || no "predecessor: rc=$rc $out"
+# owner.signing request: no key signs here (sign-on-host-off, exit 1, before the key file is looked at, so a key file that does not exist is refused the same way,
+# also in the live owner context); --request and --signature are not affected; the answer absent, --key signs as before (below, for 0.6.5 and every later release)
+ANS=$T/c/projects/app.json; cp "$ANS" "$T/app.kept"; bf=$(snap 0.6.5)
+jq '.owner.signing = "request"' "$T/app.kept" > "$T/a.tmp" && mv "$T/a.tmp" "$ANS"
+out=$(sign 0.6.5 2>&1); rc=$?; o2=$(REL sign-tag 0.6.5 --key "$T/keys/no-such-key" 2>&1); rc2=$?
+: > "$T/live"; o3=$(REL sign-tag 0.6.5 --key "$T/keys/owner" 2>&1); rc3=$?; rm -f "$T/live"
+[ $rc = 1 ] && [ $rc2 = 1 ] && [ $rc3 = 1 ] && [ "$(grep -c "refused \\[sign-on-host-off\\] release sign-tag does not sign with a key on this host: owner.signing is request" <<<"$out$o2$o3")" = 3 ] \
+  && grep -q -- "--request" <<<"$out" && grep -q -- "--signature FILE" <<<"$out" && grep -q '"code":"sign-on-host-off"' <<<"$out" && ! grep -q "refused \\[sig-" <<<"$out$o2$o3" && nosign && [ "$(snap 0.6.5)" = "$bf" ] \
+  && ok "owner.signing request: sign-tag --key is refused (sign-on-host-off, exit 1, naming --request and --signature FILE) before the key is looked at; nothing signed, nothing moved" || no "owner.signing request, --key: rc=$rc $out / rc=$rc2 $o2 / rc=$rc3 $o3"
+out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?; p3=$(jq -r '.request.payload_sha256' "$(rec release-0.6.5)")
+[ $rc = 0 ] && ! grep -q "sign-on-host-off" <<<"$out" && [ "$p3" = "$p2" ] && nosign && [ "$(snap 0.6.5)" = "$bf" ] \
+  && ok "owner.signing request: --request still shows the open request, the same bytes, and moves nothing" || no "owner.signing request, --request: rc=$rc $out"
+out=$(SIG 0.6.5 "$old" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "refused \\[sig-invalid\\]" <<<"$out" && ! grep -q "sign-on-host-off" <<<"$out" && nosign \
+  && ok "owner.signing request: --signature is judged as before (the predecessor's signature is sig-invalid, not sign-on-host-off)" || no "owner.signing request, --signature: rc=$rc $out"
+# owner.signing request: the hints offer no key that signs here, only --request then --signature FILE (finish awaiting, status, the usage error of sign-tag); with the answer absent
+# they offer --key FILE too (the checks at the start of the file)
+out=$(REL finish 0.6.5 2>&1); rc=$?; o2=$(REL status 0.6.5 2>&1); o3=$(REL sign-tag 0.6.5 2>&1); rc3=$?
+[ $rc = 4 ] && grep -q "awaits the owner's signature" <<<"$out" && grep -q "^next: the owner, signed on the owner's signing machine (owner.signing is request): qargi release sign-tag 0.6.5 --request, then --signature FILE; then qargi release finish 0.6.5" <<<"$out" \
+  && ! grep -q -- "--key" <<<"$out" && ok "owner.signing request: finish, awaiting the signature, names only --request then --signature FILE (no --key)" || no "awaiting hint under request: rc=$rc $out"
+grep -q "^tag_sign: prepared: the finish of 0.6.5 awaits the owner's signature" <<<"$o2" && grep -q "Next: the owner signs a request on their signing machine (qargi release sign-tag 0.6.5 --request, then --signature FILE)" <<<"$o2" \
+  && ! grep -q -- "--key" <<<"$o2" && ok "owner.signing request: status, prepared, names only --request then --signature FILE (no --key)" || no "status hint under request: $o2"
+[ $rc3 = 2 ] && grep -q "release sign-tag needs --request, to write the request the owner signs on their signing machine, then --signature FILE, to take that signature in (owner.signing is request" <<<"$o3" \
+  && ! grep -q -- "--key" <<<"$o3" && nosign && ok "owner.signing request: sign-tag without an option is a usage error that names only --request then --signature FILE (no --key)" || no "usage hint under request: rc=$rc3 $o3"
+# the owner signs the payload file alone, elsewhere; --signature makes the signed transition
+new=$(lsign "$PF" signed-on-laptop.tag)
+out=$(SIG 0.6.5 "$new" 2>&1); rc=$?; tg=$(rev "$R" refs/tags/0.6.5)
+[ $rc = 0 ] && grep -q "^signed: the tag 0.6.5 of app is the object $tg on $nm (ssh-ed25519 .*signed elsewhere), from the signed request (payload sha256 $p2), verified by its id" <<<"$out" \
+  && [ "$(state release-0.6.5)" = signed ] && [ "$(jq -r '.refs[2].new' "$(rec release-0.6.5)")" = "$tg" ] && [ -n "$(jq -r '.request.used_at // empty' "$(rec release-0.6.5)")" ] \
+  && cmp -s <(git -C "$R" cat-file tag "$tg") <(cat "$PF" "$new") && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$O" refs/tags/0.6.5)" = none ] \
+  && [ "$(jq -r '.receipts["sign-tag"] | .origin + " " + .payload_sha256 + " " + .object_id' "$T/s/release/app-0.6.5.owner.json")" = "request $p2 $tg" ] \
+  && grep -q '"verb":"release:sign-tag".*by request '"$p2" "$T/s/audit.log" \
+  && ok "--signature (with owner.signing request): signed, the tag object is the payload and the armour byte for byte, the receipt says request; nothing pushed or moved" || no "signature: rc=$rc $out"
+cp -p "$T/app.kept" "$ANS"     # owner.signing is absent again (the signature above was taken in with it set to request)
+out=$(SIG 0.6.5 "$new" 2>&1); rc=$?; o2=$(SIG 0.6.5 "$old" 2>&1); rc2=$?; o3=$(REL sign-tag 0.6.5 --request 2>&1); rc3=$?
+[ $rc = 0 ] && grep -q "is signed already: the object $tg, verified again" <<<"$out" && [ $rc2 = 1 ] && grep -q "refused \\[sign-request-used\\]" <<<"$o2" && [ $rc3 = 1 ] && grep -q "is signed already" <<<"$o3" \
+  && [ "$(rev "$R" refs/tags/0.6.5)" = "$tg" ] && [ "$(state release-0.6.5)" = signed ] \
+  && ok "the same signature again verifies and changes nothing; another one is sign-request-used; --request on a signed finish writes nothing" || no "used: rc=$rc $out / rc=$rc2 $o2 / rc=$rc3 $o3"
+out=$(resume 0.6.5 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$O" refs/tags/0.6.5)" = "$tg" ] && [ "$(rev "$O" refs/heads/master)" = "$nm" ] && [ "$(rev "$O" refs/heads/develop)" = "$ns" ] && [ "$(rev "$R" master)" = "$nm" ] && [ ! -e "$(rec release-0.6.5)" ] && [ ! -e "$RD" ] \
+  && ok "finish after --signature pushes as before: master, develop and the signed tag at origin; the record and the request directory gone" || no "push after --signature: rc=$rc $out"
+out=$(SIG 0.6.5 "$new" 2>&1); rc=$?
+[ $rc = 1 ] && [ "$(rev "$O" refs/tags/0.6.5)" = "$tg" ] && ok "--signature after the finish is refused" || no "signature after finish: rc=$rc $out"
 
 # --- no origin: the push is the local moves
 git -C "$R" remote remove origin

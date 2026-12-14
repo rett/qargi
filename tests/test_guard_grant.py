@@ -3,8 +3,8 @@
 reads a grant. Offline; nothing here touches a key, an agent or a device (the commands and paths the guard judges are text, and the fixtures make their own
 directories). The guard is a barrier against mistakes, as the design says (section 2), not an authentication boundary: the device is.
 
-  release       `qargi release sign-tag` and `qargi release sign` (also through lib/release_sign.py, the script behind both) are refused, the other release verbs stay
-                what they were
+  release       `qargi release sign-tag` and `qargi release sign` (also through lib/release_sign.py, the script behind both) are refused, with their `--key`,
+                `--request` and `--signature FILE`; the other release verbs stay what they were
   grant verbs   every `qargi grant` verb but list and show (key init, draft, issue, sub, revoke, review, uses, export, import, and one added later), in every spelling
                 the skill verbs are found in, through lib/grant.sh, and the library scripts of the grants by name; the verifier (lib/grant.py verify) only reads
   --grant       the option that uses a grant in place of the owner's words, with a value, abbreviated, in any verb; not --graph, not a word that is text
@@ -82,6 +82,23 @@ class GrantGuard(TG.HookCase):
     def test_release_sign_stays_refused_and_names_itself(self):
         for args in ("release sign", "release sign 0.4.0 --key k", "release sign --project p"):
             self.refused([f % args for f in FORMS], "qargi release sign signs the release files")
+
+    def test_a_request_and_a_signature_are_refused_like_the_signing_itself(self):
+        """The owner signs on their own machine from a request: `--request` writes it and `--signature FILE` takes the answer in. Neither holds a secret, but a member
+        runs neither: the verb is refused whatever its options are, in every spelling, and the reason names the two options."""
+        for args in ("release sign-tag 0.4.0 --request", "release sign-tag 0.4.0 --request --renew", "release sign-tag 0.4.0 --signature 0.4.0.tag.sig",
+                     "release sign-tag 0.4.1 --hotfix --signature /x/p-0.4.1.tag.sig", "release --project p sign-tag 1.0.0 --request"):
+            self.refused([f % args for f in FORMS], "qargi release sign-tag signs the release tag")
+            self.refused([f % args for f in FORMS], "--request")
+        for args in ("release sign 0.4.0 --request", "release sign 0.4.0 --signature p-0.4.0.SHA256SUMS.sig", "release sign --project p 0.4.0 --request"):
+            self.refused([f % args for f in FORMS], "qargi release sign signs the release files")
+            self.refused([f % args for f in FORMS], "--signature")
+        self.refused(["bash lib/release.sh sign-tag 0.4.0 --request", "./lib/release.sh sign-tag 0.4.0 --signature s.sig", "bash lib/release.sh sign 0.4.0 --request",
+                      "./lib/release.sh sign 0.4.0 --signature s.sig"], "")
+
+    def test_the_scripts_behind_the_requests_are_refused_by_name(self):
+        for sub in ("tag-request", "tag-accept", "list-request", "list-accept"):
+            self.refused(["python3 -I %s/release_sign.py %s --repo r --version 0.4.0" % (LIBDIR, sub), "./lib/release_sign.py %s --repo r" % sub], "")
 
     def test_a_release_verb_held_in_a_variable_is_refused(self):
         self.refused(["qargi release $v 0.4.0", "v=sign-tag; qargi release $v 0.4.0", "qargi release $(echo sign-tag) 0.4.0", "qargi release `echo sign-tag` 0.4.0"], "qargi release")
@@ -256,7 +273,7 @@ class OwnerKeys(GrantGuard):
                     f.write("x\n")
         for name, key in (("demo", "~/sw/owner_release"), ("abs", os.path.join(self.ab, "release_key"))):
             with open(os.path.join(self.conf, "projects", name + ".json"), "w") as f:
-                f.write('{"project": "%s", "release": {"sign": {"key": "%s", "files": ["dist/SUMS"]}}}\n' % (name, key))
+                f.write('{"project": "%s", "release": {"sign": {"key": "%s"}}}\n' % (name, key))
         with open(os.path.join(self.conf, "projects", "broken.json"), "w") as f:
             f.write("{not json\n")
         os.symlink(os.path.join(self.sw, "owner_release"), os.path.join(self.clone, "to-sw"))

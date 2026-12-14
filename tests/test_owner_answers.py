@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""The owner answers (lib/gated_answers.py OWNER_ANSWERS): owner.principal, owner.application, owner.grant_application, release.tag_sign,
-grants.enabled and grants.epoch.
+"""The owner answers (lib/gated_answers.py OWNER_ANSWERS): owner.principal, owner.application, owner.grant_application, owner.signing,
+release.tag_sign, grants.enabled and grants.epoch.
 
-  form       project validate: a literal principal (the grammar of lib/owner_sig.py), two ssh: applications that differ, a boolean
+  form       project validate: a literal principal (the grammar of lib/owner_sig.py), two ssh: applications that differ, owner.signing request or
+             absent (no other value), a boolean
              release.tag_sign that needs the principal and the release application, grants {enabled, epoch} with enabled needing the principal
              and the grant application; unknown keys and owner.signers (its place is fixed) are refused
   policy     the effective value is compared: an absent answer counts as its default, a holder that is not an object never equals a valid one
@@ -62,6 +63,12 @@ class Form(unittest.TestCase):
         self.ok({"owner": {"application": "ssh:" + "x" * 60}})
         self.bad({"owner": {"application": "ssh:same", "grant_application": "ssh:same"}}, "not the same as owner.application")
 
+    def test_signing_is_request_or_absent(self):
+        self.ok({"owner": {"signing": "request"}})
+        self.ok({"owner": dict(OWNER, signing="request"), "release": {"tag_sign": True}})
+        for v in ("", "key", "Request", "request ", "off", "host", True, False, 1, None, [], ["request"], {}):
+            self.bad({"owner": {"signing": v}}, "owner.signing: request, or absent")
+
     def test_unknown_keys_and_the_signers_path_are_refused(self):
         self.bad({"owner": {"signers": "/home/x/owner_signers"}}, "owner.signers: not an answer", "/etc/qargi/owner_signers")
         self.bad({"owner": {"key": "x"}}, "owner.key: unknown key")
@@ -96,11 +103,22 @@ class Policy(unittest.TestCase):
     def test_every_change_of_meaning_is_named(self):
         stored = {"owner": dict(OWNER), "release": {"tag_sign": True}, "grants": {"enabled": True, "epoch": 2}}
         self.assertEqual(G.owner_changed(stored, stored), [])
-        self.assertEqual(G.owner_changed({}, stored), sorted(G.OWNER_ANSWERS))
+        self.assertEqual(G.owner_changed({}, stored), sorted(set(G.OWNER_ANSWERS) - {"owner.signing"}))      # the stored answers have no owner.signing
         self.assertEqual(G.owner_changed(dict(stored, release={}), stored), ["release.tag_sign"])
         self.assertEqual(G.owner_changed(dict(stored, release={"tag_sign": False}), stored), ["release.tag_sign"])
         self.assertEqual(G.owner_changed(dict(stored, grants={"enabled": True, "epoch": 3}), stored), ["grants.epoch"])
         self.assertEqual(G.owner_changed(dict(stored, owner=dict(OWNER, principal="other")), stored), ["owner.principal"])
+
+    def test_signing_is_a_change_set_changed_or_removed(self):
+        off, on = {"owner": dict(OWNER)}, {"owner": dict(OWNER, signing="request")}
+        self.assertEqual(G.owner_changed(on, off), ["owner.signing"])
+        self.assertEqual(G.owner_changed(off, on), ["owner.signing"])
+        self.assertEqual(G.owner_changed(on, on), [])
+        self.assertEqual(G.owner_changed({"owner": {"signing": "request"}}, {}), ["owner.signing"])
+        self.assertEqual(G.owner_changed({}, {"owner": {"signing": "request"}}), ["owner.signing"])
+        self.assertEqual(G.owner_changed({"owner": {"signing": None}}, {}), [])      # not a valid answer, but it means what absent means: validate refuses it
+        self.assertIsNone(G.owner_policy({})["owner.signing"])
+        self.assertEqual(G.owner_policy(on)["owner.signing"], "request")
 
     def test_a_holder_that_is_not_an_object_never_equals(self):
         self.assertIn("release", G.owner_changed({"release": "x"}, {}))
@@ -191,8 +209,49 @@ class Verbs(unittest.TestCase):
         self.approved("set", "release.tag_sign", "true")
         self.approved("set", "grants.enabled", "true")
         self.assertEqual(G.owner_policy(self.stored()), {"owner.principal": "owner@example.org", "owner.application": "ssh:example-owner",
-                                                         "owner.grant_application": "ssh:example-grant", "release.tag_sign": True,
-                                                         "grants.enabled": True, "grants.epoch": 1})
+                                                         "owner.grant_application": "ssh:example-grant", "owner.signing": None,
+                                                         "release.tag_sign": True, "grants.enabled": True, "grants.epoch": 1})
+        self.approved("set", "owner.signing", "request")
+        self.assertEqual(G.owner_policy(self.stored())["owner.signing"], "request")
+
+    def test_signing_takes_a_token_and_the_words_to_set_change_and_unset(self):
+        self.put(owner=dict(OWNER))
+        self.approved("set", "owner.signing", "request")
+        self.assertEqual(self.stored()["owner"]["signing"], "request")
+        r = self.q("project", "set", "demo", "owner.signing", "request")        # the same value again: nothing changes, plain
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.refused("set", "owner", json.dumps(OWNER))                         # the parent object without it turns it off
+        self.refused("unset", "owner.signing")
+        self.refused("unset", "owner")
+        self.approved("unset", "owner.signing")
+        self.assertNotIn("signing", self.stored()["owner"])
+        r = self.q("project", "unset", "demo", "owner.signing")                 # absent already: nothing to remove, no token
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("nothing to remove", r.stderr)
+        self.assertNotIn("plan token", r.stdout)
+        self.approved("set", "owner", json.dumps(dict(OWNER, signing="request")))
+        self.assertEqual(self.stored()["owner"]["signing"], "request")
+
+    def test_signing_takes_only_request_and_a_member_run_cannot_set_it(self):
+        self.put(owner=dict(OWNER))
+        before = self.raw()
+        for v in ("key", "true", "null", "1", '"Request"'):
+            r = self.q("project", "set", "demo", "owner.signing", v)
+            self.assertEqual(r.returncode, 1, (v, r.stderr))
+            self.assertNotIn("plan token", r.stdout)
+            self.assertIn("owner.signing: request, or absent", r.stderr)
+        self.assertEqual(self.raw(), before)
+        t = self.refused("set", "owner.signing", "request")
+        member = dict(self.env, QARGI_MEMBER_RUN="1")
+        r = self.q("project", "set", "demo", "owner.signing", "request", "--plan", t, "--approved", "the owner agreed", env=member)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("not available in a member run", r.stderr)
+        self.assertEqual(self.raw(), before)
+        self.put(owner=dict(OWNER, signing="request"))
+        before = self.raw()
+        r = self.q("project", "unset", "demo", "owner.signing", env=member)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(self.raw(), before)
 
     def test_the_token_needs_the_words_and_covers_one_value(self):
         t = self.refused("set", "owner.principal", "owner@example.org")
@@ -281,6 +340,7 @@ class Verbs(unittest.TestCase):
         base = self.stored()
         f = os.path.join(self.t, "r.json")
         for change in (lambda d: d["release"].update(tag_sign=False), lambda d: d.pop("release"), lambda d: d.pop("grants"),
+                       lambda d: d["owner"].update(signing="request"),
                        lambda d: d["grants"].update(epoch=2), lambda d: d["owner"].update(principal="other@example.org"),
                        lambda d: d["owner"].update(grant_application="ssh:example-other")):
             doc = json.loads(json.dumps(base))

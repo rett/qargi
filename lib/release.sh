@@ -23,7 +23,8 @@
 #                                           one that still holds, and "VERSION is ready for signing" when the repository is in the state sign needs
 #                                           With a branch: the pull request's checks (gh pr checks: name and pass/fail/pending). With a tag: the
 #                                           checklist after the release: tag on origin, GitHub release, the assets of release.assets, the signatures of
-#                                           release.sign.files, and the project's release.after_steps (steps recorded by `finish`; `step` marks one done).
+#                                           the signed list of the release files and its .sig, and the project's release.after_steps (steps recorded by
+#                                           `finish`; `step` marks one done).
 #   release.sh verify VERSION [--hotfix] [--waive-environment PARTS --plan T --approved W] [--queue-wait SECONDS]
 #                                           run the whole suite on the branch head (develop's head before a release starts); same warnings. Before the suite starts
 #                                           it waits its turn in the queue of the whole-suite runs (as feature verify does; --queue-wait bounds the wait: suite-queue-busy).
@@ -75,11 +76,23 @@
 #                                           VERSION/master and .../second, and exits 4 with nothing tagged, moved or pushed (finish again changes nothing and exits 4); the
 #                                           owner runs sign-tag; finish then shows the plan of the push, whose own token and the owner's words it needs (never the token of the
 #                                           preparation or the cut's), rechecks everything and makes one atomic push of the three refs, each leased (one push address only).
-#   release.sh sign-tag VERSION [--hotfix] --key FILE
+#   release.sh sign-tag VERSION [--hotfix] --key FILE | --request [--renew] | --signature FILE
 #                                           the owner signs the tag of a prepared finish, at their own terminal: the parents of the merges and the local branches checked, the
 #                                           project, version, full target id, merge parents and push destination shown, then lib/owner_sig.py sign() in the namespace git
 #                                           (touch and PIN for a security key), git mktag, the object verified by its id, recorded (signed), refs/tags/VERSION made create-only.
-#                                           Exit 2 in a member run, a nested call or under QARGI_ACTOR, and when release.tag_sign is not true.
+#                                           Or on the owner's signing machine, from a request: --request makes the same checks, then writes the payload (the tag object
+#                                           without its signature, the tagger read once) and the request file beside it in STATE/sign-requests/PROJECT-VERSION-tag/ (mode
+#                                           0700) and records them as .request of the record: the state stays prepared, no ref moves, nothing is signed. Run again while it
+#                                           is open (72 hours) it shows the same request (the same bytes); --renew, or a request past its expiry, makes a new one, whose old
+#                                           signature then fits nothing. --signature FILE takes the owner's signature of it (ssh-keygen -Y sign -n git over the payload file):
+#                                           an open request (sign-request-none, sign-request-expired), nothing moved since (sign-request-stale; a missing pending ref is not
+#                                           made again), the payload rebuilt from the record is the one requested (sign-request-mismatch), lib/owner_sig.py accept() (the
+#                                           rules of verify(): the key listed now, touch and PIN for an sk key); then the same tail as --key: the tag object is the payload and
+#                                           the canonical armour. On a signed finish the same FILE verifies again; another one, or any state after it, is sign-request-used.
+#                                           --key, --request and --signature exclude each other (exit 2). The lead or the owner runs them, never a member: exit 2 in a member
+#                                           run, a nested call or under QARGI_ACTOR, and when release.tag_sign is not true. Giving the preparation up, or completing the
+#                                           finish, removes the request directory. With the owner answer owner.signing request, --key is refused (sign-on-host-off, exit 1,
+#                                           before the key is touched); --request and --signature FILE are unaffected.
 #   release.sh step VERSION NAME [--evidence TEXT] [--again]
 #                                           marks the recorded after-step NAME of VERSION done, with the time and the evidence text; a step whose answer has an
 #                                           evidence needs --evidence; an unknown name or version is refused; a step already done is refused unless --again.
@@ -92,17 +105,31 @@
 #                                           command (`qargi release sign VERSION` when release.sign is set). An existing asset worktree is kept unless
 #                                           --recreate. Lead only (refused in a member run and when QARGI_NESTED is set); no plan token: it runs the
 #                                           command the lead put in the answers, on the tag, and changes no branch.
-#   release.sh sign VERSION                 sign the files of the answer release.sign.files with the owner's key (lib/owner_sig.py sign(), through
-#                                           release_sign.py sign-files: the installed code, ssh-keygen from a fixed system path, an environment built from
-#                                           nothing, the fixed namespace qargi-release-file/1, the key listed for owner.principal in the owner signers file;
-#                                           each file read once and shown before the key is asked), run release.sign.verify_command confined (release_sign.py
-#                                           verify-run) and record the result under STATE/release/. Only from the tag, because the
-#                                           release files are built from the tagged commit: after `finish`, before `publish`. The repository's HEAD
-#                                           must be the commit of the tag VERSION, on master or detached, with no tracked file modified (when `assets`
-#                                           built the files, the files are those of its worktree, which must be at the tag instead). ssh-keygen
-#                                           asks on the person's own terminal, so the passphrase or PIN is typed there and never passes through qargi.
-#                                           Refused when stdin is no terminal, in a member run, when QARGI_NESTED is set and when the project has no
-#                                           release.sign (signing is optional and off by default; exit 2); the guard refuses it to a member too.
+#   release.sh sign VERSION [--request | --signature FILE]
+#                                           sign the release files as one checksum list, PROJECT-VERSION.SHA256SUMS (lib/release_sign.py list_text: the
+#                                           project, the version, the tag object, its commit and the time, then `SHA256  NAME` for every file of
+#                                           release.assets, sorted; sha256sum -c passes on it), written beside the release files with its .sig. Without an
+#                                           option the owner signs it here with release.sign.key (lib/owner_sig.py sign(), through release_sign.py
+#                                           sign-list: the installed code, ssh-keygen from a fixed system path, an environment built from nothing, the fixed
+#                                           namespace qargi-release-file/1, the key listed for owner.principal in the owner signers file; each file read once
+#                                           and the list shown before the key is asked). --request writes the list and its request (qargi-sign-request/1, kind
+#                                           release-files) into STATE/sign-requests/PROJECT-VERSION-files/ (mode 0700) for the owner's signing machine and
+#                                           records it in STATE/release/PROJECT-VERSION.sign-request.json: nothing is signed, nothing is written beside the
+#                                           files; run again while it is open (72 hours) and the files are as listed it shows the same bytes. --signature
+#                                           FILE takes the owner's signature of it (release_sign.py list-accept): an open request (sign-request-none,
+#                                           sign-request-expired), made for the tag object as it is now and every listed file still as listed
+#                                           (sign-request-stale), the list rebuilt from the record is the one requested (sign-request-mismatch),
+#                                           lib/owner_sig.py accept(); taken in once (the same FILE again verifies and changes nothing; another is
+#                                           sign-request-used). With the owner answer owner.signing request, signing here without an option is refused (sign-on-host-off,
+#                                           exit 1, before the key or the terminal is looked at); --request and --signature FILE are unaffected.
+#                                           After a signature release.sign.verify_command runs confined (release_sign.py verify-run) and the result is
+#                                           recorded under STATE/release/. Only from the tag, because the release files are built from the tagged commit:
+#                                           after `finish`, before `publish`; the tag must be an annotated tag. The repository's HEAD must be the commit of
+#                                           the tag VERSION, on master or detached, with no tracked file modified (when `assets` built the files, the files
+#                                           are those of its worktree, which must be at the tag instead). ssh-keygen asks on the person's own terminal, so
+#                                           the passphrase or PIN is typed there and never passes through qargi. Refused when stdin is no terminal (without
+#                                           an option), in a member run, when QARGI_NESTED is set and when the project has no release.sign (signing is
+#                                           optional and off by default; exit 2); the guard refuses it to a member too.
 #                                           The verify command is an argv list, run without a shell, after the signing, with a minimal environment, no
 #                                           terminal and, where the host has bwrap, no device but the standard ones, no network and the files read-only.
 #
@@ -114,8 +141,9 @@
 #                                           {version} replaced) are attached by the same gh release create. A relative name is taken in the asset worktree
 #                                           of `assets` when there is one, else in the repository; a full path must lie in a worktree of the repository. The notes are --notes-file, else the answer
 #                                           release.notes_file ({version} replaced), else the changelog section. When release.sign is
-#                                           set it refuses until `sign` recorded an ok for VERSION and no signed file changed since; the
-#                                           plan token covers the notes and the hash of every asset.
+#                                           set it refuses until `sign` recorded an ok for VERSION, the list and its .sig are as signed, made for the tag
+#                                           object as it is now, and the owner's signature verifies now; the list and its .sig are attached, and every
+#                                           other asset must be in the list by name and sha256. The plan token covers the notes and the hash of every asset.
 #
 #   release.sh site VERSION [--plan T --approved W]
 #                                           (the push of the site branch is held to the secret scan of what it sends, as `push` is: push-secret-scan)
@@ -142,7 +170,7 @@
 . "$(dirname "$0")/lib.sh"
 
 verb=${1:-}; shift || true
-STRICT=''; VER='' PROJ='' DATE='' PLAN_ARG='' APPROVED='' HOTFIX='' KEEP='' RESOLVED='' ALLOW_EMPTY='' NOTES_OPT='' FIXPUSH='' FIXREC='' DRY_RUN='' IGNORE_CHECKS='' IGNORE_SET='' IGNORED='' RECREATE='' STEPNAME='' EVIDENCE='' EVIDENCE_SET='' AGAIN='' WAIVE_ENV='' WAIVE_SET='' QUEUE_WAIT='' SIGNKEY='' SIGNKEY_SET=''; ASSETS=() ASSET_DIRS=()
+STRICT=''; VER='' PROJ='' DATE='' PLAN_ARG='' APPROVED='' HOTFIX='' KEEP='' RESOLVED='' ALLOW_EMPTY='' NOTES_OPT='' FIXPUSH='' FIXREC='' DRY_RUN='' IGNORE_CHECKS='' IGNORE_SET='' IGNORED='' RECREATE='' STEPNAME='' EVIDENCE='' EVIDENCE_SET='' AGAIN='' WAIVE_ENV='' WAIVE_SET='' QUEUE_WAIT='' SIGNKEY='' SIGNKEY_SET='' SIGREQ='' SIGFILE='' SIGFILE_SET='' RENEW=''; ASSETS=() ASSET_DIRS=()
 # shellcheck disable=SC2034  # WAIVE_ENV and WAIVE_SET are read by suite_env_prepare (gitflow.sh)
 while [ $# -gt 0 ]; do
   case $1 in
@@ -156,6 +184,7 @@ while [ $# -gt 0 ]; do
     --strict) STRICT=1; shift;;
     --evidence) need_val "$1" $#; EVIDENCE=$2; EVIDENCE_SET=1; shift 2;; --again) AGAIN=1; shift;;
     --key) need_val "$1" $#; SIGNKEY=$2; SIGNKEY_SET=1; shift 2;;
+    --request) SIGREQ=1; shift;; --signature) need_val "$1" $#; SIGFILE=$2; SIGFILE_SET=1; shift 2;; --renew) RENEW=1; shift;;
     -*) usage_die "unknown option $1";;
     *) if [ "$verb" = step ] && [ -n "$VER" ] && [ -z "$STEPNAME" ]; then STEPNAME=$1; else VER=$1; fi; shift;;
   esac
@@ -166,6 +195,11 @@ done
 [ "$verb" = step ] || [ "$verb" = plan ] || [ -z "$AGAIN" ] || usage_die "--evidence and --again belong to release step (--again also to release plan)"
 [ "$verb" = verify ] || [ -z "$STRICT" ] || usage_die "--strict belongs to release verify"
 [ "$verb" = sign-tag ] || [ -z "$SIGNKEY_SET" ] || usage_die "--key belongs to release sign-tag"
+[ "$verb" = sign-tag ] || [ -z "$RENEW" ] || usage_die "--renew belongs to release sign-tag"
+[ "$verb" = sign-tag ] || [ "$verb" = sign ] || [ -z "$SIGREQ$SIGFILE_SET" ] || usage_die "--request and --signature belong to release sign-tag and release sign"
+[ "$(( ${SIGNKEY_SET:-0} + ${SIGREQ:-0} + ${SIGFILE_SET:-0} ))" -le 1 ] || usage_die "--key, --request and --signature exclude each other: --key signs here, --request writes the request the owner signs on their signing machine, --signature FILE takes that signature in"
+[ -z "$RENEW" ] || [ -n "$SIGREQ" ] || usage_die "--renew belongs to --request: release sign-tag VERSION --request --renew"
+[ -z "$SIGFILE_SET" ] || [ -n "$SIGFILE" ] || usage_die "--signature needs the signature file (the .sig ssh-keygen -Y sign wrote)"
 [ "$verb" = verify ] || [ -z "$WAIVE_SET" ] || usage_die "--waive-environment belongs to release verify"
 [ "$verb" = verify ] || [ -z "$QUEUE_WAIT" ] || usage_die "--queue-wait belongs to release verify"
 [ "$verb" = fix ] || [ -z "$FIXPUSH" ] || usage_die "--push belongs to release fix"
@@ -391,6 +425,25 @@ signers_warn() {
   echo "warning: the owner signers file $(jq -r '.signers_path // empty' <<<"$1") is unprotected: not protected from this user (the file of the qargi home, which anything that runs as this user can rewrite; /etc/qargi/owner_signers, owned by root, is the protected place)"
 }
 sign_configured() { jq -e '(.release // {}) | has("sign")' "$af" >/dev/null 2>&1; }
+# sign_on_host_gate: the owner answer owner.signing (lib/gated_answers.py) is request when the project signs only on the owner's signing machine: a key that signs
+# here (release sign-tag --key, release sign with release.sign.key) is refused (sign-on-host-off, exit 1) before any key file, terminal or tool is touched. Absent: no
+# effect. Called only where the way is a key on this host; --request and --signature FILE never reach it
+sign_on_host_gate() {
+  sign_on_host_off || return 0
+  refuse sign-on-host-off verb="release $verb"
+}
+# sign_on_host_off: owner.signing is request. The hints (ts_awaiting, ts_status, the plans of finish, the usage error of sign-tag) then offer no key that signs
+# here, only --request and then --signature FILE
+sign_on_host_off() { [ "$(jq -r '.owner.signing // empty' "$af" 2>/dev/null)" = request ]; }
+# ts_sign_cmd HOT -> the command that signs the tag of VERSION, as a hint (HOT is " --hotfix" or empty): --key FILE; with owner.signing request, the request and then its signature
+ts_sign_cmd() {
+  if sign_on_host_off; then echo "qargi release sign-tag $VER$1 --request, then --signature FILE"; else echo "qargi release sign-tag $VER$1 --key FILE"; fi
+}
+# The release files are signed as one checksum list, LISTNAME (lib/release_sign.py list_text), in the asset worktree (else the repository); the open request of
+# its signature made elsewhere is recorded in LISTREQ, and its files are written in LISTREQDIR (release sign --request)
+LISTNAME=$PROJ-$VER.SHA256SUMS
+LISTREQ=$DA_STATE/release/$PROJ-$VER.sign-request.json
+LISTREQDIR=$DA_STATE/sign-requests/$PROJ-$VER-files
 # The release asset worktree: `assets` builds the release files in a clean detached worktree of the tag, under the state directory, and records it
 # in ASSETREC. While it is there at the tag, `sign` and `publish` take the files from it (relative names) instead of the repository.
 ASSETREC=$DA_STATE/release/$PROJ-$VER.assets.json
@@ -461,18 +514,26 @@ check_receipt() {
   CHKRCPT=$ftmp/check-receipt.json; rm -f "$CHKRCPT"
 }
 sign_status() {
-  local tc s
+  local tc s exp
   sign_configured || return 0
   tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || return 0
   [ "${GHS:-}" != found ] || return 0
   python3 -I "$RS" config "$af" >/dev/null 2>&1 || { echo "warning: the release answers of $PROJ are not valid (qargi project validate $PROJ), so the signature of $VER was not checked"; return 0; }
   check_receipt
-  if s=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc" --receipt "$CHKRCPT"); then
+  if s=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc" --tag-oid "$(g rev-parse -q --verify "refs/tags/$VER")" --receipt "$CHKRCPT"); then
     signers_warn "$(cat "$CHKRCPT" 2>/dev/null)"; echo "signature: $s"; return 0
   fi
   echo "awaiting signature: $s"
+  if [ -f "$LISTREQ" ] && [ "$(jq -r '.used_at // empty' "$LISTREQ" 2>/dev/null)" = '' ]; then
+    exp=$(jq -r '.expires // empty' "$LISTREQ" 2>/dev/null)
+    if [[ $exp > $(date -u +%Y-%m-%dT%H:%M:%SZ) ]]; then
+      echo "  a signature request of the list is open (payload sha256 $(jq -r '.payload_sha256' "$LISTREQ"), expires $exp, in $(jq -r '.dir' "$LISTREQ")): qargi release sign $VER --signature FILE takes the owner's signature of it"
+    else echo "  the signature request of the list expired at $exp: qargi release sign $VER --request writes a new one"; fi
+  fi
   sign_gate
-  if [ -z "$SG_WHY" ]; then echo "$VER is ready for signing: qargi release sign $VER"; else echo "  not ready for signing: $SG_WHY"; fi
+  if [ -z "$SG_WHY" ]; then
+    if sign_on_host_off; then echo "$VER is ready for signing: qargi release sign $VER --request, then --signature FILE"; else echo "$VER is ready for signing: qargi release sign $VER"; fi
+  else echo "  not ready for signing: $SG_WHY"; fi
 }
 # sign_gate: sets SG_WHY to why the repository is not in a state to sign VER (empty when it is). The files are built from the tagged commit, so
 # the repository's HEAD must be that commit, on master or detached (a develop, feature or other branch is refused) with no tracked file modified.
@@ -483,9 +544,8 @@ sign_gate() {
   asset_wt
   if [ -n "$AWT" ]; then   # the release files were built in the asset worktree of the tag (qargi release assets): the repository's own checkout is not involved
     if [ -n "$(git -C "$AWT" status --porcelain --untracked-files=no)" ]; then SG_WHY="tracked files of the asset worktree $AWT are modified: the release files must be built from the tag as it is"; return 0; fi
-    while IFS= read -r f; do
-      [ -f "$AWT/$f" ] || { SG_WHY="the file $f of release.sign.files does not exist in the asset worktree $AWT: qargi release assets $VER builds the release files"; return 0; }
-    done < <(jq -r '.release.sign.files[]' "$af")
+    f=$(python3 -I "$RS" covered --af "$af" --version "$VER" --root "$AWT" --repo "$REPO" --project "$PROJ" 2>&1 >/dev/null) \
+      || SG_WHY="the list of the release files cannot be made in the asset worktree $AWT (${f#qargi: }): qargi release assets $VER builds the release files"
     return 0
   fi
   head=$(g rev-parse -q --verify 'HEAD^{commit}') || head=''
@@ -495,9 +555,9 @@ sign_gate() {
   fi
   if [ -n "$br" ] && [ "$br" != master ]; then SG_WHY="$REPO is on branch $br: sign from master or a detached HEAD at the tag (git -C $REPO checkout --detach $VER)"; return 0; fi
   if [ -n "$(g status --porcelain --untracked-files=no)" ]; then SG_WHY="tracked files of $REPO are modified: the release files must be built from the tag as it is"; return 0; fi
-  while IFS= read -r f; do
-    [ -f "$REPO/$f" ] || { SG_WHY="the file $f of release.sign.files does not exist in $REPO: build the release files first"; return 0; }
-  done < <(jq -r '.release.sign.files[]' "$af")
+  f=$(python3 -I "$RS" covered --af "$af" --version "$VER" --root "$REPO" --repo "$REPO" --project "$PROJ" 2>&1 >/dev/null) \
+    || SG_WHY="the list of the release files cannot be made in $REPO (${f#qargi: }): build the release files first"
+  return 0
 }
 
 # The documentation site of a release (lib/release_site.py holds the answers' checks; lib/site.py is the generator)
@@ -1491,10 +1551,10 @@ remote_tag_state() {
   if [ -n "$out" ]; then RTAG=pushed; else RTAG=absent; fi
 }
 # post_release: for a tag VER that exists, the checklist of what is left after `finish`: the tag on origin, the GitHub release, the assets the
-# project records (release.assets; the signatures of release.sign.files) and the project's own after-steps (release.after_steps: the recorded
+# project records (release.assets; the signed list of the release files and its signature) and the project's own after-steps (release.after_steps: the recorded
 # ones, each done or pending). Read-only; what cannot be asked is said, not guessed.
 post_release() {
-  local tc a base names='' step n=0
+  local tc names='' step n=0
   tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || return 0
   echo "after the release $VER (tag at ${tc:0:7}):"
   remote_tag_state "$VER"
@@ -1520,11 +1580,8 @@ post_release() {
         # release.assets entries: {version} replaced, a glob matched by its base name against the names the release has
         python3 -I "$RS" asset-status "$af" "$VER" <<<"$names" 2>/dev/null | sed 's/^/  /' || true
         if sign_configured; then
-          while IFS= read -r a; do
-            [ -n "$a" ] || continue
-            base=${a##*/}
-            if grep -qxF -- "$base.sig" <<<"$names"; then echo "  signature $base.sig: attached"; else echo "  signature $base.sig: UNSIGNED, not attached to the release"; fi
-          done < <(jq -r '(.release.sign.files // [])[]' "$af" 2>/dev/null)
+          if grep -qxF -- "$LISTNAME" <<<"$names"; then echo "  list $LISTNAME: attached"; else echo "  list $LISTNAME: NOT attached to the release"; fi
+          if grep -qxF -- "$LISTNAME.sig" <<<"$names"; then echo "  signature $LISTNAME.sig: attached"; else echo "  signature $LISTNAME.sig: UNSIGNED, not attached to the release"; fi
         fi
       fi
     fi
@@ -1921,6 +1978,10 @@ cut_load
 #                   sign(), namespace git, through lib/release_sign.py sign-tag), wrote it with git mktag, verified it by its object id (verify_object,
 #                   through verify-tag), recorded that id, then created refs/tags/VERSION create-only at exactly it. A death between the record and the ref is
 #                   repaired by the next sign-tag or finish from the recorded id. A second sign-tag verifies again and changes nothing else.
+#                   The same transition from a request (sign-tag --request, then --signature FILE): the request is a field of the prepared record
+#                   (.request: kind, payload_sha256, tagger, created, expires, dir, payload_file), not a state; it moves no ref. The signature of it,
+#                   made on the owner's signing machine, is taken in by lib/owner_sig.py accept() over the payload rebuilt from the record, and the
+#                   tail is the one above (.request keeps used_at).
 #   push-attempted  finish showed the resume plan, whose token binds the project, the version, the old and new ids of master and the second target, the
 #                   release head, the signed tag's object id, the push address and its fingerprint, the signers digest and key of the current verification,
 #                   tag_sign and the options; it needs that token and the owner's words (the preparation token and the cut's are refused). Right before the
@@ -1954,7 +2015,8 @@ ts_load() {
 }
 # ts_inputs -> TS_STALE (the inputs that moved since the preparation, one line each) and TS_FOREIGN (refs at an id this finish did not make), for prepared and signed:
 # the release head, master and the second target here, the parents of the two merges, the pending refs (one that is missing is made again at its recorded id, the
-# repair of a death between the record and the ref, when the merge is still in the repository), and release.tag_sign
+# repair of a death between the record and the ref, when the merge is still in the repository; with TS_NOREPAIR set, for sign-tag --request and --signature,
+# which move no ref of their own, it is one of the inputs that moved), and release.tag_sign
 ts_inputs() {
   local r want cur
   TS_STALE='' TS_FOREIGN=''
@@ -1967,7 +2029,8 @@ ts_inputs() {
   for r in master second; do
     want=$nm; [ "$r" = master ] || want=$ns
     cur=$(g rev-parse -q --verify "$(ts_pending "$r")" 2>/dev/null || true)
-    if [ -z "$cur" ]; then
+    if [ -z "$cur" ] && [ -n "${TS_NOREPAIR:-}" ]; then TS_STALE+=$'\n'"  $(ts_pending "$r") is missing (qargi release finish $VER${HOTFIX:+ --hotfix} makes it again at ${want:0:12} while that merge is still here)"
+    elif [ -z "$cur" ]; then
       if g cat-file -e "$want^{commit}" 2>/dev/null && g update-ref "$(ts_pending "$r")" "$want" "$(ts_zero)" 2>/dev/null; then
         echo "note: $(ts_pending "$r") was missing (a run was cut off between the record and the ref): made again at the recorded ${want:0:12}" >&2
       else TS_STALE+=$'\n'"  $(ts_pending "$r") is missing and could not be made again at ${want:0:12}"; fi
@@ -2076,11 +2139,17 @@ ts_drop() { # removes the pending refs and the local tag only where they are at 
   ts_tag_here
   [ "$TS_TAG" != ours ] || g update-ref -d "refs/tags/$VER" "$tagsha" || fail "could not remove the tag $VER: the record is kept"
   [ "$TS_TAG" != foreign ] || echo "note: the tag $VER here is the object $TS_TAGCUR, which this finish did not make: it is left as it is" >&2
+  ts_request_drop
   intent_clear "$KIND-$VER"
 }
+# ts_reqdir -> the directory of the signature request of the tag of VERSION (release sign-tag --request); ts_request_drop removes it (the record that names it
+# is given up or done: the payload in it fits no preparation that follows)
+ts_reqdir() { printf '%s/sign-requests/%s-%s-tag\n' "$DA_STATE" "$PROJ" "$VER"; }
+ts_request_drop() { [ ! -e "$(ts_reqdir)" ] || rm -rf -- "$(ts_reqdir)" || echo "qargi: warning: could not remove the signature request $(ts_reqdir)" >&2; }
 ts_awaiting() { # -> exit 4: prepared, the owner's signature is awaited
   echo "finish of $KIND $VER of $PROJ is prepared and awaits the owner's signature (release.tag_sign): the merges are held under refs/qargi/pending/$VER/ (master ${nm:0:12}, $second ${ns:0:12}); master, $second and $BR are not moved, and nothing is tagged or pushed"
-  echo "next: the owner, at their own terminal: qargi release sign-tag $VER${HOTFIX:+ --hotfix} --key FILE; then qargi release finish $VER${HOTFIX:+ --hotfix} shows the plan of the push, which takes its own token and the owner's words"
+  if sign_on_host_off; then echo "next: the owner, signed on the owner's signing machine (owner.signing is request): $(ts_sign_cmd "${HOTFIX:+ --hotfix}"); then qargi release finish $VER${HOTFIX:+ --hotfix} shows the plan of the push, which takes its own token and the owner's words"
+  else echo "next: the owner, at their own terminal: qargi release sign-tag $VER${HOTFIX:+ --hotfix} --key FILE; or, signed on the owner's signing machine: qargi release sign-tag $VER${HOTFIX:+ --hotfix} --request, then --signature FILE; then qargi release finish $VER${HOTFIX:+ --hotfix} shows the plan of the push, which takes its own token and the owner's words"; fi
   exit 4
 }
 # ts_prepare -> the end of an approved finish with release.tag_sign (called where the unsigned finish writes its record and tag): the record in state prepared, then the
@@ -2222,6 +2291,7 @@ ts_resume() {
     want=$nm; [ "$r" = master ] || want=$ns
     [ "$(g rev-parse -q --verify "$(ts_pending "$r")" 2>/dev/null || true)" != "$want" ] || g update-ref -d "$(ts_pending "$r")" "$want" || echo "qargi: warning: could not remove $(ts_pending "$r")" >&2
   done
+  ts_request_drop
   release_finish_tail
 }
 # ts_finish -> release finish when the record of an owner-signed finish of VERSION exists (under its lock)
@@ -2239,33 +2309,64 @@ ts_finish() {
     *) fail "the record $TS_REC has the state '$TS_STATE', which is none of prepared, signed, push-attempted and completed: nothing was changed";;
   esac
 }
-# ts_sign -> release sign-tag (under the lock of the release; the verb's checks are done)
+# ts_sign -> release sign-tag (under the lock of the release; the verb's checks are done). SIGN_WAY is where the signed tag object comes from: key (--key FILE,
+# signed here by lib/owner_sig.py sign()), request (--request: the request the owner signs on their signing machine; it signs nothing and moves no ref, and the
+# state stays prepared) or signature (--signature FILE: the owner's signature of that request, taken in by lib/owner_sig.py accept()). The three share the checks
+# before (ts_sign_checks); key and signature share the tail from git mktag on (ts_sign_tail), the one signed transition
 ts_sign() {
-  local d lf tagger oid rc=0
   ts_load
   [ "$BR" = "$(jq -r '.ctx.branch' "$TS_REC")" ] || fail "the record $TS_REC is of the branch $(jq -r '.ctx.branch' "$TS_REC"), not $BR: nothing was signed"
   case $TS_STATE in
     prepared) ;;
     signed)
-      ts_tag_here; [ "$TS_TAG" != foreign ] || ts_foreign_tag
-      ts_verify "$tagsha" || fail "the tag object $tagsha that was signed for $VER does not verify by its id now: $TS_VWHY. Nothing was changed; qargi release finish $VER${HOTFIX:+ --hotfix} offers to give the preparation up"
-      [ "$TS_TAG" = ours ] || g update-ref "refs/tags/$VER" "$tagsha" "$(ts_zero)" || fail "could not make the tag $VER at $tagsha"
-      echo "the tag $VER of $PROJ is signed already: the object $tagsha, verified again by its id ($(ts_rcpt .key_fingerprint), $(ts_rcpt .note))$([ "$TS_TAG" = ours ] || echo "; the tag ref, which a cut-off run had not made, is made now")"
-      echo "next: qargi release finish $VER${HOTFIX:+ --hotfix} (the plan of the push, its own token and the owner's words)"
-      exit 0;;
-    *) fail "the finish of $VER is past the signature (state $TS_STATE): nothing is signed; run qargi release finish $VER${HOTFIX:+ --hotfix}";;
+      case $SIGN_WAY in
+        request) fail "the tag $VER of $PROJ is signed already (the object $tagsha): no request is written. next: qargi release finish $VER${HOTFIX:+ --hotfix} (the plan of the push, its own token and the owner's words)";;
+        signature) ts_accept_signed;;
+      esac
+      ts_signed_again;;
+    *) [ "$SIGN_WAY" != signature ] || fail "the owner signature is refused [sign-request-used]: the finish of $VER is past the signature (state $TS_STATE): a request is used once, and nothing was changed; run qargi release finish $VER${HOTFIX:+ --hotfix}"
+       fail "the finish of $VER is past the signature (state $TS_STATE): nothing is signed; run qargi release finish $VER${HOTFIX:+ --hotfix}";;
   esac
+  [ "$SIGN_WAY" != signature ] || ts_accept_precheck
+  ts_sign_checks
+  ts_sign_lines
+  case $SIGN_WAY in
+    key) ts_sign_key;;
+    request) ts_request;;
+    signature) ts_accept;;
+  esac
+}
+# ts_signed_again -> exit 0: the finish is signed already; its tag object is verified again by its id, and the tag ref that a cut-off run had not made is made
+ts_signed_again() {
+  ts_tag_here; [ "$TS_TAG" != foreign ] || ts_foreign_tag
+  ts_verify "$tagsha" || fail "the tag object $tagsha that was signed for $VER does not verify by its id now: $TS_VWHY. Nothing was changed; qargi release finish $VER${HOTFIX:+ --hotfix} offers to give the preparation up"
+  [ "$TS_TAG" = ours ] || g update-ref "refs/tags/$VER" "$tagsha" "$(ts_zero)" || fail "could not make the tag $VER at $tagsha"
+  echo "the tag $VER of $PROJ is signed already: the object $tagsha, verified again by its id ($(ts_rcpt .key_fingerprint), $(ts_rcpt .note))$([ "$TS_TAG" = ours ] || echo "; the tag ref, which a cut-off run had not made, is made now")"
+  echo "next: qargi release finish $VER${HOTFIX:+ --hotfix} (the plan of the push, its own token and the owner's words)"
+  exit 0
+}
+# ts_sign_checks -> what holds before a tag is signed, asked for or taken in: no tag of the release's name (tag-foreign), the inputs of the preparation where they were
+# (for --request and --signature a missing pending ref is not made again: it moved), the origin as it was prepared and its one push address (TS_ADDR). A refusal names
+# what moved; for --signature it is sign-request-stale, and the signature is not used
+ts_sign_checks() {
+  local what="nothing was signed" code=''
+  case $SIGN_WAY in request) what="no request was written";; signature) what="nothing was signed or recorded, and the signature is not used"; code="the owner signature is refused [sign-request-stale]: ";; esac
+  TS_ADDR=''
   ts_tag_here; [ "$TS_TAG" = absent ] || ts_foreign_tag
+  TS_NOREPAIR=''; [ "$SIGN_WAY" = key ] || TS_NOREPAIR=1
   ts_inputs
-  [ -z "$TS_FOREIGN" ] || fail "the prepared finish of $VER cannot be signed: a ref is not the one it made:$TS_FOREIGN"$'\n'"Nothing was signed, and those refs are left as they are"
-  [ -z "$TS_STALE" ] || fail "what the finish of $VER was prepared from moved:$TS_STALE"$'\n'"Nothing was signed. qargi release finish $VER${HOTFIX:+ --hotfix} shows the plan that gives the preparation up; then prepare again"
+  [ -z "$TS_FOREIGN" ] || fail "the prepared finish of $VER cannot be signed: a ref is not the one it made:$TS_FOREIGN"$'\n'"${what^}, and those refs are left as they are"
+  [ -z "$TS_STALE" ] || fail "${code}what the finish of $VER was prepared from moved:$TS_STALE"$'\n'"${what^}. qargi release finish $VER${HOTFIX:+ --hotfix} shows the plan that gives the preparation up; then prepare again"
   site_dest
-  [ -z "$PUSHED" ] || [ "$SD_PUSH" = true ] || fail "the finish of $VER was prepared with an origin, and the repository has none now: nothing was signed"
-  [ -n "$PUSHED" ] || [ "$SD_PUSH" != true ] || fail "the finish of $VER was prepared with no origin, and the repository has one now: nothing was signed; qargi release finish $VER${HOTFIX:+ --hotfix} offers to give the preparation up"
+  [ -z "$PUSHED" ] || [ "$SD_PUSH" = true ] || fail "${code}the finish of $VER was prepared with an origin, and the repository has none now: $what"
+  [ -n "$PUSHED" ] || [ "$SD_PUSH" != true ] || fail "${code}the finish of $VER was prepared with no origin, and the repository has one now: $what; qargi release finish $VER${HOTFIX:+ --hotfix} offers to give the preparation up"
   [ -z "$PUSHED" ] || ts_addr
-  tagger=$(g var GIT_COMMITTER_IDENT) || fail "git has no committer identity (user.name and user.email) for the tagger of $VER: nothing was signed"
-  d=$(mktemp -d) || fail "could not make a temporary directory"
-  lf=$d/lines
+}
+# ts_sign_lines -> TS_DIR, a new temporary directory, and TS_LF, the file in it with the lines shown with what is signed: the project, the target, the two merges
+# and where the push goes
+ts_sign_lines() {
+  TS_DIR=$(mktemp -d) || fail "could not make a temporary directory"
+  TS_LF=$TS_DIR/lines
   {
     echo "project $PROJ, $KIND $VER"
     echo "target $nm (the master merge commit)"
@@ -2273,20 +2374,82 @@ ts_sign() {
     echo "merge into $second $ns: parents $second $s0 and $nm"
     if [ -n "$PUSHED" ]; then echo "push to origin at $(dest_spell "$TS_ADDR"): master, $second and the tag in one atomic push, under the push's own plan"
     else echo "no push: the repository has no origin; master and $second move here under the push's own plan"; fi
-  } > "$lf"
-  TS_RCPT=$(python3 -I "$RS" sign-tag --af "$af" --repo "$REPO" --key "$SIGNKEY" --target "$nm" --tag "$VER" --tagger "$tagger" --lines "$lf" --out "$d/tag") || rc=$?
-  if [ "$rc" != 0 ]; then rm -rf "$d"; [ "$rc" != 2 ] || exit 2; fail "nothing was signed or recorded: the finish of $VER stays prepared"; fi
-  oid=$(g mktag < "$d/tag") || { rm -rf "$d"; fail "git mktag refused the signed tag object: nothing was recorded"; }
-  rm -rf "$d"
+  } > "$TS_LF"
+}
+# ts_sign_key -> release sign-tag --key FILE: the owner signs here, at their own terminal (lib/owner_sig.py sign() through release_sign.py sign-tag), then the tail
+ts_sign_key() {
+  local tagger rc=0
+  tagger=$(g var GIT_COMMITTER_IDENT) || { rm -rf "$TS_DIR"; fail "git has no committer identity (user.name and user.email) for the tagger of $VER: nothing was signed"; }
+  TS_RCPT=$(python3 -I "$RS" sign-tag --af "$af" --repo "$REPO" --key "$SIGNKEY" --target "$nm" --tag "$VER" --tagger "$tagger" --lines "$TS_LF" --out "$TS_DIR/tag") || rc=$?
+  if [ "$rc" != 0 ]; then rm -rf "$TS_DIR"; [ "$rc" != 2 ] || exit 2; fail "nothing was signed or recorded: the finish of $VER stays prepared"; fi
+  ts_sign_tail "$TS_DIR/tag" ''
+}
+# ts_request -> release sign-tag --request: the request the owner signs on their signing machine (release_sign.py tag-request: the payload, the tag object without
+# its signature, and the request file beside it, in ts_reqdir), recorded as .request of the record ({kind, payload_sha256, tagger, created, expires, dir,
+# payload_file}). The state stays prepared, no ref moves and nothing is signed. An open request is shown again as it is (the same tagger and bytes; a missing
+# file is written again); --renew, or a request past its expiry, makes a new one, whose tagger time is after the old one's, so the old signature fits nothing
+ts_request() {
+  local tagger out rc=0 d psha pf
+  tagger=$(g var GIT_COMMITTER_IDENT) || { rm -rf "$TS_DIR"; fail "git has no committer identity (user.name and user.email) for the tagger of $VER: no request was written"; }
+  d=$(ts_reqdir)
+  out=$(python3 -I "$RS" tag-request --af "$af" --repo "$REPO" --git-dir "$(ts_gitdir)" --record "$TS_REC" --dir "$d" --tagger "$tagger" --lines "$TS_LF" \
+    --push-to "$(if [ -n "$TS_ADDR" ]; then dest_spell "$TS_ADDR"; else echo none; fi)" ${RENEW:+--renew}) || rc=$?
+  rm -rf "$TS_DIR"
+  if [ "$rc" != 0 ]; then [ "$rc" != 2 ] || exit 2; fail "no request was written or recorded: the finish of $VER stays prepared"; fi
+  intent_update "$KIND-$VER" '.request = $r' --argjson r "$(jq -c 'del(.show, .reused)' <<<"$out")"
+  psha=$(jq -r .payload_sha256 <<<"$out"); pf=$(jq -r .payload_file <<<"$out")
+  [ "$(jq -r .reused <<<"$out")" = true ] || audit_log "release:sign-request" "$PROJ $VER payload $psha"
+  jq -r '.show[]' <<<"$out"
+  if [ "$(jq -r .reused <<<"$out")" = true ]; then echo "the signature request of the tag $VER of $PROJ is open already, shown again as it was written: $d"
+  else echo "the signature request of the tag $VER of $PROJ is written: $d"; fi
+  echo "  $pf            the payload: exactly the bytes to sign, sha256 $psha"
+  echo "  $pf.request    what the checker on the signing machine reads (not signed)"
+  echo "  open until $(jq -r .expires <<<"$out"); nothing was signed, moved or pushed, and the finish of $VER stays prepared"
+  echo "copy it to the signing machine, with the copy started there and agent forwarding off: scp -o ForwardAgent=no -r HOST:$(printf '%q' "$d") ."
+  echo "check and sign it there: qargi-sign-check sign $(basename "$d") --remote URL --key STUB (it ends with ssh-keygen -Y sign -f STUB -n git $pf); copy $pf.sig back"
+  echo "next: qargi release sign-tag $VER${HOTFIX:+ --hotfix} --signature FILE (the $pf.sig the owner made)"
+}
+# ts_accept_precheck -> the record has an open request (sign-request-none, sign-request-expired) and FILE is one signature file (sig-armor, sig-malformed,
+# sig-kind): before anything else is looked at
+ts_accept_precheck() {
+  local rc=0
+  python3 -I "$RS" tag-accept --af "$af" --repo "$REPO" --record "$TS_REC" --signature "$SIGFILE" --precheck || rc=$?
+  [ "$rc" = 0 ] || { [ "$rc" != 2 ] || exit 2; fail "nothing was signed or recorded: the finish of $VER stays prepared"; }
+}
+# ts_accept_signed -> the finish is signed already: FILE must make the signed tag object the record names (the same signature taken in again), else sign-request-used
+ts_accept_signed() {
+  local rc=0
+  python3 -I "$RS" tag-accept --af "$af" --repo "$REPO" --record "$TS_REC" --signature "$SIGFILE" --signed "$tagsha" >/dev/null || rc=$?
+  [ "$rc" = 0 ] || { [ "$rc" != 2 ] || exit 2; fail "nothing was changed: the finish of $VER stays signed with the object $tagsha"; }
+}
+# ts_accept -> release sign-tag --signature FILE: the owner's signature of the open request, made elsewhere (release_sign.py tag-accept: the payload rebuilt from
+# the record, then lib/owner_sig.py accept()), then the tail, as with --key
+ts_accept() {
+  local rc=0 arc
+  arc=$(python3 -I "$RS" tag-accept --af "$af" --repo "$REPO" --record "$TS_REC" --signature "$SIGFILE" --out "$TS_DIR/tag") || rc=$?
+  if [ "$rc" != 0 ]; then rm -rf "$TS_DIR"; [ "$rc" != 2 ] || exit 2; fail "nothing was signed or recorded: the finish of $VER stays prepared"; fi
+  ts_sign_tail "$TS_DIR/tag" "$arc"
+}
+# ts_sign_tail FILE RECEIPT -> the signed transition, whichever way the signed tag object FILE came: git mktag, the object verified by its id, recorded (state signed;
+# with RECEIPT, accept()'s receipt of a request, .request gets used_at and the owner receipt the origin request and the payload's sha256), the owner receipt, then
+# refs/tags/VERSION made create-only
+ts_sign_tail() {
+  local oid psha=''
+  oid=$(g mktag < "$1") || { rm -rf "$TS_DIR"; fail "git mktag refused the signed tag object: nothing was recorded"; }
+  rm -rf "$TS_DIR"
   ts_verify "$oid" || fail "the tag object $oid just signed does not verify by its id: $TS_VWHY. Nothing was recorded"
   [ "$(ts_rcpt .object_id)" = "$oid" ] || fail "the verification names another object than $oid: nothing was recorded"
   tagsha=$oid
-  intent_update "$KIND-$VER" '.state = "signed" | .refs[2].new = $o | .tag = {object: $o, key_fingerprint: $k, signers_sha256: $s, verified_at: $t}' \
-    --arg o "$oid" --arg k "$(ts_rcpt .key_fingerprint)" --arg s "$(ts_rcpt .signers_sha256)" --arg t "$(ts_rcpt .verified_at)"
+  if [ -n "$2" ]; then
+    psha=$(jq -r '.payload_sha256' <<<"$2")
+    TS_RCPT=$(jq -c --argjson a "$2" '. + {origin: $a.origin, payload_sha256: $a.payload_sha256, note: ($a.note // .note)}' <<<"$TS_RCPT")
+  fi
+  intent_update "$KIND-$VER" '.state = "signed" | .refs[2].new = $o | .tag = {object: $o, key_fingerprint: $k, signers_sha256: $s, verified_at: $t} | if $u == "" then . else .request.used_at = $u end' \
+    --arg o "$oid" --arg k "$(ts_rcpt .key_fingerprint)" --arg s "$(ts_rcpt .signers_sha256)" --arg t "$(ts_rcpt .verified_at)" --arg u "${psha:+$(now)}"
   ts_receipt sign-tag
   g update-ref "refs/tags/$VER" "$oid" "$(ts_zero)" || fail "the signed tag is recorded ($oid), and the tag ref $VER could not be made create-only (a tag of that name appeared): run qargi release sign-tag $VER${HOTFIX:+ --hotfix} again"
-  audit_log "release:sign-tag" "$PROJ $VER $oid $(ts_rcpt .key_fingerprint)"
-  echo "signed: the tag $VER of $PROJ is the object $oid on $nm ($(ts_rcpt .key_type) $(ts_rcpt .key_fingerprint), $(ts_rcpt .note)), verified by its id; nothing was pushed or moved"
+  audit_log "release:sign-tag" "$PROJ $VER $oid $(ts_rcpt .key_fingerprint)${psha:+ by request $psha}"
+  echo "signed: the tag $VER of $PROJ is the object $oid on $nm ($(ts_rcpt .key_type) $(ts_rcpt .key_fingerprint), $(ts_rcpt .note))${psha:+, from the signed request (payload sha256 $psha)}, verified by its id; nothing was pushed or moved"
   echo "next: qargi release finish $VER${HOTFIX:+ --hotfix} (the plan of the push, its own token and the owner's words)"
 }
 # ts_held -> TS_HELD and TS_HELDREC: the state of an owner-signed finish of VERSION (release or hotfix) that is still on its way (prepared, signed, push-attempted
@@ -2354,13 +2517,24 @@ pub_tag() {
 # set while the finish is on its way: status then leaves out what looks at a released tag. A tag that does not verify now because its key is not listed any more
 # (sig-key) or its line's valid-before passed (sig-expired), and whose object the owner receipt of VERSION records, reads `verified at T by KEY, currently unlisted`
 # from the latest verification of that receipt: display only, backed by this host's own receipt (never by a date in the tag); the verbs still refuse the tag
+# ts_status_request -> the line of release status for the signature request of a prepared finish (TS_HELDREC): open (its payload's sha256, its expiry and its
+# directory) or expired; nothing without a request
+ts_status_request() {
+  local r psha exp dir
+  r=$(jq -r 'select((.request // {}).kind == "release-tag") | .request | [.payload_sha256, .expires, .dir] | map(. // "") | join("\u001f")' "$TS_HELDREC" 2>/dev/null) || r=''
+  [ -n "$r" ] || return 0
+  IFS=$'\x1f' read -r psha exp dir <<<"$r"
+  if [[ "$(now)" < "$exp" ]]; then echo "tag_sign: prepared; a signature request is open (payload sha256 $psha, expires $exp): $dir. Next: qargi release sign-tag $VER$hot --signature FILE"
+  else echo "tag_sign: prepared; the signature request expired at $exp (payload sha256 $psha), and a signature of it is not used: qargi release sign-tag $VER$hot --request writes a new one"; fi
+}
 ts_status() {
   local nm oid hot f past
   TS_VWHY=''
   ts_held
   hot=''; [ "$TS_HELDKIND" != hotfix ] || hot=' --hotfix'
   case $TS_HELD in
-    prepared) echo "tag_sign: prepared: the finish of $VER awaits the owner's signature; the merges are held under refs/qargi/pending/$VER/ and nothing is tagged, moved or pushed. Next: the owner runs qargi release sign-tag $VER$hot --key FILE"; return 0;;
+    prepared) echo "tag_sign: prepared: the finish of $VER awaits the owner's signature; the merges are held under refs/qargi/pending/$VER/ and nothing is tagged, moved or pushed. Next: $(if sign_on_host_off; then echo "the owner signs a request on their signing machine ($(ts_sign_cmd "$hot"))"; else echo "the owner runs qargi release sign-tag $VER$hot --key FILE, or signs a request on their signing machine (qargi release sign-tag $VER$hot --request, then --signature FILE)"; fi)"
+              ts_status_request; return 0;;
     signed) echo "tag_sign: signed, not pushed: the owner's tag object $(jq -r '.refs[2].new // empty' "$TS_HELDREC" 2>/dev/null) of $VER is made here; master, the second target and the tag have not reached origin. Next: qargi release finish $VER$hot (the plan of the push)"; return 0;;
     push-attempted) echo "tag_sign: push attempted: the atomic push of $VER was sent and its outcome is not known here; master and the second target have not moved here. Next: qargi release finish $VER$hot asks the push address first"; return 0;;
     completed) echo "tag_sign: pushed: origin holds the owner-signed tag of $VER; the local steps of finish are left. Next: qargi release finish $VER$hot"; return 0;;
@@ -2438,7 +2612,7 @@ case $verb in
       echo "   the push and finish steps push to origin at $pushshow (its push addresses, exactly: the approval records them, and a step is refused if a push to origin goes elsewhere when it runs)"
     else echo "$n. push: not in this cut: the repository has no origin remote, so no CI runs; finish then needs a passing local whole-suite run at the head (qargi release verify $VER${HOTFIX:+ --hotfix})"; fi
     n=3
-    echo "$n. finish: merge $BR into master with --no-ff (master is at ${msha:0:7}), tag $VER on that merge commit, merge the tag commit into $second with --no-ff$([ -n "$KEEP" ] && echo ", keep $BR" || echo ", delete $BR")$([ -n "$haspush" ] && echo ", then push master, $second and the tag together (all or none). THIS IS THE PUSH AND TAG GATE" || echo ". Nothing is pushed: the repository has no origin. THIS IS THE TAG GATE"): the approval words you give record that you released it.$([ -z "$TS_ON" ] || echo " release.tag_sign: the cut's approval covers finish up to its preparation (the merges held under refs/qargi/pending/$VER/, nothing moved, exit 4); the owner then signs the tag (qargi release sign-tag $VER${HOTFIX:+ --hotfix} --key FILE), and the push of the signed tag takes the plan finish shows then, its own token and the owner's words, which this approval does not cover.") $([ -n "$haspush" ] && echo "Needs the pull request's checks passed (a failing or pending check is refused; --ignore-checks \"...\" at the call, in your own words, is recorded) and the branch still at the head that was pushed." || echo "Needs a passing local whole-suite run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}) and the branch still at that head.")$(! has_answer finish_check || echo " release.finish_check runs in a copy of the branch first, before anything is merged, tagged or pushed (a non-zero exit refuses): $(answer_text finish_check).")"
+    echo "$n. finish: merge $BR into master with --no-ff (master is at ${msha:0:7}), tag $VER on that merge commit, merge the tag commit into $second with --no-ff$([ -n "$KEEP" ] && echo ", keep $BR" || echo ", delete $BR")$([ -n "$haspush" ] && echo ", then push master, $second and the tag together (all or none). THIS IS THE PUSH AND TAG GATE" || echo ". Nothing is pushed: the repository has no origin. THIS IS THE TAG GATE"): the approval words you give record that you released it.$([ -z "$TS_ON" ] || echo " release.tag_sign: the cut's approval covers finish up to its preparation (the merges held under refs/qargi/pending/$VER/, nothing moved, exit 4); the owner then signs the tag $(if sign_on_host_off; then echo "on their signing machine ($(ts_sign_cmd "${HOTFIX:+ --hotfix}"))"; else echo "($(ts_sign_cmd "${HOTFIX:+ --hotfix}"))"; fi), and the push of the signed tag takes the plan finish shows then, its own token and the owner's words, which this approval does not cover.") $([ -n "$haspush" ] && echo "Needs the pull request's checks passed (a failing or pending check is refused; --ignore-checks \"...\" at the call, in your own words, is recorded) and the branch still at the head that was pushed." || echo "Needs a passing local whole-suite run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}) and the branch still at that head.")$(! has_answer finish_check || echo " release.finish_check runs in a copy of the branch first, before anything is merged, tagged or pushed (a non-zero exit refuses): $(answer_text finish_check).")"
     echo "   merge into: master, then the tag into $second; push: $([ -n "$haspush" ] && echo "yes, to origin/master, origin/$second and the tag $VER" || echo "no, master and $second stay local (no origin)")"
     if [ -n "$site" ]; then
       if [ -n "$haspush" ]; then
@@ -2809,7 +2983,7 @@ case $verb in
     if g remote get-url origin >/dev/null 2>&1; then echo "push: yes, to origin/master, origin/$second and the tag $VER (all or none)"; else echo "push: no, master and $second stay local (the repository has no origin)"; fi
     echo "finish $KIND $VER of $PROJ: merge $BR into master with --no-ff, tag $VER on it, merge tag $VER (the master merge commit) into $second with --no-ff${KEEP:+, keep $BR}$([ -n "$KEEP" ] || echo ", delete $BR")$(! g remote get-url origin >/dev/null 2>&1 || echo ", push master, $second and the tag together (all or none)")"
     [ -z "$pdest" ] || echo "push addresses: $SD_SHOW (the approval covers these; the push, and the deletion of origin/$BR, are refused if a push to origin goes elsewhere when they are made)"
-    [ -z "$TS_ON" ] || echo "tag: signed by the owner (release.tag_sign, principal $TS_PRINCIPAL, application $TS_APP): applying this plan builds the merges, holds them under refs/qargi/pending/$VER/ and stops (exit 4) before anything is tagged, moved or pushed; the owner signs the tag at their own terminal (qargi release sign-tag $VER${HOTFIX:+ --hotfix} --key FILE), and finish then shows the plan of the push, which needs its own token and the owner's words: this token does not cover the push"
+    [ -z "$TS_ON" ] || echo "tag: signed by the owner (release.tag_sign, principal $TS_PRINCIPAL, application $TS_APP): applying this plan builds the merges, holds them under refs/qargi/pending/$VER/ and stops (exit 4) before anything is tagged, moved or pushed; the owner signs the tag $(if sign_on_host_off; then echo "on their signing machine"; else echo "at their own terminal"; fi) ($(ts_sign_cmd "${HOTFIX:+ --hotfix}")), and finish then shows the plan of the push, which needs its own token and the owner's words: this token does not cover the push"
     # the commits the lead made with git on the branch (a fix, the entries of a hotfix), which the deletion takes into the journal (journal_reach): how
     # many, and from where to where. For origin's branch when it is at the head that is released, as the apply requires (a push by hand is counted there)
     if [ -z "$KEEP" ]; then
@@ -2950,8 +3124,14 @@ case $verb in
     # the owner signs the tag of a prepared finish (ts_sign): only at the owner's own terminal, never in a member run or a nested call (exit 2)
     python3 -I "$RS" lead-only sign-tag || exit $?
     [ -n "$TS_ON" ] || { echo "qargi: release.tag_sign is not true for $PROJ: its release tags are made by release finish, not signed by the owner (the owner answers release.tag_sign, owner.principal and owner.application turn it on)" >&2; exit 2; }
-    [ -n "$SIGNKEY" ] || usage_die "release sign-tag needs --key FILE: the owner's private key file (a security key's handle file or a passphrase-encrypted software key)"
-    case $SIGNKEY in /*) ;; *) SIGNKEY=$PWD/$SIGNKEY;; esac
+    if [ -z "$SIGNKEY$SIGREQ$SIGFILE" ]; then
+      if sign_on_host_off; then usage_die "release sign-tag needs --request, to write the request the owner signs on their signing machine, then --signature FILE, to take that signature in (owner.signing is request: no key signs on this host)"; fi
+      usage_die "release sign-tag needs --key FILE: the owner's private key file (a security key's handle file or a passphrase-encrypted software key), to sign here; or --request, to write the request the owner signs on their signing machine, then --signature FILE, to take that signature in"
+    fi
+    SIGN_WAY=key; [ -z "$SIGREQ" ] || SIGN_WAY=request; [ -z "$SIGFILE_SET" ] || SIGN_WAY=signature
+    [ "$SIGN_WAY" != key ] || sign_on_host_gate
+    case $SIGNKEY in ''|/*) ;; *) SIGNKEY=$PWD/$SIGNKEY;; esac
+    case $SIGFILE in ''|/*) ;; *) SIGFILE=$PWD/$SIGFILE;; esac
     intent_lock "$KIND-$VER"
     ts_is || fail "no finish of $VER${HOTFIX:+ (hotfix)} awaits the owner's signature: qargi release finish $VER${HOTFIX:+ --hotfix} prepares one (its plan, then --plan and the owner's words), and stops awaiting it"
     ts_sign;;
@@ -3020,40 +3200,84 @@ case $verb in
     made=$( { git -C "$ASSETWT" ls-files --others; git -C "$ASSETWT" ls-files --modified; } | sort -u)
     echo "the release files are in $ASSETWT ($(printf '%s' "$made" | grep -c . || true) file(s) made or changed by the command):"
     printf '%s\n' "$made" | head -n 30 | sed -e '/^$/d' -e 's/^/  /'
-    if sign_configured; then echo "next: qargi release sign $VER   (signs release.sign.files from this worktree, then qargi release publish $VER)"
+    if sign_configured && sign_on_host_off; then echo "next: qargi release sign $VER --request   (writes the request for the signature of $LISTNAME, the list of the files of release.assets in this worktree; then --signature FILE, then qargi release publish $VER)"
+    elif sign_configured; then echo "next: qargi release sign $VER   (signs $LISTNAME, the list of the files of release.assets in this worktree, here or by --request; then qargi release publish $VER)"
     else echo "next: qargi release publish $VER   (release.assets and --asset FILE or --asset-dir DIR name the files; relative names are taken in this worktree)"; fi;;
   sign)
+    # the release files are signed as one list, LISTNAME (lib/release_sign.py list_text: the tag object, its commit, and the name and sha256 of every
+    # file of release.assets): here with the owner's key (the default), or on the owner's signing machine from a request (--request, then --signature FILE)
     python3 -I "$RS" lead-only || exit $?
     sign_configured || { echo "qargi: signing is not enabled for this project (set release.sign in the project answers)" >&2; exit 2; }
+    [ -n "$SIGREQ$SIGFILE_SET" ] || sign_on_host_gate     # a key signs here only without owner.signing request: before the answers' key, the terminal or the tool are looked at
     python3 -I "$RS" config "$af" --need-sign || fail "the answers of $PROJ do not hold a usable release.sign"
     if g rev-parse -q --verify "refs/tags/$VER" >/dev/null; then tag_owner_check sign; fi   # under release.tag_sign: the owner's signed tag, by its id
     sign_gate; [ -z "$SG_WHY" ] || die "$SG_WHY"
-    # the passphrase, or the security key's PIN, is typed on the person's terminal, so a stdin that is no terminal (a pipe, a file, an agent's tool) is refused
-    [ -t 0 ] || die "release sign needs a terminal on stdin: ssh-keygen asks for the key's passphrase (or the security key's PIN) there, and it must be you who types it. Run it in your own terminal"
-    key=$(jq -r '.release.sign.key' "$af"); key=${key/#\~/$HOME}
-    ns=$(python3 -I "$RS" namespace)   # fixed (qargi-release-file/1): no answer names it, so a file signature is never valid as a tag or a grant
-    [ -f "$key" ] || fail "release.sign.key: $key is not a file"
-    mapfile -t rels < <(jq -r '.release.sign.files[]' "$af")
-    sroot=$(sign_root)
-    mapfile -t sfiles < <(python3 -I "$RS" resolve "$sroot" "${rels[@]}") && [ "${#sfiles[@]}" = "${#rels[@]}" ] || fail "a file of release.sign.files cannot be used"
-    [ "${#sfiles[@]}" -gt 0 ] || fail "release.sign.files names nothing to sign"
-    rm -f "$SIGNREC"; mkdir -p "$DA_STATE/release"
+    case $SIGFILE in ''|/*) ;; *) SIGFILE=$PWD/$SIGFILE;; esac
     tc=$(g rev-parse "refs/tags/$VER^{commit}")
-    # the owner's signature of each file (lib/owner_sig.py sign(), through release_sign.py sign-files): the installed code, the fixed key tool, an environment
-    # built from nothing (no agent, askpass or security key provider), the key listed for owner.principal in the owner signers file; each file read once, and
-    # what is signed shown before the key is asked
+    toid=${TAG_OID:-$(g rev-parse "refs/tags/$VER")}
+    [ "$(g cat-file -t "$toid")" = tag ] || fail "the tag $VER is not an annotated tag: the list of the release files names the tag object, which a lightweight tag does not have (git tag -a makes one)"
+    sroot=$(sign_root)
+    ns=$(python3 -I "$RS" namespace)   # fixed (qargi-release-file/1): no answer names it, so a file signature is never valid as a tag or a grant
+    key=$(jq -r '.release.sign.key // empty' "$af"); key=${key/#\~/$HOME}
+    mkdir -p "$DA_STATE/release"
     ftmp=$(mktemp -d) || fail "could not make a temporary directory"
     {
       echo "project $PROJ, $KIND $VER"
-      echo "the tag $VER at $tc (the release files are built from it)"
+      echo "the tag $VER is the object $toid on $tc (the release files are built from it)"
       [ -z "$TAG_OID" ] || echo "the tag $VER is the owner's signed tag object $TAG_OID, verified by its id"
       echo "from $sroot"
     } > "$ftmp/lines"
-    echo "signing ${#sfiles[@]} file(s) of $PROJ $VER with the owner key $key (namespace $ns); the key asks for its passphrase, or its touch and PIN, on this terminal"
+    if [ -n "$SIGREQ" ]; then
+      # the request: the list built now, written with the request file into LISTREQDIR and recorded in LISTREQ; nothing is signed and nothing is written beside
+      # the release files. An open request whose files are as listed is shown again as it was written (the same bytes)
+      rc=0
+      out=$(python3 -I "$RS" list-request --af "$af" --repo "$REPO" --root "$sroot" --project "$PROJ" --version "$VER" --kind "$KIND" --tag-oid "$toid" --commit "$tc" \
+        --state "$LISTREQ" --dir "$LISTREQDIR" --lines "$ftmp/lines") || rc=$?
+      if [ "$rc" != 0 ]; then [ "$rc" != 2 ] || exit 2; fail "no request was written or recorded"; fi
+      psha=$(jq -r .payload_sha256 <<<"$out")
+      [ "$(jq -r .reused <<<"$out")" = true ] || audit_log "release:sign-request" "$PROJ $VER list $psha"
+      jq -r '.show[]' <<<"$out"
+      if [ "$(jq -r .reused <<<"$out")" = true ]; then echo "the signature request of the release files of $PROJ $VER is open already, shown again as it was written: $LISTREQDIR"
+      else echo "the signature request of the release files of $PROJ $VER is written: $LISTREQDIR"; fi
+      echo "  $LISTNAME            the payload: the list of $(jq -r '.listed | length' <<<"$out") file(s), exactly the bytes to sign, sha256 $psha (sha256sum -c checks files against it)"
+      echo "  $LISTNAME.request    what the checker on the signing machine reads (not signed)"
+      echo "  open until $(jq -r .expires <<<"$out"); nothing was signed, and nothing was written beside the release files"
+      echo "copy it to the signing machine, with the copy started there and agent forwarding off: scp -o ForwardAgent=no -r HOST:$(printf '%q' "$LISTREQDIR") ."
+      echo "check and sign it there: qargi-sign-check sign $(basename "$LISTREQDIR") --remote URL --key STUB (it ends with ssh-keygen -Y sign -f STUB -n $ns $LISTNAME); copy $LISTNAME.sig back"
+      echo "next: qargi release sign $VER --signature FILE (the $LISTNAME.sig the owner made)"
+      exit 0
+    fi
     signrc=0
-    python3 -I "$RS" sign-files --af "$af" --repo "$REPO" --root "$sroot" --key "$key" --lines "$ftmp/lines" --out "$ftmp/signed" || signrc=$?
-    [ "$signrc" != 2 ] || exit 2
-    [ "$signrc" != 0 ] || signers_warn "$(jq -c '.receipt' "$ftmp/signed" 2>/dev/null)"
+    if [ -n "$SIGFILE_SET" ]; then
+      # the owner's signature of the open request, made elsewhere (release_sign.py list-accept: the request open and made for this tag object, every listed file
+      # as it was listed, then lib/owner_sig.py accept()); the list and its .sig are then written beside the release files. A refusal changes nothing
+      origin=request
+      arc=$(python3 -I "$RS" list-accept --af "$af" --repo "$REPO" --root "$sroot" --project "$PROJ" --version "$VER" --tag-oid "$toid" --commit "$tc" \
+        --state "$LISTREQ" --sign-state "$SIGNREC" --signature "$SIGFILE" --out "$ftmp/signed") || signrc=$?
+      [ "$signrc" != 2 ] || exit 2
+      [ "$signrc" = 0 ] || fail "nothing was signed or recorded: the signature of the release files of $VER is as it was"
+      if [ "$(jq -r '.same // false' <<<"$arc")" = true ]; then
+        echo "the list $LISTNAME of $VER is signed already with this signature (taken in at $(jq -r '.used_at' "$LISTREQ")), verified again just now; nothing was changed"
+        exit 0
+      fi
+      signers_warn "$arc"
+      echo "took in the owner's signature of the list $LISTNAME (payload sha256 $(jq -r .payload_sha256 <<<"$arc"); $(jq -r '.key_type + " " + .key_fingerprint + ", " + .note' <<<"$arc"))"
+    else
+      # the passphrase, or the security key's PIN, is typed on the person's terminal, so a stdin that is no terminal (a pipe, a file, an agent's tool) is refused
+      [ -t 0 ] || die "release sign needs a terminal on stdin: ssh-keygen asks for the key's passphrase (or the security key's PIN) there, and it must be you who types it. Run it in your own terminal, or sign on your signing machine: qargi release sign $VER --request"
+      [ -n "$key" ] || fail "release.sign.key is not set for $PROJ, so the list cannot be signed here: the owner signs it on their signing machine (qargi release sign $VER --request, then --signature FILE)"
+      [ -f "$key" ] || fail "release.sign.key: $key is not a file"
+      origin=key
+      rm -f "$SIGNREC"
+      # the owner's signature of the list (lib/owner_sig.py sign(), through release_sign.py sign-list): the installed code, the fixed key tool, an environment
+      # built from nothing (no agent, askpass or security key provider), the key listed for owner.principal in the owner signers file; each file read once,
+      # and the list shown before the key is asked
+      echo "signing the list $LISTNAME of the release files of $PROJ $VER with the owner key $key (namespace $ns); the key asks for its passphrase, or its touch and PIN, on this terminal"
+      python3 -I "$RS" sign-list --af "$af" --repo "$REPO" --root "$sroot" --key "$key" --lines "$ftmp/lines" --out "$ftmp/signed" \
+        --project "$PROJ" --version "$VER" --tag-oid "$toid" --commit "$tc" || signrc=$?
+      [ "$signrc" != 2 ] || exit 2
+      [ "$signrc" != 0 ] || signers_warn "$(jq -c '.receipt' "$ftmp/signed" 2>/dev/null)"
+    fi
     vrc=none
     if [ "$signrc" = 0 ] && jq -e '.release.sign.verify_command' "$af" >/dev/null 2>&1; then
       mapfile -d '' -t vcmd < <(jq -j '.release.sign.verify_command[] | ., "\u0000"' "$af")
@@ -3061,12 +3285,16 @@ case $verb in
       # after the signing has ended, confined (release_sign.py verify-run): no owner key, device, agent, terminal or network; the signed files read-only
       python3 -I "$RS" verify-run --root "$sroot" --repo "$REPO" --key "$key" -- "${vcmd[@]}" && vrc=0 || vrc=$?
     fi
-    res=$(python3 -I "$RS" record --state "$SIGNREC" --repo "$sroot" --af "$af" --project "$PROJ" --version "$VER" --commit "$tc" --sign-rc "$signrc" --verify-rc "$vrc" --signed "$ftmp/signed") || true
-    audit_log "release:sign" "$PROJ $VER ${res:-failed}"
+    res=$(python3 -I "$RS" record --state "$SIGNREC" --repo "$sroot" --af "$af" --project "$PROJ" --version "$VER" --commit "$tc" --tag-oid "$toid" --origin "$origin" \
+      --sign-rc "$signrc" --verify-rc "$vrc" --signed "$ftmp/signed") || true
+    audit_log "release:sign" "$PROJ $VER ${res:-failed}$([ "$origin" = key ] || echo " by request")"
     case ${res:-} in
-      ok) echo "signed$([ "$vrc" = none ] && echo " (release.sign.verify_command is not set, so nothing verified it)" || echo " and verified"): $VER of $PROJ is recorded (${SIGNREC#"$DA_STATE/"})"
-          echo "attach the .sig files with release.assets or --asset; then: qargi release publish $VER";;
-      verify-failed) fail "the signatures were made, but verify_command exited $vrc: the signature is not recorded as ok (fix it and sign again)";;
+      ok) if [ "$origin" = request ]; then   # the request is used once: taken in again, only this signature verifies (list-accept)
+            jq --arg t "$(now)" '.used_at = $t' "$LISTREQ" > "$LISTREQ.tmp" && chmod 600 "$LISTREQ.tmp" && mv "$LISTREQ.tmp" "$LISTREQ" || fail "the signature is recorded, and the request could not be marked used ($LISTREQ)"
+          else rm -rf "$LISTREQ" "$LISTREQDIR"; fi   # a list signed here has its own time: an open request fits nothing any more
+          echo "signed$([ "$vrc" = none ] && echo " (release.sign.verify_command is not set, so nothing verified it)" || echo " and verified"): the list $LISTNAME of $VER of $PROJ is recorded (${SIGNREC#"$DA_STATE/"})"
+          echo "release publish attaches $LISTNAME and $LISTNAME.sig with the files the list names, and nothing else; then: qargi release publish $VER";;
+      verify-failed) fail "the signature was made, but verify_command exited $vrc: the signature is not recorded as ok (fix it and sign again)";;
       *) fail "signing failed: nothing is recorded as signed";;
     esac;;
   publish)
@@ -3100,11 +3328,15 @@ case $verb in
     while IFS= read -r w; do [ -z "$w" ] || aargs+=(--root "$w"); done < <(g worktree list --porcelain | sed -n 's/^worktree //p')
     for a in "${ASSETS[@]}"; do aargs+=(--asset "$a"); done
     for a in "${ASSET_DIRS[@]}"; do aargs+=(--asset-dir "$a"); done
-    assets=(); ahash=; arel=
+    # with release.sign the signed list and its signature are attached too (the check below wants them as signed; every other asset must be in the list)
+    if sign_configured; then
+      for a in "${AWT:-$REPO}/$LISTNAME" "${AWT:-$REPO}/$LISTNAME.sig"; do [ ! -f "$a" ] || aargs+=(--asset "$a"); done
+    fi
+    assets=(); ahash=
     out=$(python3 -I "$RS" "${aargs[@]}") || die "an asset cannot be used; nothing was published"
     if [ -n "$out" ]; then
       while IFS=$'\t' read -r h abs rel; do
-        assets+=("$abs"); ahash+="$h $rel"$'\n'; arel+="$rel"$'\n'
+        assets+=("$abs"); ahash+="$h $rel"$'\n'
       done <<<"$out"
     fi
     title="$PROJ $VER"
@@ -3133,8 +3365,9 @@ case $verb in
     signline=''; stok=''
     if sign_configured; then
       check_receipt
-      signline=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc" --upload "$UPSNAP" --receipt "$CHKRCPT") \
-        || die "awaiting signature: $signline. Sign $VER first (qargi release sign $VER, in your terminal); nothing was published"
+      signline=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc" --tag-oid "${TAG_OID:-$(g rev-parse -q --verify "refs/tags/$VER")}" \
+        --upload "$UPSNAP" --receipt "$CHKRCPT") \
+        || die "awaiting signature: $signline. Sign $VER first ($(if sign_on_host_off; then echo "on your signing machine: qargi release sign $VER --request, then --signature FILE"; else echo "qargi release sign $VER in your terminal, or on your signing machine: --request, then --signature FILE"; fi)); nothing was published"
       signers_warn "$(cat "$CHKRCPT")"
       stok=$(sha256sum < "$SIGNREC")
     fi
@@ -3154,12 +3387,7 @@ case $verb in
       echo "assets (${#assets[@]}), attached by the same gh release create from a private snapshot of them ($UPSNAP: what is hashed, checked and uploaded is the copy):"
       sed 's/^\([0-9a-f]*\) /  | \1  /' <<<"${ahash%$'\n'}"
     fi
-    if [ -n "$signline" ]; then
-      echo "signature: $signline"
-      while IFS= read -r f; do
-        grep -qxF -- "$f.sig" <<<"$arel" || echo "note: $f.sig is not among the assets: attach it with --asset $f.sig or release.assets"
-      done < <(jq -r '.files | keys[]' "$SIGNREC")
-    fi
+    [ -z "$signline" ] || echo "signature: $signline"
     echo "run: $GH -R $(repo_slug) release create $VER --verify-tag --title \"$title\" --notes-file NOTES$([ "${#assets[@]}" -eq 0 ] || printf ' %s' "${assets[@]}")"
     echo "(--verify-tag: the tag must already be on origin; NOTES holds the text above)"
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release publish $VER --plan $tok --approved \"...\")"; exit 0; fi

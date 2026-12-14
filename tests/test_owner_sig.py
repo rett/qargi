@@ -9,7 +9,9 @@
   policy         require_uv only raises the requirement; git is reserved for the object verifiers; key, namespace, principal and
                  application mismatches; valid-before in UTC, at its boundary, the same as ssh-keygen reads it
   wire           every truncation, trailing bytes at every level, bounds, mpint encodings, points, algorithm and key type mismatches,
-                 certificates, WebAuthn and unknown kinds, the armour
+                 certificates, WebAuthn and unknown kinds, the armour; canonical_armor() of a signature file from another machine
+                 (CR line ends and blank lines around removed, re-armoured as ssh-keygen writes it; two armours, an oversized file and
+                 everything parse_signature() refuses are refused)
   grammar        one comma-separated options field (a space-separated one is refused), literal principals and namespaces, the
                  refused options, key types and lines, calendar dates; ssh-keygen accepts the lines the grammar accepts
   location       /etc/qargi/owner_signers below an injected root when it exists (no fallback when it is unsafe), else the qargi home,
@@ -523,6 +525,41 @@ class Wire(Base):
             with self.subTest(name):
                 self.refused("sig-armor", O.parse_signature, text)
 
+    def test_the_canonical_armour_of_a_signature_file(self):
+        """canonical_armor(): what a signature file may carry from another machine (CR line ends, blank lines around the armour, another
+        line width) is armoured again as ssh-keygen writes it; anything else is refused as parse_signature() refuses it."""
+        for name in ("ske-owner-file-05", "skp-owner-file-05-r-short", "ed-owner-file"):
+            a = V[name]["armored"]
+            want = a.encode("ascii")
+            lines = a.strip().split("\n")
+            for label, text in {"as written": a, "bytes": want, "CRLF": a.replace("\n", "\r\n"),
+                                "CRLF, no last line end": a.replace("\n", "\r\n")[:-2], "no last line end": a.rstrip("\n"),
+                                "blank lines around": "\n \t\r\n\r\n" + a.replace("\n", "\r\n") + "\r\n\t\n\n",
+                                "a CR before the end": a.rstrip("\n") + "\r", "another width": armor(unarmor(a), width=64),
+                                "mixed line ends": a.replace("\n", "\r\n", 2)}.items():
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(O.canonical_armor(text), want)
+                    self.assertEqual(O.parse_signature(O.canonical_armor(text)).blob, unarmor(a))
+            body = "\n".join(lines[1:-1])
+            for label, text in {"two armours": a + a, "two armours apart": a + "\r\n\r\n" + a.replace("\n", "\r\n"),
+                                "a blank line inside": lines[0] + "\n\r\n" + body + "\n" + lines[-1] + "\n",
+                                "a CR inside a line": a.replace(lines[1], lines[1][:10] + "\r" + lines[1][10:]),
+                                "a bare CR line end": a.replace("\n", "\r"),
+                                "text after": a + "trailer\n", "text before": "x\r\n" + a,
+                                "a byte order mark": b"\xef\xbb\xbf" + want, "not ASCII": a + "é\n",
+                                "over its bound in bytes": want + b"\n" * (O.MAX_ARMOR + 1 - len(want)),
+                                "over its bound in text": a + " " * (O.MAX_ARMOR + 1 - len(a)),
+                                "only blank lines": "\r\n \r\n", "empty": b"", "not text": 42}.items():
+                with self.subTest(name=name, label=label):
+                    self.refused("sig-armor", O.canonical_armor, text)
+            # the bound is on what came, before anything is removed: exactly MAX_ARMOR bytes is taken in
+            self.assertEqual(O.canonical_armor(want + b"\r\n" * ((O.MAX_ARMOR - len(want)) // 2)), want)
+        msg = self.refused("sig-armor", O.canonical_armor, V["ed-owner-file"]["armored"] * 2)
+        self.assertIn("2 armours", msg)
+        # the wire contract still holds after the armour is normalised
+        self.refused("sig-malformed", O.canonical_armor, build(b"x", b"git", b"", b"sha512", b"y"))
+        self.refused("sig-kind", O.canonical_armor, with_parts(V["ske-owner-file-05"]["armored"], key=sstr(b"ssh-rsa") + sstr(b"x")))
+
 
 # ---- the grammar of the signers file ---------------------------------------------------------------------------------
 
@@ -875,7 +912,9 @@ class Keygen(Base):
 
 
 class Catalogue(unittest.TestCase):
-    """The codes of OwnerSigError are refusals of the catalogue: docs/reference/refusals.md lists them, and docs/reference/owner-signers.md points there."""
+    """The codes of OwnerSigError are refusals of the catalogue: docs/reference/refusals.md lists them, and docs/reference/owner-signers.md points there.
+    lib/release_sign.py raises OwnerSigError too, for the requests and the owner answer owner.signing (the first argument of each call): those codes
+    are of the same class, printed the same way."""
     CODE = re.compile(r"(?:sig|sign|signers|object|keygen|git)(?:-[a-z]+)+|owner-key(?:-unprotected)?")
 
     @classmethod
@@ -886,6 +925,10 @@ class Catalogue(unittest.TestCase):
         cls.listed = set(doc.split("Refusal codes (OwnerSigError.code):")[1].split())
         # every string constant of the module that has the shape of one of its codes (a code is passed to OwnerSigError, _object_error, _root_owned and _system_tool)
         cls.raised = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and cls.CODE.fullmatch(n.value)}
+        with open(os.path.join(LIB, "release_sign.py"), encoding="utf-8") as f:
+            calls = [n for n in ast.walk(ast.parse(f.read())) if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "OwnerSigError"]
+        cls.elsewhere = {c.args[0].value for c in calls if c.args and isinstance(c.args[0], ast.Constant)}
+        cls.elsewhere_calls = len(calls)
         with open(os.path.join(LIB, "refusals.json"), encoding="utf-8") as f:
             cls.catalogue = json.load(f)["codes"]
 
@@ -905,8 +948,20 @@ class Catalogue(unittest.TestCase):
                 # verb refuses it, not a member's guard, so it is not of class guard); every other one exits 1
                 self.assertEqual((e["class"], e["exit"]), ("owner-context", 2) if code == "sign-context" else ("owner-signature", 1))
 
+    def test_the_codes_of_release_sign_are_of_the_class_and_list_where_they_print(self):
+        self.assertTrue(self.elsewhere)
+        self.assertEqual(sorted(c for c in self.elsewhere if not self.CODE.fullmatch(c)), [], "a code of release_sign.py has the shape of one")
+        self.assertGreaterEqual(self.elsewhere_calls, len(self.elsewhere))
+        for code in sorted(self.elsewhere):
+            with self.subTest(code=code):
+                e = self.catalogue.get(code)
+                self.assertIsNotNone(e, "add it to lib/refusals.json (class owner-signature) and regenerate docs/reference/refusals.md")
+                self.assertEqual((e["class"], e["exit"], e["status"]), ("owner-signature", 1, "live"))
+                self.assertTrue(e.get("sites") and any("[%s]" % code in s["text"] for s in e["sites"]), "it lists where it prints")
+
     def test_the_class_holds_the_codes_of_the_module_and_no_other(self):
-        self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-signature"), sorted(self.raised - {"sign-context"}))
+        self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-signature"),
+                         sorted((self.raised | self.elsewhere) - {"sign-context"}))
         self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-context"), ["sign-context"])
 
 
