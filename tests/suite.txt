@@ -273,7 +273,11 @@ full | par | 300 | 42 | python3 tests/test_lead_usage.py | lib/lead*.sh lib/lead
 # on a host under load (not the reference machine; 11.1s on a quieter run); recorded 20s, budget ceil(20 * 1.10) = 22s. The second fix round's
 # checks (185 in all) took 100.9s where the 158 before it took 68.3s, back to back on one host at load 10: 1.48x, so 20s * 1.48 = 29.6s,
 # budget ceil(29.6 * 1.10) = 33s.
-fast | par | 300 | 33 | bash tests/test_lead_state.sh | lib/lead_state.py lib/lead.sh lib/kinds/qargi-lead-state.json lib/kinds/qargi-history-entry.json lib/marshal_handoff.py lib/lead_usage.py lib/transfer.py lib/tiers.py lib/guard.py lib/marshal_store.py lib/check_record.py lib/gate.py
+# The step measured about 50s at 040fed32 (the checks of the three verbs and the crafted bundles of the managed lead's feature). The last fixes (a stray
+# log, the audit made in memory, a directory of locks only) add checks that cost about a fifth more: the same test took 130s of CPU (user and sys) before
+# them and 161s after, back to back on one host at load 10 (wall time 133s and 201s there, which says only that the host was busy). 50s * 1.24 = 62s,
+# budget ceil(62 * 1.10) = 69s.
+fast | par | 300 | 69 | bash tests/test_lead_state.sh | lib/lead_state.py lib/lead.sh lib/kinds/qargi-lead-state.json lib/kinds/qargi-history-entry.json lib/marshal_handoff.py lib/lead_usage.py lib/transfer.py lib/tiers.py lib/guard.py lib/marshal_store.py lib/check_record.py lib/gate.py
 fast | par | 300 | 1 | python3 tests/role_seed_sim.py shared
 fast | par | 300 | 1 | python3 tests/role_seed_sim.py build
 fast | par | 300 | 1 | python3 tests/role_seed_sim.py write

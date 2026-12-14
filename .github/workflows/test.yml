@@ -59,7 +59,7 @@ concurrency:
 # on a runner with several CPUs), so it has the same 85 min. The first version of this workflow gave the whole suite in one job
 # 30 min, which is less than the budgets add up to (now 14412 s x 1.5 = 360 min one after the other), and the job was cancelled.
 # The smoke job runs the fast tier alone, one step after the other at the slow limit as a ceiling: the fast tier's budgets add up to
-# 1439 s, 1.5 x 1439 s + 600 s of setup = 2758.5 s = 45.98 min, and the job has 60 min. The carry job reads the list of runs and reads
+# 1539 s, 1.5 x 1539 s + 600 s of setup = 2908.5 s = 48.48 min, and the job has 60 min. The carry job reads the list of runs and reads
 # the git history, a few seconds each, and has 5 min.
 # tests/test_ci.py recomputes the limit from the manifest and fails when the limit here falls below it.
 jobs:

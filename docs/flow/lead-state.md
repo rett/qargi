@@ -35,7 +35,10 @@ It exits 0 when nothing would be lost. Either way it then lists what a bundle ne
 the ref journal, the suite queue, the capability, research and provider verification records, the approved `verify.environment`
 declaration, the marshal's fetch stamp, the saved copies of runs, the scrub marks, the roles, methodologies and profiles of the machine,
 the secret-scan allowlists and the check-record trust set, the instance and agent registries. The new seat makes its own, or the owner
-copies one by hand. An export is not refused while something would be lost; it says so in one line on standard error.
+copies one by hand. It lists too, each by its path, a log of the gate's ledger that no record names (`NNNN.log` of a run that is still going or
+was killed, or of an aborted or interrupted run: only the record `NNNN+1` of its run could name it): an export leaves it out and names it, so one
+stray log never takes the honest ledger around it out of a bundle. An export is not refused while something would be lost; it says so in one
+line on standard error.
 
 ## The bundle
 
@@ -48,7 +51,7 @@ exports of the same state list the same files with the same digests.
     config/         the project's answers and the pack and provider libraries (no medium or generator, no transaction file)
     records/        the marshal's signers, switch and accepted marks and its local records; the cut, intent and receipt
                     records of the releases; the history of the whole-suite runs; the ledger of qargi gate (no lock, append.lock
-                    or dot file)
+                    or dot file, and no log that no record names)
     memory/         the directory memory tiers of the answers below QARGI_HOME/memory (no dot file), and a backlog file there
     repo.bundle     a git bundle of the local branches (and pending release refs) the project's remote does not hold at the same commit
 
@@ -174,16 +177,22 @@ Before anything is written, the plan checks:
   lead and lease (`lead` null, no `renewed_at`): an import never makes this seat the lead of a feature;
 - the ledger of `qargi gate` comes in whole or not at all, since it is one chain under its `HEAD` and a part of it stops the gate: its
   records, their `.sig`, the logs and `HEAD` are written as one directory (staged beside it and renamed into place, so no partial ledger can
-  result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or an empty one, and no `GATE_LEDGER` elsewhere) and the
+  result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or one that holds no file but locks (`lock`, `append.lock`), which the import removes before it renames
+  the ledger into place, and no `GATE_LEDGER` elsewhere) and the
   whole ledger verifies: every key directory holds only records, signatures and logs, and every record verifies as the gate verifies a key
   directory (`lib/check_record.py` `verify_keydir`: its form, its chain, the profile and env it names and its signature) against
   `CHECK_RECORD_TRUST`, else the `.check-record/` of the record key's base commit, which counts only when this repository held it before the
   bundle was fetched: a ref the bundle does not name reaches it (a commit the bundle brought is never trusted, even once the bundle's ref is
   here); each log `NNNN.log` is the one the `log` field of its key's record `NNNN+1` names, by sha256 and length (a log no record names is
-  no part of the ledger); then the chain of the whole ledger and its `HEAD` pass the gate's audit. The plan names each record (`ledger record ...`). Otherwise
+  no part of the ledger: an export leaves it out and names it, and a bundle that carries one was not made by an export, so its whole ledger is
+  left out); then the chain of the whole ledger and its `HEAD` pass the gate's audit. The plan names each record (`ledger record ...`). Otherwise
   the whole ledger is left out with one line of the plan that says why and points at `qargi lead move-check` and [the gate](gate.md#the-ledger),
-  whose own means move and verify a ledger. A file outside the layout of the ledger, and the lock of a key directory, are left out and named
-  on their own;
+  whose own means move and verify a ledger; when this seat holds one, the line says what it holds (its directory, the number of records, `HEAD`,
+  other files). A ledger whose key has a base commit that only the refs the bundle brings reach is left out whole
+  too, since without `CHECK_RECORD_TRUST` no trust set is read from a commit the bundle brought: name the directory of the trust set in
+  `CHECK_RECORD_TRUST` and the ledger is verified against it, whatever the base commit, or fetch the base commit from the remote first, so
+  this repository holds it before the bundle is fetched, and plan again. A file outside the layout of the ledger, and the lock of a key
+  directory, are left out and named on their own;
 - the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
   number;
 - the path answers (`memory.tiers.*.path`, `backlog.file`, `backlog.archive`): one with a `..` component anywhere, a repo tier path that is

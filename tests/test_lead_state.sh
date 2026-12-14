@@ -32,14 +32,17 @@
 #     the marshal's records (by the store's rules) and the history's lines (the kind qargi-history-entry) checked, what fails left out and
 #     named; a record naming this seat's lead imported without its lead and lease; the gate's ledger whole or not at all (verified against
 #     CHECK_RECORD_TRUST or the trust set of a base commit held before the fetch, never one the bundle brought; each log against its record's
-#     log field; none into a seat with a ledger;
+#     log field; none into a seat with a ledger; an export leaves out and names a log no record names (a run still going or killed, an aborted
+#     one) and the rest of the ledger comes in whole;
+#     the audit of the ledger's chain made in memory (the plan of an import writes nothing), as the gate's audit finds it;
+#     a ledger directory that holds locks only is no ledger (the locks are removed), and the line for one that holds more says what it holds;
 #     the staging directory a killed import left removed);
 #     the audit line written before the bundle is fetched (a fetch made to fail leaves it);
 #     the temporary files a killed import left removed at the start; a file added to a pack this seat holds approved or sealed left out;
 #     a pack name clash and an unreadable pack record refused with a code of the class (lead-state-library-refused);
 #   move-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
 #     cut with steps not done, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a remote that cannot be asked, a
-#     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed;
+#     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed, a log no record names included;
 #   the guard: a member is refused qargi lead state export|import and allowed qargi lead move-check.
 # Run: tests/test_lead_state.sh
 set -u
@@ -560,6 +563,121 @@ fresh_seat l3log2; copy_bundle; add_entry "records/$LDIR/0001.log" checks "state
 CHECK_RECORD_TRUST=$T/trust imp SX "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && [ ! -e "$S_/s/check-records" ] && grep -qF "/0001.log is named by the log field of no record (a record 0002 would)" "$T/plan" \
   && ok "crafted (L3): a log no record names leaves the whole ledger out" || no "L3 stray log: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+# L1: a log no record names (the log of a run still going or killed, or of an aborted one) is no part of the ledger: an export leaves it out and
+# names it, so the honest ledger around it still comes in whole, and move-check lists it as not carried
+LD_REL=state/$LDIR
+stray_seat() { rm -rf "$1"; cp -a "$A/s" "$1"; }      # DIR: a copy of the first seat's state
+stray_seat "$T/s-stray"; echo 'a killed run' > "$T/s-stray/$LDIR/0001.log"
+run SA env QARGI_STATE="$T/s-stray" "$DA" lead state export --out "$X/stray" --project app; rc=$?
+MS=$X/stray/manifest.json
+[ "$rc" = 0 ] && [ ! -e "$X/stray/records/$LDIR/0001.log" ] && [ -f "$X/stray/records/$LDIR/0000.log" ] \
+  && jq -e --arg p "records/$LDIR/0001.log" '[.files[].path] | index($p) == null' "$MS" >/dev/null \
+  && jq -e --arg w "$LD_REL/0001.log" '.left_out | map(select(.what == $w and (.why | test("no record names this log: no record 0002 follows its pending record")))) | length == 1' "$MS" >/dev/null \
+  && jq -e '.left_out | map(.what) | map(select(test("check-record-1/.*[.]log$"))) | length == 0' "$M" >/dev/null \
+  && ok "export (L1): the log of a run no record follows is left out and named, the other log kept; an export of the honest ledger names none" \
+  || no "L1 export: rc=$rc $(jq -c '.left_out' "$MS" | head -c 600) $(find "$X/stray/records" -name '*.log')"
+fresh_seat l1imp; CHECK_RECORD_TRUST=$T/trust imp SX "$X/stray" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && [ -f "$S_/s/$LDIR/0000.log" ] && [ ! -e "$S_/s/$LDIR/0001.log" ] \
+  && cmp -s "$A/s/check-records/check-record-1/HEAD" "$S_/s/check-records/check-record-1/HEAD" \
+  && grep -qF '  ledger: 2 record(s) of 1 key director(ies) verified against CHECK_RECORD_TRUST, its chain and HEAD checked: the whole ledger comes in' "$T/plan" \
+  && ok "import (L1): the ledger of an export that left a stray log out comes in whole" || no "L1 import: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+run SA env QARGI_STATE="$T/s-stray" "$DA" lead move-check --project app --json
+jq -e --arg w "$LD_REL/0001.log" '.left_out | map(select(.what == $w and (.why | test("no record names this log")))) | length == 1' "$T/o" >/dev/null \
+  && jq -e '.lost | map(select(.kind == "ledger")) | length == 0' "$T/o" >/dev/null \
+  && ok "move-check (L1): the log no record names listed as not carried (not as lost)" || no "L1 move-check: $(jq -c .left_out "$T/o" | head -c 600)"
+run SA env QARGI_STATE="$T/s-stray" "$DA" lead move-check --project app
+grep -qF "  - $LD_REL/0001.log: no record names this log: no record 0002 follows its pending record" "$T/o" \
+  && ok "move-check (L1): the same line without --json" || no "L1 move-check text: $(grep -F .log "$T/o")"
+run SA "$DA" lead move-check --project app --json
+jq -e '.left_out | map(.what) | map(select(test("[.]log$"))) | length == 0' "$T/o" >/dev/null && ok "move-check (L1): an honest ledger lists no log" || no "L1 move-check honest: $(jq -c .left_out "$T/o" | head -c 400)"
+stray_seat "$T/s-stray2"; echo 'an aborted run' > "$T/s-stray2/$LDIR/0002.log"; echo '{"log":null}' > "$T/s-stray2/$LDIR/0003.aborted.json"
+echo 'a named log' > "$T/s-stray2/$LDIR/0004.log"; echo '{"log":{"sha256":"x","bytes":1}}' > "$T/s-stray2/$LDIR/0005.pass.json"
+run SA env QARGI_STATE="$T/s-stray2" "$DA" lead state export --out "$X/stray2" --project app; rc=$?
+MS=$X/stray2/manifest.json
+[ "$rc" = 0 ] && [ ! -e "$X/stray2/records/$LDIR/0002.log" ] && [ -f "$X/stray2/records/$LDIR/0004.log" ] \
+  && jq -e --arg w "$LD_REL/0002.log" '.left_out | map(select(.what == $w and (.why | test("the record 0003 of its run has no log field")))) | length == 1' "$MS" >/dev/null \
+  && jq -e --arg w "$LD_REL/0004.log" '.left_out | map(select(.what == $w)) | length == 0' "$MS" >/dev/null \
+  && ok "export (L1): the log of a record with no log field is left out and named, a log a record names is kept" || no "L1 export 2: rc=$rc $(jq -c .left_out "$MS" | head -c 600)"
+# L2: the audit of the chain of the whole ledger (check_record.audit) reads the bundle's bytes in memory: the plan of an import, which writes
+# nothing, makes no directory for it. The in-memory function finds what the gate's audit finds on the same ledgers, and makes none
+mkdir -p "$T/audit"
+l2=$(python3 -I - "$TOOL/lib" "$A/s/check-records" "$T/audit" 2>&1 <<'EOF'
+import os, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import check_record as CR
+import lead_state as L
+src, work = sys.argv[2:4]
+base = os.path.join(src, "check-record-1")
+good = {}
+for d, _, names in os.walk(base):
+    rel = os.path.relpath(d, base)
+    for n in names:
+        if (rel == "." and n == "HEAD") or (rel.count(os.sep) == 3 and CR.REC_NAME_RE.fullmatch(n)):
+            good[n if rel == "." else os.path.join(rel, n)] = open(os.path.join(d, n), "rb").read()
+recs = sorted(p for p in good if p != "HEAD")
+head = good["HEAD"]
+tree, bas, digest, env, name = recs[-1].split("/")
+scen = {
+    "whole": good, "no HEAD": {k: v for k, v in good.items() if k != "HEAD"}, "no first record": {k: v for k, v in good.items() if k != recs[0]},
+    "HEAD of another sha": dict(good, HEAD=head.replace(head.split()[1], b"0" * 64)), "HEAD of another path": dict(good, HEAD=head.replace(head.split()[2], b"x/y")),
+    "HEAD garbage": dict(good, HEAD=b"garbage\n"), "HEAD not ascii": dict(good, HEAD=b"\xff\xfe"), "HEAD empty": dict(good, HEAD=b""),
+    "HEAD alone": {"HEAD": head}, "empty HEAD alone": {"HEAD": b""}, "nothing": {},
+    "a record twice": dict(good, **{"/".join((tree, bas, "1" * 64, env, name)): good[recs[-1]]}),
+    "a record that is no JSON": dict(good, **{recs[0]: b"{"}),
+}
+def disk(files):
+    d = tempfile.mkdtemp(dir=work)
+    os.makedirs(os.path.join(d, "check-record-1"))
+    for rel, b in files.items():
+        p = os.path.join(d, "check-record-1", rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(b)
+    return d
+def mem(files):
+    return [({"rel": L.LEDGER_TOP + rel}, b) for rel, b in sorted(files.items())]
+bad = []
+for k, files in scen.items():
+    a, b = CR.audit(disk(files))[0], L.ledger_audit(CR, mem(files))
+    if a != b:
+        bad.append("%s: %r != %r" % (k, a, b))
+if not CR.audit(disk(good))[0] == [] == L.ledger_audit(CR, mem(good)) or not any(CR.audit(disk(f))[0] for f in scen.values()):
+    bad.append("the scenarios do not tell a sound ledger from a broken one")
+def boom(*a, **k):
+    raise AssertionError("the audit made a directory")
+mk, md = tempfile.mkdtemp, os.mkdir
+tempfile.mkdtemp, os.mkdir = boom, boom
+try:
+    L.ledger_audit(CR, mem(good))
+    L.ledger_audit(CR, mem(scen["no HEAD"]))
+except AssertionError as e:
+    bad.append(str(e))
+finally:
+    tempfile.mkdtemp, os.mkdir = mk, md
+print("same %d" % len(scen) if not bad else "; ".join(bad))
+EOF
+)
+[ "$l2" = "same 13" ] && ! grep -qE 'mkdtemp|tempfile' "$TOOL/lib/lead_state.py" \
+  && ok "import (L2): the audit of the ledger's chain is made in memory and finds what the gate's audit finds on 13 ledgers (sound, HEAD wrong or missing, a record gone, twice or unreadable)" || no "L2 audit: [$l2]"
+# L4: a ledger directory that holds locks only (the gate leaves append.lock behind a run that wrote no record) is no ledger: the bundle's comes in
+# and the locks are removed; a directory that holds anything else is one, and the line that leaves the bundle's out says what it holds
+fresh_seat l4lock; mkdir -p "$S_/s/$LDIR"; : > "$S_/s/check-records/check-record-1/append.lock"; : > "$S_/s/$LDIR/lock"
+CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && cmp -s "$A/s/check-records/check-record-1/HEAD" "$S_/s/check-records/check-record-1/HEAD" \
+  && [ ! -e "$S_/s/check-records/check-record-1/append.lock" ] && [ ! -e "$S_/s/$LDIR/lock" ] \
+  && grep -qF '  ledger: 2 record(s) of 1 key director(ies) verified against CHECK_RECORD_TRUST, its chain and HEAD checked: the whole ledger comes in' "$T/plan" \
+  && ok "import (L4): a ledger directory that holds locks only is no ledger: the bundle's comes in whole and the locks are gone" \
+  || no "L4 locks only: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(find "$S_/s/check-records" 2>&1 | head)"
+fresh_seat l4rec; mkdir -p "$S_/s/$LDIR"; cp "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC"; : > "$S_/s/check-records/check-record-1/append.lock"; echo x > "$S_/s/$LDIR/notes"
+CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && grep -qF "file(s): this seat holds a ledger of its own ($S_/s/check-records/check-record-1: 1 record(s), 1 other file(s))" "$T/plan" \
+  && [ -f "$S_/s/check-records/check-record-1/append.lock" ] && [ ! -e "$S_/s/$LDIR/0000.log" ] \
+  && ok "import (L4): a seat that holds a record says so (its directory, the records, the other files; a lock is not counted) and takes none of the bundle's" \
+  || no "L4 a record: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+fresh_seat l4head; mkdir -p "$S_/s/check-records/check-record-1"; echo 'mine' > "$S_/s/check-records/check-record-1/HEAD"
+CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && grep -qF "this seat holds a ledger of its own ($S_/s/check-records/check-record-1: no record, HEAD)" "$T/plan" \
+  && ok "import (L4): a seat that holds a HEAD and no record says so" || no "L4 HEAD only: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 # M2: the trust set of a key's base commit counts only when this repository held the commit before the bundle was fetched (a ref the bundle does
 # not name reaches it); a base commit the bundle brought is never trusted, even once the bundle's ref is here
 gate_ledger() { # COMMIT LEDGER: a passing run of qargi gate of COMMIT, signed with the conformance suite's key, into LEDGER
