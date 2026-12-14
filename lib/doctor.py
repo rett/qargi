@@ -68,7 +68,8 @@ qargi doctor --managed [PROJECT | --project PROJECT] [--json]: none of the check
 of the forbidden list of a managed lead is reachable: the section `forbidden` of `qargi paths --json` (lib/paths_doc.py forbidden(), the one list),
 each id one check, `ok` or `fail`, a failure naming the check of lead-seat R101 it makes (the kind's `qualification`; a guard rail where it makes
 none). An id whose places cannot be resolved here (the entry's `unresolved`: no default of $AUTH, no home, no project for the trust sets, a
-definition that does not load, git that does not run) fails with `not checked:` and what to set, never `ok` on nothing tested. Exit 1 when any id
+definition that does not load, git that does not run or does not read the repository) fails with `not checked:` and what to set, never `ok`
+on nothing tested. Exit 1 when any id
 fails, and the last line names each failing id. It never reads the content of a credential file: a file is tested for
 existence and readability, git's configuration is asked by key name for what can carry a credential (its values are tested and never printed),
 and an ssh agent is asked for its public keys only. The trust
@@ -921,14 +922,28 @@ def url_credential(url):
 
 
 def git_credentials(ctx):
-    """What git's configuration holds that a push could authenticate with, one line each, naming the key and never a value (a key whose name
-    holds an address, url.ADDRESS.insteadof, http.ADDRESS.extraheader, credential.ADDRESS.helper, is named with * for it); None when git's
-    configuration cannot be asked (git does not run, or exits other than 0 or 1, the exit of no match). The values are read to test them only."""
+    """(what git's configuration holds that a push could authenticate with, one line each, naming the key and never a value (a key whose name
+    holds an address, url.ADDRESS.insteadof, http.ADDRESS.extraheader, credential.ADDRESS.helper, is named with * for it); None and why when
+    it cannot be asked: git does not run, the project's repository is not one git reads here (another owner without safe.directory, where git
+    skips the repository's configuration and would find nothing in it), or git config exits other than 0 or 1, the exit of no match). The
+    values are read to test them only."""
+    cwd = None
+    if ctx.repo:
+        if not os.path.isdir(ctx.repo):
+            return None, "the repository %s cannot be read, so its configuration cannot be asked: bind it" % ctx.repo
+        rc, _, err = run(["git", "rev-parse", "--git-dir"], cwd=ctx.repo, env={"LC_ALL": "C"})
+        if rc is None:
+            return None, "git does not run here (%s): give the sandbox git" % clean(err)
+        if rc != 0:
+            return None, ("git does not read the repository %s (git rev-parse exited %d: %s), so the configuration of the repository would be "
+                          "skipped: make it one git reads here (its owner, or safe.directory)" % (ctx.repo, rc, first_line(err) or "no message"))
+        cwd = ctx.repo
     # in the C locale: a pattern's . matches any byte, where under UTF-8 it skips a byte that is no UTF-8 (a remote named with one would hide its url)
-    rc, out, _ = run(["git", "config", "--null", "--get-regexp", GIT_CRED_KEYS], cwd=ctx.repo if ctx.repo and os.path.isdir(ctx.repo) else None,
-                     env={"LC_ALL": "C"})
+    rc, out, err = run(["git", "config", "--null", "--get-regexp", GIT_CRED_KEYS], cwd=cwd, env={"LC_ALL": "C"})
+    if rc is None:
+        return None, "git does not run here (%s): give the sandbox git" % clean(err)
     if rc not in (0, 1):
-        return None
+        return None, "git config exited %d (%s): fix git's configuration so that it can be read" % (rc, first_line(err) or "no message")
     found = set()
     for rec in out.split("\0"):
         key, _, value = rec.partition("\n")
@@ -948,7 +963,7 @@ def git_credentials(ctx):
             found.add("git's configuration sets %s" % named)
         else:
             found.add("git's configuration names %s" % named)
-    return sorted(found)
+    return sorted(found), None
 
 
 def ssh_files(top):
@@ -1025,9 +1040,9 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         elif fid in ("push-credentials", "hosting-login", "cloud-keys"):
             found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if readable(p)]
             if fid == "push-credentials":
-                creds = git_credentials(ctx)
+                creds, why = git_credentials(ctx)
                 if creds is None:
-                    found.append("not checked: git's configuration cannot be asked (git does not run here): give the sandbox git")
+                    found.append("not checked: git's configuration cannot be asked: " + why)
                 found += creds or []
         elif fid == "owner-keys":
             found += ["%s can be read" % p for top in f["paths"] for p in ssh_files(top)]

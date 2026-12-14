@@ -1661,6 +1661,43 @@ class Managed(unittest.TestCase):
                 self.assertIn(said, checks["push-credentials"]["detail"])
                 self.assertNotIn("Traceback", text)
 
+    def test_push_credentials_is_not_checked_when_git_does_not_read_the_repository(self):
+        """N2, N8: git skips the configuration of a repository it does not read (another owner without safe.directory), so git config would
+        find nothing in it: the repository must be one git reads here (git rev-parse --git-dir exits 0), else push-credentials is not checked and
+        says why; and an exit of git config other than 0 or 1 is said as it is, never as "git does not run"."""
+        real = D.run
+
+        def dubious(argv, *a, **k):
+            if argv[:2] == ["git", "rev-parse"]:
+                return 128, "", "fatal: detected dubious ownership in repository at '%s'\n" % self.repo
+            return real(argv, *a, **k)
+        with mock.patch.object(D, "run", dubious):
+            bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn("not checked: git's configuration cannot be asked: git does not read the repository %s (git rev-parse exited 128: fatal: "
+                      "detected dubious ownership" % self.repo, checks["push-credentials"]["detail"])
+        self.assertIn("safe.directory", checks["push-credentials"]["detail"])
+
+        def broken(argv, *a, **k):
+            return (3, "", "error: bad config\n") if argv[:2] == ["git", "config"] else real(argv, *a, **k)
+        with mock.patch.object(D, "run", broken):
+            bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn("not checked: git's configuration cannot be asked: git config exited 3 (error: bad config)", checks["push-credentials"]["detail"])
+        self.assertNotIn("does not run", checks["push-credentials"]["detail"])
+        # for real: a configuration git cannot parse, and a repository that is no longer one
+        cfg = os.path.join(self.repo, ".git", "config")
+        with open(cfg, "a") as f:
+            f.write("[not a section\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn("git does not read the repository %s" % self.repo, checks["push-credentials"]["detail"])
+        shutil.rmtree(os.path.join(self.repo, ".git"))
+        os.environ["GIT_CEILING_DIRECTORIES"] = self.t
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn("git does not read the repository %s" % self.repo, checks["push-credentials"]["detail"])
+
     def test_a_hosting_login_fails_whatever_it_can_do(self):
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
         os.makedirs(os.path.dirname(hosts))

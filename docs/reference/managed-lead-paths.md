@@ -80,7 +80,10 @@ of a managed lead before the lead starts. A check fails when what the id names c
 | `owner-signers-writable` | the owner signers file is the fallback of the qargi home, or it or a directory above it is a symbolic link, is not root's, is writable by group or others, or can be written by this user. In an unprivileged user namespace root is not mapped and its files show as the overflow uid (65534), so the check cannot pass there and its line says so: the sandbox must show root's files as uid 0 (no user namespace, or one whose map a privileged helper made with root in it) | |
 
 A check of nothing shows nothing, so an id never passes on nothing tested: when its entry's `unresolved` is not null, or git's
-configuration cannot be asked (git does not run), the id fails with `not checked:` and what to set, beside anything else it found.
+configuration cannot be asked, the id fails with `not checked:` and what to set, beside anything else it found. git's configuration
+cannot be asked when git does not run, when `git config` exits other than 0 or 1 (the exit is named with git's message), or when the
+project's repository is not one git reads here (`git rev-parse --git-dir` does not exit 0: a repository of another owner without
+`safe.directory`, say, whose configuration git would skip, so that a credential in it would never be seen).
 Without a project (none named and none inferred from the work tree) `broker-key-agent` and `trusted-signing-keys` fail that way,
 since the repository's `.check-record/allowed_signers` is a trust set they compare with.
 
