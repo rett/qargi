@@ -213,6 +213,19 @@ prep skl --slug s2
 { [ "$PREP_RC" = 0 ] && ! grep -q '^MEMBER_SKILLS=' <<<"$PREP" && [ "$(frozen "$RUN")" = True ]; } \
   && ok member-skills-own-frozen || no "member skills on the own runtime: rc=$PREP_RC frozen=$(frozen "$RUN") $PREP"
 
+# A copy of Codex without the qualification date still runs, with no managed snapshot.
+mkfake cxundated '.capabilities.skills |= (.verified_on = null | del(.qualified_with))'
+mkproj undated '{"local":"cxundated"}'
+jq '.packs = {member_skills: true}' "$T/c/projects/undated.json" > "$T/undated.json" && mv "$T/undated.json" "$T/c/projects/undated.json"
+echo "Offline fixture" > "$T/undated.task"
+prep undated --slug undated --task-file "$T/undated.task" --done true
+notice='none (cxundated: skills claim unverified)'
+{ [ "$PREP_RC" = 0 ] && [ "$(line MEMBER_SKILLS)" = "$notice" ] && [ "$(frozen "$RUN")" = False ]; } \
+  && ok member-skills-undated-prepare || no "undated prepare: rc=$PREP_RC $PREP"
+out=$("$DA" local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -Fxq "MEMBER_SKILLS=$notice" <<<"$out" && jq -e --arg n "$notice" '.member_skills == $n and (has("skills") | not)' "$RUN/dispatch.json" >/dev/null; } \
+  && ok member-skills-undated-run || no "undated run: rc=$rc $out"
+
 # --- the registry line of the project's own runtime, in session or as a command, names it too (a project with extras), and the agreement check of the
 # lifecycle compares the runtime of the line with the request's where a request exists
 prep two --slug r1

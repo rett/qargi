@@ -142,7 +142,7 @@ exists, passes through no link, or the run is refused: a sandbox may be told to 
                        outcome is ok, the report was published and OUT holds no patch, OUT/manifest.json is written in the minimal report-only format
                        of `qargi review save` (status, base, commits [], the report in artifacts), with what the lead recorded of the run (run: id,
                        role, runtime, class, model and effort as passed, start, seconds, exit, outcome), taken from the lead's registry and from
-                       RUN/refs.before as read before the member started, never from the member. No test result and no verdict is written: review
+                       RUN/refs.before as read before the member started, never from the member. The sole gate is the pre-launch secret scan. Review
                        check still reads the verdict in the report. The manifest of an earlier run is set aside as OUT/manifest.json.previous like
                        the report, and the MANIFEST= and PREVIOUS_MANIFEST= lines and dispatch.json (manifest) say what became of both.
 
@@ -202,7 +202,7 @@ import paths  # noqa: E402
 import rolecard
 import secret_scan
 import procenv as PE  # noqa: E402
-from procenv import clean_path  # noqa: E402
+from procenv import clean_path, resolve_on_path  # noqa: E402
 from lead_usage import pointer  # noqa: E402  (the JSON pointer the transcript usage rule of a definition is read with)
 
 _print = print
@@ -1490,46 +1490,6 @@ def env_names(disp, runtime):
     return ep
 
 
-EXTENSION = re.compile(r"[A-Za-z0-9]+\Z")
-SUFFIX = re.compile(r"[A-Za-z0-9_.-]+\Z")
-
-
-def program_named(real, exe):
-    """Is the file at the real path real the program exe names: its name is exe, exe with an extension (a launcher NAME.js or NAME.py
-    that a package manager links as NAME) or exe with a suffix after a dash (a release binary NAME-x86_64-unknown-linux-musl linked as NAME)?
-    A wrapper or a shim that is a link to a program of another name (a version manager's multi-call program) is not."""
-    b = os.path.basename(real)
-    return b == exe or (b.startswith(exe + ".") and bool(EXTENSION.match(b[len(exe) + 1:]))) \
-        or (b.startswith(exe + "-") and bool(SUFFIX.match(b[len(exe) + 1:])))
-
-
-def resolve_on_path(exe):
-    """(real path or None, passed over): the first entry of the lead's PATH, in order, that holds a regular executable file named exe whose real
-    path is the program exe names (program_named), as that real path; passed over is [(path, why)] for each entry before it that holds
-    something named exe and is not that. The member's own PATH is not changed by this: only what runs as argv[0] is."""
-    passed, seen = [], set()
-    for d in clean_path().split(os.pathsep):
-        if d in seen:
-            continue
-        seen.add(d)
-        cand = os.path.join(d, exe)
-        if not os.path.lexists(cand):
-            continue
-        real = os.path.realpath(cand)
-        if not os.path.exists(real):
-            passed.append((cand, "a link to nothing"))
-        elif not os.path.isfile(real):
-            passed.append((cand, "not a regular file"))
-        elif not os.access(real, os.X_OK):
-            passed.append((cand, "not executable"))
-        elif not program_named(real, exe):
-            passed.append((cand, "it resolves to %s, a program named %s, not %s: a wrapper or a shim, which under the run's home would look for "
-                                 "the tool there" % (real, os.path.basename(real), exe)))
-        else:
-            return real, passed
-    return None, passed
-
-
 def find_command(runtime, exe, run, keep):
     """(path, how, notes): where the command of argv[0] is run from. keep collects a directory to remove afterwards (an exec copy)."""
     if not isinstance(exe, str) or not exe or PLACEHOLDER.search(exe):
@@ -1779,7 +1739,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     chosen, declared, ibudget = [], {}, None                 # the options of the profile the run was prepared with and its instruction budget, from the prepare that PR.current compares with the request
     if request is not None:
         chosen, declared, ibudget = PR.current(request, project, runtime, cls)
-    skills = MS.current(store, prepared, project, runtime) if prepared and request else None
+    skills, notice = MS.current(store, prepared, project, runtime) if prepared and request else (None, None)
     if prepared and request is None and project:
         MS.need(not MS.enabled(project), 'enabled request has no snapshot; re-prepare')
     if skills:
@@ -1925,7 +1885,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     watched = git_watch(argv_t, class_extra(disp, cls, runtime), cls, argv, clone)
     return {"runtime": runtime, "class": cls, "project": project, "argv": argv, "exe": exe, "exe_from": how, "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
             "timeout_s": to, "timeout_from": "timeout-option" if timeout is not None else "definition" if "timeout_s" in disp else "default", "env_pass": passed, "env": child_env(run, tmp, passed, home), "exit": ex, "model": mname, "effort_native": native,
-            "home": home, "skills": skills, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
+            "home": home, "skills": skills, "member_skills": notice, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
             "output_format": (disp.get("output") or {}).get("format", "text"), "usage": (disp.get("output") or {}).get("usage"), "run_config": rcfg,
             "options_line": options_line, "final": final, "package": package, "git_watch": watched, "version_argv": disp.get("version_argv")}
 
@@ -2879,10 +2839,13 @@ def package(run, out, plan, report, text, outcome, code, started, seconds, previ
         rec["why"] = "no report was published"
     else:
         blocked = report_blocked(text.decode("utf-8"))                                            # the report as it was published
+        project = " --project " + plan["project"] if plan["project"] else ""
+        gate = {"name": "secret-scan", "command": "qargi secret-scan%s --range %s..HEAD" % (project, pk["base_sha"]),
+                "result": "pass", "exit_code": 0, "verdict_line": pk["secret_scan"]}
         man = {"status": "BLOCKED" if blocked else "DONE", "blocked_reason": "the member's report begins with BLOCKED" if blocked else "",
                "task": "read-only run %s %s: the report is the member's last message, packaged by the lead (qargi local run)" % (pk["role"], pk["slug"]),
                "base": {"branch": pk["base"], "sha": pk["base_sha"]}, "branch": "", "scope": [],
-               "done": {"command": "", "exit_code": None, "output_tail": ""}, "gates": [], "commits": [], "touched_paths": [],
+               "done": {"command": "", "exit_code": None, "output_tail": ""}, "gates": [gate], "commits": [], "touched_paths": [],
                "artifacts": [{"path": REPORT, "kind": "report"}],
                "run": {"id": os.path.basename(run), "role": pk["role"], "runtime": plan["runtime"], "class": plan["class"], "model": plan["model"],
                        "effort": pk["effort"], "effort_native": plan["effort_native"], "started": PE.now(started), "seconds": seconds, "exit": code,
@@ -2965,6 +2928,19 @@ def run_owned_lane(plan, run, pending, sig, pre):
         check_own(os.path.join(out, MANIFEST), "the manifest of an earlier run")
     for name in ("transcript", "transcript.err"):
         check_own(os.path.join(out, name), "the transcript")
+    if pk:                                              # no attempt or output replacement on scan failure, including --again
+        verdict = review_scan(run, plan["project"], pk["base_sha"])
+        if not verdict.startswith("secret-scan pass "):
+            print(verdict, file=sys.stderr)
+            return 1
+        pk["secret_scan"] = verdict
+        print("SECRET_SCAN=" + verdict, flush=True)
+        original = plan["prompt"]
+        plan["prompt"] = original + "SECRET_SCAN=" + verdict + "\n"
+        if plan["via"] == "arg":
+            if len(plan["prompt"].encode("utf-8")) > MAX_ARG:
+                fail("the prompt with the secret scan verdict is too long for an argument; use a runtime whose dispatch.prompt.via is stdin or file")
+            plan["argv"] = [arg.replace(original, plan["prompt"]) for arg in plan["argv"]]
     store = A.Store(run)
     store.begin(pending["pending"], pending["refs"].encode())
     dispatch_state = {"spawned": False, "recorded": False, "interrupted": False}
@@ -3015,18 +2991,16 @@ def client_record(plan):
     argv = [plan["exe"]] + list(va)
     rec = {"executable": plan["exe"], "sha256": file_sha256(os.path.realpath(plan["exe"])), "argv": list(va), "version": None}
     try:
-        r = subprocess.run(argv, cwd=plan["cwd"], env=plan["env"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           shell=False, start_new_session=True, close_fds=True, timeout=CLIENT_VERSION_TIMEOUT)
+        code, line = PE.query_version(argv[0], argv[1:], CLIENT_VERSION_TIMEOUT, cwd=plan["cwd"], env=plan["env"])
     except subprocess.TimeoutExpired:
         rec["reason"] = "no version after %d seconds" % CLIENT_VERSION_TIMEOUT
         return rec
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         rec["reason"] = "could not start: %s" % (getattr(e, "strerror", None) or e)
         return rec
-    if r.returncode != 0:
-        rec["reason"] = "exited with status %d" % r.returncode
+    if code != 0:
+        rec["reason"] = "exited with status %d" % code
         return rec
-    line = next((l.strip() for l in r.stdout.decode("utf-8", "replace").splitlines() if l.strip()), "")
     line = "".join(c for c in line if c.isprintable())[:CLIENT_VERSION_MAX]
     if line:
         rec["version"] = line
@@ -3298,14 +3272,6 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     out = os.path.join(run, "out")
     dispatch = os.path.join(run, "dispatch.json")
     fin, pk = plan["final"], plan["package"]
-    if pk:                                               # a read-only run returning its final message, after preflight and never on --dry-run
-        verdict = review_scan(run, plan["project"], pk["base_sha"])
-        original = plan["prompt"]
-        plan["prompt"] = original + "SECRET_SCAN=" + verdict + "\n"
-        if plan["via"] == "arg":
-            if len(plan["prompt"].encode("utf-8")) > MAX_ARG:
-                fail("the prompt with the secret scan verdict is too long for an argument; use a runtime whose dispatch.prompt.via is stdin or file")
-            plan["argv"] = [arg.replace(original, plan["prompt"]) for arg in plan["argv"]]
     write_prompt(run, plan["prompt_file"], plan["prompt"])
     clear_stale_finals(run)
     argv = [plan["exe"]] + plan["argv"][1:]
@@ -3325,7 +3291,9 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     waited0 = home.get("lock_wait_s", 0.0) if home else 0.0
     begun = dict(head, started=PE.now(started), outcome="running", runner=os.getpid(), runner_start=LN.token(os.getpid()) or "", member=None, lock_wait_s=round(waited0, 2))
     if pk:
-        begun["secret_scan"] = verdict
+        begun["secret_scan"] = pk["secret_scan"]
+    if plan.get("member_skills"):
+        begun["member_skills"] = plan["member_skills"]
     checkout = (plan.get("prepared") or {}).get("checkout_skills")
     if checkout:                                         # beside skills: the names the clone commits under .agents/skills at the base (prepare's CHECKOUT_SKILLS=), which a client loads on its own
         begun["checkout_skills"] = list(checkout)
@@ -3677,6 +3645,8 @@ def main(argv):
         if not o["dry"]:
             earlier_start(run, o["again"])
         plan = build(run, o["project"], o["runtime"], o["class"], o["task"], o["model"], o["effort"], o["timeout"], keep, dry=o["dry"])
+        if plan.get("member_skills"):
+            print("MEMBER_SKILLS=" + plan["member_skills"])
         if plan["home"]:
             plan["home"]["wait"] = o["wait"]             # --wait SECONDS: how long a run waits for the lane (None: no bound)
         for n in plan["notes"]:

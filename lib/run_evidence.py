@@ -365,7 +365,7 @@ def client_problem(client, pin):
                 and isinstance(r.get("sha256"), str) and HEX64.fullmatch(r["sha256"])):
             return None, "client.json: %s is not {version, path, sha256}" % when
         parts = r["version"].split()
-        if len(parts) != 2:
+        if len(parts) < 2:
             return None, "client.json: %s.version %s is not NAME VERSION" % (when, json.dumps(r["version"]))
         seen[when] = parts[1]
     for when in ("before", "after"):

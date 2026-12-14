@@ -92,6 +92,7 @@ GATE_RESULTS = ("pass", "not run")   # contract/write.md: gates[] {result pass|f
 SECRET_SCAN_NAME = re.compile(r"(?:qargi )?(?:secret scan(?:ner)?|gitleaks)(?: .*)?")   # the name of a secret-scan gate, read by secret_scan_gate
 SECRET_SCAN_PASS = "secret-scan pass "   # how the verdict line of a pass of `qargi secret-scan` starts (lib/secret_scan.py)
 RANGE_PASS = re.compile(r"secret-scan pass [0-9]+ commits, [0-9]+ allowed")
+SCAN_PASS = re.compile(r"secret-scan pass (?:[0-9]+ commits|tree), [0-9]+ allowed\b")
 
 def secret_scan_gate(g):
     """True for a gates[] entry that reports the secret scan: its name, in lower case with each run of `-`, `_` and blanks read as one blank, is `secret scan`,
@@ -137,12 +138,18 @@ def report_scan_problem(man, out, text):
         if re.match(r"^#+\s", line):
             checked = bool(re.match(r"^#+\s+checked\b", line, re.I))
         elif checked:
-            quote = line.lstrip(" \t>-*+").strip().strip("`")
-            if quote.startswith("SECRET_SCAN=") or quote.startswith(("secret-scan pass ", "secret-scan fail")):
-                quotes.append(quote.removeprefix("SECRET_SCAN="))
-    if recorded is not None and quotes != [recorded]:
+            if recorded is not None:
+                # A recorded verdict may appear in prose or markup. Count each occurrence,
+                # including a conflicting or malformed SECRET_SCAN= on the same line.
+                for m in re.finditer(r"SECRET_SCAN=(?:secret-scan )?|secret-scan (?:pass|fail)\b", line):
+                    quotes.append(line[m.start():].removeprefix("SECRET_SCAN="))
+            else:
+                quote = line.lstrip(" \t>-*+`")
+                if quote.startswith(("SECRET_SCAN=", "secret-scan pass ", "secret-scan fail")):
+                    quotes.append(quote.removeprefix("SECRET_SCAN="))
+    if recorded is not None and (len(quotes) != 1 or not quotes[0].startswith(recorded)):
         return "quote the SECRET_SCAN= line from dispatch.json once under # Checked"
-    if any(not RANGE_PASS.fullmatch(line) for line in quotes):
+    if any(not SCAN_PASS.match(line) for line in quotes):
         return "the secret scan under # Checked did not pass"
     return None
 

@@ -3943,9 +3943,9 @@ class VersionAndQualification(unittest.TestCase):
             def show(name, *args):
                 return subprocess.run([BIN, "provider", "show", name, *args], env=env, capture_output=True, text=True, check=True).stdout
 
-            pin = shipped("codex.json")["dispatch"]["qualify"]["client_version"]
+            pin = shipped("codex.json")["capabilities"]["skills"]["qualified_with"]["client_version"]
             for v in ("0.176.0", "0.178.0", pin, "unknown"):
-                env["VERSION_STUB"] = v
+                env["VERSION_STUB"] = v + " (fixture)"
                 lines = [line for line in show("codex").splitlines() if line.startswith("warn ")]
                 if v in (pin, "unknown"):
                     self.assertEqual(lines, [])
@@ -3953,10 +3953,44 @@ class VersionAndQualification(unittest.TestCase):
                     self.assertEqual(len(lines), 1)
                     self.assertIn(v, lines[0])
                     self.assertIn(pin, lines[0])
+                    self.assertIn(os.path.realpath(exe), lines[0])
             self.assertEqual(json.loads(show("codex", "--json")), shipped("codex.json"))
             show("claude-code")
             with open(exe + ".calls") as f:
                 self.assertEqual(f.read().splitlines(), ["--version"] * 4)
+
+    def test_probe_uses_the_run_path_and_the_qualified_version(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, PATH=":.:relative:" + d):
+            launcher = os.path.join(d, "codex")
+            target = os.path.join(d, "shim")
+            with open(target, "w") as f:
+                f.write('#!/bin/sh\necho "codex-cli 1.2.3 (test)"\n')
+            os.chmod(target, 0o755)
+            os.symlink(target, launcher)
+            from contextlib import chdir
+            with chdir(d):
+                self.assertIsNone(P.codex_version_warning())
+            os.unlink(launcher)
+            real = os.path.join(d, "codex.js")
+            os.rename(target, real)
+            os.symlink(real, launcher)
+            doc = shipped("codex.json")
+            doc["dispatch"]["qualify"]["client_version"] = "1.2.3"
+            with mock.patch.object(P, "definition", return_value=doc):
+                warning = P.codex_version_warning()
+            self.assertIn(real, warning)
+            self.assertIn("0.177.4", warning)
+
+    def test_timeout_stops_the_version_probes_process_group(self):
+        import codex_version
+        import signal
+        with mock.patch("subprocess.Popen") as start, mock.patch("os.killpg") as kill:
+            child = start.return_value.__enter__.return_value
+            child.communicate.side_effect = subprocess.TimeoutExpired("codex", 1)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                codex_version.query("codex", ["--version"], timeout=1)
+            self.assertTrue(start.call_args.kwargs["start_new_session"])
+            kill.assert_called_once_with(child.pid, signal.SIGKILL)
 
     def test_codex_asks_its_own_command_for_its_version_pins_it_and_qualifies_the_skills_claim(self):
         cx = shipped("codex.json")
@@ -3973,7 +4007,13 @@ class VersionAndQualification(unittest.TestCase):
         self.assertEqual(sk["qualified_with"]["client_version"], cx["dispatch"]["qualify"]["client_version"])   # the pin is what the run used
         self.assertEqual(P.qualified_problems(cx["capabilities"], shape=True), [])
         self.assertNotIn("remains unset", sk["note"])
-        for unqualified in ("interactive lead loading", "Desktop", "other client versions", "F6"):
+        for stale in ("F6", "no code does yet"):
+            self.assertNotIn(stale, sk["note"])
+        for fact in ("qargi doctor", "qargi provider show codex", "secret scan"):
+            self.assertIn(fact, sk["note"])
+        for fact in ("uncommitted", "record.json", "qargi-qualify", sk["qualified_with"]["digest_record"]):
+            self.assertIn(fact, sk["source"])
+        for unqualified in ("interactive lead loading", "Desktop", "other client versions"):
             self.assertIn(unqualified, sk["note"])                                         # what the run does not qualify stays stated
         for d in (CODE, PLATFORM):
             self.assertNotIn("version_argv", d.get("dispatch") or {})
@@ -4066,6 +4106,7 @@ class VersionAndQualification(unittest.TestCase):
         cases = (
             (unpinned, "dispatch.qualify.client_version: missing; capabilities.skills.qualified_with needs the pin"),
             (self.pinned(caps, qualify={}), "dispatch.qualify.client_version: missing"),
+            (self.pinned(caps, qualify={"client_version": "0.177.4"}), "dispatch.qualify.client_version: must match capabilities.skills.qualified_with.client_version"),
             (self.pinned(caps, qualify={"client_version": None}), "dispatch.qualify.client_version"),
             (self.pinned(caps, qualify={"client_version": "v0.177.3"}), "dispatch.qualify.client_version: 'v0.177.3' is not a version"),
             (self.pinned(caps, qualify={"client_version": "codex-cli 0.177.3"}), "dispatch.qualify.client_version"),

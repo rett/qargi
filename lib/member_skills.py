@@ -301,10 +301,17 @@ def qualify(root, facts):
             raise Invalid('member skills: invalid canonical skill name/front matter') from e
 
 
+def delivery(project, runtime):
+    """Whether to snapshot, and the notice when the opted-in runtime lacks verified support."""
+    if not enabled(project) or P.is_extra(runtime, project):
+        return False, None
+    if P.effective(runtime, 'local', 'skills') not in ('yes', 'partial'):
+        return False, 'none (%s: skills claim unverified)' % runtime
+    return True, None
+
+
 def delivered(project, runtime):
-    """Does a run of the project on RUNTIME get a snapshot? The opt-in is on and the runtime is not an extra one. The one rule of freeze()
-    and current(), and what `qargi skill effective --runtime` reports."""
-    return enabled(project) and not P.is_extra(runtime, project)
+    return delivery(project, runtime)[0]
 
 
 def chosen(facts):
@@ -387,15 +394,15 @@ def manifest(store, ref, full=False):
 
 def current(store, prepared, project, runtime):
     ref = prepared.get('skills')
-    on = delivered(project, runtime)    # none are delivered to an extra runtime, so a run prepared for one froze none
-    need(on == (ref is not None), 'opt-in changed; re-prepare')
+    on, notice = delivery(project, runtime)
+    need(on == (ref is not None), 'opt-in changed or skills verification changed; re-prepare')
     if ref is None:
-        return None
+        return None, notice
     doc = manifest(store, ref, full=True)
     qualify(store.path + '/skills', doc['facts'])
     fresh, _, _ = selection(project, prepared['request']['role'], runtime)
     need(fresh == doc['facts'], 'selection/content/approval/runtime drift; re-prepare')
-    return doc
+    return doc, None
 
 
 DELIVERY_RECORD = 'skills-delivery.json'
@@ -808,12 +815,13 @@ def effective(project, role, runtime):
         state = 'off for %s' % project
     elif runtime != own and runtime not in extra:
         state = 'none (no run)'
-    elif not delivered(project, runtime):
+    elif runtime in extra:
         state = 'none delivered on an extra runtime (the own runtime only)'
     elif disp.get('mode') != 'command' or 'skills_dir' not in (disp.get('home') or {}):
         state = 'none: %s has no member skills directory (a command runtime with dispatch.home.skills_dir)' % runtime
     else:
-        state = 'delivered to its runs'
+        _, notice = delivery(project, runtime)
+        state = notice or 'delivered to its runs'
     return names, skipped, 'selection for runtime %s (%s); member skills: %s' % (runtime, place, state)
 
 
@@ -1025,11 +1033,12 @@ def prepared(request, clone, base_sha):
     listed, a note that says so and why (_unlisted_note); unlisted: that reason, or None; collisions: the selected names the checkout also commits,
     compared in one case and Unicode form}. A selection that cannot be read, or a non-empty selection beside a checkout whose skills could not all
     be listed (a link or a submodule under .agents/skills, for example), refuses (Invalid)."""
-    selected = None
+    selected = notice = None
     if request is not None:
         import prepared_request
         prepared_request.validate(request)
-        if delivered(request['project'], request['runtime']):
+        on, notice = delivery(request['project'], request['runtime'])
+        if on:
             facts, _, _ = selection(request['project'], request['role'], request['runtime'])
             selected = dict(names=[n for n, _ in chosen(facts)], digest=digest(facts))
     checkout, unlisted = checkout_skills(clone, base_sha)
@@ -1042,7 +1051,10 @@ def prepared(request, clone, base_sha):
     if unlisted or len(record) > MAX_ENTRIES:
         # the record says the list is not complete; it stays within the bound of the lifecycle record (attempts.checkout_names)
         record = sorted(record[:MAX_ENTRIES - 1] + [_unlisted_note(unlisted or 'more than %d names' % (MAX_ENTRIES - 1))])
-    return dict(selected=selected, checkout=record, unlisted=unlisted, collisions=collisions)
+    result = dict(selected=selected, checkout=record, unlisted=unlisted, collisions=collisions)
+    if notice:
+        result['member_skills'] = notice
+    return result
 
 
 def main(argv):

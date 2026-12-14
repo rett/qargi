@@ -195,6 +195,13 @@ out=$(X -- update skill demo 2>&1); rc=$?
 "$DA" packs outdated 2>&1 | grep -q "^local fork skill demo" && no "outdated calls a declaration-only seal a fork" || ok "and outdated does not call it a local fork"
 
 # --- 6. update: a diff review, a token bound to the old and the new state
+cp "$SRC/skills/demo/SKILL.md" "$SRC/skills/demo/scripts/skill.md"
+push nested >/dev/null
+out=$(X -- update skill demo 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -Fq 'refused [skill-md-nested] skill update: skill pack demo holds a SKILL.md below its top folder: scripts/skill.md' <<<"$out" \
+  && ! grep -q '^plan token' <<<"$out" && [ "$(rec demo .origin.commit)" = "$C1" ] && [ ! -e "$PK/skills/demo/scripts/skill.md" ]; } \
+  && ok "an update with a nested skill leaves the approved generation alone" || no "nested update (rc=$rc): $out"
+rm "$SRC/skills/demo/scripts/skill.md"
 mkskill skills/demo demo "body, second version"; printf '#!/bin/sh\necho new\n' > "$SRC/skills/demo/scripts/new.sh"; chmod 755 "$SRC/skills/demo/scripts/new.sh"
 C2=$(push two)
 X -- update skill demo > "$T/o" 2>&1; rc=$?; tU1=$(tokof)
@@ -397,6 +404,18 @@ jq -n '{schema:1,project:"dl",repo:{url:"https://github.com/example/x",path:"",l
 "$DA" skill link demo --scope project --project dl >/dev/null 2>&1 || no "setup: link demo"
 "$DA" packs render dl build "$T/r1" >/dev/null 2>&1 && cmp -s "$T/r1/skills/demo/SKILL.md" "$PK/skills/demo/SKILL.md" && [ -x "$T/r1/skills/demo/scripts/run.sh" ] \
   && ok "the cloud render delivers the approved bytes and modes" || no "render of an approved pack"
+# Simulate a pack approved before the nested-file check. Its matching hash must not authorize a cloud snapshot.
+cp "$PK/skills/demo/SKILL.md" "$PK/skills/demo/scripts/Skill.MD"
+nested_hash=$(phash "$PK/skills/demo")
+jq --arg h "$nested_hash" '.sha256 = $h' "$PK/skills/demo/.pack.json" > "$T/r" && cp "$T/r" "$PK/skills/demo/.pack.json"
+out=$("$DA" packs render dl build "$T/nested" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -Fq 'refused [skill-md-nested] packs render: skill pack demo holds a SKILL.md below its top folder: scripts/Skill.MD' <<<"$out" \
+  && [ ! -e "$T/nested/skills/demo" ] && [ ! -e "$S/packs/verified/skill-demo-$nested_hash" ]; } \
+  && ok "cloud render publishes no snapshot containing a nested skill" || no "nested render (rc=$rc): $out"
+out=$("$DA" packs load demo --project dl --role build 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -Fq 'refused [skill-md-nested] packs load:' <<<"$out" && [ ! -e "$S/packs/verified/skill-demo-$nested_hash" ]; } \
+  && ok "packs load refuses the same nested skill" || no "nested load (rc=$rc): $out"
+rm "$PK/skills/demo/scripts/Skill.MD"
 jq 'del(.sha256)' "$PK/skills/demo/.pack.json" > "$T/r" && cp "$T/r" "$PK/skills/demo/.pack.json"
 out=$("$DA" packs render dl build "$T/r2" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q '\[library-unapproved\]' <<<"$out" && [ ! -e "$T/r2/skills/demo" ]; } && ok "the cloud render refuses a pack with no approval" || no "render without approval (rc=$rc): $out"

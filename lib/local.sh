@@ -1790,6 +1790,7 @@ WRAP
     SKSEL=$(python3 -I "$(dirname "$0")/member_skills.py" prepare "$RUN/clone" "$BSHA" <<<"$REQUEST") \
       && SKLINE=$(jq -r 'if .selected == null then "" elif (.selected.names | length) == 0 then "none" else .selected.names | join(", ") end' <<<"$SKSEL") \
       && SKDIG=$(jq -c '.selected.digest // null' <<<"$SKSEL") && CKS=$(jq -c '.checkout' <<<"$SKSEL") \
+      && SKNOTICE=$(jq -r '.member_skills // empty' <<<"$SKSEL") \
       && CKLINE=$(jq -r '.checkout | join(",")' <<<"$SKSEL") && SKCOLL=$(jq -r '.collisions | join(",")' <<<"$SKSEL") \
       || { prep_undo; fail "the managed member skills of the run could not be selected (the line above says why); the run directory was removed and nothing was registered"; }
     if [ -n "$SKCOLL" ]; then
@@ -1855,8 +1856,9 @@ WRAP
     [ -z "$MEDIUM" ] || echo "MEDIUM=$MEDIUM $MEDIUM_VER $MEDIUM_HASH"   # only a task prepared with --medium
     [ -z "$TASKF" ] || echo "TASK_FILE=$RUN/task.md"
     echo
-    # what prepare says of the runtime in words, after the lines a caller reads as variables, in a block of their own (a project with extra runtimes only)
+    # Keep explanatory text after the blank line, outside the assignments a caller reads as variables.
     words=''
+    [ -z "$SKNOTICE" ] || words+="MEMBER_SKILLS=$SKNOTICE"$'\n'
     if [ -n "$OVERRIDE" ]; then
       if [ -n "$PRTN" ]; then words+="RUNTIME_OVERRIDE=profile ${PN:-$PROFILE} names $PRTN, resolved in $R: ${OVMODEL:--} ${OVEFFORT:--}"$'\n'
       else words+="RUNTIME_OVERRIDE=profile ${PN:-$PROFILE} names no runtime ($CPROV), resolved in $R: ${OVMODEL:--} ${OVEFFORT:--}"$'\n'; fi

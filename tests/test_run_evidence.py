@@ -505,6 +505,10 @@ class SyntheticCases(Case):
             self.assertTrue(v["reasons"][0].startswith("catalog.json: " + key), v["reasons"])
 
     def test_15_a_client_version_other_than_the_pin_is_void(self):
+        a = attempt()
+        for reading in a["client"].values():
+            reading["version"] += " (fixture)"
+        self.assertEqual(E.client_problem(a["client"], PIN), (PIN, None))
         for when in ("before", "after"):
             a = attempt()
             a["client"][when]["version"] = "fixture-client 0.177.2"
