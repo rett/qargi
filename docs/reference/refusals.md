@@ -128,6 +128,7 @@ compares them with that page.
 | [`sign-request-stale`](#sign-request-stale) | owner-signature | 1 | live | A signature is taken in only when nothing moved since the request |
 | [`sign-request-mismatch`](#sign-request-mismatch) | owner-signature | 1 | live | The payload rebuilt from the record is the payload that was requested |
 | [`sign-request-used`](#sign-request-used) | owner-signature | 1 | live | A request is used once |
+| [`sign-on-host-off`](#sign-on-host-off) | owner-signature | 1 | live | A project whose owner.signing is request signs only on the owner's signing machine |
 | [`keygen-missing`](#keygen-missing) | owner-signature | 1 | live | A system ssh-keygen exists at one of its fixed paths |
 | [`keygen-unsafe`](#keygen-unsafe) | owner-signature | 1 | live | The system ssh-keygen and every directory to it are owned by root and cannot be written by group or others |
 | [`git-missing`](#git-missing) | owner-signature | 1 | live | A system git exists at one of its fixed paths |
@@ -1051,6 +1052,15 @@ compares them with that page.
 - Next, for a lead: nothing was changed; run the verb that comes next (release finish, publish), or write a new request for a release that needs signing again
 - Printed at 1 site; the catalogue lists them.
 
+### sign-on-host-off
+
+- Rule: A project whose owner.signing is request signs only on the owner's signing machine.
+- Why: the owner answer owner.signing request is the project's off switch for signing with a key on the host that prepares the release: a hardware key plugged into the host has its PIN typed there, which the request flow exists to avoid; the refusal comes before any key file, terminal or tool is touched, and a request (--request) and a signature made elsewhere (--signature FILE) are not affected.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `{verb} does not sign with a key on this host: owner.signing is request for this project`
+- Next, for a lead: write the request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE); to sign with a key here, the owner unsets owner.signing (qargi project unset PROJECT owner.signing: a plan token and the owner's words)
+
 ### keygen-missing
 
 - Rule: A system ssh-keygen exists at one of its fixed paths.
@@ -1614,7 +1624,7 @@ compares them with that page.
 ### owner-answer-unapproved
 
 - Rule: A change of an owner answer takes a plan token and the owner's words.
-- Why: owner.principal, owner.application, owner.grant_application, release.tag_sign, grants.enabled and grants.epoch say who the owner is to qargi, which credential of the owner's keys counts, whether release tags are signed by the owner and whether grants are honoured: a change of any of them decides who may approve what.
+- Why: owner.principal, owner.application, owner.grant_application, owner.signing, release.tag_sign, grants.enabled and grants.epoch say who the owner is to qargi, which credential of the owner's keys counts, where the owner's key may sign (owner.signing), whether release tags are signed by the owner and whether grants are honoured: a change of any of them decides who may approve what.
 - Exit 1, live.
 - Fields: none.
 - Message: `the change of an owner answer has no plan token and owner's words that cover it`

@@ -91,7 +91,8 @@
 #                                           the canonical armour. On a signed finish the same FILE verifies again; another one, or any state after it, is sign-request-used.
 #                                           --key, --request and --signature exclude each other (exit 2). The lead or the owner runs them, never a member: exit 2 in a member
 #                                           run, a nested call or under QARGI_ACTOR, and when release.tag_sign is not true. Giving the preparation up, or completing the
-#                                           finish, removes the request directory.
+#                                           finish, removes the request directory. With the owner answer owner.signing request, --key is refused (sign-on-host-off, exit 1,
+#                                           before the key is touched); --request and --signature FILE are unaffected.
 #   release.sh step VERSION NAME [--evidence TEXT] [--again]
 #                                           marks the recorded after-step NAME of VERSION done, with the time and the evidence text; a step whose answer has an
 #                                           evidence needs --evidence; an unknown name or version is refused; a step already done is refused unless --again.
@@ -119,7 +120,9 @@
 #                                           sign-request-expired), made for the tag object as it is now and every listed file still as listed
 #                                           (sign-request-stale), the list rebuilt from the record is the one requested (sign-request-mismatch),
 #                                           lib/owner_sig.py accept(); taken in once (the same FILE again verifies and changes nothing; another is
-#                                           sign-request-used). Then release.sign.verify_command runs confined (release_sign.py verify-run) and the result is
+#                                           sign-request-used). With the owner answer owner.signing request, signing here without an option is refused (sign-on-host-off,
+#                                           exit 1, before the key or the terminal is looked at); --request and --signature FILE are unaffected.
+#                                           After a signature release.sign.verify_command runs confined (release_sign.py verify-run) and the result is
 #                                           recorded under STATE/release/. Only from the tag, because the release files are built from the tagged commit:
 #                                           after `finish`, before `publish`; the tag must be an annotated tag. The repository's HEAD must be the commit of
 #                                           the tag VERSION, on master or detached, with no tracked file modified (when `assets` built the files, the files
@@ -422,6 +425,13 @@ signers_warn() {
   echo "warning: the owner signers file $(jq -r '.signers_path // empty' <<<"$1") is unprotected: not protected from this user (the file of the qargi home, which anything that runs as this user can rewrite; /etc/qargi/owner_signers, owned by root, is the protected place)"
 }
 sign_configured() { jq -e '(.release // {}) | has("sign")' "$af" >/dev/null 2>&1; }
+# sign_on_host_gate: the owner answer owner.signing (lib/gated_answers.py) is request when the project signs only on the owner's signing machine: a key that signs
+# here (release sign-tag --key, release sign with release.sign.key) is refused (sign-on-host-off, exit 1) before any key file, terminal or tool is touched. Absent: no
+# effect. Called only where the way is a key on this host; --request and --signature FILE never reach it
+sign_on_host_gate() {
+  [ "$(jq -r '.owner.signing // empty' "$af" 2>/dev/null)" = request ] || return 0
+  refuse sign-on-host-off verb="release $verb"
+}
 # The release files are signed as one checksum list, LISTNAME (lib/release_sign.py list_text), in the asset worktree (else the repository); the open request of
 # its signature made elsewhere is recorded in LISTREQ, and its files are written in LISTREQDIR (release sign --request)
 LISTNAME=$PROJ-$VER.SHA256SUMS
@@ -3106,6 +3116,7 @@ case $verb in
     [ -n "$TS_ON" ] || { echo "qargi: release.tag_sign is not true for $PROJ: its release tags are made by release finish, not signed by the owner (the owner answers release.tag_sign, owner.principal and owner.application turn it on)" >&2; exit 2; }
     [ -n "$SIGNKEY$SIGREQ$SIGFILE" ] || usage_die "release sign-tag needs --key FILE: the owner's private key file (a security key's handle file or a passphrase-encrypted software key), to sign here; or --request, to write the request the owner signs on their signing machine, then --signature FILE, to take that signature in"
     SIGN_WAY=key; [ -z "$SIGREQ" ] || SIGN_WAY=request; [ -z "$SIGFILE_SET" ] || SIGN_WAY=signature
+    [ "$SIGN_WAY" != key ] || sign_on_host_gate
     case $SIGNKEY in ''|/*) ;; *) SIGNKEY=$PWD/$SIGNKEY;; esac
     case $SIGFILE in ''|/*) ;; *) SIGFILE=$PWD/$SIGFILE;; esac
     intent_lock "$KIND-$VER"
@@ -3183,6 +3194,7 @@ case $verb in
     # file of release.assets): here with the owner's key (the default), or on the owner's signing machine from a request (--request, then --signature FILE)
     python3 -I "$RS" lead-only || exit $?
     sign_configured || { echo "qargi: signing is not enabled for this project (set release.sign in the project answers)" >&2; exit 2; }
+    [ -n "$SIGREQ$SIGFILE_SET" ] || sign_on_host_gate     # a key signs here only without owner.signing request: before the answers' key, the terminal or the tool are looked at
     python3 -I "$RS" config "$af" --need-sign || fail "the answers of $PROJ do not hold a usable release.sign"
     if g rev-parse -q --verify "refs/tags/$VER" >/dev/null; then tag_owner_check sign; fi   # under release.tag_sign: the owner's signed tag, by its id
     sign_gate; [ -z "$SG_WHY" ] || die "$SG_WHY"
