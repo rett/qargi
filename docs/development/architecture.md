@@ -38,7 +38,7 @@ State (`state/`), what the commands write as they run:
 | `conflicts/` | the kept worktree of a merge that conflicted, to resolve and resume |
 | `suite-logs/` | the last whole-suite log and gate list of each project and branch |
 | `suite-queue/` | the queue of the whole-suite runs: the lock the slot is a `flock` on, the record of the holder and a file for each waiter (`lib/suite_queue.py`) |
-| `ref-journal.jsonl` | recorded lead branch moves used by the snapshot comparison acceptance rules |
+| `ref-journal.jsonl` | lead branch and tag moves used in snapshot comparisons. The `repo` field holds the absolute, resolved Git common directory shared by all worktrees. A push also records origin's URL key in `url`. |
 | `features/`, `marshal/` | the marshal's local records, and per project its switch and trusted signers |
 | `sessions.json` | the tracker of cloud sessions (role, profile, model, effort, state) |
 | `campaigns/UUID/` | declaration objects, the publishing head and permanent local writer lock (`lib/campaign_store.py`) |
