@@ -84,7 +84,11 @@ bundle. `repo.bundle` is hashed as a stream, whatever its size.
 
 Before the bundle is complete, its files pass the secret scan (`lib/secret_scan.py`, gitleaks with qargi's rules and an empty allowlist).
 A finding, or a scan that did not run, refuses the export (`lead-state-secret`) and removes everything it wrote; the verdict line names the
-rule, the file and the line, never the secret.
+rule, the file and the line, never the secret. A plan token (twelve hex digits of a sha256) is no secret, but under a key named `token`
+it can read as one, so the scan reads the release records with the token of each field that holds one masked, by its exact place: a
+cut record's `token`, `start_token` and the `own_plan` of each done step, a finish intent's `ctx.prep_token` (the owner's receipt holds
+none). Every other byte is scanned, the same value in any other field included, and the records travel byte for byte: their own bytes
+are written once the scan has passed.
 
 ### Never copied
 

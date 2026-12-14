@@ -10,7 +10,8 @@
 #     carried as it is and a literal ${REPO} in one carried literal, the seat marker, the push grant, a secret-named answer and a URL's user
 #     information left out and named, the executable bit of a pack's file kept, the audit log as digest and length, the refs (bundled or not),
 #     the remote asked with git ls-remote and the bundle's prerequisites recorded, read only, repeatable, --json, a secret in a memory note
-#     refused (lead-state-secret, nothing written), a remote that cannot be asked said, and its refusals (a directory that is not empty, inside
+#     refused (lead-state-secret, nothing written) while the plan tokens of a cut record and a finish intent are not (by their exact fields),
+#     a remote that cannot be asked said, and its refusals (a directory that is not empty, inside
 #     the repository or the qargi directories, a path answer outside the three roots, a root beside a literal placeholder, a member run);
 #   import: a planned verb: the plan names every signer line, the switch, each link, each approval, seal and acceptance withheld and the answers
 #     held; without --plan nothing is written; the token and the owner's words apply it, with an audit line naming the bundle's digest;
@@ -246,6 +247,24 @@ run SA "$DA" lead state export --out "$X/secret" --project app; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-secret ] && grep -q 'finding' "$T/e" && [ ! -e "$X/secret" ] && ! grep -q 'OPENSSH PRIVATE KEY-----.' "$T/o" "$T/e" \
   && ok "export: a secret in a memory note is refused (lead-state-secret), nothing written, the secret not printed" || no "secret: rc=$rc $(out | tail -5) $(ls -R "$X/secret" 2>&1 | head -5)"
 rm -f "$A/home/.qargi/memory/projects/app/roles/build/key-note.md"
+# N3: the plan tokens of the release records (a cut's token, start_token and each step's own_plan, a finish intent's ctx.prep_token) are no
+# finding of the export's secret scan, by their exact field alone, and travel byte for byte; the same value in another field is still a finding
+N3H=0123456789abcdef; N3T=""; for i in 3 15 9 12 2 10 7 11 14 4 1 13; do N3T+=${N3H:i:1}; done    # a plan token the scanner reads as a key
+N3C=$A/s/release/app-1.1.5.cut.json; N3I=$A/s/finish-intent/app-release-1.1.5.json
+jq -n --arg t "$N3T" '{schema:1, project:"app", version:"1.1.5", kind:"release", token:$t, at:"2026-12-01T10:00:00Z", date:"2026-12-01", keep:false,
+  base_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", start_token:$t, steps:["start","finish","push"], approval:{words:"the owner: cut 1.1.5", at:"2026-12-01T10:00:00Z"},
+  lead:{id:"alice"}, done:{start:{at:"2026-12-01T10:01:00Z", via:"start", seq:1}, push:{at:"2026-12-01T10:05:00Z", via:"push", seq:2, own_plan:$t}}}' > "$N3C"
+jq -n --arg t "$N3T" '{schema:2, state:"completed", ctx:{branch:"release/1.1.5", prep_token:$t}, done:[]}' > "$N3I"
+run SA "$DA" lead state export --out "$X/tokens" --project app; rc=$?
+[ "$rc" = 0 ] && cmp -s "$N3C" "$X/tokens/records/release/app-1.1.5.cut.json" && cmp -s "$N3I" "$X/tokens/records/finish-intent/app-release-1.1.5.json" \
+  && [ "$(jq -r '.files[] | select(.path == "records/release/app-1.1.5.cut.json") | .sha256' "$X/tokens/manifest.json")" = "$(sha256sum < "$N3C" | cut -d' ' -f1)" ] \
+  && ok "export (N3): the plan tokens of a cut record and a finish intent are no finding of the secret scan; the records travel byte for byte" \
+  || no "N3 tokens: rc=$rc $(out | tail -5)"
+jq --arg t "$N3T" '.approval.token = $t' "$N3C" > "$T/n3" && cp "$T/n3" "$N3C"
+run SA "$DA" lead state export --out "$X/tokens2" --project app; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-secret ] && [ ! -e "$X/tokens2" ] \
+  && ok "export (N3): the same value in a field that holds no plan token is a finding (lead-state-secret), nothing written" || no "N3 other field: rc=$rc $(out | tail -5)"
+rm -rf "$N3C" "$N3I" "$X/tokens"
 mkdir -p "$T/runlike/sub"; : > "$T/runlike/ability"; : > "$T/runlike/refs.before"
 ( cd "$T/runlike/sub" && SA "$DA" lead state export --out "$X/member" --project app >"$T/o" 2>"$T/e" ); rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-member-run ] && [ ! -e "$X/member" ] && ok "export: refused in a member run (lead-state-member-run)" || no "member run: rc=$rc $(out)"

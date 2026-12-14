@@ -28,7 +28,9 @@ Every path in the bundle is relative to one of three named roots, QARGI_HOME, RE
 backlog.file and backlog.archive) that names an absolute path outside them is refused (lead-state-unportable), and so is any other
 answer that still names a path of this machine (the home directory, the tool); a command answer that names another absolute path
 (/usr/bin/tool, /dev/shm) is copied as it is. The secret scan (lib/secret_scan.py, an empty allowlist) runs over the files of the bundle
-before repo.bundle and the manifest are written: a finding, or a scan that did not run, refuses the export (lead-state-secret). Never
+before repo.bundle and the manifest are written: a finding, or a scan that did not run, refuses the export (lead-state-secret). It reads
+the release records with the plan token of each known field masked (scan_view: the cut's token, start_token and own_plan, an intent's
+ctx.prep_token, by exact field), and writes their own bytes once the scan has passed. Never
 copied (table (iii) of the delegation design; lead-seat R101): the instance id, the keys and tokens of state/credentials/ and
 config/credentials/, plans and tokens, grants and their ledger, the audit log (its digest and length only), the handoff stamp, the env
 state and the runs.
@@ -962,10 +964,13 @@ class Export:
         try:
             if made_dir:
                 os.mkdir(out, 0o700)
-            files = []
+            files, masked = [], []
             for cls, rtn, rel, data, mode in sorted(self.entries, key=lambda e: bundle_path(e[0], e[1], e[2])):
                 path = bundle_path(cls, rtn, rel)
-                write_new(out, path, data, written)
+                view = scan_view(rel, data) if cls == "release" else data
+                write_new(out, path, view, written)          # a release record first as the scan reads it, its plan tokens masked
+                if view is not data:
+                    masked.append((path, data))
                 entry = {"path": path, "sha256": sha256_bytes(data), "bytes": len(data), "class": cls, "root": rtn, "rel": rel}
                 if cls == "library":
                     entry["mode"] = mode
@@ -974,6 +979,10 @@ class Export:
                 write_new(out, name, data, written)
                 files.append({"path": name, "sha256": sha256_bytes(data), "bytes": len(data), "class": "handoff", "root": None, "rel": None})
             self.secret_scan(out)
+            for path, data in masked:                          # the scan passed: each release record's own bytes, as the manifest's sha256 says
+                fd = os.open(os.path.join(out, path), os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
             refs = self.repo_refs()
             bundled, prereq = set(), []
             if refs:
@@ -1108,6 +1117,50 @@ def strip_userinfo(obj):
             node[key] = USERINFO_RE.sub(r"\1", s)
             out.append(ptr)
     return out
+
+
+# The fields of the release records that hold a plan token (12 hex digits of a sha256: lib/lib.sh plan_token), each by its exact place: the cut's
+# token, start_token and the own_plan of each done step (lib/release.sh), a finish intent's ctx.prep_token. A token is no secret (it is the digest
+# of a plan text), but twelve hex digits under a key named token can read as one to the secret scan; the receipt (P-V.owner.json) holds none.
+TOKEN_FIELDS = ((re.compile(r"state/release/[^/]+\.cut\.json"), (("token",), ("start_token",), ("done", "*", "own_plan"))),
+                (re.compile(r"state/finish-intent/[^/]+\.json"), (("ctx", "prep_token"),)))
+PLAN_TOKEN = re.compile(r"[0-9a-f]{12}")
+TOKEN_MASK = "0" * 12
+JSON_LAYOUTS = (lambda o: json.dumps(o, indent=2, ensure_ascii=False) + "\n",                 # as jq writes a record
+                lambda o: json.dumps(o, separators=(",", ":"), ensure_ascii=False) + "\n",    # as jq -c writes one
+                lambda o: json.dumps(o, indent=1, ensure_ascii=False) + "\n")
+
+
+def scan_view(rel, data):
+    """The bytes the export's secret scan reads for the file rel: for a release record, the plan token of each field of TOKEN_FIELDS (by its exact
+    place, a value of 12 hex digits only) masked, laid out as the record was (jq's layout, compact or one-space) or, when it was laid out
+    otherwise, with every key and value on a line of its own; every other byte, the same value in any other field included, is scanned. Any other
+    file, and a record with no such token, is data itself."""
+    fields = next((f for r, f in TOKEN_FIELDS if r.fullmatch(rel)), None)
+    if not fields:
+        return data
+    try:
+        obj = json.loads(data)
+    except (ValueError, UnicodeError):
+        return data
+    if not isinstance(obj, dict):
+        return data
+    layout = next((d for d in JSON_LAYOUTS if d(obj).encode() == data), JSON_LAYOUTS[0])
+    hit = []
+
+    def mask(node, names):
+        if not isinstance(node, dict):
+            return
+        head, rest = names[0], names[1:]
+        for k in (list(node) if head == "*" else [head] if head in node else []):
+            if rest:
+                mask(node[k], rest)
+            elif isinstance(node[k], str) and PLAN_TOKEN.fullmatch(node[k]):
+                node[k] = TOKEN_MASK
+                hit.append(k)
+    for f in fields:
+        mask(obj, f)
+    return layout(obj).encode() if hit else data
 
 
 def write_new(top, rel, data, written):
