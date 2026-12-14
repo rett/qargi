@@ -9,7 +9,7 @@
 #   lead.sh compact-check [--project P] [--advise] [--json]
 #                                            exit 0 when a compact is safe now, 1 when not, with the reasons and what to re-read after it
 #   lead.sh state export --out DIR [--project P] [--json]
-#   lead.sh state import DIR [--repo DIR] [--json]
+#   lead.sh state import DIR [--repo DIR] [--plan TOKEN --approved WORDS] [--json]
 #   lead.sh migrate-check [--project P] [--json]
 #                                            the lead's state as a bundle a new seat imports, and whether a move would lose anything (lib/lead_state.py)
 #
@@ -42,10 +42,10 @@ case $verb in
     pymod lead_usage "$verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$ctx_proj" ${ctx_args[@]+"${ctx_args[@]}"}; exit $?;;
   state|migrate-check)
     # the lead's state as a bundle a new seat imports (lib/lead_state.py): export and migrate-check only read (export writes the bundle into
-    # --out DIR); import writes what the bundle's manifest lists and the refs of its repo.bundle, after verifying all of it
+    # --out DIR); import prints its plan and a plan token, and with --plan TOKEN --approved WORDS writes what the plan says, after verifying all of it
     shift
     st_verb=migrate-check st_proj='' st_dir='' st_args=()
-    st_usage="usage: qargi lead state export --out DIR [--project P] [--json]; qargi lead state import DIR [--repo DIR] [--json]; qargi lead migrate-check [--project P] [--json]"
+    st_usage="usage: qargi lead state export --out DIR [--project P] [--json]; qargi lead state import DIR [--repo DIR] [--plan TOKEN --approved WORDS] [--json]; qargi lead migrate-check [--project P] [--json]"
     if [ "$verb" = state ]; then
       st_verb=${1:-}; shift || true
       case $st_verb in export|import) ;; *) usage_die "$st_usage";; esac
@@ -56,6 +56,7 @@ case $verb in
                    need_val "$1" $#; st_proj=$2; shift 2;;
         --out) [ "$st_verb" = export ] || usage_die "$st_usage"; need_val "$1" $#; st_args+=(--out "$2"); shift 2;;
         --repo) [ "$st_verb" = import ] || usage_die "$st_usage"; need_val "$1" $#; st_args+=(--repo "$2"); shift 2;;
+        --plan|--approved) [ "$st_verb" = import ] || usage_die "$st_usage"; need_val "$1" $#; st_args+=("$1" "$2"); shift 2;;
         --json) st_args+=(--json); shift;;
         -*) usage_die "unknown option $1: $st_usage";;
         *) { [ "$st_verb" = import ] && [ -z "$st_dir" ]; } || usage_die "$st_usage"; st_dir=$1; shift;;

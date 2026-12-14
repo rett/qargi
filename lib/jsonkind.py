@@ -90,7 +90,7 @@ WRITE_TARGETS = {
     "render-gate": "the render gate's state: its key $QARGI_STATE/render-gate/gate_ed25519 (made on first use, mode 600) and, under $QARGI_STATE/render-gate/envelopes, an envelope's directory, its intent journal and its held receipts (mode 600, in directories of mode 700)",
     "render-files": "the pointer DIR/SLOT.EXT.pointer.json and the production record DIR/SLOT.EXT.production.json of a fetched output, never written over another file",
     "lead-state-bundle": "the bundle of the lead's state in DIR (made new or empty, outside every repository and the qargi directories): manifest.json, the handoff note, config/, records/, memory/ and repo.bundle, mode 600 in directories of mode 700",
-    "lead-state-import": "the record of an import $QARGI_STATE/lead-state/import-DIGEST.json and its lock, the files of the bundle's manifest at their places below QARGI_HOME (never over a different file) and the refs of repo.bundle in the repository (created, or moved forward)",
+    "lead-state-import": "the record of an import $QARGI_STATE/lead-state/import-DIGEST.json and its lock, the files of the bundle's manifest at their places below QARGI_HOME (written where none is, merged as the plan says, never over another file), the records of the releases below $QARGI_STATE/lead-state/imported/, the lines of the history this seat lacks, and the refs of repo.bundle in the repository (created, or moved forward)",
 }
 
 # Every rule a finding can name, with its sentence. The first group is the rules of a document (R-J1 to R-J6 and section 5.2 of the design),

@@ -1,21 +1,41 @@
 # Moving the lead's state
 
 A lead that moves to another seat (another machine, another qargi home, or the sandbox of a managed lead) takes its work with it as one
-bundle, `qargi.lead-state/1`, and the new seat takes it in step by step. Three verbs do it; all three print one JSON object with `--json`.
+bundle, `qargi.lead-state/1`, and the new seat takes it in step by step, under a plan the owner approves. Three verbs do it; all three print
+one JSON object with `--json`. All three are the lead's: the guard refuses `lead state export` and `lead state import` to a member
+(`member-lead-verb`) and leaves it `lead migrate-check`, which only reads.
 
 | Verb | Does | Writes |
 | --- | --- | --- |
 | `qargi lead migrate-check [--project P]` | says whether a move now would lose anything; exit 1 while it would | nothing |
 | `qargi lead state export --out DIR [--project P]` | writes the bundle into DIR | DIR only |
-| `qargi lead state import DIR [--repo CLONE]` | verifies the bundle, then takes it in, step by step | the files and refs the manifest lists, and the record of the import |
+| `qargi lead state import DIR [--repo CLONE]` | verifies the bundle and prints the plan of its import and a plan token | nothing |
+| `qargi lead state import DIR [--repo CLONE] --plan TOKEN --approved WORDS` | takes the bundle in as that plan says, step by step | an audit line, the files and refs of the plan, and the record of the import |
 
 ## Before the move
 
-`qargi lead migrate-check` exits 1 and lists, each with the command that clears it, what a move would lose: a local run that is open or not
-verified (prepared, verified and not applied, applied and not merged), a merge in conflict, a whole-suite run in progress, and a release or
-hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`. It exits 0 when nothing would be lost. `--json` prints
-`{project, ok, lost: [{kind, what, next}]}`, `kind` being `run`, `merge`, `suite` or `release`. An export is not refused while something
-would be lost; it says so in one line on standard error.
+`qargi lead migrate-check` exits 1 and lists, each with the command that clears it, what a move would lose. `--json` prints
+`{project, ok, lost: [{kind, what, next}], left_out: [{what, why}]}`; the kinds:
+
+| Kind | What would be lost |
+| --- | --- |
+| `run` | a local run that is open or not verified (prepared, verified and not applied, applied and not merged) |
+| `merge` | a merge in conflict |
+| `suite` | a whole-suite run in progress |
+| `release` | a release or hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`, or an approved cut with steps not done: its approval stays on this seat |
+| `dirty` | uncommitted changes in a work tree of the repository |
+| `stash` | a stash |
+| `tag` | a tag the project's remote does not hold at that commit |
+| `ref` | any other ref (a record ref, say) the remote does not hold at that commit; a bundle carries only branches and pending release refs |
+| `remote` | a remote-tracking ref the remote has moved since the last fetch, or a remote that cannot be asked (the remote is asked with `git ls-remote`) |
+| `memory` | a directory memory tier, or the backlog file, outside `QARGI_HOME/memory` and the repository |
+| `ledger` | the ledger of `qargi gate` outside the state directory (`GATE_LEDGER`) |
+
+It exits 0 when nothing would be lost. Either way it then lists what a bundle never carries although it is the seat's state (`left_out`):
+the ref journal, the suite queue, the capability, research and provider verification records, the approved `verify.environment`
+declaration, the marshal's fetch stamp, the saved copies of runs, the scrub marks, the roles, methodologies and profiles of the machine,
+the secret-scan allowlists and the check-record trust set, the instance and agent registries. The new seat makes its own, or the owner
+copies one by hand. An export is not refused while something would be lost; it says so in one line on standard error.
 
 ## The bundle
 
@@ -25,22 +45,46 @@ exports of the same state list the same files with the same digests.
 
     manifest.json   the document of the kind qargi-lead-state (qargi help json qargi-lead-state), written last
     handoff.json    the note of qargi marshal handoff, with --json, and as text in handoff.md
-    config/         the project's answers and the pack and provider libraries (their approvals included)
-    records/        the marshal's local records, signers and accepted marks; the cut, intent and receipt records of the
-                    releases; the history of the whole-suite runs; the ledger of qargi gate
-    memory/         the directory memory tiers of the answers below QARGI_HOME/memory, and a backlog file there
-    repo.bundle     a git bundle of the local branches (and pending release refs) the remote-tracking refs do not hold
+    config/         the project's answers and the pack and provider libraries (no medium or generator, no transaction file)
+    records/        the marshal's signers, switch and accepted marks and its local records; the cut, intent and receipt
+                    records of the releases; the history of the whole-suite runs; the ledger of qargi gate
+    memory/         the directory memory tiers of the answers below QARGI_HOME/memory (no dot file), and a backlog file there
+    repo.bundle     a git bundle of the local branches (and pending release refs) the project's remote does not hold at the same commit
 
-Every path is relative to one of three roots, `QARGI_HOME`, `REPO` and `WORK`, so the bundle resolves inside any sandbox that sets the three;
-no absolute path, host name or OS user appears in the manifest, the note or the answers. Each file has an entry `{path, sha256, bytes,
-class, root, rel}`: `rel` below `config/` or `state/` resolves through `QARGI_CONF` and `QARGI_STATE`, as every verb resolves them. The
-answers say `${REPO}`, `${WORK}` and `${QARGI_HOME}` where they named those places, and an answer that names an absolute path outside the
-three roots is refused (`lead-state-unportable`). The records are copied byte for byte: a signed record must still verify, and a fact may
-name a path of the machine it was made on. A symbolic link is never copied; it is named under `left_out` with what else was not copied.
+Every path is relative to one of three roots, `QARGI_HOME`, `REPO` and `WORK`, so the bundle resolves inside any sandbox that sets the three.
+Each file has an entry `{path, sha256, bytes, class, root, rel}`, and a file of the pack library its `mode` (`0700` for an executable file,
+`0600` otherwise, which the import keeps): `rel` below `config/` or `state/` resolves through `QARGI_CONF` and `QARGI_STATE`, as every verb
+resolves them.
 
-`refs` lists every local branch that no remote-tracking ref holds by the same name at the same commit, and the pending release refs.
-`bundled` says whether `repo.bundle` carries it; a branch whose commit the remote already holds (a local name for it) needs no bundle, and
-the import makes it from the commit the clone has.
+The answers are written in their portable form:
+
+- a path answer (`repo.path`, `memory.tiers.project|shared|system.path`, `backlog.file`, `backlog.archive`) is stated as `${REPO}`, `${WORK}`
+  or `${QARGI_HOME}` where it names those places; one that names an absolute path outside the three roots is refused
+  (`lead-state-unportable`); a relative one travels as it is;
+- any other answer, a command line for one, is the project's own and travels as written (`make -C /dev/null check` included); where it
+  names a root, that root becomes its placeholder. `placeholders` lists every string the export wrote a placeholder into, and an import
+  expands those and no other, so a literal `${REPO}` the project wrote in a command stays literal. An answer that holds both a root and a
+  literal placeholder is refused, since an import could not tell them apart; one that still names a path of the machine (the home
+  directory, the tool) is refused too;
+- left out, each named under `left_out`: the seat marker `marshal.seat` (only the broker writes it, lead-seat R16), the push grant
+  `lead.push` (a managed lead holds no push key, R101), a value whose key names a secret (token, secret, password, authorization,
+  credential: the rule of `qargi export`'s scrub) and the user information of a URL.
+
+The records, the history and the ledger are copied byte for byte: a signed record must still verify. They are facts and may name paths, the
+host and the user of the seat that made them; `left_out` says so in every manifest. No absolute path, host name or OS user appears in the
+manifest, the note or the answers. A symbolic link, a special file, a file over the size limit, a medium or a generator, a dot file of a
+memory tier and the state a bundle does not carry are named under `left_out`.
+
+`refs` lists every local branch and pending release ref that the project's remote (the one whose URL is the answer `repo.url`, else `origin`)
+does not hold by the same name at the same commit. The export asks the remote with `git ls-remote` and builds `repo.bundle` against the
+commits it advertises: `remote` names the remote, says it was asked (`verified`), and lists the bundle's `prerequisites`, the commits it
+needs and does not hold. When the remote cannot be asked, its remote-tracking refs stand in, `verified` is false, and `left_out` and a line
+on standard error say so. `bundled` says whether `repo.bundle` carries a ref; a branch whose commit the remote already holds needs no
+bundle. `repo.bundle` is hashed as a stream, whatever its size.
+
+Before the bundle is complete, its files pass the secret scan (`lib/secret_scan.py`, gitleaks with qargi's rules and an empty allowlist).
+A finding, or a scan that did not run, refuses the export (`lead-state-secret`) and removes everything it wrote; the verdict line names the
+rule, the file and the line, never the secret.
 
 ### Never copied
 
@@ -57,45 +101,81 @@ any kind. `not_copied` repeats this list in every manifest.
 | the handoff stamp and the env state, `state/handoff/`, `state/env/` | regenerated; the conversation does not transfer |
 | the runs and their registry | finished or verified first (`migrate-check`) |
 
-No approval transfers either: a cut record or an intent record is copied as a fact, and the approval in it names the lead that gave it.
-
 ## Taking it in
 
-`qargi lead state import DIR` treats the bundle as data. Before it writes anything it checks:
+The manifest is not signed: its digests prove only that the bundle agrees with itself. So an import is a planned verb, under the rules of
+`qargi import`: nothing that carries authority comes in unless this seat holds it already, and the owner reads the plan and approves it.
 
-- the manifest against its kind (`lead-state-manifest-invalid`);
+`qargi lead state import DIR` without `--plan` verifies the bundle, writes nothing, and prints the plan and its token (`--json`: the plan
+object every gated verb prints, `{verb, plan, token, apply, exit}`). The plan names the bundle's digest, who exported it and when, the
+repository it imports into, and for each step what each file does: written (none is there), merged, already there, kept (this seat's file
+differs; it is never written over) or withheld. It shows every item that carries authority:
+
+| Item | In the plan | Taken in |
+| --- | --- | --- |
+| a signer line of `state/marshal/P.signers` | each line | withheld unless this seat holds the same file; trust it here with `qargi marshal signers add` |
+| the marshal switch `P.enabled` | its remote and integrity | withheld unless the same; make it here with `qargi marshal enable` |
+| the accepted marks | their number | withheld unless the same; this seat accepts the shared records again under its own signers |
+| a link of `config/packs/links.json` | each link to add | merged: this seat's links stay, the bundle's that it lacks are added |
+| the approval of a skill or tool record | each one | withheld (no `sha256`) unless this seat's record has the same; approve it here with `qargi skill\|tool seal` |
+| the seal of a provider pack | each one | the record comes in unsealed unless this seat's is sealed with the same hash; `qargi provider seal` |
+| an acceptance of `config/packs/accepted.json` | their number | withheld unless this seat holds the same; `qargi skill accept` |
+| the origin of a pack record | their number | marked restored, as `qargi import` does |
+| an owner answer (`owner`, `grants`, `release.tag_sign`) or a gated answer | each key | this seat's value stays (or none), the bundle's is not taken |
+| the seat marker `marshal.seat` | when the bundle holds one | never taken |
+| the project id | | a bundle whose id differs from this seat's is refused (`project-id-change`), one another project holds too (`project-id-taken`) |
+
+`qargi lead state import DIR --plan TOKEN --approved WORDS` takes the import's own lock, the answers' import lock and the project's lock
+(`lib/answers_lock.py`) and, when the library is written, the library's lock, then makes the plan again: a different token is refused
+(`plan-stale`; `--approved` without `--plan` is `plan-missing`). It removes the refs a killed import left in its fetch namespace, fetches the
+bundle, checks the refs again with every commit present, writes the audit line `lead-state-import` with the bundle's digest, the plan token
+and the owner's words, and only then writes.
+
+Before anything is written, the plan checks:
+
+- the manifest against its kind, a manifest that carries a plan or a token, and placeholders anywhere but the answers and the switch
+  (`lead-state-manifest-invalid`);
 - that the repository it imports into holds the bundle's root commit as a commit without parents (`lead-state-project-mismatch`); the
   repository is `--repo CLONE`, else the answer `repo.path` of the project on this seat, else the repository around the current directory;
+- that neither DIR, the repository, nor the state or configuration directory is a member run's (`lead-state-member-run`);
 - every file of DIR: listed in the manifest, a regular file and no link, with its length and sha256 (`lead-state-entry-refused`,
-  `lead-state-digest-mismatch`);
+  `lead-state-digest-mismatch`); the bytes are checked again right before they are written;
 - every target: one of the places its class may write (the answers of the project, the pack library, the project's marshal and release
-  records, its history and the gate's ledger, the memory below `QARGI_HOME/memory`; never a credentials directory), with no link on the way
+  records, its history and the gate's ledger, the memory tiers this seat's answers name below `QARGI_HOME/memory`; never a credentials
+  directory, another project's memory or a dot directory), with no link on the way; an executable mode only in the library
   (`lead-state-entry-refused`);
-- `repo.bundle`, with `git bundle verify`, and that its heads are exactly the bundled refs (`lead-state-bundle-invalid`);
-- every conflict: a different file where a file goes, a ref at a commit that is not an ancestor of the bundle's, or a branch checked out in
-  a work tree (`lead-state-conflict`, naming the path or the ref).
+- the path answers: one that names an absolute path outside this seat's roots, and a repo tier path that is absolute or leaves the
+  repository, are refused (`lead-state-entry-refused`, `answer-path`); `repo.path` is the repository imported into, whatever the bundle says,
+  and stored answers that name another repository are refused (`lead-state-conflict`);
+- `repo.bundle`, with `git bundle verify`, its heads exactly the bundled refs and its prerequisites the ones the manifest lists, each a
+  commit of the repository (`lead-state-bundle-invalid`);
+- every ref: one at a commit that is not an ancestor of the bundle's, one checked out in a work tree, and a branch the bundle's commit would
+  make unrelated to the remote-tracking branch of its name are refused (`lead-state-conflict`, naming the ref).
 
-Then it runs the steps in order, `repo`, `answers`, `library`, `marshal`, `records`, `release`, `checks`, `memory` and `handoff`, and records
-each completed step in its own record, `STATE/lead-state/import-DIGEST.json` (the manifest with the step marked done and when). An
-interrupted import, run again, continues with the first step not done and never redoes a done one; a completed import changes nothing
-when it is run again. Each step's rule:
+Then it runs the steps in order and records each completed step in its own record, `STATE/lead-state/import-DIGEST.json` (the manifest with
+the step marked done and when, the plans applied, and what was kept and withheld). An interrupted import continues with the first step not
+done, under a new plan (the record changed, so the old token is stale), and never redoes a done one; a completed import changes nothing when
+it is run again. Each step's rule:
 
 | Rule | Steps | What is there already |
 | --- | --- | --- |
 | fast-forward | repo | a ref is created; one at the same commit is left; one at an ancestor is moved forward unless a work tree has it checked out; anything else is refused |
-| create | answers, library, marshal, records, release, memory | a file is written where none is; an identical one is left (the answers compared as JSON); a different one is refused |
-| extend | checks | as create, and an append-only log that the bundle's extends is extended |
+| merge | answers, library | the answers: this seat's values stay, the ones it lacks are added, the held keys keep this seat's value; `links.json`: the links it lacks are added; any other file of the library as create, with the approvals, seals and acceptances withheld |
+| withhold | marshal | nothing is written unless this seat holds the same file; the plan shows each item with the owner verb that makes it here |
+| create | records, memory | a file is written where none is; an identical one is left; a different one is kept and named in the record |
+| archive | release | the cut, intent and receipt records go below `STATE/lead-state/imported/DIGEST/`, where no release verb reads them: no cut, approval or finish carries over |
+| extend | checks | the history gets the lines this seat lacks, appended in the bundle's order under the history's lock; the gate's ledger as create |
 | report | handoff | nothing is written |
 
-The refs of `repo.bundle` are fetched into a namespace of their own (`refs/qargi-import/`, removed again) by exact refs, with hooks off,
-only the file transport, objects checked, no checkout, no filter and no submodule, and nothing is taken into the clone's configuration,
-attributes, hooks or alternates. Nothing in the bundle is executed. The answers get this seat's roots in place of `${REPO}`, `${WORK}` and
-`${QARGI_HOME}`.
+The refs of `repo.bundle` are fetched into a namespace of their own (`refs/qargi-import/`, removed again, and removed at the start of every
+import, so one a killed import left does not stay) by exact refs, with hooks off, only the file transport, objects checked, no checkout, no
+filter and no submodule, and nothing is taken into the clone's configuration, attributes, hooks or alternates. A ref is moved with
+`git update-ref` against the value it had. Nothing in the bundle is executed.
 
-The last step prints what the new session believes: the repository's HEAD, the feature branches, who exported the bundle and when, and what
-never carried over. Check it as [qargi-session](../../skills/qargi-session/SKILL.md) says, against `handoff.md` of the bundle, before the
-session acts. Who leads after a move is the owner's takeover (`qargi marshal takeover`, with a plan token and the owner's words): the
-marshal's succession needs the same instance and work tree, and a moved seat has neither.
+The last step prints what the new session believes: the repository's HEAD, the feature branches, who exported the bundle and when, what was
+withheld and kept, and what never carried over. Check it as [qargi-session](../../skills/qargi-session/SKILL.md) says, against `handoff.md` of
+the bundle, before the session acts. Who leads after a move is the owner's takeover (`qargi marshal takeover`, with a plan token and the
+owner's words): the marshal's succession needs the same instance and work tree, and a moved seat has neither.
 
 ## Exit status
 
@@ -103,4 +183,4 @@ marshal's succession needs the same instance and work tree, and a moved seat has
 | --- | --- | --- | --- | --- |
 | `lead migrate-check` | nothing would be lost | something would be lost | usage, or a project that is not stored | |
 | `lead state export` | the bundle is written | refused (the contract line of the refusal first) or failed; nothing is left in DIR | usage, or a project that is not stored | a defect: nothing is written |
-| `lead state import` | every step done | refused or failed; the steps done so far stay recorded | usage | a defect |
+| `lead state import` | planned, or every step done | refused or failed; the steps done so far stay recorded | usage | a defect |

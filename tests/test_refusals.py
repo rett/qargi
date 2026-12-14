@@ -104,7 +104,7 @@ class TheCatalogue(unittest.TestCase):
                          "the URL, which may hold a credential, is never a field")
 
     LEAD_STATE = ("lead-state-member-run", "lead-state-out-invalid", "lead-state-unportable", "lead-state-manifest-invalid", "lead-state-project-mismatch",
-                  "lead-state-digest-mismatch", "lead-state-entry-refused", "lead-state-conflict", "lead-state-bundle-invalid")
+                  "lead-state-digest-mismatch", "lead-state-entry-refused", "lead-state-conflict", "lead-state-bundle-invalid", "lead-state-secret")
 
     def test_the_codes_of_the_lead_state_bundle_are_live_raised_by_lib_lead_state_and_name_a_path_only_as_a_digest(self):
         codes = real()["codes"]
@@ -125,7 +125,8 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual(line["detail"], "path=" + R.digest("/seat/conf/projects/app.json"))
         text, rc = R.render(real(), "lead-state-entry-refused", [("verb", "lead state import"), ("path", "records/x"), ("why", "unlisted")])
         self.assertIn("records/x is refused (unlisted)", text)
-        self.assertEqual(codes["lead-state-entry-refused"]["fields"]["why"], "enum:path,outside-class,link,not-a-file,unlisted,ref,not-json")
+        self.assertEqual(codes["lead-state-entry-refused"]["fields"]["why"], "enum:path,outside-class,link,not-a-file,unlisted,ref,not-json,answer-path")
+        self.assertEqual(codes["lead-state-secret"]["fields"], {"verb": "verb", "why": "enum:finding,not-run"}, "the verdict line names rule, file and line; the secret is never a field")
         self.assertEqual(codes["lead-state-out-invalid"]["fields"]["why"], "enum:link,not-a-directory,not-empty,no-parent,not-writable,inside-qargi,inside-repository")
         with self.assertRaises(R.Defect):
             R.render(real(), "lead-state-bundle-invalid", [("why", "overwrite")])

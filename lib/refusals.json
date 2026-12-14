@@ -2491,7 +2491,7 @@
       "class": "lead-state",
       "exit": 1,
       "status": "live",
-      "fields": {"verb": "verb", "why": "enum:no-bundle,unreadable,too-large,not-json,kind,steps,duplicate,refs"},
+      "fields": {"verb": "verb", "why": "enum:no-bundle,unreadable,too-large,not-json,kind,steps,duplicate,refs,placeholders"},
       "message": "{verb}: the bundle's manifest is not valid ({why}); nothing was written",
       "next": {"lead": "export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one", "host": "export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one"}
     },
@@ -2521,19 +2521,29 @@
       "class": "lead-state",
       "exit": 1,
       "status": "live",
-      "fields": {"verb": "verb", "path": "path", "why": "enum:path,outside-class,link,not-a-file,unlisted,ref,not-json"},
+      "fields": {"verb": "verb", "path": "path", "why": "enum:path,outside-class,link,not-a-file,unlisted,ref,not-json,answer-path"},
       "message": "{verb}: {path} is refused ({why}); nothing was written by this step",
       "next": {"lead": "export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target", "host": "export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target"}
     },
     "lead-state-conflict": {
-      "rule": "An import writes a file only where none is, and moves a ref only forward and never under a work tree that has it checked out",
-      "why": "a different file or ref at the target holds work or state of this seat that the import would destroy",
+      "rule": "An import never writes over what this seat holds: it moves a ref only forward, never under a work tree that has it checked out and never to a commit unrelated to the remote-tracking branch of its name, and it keeps the answers' repo.path",
+      "why": "a different ref, a stored repo.path that names another repository, or a file that appeared or cannot be read at the target holds work or state of this seat that the import would destroy",
       "class": "lead-state",
       "exit": 1,
       "status": "live",
       "fields": {"verb": "verb", "path": "path"},
       "message": "{verb}: {path} is there and differs from the bundle's; nothing was written over it",
       "next": {"lead": "compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped", "host": "compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped"}
+    },
+    "lead-state-secret": {
+      "rule": "A bundle of the lead's state holds no secret: the secret scan of its files passes before it is written",
+      "why": "a bundle is copied to another seat and may be read by whoever holds it; a token or key in a note, a record or the library would travel with it, and a scan that did not run proves nothing",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:finding,not-run"},
+      "message": "{verb}: the secret scan of the bundle did not pass ({why}); nothing was written",
+      "next": {"lead": "remove the secret from the file the verdict line names (and rotate it), or make the scan run (gitleaks on PATH, every file readable), then export again", "host": "remove the secret from the file the verdict line names (and rotate it), or make the scan run (gitleaks on PATH, every file readable), then export again"}
     },
     "lead-state-bundle-invalid": {
       "rule": "repo.bundle is verified by git, holds exactly the refs the manifest names, and every ref's commit is in the repository before a ref is made",
