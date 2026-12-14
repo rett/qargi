@@ -10390,7 +10390,7 @@ class LeadScriptsDirect(HookCase):
 class LeadStateIsTheLeads(HookCase):
     """`qargi lead state export` writes the lead's state and its handoff note into a bundle, `import` takes one into the lead's configuration, state and
     repository (from a plan and the owner's words): both are the lead's. lib/lead.sh and lib/lead_state.py, the scripts behind them, are judged as the verb,
-    and a verb a variable builds after `qargi lead` is refused. `lead migrate-check`, `usage` and `compact-check` only read and stay open."""
+    and a verb a variable builds after `qargi lead` is refused. `lead move-check`, `usage` and `compact-check` only read and stay open."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
@@ -10404,8 +10404,8 @@ class LeadStateIsTheLeads(HookCase):
             r = self.bash(c)
             self.assertEqual(r.returncode, 2, (c, r.stderr))
             self.assertIn("[member-lead-verb]", r.stderr, c)
-        for c in ("qargi lead migrate-check", "qargi lead migrate-check --project p --json", "qargi lead usage", "qargi lead compact-check",
-                  "python3 lib/lead_state.py migrate-check --state s --conf c --project p", "bash lib/lead.sh migrate-check --project p",
+        for c in ("qargi lead move-check", "qargi lead move-check --project p --json", "qargi lead usage", "qargi lead compact-check",
+                  "python3 lib/lead_state.py move-check --state s --conf c --project p", "bash lib/lead.sh move-check --project p",
                   "cat lib/lead_state.py", "grep -n import lib/lead_state.py"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))

@@ -5761,7 +5761,7 @@ machine\-readable.
 .RE
 .RS
 .TP
-.B migrate\-check
+.B move\-check
 Would a move of the lead lose anything now? Exit 0 no, 1 yes, with each thing and how to clear it.
 .br
 Exit 1 while a move would lose something (kind in \-\-json): a local run that is open or not verified (run: prepared, verified and not applied, applied and not merged), a merge in conflict (merge), a whole\-suite run in progress (suite), a release or hotfix whose owner\-signed finish is prepared, signed or past an attempted push, or an approved cut with steps not done (release), uncommitted changes in a work tree of the repository (dirty), a stash (stash), a tag (tag) or another ref (ref) the project's remote does not hold at that commit, a remote\-tracking ref the remote has moved or a remote that cannot be asked (remote; the remote is asked with git ls\-remote), a directory memory tier or the backlog file outside QARGI_HOME/memory and the repository (memory), and the ledger of qargi gate outside the state directory (ledger). Each line says what to run to clear it. It then lists what a bundle does not carry although it is the seat's state (the ref journal, the suite queue, the capability, research and verification records, the fetch stamp of the marshal, the roles, methodologies, profiles, secret\-scan allowlists and check\-record trust set of the configuration): the new seat makes its own, or you copy it by hand. Read only.

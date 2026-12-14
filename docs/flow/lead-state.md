@@ -3,18 +3,18 @@
 A lead that moves to another seat (another machine, another qargi home, or the sandbox of a managed lead) takes its work with it as one
 bundle, `qargi.lead-state/1`, and the new seat takes it in step by step, under a plan the owner approves. Three verbs do it; all three print
 one JSON object with `--json`. All three are the lead's: the guard refuses `lead state export` and `lead state import` to a member
-(`member-lead-verb`) and leaves it `lead migrate-check`, which only reads.
+(`member-lead-verb`) and leaves it `lead move-check`, which only reads.
 
 | Verb | Does | Writes |
 | --- | --- | --- |
-| `qargi lead migrate-check [--project P]` | says whether a move now would lose anything; exit 1 while it would | nothing |
+| `qargi lead move-check [--project P]` | says whether a move now would lose anything; exit 1 while it would | nothing |
 | `qargi lead state export --out DIR [--project P]` | writes the bundle into DIR | DIR only |
 | `qargi lead state import DIR [--repo CLONE]` | verifies the bundle and prints the plan of its import and a plan token | nothing |
 | `qargi lead state import DIR [--repo CLONE] --plan TOKEN --approved WORDS` | takes the bundle in as that plan says, step by step | an audit line, the files and refs of the plan, and the record of the import |
 
 ## Before the move
 
-`qargi lead migrate-check` exits 1 and lists, each with the command that clears it, what a move would lose. `--json` prints
+`qargi lead move-check` exits 1 and lists, each with the command that clears it, what a move would lose. `--json` prints
 `{project, ok, lost: [{kind, what, next}], left_out: [{what, why}]}`; the kinds:
 
 | Kind | What would be lost |
@@ -99,7 +99,7 @@ any kind. `not_copied` repeats this list in every manifest.
 | grants and their use ledger, `state/grants/` | bound to the instance and the key; the ledger stays for the owner's review |
 | the audit log, `state/audit.log` | it stays with the instance; the manifest holds its sha256 and length (`audit`) |
 | the handoff stamp and the env state, `state/handoff/`, `state/env/` | regenerated; the conversation does not transfer |
-| the runs and their registry | finished or verified first (`migrate-check`) |
+| the runs and their registry | finished or verified first (`move-check`) |
 
 ## Taking it in
 
@@ -181,6 +181,6 @@ owner's words): the marshal's succession needs the same instance and work tree, 
 
 | Verb | 0 | 1 | 2 | 70 |
 | --- | --- | --- | --- | --- |
-| `lead migrate-check` | nothing would be lost | something would be lost | usage, or a project that is not stored | |
+| `lead move-check` | nothing would be lost | something would be lost | usage, or a project that is not stored | |
 | `lead state export` | the bundle is written | refused (the contract line of the refusal first) or failed; nothing is left in DIR | usage, or a project that is not stored | a defect: nothing is written |
 | `lead state import` | planned, or every step done | refused or failed; the steps done so far stay recorded | usage | a defect |
