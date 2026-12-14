@@ -68,7 +68,7 @@ gate ledger outside what a bundle carries), 0 otherwise; it lists what a bundle 
 
 Exit status: 0 done, 1 refused or failed (a refusal prints the contract line of lib/refusals.json), 2 usage, 70 a defect.
 Run through lib/lead.sh; python3 -I, standard library only."""
-import argparse, contextlib, fcntl, hashlib, importlib.util, json, os, re, shlex, socket, stat, subprocess, sys, time, unicodedata
+import argparse, contextlib, fcntl, hashlib, importlib.util, io, json, os, re, shlex, socket, stat, subprocess, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
@@ -327,6 +327,8 @@ def refuse(code, pairs, verb, project=None):
         raise Refused(refusal.refuse("lead-state-bundle-invalid", pairs, **kw))
     elif code == "lead-state-secret":
         raise Refused(refusal.refuse("lead-state-secret", pairs, **kw))
+    elif code == "lead-state-library-refused":
+        raise Refused(refusal.refuse("lead-state-library-refused", pairs, **kw))
     elif code == "plan-missing":
         raise Refused(refusal.refuse("plan-missing", pairs, **kw))
     elif code == "plan-stale":
@@ -336,6 +338,23 @@ def refuse(code, pairs, verb, project=None):
     elif code == "project-id-taken":
         raise Refused(refusal.refuse("project-id-taken", pairs, **kw))
     raise Defect("the refusal code %s is not one of this verb" % code)
+
+
+@contextlib.contextmanager
+def transfer_stop(why, verb, project):
+    """A stop of lib/transfer.py inside the body (its die: a message on standard error, then SystemExit) as the refusal lead-state-library-refused
+    with WHY, so an import never ends with another exit or no code: the message is printed first, each line clean of control characters (it can
+    name a pack of the bundle)."""
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(buf):
+            yield
+    except SystemExit:
+        for ln in buf.getvalue().splitlines():
+            print(clean_line(ln), file=sys.stderr)
+        refuse("lead-state-library-refused", [("verb", verb), ("why", why)], verb, project)
+    else:
+        sys.stderr.write(buf.getvalue())
 
 
 def answers_of(conf, project):
@@ -1468,10 +1487,13 @@ class Import:
         if not entries:
             return items, lines
         archive = {f["rel"]: (data, None, f.get("mode") == "0700") for f, data in entries}
-        T.refuse_clashes(archive)
-        planned, marked = T.mark_restored(archive)
-        planned, withheld = T.withhold_approvals(planned)
-        planned, unaccepted = T.withhold_acceptances(planned)
+        with transfer_stop("name-clash", self.verb, self.project):
+            T.refuse_clashes(archive)
+        with transfer_stop("record-invalid", self.verb, self.project):
+            planned, marked = T.mark_restored(archive)
+            planned, withheld = T.withhold_approvals(planned)
+        with transfer_stop("acceptances-invalid", self.verb, self.project):
+            planned, unaccepted = T.withhold_acceptances(planned)
         for f, _ in entries:
             rel = f["rel"]
             t = self.target(f)
@@ -2162,7 +2184,8 @@ class Import:
                     raise Fail(str(e))
                 if any(f["class"] == "library" for f in self.doc["files"]) and not done["library"]["done"]:
                     os.makedirs(os.path.join(self.roots.conf, "packs"), mode=0o700, exist_ok=True)
-                    locks.enter_context(T.library_locked(os.path.join(self.roots.conf, "packs"), True))
+                    with transfer_stop("lock", self.verb, self.project):
+                        locks.enter_context(T.library_locked(os.path.join(self.roots.conf, "packs"), True))
                 rec, resumed = self.load_record()          # read again under the lock
                 done = {s["name"]: s for s in rec["steps"]}
                 items, refs, lines = self.make_plan(done)  # decided again under the locks: what is applied is what this plan says

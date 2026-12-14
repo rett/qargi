@@ -32,6 +32,7 @@
 #     imported without its lead and lease;
 #     the audit line written before the bundle is fetched (a fetch made to fail leaves it);
 #     the temporary files a killed import left removed at the start; a file added to a pack this seat holds approved or sealed left out;
+#     a pack name clash and an unreadable pack record refused with a code of the class (lead-state-library-refused);
 #   move-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
 #     cut with steps not done, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a remote that cannot be asked, a
 #     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed;
@@ -499,6 +500,17 @@ imp SX "$T/cb" --repo "$R_"; rc=$?
   && jq -e '[.import.left_out[].what] | (index("config/packs/skills/s1/run.sh") != null) and (index("config/packs/providers/p1/extra.sh") != null)' "$S_/s/lead-state/"import-*.json >/dev/null \
   && ok "crafted (N9): the files a bundle would add to a skill, a provider pack or a tool this seat holds approved or sealed left out and named" \
   || no "N9 sealed: rc=$rc $(out | tail -5) $(sed -n '/step library/,/step marshal/p' "$T/plan")"
+# N10: a stop of the rules of qargi import (lib/transfer.py) is a refusal of the class lead-state with its code, never a bare exit: a pack name
+# another kind holds on this seat, a pack record that is no JSON object
+fresh_seat n10; mkdir -p "$S_/c/packs/tools"; echo '{"command":"s1"}' > "$S_/c/packs/tools/s1.json"
+run SX "$DA" lead state import "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-library-refused ] && grep -q '(name-clash)' "$T/e" && grep -qF "the archive's skill s1 and the tool s1 of this library" "$T/e" \
+  && nothing_written && [ ! -e "$S_/c/projects/app.json" ] && ok "crafted (N10): a pack name another kind holds here is refused (lead-state-library-refused, name-clash), nothing written" \
+  || no "N10 clash: rc=$rc $(out)"
+fresh_seat n10b; copy_bundle; echo '[1]' > "$T/cb/config/packs/skills/s1/.pack.json"; rehash "$T/cb"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-library-refused ] && grep -q '(record-invalid)' "$T/e" && nothing_written \
+  && ok "crafted (N10): a pack record that is no JSON object is refused (lead-state-library-refused, record-invalid), nothing written" || no "N10 record: rc=$rc $(out)"
 # N6: the audit line is written before the bundle is fetched into the repository: a fetch that fails leaves it, with the owner's words
 fresh_seat n6; mkdir -p "$T/shim"
 printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = fetch ] && exit 1; done\nexec %s "$@"\n' "$(command -v git)" > "$T/shim/git"; chmod 755 "$T/shim/git"

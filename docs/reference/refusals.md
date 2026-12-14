@@ -97,6 +97,7 @@ compares them with that page.
 | [`lead-state-conflict`](#lead-state-conflict) | lead-state | 1 | live | An import never writes over what this seat holds: it moves a ref only forward, never under a work tree that has it checked out and never to a commit unrelated to the remote-tracking branch of its name, and it keeps the answers' repo.path |
 | [`lead-state-secret`](#lead-state-secret) | lead-state | 1 | live | A bundle of the lead's state holds no secret: the secret scan of its files passes before it is written |
 | [`lead-state-bundle-invalid`](#lead-state-bundle-invalid) | lead-state | 1 | live | repo.bundle is verified by git, holds exactly the refs the manifest names, and every ref's commit is in the repository before a ref is made |
+| [`lead-state-library-refused`](#lead-state-library-refused) | lead-state | 1 | live | An import takes a bundle's pack library only as qargi import takes an archive's: every pack name unique across the kinds, every pack record and the acceptances readable, the library locked at one published generation |
 | [`origin-none`](#origin-none) | library | 1 | live | An update or an origin check needs a pack whose origin can be fetched again |
 | [`origin-unconfirmed`](#origin-unconfirmed) | library | 1 | live | The origin of a pack is contacted only once the owner confirmed it |
 | [`origin-unreachable`](#origin-unreachable) | library | 1 | live | An origin that does not answer changes nothing and is reported as not known |
@@ -730,6 +731,15 @@ compares them with that page.
 - Fields: `verb` (verb), `why` (enum:verify,heads,fetch,commit-absent).
 - Message: `{verb}: repo.bundle cannot be taken in ({why}); no ref was made`
 - Next, for a lead: fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again
+
+### lead-state-library-refused
+
+- Rule: An import takes a bundle's pack library only as qargi import takes an archive's: every pack name unique across the kinds, every pack record and the acceptances readable, the library locked at one published generation.
+- Why: a pack name another kind holds, a record or an acceptances file the import cannot read could carry an approval or count where it should not, and a library half replaced would mix two generations.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:name-clash,record-invalid,acceptances-invalid,lock).
+- Message: `{verb}: the bundle's pack library cannot be taken in ({why}); nothing was written`
+- Next, for a lead: read the line above it: remove or rename one of each clashing pair (qargi skill|tool remove NAME), or export the bundle again from a library that is whole, or finish the library's stopped verb, then run the import again
 
 ## Class library
 
