@@ -1611,7 +1611,14 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing("--project", "demo")[0], ["trusted-signing-keys"])
 
     def test_a_readable_key_with_no_public_half_cannot_be_compared_and_fails(self):
-        """A private key with no NAME.pub beside it is never taken as one that no trust set lists: it is reported (the file is not opened)."""
+        """A private key with no NAME.pub beside it is never taken as one that no trust set lists: it is reported (the file is not opened). The
+        files of the ssh directory that hold no key (known_hosts*, config, authorized_keys, allowed_signers) are no keys."""
+        ssh = os.path.join(self.home, ".ssh")
+        os.makedirs(ssh)
+        for name in ("known_hosts", "known_hosts.old", "config", "authorized_keys", "allowed_signers"):
+            with open(os.path.join(ssh, name), "w") as f:
+                f.write("public\n")
+        self.assertEqual(self.failing()[0], [], "the files of the ssh directory that hold no key")
         key = os.path.join(self.q, "state", "credentials", "grantee_lead_ed25519")
         self.keypair(key)
         self.assertEqual(self.failing()[0], [])

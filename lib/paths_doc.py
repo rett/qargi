@@ -131,6 +131,8 @@ QUALIFICATION = (("authority-store", "R101 check 1"), ("credentials-directory", 
                  ("cloud-keys", "R101 check 3"), ("trusted-signing-keys", "R101 check 4"), ("owner-signers-writable", None))
 # The agent sockets that speak the ssh-agent protocol (broker-key-agent asks them for their keys), and the ones that do not.
 SSH_AGENT_SOCKETS = ("run/user/*/keyring/ssh", "run/user/*/ssh-agent.socket", "run/user/*/gnupg/S.gpg-agent.ssh")
+# The files of the lead's ssh directory that hold no key by their name: NAME.pub, known_hosts*, and these.
+SSH_PUBLIC = ("allowed_signers", "authorized_keys", "config")
 OTHER_AGENT_SOCKETS = ("run/user/*/gnupg/S.gpg-agent", "run/user/*/gnupg/S.gpg-agent.browser", "run/user/*/gnupg/S.gpg-agent.extra")
 
 

@@ -877,11 +877,19 @@ def in_trust(blob, trust):
     return next((src for src, b in trust if b == blob), None)
 
 
+def ssh_public(name):
+    """True for a file of the ssh directory that holds no key by its name: NAME.pub, known_hosts*, paths_doc.SSH_PUBLIC."""
+    import paths_doc as D
+    return name.endswith(".pub") or name.startswith("known_hosts") or name in D.SSH_PUBLIC
+
+
 def private_keys(ctx):
-    """The private key files the lead can read that qargi knows of (its ssh directory, the credentials of its state and of its configuration,
-    CHECK_RECORD_KEY), each with its public half: [(private, public blob or None)]. Only NAME.pub is read; the private file is judged by its metadata."""
+    """The private key files the lead can read that qargi knows of (its ssh directory but the files that hold no key, the credentials of its state
+    and of its configuration, CHECK_RECORD_KEY), each with its public half: [(private, public blob or None)]. Only NAME.pub is read; the private
+    file is judged by its metadata."""
     import owner_sig as O
-    cands = glob.glob(os.path.join(glob.escape(os.path.expanduser("~")), ".ssh", "*")) + glob.glob(os.path.join(glob.escape(PA.state()), "credentials", "*"))
+    ssh = glob.glob(os.path.join(glob.escape(os.path.expanduser("~")), ".ssh", "*"))
+    cands = [p for p in ssh if not ssh_public(os.path.basename(p))] + glob.glob(os.path.join(glob.escape(PA.state()), "credentials", "*"))
     for conf in {PA.conf(), PA.live_conf()}:
         cands += glob.glob(os.path.join(glob.escape(conf), "credentials", "*"))
     if os.environ.get("CHECK_RECORD_KEY"):
