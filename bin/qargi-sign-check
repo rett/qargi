@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """qargi-sign-check: check an owner signature request on the signing machine, sign it there, show what a signature holds.
-  qargi-sign-check check DIR --remote URL [--signers FILE] [--compare FILE]       exit 0 pass, 1 fail: do not sign, 2 usage, 3 not checkable
-  qargi-sign-check sign DIR --remote URL --key STUB [--signers FILE] [--compare FILE]          check, show, ask, then ssh-keygen -Y sign
+  qargi-sign-check check DIR --remote URL [--branch NAME] [--signers FILE] [--compare FILE]  exit 0 pass, 1 fail: do not sign, 2 usage, 3 not
+  qargi-sign-check sign DIR --remote URL --key STUB [the options of check]        checkable; sign: check, show, ask, then ssh-keygen -Y sign
   qargi-sign-check inspect FILE.sig                      a signature's key, namespace and flags (touch, PIN), shown and not verified
-URL is the public remote, given by you, never read from the request (its push-to is only shown). Standard library only.
+URL is the public remote, given by you, never read from the request (its push-to is only shown). Standard library only. The release branch
+is RELEASE-KIND/VERSION (release/1.2.3, hotfix/1.2.4), else the NAME of --branch, given by you when the project names it otherwise.
 What each step checks, and what it does not establish: the page owner-signing-laptop.md of qargi's documentation.
 """
 import argparse, base64, datetime, hashlib, os, pathlib, re, shutil, stat, subprocess, sys, tempfile
@@ -150,12 +151,16 @@ def target_commit(req, payload):                          # the parsed commit th
             or not re.fullmatch(b"[0-9a-f]{%d}" % OID_LEN[fmt], fields[0][2]):
         fail("the commit's header is not tree, parent, parent, author, committer (and an encoding): %s" % show(b", ".join(f[0] for f in fields)))
     return fields, message, tagger
-def check_tag(req, payload, url):
+def check_tag(req, payload, url, branch):
+    want = branch or "%s/%s" % (req["release-kind"], req["version"])
+    if req["release-branch"] != want:
+        fail("the request names the release branch %s, not %s%s" % (req["release-branch"], want, " (--branch)" if branch else ", the branch of %s %s "
+             "(if the project names its release branches otherwise, give it with --branch NAME)" % (req["release-kind"], req["version"])))
     fields, message, tagger = target_commit(req, payload)
     tree, mb, rh = fields[0][2].decode(), req["master-before"], req["release-head"]
     with tempfile.TemporaryDirectory(prefix="qargi-sign-check.") as tmp:
         repo = clone(url, tmp, req["object-format"], False)
-        for name, key in (("refs/heads/master", "master-before"), ("refs/heads/" + req["release-branch"], "release-head")):
+        for name, key in (("refs/heads/master", "master-before"), ("refs/heads/" + want, "release-head")):
             if ref(repo, name) != req[key]:
                 fail("%s on the remote is %s; the request's %s is %s" % (name, ref(repo, name), key, req[key]))
         p = git(repo, "merge-tree", "--write-tree", "--no-messages", mb, rh, ok=(0, 1, 129))
@@ -171,12 +176,12 @@ def check_tag(req, payload, url):
         count = out(repo, "rev-list", "--count", mb + ".." + rh)
         diffstat = out(repo, "diff-tree", "-r", "--no-renames", "--stat=120", "--stat-count=40", "--merge-base", mb, rh).splitlines()
     rows = ["request    %s %s of %s: the tag %s on the commit %s" % tuple(map(req.get, ("release-kind", "version", "project", "version", "target")))]
-    rows.append("content    " + ("the clean merge of master and the release head; it differs from the release head in %d paths:"
-                                 % len(changed) if changed else "identical to the release head (the tree the pull request's checks ran on)"))
+    rows.append("content    " + ("the clean merge of master and the release head; it differs from the release head in %d paths:" % len(changed)
+                                 if changed else "identical to the release head of %s (the tree the pull request's checks ran on)" % want))
     rows += ["             " + show(c.replace("\t", " ")) for c in changed]
     rows += ["%-10s %s" % (f[0].decode("ascii", "replace"), show(f[2])) for f in fields[3:]]
     rows += ["message    " + "\n           ".join(show(x) for x in message.rstrip(b"\n").split(b"\n")[:20]),
-             "release    %s commits on %s since master %s; what they change:" % (count, req["release-branch"], mb)]
+             "release    %s commits on %s since master %s; what they change:" % (count, want, mb)]
     rows += ["             " + show(s) for s in diffstat]
     age = datetime.datetime.now(UTC) - datetime.datetime.fromtimestamp(int(PERSON.match(tagger).group(1)), UTC)
     rows += ["tagger     %s (%.1f hours ago)" % (show(tagger), age.total_seconds() / 3600), "expires    " + req["expires"],
@@ -291,7 +296,7 @@ def main(argv):
     sub = ap.add_subparsers(dest="verb", required=True)
     for verb in ("check", "sign"):
         p = sub.add_parser(verb)
-        for opt in ("dir", "--remote", "--key", "--signers", "--compare"):
+        for opt in ("dir", "--remote", "--key", "--branch", "--signers", "--compare"):
             if verb == "sign" or opt != "--key":
                 p.add_argument(opt, required=opt in ("--remote", "--key")) if opt[0] == "-" else p.add_argument(opt)
     sub.add_parser("inspect").add_argument("sig")
@@ -306,7 +311,7 @@ def main(argv):
         if a.verb == "sign" and os.path.lexists(os.path.join(a.dir, req["payload-file"] + ".sig")):
             fail("%s.sig is in the request directory already: move it away first" % req["payload-file"])
         if req["kind"] == "release-tag":
-            check_tag(req, payload, a.remote)
+            check_tag(req, payload, a.remote, a.branch)
         else:
             check_files(req, payload, a.remote, a.signers, a.compare)
         print("PASS: payload sha256 %s\n  ssh-keygen -Y sign -f %s -n %s %s" % (

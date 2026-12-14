@@ -69,8 +69,8 @@ The names `-K` writes include the application's suffix (`ssh:qargi-owner` gives 
 `qargi-sign-check` is one Python file that uses only the standard library, `git` and `ssh-keygen`. It imports nothing from qargi, never checks out a work tree and never runs anything from the repository: the clone it makes is bare.
 
 ```
-qargi-sign-check check DIR --remote URL [--signers FILE] [--compare FILE]
-qargi-sign-check sign DIR --remote URL --key STUB [--signers FILE] [--compare FILE]
+qargi-sign-check check DIR --remote URL [--branch NAME] [--signers FILE] [--compare FILE]
+qargi-sign-check sign DIR --remote URL --key STUB [--branch NAME] [--signers FILE] [--compare FILE]
 qargi-sign-check inspect FILE.sig
 ```
 
@@ -96,8 +96,8 @@ The checker runs these steps, in order; any failure stops with `FAIL: ...` and `
 2. The payload's sha256 is the request's `payload-sha256`, and the payload is byte for byte `object TARGET`, `type commit`, `tag VERSION`, a tagger line, an empty line and `VERSION`, with TARGET and VERSION of the request. The request cannot describe one thing and the payload another.
 3. The request's `target-commit` (the raw bytes of the merge commit, which is local on the host until the push) hashes to `target`. From here on the bytes of the commit that the tag names are known.
 4. That commit has exactly two parents, `master-before` then `release-head`, and no header but tree, parent, parent, author, committer (and an encoding).
-5. A fresh bare clone of `--remote` into a new temporary directory shows `refs/heads/master` at `master-before` and the release branch at `release-head`.
-6. The commit's tree is the one `git merge-tree --write-tree master-before release-head` computes in that clone. Equal to the tree of the release head, the checker says `content: identical to the release head (the tree the pull request's checks ran on)`, the usual case for a git-flow release. Equal to the clean merge but different from the release head, it lists the paths that differ and you decide. Not equal, or the merge has conflicts, is `FAIL`: a release merge resolved by hand is not signed. Resolve the conflict on the release branch so that the merge is clean, and prepare the finish again.
+5. The request's `release-branch` is the branch of its version: `RELEASE-KIND/VERSION` from the request's `release-kind` and `version` (`release/1.2.3`, or `hotfix/1.2.4` for a hotfix). A project whose release branches are named otherwise is checked with `--branch NAME`, the name you give on the laptop; the request is never trusted for it. Any other branch is `FAIL`: the pull request whose checks you read is the one of that branch. A fresh bare clone of `--remote` into a new temporary directory then shows `refs/heads/master` at `master-before` and that branch at `release-head`.
+6. The commit's tree is the one `git merge-tree --write-tree master-before release-head` computes in that clone. Equal to the tree of the release head, the checker says `content: identical to the release head of BRANCH (the tree the pull request's checks ran on)`, the usual case for a git-flow release. Equal to the clean merge but different from the release head, it lists the paths that differ and you decide. Not equal, or the merge has conflicts, is `FAIL`: a release merge resolved by hand is not signed. Resolve the conflict on the release branch so that the merge is clean, and prepare the finish again.
 7. It prints the commit's author, committer and message (escaped), the number of commits and the diffstat of `master-before..release-head`, the tagger and its age, `expires`, a line that the merge into the second branch (`second`) is not covered by your signature (the push plan on the host covers it), and a closing paragraph of what the check does not establish.
 8. `PASS`, the payload's sha256 and the command it runs for you: `ssh-keygen -Y sign -f STUB -n git PROJECT-VERSION.tag`.
 
@@ -117,7 +117,7 @@ It does not establish:
 - The laptop itself, and the checker's own copy.
 - What happens between the check and `qargi release finish`: the remote may move, and the host's push leases and its resume plan handle that.
 
-The checker names `refs/heads/master` as the branch the release merges into.
+The checker names `refs/heads/master` as the branch the release merges into, and `RELEASE-KIND/VERSION`, or your `--branch NAME`, as the branch the release comes from.
 
 ## The same check by hand
 

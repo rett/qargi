@@ -7,7 +7,8 @@ and runs the checker as a separate process.
                  listed); fail for a commit with a hand-made tree, swapped or other parents, a third parent, a merge that conflicts (a
                  hand-resolved commit), a payload that names another commit than the request, a payload or request that does not
                  match its sha256, remote master or release head elsewhere, bad base64, extra, missing or reordered request lines, a
-                 request with CR line ends, an expired request or one that lives over 72 hours, a remote of another object format;
+                 request with CR line ends, an expired request or one that lives over 72 hours, a remote of another object format, a
+                 release branch other than RELEASE-KIND/VERSION, or other than the owner's --branch NAME (the report names the branch);
                  not checkable (exit 3) with no remote release branch or master, or a remote that cannot be cloned; sha256 repositories
   files          the release file list against the remote's release tag: pass, the tag's signature verified with a signers file
                  (--signers) or refused with another one, the list compared with a checksum list made elsewhere (--compare: same, only
@@ -194,6 +195,30 @@ class Tag(Base):
                           "it differs from the release head in 1 paths:\n             M b.txt\n", "PASS",
                           "1 commits on release/1.0 since master %s; what they change:\n              a.txt | 2 +-\n" % p.m0)
         self.assertNotIn("b.txt |", out)                     # the release's own change, from the merge base: not master's fix
+
+    def test_the_release_branch_is_tied_to_the_version(self):
+        p = self.same
+        payload, fields = p.tag_fields()
+        out = self.expect(self.check(put(self.dir(), payload, fields), p.remote), 0, "PASS")
+        self.assertIn("content    identical to the release head of release/1.0 (the tree the pull request's checks ran on)", out)
+        for kv, want in (({"release_branch": "release/1.1"}, "release/1.0"), ({"release_branch": "develop"}, "release/1.0"),
+                         ({"release_kind": "hotfix"}, "hotfix/1.0")):
+            d = put(self.dir(), payload, setf(fields, **kv))
+            out = self.expect(self.check(d, p.remote), 1, "the request names the release branch %s, not %s, the branch of"
+                              % (dict(setf(fields, **kv))["release-branch"], want), "give it with --branch NAME")
+            self.assertNotIn("pull request's checks", out)
+
+    def test_another_branch_pattern_only_by_the_owners_branch_option(self):
+        p = Project(os.path.join(self.t, "pattern"))
+        g(p.work, "push", "-q", p.remote, "%s:refs/heads/rel-1.0" % p.h)
+        payload, fields = p.tag_fields()
+        d = put(self.dir(), payload, setf(fields, release_branch="rel-1.0"))
+        self.expect(self.check(d, p.remote), 1, "the request names the release branch rel-1.0, not release/1.0", "--branch NAME")
+        out = self.expect(self.check(d, p.remote, "--branch", "rel-1.0"), 0, "PASS", "1 commits on rel-1.0 since master")
+        self.assertIn("identical to the release head of rel-1.0 (the tree the pull request's checks ran on)", out)
+        self.expect(self.check(d, p.remote, "--branch", "release/1.0"), 1, "the request names the release branch rel-1.0, not release/1.0 (--branch)")
+        d = put(self.dir(), payload, fields)
+        self.expect(self.check(d, p.remote, "--branch", "rel-1.0"), 1, "the request names the release branch release/1.0, not rel-1.0 (--branch)")
 
     def test_push_to_equal_to_the_remote_has_no_note(self):
         payload, fields = self.same.tag_fields()
