@@ -64,10 +64,10 @@ out=$(QARGI_NESTED=1 $REL push 0.4.0 --approved go 2>&1); rc=$?
 git -C "$R" tag -a 0.8.0 -m x master
 $REL publish 0.2.0 >/dev/null 2>&1; $REL publish 0.8.0 >/dev/null 2>&1; $REL publish 0.2.0 --plan 000000000000 --approved go >/dev/null 2>&1
 [ -z "$(find "$T/s" "$T/tmp" -name '.release-notes.*' 2>/dev/null)" ] && ok "release publish removes its notes file whatever way it ends" || no "a notes file is left: $(find "$T/s" "$T/tmp" -name '.release-notes.*')"
-# --- release sign: the key tool runs on the person's terminal, from the tag only, through lib/owner_sig.py sign(), which takes ssh-keygen from a fixed
-# system path, never from PATH. The key tool here is the stand-in of tests/owner_sig_harness.py (it records each `-Y sign` and signs with an unencrypted
+# --- release sign: the list of the release files (relgh-0.2.0.SHA256SUMS) is signed by the key tool on the person's terminal, from the tag only, through
+# lib/owner_sig.py sign(), which takes ssh-keygen from a fixed system path, never from PATH. The key tool here is the stand-in of tests/owner_sig_harness.py (it records each `-Y sign` and signs with an unencrypted
 # copy of a software ed25519 test key), listed for qargi-release-file/1 in an owner signers file below a scratch root. A python3 first on PATH runs
-# release_sign.py sign-files through a driver that calls its main() with the harness's sign context (a terminal, this checkout as the installed code)
+# release_sign.py sign-list through a driver that calls its main() with the harness's sign context (a terminal, this checkout as the installed code)
 # and the scratch trust root, by function argument: no variable of qargi relocates anything. The driver makes the stand-in fail while $T/keytool.fail exists.
 # The run is under a pseudo-terminal (tests/pty_run.py), because the verb refuses a stdin that is no terminal; nothing is ever typed to it.
 ROOT=$PWD; PYREAL=$(command -v python3); mkdir -p "$T/fakebin" "$T/standin" "$R/dist"
@@ -99,12 +99,12 @@ sys.exit(release_sign.main(sys.argv[3:], trust=trust, sign_context=ctx))
 PY
 cat > "$T/fakebin/python3" <<P
 #!/bin/sh
-if [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ] && [ "\${3:-}" = sign-files ]; then exec "$PYREAL" -I "$T/driver.py" "\$@"; fi
+if [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ] && [ "\${3:-}" = sign-list ]; then exec "$PYREAL" -I "$T/driver.py" "\$@"; fi
 exec "$PYREAL" "\$@"
 P
 chmod +x "$T/fakebin/python3"; export PATH=$T/fakebin:$PATH
 KREC=$T/standin/standin-record.json; asked() { [ -e "$KREC" ]; }   # the stand-in's record of its last `-Y sign`: the key tool was asked to sign
-echo "abc  a.tar.gz" > "$R/dist/SHA256SUMS"
+echo "binary" > "$R/dist/a.tar.gz"; LIST=$R/relgh-0.2.0.SHA256SUMS
 SIGN=$DA' release sign 0.2.0'
 PTYRUN=$PWD/tests/pty_run.py; pty() { python3 "$PTYRUN" "$@"; }
 cd "$T" || exit 1   # the lead works outside any run directory (a checkout inside one is taken for a member run, where sign refuses)
@@ -114,7 +114,7 @@ out=$(pty $SIGN 2>&1); rc=$?
 [ $rc = 2 ] && grep -q "signing is not enabled for this project" <<<"$out" && ! asked && ok "and on a terminal too, without reaching ssh-keygen" || no "sign without answers on a tty: rc=$rc $out"
 setans() { jq "$1" "$T/c/projects/relgh.json" > "$T/ans.tmp" && mv "$T/ans.tmp" "$T/c/projects/relgh.json"; }   # the answers of the fixture are not a whole project: edit the file
 # verify_command: a list of words (the second argument has a space, which a command line would split), run in the repository, where the signature is
-setans ".owner={principal:\"owner@test.invalid\", application:\"ssh:relgh-owner\"} | .release.sign={key:\"$T/keys/owner\", files:[\"dist/SHA256SUMS\"], verify_command:[\"sh\",\"-c\",\"test -s dist/SHA256SUMS.sig && echo \\\"verified: \$1\\\"\",\"verify\",\"two words\"]}" \
+setans ".owner={principal:\"owner@test.invalid\", application:\"ssh:relgh-owner\"} | .release.assets=[\"dist/a.tar.gz\"] | .release.sign={key:\"$T/keys/owner\", verify_command:[\"sh\",\"-c\",\"test -s relgh-0.2.0.SHA256SUMS.sig && echo \\\"verified: \$1\\\"\",\"verify\",\"two words\"]}" \
   && ok "release.sign is stored as an answer" || no "set release.sign"
 git -C "$R" checkout -q parked
 out=$(pty $SIGN 2>&1); rc=$?
@@ -137,16 +137,16 @@ echo "x" >> "$R/VERSION"
 out=$(pty $SIGN 2>&1); rc=$?
 git -C "$R" checkout -q -- VERSION
 [ $rc = 1 ] && grep -q "tracked files of .* are modified" <<<"$out" && ok "sign is refused when a tracked file is modified" || no "sign dirty: rc=$rc $out"
-mv "$R/dist/SHA256SUMS" "$T/SHA256SUMS.away"
+mv "$R/dist/a.tar.gz" "$T/a.away"
 out=$(pty $SIGN 2>&1); rc=$?
-mv "$T/SHA256SUMS.away" "$R/dist/SHA256SUMS"
-[ $rc = 1 ] && grep -q "dist/SHA256SUMS of release.sign.files does not exist" <<<"$out" && ok "sign is refused when a file to sign is not built" || no "sign missing file: rc=$rc $out"
+mv "$T/a.away" "$R/dist/a.tar.gz"
+[ $rc = 1 ] && grep -q "the list of the release files cannot be made in .*dist/a.tar.gz: not a file (build it first)" <<<"$out" && ok "sign is refused when a file of release.assets is not built" || no "sign missing file: rc=$rc $out"
 ! asked && ok "none of those refusals reached ssh-keygen" || no "ssh-keygen ran: $(cat "$KREC")"
 out=$(SSH_AUTH_SOCK=/nowhere SSH_ASKPASS=/bin/false pty $SIGN 2>&1); rc=$?
 rec=$T/s/release/relgh-0.2.0.sign.json
-# the key tool's arguments are -Y sign -f KEY -n qargi-release-file/1 FILE, KEY and FILE private copies of the owner's key file and of the file at the tag;
-# its stdin is the terminal and its environment has no agent or askpass
-[ $rc = 0 ] && "$PYREAL" -I - "$KREC" "$T/keys/owner" "$R/dist/SHA256SUMS" <<'PY' && ok "sign runs ssh-keygen -Y sign -f KEY -n qargi-release-file/1 FILE on the terminal, with no agent or askpass" || no "sign: rc=$rc $out | $(cat "$KREC" 2>&1)"
+# the key tool's arguments are -Y sign -f KEY -n qargi-release-file/1 FILE, KEY and FILE private copies of the owner's key file and of the list written
+# beside the files; its stdin is the terminal and its environment has no agent or askpass
+[ $rc = 0 ] && "$PYREAL" -I - "$KREC" "$T/keys/owner" "$LIST" <<'PY' && ok "sign runs ssh-keygen -Y sign -f KEY -n qargi-release-file/1 LIST on the terminal, with no agent or askpass" || no "sign: rc=$rc $out | $(cat "$KREC" 2>&1)"
 import json, sys
 r = json.load(open(sys.argv[1]))
 a = r["argv"]
@@ -154,9 +154,15 @@ key, payload = (open(p, "rb").read().decode("latin-1") for p in sys.argv[2:4])
 sys.exit(not (len(a) == 7 and a[:3] == ["-Y", "sign", "-f"] and a[4:6] == ["-n", "qargi-release-file/1"] and r["key"] == key and r["payload"] == payload
               and r["stdin_tty"] is True and not any(k.startswith("SSH_") for k in r["env"])))
 PY
-grep -q "^  | verified: two words\$" <<<"$out" && [ -f "$R/dist/SHA256SUMS.sig" ] && ok "verify_command ran in the repository as an argv" || no "verify did not run: $out $(ls "$R" "$R/dist")"
-[ "$(jq -r '.result' "$rec")" = ok ] && [ "$(jq -r '.commit' "$rec")" = "$(git -C "$R" rev-parse "0.2.0^{commit}")" ] && [ "$(jq -r '.files["dist/SHA256SUMS"].sha256' "$rec")" = "$(sha256sum < "$R/dist/SHA256SUMS" | cut -d' ' -f1)" ] \
-  && [ "$(stat -c %a "$rec")" = 600 ] && ok "the result is recorded under the state: tag commit, hashes, ok" || no "record: $(cat "$rec" 2>/dev/null)"
+grep -q "^  | verified: two words\$" <<<"$out" && [ -f "$LIST.sig" ] && ok "verify_command ran in the repository as an argv" || no "verify did not run: $out $(ls "$R" "$R/dist")"
+# the list: its six header lines exactly (the tag object, its commit), then the file of release.assets by name and sha256; sha256sum -c passes on it
+TOID=$(git -C "$R" rev-parse refs/tags/0.2.0); TCID=$(git -C "$R" rev-parse "0.2.0^{commit}")
+[ "$(head -n 5 "$LIST")" = "$(printf '# qargi-release-files/1\n# project relgh\n# version 0.2.0\n# tag %s\n# commit %s' "$TOID" "$TCID")" ] && grep -Eq '^# created [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' "$LIST" \
+  && [ "$(tail -n +7 "$LIST")" = "$(cd "$R/dist" && sha256sum a.tar.gz)" ] && (cd "$R" && cp "$LIST" dist/check.sums && cd dist && sha256sum -c --quiet check.sums && rm -f check.sums) \
+  && grep -q "the list names 1 file(s), each by its name and sha256:" <<<"$out" && ok "the list names the tag object, its commit and every file of release.assets, it is shown before the key is asked, and sha256sum -c passes on it" || no "list: $(cat "$LIST")"
+[ "$(jq -r '.result' "$rec")" = ok ] && [ "$(jq -r '.commit' "$rec")" = "$TCID" ] && [ "$(jq -r '.tag_oid' "$rec")" = "$TOID" ] && [ "$(jq -r '.origin' "$rec")" = key ] \
+  && [ "$(jq -r '.files["relgh-0.2.0.SHA256SUMS"].sha256' "$rec")" = "$(sha256sum < "$LIST" | cut -d' ' -f1)" ] && [ "$(jq -r '.listed["a.tar.gz"]' "$rec")" = "$(sha256sum < "$R/dist/a.tar.gz" | cut -d' ' -f1)" ] \
+  && [ "$(stat -c %a "$rec")" = 600 ] && ok "the result is recorded under the state: tag object, commit, the list's hashes and what it lists, ok" || no "record: $(cat "$rec" 2>/dev/null)"
 grep -q '"verb":"release:sign"' "$T/s/audit.log" && grep -q 'relgh 0.2.0 ok' "$T/s/audit.log" && ok "the signing is audited" || no "audit: $(tail -2 "$T/s/audit.log")"
 rm -f "$KREC"
 setans '.release.sign.verify_command=["false"]'
@@ -166,7 +172,7 @@ out=$(pty $SIGN 2>&1); rc=$?
 out=$(pty $SIGN 2>&1); rc=$?
 rm -f "$T/keytool.fail"
 [ $rc = 1 ] && asked && grep -q "the owner signature is refused \[sign-failed\]: ssh-keygen -Y sign exited 1" <<<"$out" && grep -q "signing failed: nothing is recorded as signed" <<<"$out" \
-  && [ "$(jq -r '.result' "$rec")" = sign-failed ] && [ ! -e "$R/dist/SHA256SUMS.sig" ] && ok "a failed ssh-keygen is recorded as sign-failed and leaves no stale signature" || no "sign fail: rc=$rc $out $(cat "$rec")"
+  && [ "$(jq -r '.result' "$rec")" = sign-failed ] && [ ! -e "$LIST.sig" ] && ok "a failed ssh-keygen is recorded as sign-failed and leaves no stale signature" || no "sign fail: rc=$rc $out $(cat "$rec")"
 git -C "$R" checkout -q parked
 rm -rf "$T"
 exit $fail

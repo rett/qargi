@@ -123,6 +123,12 @@ compares them with that page.
 | [`sig-invalid`](#sig-invalid) | owner-signature | 1 | live | ssh-keygen verifies the signature against the same signers at the same time |
 | [`sig-tool-key`](#sig-tool-key) | owner-signature | 1 | live | The key ssh-keygen names as the one it verified with is the key the signature carries |
 | [`sig-flags`](#sig-flags) | owner-signature | 1 | live | A security key's signature reports the touch and the PIN its namespace needs |
+| [`sign-request-none`](#sign-request-none) | owner-signature | 1 | live | A signature is taken in only for an open request that qargi wrote |
+| [`sign-request-expired`](#sign-request-expired) | owner-signature | 1 | live | A signature request is open for 72 hours |
+| [`sign-request-stale`](#sign-request-stale) | owner-signature | 1 | live | A signature is taken in only when nothing moved since the request |
+| [`sign-request-mismatch`](#sign-request-mismatch) | owner-signature | 1 | live | The payload rebuilt from the record is the payload that was requested |
+| [`sign-request-used`](#sign-request-used) | owner-signature | 1 | live | A request is used once |
+| [`sign-on-host-off`](#sign-on-host-off) | owner-signature | 1 | live | A project whose owner.signing is request signs only on the owner's signing machine |
 | [`keygen-missing`](#keygen-missing) | owner-signature | 1 | live | A system ssh-keygen exists at one of its fixed paths |
 | [`keygen-unsafe`](#keygen-unsafe) | owner-signature | 1 | live | The system ssh-keygen and every directory to it are owned by root and cannot be written by group or others |
 | [`git-missing`](#git-missing) | owner-signature | 1 | live | A system git exists at one of its fixed paths |
@@ -996,6 +1002,66 @@ compares them with that page.
 - Next, for a lead: sign again and touch the key and give its PIN when asked; a key made without a PIN cannot sign a release
 - Printed at 1 site; the catalogue lists them.
 
+### sign-request-none
+
+- Rule: A signature is taken in only for an open request that qargi wrote.
+- Why: the signature is checked against the payload qargi recorded when it wrote the request; with no request recorded there is nothing it could be a signature of.
+- Exit 1, live.
+- Fields: none.
+- Message: `the release has no signature request, so the signature has nothing to answer`
+- Next, for a lead: write the request first (qargi release sign-tag VERSION --request, or qargi release sign VERSION --request), sign what it wrote on the signing machine, then give the signature
+- Printed at 1 site; the catalogue lists them.
+
+### sign-request-expired
+
+- Rule: A signature request is open for 72 hours.
+- Why: a request is the owner's one look at one payload; a signature that arrives long after it was asked for answers a state that may be gone, and a clock that is ahead of the host's would stretch the time.
+- Exit 1, live.
+- Fields: none.
+- Message: `the request has expired`
+- Next, for a lead: write a new request (--request; sign-tag also takes --renew) and sign what it wrote; a signature of the old one is not used
+- Printed at 1 site; the catalogue lists them.
+
+### sign-request-stale
+
+- Rule: A signature is taken in only when nothing moved since the request.
+- Why: the owner signed a payload for the release as it was then: the tag's merges and branches, or the tag object and every listed file; if any of it changed, the signature is of something else and is not used.
+- Exit 1, live.
+- Fields: none.
+- Message: `the release is not as it was when the request was written`
+- Next, for a lead: write a new request (--request) and sign what it wrote; the reason names what moved
+- Printed at 1 site; the catalogue lists them.
+
+### sign-request-mismatch
+
+- Rule: The payload rebuilt from the record is the payload that was requested.
+- Why: the request is rebuilt from qargi's record when the signature is taken in; a record that was altered would give a payload other than the one the owner was shown.
+- Exit 1, live.
+- Fields: none.
+- Message: `the payload rebuilt from the record is not the one requested`
+- Next, for a lead: do not edit the record or the request files; write a new request (--request, with --renew for sign-tag) and sign again
+- Printed at 1 site; the catalogue lists them.
+
+### sign-request-used
+
+- Rule: A request is used once.
+- Why: a signature taken in for a request is bound to it; another signature, or the same request used after the finish moved on, would sign what the record no longer holds.
+- Exit 1, live.
+- Fields: none.
+- Message: `the request was used already, by this signature or by another`
+- Next, for a lead: nothing was changed; run the verb that comes next (release finish, publish), or write a new request for a release that needs signing again
+- Printed at 1 site; the catalogue lists them.
+
+### sign-on-host-off
+
+- Rule: A project whose owner.signing is request signs only on the owner's signing machine.
+- Why: the owner answer owner.signing request is the project's off switch for signing with a key on the host that prepares the release: a hardware key plugged into the host has its PIN typed there, which the request flow exists to avoid; the refusal comes before any key file, terminal or tool is touched, and a request (--request) and a signature made elsewhere (--signature FILE) are not affected.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `{verb} does not sign with a key on this host: owner.signing is request for this project`
+- Next, for a lead: write the request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE); to sign with a key here, the owner unsets owner.signing (qargi project unset PROJECT owner.signing: a plan token and the owner's words)
+- Printed at 1 site; the catalogue lists them.
+
 ### keygen-missing
 
 - Rule: A system ssh-keygen exists at one of its fixed paths.
@@ -1559,7 +1625,7 @@ compares them with that page.
 ### owner-answer-unapproved
 
 - Rule: A change of an owner answer takes a plan token and the owner's words.
-- Why: owner.principal, owner.application, owner.grant_application, release.tag_sign, grants.enabled and grants.epoch say who the owner is to qargi, which credential of the owner's keys counts, whether release tags are signed by the owner and whether grants are honoured: a change of any of them decides who may approve what.
+- Why: owner.principal, owner.application, owner.grant_application, owner.signing, release.tag_sign, grants.enabled and grants.epoch say who the owner is to qargi, which credential of the owner's keys counts, where the owner's key may sign (owner.signing), whether release tags are signed by the owner and whether grants are honoured: a change of any of them decides who may approve what.
 - Exit 1, live.
 - Fields: none.
 - Message: `the change of an owner answer has no plan token and owner's words that cover it`

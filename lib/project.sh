@@ -29,7 +29,7 @@
 #                                         (render-answer-unapproved), and are refused in a member run; init, new and attach store no
 #                                         file whose render.owner or render.broker differs from the stored one (none stored: a file that has
 #                                         either), with the same code and nothing stored. The owner answers (owner.principal,
-#                                         owner.application, owner.grant_application, release.tag_sign, grants.enabled, grants.epoch;
+#                                         owner.application, owner.grant_application, owner.signing, release.tag_sign, grants.enabled, grants.epoch;
 #                                         lib/gated_answers.py OWNER_ANSWERS) take a plan token and the owner's words for every change of
 #                                         what they mean (owner-answer-unapproved), at the leaf and at the object that holds it, also for a
 #                                         first value and for turning release.tag_sign off, and are refused in a member run; init, new and
@@ -1015,8 +1015,8 @@ render_answer_gate() {
   echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
   return 1
 }
-# The owner answers (lib/gated_answers.py OWNER_ANSWERS: owner.principal, owner.application, owner.grant_application, release.tag_sign, grants.enabled,
-# grants.epoch) say who the owner is to qargi and what the owner's keys sign. Every change of what they mean takes a plan token and the owner's words, in
+# The owner answers (lib/gated_answers.py OWNER_ANSWERS: owner.principal, owner.application, owner.grant_application, owner.signing, release.tag_sign,
+# grants.enabled, grants.epoch) say who the owner is to qargi and what the owner's keys sign. Every change of what they mean takes a plan token and the owner's words, in
 # set and unset alike, at the leaf, at the object that holds it (owner, grants, release) and for a whole answers file; what is compared is the effective
 # value (an absent answer counts as its default), so turning release.tag_sign off or removing it is a change, and setting it false where it is absent is not
 OWNER_PY=$(dirname "$(readlink -f "$0")")/gated_answers.py

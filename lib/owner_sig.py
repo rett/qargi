@@ -80,13 +80,33 @@ own parsers, which refuse sk types.
       passed on when it is a plain name, nothing else of it is read. It is an argument because this module reads no environment of its
       own: its behaviour follows from its arguments, and no variable relocates or loosens anything.
       CONTEXT (SignContext) is for tests only (tests/owner_sig_harness.py injects the key tool, the terminal, the run and the roots
-      through it); every other caller leaves it None, which reads the live process.
-  describe(namespace, payload, *, key, principal, name=None, lines=(), key_file=None) -> [str]
+      through it); every other caller leaves it None, which reads the live process. accept() takes in a signature made elsewhere.
+  accept(namespace, payload, armored, *, signers, principal, application=None, environ, git_object=False, now=None, context=None)
+       -> (signature, receipt)
+      The owner's signature ARMORED over PAYLOAD (bytes) in NAMESPACE, made on another machine (the owner's laptop, from a request file:
+      `ssh-keygen -Y sign -n NAMESPACE FILE` over exactly these bytes) and brought back: the lead's or the owner's entry, never a member's.
+      The checks of sign() without its terminal and key-file parts, in order: the same usage checks; not in a member run, nor with
+      QARGI_NESTED or QARGI_ACTOR in ENVIRON (sign-context); the code runs from the installed tool root, never from a checkout
+      (sign-checkout); the key tool is system_keygen()'s; a git payload is a tag or commit object (sign-payload). No terminal is needed and
+      none is used, nothing is shown and no key file is read: the key is the one the signature carries. Then canonical_armor() of ARMORED
+      and verify() of PAYLOAD with that armour (GIT_OBJECT, NOW): every rule of verify() holds (namespace, listed and live key, application,
+      the key tool's verdict, the row's flags: touch and PIN for git and release files, so an sk signature without the PIN flag is refused,
+      sig-flags). An automated signer's key cannot pass: read_signers() refuses a signers file that lists one. Returns the canonical armour
+      (the bytes a caller stores or appends to a tag object, whatever line ends the file had) and verify()'s receipt with
+      origin "request"; a software key's note adds "signed elsewhere" (the rules sign() applies to a software key file cannot be checked for
+      a key on another machine). CONTEXT as for sign() (tests only).
+  canonical_armor(armored) -> bytes       a signature file's text (bytes or str, at most MAX_ARMOR, 16 KiB, before anything is removed)
+      as ssh-keygen writes it: a CR at the end of a line is removed, and blank lines (empty or only spaces and tabs) before and after the
+      armour; then exactly one armour (two BEGIN lines: sig-armor), parsed by parse_signature() (its armour and wire rules, a CR left
+      inside a line among them) and armoured again with 70-character base64 lines and LF line ends. The armour is not signed, the blob in
+      it is, so this changes no signed byte.
+  describe(namespace, payload, *, key=None, principal, name=None, lines=(), key_file=None) -> [str]
       The display sign() prints before it signs: the namespace, the key (and KEY_FILE), the payload's size and sha256, and from the
       bytes: a tag's object, type, tag and tagger, a commit's tree, parents, author and committer (git; any other payload is refused,
       sign-payload), the file NAME (release files; required), the record's text (grants); then the caller's LINES (project, version,
       merge parents, push destinations, the grant in words). Every character outside printable ASCII, and the backslash, is shown
-      escaped (\\xNN).
+      escaped (\\xNN). With no KEY (a request: the signature is made elsewhere) the key line says so and what the signature must show
+      (the row's flags for an sk key, or a listed software key where the row admits one); KEY_FILE needs a KEY (usage).
   parse_private_key(data) -> (cipher, Key)   the clear header of an OpenSSH private key file (openssh-key-v1, one key); nothing decrypted
   sk_probe(keygen=None) -> [(key type, None or why not)]    whether the key tool verifies the fixed signature of each sk type (SK_PROBES: one vector of each of
       tests/fixtures/owner-sig/vectors.json, copied here because an installed tool has no tests directory), through verify() as every caller does; keygen-missing or
@@ -1305,7 +1325,8 @@ class SignContext:
     """What sign() reads of the process it runs in: TOOL_ROOT (the real tool root of this code), INSTALLED_ROOT (the one install.sh
     recorded, or None), TERMINAL (stdin is a terminal and the process has one), MEMBER_RUN (lib/marshal_refs.py's rule, shared with the
     guard), KEYGEN (None: system_keygen() at the call), QARGI_DIRS (the directories a software owner key may not be below), UID and OUT
-    (where the display is written). live() reads the process; only tests build one (tests/owner_sig_harness.py)."""
+    (where the display is written). accept() reads TOOL_ROOT, INSTALLED_ROOT, MEMBER_RUN and KEYGEN of it, no other field. live() reads
+    the process; only tests build one (tests/owner_sig_harness.py)."""
 
     FIELDS = ("tool_root", "installed_root", "terminal", "member_run", "keygen", "qargi_dirs", "uid", "out")
 
@@ -1337,15 +1358,18 @@ def _has_terminal():
     return True
 
 
-def _owner_context(ctx, environ):
+def _owner_context(ctx, environ, terminal=True):
     """OwnerSigError sign-context, sign-checkout or sign-terminal unless CTX and the caller's ENVIRON are the owner's own signing context
-    (design section 4). These refusals prevent mistakes; they do not authenticate anyone."""
+    (design section 4). TERMINAL=False leaves out the terminal (accept(): nothing is asked here). These refusals prevent mistakes; they do
+    not authenticate anyone."""
+    act = "sign with an owner key" if terminal else "take in an owner signature"
     if ctx.member_run:
-        raise OwnerSigError("sign-context", "a member run cannot sign with an owner key: the owner signs at their own terminal")
+        raise OwnerSigError("sign-context", "a member run cannot %s: %s" % (act, "the owner signs at their own terminal" if terminal else
+                            "the lead or the owner takes in the signature the owner made elsewhere"))
     if environ.get("QARGI_NESTED"):
-        raise OwnerSigError("sign-context", "QARGI_NESTED is set: a nested call cannot sign with an owner key")
+        raise OwnerSigError("sign-context", "QARGI_NESTED is set: a nested call cannot %s" % act)
     if environ.get("QARGI_ACTOR"):
-        raise OwnerSigError("sign-context", "QARGI_ACTOR is set: a coordinator session cannot sign with an owner key")
+        raise OwnerSigError("sign-context", "QARGI_ACTOR is set: a coordinator session cannot %s" % act)
     tool = os.path.realpath(ctx.tool_root) if ctx.tool_root else None
     installed = os.path.realpath(ctx.installed_root) if ctx.installed_root else None
     if installed is None:
@@ -1354,7 +1378,7 @@ def _owner_context(ctx, environ):
     if tool != installed:
         raise OwnerSigError("sign-checkout", "this code runs from %s, not from the installed tool root %s: owner signing never runs "
                             "from a checkout" % (tool, installed))
-    if not ctx.terminal:
+    if terminal and not ctx.terminal:
         raise OwnerSigError("sign-terminal", "stdin is not a terminal: the owner signs at their own terminal (ssh-keygen asks there)")
 
 
@@ -1511,20 +1535,30 @@ def _describe_git(payload):
     return out
 
 
-def describe(namespace, payload, *, key, principal, name=None, lines=(), key_file=None):
+def describe(namespace, payload, *, key=None, principal, name=None, lines=(), key_file=None):
     """The lines sign() prints before it signs (the module's header); OwnerSigError sign-payload when PAYLOAD is not what NAMESPACE
-    signs."""
+    signs. KEY None: the signature is made on another machine (a request), so no key is shown, only what the signature must show."""
     if namespace not in POLICY:
         raise OwnerSigError("sig-namespace", "%r is not an owner namespace (%s)" % (namespace, ", ".join(POLICY)))
+    if key is None and key_file is not None:
+        raise OwnerSigError("usage", "a key file is shown with its key")
     payload = bytes(payload)
-    if key.software:
-        kind = SOFTWARE_NOTE + "; ssh-keygen asks for its passphrase"
+    row = POLICY[namespace]
+    if key is None:
+        first = "qargi: an owner signature is asked for; check what is signed before you sign it on the signing machine"
+        soft = " or a listed software key (%s)" % SOFTWARE_NOTE if ED in row["types"] else ""
+        shown = "none here: signed elsewhere, by a key of the owner signers file; an sk key must show %s%s" % (_flag_words(row["sk_flags"]), soft)
     else:
-        kind = "application %s; the device asks for %s" % (_show(key.application), _flag_words(POLICY[namespace]["sk_flags"]))
-    out = ["qargi: an owner signature is asked for; check what is signed before you touch the key or type the passphrase",
-           "  namespace   %s (%s)" % (namespace, POLICY[namespace]["use"]),
+        first = "qargi: an owner signature is asked for; check what is signed before you touch the key or type the passphrase"
+        if key.software:
+            kind = SOFTWARE_NOTE + "; ssh-keygen asks for its passphrase"
+        else:
+            kind = "application %s; the device asks for %s" % (_show(key.application), _flag_words(row["sk_flags"]))
+        shown = "%s %s (%s)" % (key.type, key.fingerprint, kind)
+    out = [first,
+           "  namespace   %s (%s)" % (namespace, row["use"]),
            "  principal   %s" % _show(principal),
-           "  key         %s %s (%s)" % (key.type, key.fingerprint, kind)]
+           "  key         %s" % shown]
     if key_file:
         out.append("  key file    %s (ssh-keygen is given a private copy of it)" % _show(key_file))
     out.append("  payload     %d bytes, sha256 %s" % (len(payload), hashlib.sha256(payload).hexdigest()))
@@ -1650,6 +1684,74 @@ def sign(key, namespace, payload, *, signers, principal, automated, environ, app
     receipt = verify(payload, armored, signers=signers, principal=principal, namespace=namespace, application=application, now=when,
                      keygen=keygen, git_object=git_object)
     return armored, receipt
+
+
+# ---- a signature made elsewhere (a request) ---------------------------------------------------------------------------
+
+ORIGIN_REQUEST = "request"
+ELSEWHERE_NOTE = "signed elsewhere"
+
+
+def canonical_armor(armored):
+    """The armoured signature ARMORED (bytes or text: a signature file as it came back) in the form ssh-keygen writes, as the module's
+    header says; OwnerSigError sig-armor, sig-malformed, sig-kind or sig-mismatch otherwise."""
+    if isinstance(armored, (bytes, bytearray)):
+        if len(armored) > MAX_ARMOR:
+            raise OwnerSigError("sig-armor", "the signature is %d bytes, over %d" % (len(armored), MAX_ARMOR))
+        try:
+            armored = bytes(armored).decode("ascii")
+        except UnicodeDecodeError:
+            raise OwnerSigError("sig-armor", "the signature is not ASCII") from None
+    if not isinstance(armored, str):
+        raise OwnerSigError("sig-armor", "the signature is not text")
+    if len(armored) > MAX_ARMOR:
+        raise OwnerSigError("sig-armor", "the signature is %d characters, over %d" % (len(armored), MAX_ARMOR))
+    lines = [ln[:-1] if ln.endswith("\r") else ln for ln in armored.split("\n")]     # CR LF (or a CR before the end) -> LF
+    while lines and not lines[0].strip(" \t"):
+        lines.pop(0)
+    while lines and not lines[-1].strip(" \t"):
+        lines.pop()
+    begins = sum(1 for ln in lines if ln.startswith("-----BEGIN "))
+    if begins > 1:
+        raise OwnerSigError("sig-armor", "the file holds %d armours: one signature is allowed" % begins)
+    return _rearmor(parse_signature("\n".join(lines) + "\n"))
+
+
+def accept(namespace, payload, armored, *, signers, principal, application=None, environ, git_object=False, now=None, context=None):
+    """(canonical armoured signature, receipt) of the owner's signature ARMORED over PAYLOAD, made on another machine, as the module's
+    header says; OwnerSigError otherwise. Nothing is signed, asked or shown here."""
+    if not isinstance(signers, Signers):
+        raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
+    if not isinstance(payload, (bytes, bytearray)):
+        raise OwnerSigError("usage", "the payload is bytes")
+    payload = bytes(payload)
+    if namespace not in POLICY:
+        raise OwnerSigError("sig-namespace", "%r is not an owner namespace (%s)" % (namespace, ", ".join(POLICY)))
+    if namespace == NS_GIT and git_object is not True:
+        raise OwnerSigError("sig-reserved", "the git namespace is reserved for signed tag and commit objects; release files use %s"
+                            % NS_FILE)
+    if not isinstance(principal, str) or set(principal) & _PATTERN_CHARS or not _PRINCIPAL.match(principal):
+        raise OwnerSigError("usage", "the principal %r is not a literal principal" % (principal,))
+    if not hasattr(environ, "get"):
+        raise OwnerSigError("usage", "environ is the caller's environment (a mapping: its process environment)")
+    ctx = SignContext.live() if context is None else context
+    if not isinstance(ctx, SignContext):
+        raise OwnerSigError("usage", "context is a SignContext")
+    _owner_context(ctx, environ, terminal=False)
+    keygen = system_keygen() if ctx.keygen is None else ctx.keygen
+    if not isinstance(keygen, str) or not os.path.isabs(keygen):
+        raise OwnerSigError("usage", "the key tool is an absolute path, not %r" % (keygen,))
+    when = _utc(now)
+    if namespace == NS_GIT:
+        _describe_git(payload)                                 # a tag or commit object, as sign() requires (sign-payload)
+
+    canonical = canonical_armor(armored)
+    receipt = verify(payload, canonical, signers=signers, principal=principal, namespace=namespace, application=application, now=when,
+                     keygen=keygen, git_object=git_object)
+    receipt["origin"] = ORIGIN_REQUEST
+    if receipt["software_key"]:
+        receipt["note"] = "%s; %s" % (SOFTWARE_NOTE, ELSEWHERE_NOTE)
+    return canonical, receipt
 
 
 # ---- what this host's key tool can verify (qargi doctor, make doctor) -----------------------------------------------

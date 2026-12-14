@@ -21,7 +21,7 @@ For a Codex lead, install user skills in `~/.codex/skills`:
 ./install.sh --user --runtime codex
 ```
 
-Either user installation also installs the command in `~/.local/bin`. The two install side by side, from one tool: installing one runtime leaves the skills of the other as they are, and the command, the manual page and the completions are shared. `./install.sh --user` without `--runtime` refreshes every runtime already installed (and installs `claude-code` when none is), so it is the line to run after `git pull`; `--runtime NAME` narrows a run to that runtime. Alternatively, install skills for one repository only, choosing the lead's runtime (`claude-code` is the default):
+Either user installation also installs the command in `~/.local/bin`. The two install side by side, from one tool: installing one runtime leaves the skills of the other as they are, and the command, the manual page and the completions are shared. `./install.sh --user` without `--runtime` refreshes every runtime already installed (and installs `claude-code` when none is), so it is the line to run after `git pull`; `--runtime NAME` narrows a run to that runtime. The tool's `bin/` also holds `qargi-sign-check`, the owner's check on a signing machine ([the laptop page](../flow/owner-signing-laptop.md)); it is shipped with the tool and copied by `--copy`, but never linked onto `PATH`: the owner takes a copy from a verified release tag. Alternatively, install skills for one repository only, choosing the lead's runtime (`claude-code` is the default):
 
 ```sh
 ./install.sh --project /path/to/repo

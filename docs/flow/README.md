@@ -9,7 +9,7 @@ How the work is named, who does it, how a project is developed and released, and
 - [The plain methodology](plain.md): a project whose output is documents, with one branch and no releases
 - [Git-flow](git-flow.md): features, tasks, releases, hotfixes, detached branches, feature branches on origin, pruning, following an upstream repository, the worktree root, the parking branch
 - [Feature marshal](marshal.md): who leads which open feature, the lead's context, sharing the records, signing
-- [Owner keys](owner-keys.md): the owner's hardware and software keys, the root-owned signers file, the principal and application, the two-step signing of a release tag, the `OWNER_SIGNERS` variable the workflows need, the drill for losing both keys and the limits; [the first sitting with the keys](owner-keys-sitting.md) is its checklist
+- [Owner keys](owner-keys.md): the owner's hardware and software keys, the root-owned signers file, the principal and application, the signing of a release tag by request on the owner's laptop, or with a key on the host, the `OWNER_SIGNERS` variable the workflows need, the drill for losing both keys and the limits; [the first sitting with the keys](owner-keys-sitting.md) is its checklist, and [signing on the owner's laptop](owner-signing-laptop.md) is the laptop's side: prerequisites, the checker that tests a request against the public remote, the same check by hand and the notes per system
 - [The exact-tree gate](gate.md): `qargi gate`, the checks of one exact tree run in a sandbox with a signed record that a fail never leaves, the trust set, the sandbox profiles, the ledger and its record refs, `gate merge`, and how a second implementation runs the conformance suite
 
 ## Naming convention
