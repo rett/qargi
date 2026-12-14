@@ -37,7 +37,8 @@ import verifies, before it writes anything, the manifest against its kind, the p
 into, every file of the bundle (listed, a regular file, never a link, its length and sha256, repo.bundle hashed as a stream) and every
 target (inside the place its class allows, no link on the way). It is a planned verb (the rules of qargi import, lib/transfer.py): run
 without --plan it prints the plan, every item that bears authority among it (the links, the approvals and seals withheld, the signer
-lines, the switch, the held answers), and a plan token, and changes nothing; with --plan TOKEN --approved WORDS it takes its locks (the
+lines, the switch, the held answers, the answers dropped by the rule export applies (untransferable), each answer a lead executes and each path
+answer it adds or changes with its value, every other answer it adds by name), and a plan token, and changes nothing; with --plan TOKEN --approved WORDS it takes its locks (the
 import lock and the lock of the project's answers of lib/answers_lock.py, the pack library's lock when the library is written, its own
 lock), plans again, applies exactly that plan and writes the audit line lead-state-import with the bundle's digest. Approvals, seals and
 acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); the gated
@@ -722,18 +723,8 @@ class Export:
             return
         bpath = bundle_path("answers", "QARGI_HOME", rel)
         if path_rule and isinstance(obj, dict):
-            m = obj.get("marshal")
-            if isinstance(m, dict) and "seat" in m:
-                del m["seat"]
-                self.left_out("the answer marshal.seat (the seat marker)", "only the broker writes it (lead-seat R16): the new seat has its own, and an import never carries one")
-            lead = obj.get("lead")
-            if isinstance(lead, dict) and "push" in lead:
-                del lead["push"]
-                self.left_out("the answer lead.push (the push grant: its credential file and vault)", "a managed lead holds no push key and no hosting token (lead-seat R101): the new seat's grant is issued again (qargi lead grant)")
-            for ptr in drop_secret_keys(obj):
-                self.left_out("the answer %s" % ptr, "its key names a secret (token, secret, password, authorization, credential): its value is never copied")
-            for ptr in strip_userinfo(obj):
-                self.left_out("the user information of the URL %s" % ptr, "a URL's user information can hold a credential: the bundle has the URL without it")
+            for what, why in untransferable(obj):
+                self.left_out(what, why)
         for ptr, s in strings(obj):
             node, key = ptr_walk(obj, ptr)
             if path_rule and path_key(ptr):
@@ -1014,6 +1005,57 @@ class Export:
             print("qargi: note: the remote %s could not be asked: the bundle takes for granted the commits of its remote-tracking refs (manifest left_out)"
                   % (self.remote_name or "(none)"), file=sys.stderr)
         return doc
+
+
+def untransferable(obj):
+    """Takes out of the answers obj, in place, what never travels with a bundle, in either direction (export and import apply this one rule): the
+    seat marker marshal.seat, the push grant lead.push, every value whose key names a secret (drop_secret_keys) and the user information of every
+    URL (strip_userinfo). Returns [(what, why)], one for each taken out, in that order."""
+    out = []
+    if not isinstance(obj, dict):
+        return out
+    m = obj.get("marshal")
+    if isinstance(m, dict) and "seat" in m:
+        del m["seat"]
+        out.append(("the answer marshal.seat (the seat marker)", "only the broker writes it (lead-seat R16): the new seat has its own, and an import never carries one"))
+    lead = obj.get("lead")
+    if isinstance(lead, dict) and "push" in lead:
+        del lead["push"]
+        out.append(("the answer lead.push (the push grant: its credential file and vault)",
+                    "a managed lead holds no push key and no hosting token (lead-seat R101): the new seat's grant is issued again (qargi lead grant)"))
+    for ptr in drop_secret_keys(obj):
+        out.append(("the answer %s" % ptr, "its key names a secret (token, secret, password, authorization, credential): its value is never copied"))
+    for ptr in strip_userinfo(obj):
+        out.append(("the user information of the URL %s" % ptr, "a URL's user information can hold a credential: the bundle has the URL without it"))
+    return out
+
+
+def leaves(obj, names=()):
+    """[(names, value)] of every value of obj that is no object with keys (a string, a number, a list, an empty object), in document order."""
+    if isinstance(obj, dict) and obj:
+        return [x for k, v in obj.items() for x in leaves(v, names + (k,))]
+    return [(names, obj)] if names else []
+
+
+ABSENT = object()
+
+
+def value_at(obj, names):
+    for n in names:
+        if not isinstance(obj, dict) or n not in obj:
+            return ABSENT
+        obj = obj[n]
+    return obj
+
+
+def shown(v):
+    """A value of an answer as a line of the plan shows it, whole: its JSON, with every character a line never shows written as an escape."""
+    t = json.dumps(v, ensure_ascii=False)
+    return "".join(("\\u%04x" % ord(c) if ord(c) <= 0xFFFF else "\\U%08x" % ord(c)) if unsafe_char(c) else c for c in t)
+
+
+def dotted(names):
+    return ".".join(str(n) for n in names)
 
 
 def drop_secret_keys(obj, ptr=""):
@@ -1347,10 +1389,7 @@ class Import:
         t = self.target(f)
         doc = self.expanded(f, data)
         lines = []
-        m = doc.get("marshal")
-        had_seat = isinstance(m, dict) and "seat" in m
-        if had_seat:
-            del m["seat"]                                   # the seat marker never comes from a bundle (lead-seat R16)
+        dropped = untransferable(doc)                       # the rule export applies: no seat marker (R16), push grant (R101), secret or URL user information
         for names in PATH_KEYS:
             v = get_in(doc, names)
             if not isinstance(v, str) or names == ("repo", "path"):
@@ -1372,12 +1411,11 @@ class Import:
         if refused:
             code, pairs, proj = refused
             refuse(code, pairs, self.verb, proj)
-        added = []
         if stored is not None:
             sp = repo_of(stored)
             if sp and os.path.realpath(sp) != os.path.realpath(self.repo):
                 self.conflict("%s: repo.path" % t)
-            merged = merge_keep(stored, doc, "", added)
+            merged = merge_keep(stored, doc, "", [])
         else:
             merged = doc
         arch = {key: (json_bytes(merged), P)}
@@ -1402,11 +1440,12 @@ class Import:
         for _, keys in hits:
             for k in keys:
                 lines.append("  held: %s (%s): this seat's value stays, the bundle's is not taken" % (k, held_why(k, T)))
-        if had_seat:
-            lines.append("  held: marshal.seat (the seat marker: only the broker writes it; the bundle's is not taken)")
-        if added:
-            lines.append("  adds the answers this seat lacks: %s" % ", ".join(a.lstrip("/").replace("/", ".") for a in added[:20])
-                         + (" and %d more" % (len(added) - 20) if len(added) > 20 else ""))
+        for what, why in dropped:
+            if what.startswith("the answer marshal.seat"):
+                lines.append("  held: marshal.seat (the seat marker: only the broker writes it; the bundle's is not taken)")
+            else:
+                lines.append("  dropped: %s (%s)" % (what, why))
+        lines += answer_changes(stored if isinstance(stored, dict) else {}, gated)
         return Item(f, t, want, act), ["  %s: %s; repo.path: %s" % (rel_shown(f), act, self.repo)] + lines
 
     def plan_library(self, entries, T):
@@ -1945,6 +1984,41 @@ def json_equal(a, b):
         return json.loads(a) == json.loads(b)
     except ValueError:
         return False
+
+
+def executed_answers():
+    """The answers a lead runs, passes to a process, fetches from or builds from (lib/guard.py EXECUTED_ANSWERS, the list the guard keeps from a member)."""
+    return tuple(load_lib("guard").EXECUTED_ANSWERS)
+
+
+def canon(v):
+    return json.dumps(v, sort_keys=True, ensure_ascii=False)
+
+
+def answer_changes(stored, merged):
+    """The lines of the plan that say what the answers MERGED add to or change in STORED (this seat's, {} on a fresh seat), with no cap: each answer a
+    lead executes (executed_answers) and each path answer (PATH_KEYS) with its value, and the dotted name of every other one. repo.path is the
+    step's own line."""
+    run_keys = executed_answers()
+    lines, added, changed = [], [], []
+    for names, v in leaves(merged):
+        old = value_at(stored, names)
+        if names == ("repo", "path") or (old is not ABSENT and canon(old) == canon(v)):
+            continue
+        valued = "executed" if names[0] in run_keys else "path" if any(names[:len(k)] == k for k in PATH_KEYS) else None
+        if valued and old is ABSENT:
+            lines.append("  %s answer to add: %s = %s" % (valued, dotted(names), shown(v)))
+        elif valued:
+            lines.append("  %s answer to change: %s = %s (this seat's: %s)" % (valued, dotted(names), shown(v), shown(old)))
+        elif old is ABSENT:
+            added.append(dotted(names))
+        else:
+            changed.append(dotted(names))
+    if added:
+        lines.append("  adds the answers this seat lacks: %s" % ", ".join(added))
+    if changed:
+        lines.append("  changes the answers: %s" % ", ".join(changed))
+    return lines
 
 
 def held_why(key, T):

@@ -126,6 +126,9 @@ carries authority:
 | the origin of a pack record | their number | marked restored, as `qargi import` does |
 | an owner answer (`owner`, `grants`, `release.tag_sign`) or a gated answer | each key | this seat's value stays (or none), the bundle's is not taken |
 | the seat marker `marshal.seat` | when the bundle holds one | never taken |
+| the push grant `lead.push`, a value whose key names a secret, the user information of a URL | each one, as `dropped` | never taken: the import applies the rule of the export to the bundle's answers (one function for both), so a crafted bundle cannot bring them either |
+| an answer a lead executes (`lib/guard.py` `EXECUTED_ANSWERS`: `test_command`, `gates`, `env`, `release`, `upstream`, `site`, `backlog`, `ci`, `methodology_accepted`, `verify`, `render`) and a path answer | each one the import adds or changes, with its whole value (a character a line never shows written as an escape), with no cap, on a fresh seat and a used one | as the merge says: this seat's value stays, the bundle's is added where this seat has none |
+| any other answer | each one the import adds, by its dotted name, with no cap | added where this seat has none |
 | the project id | | a bundle whose id differs from this seat's is refused (`project-id-change`), one another project holds too (`project-id-taken`) |
 
 `qargi lead state import DIR --plan TOKEN --approved WORDS` takes the import's own lock, the answers' import lock and the project's lock
