@@ -165,11 +165,17 @@ Before anything is written, the plan checks:
   has no kind of `lib/kinds`; the plan names each record with what it does (`record NAME: write`), and one that is not a record is left out
   and named. A record whose lead is this seat's lead (the lead id, `QARGI_LEAD` or the instance id, or the instance id) comes in without its
   lead and lease (`lead` null, no `renewed_at`): an import never makes this seat the lead of a feature;
-- the ledger of `qargi gate`: every record is verified as the gate verifies a key directory (`lib/check_record.py` `verify_keydir`: its form,
-  its chain, the profile and env it names and its signature) against this seat's trust set, `CHECK_RECORD_TRUST`, else the `.check-record/`
-  of the record key's base commit in this repository. A record that verifies, its `.sig` and the logs of its key directory are written and
-  the record is named (`ledger record ...`); every other file of the ledger is left out and named, and so is its `HEAD` unless every record of
-  the bundle verified (it names the last record of the whole ledger);
+- the ledger of `qargi gate` comes in whole or not at all, since it is one chain under its `HEAD` and a part of it stops the gate: its
+  records, their `.sig`, the logs and `HEAD` are written as one directory (staged beside it and renamed into place, so no partial ledger can
+  result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or an empty one, and no `GATE_LEDGER` elsewhere) and the
+  whole ledger verifies: every key directory holds only records, signatures and logs, and every record verifies as the gate verifies a key
+  directory (`lib/check_record.py` `verify_keydir`: its form, its chain, the profile and env it names and its signature) against
+  `CHECK_RECORD_TRUST`, else the `.check-record/` of the record key's base commit, which counts only when this repository held it before the
+  bundle was fetched: a ref the bundle does not name reaches it (a commit the bundle brought is never trusted, even once the bundle's ref is
+  here); then the chain of the whole ledger and its `HEAD` pass the gate's audit. The plan names each record (`ledger record ...`). Otherwise
+  the whole ledger is left out with one line of the plan that says why and points at `qargi lead move-check` and [the gate](gate.md#the-ledger),
+  whose own means move and verify a ledger. A file outside the layout of the ledger, and the lock of a key directory, are left out and named
+  on their own;
 - the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
   number;
 - the path answers (`memory.tiers.*.path`, `backlog.file`, `backlog.archive`): one with a `..` component anywhere, a repo tier path that is
@@ -199,7 +205,7 @@ step marked done there is a step the next import skips. Each step's rule:
 | withhold | marshal | nothing is written unless this seat holds the same file; the plan shows each item with the owner verb that makes it here |
 | create | records, memory | a file is written where none is; an identical one is left; a different one is kept and named in the record; a note outside this seat's tiers is left out and named |
 | archive | release | the cut, intent and receipt records go below `STATE/lead-state/imported/DIGEST/`, where no release verb reads them: no cut, approval or finish carries over |
-| extend | checks | the history gets the lines this seat lacks, appended in the bundle's order under the history's lock; the gate's ledger as create |
+| extend | checks | the history gets the lines this seat lacks, appended in the bundle's order under the history's lock; the gate's ledger whole, where this seat holds none, or not at all |
 | report | handoff | nothing is written |
 
 The refs of `repo.bundle` are fetched into a namespace of their own (`refs/qargi-import/`, removed again, and removed at the start of every

@@ -29,9 +29,10 @@
 #     adds shown with its value, every other added key by name, with no cap (a fresh seat and a used one);
 #     a path answer with a `..` component, or absolute outside QARGI_HOME/memory and the clone (a link out of the memory too), refused;
 #     notes only into the tiers this seat's stored answers place (the project tier alone on a fresh seat), others left out and named;
-#     the marshal's records (by the store's rules), the ledger's records (verified against CHECK_RECORD_TRUST or the base commit's trust
-#     set) and the history's lines (the kind qargi-history-entry) checked, what fails left out and named; a record naming this seat's lead
-#     imported without its lead and lease;
+#     the marshal's records (by the store's rules) and the history's lines (the kind qargi-history-entry) checked, what fails left out and
+#     named; a record naming this seat's lead imported without its lead and lease; the gate's ledger whole or not at all (verified against
+#     CHECK_RECORD_TRUST or the trust set of a base commit held before the fetch, never one the bundle brought; none into a seat with a ledger;
+#     the staging directory a killed import left removed);
 #     the audit line written before the bundle is fetched (a fetch made to fail leaves it);
 #     the temporary files a killed import left removed at the start; a file added to a pack this seat holds approved or sealed left out;
 #     a pack name clash and an unreadable pack record refused with a code of the class (lead-state-library-refused);
@@ -335,8 +336,9 @@ jq -e '.sealed == false and (has("sha256") | not) and (has("approved") | not)' "
 [ "$(jq -c '.user' "$B/c/packs/accepted.json")" = '{}' ] && ok "import: the acceptance withheld" || no "accepted: $(cat "$B/c/packs/accepted.json")"
 [ "$(jq -c '.links' "$B/c/packs/links.json")" = '[{"scope":"project","pack":"s1","project":"app"}]' ] && ok "import: the link made (it was in the plan)" || no "links: $(cat "$B/c/packs/links.json")"
 [ ! -e "$B/s/marshal/app.signers" ] && [ ! -e "$B/s/marshal/app.enabled" ] && [ ! -e "$B/s/features/.accepted-r2-app.json" ] && ok "import: the signers, the switch and the accepted marks not written" || no "marshal written: $(ls -a "$B/s/marshal" "$B/s/features")"
-[ ! -e "$B/s/$LEDGER_REC" ] && [ ! -e "$B/s/check-records/check-record-1/HEAD" ] && grep -qF "  left out: state/$LEDGER_REC (does not verify against this seat's trust set: no trust set" "$P" \
-  && grep -qF '  record f1: write' "$P" && ok "import: the ledger's records with no trust set here left out and named; each marshal record named in the plan" \
+[ ! -e "$B/s/check-records" ] && grep -qF "  left out: state/check-records/check-record-1/ (the whole ledger of qargi gate, " "$P" && grep -qF "no trust set to verify it against" "$P" \
+  && ! grep -qF "left out: state/$LEDGER_REC" "$P" && grep -qF '  record f1: write' "$P" \
+  && ok "import: a ledger with no trust set here left out whole, in one line of the plan; each marshal record named in the plan" \
   || no "ledger without trust: $(sed -n '/step records/,/step memory/p' "$P")"
 ARC=$(echo "$B/s/lead-state/imported/"*)
 [ ! -e "$B/s/release/app-1.0.0.cut.json" ] && [ ! -e "$B/s/finish-intent/app-release-1.0.0.json" ] \
@@ -468,13 +470,15 @@ imp SX "$T/cb-n2" --repo "$R_"; rc=$?
 # N5: the marshal's local records, the ledger's files and the history's lines are checked before they are written; what fails is left out and
 # named, each record is named in the plan, and a record that names this seat's lead comes in without its lead and lease
 LDIR=$(dirname "$LEDGER_REC")
-fresh_seat n5ok
+fresh_seat n5ok; mkdir -p "$S_/s/check-records/check-record-1.qargi-import.4242/x"; echo partial > "$S_/s/check-records/check-record-1.qargi-import.4242/x/HEAD"
 CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && cmp -s "$A/s/$LEDGER_REC.sig" "$S_/s/$LEDGER_REC.sig" && [ -f "$S_/s/$LDIR/0000.pending.json" ] \
   && [ -f "$S_/s/$LDIR/0000.log" ] && cmp -s "$A/s/check-records/check-record-1/HEAD" "$S_/s/check-records/check-record-1/HEAD" \
-  && grep -qF '  ledger: 2 record(s) verified against CHECK_RECORD_TRUST, 0 left out' "$T/plan" && grep -qxF "  ledger record ${LEDGER_REC#check-records/check-record-1/}: write" "$T/plan" \
+  && grep -qF '  ledger: 2 record(s) of 1 key director(ies) verified against CHECK_RECORD_TRUST, its chain and HEAD checked: the whole ledger comes in' "$T/plan" \
+  && grep -qxF "  ledger record ${LEDGER_REC#check-records/check-record-1/}: write" "$T/plan" \
+  && [ ! -e "$S_/s/check-records/check-record-1.qargi-import.4242" ] && grep -qxF "removed what a killed import left: $S_/s/check-records/check-record-1.qargi-import.4242" "$T/o" \
   && grep -qF '  left out: state/check-records/check-record-1/aa/bb/0001.pass.json (outside the layout of the ledger' "$T/plan" && [ ! -e "$S_/s/check-records/check-record-1/aa" ] \
-  && ok "crafted (N5): a ledger that verifies against the trust set comes in whole (records, signatures, log, HEAD); a file outside its layout is left out" \
+  && ok "crafted (N5, M2): a ledger that verifies against the trust set comes in whole (records, signatures, log, HEAD), the staging directory a killed import left removed; a file outside its layout is left out" \
   || no "N5 ledger: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(find "$S_/s/check-records" -type f)"
 fresh_seat n5; copy_bundle
 add_entry records/features/app-bogus.json records state/features/app-bogus.json '{"record":1,"status":"active"}'
@@ -490,18 +494,77 @@ CHECK_RECORD_TRUST=$T/trust QARGI_LEAD=alice imp SX "$T/cb" --repo "$R_"; rc=$?
   && jq -e '.lead == null and (has("renewed_at") | not) and .record == 2' "$S_/s/features/app-f1.json" >/dev/null \
   && ok "crafted (N5): a marshal record that is none by the store's rules left out and named; one naming this seat's lead comes in without its lead and lease" \
   || no "N5 records: $(sed -n '/step records/,/step release/p' "$T/plan") $(cat "$S_/s/features/app-f1.json" 2>&1)"
-[ ! -e "$S_/s/$LDIR/0002.pass.json" ] && [ ! -e "$S_/s/check-records/check-record-1/HEAD" ] && [ -f "$S_/s/$LEDGER_REC" ] \
-  && grep -qF "  left out: state/$LDIR/0002.pass.json (does not verify against this seat's trust set: " "$T/plan" \
-  && grep -qF '  left out: state/check-records/check-record-1/HEAD (it names the last record of the whole ledger' "$T/plan" \
-  && grep -qF '  ledger: 2 record(s) verified against CHECK_RECORD_TRUST, 1 left out' "$T/plan" \
-  && ok "crafted (N5): a ledger record that does not verify left out and named, the verified ones written, HEAD left out" \
-  || no "N5 ledger forged: $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+[ ! -e "$S_/s/check-records" ] \
+  && grep -qF "  left out: state/check-records/check-record-1/ (the whole ledger of qargi gate, " "$T/plan" \
+  && grep -qF "file(s): the record ${LDIR#check-records/check-record-1/}/0002.pass.json does not verify against CHECK_RECORD_TRUST: " "$T/plan" \
+  && grep -qF 'a ledger comes in whole or not at all: run qargi lead move-check before the move' "$T/plan" && grep -qF 'docs/flow/gate.md' "$T/plan" \
+  && ! grep -qF "left out: state/$LDIR/0002" "$T/plan" && ! grep -q 'ledger record' "$T/plan" \
+  && jq -e '[.import.left_out[].what] | index("state/check-records/check-record-1/") != null' "$S_/s/lead-state/"import-*.json >/dev/null \
+  && ok "crafted (N5, M2): a ledger record that does not verify leaves the whole ledger out (records, signatures, logs and HEAD), in one line that points at move-check and the gate's docs" \
+  || no "N5 ledger forged: $(sed -n '/step checks/,/step memory/p' "$T/plan") $(find "$S_/s/check-records" 2>&1 | head)"
 [ "$(cat "$S_/s/history/app.jsonl")" = "$(printf '%s\n' "$H1" "$(hist 00000000000000c3 "release verify")")" ] \
   && grep -qF '  left out: state/history/app.jsonl line 2 (not an entry of the kind qargi-history-entry' "$T/plan" \
   && grep -qF '  left out: state/history/app.jsonl line 3 (an entry of another project)' "$T/plan" \
   && jq -e '[.import.left_out[].what] | (index("state/history/app.jsonl line 2") != null) and (index("state/features/app-bogus.json") != null)' "$S_/s/lead-state/"import-*.json >/dev/null \
   && ok "crafted (N5): history lines that are no entry of the kind, or of another project, left out and named in the plan and the record" \
   || no "N5 history: $(cat "$S_/s/history/app.jsonl") $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+# M2: a seat that holds a ledger of its own takes none of the bundle's: a ledger is one chain under its HEAD, and two are never merged
+fresh_seat m2own; mkdir -p "$S_/s/check-records/check-record-1"; echo 'mine' > "$S_/s/check-records/check-record-1/HEAD"
+CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$S_/s/check-records/check-record-1/HEAD")" = mine ] && [ ! -e "$S_/s/$LEDGER_REC" ] \
+  && grep -qF "  left out: state/check-records/check-record-1/ (the whole ledger of qargi gate, " "$T/plan" && grep -qF "file(s): this seat holds a ledger of its own" "$T/plan" \
+  && ok "crafted (M2): a seat with a ledger of its own takes none of the bundle's, in one line of the plan" || no "M2 own ledger: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+# M2: the trust set of a key's base commit counts only when this repository held the commit before the bundle was fetched (a ref the bundle does
+# not name reaches it); a base commit the bundle brought is never trusted, even once the bundle's ref is here
+gate_ledger() { # COMMIT LEDGER: a passing run of qargi gate of COMMIT, signed with the conformance suite's key, into LEDGER
+  mkdir -p "$2.priv" "$2.prof"
+  SA "$DA" gate run --repo "$R" --ledger "$2" --private-root "$2.priv" --key "$T/gkeys/k-good" --profiles "$2.prof" --trust "$T/trust" \
+    --commit "$1" --checks "$T/gpass" --sandbox none >"$T/o" 2>&1 || no "setup: gate run of $1: $(tail -3 "$T/o")"
+}
+set_ledger() { # BUNDLE LEDGER: the ledger of the copy BUNDLE replaced by the one of LEDGER (its records, signatures, logs and HEAD), listed and rehashed
+  rm -rf "$1/records/check-records"
+  python3 -I - "$1" "$2" <<'EOF'
+import json, os, shutil, sys
+d, src = sys.argv[1], sys.argv[2]
+m = json.load(open(os.path.join(d, "manifest.json")))
+m["files"] = [f for f in m["files"] if not f["path"].startswith("records/check-records/")]
+for r, _, ns in os.walk(os.path.join(src, "check-record-1")):
+    for n in ns:
+        if n in ("lock", "append.lock"):
+            continue
+        rel = os.path.relpath(os.path.join(r, n), src)
+        os.makedirs(os.path.join(d, "records/check-records", os.path.dirname(rel)), exist_ok=True)
+        shutil.copyfile(os.path.join(r, n), os.path.join(d, "records/check-records", rel))
+        m["files"].append({"path": "records/check-records/" + rel, "sha256": "", "bytes": 0, "class": "checks", "root": "QARGI_HOME", "rel": "state/check-records/" + rel})
+m["files"].sort(key=lambda f: f["path"])
+open(os.path.join(d, "manifest.json"), "w").write(json.dumps(m, indent=1) + "\n")
+EOF
+  rehash "$1"
+}
+w=$(mktemp -d "$T/w.XXXXXX"); rmdir "$w"; git -C "$R" worktree add -q -b trusted "$w" develop
+mkdir -p "$w/.check-record"; cp "$T/trust/allowed_signers" "$T/trust/sandbox_profiles" "$T/trust/envs" "$w/.check-record/"
+git -C "$w" add -A; git -C "$w" commit -q -m "the trust set"; git -C "$w" push -q origin trusted 2>/dev/null
+echo t1 > "$w/t1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m t1; HELD=$(git -C "$w" rev-parse HEAD)      # its base is on the origin
+git -C "$w" checkout -q -b brought develop
+mkdir -p "$w/.check-record"; cp "$T/trust/allowed_signers" "$T/trust/sandbox_profiles" "$T/trust/envs" "$w/.check-record/"
+git -C "$w" add -A; git -C "$w" commit -q -m "a trust set only the bundle has"
+echo t2 > "$w/t2.txt"; git -C "$w" add -A; git -C "$w" commit -q -m t2; BROUGHT=$(git -C "$w" rev-parse HEAD)   # its base only in the bundle
+git -C "$R" worktree remove --force "$w"
+gate_ledger "$HELD" "$T/l-held"; gate_ledger "$BROUGHT" "$T/l-brought"
+SA "$DA" lead state export --out "$X/b3" --project app >"$T/o" 2>&1 || no "setup: export b3: $(tail -3 "$T/o")"
+fresh_seat m2held; rm -rf "$T/cb"; cp -a "$X/b3" "$T/cb"; set_ledger "$T/cb" "$T/l-held"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+HREC=$(cd "$T/l-held" && find check-record-1 -name '0001.pass.json')
+[ "$rc" = 0 ] && [ -n "$HREC" ] && cmp -s "$T/l-held/$HREC" "$S_/s/check-records/$HREC" && cmp -s "$T/l-held/check-record-1/HEAD" "$S_/s/check-records/check-record-1/HEAD" \
+  && grep -qF "verified against the trust set of each key's base commit, its chain and HEAD checked: the whole ledger comes in" "$T/plan" \
+  && ok "crafted (M2): a ledger whose base commit this repository held before the fetch comes in whole, verified against that commit's trust set" \
+  || no "M2 held base: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+fresh_seat m2brought; git -C "$R_" fetch -q "$R" "refs/heads/brought:refs/heads/brought"; rm -rf "$T/cb"; cp -a "$X/b3" "$T/cb"; set_ledger "$T/cb" "$T/l-brought"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$S_/s/check-records" ] && git -C "$R_" cat-file -e "$BROUGHT^{commit}" \
+  && grep -qF "its base commit is not one this repository held before the bundle was fetched" "$T/plan" \
+  && ok "crafted (M2): a base commit only a ref the bundle names reaches is never trusted: the whole ledger left out" \
+  || no "M2 brought base: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 # N9: a file a bundle would add to a pack this seat holds approved or sealed (a skill's directory, a provider pack's, a tool's file) is left out
 # and named, never written into what was approved
 fresh_seat n9; copy_bundle
