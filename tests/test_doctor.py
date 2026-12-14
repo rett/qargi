@@ -1448,8 +1448,9 @@ class Managed(unittest.TestCase):
             return (None, "", "git not found") if argv[0] == "git" else real(argv, *a, **k)
         with mock.patch.object(D, "run", no_git):
             bad, checks, _ = self.failing()
-        self.assertEqual(bad, ["push-credentials"])
+        self.assertEqual(bad, ["broker-key-agent", "push-credentials", "trusted-signing-keys"], "the trust sets of the commits are unknown too")
         self.assertIn("not checked: git's configuration cannot be asked", checks["push-credentials"]["detail"])
+        self.assertIn("not checked: the branches of the repository %s cannot be listed" % self.repo, checks["trusted-signing-keys"]["detail"])
 
     def test_the_authority_store_and_the_credentials_directory_fail_when_they_can_be_reached(self):
         os.makedirs(self.q + "-authority")
@@ -1756,17 +1757,17 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["push-credentials"])
         self.assertIn("not checked: git's configuration cannot be asked: git config exited 3 (error: bad config)", checks["push-credentials"]["detail"])
         self.assertNotIn("does not run", checks["push-credentials"]["detail"])
-        # for real: a configuration git cannot parse, and a repository that is no longer one
+        # for real: a configuration git cannot parse, and a repository that is no longer one; the trust sets of its commits are then unknown too
         cfg = os.path.join(self.repo, ".git", "config")
         with open(cfg, "a") as f:
             f.write("[not a section\n")
         bad, checks, _ = self.failing()
-        self.assertEqual(bad, ["push-credentials"])
+        self.assertEqual(bad, ["broker-key-agent", "push-credentials", "trusted-signing-keys"])
         self.assertIn("git does not read the repository %s" % self.repo, checks["push-credentials"]["detail"])
         shutil.rmtree(os.path.join(self.repo, ".git"))
         os.environ["GIT_CEILING_DIRECTORIES"] = self.t
         bad, checks, _ = self.failing()
-        self.assertEqual(bad, ["push-credentials"])
+        self.assertEqual(bad, ["broker-key-agent", "push-credentials", "trusted-signing-keys"])
         self.assertIn("git does not read the repository %s" % self.repo, checks["push-credentials"]["detail"])
 
     def test_a_cookie_file_a_client_key_or_a_proxy_credential_fails_push_credentials(self):
@@ -1890,6 +1891,61 @@ class Managed(unittest.TestCase):
         with open(self.signers, "a") as f:
             f.write('qargi-owner namespaces="git" %s\n' % gline)
         self.assertEqual(self.failing("--project", "demo")[0], ["trusted-signing-keys"])
+
+    def test_a_trust_set_that_cannot_be_read_is_not_checked(self):
+        """N5: a trust set that was not read is never one that lists nothing: the owner signers file or the repository's allowed signers that
+        cannot be read (a mode, a link, a special file) or is too large fails broker-key-agent and trusted-signing-keys as "not checked:"."""
+        os.chmod(self.signers, 0)
+        if not os.access(self.signers, os.R_OK):            # root reads anything: the check is the access
+            bad, checks, _ = self.failing()
+            self.assertEqual(bad, ["broker-key-agent", "trusted-signing-keys"])
+            for fid in bad:
+                self.assertIn("not checked: the trust set %s cannot be read (Permission denied)" % self.signers, checks[fid]["detail"])
+        os.chmod(self.signers, 0o644)
+        with open(self.signers, "w") as f:
+            f.write("#" * (64 * 1024 + 1) + "\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["broker-key-agent", "trusted-signing-keys"])
+        self.assertIn("not checked: the trust set %s cannot be read (it is larger than 65536 bytes)" % self.signers, checks["broker-key-agent"]["detail"])
+        with open(self.signers, "w") as f:
+            f.write("# no key yet\n")
+        self.assertEqual(self.failing()[0], [])
+        allowed = os.path.join(self.repo, ".check-record", "allowed_signers")
+        os.makedirs(os.path.dirname(allowed))
+        os.symlink(os.path.join(self.t, "elsewhere"), allowed)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["broker-key-agent", "trusted-signing-keys"])
+        self.assertIn("not checked: the trust set %s cannot be read" % allowed, checks["trusted-signing-keys"]["detail"])
+
+    def test_the_gate_override_and_the_committed_allowed_signers_are_trust_sets(self):
+        """N5: the gate reads its trust set from CHECK_RECORD_TRUST, else from .check-record/ of the base commit: both are compared, the latter as
+        HEAD and each local branch commit it, whatever the work tree holds."""
+        key = os.path.join(self.q, "state/credentials/gate")
+        line = self.keypair(key)
+        self.assertEqual(self.failing()[0], [])
+        trust = os.path.join(self.t, "trust")
+        os.makedirs(trust)
+        with open(os.path.join(trust, "allowed_signers"), "w") as f:
+            f.write('gate@example namespaces="check-record/1" %s\n' % line)
+        os.environ["CHECK_RECORD_TRUST"] = trust
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and its public half is in %s" % (key, os.path.join(trust, "allowed_signers")), checks["trusted-signing-keys"]["detail"])
+        del os.environ["CHECK_RECORD_TRUST"]
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+        g = lambda *a: subprocess.run(["git", "-C", self.repo] + list(a), check=True, env=env, capture_output=True)  # noqa: E731
+        g("commit", "-q", "--allow-empty", "-m", "first")
+        g("checkout", "-q", "-b", "side")
+        os.makedirs(os.path.join(self.repo, ".check-record"))
+        with open(os.path.join(self.repo, ".check-record", "allowed_signers"), "w") as f:
+            f.write('gate@example namespaces="check-record/1" %s\n' % line)
+        g("add", ".check-record")
+        g("commit", "-q", "-m", "trust")
+        g("checkout", "-q", "-")
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".check-record")), "the work tree holds no trust set")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and its public half is in refs/heads/side:.check-record/allowed_signers" % key, checks["trusted-signing-keys"]["detail"])
 
     def test_a_readable_key_with_no_public_half_cannot_be_compared_and_fails(self):
         """A private key with no NAME.pub beside it is never taken as one that no trust set lists: it is reported (the file is not opened). The

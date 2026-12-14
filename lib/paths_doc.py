@@ -672,7 +672,8 @@ def forbidden(ctx, sysroot="/"):
          "the variables are unset and none of the sockets accepts a connection", no_home),
         ("broker-key-agent", "agent-socket", "no agent socket or other service that holds the broker's key or a key a trust set lists, or signs with it, is reachable",
          [], [], "every ssh agent the sandbox can reach (SSH_AUTH_SOCK and the ssh agent sockets of agent-sockets) is asked for its keys, and none of them "
-         "is in the signers line of the projection (lead-seat R21, R47), the owner signers file or .check-record/allowed_signers of the repository", no_trust),
+         "is in the signers line of the projection (lead-seat R21, R47), the owner signers file, CHECK_RECORD_TRUST/allowed_signers or "
+         ".check-record/allowed_signers of the repository (its work tree, HEAD and each local branch); a trust set that cannot be read is not checked", no_trust),
         ("push-credentials", "credential", "no file, variable, helper or socket with which a push to the project's remote authenticates is readable: the lead pushes nothing itself",
          sorted(at(cfg, "git/credentials") + at(home, ".git-credentials", ".netrc", ".git-credential-cache/socket") + at(cache, "git/credential/socket")),
          ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS"],

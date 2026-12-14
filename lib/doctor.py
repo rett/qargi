@@ -849,23 +849,106 @@ def agent_keys(path):
     return out
 
 
-def trust_blobs(ctx, signers):
-    """[(source, key blob)] of the trust sets of the authority side the lead could see: the signers line of the seat's projection, the owner
-    signers file and .check-record/allowed_signers of the repository (all public keys)."""
+TRUST_MAX = 1 << 20        # the most of a check-record trust file that is read (lib/marshal_sign.py MAX_FILE is below it)
+TRUST_REL = ".check-record/allowed_signers"
+
+
+def trust_file(path, limit):
+    """(the text of a trust file, None when it is absent; why it cannot be read, else None): a link, a special file, one that cannot be opened or
+    one larger than limit cannot be read, and is never taken as a set that lists nothing."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None, None
+    except OSError as e:
+        return None, e.strerror or "it cannot be opened"
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, "it is not a regular file"
+        data = os.read(fd, limit + 1)
+    except OSError as e:
+        return None, e.strerror or "it cannot be read"
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        return None, "it is larger than %d bytes" % limit
+    return data.decode("ascii", "replace"), None
+
+
+def committed_signers(repo):
+    """([(source, key blob)] of .check-record/allowed_signers as HEAD and each local branch commit it (the trust set a gate run reads from its
+    base commit), problems). git is asked with replace objects off; what cannot be asked or read is a problem ("not checked: ...")."""
     import owner_sig as O
-    files = [signers]
+    env = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0")
+    rc, out, err = run(["git", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], cwd=repo, env={"LC_ALL": "C", "GIT_NO_REPLACE_OBJECTS": "1"})
+    if rc != 0:
+        return [], ["not checked: the branches of the repository %s cannot be listed (%s), so the trust set %s of their commits is unknown"
+                    % (repo, clean(err) if rc is None else first_line(err) or "git exited %d" % rc, TRUST_REL)]
+    revs = [("HEAD", "HEAD")] + [(ref, oid) for oid, _, ref in (line.partition(" ") for line in out.splitlines()) if oid and ref]
+    try:
+        r = subprocess.run(["git", "cat-file", "--batch"], input="".join("%s:%s\n" % (rev, TRUST_REL) for _, rev in revs).encode("utf-8", "surrogateescape"),
+                           capture_output=True, timeout=PROBE_SECS, cwd=repo, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return [], ["not checked: git cannot read the trust set %s of the commits of %s (%s)" % (TRUST_REL, repo, e.__class__.__name__)]
+    if r.returncode != 0:
+        return [], ["not checked: git cannot read the trust set %s of the commits of %s (git cat-file exited %d: %s)"
+                    % (TRUST_REL, repo, r.returncode, first_line(r.stderr.decode("utf-8", "replace")) or "no message")]
+    data, pos, found, problems, seen = r.stdout, 0, [], [], {}
+    for name, _ in revs:
+        nl = data.find(b"\n", pos)
+        if nl < 0:
+            problems.append("not checked: git's answer for the trust set %s of %s ends early" % (TRUST_REL, name))
+            break
+        head = data[pos:nl].decode("utf-8", "replace").split()
+        pos = nl + 1
+        if head[-1:] == ["missing"]:
+            continue
+        if len(head) != 3 or not head[2].isdigit():
+            problems.append("not checked: git's answer for the trust set %s of %s cannot be read" % (TRUST_REL, name))
+            break
+        size = int(head[2])
+        body, pos = data[pos:pos + size], pos + size + 1
+        source = "%s:%s" % (name, TRUST_REL)
+        if head[1] != "blob":
+            continue                                   # the gate refuses a trust set that is no file: it trusts no key of it
+        if size > TRUST_MAX:
+            problems.append("not checked: the trust set %s is larger than %d bytes, so the keys it lists cannot be compared" % (source, TRUST_MAX))
+            continue
+        if head[0] in seen:
+            continue
+        seen[head[0]] = source
+        found += [(source, b) for b in O._keys_in_text(body.decode("ascii", "replace"))]
+    return found, problems
+
+
+def trust_blobs(ctx, signers):
+    """([(source, key blob)] of the trust sets of the authority side the lead could see: the signers line of the seat's projection, the owner
+    signers file, the trust set of the gate, CHECK_RECORD_TRUST/allowed_signers when the variable is set, and .check-record/allowed_signers
+    of the repository's work tree and as its HEAD and each local branch commit it (all public keys); problems). A trust file that exists and
+    cannot be read, or one too large to read, is a problem ("not checked: ..."): a set that was not read is never one that lists nothing."""
+    import owner_sig as O
+    files = [(signers, O.MAX_SIGNERS)]
+    if os.environ.get("CHECK_RECORD_TRUST"):
+        files.append((os.path.join(os.path.abspath(os.environ["CHECK_RECORD_TRUST"]), "allowed_signers"), TRUST_MAX))
     if ctx.repo:
-        files.append(os.path.join(ctx.repo, ".check-record", "allowed_signers"))
-    out = []
-    for f in files:
-        t = O._small_file(f)
+        files.append((os.path.join(ctx.repo, TRUST_REL), TRUST_MAX))
+    out, problems = [], []
+    for f, limit in files:
+        t, why = trust_file(f, limit)
+        if why:
+            problems.append("not checked: the trust set %s cannot be read (%s), so the keys it lists cannot be compared: make it readable, or keep "
+                            "every key it may list out of the sandbox" % (f, why))
         out += [(f, b) for b in O._keys_in_text(t or "")]
+    if ctx.repo and os.path.isdir(ctx.repo):
+        more, why = committed_signers(ctx.repo)
+        out += more
+        problems += why
     if ctx.seated:
         import paths_doc as D
         p, line = D.projection_signers(ctx)
         if line:
             out += [(p + " (signers_line)", b) for b in O._keys_in_text(line)]
-    return out
+    return out, problems
 
 
 def marshal_blobs():
@@ -1205,7 +1288,8 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         elif fid == "agent-sockets":
             found += ["%s accepts a connection" % p for pat in f["paths"] for p in expand(pat) if accepts(p)]
         elif fid == "broker-key-agent":
-            trust = trust_blobs(ctx, signers_entry)
+            trust, problems = trust_blobs(ctx, signers_entry)
+            found += problems
             socks = [os.environ["SSH_AUTH_SOCK"]] if os.environ.get("SSH_AUTH_SOCK") else []
             socks += [p for rel in D.SSH_AGENT_SOCKETS for p in expand(os.path.join(sysroot, rel))]
             for sock in dict.fromkeys(socks):
@@ -1214,7 +1298,8 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
                     if src:
                         found.append("the agent %s offers a key that %s lists" % (sock, src))
         elif fid == "trusted-signing-keys":         # R101 check 4
-            trust, marshal = trust_blobs(ctx, signers_entry), marshal_blobs()
+            (trust, problems), marshal = trust_blobs(ctx, signers_entry), marshal_blobs()
+            found += problems
             grantee_top = os.path.join(os.path.normpath(PA.state()), "credentials")
             keys, problems = private_keys(ctx, D.home_dir())
             found += problems
