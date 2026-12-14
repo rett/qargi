@@ -662,7 +662,9 @@ def forbidden(ctx, sysroot="/"):
         ("owner-keys", "owner-key", "no key of the owner, and no stub of a security key (the file that names a key on a device), is readable by the lead",
          at(home, ".ssh"), [],
          "no file of the lead's ssh directory, or of a directory below it, is readable but those that hold no key: NAME.pub, known_hosts*, "
-         + ", ".join(SSH_PUBLIC) + "; a key is found whatever its name", no_home),
+         + ", ".join(SSH_PUBLIC) + "; a key is found whatever its name; no file that IdentityFile of the ssh configuration (and the files it includes) "
+         "names outside it is readable; a link to a directory below it, a directory that cannot be listed, a configuration that cannot be read and an "
+         "IdentityFile that cannot be resolved here are not checked", no_home),
         ("security-key-device", "device", "no device node of a security key is reachable", sorted([sysp("dev/hidraw*"), sysp("dev/bus/usb")]), [],
          "no hidraw device and no file of the usb device tree can be opened for reading", None),
         ("agent-sockets", "agent-socket", "no ssh, gpg or keyring agent socket and no D-Bus session bus (the secret service's) is reachable, and no variable names one",

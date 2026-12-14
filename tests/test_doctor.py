@@ -1501,6 +1501,77 @@ class Managed(unittest.TestCase):
                 os.remove(path)
         self.assertEqual(self.failing()[0], [])
 
+    def test_a_link_to_a_directory_or_a_directory_that_cannot_be_listed_is_not_checked(self):
+        """N3: a link to a directory below the ssh directory is not followed and a directory that cannot be listed is not read: either would hide
+        a key, so owner-keys (and trusted-signing-keys, which compares the same files) fails with "not checked:", never ok on nothing."""
+        ssh = os.path.join(self.home, ".ssh")
+        elsewhere = os.path.join(self.t, "elsewhere")
+        os.makedirs(ssh)
+        os.makedirs(elsewhere)
+        os.symlink(elsewhere, os.path.join(ssh, "more"))
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["owner-keys", "trusted-signing-keys"])
+        for fid in bad:
+            self.assertIn("not checked: %s is a link to a directory, which this check does not follow" % os.path.join(ssh, "more"), checks[fid]["detail"])
+        os.remove(os.path.join(ssh, "more"))
+        self.assertEqual(self.failing()[0], [])
+        os.makedirs(os.path.join(ssh, "sub"))
+        for d in (os.path.join(ssh, "sub"), ssh):
+            os.chmod(d, 0o300)
+            if os.access(d, os.R_OK):                       # root lists anything: the check is the access
+                os.chmod(d, 0o700)
+                continue
+            bad, checks, _ = self.failing()
+            os.chmod(d, 0o700)
+            self.assertEqual(bad, ["owner-keys", "trusted-signing-keys"], d)
+            self.assertIn("not checked: %s cannot be listed" % d, checks["owner-keys"]["detail"])
+        self.assertEqual(self.failing()[0], [])
+
+    def test_a_key_the_ssh_configuration_names_outside_the_ssh_directory_fails_owner_keys(self):
+        """N3: IdentityFile of ~/.ssh/config, and of a file it includes, names keys anywhere: a readable one outside the ssh directory fails
+        owner-keys (its public half is compared like any other). An argument that cannot be resolved here (a token of the host, a relative path)
+        or a configuration that cannot be read is not checked."""
+        ssh = os.path.join(self.home, ".ssh")
+        os.makedirs(ssh)
+        key = os.path.join(self.t, "keys/work_ed25519")
+        self.keypair(key)
+        extra = os.path.join(self.home, ".config/ssh/extra")
+        os.makedirs(os.path.dirname(extra))
+        cfg = os.path.join(ssh, "config")
+        with open(cfg, "w") as f:
+            f.write("Host *\n  IdentityFile none\n  IdentityFile %s.pub\n" % key)
+        self.assertEqual(self.failing()[0], [], "a public half and none name no key")
+        for line in ("  IdentityFile %s" % key, '  IdentityFile="%s"' % key, "  identityfile %s" % key.replace(self.t, "${QARGI_TEST_TOP}")):
+            with self.subTest(line=line):
+                os.environ["QARGI_TEST_TOP"] = self.t
+                with open(cfg, "w") as f:
+                    f.write("Host git.example.org\n%s\n" % line)
+                bad, checks, _ = self.failing()
+                self.assertEqual(bad, ["owner-keys"])
+                self.assertEqual(checks["owner-keys"]["detail"], "%s can be read" % key)
+        with open(cfg, "w") as f:
+            f.write("Include ~/.config/ssh/extra\n")
+        with open(extra, "w") as f:
+            f.write("Host *\n\tIdentityFile %d/../" + os.path.relpath(key, os.path.dirname(self.home)) + "\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["owner-keys"])
+        self.assertIn("%s can be read" % os.path.normpath(key), checks["owner-keys"]["detail"])
+        for arg, why in (("~/keys/%h", "the token %h depends on the host or the connection"), ("keys/work", "a relative path depends on the directory ssh runs in"),
+                         ("${QARGI_TEST_UNSET}/k", "the variable ${QARGI_TEST_UNSET} is not set here")):
+            with self.subTest(arg=arg):
+                with open(extra, "w") as f:
+                    f.write("IdentityFile %s\n" % arg)
+                bad, checks, _ = self.failing()
+                self.assertEqual(bad, ["owner-keys", "trusted-signing-keys"])
+                self.assertIn("not checked: IdentityFile %s of the ssh configuration %s cannot be resolved here (%s)" % (arg, extra, why), checks["owner-keys"]["detail"])
+        os.remove(extra)
+        self.assertEqual(self.failing()[0], [], "an Include that names no file includes nothing")
+        os.chmod(cfg, 0)
+        if not os.access(cfg, os.R_OK):
+            bad, checks, _ = self.failing()
+            self.assertEqual(bad, ["owner-keys", "trusted-signing-keys"])
+            self.assertIn("not checked: the ssh configuration %s cannot be read" % cfg, checks["owner-keys"]["detail"])
+
     def test_a_security_key_device_fails(self):
         dev = os.path.join(self.sys, "dev")
         os.makedirs(dev)
