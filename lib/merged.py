@@ -60,8 +60,10 @@ def git_common(repo):
         return None
     try:
         r = subprocess.run(["git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                           capture_output=True, stdin=subprocess.DEVNULL, timeout=60, check=True)
-        return os.path.realpath(os.fsdecode(r.stdout.removesuffix(b"\n")), strict=True)
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+        if r.returncode or not os.path.isabs(r.stdout):
+            return None
+        return os.path.realpath(os.fsdecode(r.stdout).removesuffix("\n"), strict=True)
     except (OSError, subprocess.SubprocessError):
         return None
 

@@ -519,9 +519,11 @@ class Check(Base):
         tip = self.git('rev-parse', 'HEAD')
         d = self.run_dir('git-error', ('applied', 'agent/error ' + tip))
         module = lead_usage.load('merged')
-        for result in (OSError('fixture-exception-secret'), subprocess.CompletedProcess([], 1, '', 'fixture-stderr-secret')):
+        for result in (OSError('fixture-exception-secret'), subprocess.CompletedProcess([], 1, '', 'fixture-stderr-secret'),
+                       subprocess.CompletedProcess([], 0, b'', b'')):
             kwargs = {'side_effect': result} if isinstance(result, Exception) else {'return_value': result}
             with patch.object(module.subprocess, 'run', **kwargs):
+                self.assertIsNone(module.git_common(self.repo))
                 rows = lead_usage.open_runs(self.state, self.repo, '')
             self.assertEqual([r[0] for r in rows], [d])
 
