@@ -417,6 +417,22 @@ out=$(SIGR "$STR"); rc=$?
 [ $rc = 1 ] && grep -q "\[sig-key\]" <<<"$out" && untouched && ok "a signature of the payload by a key the owner signers file does not list: sig-key" || no "stranger request: rc=$rc $out"
 out=$(SIGR "$OTHER"); rc=$?
 [ $rc = 1 ] && grep -q "\[sig-invalid\].*the signature is not of the open request (payload sha256 $(digest "$PL")" <<<"$out" && untouched && ok "the owner's signature of other bytes: sig-invalid, with the request it is not of" || no "other bytes: rc=$rc $out"
+# --request and --signature FILE need no release.sign.key (a key signs only on this host, and under owner.signing request none does): release.sign is {} when every
+# signature is made elsewhere. The open request is set aside, so that --request writes a fresh one with no key in the answers; release.sign itself stays required
+cp "$T/c/projects/relpub.json" "$T/relpub.withkey"; mkdir "$T/aside"; mv "$REQD" "$T/aside/files"; mv "$LREQ" "$T/aside/lreq.json"
+setans '.release.sign |= del(.key)'
+out=$($REL sign 0.1.0 --request 2>&1 </dev/null); rc=$?
+[ $rc = 0 ] && [ -f "$PL" ] && [ -f "$PL.request" ] && [ "$(stat -c %a "$LREQ")" = 600 ] && grep -q "^the signature request of the release files of relpub 0.1.0 is written: $REQD\$" <<<"$out" \
+  && grep -q "^next: qargi release sign 0.1.0 --signature FILE" <<<"$out" && ! grep -q "release.sign.key\|is not set" <<<"$out" && cmp -s "$LIST" "$T/list.before" && cmp -s "$LIST.sig" "$T/sig.before" && cmp -s "$rec" "$T/rec.before" \
+  && ok "owner.signing request, no release.sign.key (release.sign is {}): --request writes the list and its request, as with a key" || no "request without a key: rc=$rc $out"
+out=$(SIGR "$OTHER"); rc=$?
+[ $rc = 1 ] && grep -q "\[sig-invalid\]" <<<"$out" && ! grep -q "release.sign.key\|is not set\|not enabled" <<<"$out" && untouched \
+  && ok "owner.signing request, no release.sign.key: --signature FILE is judged on the signature alone (sig-invalid for other bytes), not on the key answer" || no "signature without a key: rc=$rc $out"
+out=$($REL sign 0.1.0 2>&1 </dev/null); rc=$?
+[ $rc = 1 ] && grep -q "refused \[sign-on-host-off\]" <<<"$out" && ok "owner.signing request, no release.sign.key: signing here is still refused (sign-on-host-off)" || no "no key, sign here: rc=$rc $out"
+setans 'del(.release.sign)'; out=$($REL sign 0.1.0 --request 2>&1 </dev/null); rc=$?
+[ $rc = 2 ] && grep -q "signing is not enabled for this project" <<<"$out" && untouched && ok "without release.sign (not even {}) the project does not sign: --request is refused (exit 2)" || no "no release.sign: rc=$rc $out"
+cp "$T/relpub.withkey" "$T/c/projects/relpub.json"; rm -rf "$REQD" "$LREQ"; mv "$T/aside/files" "$REQD"; mv "$T/aside/lreq.json" "$LREQ"
 # the owner's signature of the payload: the list and its .sig written beside the files, recorded with origin request
 out=$(SIGR "$GOOD"); rc=$?
 [ $rc = 0 ] && cmp -s "$LIST" "$PL" && ssh-keygen -Y verify -f "$SG" -I owner@test.invalid -n qargi-release-file/1 -s "$LIST.sig" < "$LIST" >/dev/null 2>&1 \
