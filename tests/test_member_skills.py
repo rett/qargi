@@ -312,7 +312,10 @@ class MemberSkills(unittest.TestCase):
         self.assertIn('verification changed', self.cmd('local', 'run', self.run, code=2))
         notice = 'none (cmdone: skills claim unverified)'
         self.assertIn(notice, self.effective('--runtime', 'cmdone')[2])
-        self.assertIn('MEMBER_SKILLS=' + notice, self.prepare_task())
+        assignments, separator, notes = self.prepare_task().partition('\n\n')
+        self.assertTrue(separator)
+        self.assertNotIn('MEMBER_SKILLS=', assignments)
+        self.assertIn('MEMBER_SKILLS=' + notice, notes.splitlines())
         self.assertIsNone(self.ref())
         self.assertEqual(self.skills_lines(), [])
         self.assertIn('MEMBER_SKILLS=' + notice, self.cmd('local', 'run', self.run, '--dry-run'))

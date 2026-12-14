@@ -1853,12 +1853,12 @@ WRAP
     echo "CONTRACT=$RUN/contract"
     [ -z "$SUBS" ] || echo "$SUBS"
     [ -z "$CKLINE" ] || echo "CHECKOUT_SKILLS=$CKLINE"   # only a clone that commits skills under .agents/skills at the base
-    [ -z "$SKNOTICE" ] || echo "MEMBER_SKILLS=$SKNOTICE"
     [ -z "$MEDIUM" ] || echo "MEDIUM=$MEDIUM $MEDIUM_VER $MEDIUM_HASH"   # only a task prepared with --medium
     [ -z "$TASKF" ] || echo "TASK_FILE=$RUN/task.md"
     echo
-    # what prepare says of the runtime in words, after the lines a caller reads as variables, in a block of their own (a project with extra runtimes only)
+    # Keep explanatory text after the blank line, outside the assignments a caller reads as variables.
     words=''
+    [ -z "$SKNOTICE" ] || words+="MEMBER_SKILLS=$SKNOTICE"$'\n'
     if [ -n "$OVERRIDE" ]; then
       if [ -n "$PRTN" ]; then words+="RUNTIME_OVERRIDE=profile ${PN:-$PROFILE} names $PRTN, resolved in $R: ${OVMODEL:--} ${OVEFFORT:--}"$'\n'
       else words+="RUNTIME_OVERRIDE=profile ${PN:-$PROFILE} names no runtime ($CPROV), resolved in $R: ${OVMODEL:--} ${OVEFFORT:--}"$'\n'; fi
