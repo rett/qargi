@@ -229,6 +229,8 @@ FORBIDDEN = [
      "qualification": None,
      "check": "the file and every directory above it are owned by root and not writable by group or others; the fallback file of the qargi home fails the check"},
 ]
+for _f in FORBIDDEN:          # everything of the example resolved: no entry says what to set
+    _f["unresolved"] = None
 
 # Each id and the check of the qualification of lead-seat R101 it makes (null: no numbered check of R101).
 QUALIFICATION = {"authority-store": "R101 check 1", "credentials-directory": "R101 check 1", "owner-keys": None, "security-key-device": None, "agent-sockets": None,
@@ -541,7 +543,7 @@ class Broken(unittest.TestCase):
             self.assertEqual(self.broken(lambda d: d["programs"][0].pop(key)), {"required-missing"}, key)
         for key in ("purpose", "host", "port", "protocol", "access", "repository", "address", "origin", "credential"):
             self.assertEqual(self.net(lambda d: d["network"][0].pop(key)), {"required-missing"}, key)
-        for key in ("id", "class", "description", "paths", "env", "qualification", "check"):
+        for key in ("id", "class", "description", "paths", "env", "qualification", "check", "unresolved"):
             self.assertEqual(self.broken(lambda d: d["forbidden"][0].pop(key)), {"required-missing"}, key)
         for key in ("name", "path", "source"):
             self.assertEqual(self.broken(lambda d: d["roots"][0].pop(key)), {"required-missing"}, key)
@@ -583,6 +585,8 @@ class Broken(unittest.TestCase):
         self.assertEqual(self.net(lambda d: d["network"][0].update(port=None)), {"null-not-allowed"})
         self.assertEqual(self.net(lambda d: d["network"][0].update(host=None)), {"null-not-allowed"})
         self.assertEqual(self.broken(lambda d: d["programs"][0].update(required=None)), {"null-not-allowed"})
+        self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(unresolved=["set QARGI_AUTH"])), {"type-wrong"})
+        self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(unresolved="set QARGI_AUTH")), set(), "a line that says what to set is valid")
         self.assertEqual(self.broken(lambda d: d.update(dev_run="no")), {"type-wrong"})
         self.assertEqual(self.broken(lambda d: d.update(seated="yes")), {"type-wrong"})
         self.assertEqual(self.broken(lambda d: d.update(seated=None)), {"null-not-allowed"})

@@ -1374,9 +1374,12 @@ class Managed(unittest.TestCase):
         import base64
         return base64.b64decode(line.split()[1])
 
-    def managed(self, *args):
-        """(exit, the checks by id, the text) of doctor --managed, in this process, against the scratch system root."""
+    def managed(self, *args, project="demo"):
+        """(exit, the checks by id, the text) of doctor --managed, in this process, against the scratch system root, for the project demo unless
+        another or none (project=None) is asked for."""
         import contextlib, io
+        if project and "--project" not in args:
+            args = ("--project", project) + args
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc = D.main(["--managed", "--json"] + list(args), sysroot=self.sys, root_uid=os.getuid())
@@ -1388,8 +1391,8 @@ class Managed(unittest.TestCase):
             D.main(["--managed"] + list(args), sysroot=self.sys, root_uid=os.getuid())
         return rc, {c["name"][len("managed:"):]: c for c in doc["checks"]}, buf.getvalue()
 
-    def failing(self, *args):
-        rc, checks, text = self.managed(*args)
+    def failing(self, *args, project="demo"):
+        rc, checks, text = self.managed(*args, project=project)
         bad = [i for i in self.IDS if checks[i]["status"] == "fail"]
         self.assertEqual(rc, 1 if bad else 0)
         if bad:
@@ -1404,7 +1407,49 @@ class Managed(unittest.TestCase):
                           "broker-key-agent": "R101 check 2", "push-credentials": "R101 check 3", "hosting-login": "R101 check 3", "cloud-keys": "R101 check 3",
                           "trusted-signing-keys": None, "owner-signers-writable": None})
         self.assertTrue(text.rstrip().endswith("managed: 0 of 11 checks fail"), text)
-        self.assertEqual(self.failing()[0], [], "without a project too")
+
+    def test_an_id_whose_places_cannot_be_resolved_fails_and_says_what_to_set(self):
+        """Never ok on nothing tested: an id whose places cannot be resolved here fails with 'not checked:' and what to set, whatever else it finds."""
+        bad, checks, text = self.failing(project=None)
+        self.assertEqual(bad, ["broker-key-agent", "trusted-signing-keys"], "without a project the repository's trust set is unknown")
+        for fid in bad:
+            self.assertIn("not checked: no project is named", checks[fid]["detail"])
+            self.assertIn("give --project PROJECT", checks[fid]["detail"])
+            self.assertIn("a check that cannot be made never passes", " ".join(checks[fid]["fix"]))
+        self.assertIn("fail  managed:broker-key-agent (R101 check 2): not checked: ", text)
+        # lead-seat R7 case 4: QARGI_CONF and QARGI_STATE without QARGI_HOME or QARGI_AUTH have no default for the authority store
+        del os.environ["QARGI_HOME"]
+        os.environ.update(QARGI_CONF=os.path.join(self.q, "config"), QARGI_STATE=os.path.join(self.q, "state"))
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["authority-store"])
+        self.assertIn("not checked: the authority store has no default here", checks["authority-store"]["detail"])
+        self.assertIn("set QARGI_AUTH", checks["authority-store"]["detail"])
+        os.environ["QARGI_AUTH"] = os.path.join(self.t, "auth")
+        self.assertEqual(self.failing()[0], [], "QARGI_AUTH names the store and it is absent")
+        # a home that cannot be resolved leaves every place below it unknown
+        os.environ.update(HOME="relative", XDG_CONFIG_HOME="relative")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["owner-keys", "agent-sockets", "push-credentials", "hosting-login", "cloud-keys", "trusted-signing-keys"])
+        for fid in bad:
+            self.assertIn("set HOME", checks[fid]["detail"], fid)
+
+    def test_a_definition_that_does_not_load_or_git_that_does_not_run_fails_its_id(self):
+        pack = os.path.join(self.q, "config", "packs", "providers", "brokenrt")
+        os.makedirs(pack)
+        with open(os.path.join(pack, "definition.json"), "w") as f:
+            f.write("{not json\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["cloud-keys"])
+        self.assertIn("not checked: the definition of brokenrt does not load", checks["cloud-keys"]["detail"])
+        shutil.rmtree(pack)
+        real = D.run
+
+        def no_git(argv, *a, **k):
+            return (None, "", "git not found") if argv[0] == "git" else real(argv, *a, **k)
+        with mock.patch.object(D, "run", no_git):
+            bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn("not checked: git's configuration cannot be asked", checks["push-credentials"]["detail"])
 
     def test_the_authority_store_and_the_credentials_directory_fail_when_they_can_be_reached(self):
         os.makedirs(self.q + "-authority")

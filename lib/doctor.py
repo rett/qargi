@@ -67,7 +67,9 @@ directory is removed, nothing is changed on the host (the overlay probe's tempor
 qargi doctor --managed [PROJECT | --project PROJECT] [--json]: none of the checks above. It checks, inside the environment it runs in, that nothing
 of the forbidden list of a managed lead is reachable: the section `forbidden` of `qargi paths --json` (lib/paths_doc.py forbidden(), the one list),
 each id one check, `ok` or `fail`, a failure naming the check of lead-seat R101 it makes (the kind's `qualification`; a guard rail where it makes
-none). Exit 1 when any id fails, and the last line names each failing id. It never reads the content of a credential file: a file is tested for
+none). An id whose places cannot be resolved here (the entry's `unresolved`: no default of $AUTH, no home, no project for the trust sets, a
+definition that does not load, git that does not run) fails with `not checked:` and what to set, never `ok` on nothing tested. Exit 1 when any id
+fails, and the last line names each failing id. It never reads the content of a credential file: a file is tested for
 existence and readability, git's configuration is asked for the names of its helpers, and an ssh agent is asked for its public keys only. The trust
 sets it compares with are public: the signers line of the seat's projection, the owner signers file, .check-record/allowed_signers of the repository.
 Under --managed the setup creates nothing: when instances.json or agents.json of the configuration, or sessions.json of the state, is missing, the
@@ -855,13 +857,9 @@ def trust_blobs(ctx, signers):
         t = O._small_file(f)
         out += [(f, b) for b in O._keys_in_text(t or "")]
     if ctx.seated:
-        p = os.path.join(ctx.marker["projection_dir"], ctx.project, "projection.json")
-        t = O._small_file(p)
-        try:
-            line = json.loads(t).get("signers_line") if t else None
-        except (ValueError, AttributeError):
-            line = None
-        if isinstance(line, str):
+        import paths_doc as D
+        p, line = D.projection_signers(ctx)
+        if line:
             out += [(p + " (signers_line)", b) for b in O._keys_in_text(line)]
     return out
 
@@ -887,10 +885,13 @@ def private_keys(ctx):
 
 
 def git_helpers(ctx):
-    """The names of the keys of git's configuration that name a credential helper, an askpass or an ssh command (never their values)."""
+    """The names of the keys of git's configuration that name a credential helper, an askpass or an ssh command (never their values), or None when
+    git's configuration cannot be asked (git does not run, or exits other than 0 or 1, the exit of no match)."""
     rc, out, _ = run(["git", "config", "--name-only", "--get-regexp", r"^(credential\..*helper|credential\.helper|core\.askpass|core\.sshcommand)$"],
                      cwd=ctx.repo if ctx.repo and os.path.isdir(ctx.repo) else None)
-    return sorted({ln.strip() for ln in out.splitlines() if ln.strip()}) if rc == 0 else []
+    if rc not in (0, 1):
+        return None
+    return sorted({ln.strip() for ln in out.splitlines() if ln.strip()})
 
 
 def owner_signers_problem(path, sysroot, root_uid, fallback):
@@ -929,6 +930,8 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
     fallback = not signers_entry.startswith(os.path.join(os.path.normpath(sysroot), "etc", "qargi") + os.sep)
     for f in entries:
         fid, found = f["id"], []
+        if f["unresolved"]:                    # a check of nothing shows nothing: it fails and says what to set
+            found.append("not checked: " + f["unresolved"])
         set_vars = [v for v in f["env"] if os.environ.get(v)]
         found += ["%s is set" % v for v in set_vars]
         if fid in ("authority-store", "credentials-directory"):
@@ -936,7 +939,10 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         elif fid in ("push-credentials", "hosting-login", "cloud-keys"):
             found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if readable(p)]
             if fid == "push-credentials":
-                found += ["git's configuration names %s" % k for k in git_helpers(ctx)]
+                helpers = git_helpers(ctx)
+                if helpers is None:
+                    found.append("not checked: git's configuration cannot be asked (git does not run here): give the sandbox git")
+                found += ["git's configuration names %s" % k for k in helpers or ()]
         elif fid == "owner-keys":
             found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if not p.endswith(".pub") and os.path.isfile(p) and readable(p)]
         elif fid == "security-key-device":
@@ -972,8 +978,10 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         name = "managed:" + fid
         if found:
             shown = found[:FOUND_SHOWN] + (["and %d more" % (len(found) - FOUND_SHOWN)] if len(found) > FOUND_SHOWN else [])
-            out.append(dict(check(name, "fail", "; ".join(shown), ["fix: the supervising layer keeps it out of the lead's sandbox (%s); a lead does not fix it itself"
-                                                                   % (qual or "a guard rail of lead-seat R101")]), qualification=qual))
+            fix = ["fix: the supervising layer keeps it out of the lead's sandbox (%s); a lead does not fix it itself" % (qual or "a guard rail of lead-seat R101")]
+            if any(x.startswith("not checked: ") for x in found):
+                fix.append("fix: give what the words after 'not checked' name, so that the check is made: a check that cannot be made never passes")
+            out.append(dict(check(name, "fail", "; ".join(shown), fix), qualification=qual))
         else:
             out.append(dict(check(name, "ok", f["description"]), qualification=qual))
     return out

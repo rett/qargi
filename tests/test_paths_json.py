@@ -228,9 +228,43 @@ class Forms(Scratch):
         self.assertIn("GH_TOKEN", by["hosting-login"]["env"])
         env = {k: v for k, v in self.env.items() if k != "QARGI_HOME"}
         env.update(QARGI_CONF=os.path.join(self.t, "c"), QARGI_STATE=os.path.join(self.t, "s"))
-        self.assertEqual({f["id"]: f for f in self.doc(env=env)["forbidden"]}["authority-store"]["paths"], [], "R7 case 4: no default")
+        auth = {f["id"]: f for f in self.doc(env=env)["forbidden"]}["authority-store"]
+        self.assertEqual(auth["paths"], [], "R7 case 4: no default")
+        self.assertIn("set QARGI_AUTH", auth["unresolved"], "a place that cannot be resolved says what to set")
         env["QARGI_AUTH"] = os.path.join(self.t, "auth")
-        self.assertEqual({f["id"]: f for f in self.doc(env=env)["forbidden"]}["authority-store"]["paths"], [os.path.join(self.t, "auth")])
+        auth = {f["id"]: f for f in self.doc(env=env)["forbidden"]}["authority-store"]
+        self.assertEqual((auth["paths"], auth["unresolved"]), ([os.path.join(self.t, "auth")], None))
+
+    def test_what_cannot_be_resolved_is_named_with_what_to_set(self):
+        """unresolved: null when every place of the id resolved, else one line naming what to set; doctor --managed fails the id on it."""
+        by = {f["id"]: f for f in self.doc("--project", "demo")["forbidden"]}
+        self.assertEqual({i: f["unresolved"] for i, f in by.items()}, {i: None for i, _ in D.QUALIFICATION}, "a project with its repository: all resolved")
+        by = {f["id"]: f for f in self.doc()["forbidden"]}
+        for fid in ("broker-key-agent", "trusted-signing-keys"):
+            self.assertIn("give --project PROJECT", by[fid]["unresolved"] or "", "without a project the repository's trust set is unknown")
+        self.assertEqual([i for i, f in by.items() if f["unresolved"]], ["broker-key-agent", "trusted-signing-keys"])
+        answers = json.loads(json.dumps(self.answers))
+        del answers["repo"]
+        self.store(answers)
+        by = {f["id"]: f for f in self.doc("--project", "demo")["forbidden"]}
+        self.assertIn("set repo.path", by["broker-key-agent"]["unresolved"] or "")
+        self.store()
+        a, p = self.seat()
+        by = {f["id"]: f for f in self.doc("--project", "demo")["forbidden"]}
+        self.assertIn("the seat's projection %s cannot be read" % os.path.join(p, "demo", "projection.json"), by["broker-key-agent"]["unresolved"] or "")
+        os.makedirs(os.path.join(p, "demo"))
+        with open(os.path.join(p, "demo", "projection.json"), "w") as f:
+            json.dump({"signers_line": 'qargi-broker namespaces="qargi-handoff" ssh-ed25519 AAAA'}, f)
+        by = {f["id"]: f for f in self.doc("--project", "demo")["forbidden"]}
+        self.assertEqual(by["broker-key-agent"]["unresolved"], None, "a readable signers line resolves it")
+        env = dict(self.env, HOME="relative")
+        by = {f["id"]: f for f in self.doc("--project", "demo", env=dict(env, XDG_CONFIG_HOME="relative"))["forbidden"]}
+        for fid in ("owner-keys", "agent-sockets", "push-credentials", "hosting-login", "cloud-keys", "trusted-signing-keys"):
+            self.assertIn("set HOME", by[fid]["unresolved"] or "", fid)
+            self.assertFalse([p for p in by[fid]["paths"] if not p.startswith("/")], fid)
+        rc, out, err = self.run_bin("paths")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("      unresolved: no project is named", out)
 
 
 class TheTable(Scratch):
