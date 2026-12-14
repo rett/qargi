@@ -3,11 +3,10 @@
   qargi-sign-check check DIR --remote URL [--branch NAME] [--signers FILE [--principal P]] [--compare FILE]  exit 0 pass, 1 fail: do not
   qargi-sign-check sign DIR --remote URL --key STUB [the options of check]  sign, 2 usage, 3 not checkable; sign: check, show, ask, ssh-keygen -Y sign
   qargi-sign-check inspect FILE.sig                      a signature's key, namespace and flags (touch, PIN), shown and not verified
-URL is the public remote, given by you, never read from the request (its push-to is only shown). Standard library only. The release branch
-is RELEASE-KIND/VERSION (release/1.2.3, hotfix/1.2.4), else the NAME of --branch, given by you when the project names it otherwise. The
-request and the time the payload states (the tagger's, the list's created) are at most 72 hours old and not ahead of this machine's clock.
---signers FILE (`sign` of the release files needs it) verifies the tag's signature for --principal P, else the one principal FILE lists.
-What each step checks, and what it does not establish: the page owner-signing-laptop.md of qargi's documentation.
+DIR holds what qargi wrote and else only PAYLOAD.sig. URL is the public remote, given by you, never read from the request; git runs in a temporary
+directory of the checker. The release branch is RELEASE-KIND/VERSION, else --branch NAME. The request and the time the payload states (tagger, list)
+are at most 72 hours old. --signers FILE (sign needs it for a list) verifies the tag for --principal P, else the one principal FILE lists, never the
+request's. What each step checks, and what it does not establish: the page owner-signing-laptop.md of qargi's documentation. Standard library only.
 """
 import argparse, base64, datetime, hashlib, os, pathlib, re, shutil, stat, subprocess, sys, tempfile
 
@@ -91,23 +90,27 @@ def parse_request(data):
 def load(directory):
     if not os.path.isdir(directory):
         raise Stop(2, "%s is not a directory" % show(directory))
-    found = sorted(n for n in os.listdir(directory) if n.endswith(".request"))
+    names = os.listdir(directory)
+    found = sorted(n for n in names if n.endswith(".request"))
     if len(found) != 1:
         fail("the directory holds %d request files; a request directory holds one" % len(found))
     req = parse_request(read_file(os.path.join(directory, found[0]), "the request"))
     if found[0] != req["payload-file"] + ".request":
         fail("the request file %s is not named after its payload-file %s" % (show(found[0]), req["payload-file"]))
+    extra = sorted(set(names) - {req["payload-file"] + x for x in ("", ".request", ".sig")})
+    if extra:
+        fail("the directory holds %s besides the payload, its request and a .sig: one request, one directory" % show(" ".join(extra)[:200]))
     payload = read_file(os.path.join(directory, req["payload-file"]), "the payload")
     if hashlib.sha256(payload).hexdigest() != req["payload-sha256"]:
         fail("the payload's sha256 is %s, not the request's payload-sha256" % hashlib.sha256(payload).hexdigest())
     return req, payload
 
-def git(repo, *args, ok=(0,), net=False):
+def git(repo, *args, ok=(0,), net=False, cwd=None):      # in the temporary directory of the clone REPO (CWD for the clone), never in yours
     env = dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, GIT_NO_REPLACE_OBJECTS="1", LC_ALL="C")
     if not net:                                           # the clone alone may use your configuration (credentials, ssh)
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_TERMINAL_PROMPT="0")
     p = subprocess.run(["git", "--no-replace-objects"] + (["--git-dir", repo] if repo else []) + list(args), env=env,
-                       stdin=subprocess.DEVNULL, capture_output=True)
+                       cwd=cwd or os.path.dirname(repo), stdin=subprocess.DEVNULL, capture_output=True)
     if p.returncode not in ok:
         err = p.stderr.decode("utf-8", "replace").strip().splitlines() or [""]
         raise Stop(3 if net else 1, "git %s failed (exit %d): %s" % (args[0], p.returncode, show(err[-1])))
@@ -116,7 +119,8 @@ def out(repo, *args):
     return git(repo, *args).stdout.decode("utf-8", "replace").rstrip()
 def clone(url, tmp, fmt, tags):
     repo = os.path.join(tmp, "remote.git")
-    git(None, "clone", "--bare", "--quiet", *([] if tags else ["--no-tags"]), "--", url, repo, net=True)
+    git(None, "clone", "--bare", "--quiet", *([] if tags else ["--no-tags"]), "--", os.path.abspath(url) if os.path.exists(url) else url, repo,
+        net=True, cwd=tmp)
     if out(repo, "rev-parse", "--show-object-format") != fmt:
         fail("the remote's object format is not %s, the request's" % fmt)
     return repo
@@ -237,8 +241,8 @@ def check_files(req, payload, url, signers, compare, given):
         verified = "NOT VERIFIED (no --signers FILE)"
         if who:
             pathlib.Path(tmp, "tag.sig").write_bytes(sig)
-            p = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", signers, "-I", who, "-n", "git", "-s", tmp + "/tag.sig"],
-                               input=body, capture_output=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TZ": "UTC"})
+            p = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", os.path.abspath(signers), "-I", who, "-n", "git", "-s", tmp + "/tag.sig"],
+                               input=body, capture_output=True, cwd=tmp, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TZ": "UTC"})
             if p.returncode:
                 fail("the tag's signature does not verify with %s for %s" % (show(signers), show(who)))
             verified = "verified with your signers file: " + show(p.stdout.strip())
@@ -299,7 +303,7 @@ def sign(a, req, payload):
     with tempfile.TemporaryDirectory(prefix="qargi-sign-check.") as tmp:
         copy = os.path.join(tmp, req["payload-file"])
         pathlib.Path(copy).write_bytes(payload)
-        rc = subprocess.run([keygen, "-Y", "sign", "-f", a.key, "-n", req["namespace"], copy],
+        rc = subprocess.run([keygen, "-Y", "sign", "-f", os.path.abspath(a.key), "-n", req["namespace"], copy], cwd=tmp,
                             env={k: v for k, v in os.environ.items() if k != "SSH_AUTH_SOCK"}).returncode
         if rc:
             fail("ssh-keygen -Y sign failed (exit %d): nothing was signed" % rc)

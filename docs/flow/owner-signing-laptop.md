@@ -66,7 +66,7 @@ The names `-K` writes include the application's suffix (`ssh:qargi-owner` gives 
 
 ## The checker
 
-`qargi-sign-check` is one Python file that uses only the standard library, `git` and `ssh-keygen`. It imports nothing from qargi, never checks out a work tree and never runs anything from the repository: the clone it makes is bare.
+`qargi-sign-check` is one Python file that uses only the standard library, `git` and `ssh-keygen`. It imports nothing from qargi, never checks out a work tree and never runs anything from the repository: the clone it makes is bare, in a new temporary directory, and every `git` and `ssh-keygen` it runs has that directory as its working directory, never one of yours. The request directory holds the payload, its request and, once signed, the `.sig`, and nothing else: the checker refuses a directory that holds any other file or directory, so copy each request into a directory of its own and keep your own files out of it.
 
 ```
 qargi-sign-check check DIR --remote URL [--branch NAME] [--signers FILE [--principal P]] [--compare FILE]

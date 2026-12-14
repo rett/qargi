@@ -10,7 +10,9 @@ and runs the checker as a separate process.
                  request with CR line ends, an expired request or one that lives over 72 hours, a remote of another object format, a
                  release branch other than RELEASE-KIND/VERSION, or other than the owner's --branch NAME (the report names the branch), a
                  tagger time over 72 hours old or ahead of the clock, a request created ahead of the clock;
-                 not checkable (exit 3) with no remote release branch or master, or a remote that cannot be cloned; sha256 repositories
+                 not checkable (exit 3) with no remote release branch or master, or a remote that cannot be cloned; sha256 repositories;
+                 a request directory that holds anything but the payload, its request and a .sig fails; every git runs in the checker's
+                 own temporary directory (a git first on PATH records where), relative paths of the caller still work
   files          the release file list against the remote's release tag: pass, the tag's signature verified with a signers file
                  (--signers) or refused with another one, NOT VERIFIED and a warning without one, the principal given by --principal or
                  the one the signers file lists (never the request's; more than one is a usage error), `sign` needing --signers, the list compared with a checksum list made elsewhere (--compare: same, only
@@ -55,8 +57,8 @@ def write(path, text, mode="w"):
         f.write(text)
 
 
-def checker(*args, input=""):
-    p = subprocess.run([sys.executable, "-I", CHECKER] + list(args), input=input, capture_output=True, text=True)
+def checker(*args, input="", cwd=None, env=None):
+    p = subprocess.run([sys.executable, "-I", CHECKER] + list(args), input=input, capture_output=True, text=True, cwd=cwd, env=env)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -370,11 +372,43 @@ class Tag(Base):
         write(os.path.join(d, "other.request"), "x\n")
         self.expect(self.check(d, p.remote), 1, "holds 2 request files")
         os.unlink(os.path.join(d, "other.request"))
-        os.rename(os.path.join(d, "proj-1.0.tag"), os.path.join(d, "real"))
-        os.symlink("real", os.path.join(d, "proj-1.0.tag"))
+        real = os.path.join(self.t, "real-payload")                            # outside: the directory holds nothing but the request
+        os.rename(os.path.join(d, "proj-1.0.tag"), real)
+        os.symlink(real, os.path.join(d, "proj-1.0.tag"))
         self.expect(self.check(d, p.remote), 1, "the payload", "cannot be read")
         self.assertEqual(checker("check", os.path.join(d, "nothing"), "--remote", p.remote)[0], 2)
         self.assertEqual(checker("check", d)[0], 2)
+
+    def test_the_directory_holds_the_request_alone(self):
+        p = self.same
+        payload, fields = p.tag_fields()
+        d = put(self.dir(), payload, fields)
+        write(os.path.join(d, "proj-1.0.tag.sig"), "a signature\n")
+        self.expect(self.check(d, p.remote), 0, "PASS")                          # a .sig beside them is the one other file
+        for extra in ("notes.txt", "chk", ".hidden", "proj-1.0.tag.sig.old"):
+            path = os.path.join(d, extra)
+            os.mkdir(path) if extra == "chk" else write(path, "x\n")
+            self.expect(self.check(d, p.remote), 1, "the directory holds %s besides the payload, its request and a .sig" % extra)
+            shutil.rmtree(path) if extra == "chk" else os.unlink(path)
+
+    def test_every_git_runs_in_the_checkers_own_directory(self):
+        p = self.same
+        payload, fields = p.tag_fields()
+        d = put(self.dir(), payload, fields)
+        fake, log = os.path.join(self.t, "fake"), os.path.join(self.t, "cwd.log")
+        os.mkdir(fake)
+        for tool in ("git", "ssh-keygen"):
+            write(os.path.join(fake, tool), '#!/bin/sh\necho "%s $(pwd)" >> %s\nexec %s "$@"\n' % (tool, log, shutil.which(tool)))
+            os.chmod(os.path.join(fake, tool), 0o755)
+        env = dict(os.environ, PATH=fake + os.pathsep + os.environ["PATH"])
+        here = os.path.dirname(d)                                               # relative paths of yours still name your files
+        self.expect(checker("check", os.path.basename(d), "--remote", os.path.relpath(p.remote, here), cwd=here, env=env), 0, "PASS")
+        with open(log) as f:
+            seen = [x.split(" ", 1) for x in f.read().splitlines()]
+        self.assertTrue(seen)
+        for tool, cwd in seen:
+            self.assertTrue(os.path.basename(cwd).startswith("qargi-sign-check."), (tool, cwd))
+            self.assertNotEqual(os.path.realpath(cwd), os.path.realpath(here))
 
     def test_no_remote_branch_is_not_checkable(self):
         p = Project(os.path.join(self.t, "gone"))
