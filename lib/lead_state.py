@@ -51,9 +51,11 @@ class that differs is kept and named in the record. A note of a memory tier goes
 project tier alone on a fresh seat), never where the bundle's answers point one; any other is left out (named in the plan and the record). The marshal's
 local records are checked by the store's rules (plan_record; one naming this seat's lead comes in without its lead and lease), the ledger's
 records verified against this seat's trust set (plan_ledger) and the history's lines against the kind qargi-history-entry (plan_history):
-what fails is left out and named. The steps run in order and each completed step is recorded in
+what fails is left out and named. A file the bundle would add to a pack this seat holds approved or sealed (a skill or a provider pack's
+directory, a tool's file: sealed_pack) is left out and named too, never written into what was approved. The steps run in order and each completed step is recorded in
 $STATE/lead-state/import-<digest>.json, so an interrupted import, planned and approved again, continues where it stopped and never
-redoes a step. repo.bundle is verified (git bundle verify), its heads compared with the manifest and fetched by exact refs into a
+redoes a step. An approved run first removes what a killed import left: the temporary files next to the files of the plan
+(NAME.qargi-import.PID, clean_leftovers) and the refs of its fetch namespace. repo.bundle is verified (git bundle verify), its heads compared with the manifest and fetched by exact refs into a
 namespace of its own (cleaned at the start and the end) with hooks off, no checkout, no filter, no submodule and only the file
 transport; then each ref is created, or moved forward when no work tree has it checked out, and never to a commit unrelated to the
 remote-tracking branch of the same name. Nothing of the bundle is executed, and no configuration, attribute, hook or alternate is taken
@@ -129,6 +131,8 @@ GIT_ASK = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", '--no
 GIT_DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
             "GIT_COMMON_DIR", "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_EXTERNAL_DIFF", "GIT_SSH", "GIT_SSH_COMMAND")
 IMPORT_NS = "refs/qargi-import/"
+LEFTOVER = re.compile(r"(.+)\.qargi-import\.[0-9]+")              # the temporary file of write_item a killed import left: NAME.qargi-import.PID
+RECORD_TMP = re.compile(r"import-[0-9a-f]{16}\.json\.[0-9]+\.tmp")  # the temporary file of a record of an import (save)
 # the answers that name a place: only these are held to the three roots (an absolute command line elsewhere is the project's own)
 PATH_KEYS = (("repo", "path"), ("memory", "tiers", "project", "path"), ("memory", "tiers", "shared", "path"), ("memory", "tiers", "system", "path"),
              ("backlog", "file"), ("backlog", "archive"))
@@ -1477,7 +1481,12 @@ class Import:
                 items.append(it)
                 lines += ll
                 continue
-            items.append(self.create_item(f, t, want, mode))
+            it = self.create_item(f, t, want, mode)
+            sealed = self.sealed_pack(rel) if it.action == "write" else None
+            if sealed:                                 # a file added to an approved pack would change what was approved, unseen
+                it = Item(f, t, want, "left", mode, why="%s is %s on this seat: a file added to it would change what was approved; add it by hand and %s it "
+                          "again (qargi %s seal %s)" % (sealed[0], sealed[2], "seal" if sealed[2] == "sealed" else "approve", sealed[1], sealed[3]))
+            items.append(it)
         for k in sorted(withheld):
             if T.PROVIDER_RECORD.match(k):
                 lines.append("  seal withheld: %s (seal it here: qargi provider seal %s)" % (k, k.split("/")[3]))
@@ -1489,6 +1498,34 @@ class Import:
         if marked:
             lines.append("  pack origins marked restored: %d (confirm one here: qargi skill|tool update NAME --set-origin URL --ref REF)" % len(marked))
         return items, lines
+
+    def sealed_pack(self, rel):
+        """(what, the verb's kind, approved|sealed, NAME) of the pack of this seat a library file rel would be added to, when this seat holds that
+        pack approved (a skill's or a tool's record with its sha256) or sealed (a provider, catalog or extension pack's record: lib/provider.py
+        seal_state reads it so); None for a record itself, a file of no pack, or a pack this seat does not hold so."""
+        parts = rel.split("/")
+        packs = os.path.join(self.roots.conf, "packs")
+        if len(parts) >= 5 and parts[2] in ("skills", "providers") and parts[4:] != [".pack.json"]:
+            name = parts[3]
+            record = os.path.join(packs, parts[2], name, ".pack.json")
+            what, kind = ("the skill %s" % name, "skill") if parts[2] == "skills" else ("the provider pack %s" % name, "provider")
+        elif len(parts) == 4 and parts[2] == "tools" and parts[3].endswith(".json") and not parts[3].endswith(".pack.json") and len(parts[3]) > 5:
+            name = parts[3][:-len(".json")]
+            record = os.path.join(packs, "tools", name + ".pack.json")
+            what, kind = "the tool %s" % name, "tool"
+        else:
+            return None
+        try:
+            fd = os.open(record, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as fh:
+                d = json.loads(fh.read(FILE_MAX + 1))
+        except (OSError, ValueError, UnicodeError):
+            return None
+        if not isinstance(d, dict) or not isinstance(d.get("sha256"), str) or not d["sha256"]:
+            return None
+        if kind == "provider":
+            return None if d.get("sealed") is False else (what, kind, "sealed", name)
+        return what, kind, "approved", name
 
     def plan_links(self, f, t, want):
         """links.json: this seat's links stay, the bundle's that this seat lacks are added; every added link is named in the plan."""
@@ -1984,6 +2021,36 @@ class Import:
             refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "heads")], self.verb, self.project)
         return bpath
 
+    def clean_leftovers(self, items, say):
+        """Removes the temporary files a killed import left: NAME.qargi-import.PID next to each file this plan writes (write_item makes them) and
+        import-DIGEST.json.PID.tmp next to the records of the imports (save). Only a regular file or a link of that name is removed, never a directory;
+        the import's lock is held, so no running import owns one."""
+        wanted = {}
+        for its in items.values():
+            for it in its:
+                d, base = os.path.split(it.target)
+                wanted.setdefault(d, set()).add(base)
+        found = []
+        for d in sorted(wanted):
+            try:
+                names = os.listdir(d)
+            except OSError:
+                continue
+            found += [os.path.join(d, n) for n in names if LEFTOVER.fullmatch(n) and LEFTOVER.fullmatch(n).group(1) in wanted[d]]
+        own = os.path.join(self.roots.state, "lead-state")
+        try:
+            found += [os.path.join(own, n) for n in os.listdir(own) if RECORD_TMP.fullmatch(n)]
+        except OSError:
+            pass
+        for p in sorted(found):
+            try:
+                if stat.S_ISDIR(os.lstat(p).st_mode):
+                    continue
+                os.unlink(p)
+            except FileNotFoundError:
+                continue
+            say("removed what a killed import left: %s" % p)
+
     def clean_ns(self):
         """Removes every ref of the import's own namespace, the ones a killed import left too."""
         for ln in (git(self.repo, "for-each-ref", '--format=%(refname)', IMPORT_NS) or "").splitlines():
@@ -2109,6 +2176,7 @@ class Import:
                     # the audit line first: the owner's words and the bundle's digest are on record before anything of the bundle enters the repository
                     load_lib("procenv").audit("lead-state-import", "project=%s bundle=sha256:%s plan=%s repo=%s" % (self.project, self.digest, tok, self.repo),
                                               approved=self.a.approved, state=self.roots.state)
+                    self.clean_leftovers(items, say)
                     self.clean_ns()
                     if not done["repo"]["done"]:
                         self.fetch_bundle()

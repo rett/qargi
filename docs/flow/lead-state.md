@@ -122,6 +122,7 @@ carries authority:
 | a link of `config/packs/links.json` | each link to add | merged: this seat's links stay, the bundle's that it lacks are added |
 | the approval of a skill or tool record | each one | withheld (no `sha256`) unless this seat's record has the same; approve it here with `qargi skill\|tool seal` |
 | the seal of a provider pack | each one | the record comes in unsealed unless this seat's is sealed with the same hash; `qargi provider seal` |
+| a file added to a pack this seat holds approved or sealed (a skill's or a provider pack's directory, a tool's file) | each one, as `left out` | never written into what was approved: add it by hand and approve or seal the pack again |
 | an acceptance of `config/packs/accepted.json` | their number | withheld unless this seat holds the same; `qargi skill accept` |
 | the origin of a pack record | their number | marked restored, as `qargi import` does |
 | an owner answer (`owner`, `grants`, `release.tag_sign`) or a gated answer | each key | this seat's value stays (or none), the bundle's is not taken |
@@ -134,8 +135,9 @@ carries authority:
 `qargi lead state import DIR --plan TOKEN --approved WORDS` takes the import's own lock, the answers' import lock and the project's lock
 (`lib/answers_lock.py`) and, when the library is written, the library's lock, then makes the plan again: a different token is refused
 (`plan-stale`; `--approved` without `--plan` is `plan-missing`). It writes the audit line `lead-state-import` with the bundle's digest, the
-plan token and the owner's words first, before anything of the bundle enters the repository; then it removes the refs a killed import left in
-its fetch namespace, fetches the bundle, checks the refs again with every commit present, and only then writes.
+plan token and the owner's words first, before anything of the bundle enters the repository; then it removes what a killed import left (the
+temporary files `NAME.qargi-import.PID` next to the files of the plan and `import-DIGEST.json.PID.tmp` of its record, each named, and the refs
+of its fetch namespace), fetches the bundle, checks the refs again with every commit present, and only then writes.
 
 Before anything is written, the plan checks:
 

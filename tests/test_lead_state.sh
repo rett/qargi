@@ -31,6 +31,7 @@
 #     set) and the history's lines (the kind qargi-history-entry) checked, what fails left out and named; a record naming this seat's lead
 #     imported without its lead and lease;
 #     the audit line written before the bundle is fetched (a fetch made to fail leaves it);
+#     the temporary files a killed import left removed at the start; a file added to a pack this seat holds approved or sealed left out;
 #   move-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
 #     cut with steps not done, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a remote that cannot be asked, a
 #     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed;
@@ -341,12 +342,19 @@ run SB "$DA" lead state import "$X/b1" --repo "$R2"; rc=$?
 jq '(.steps[] | select(.name == "checks" or .name == "memory" or .name == "handoff")) |= (.done = false | .at = null) | .import.finished = null' "$rec" > "$T/rec" && cp "$T/rec" "$rec"
 rm -f "$B/home/.qargi/memory/projects/app/roles/build/note.md" "$B/s/history/app.jsonl"
 git -C "$R2" update-ref -d refs/heads/feature/f2
+# what a killed import left (N9): a temporary file next to a file of the plan and one of the import's record; a name of another form and a directory stay
+LO=$B/home/.qargi/memory/projects/app/roles/build
+echo partial > "$LO/note.md.qargi-import.4242"; echo partial > "$rec.4242.tmp"; echo mine > "$LO/note.md.qargi-import.x"; mkdir "$LO/note.md.qargi-import.77"
 run SB "$DA" lead state import "$X/b1" --repo "$R2" --plan "$TK" --approved "$WORDS"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = plan-stale ] && [ ! -e "$B/s/history/app.jsonl" ] && ok "import resumed: the first plan's token is stale" || no "resume stale: rc=$rc $(out)"
 imp SB "$X/b1" --repo "$R2" --json; rc=$?
 jq -r .plan "$T/plan" 2>/dev/null | grep -q '^step repo: done earlier' && ok "import resumed: the plan says which steps are done" || no "resume plan: $(head -c 400 "$T/plan")"
 [ "$rc" = 0 ] && grep -q '^resuming the import' "$T/e" && grep -q '^step repo: done earlier' "$T/e" && grep -q '^step memory: 1 written' "$T/e" && ok "import resumed: continues after the last done step" || no "resume: rc=$rc $(out)"
 [ -f "$B/home/.qargi/memory/projects/app/roles/build/note.md" ] && [ -f "$B/s/history/app.jsonl" ] && ok "import resumed: the steps not done wrote their files" || no "resume: files missing"
+[ ! -e "$LO/note.md.qargi-import.4242" ] && [ ! -e "$rec.4242.tmp" ] && [ -f "$LO/note.md.qargi-import.x" ] && [ -d "$LO/note.md.qargi-import.77" ] \
+  && grep -qxF "removed what a killed import left: $LO/note.md.qargi-import.4242" "$T/e" && grep -qxF "removed what a killed import left: $rec.4242.tmp" "$T/e" \
+  && ok "import resumed (N9): the temporary files a killed import left removed and named, a name of another form and a directory kept" \
+  || no "N9 leftovers: $(ls -a "$LO" "$B/s/lead-state") $(grep removed "$T/e")"
 git -C "$R2" rev-parse -q --verify refs/heads/feature/f2 >/dev/null && no "import resumed: the done repo step was run again" || ok "import resumed: a done step is not redone"
 $JK validate qargi-lead-state "$T/o" 2>/dev/null && jq -e '([.steps[].done] | all) and (.import.plans | length) == 2' "$T/o" >/dev/null && ok "import --json: prints its record, every step done, both plans" || no "import --json: $(head -c 300 "$T/o")"
 
@@ -473,6 +481,24 @@ CHECK_RECORD_TRUST=$T/trust QARGI_LEAD=alice imp SX "$T/cb" --repo "$R_"; rc=$?
   && jq -e '[.import.left_out[].what] | (index("state/history/app.jsonl line 2") != null) and (index("state/features/app-bogus.json") != null)' "$S_/s/lead-state/"import-*.json >/dev/null \
   && ok "crafted (N5): history lines that are no entry of the kind, or of another project, left out and named in the plan and the record" \
   || no "N5 history: $(cat "$S_/s/history/app.jsonl") $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+# N9: a file a bundle would add to a pack this seat holds approved or sealed (a skill's directory, a provider pack's, a tool's file) is left out
+# and named, never written into what was approved
+fresh_seat n9; copy_bundle
+add_entry config/packs/providers/p1/extra.sh library config/packs/providers/p1/extra.sh 'echo planted'
+add_entry config/packs/tools/t9.json library config/packs/tools/t9.json '{"command":"t9"}'
+rehash "$T/cb"
+PK=$S_/c/packs; mkdir -p "$PK/skills/s1" "$PK/providers/p1" "$PK/tools"; H64=$(printf '3%.0s' $(seq 64))
+jq -n --arg h "$H64" '{name:"s1", sha256:$h}' > "$PK/skills/s1/.pack.json"
+jq -n --arg h "$H64" '{name:"p1", sealed:true, sha256:$h}' > "$PK/providers/p1/.pack.json"
+jq -n --arg h "$H64" '{name:"t9", sha256:$h}' > "$PK/tools/t9.pack.json"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$PK/skills/s1/SKILL.md" ] && [ ! -e "$PK/skills/s1/run.sh" ] && [ ! -e "$PK/providers/p1/extra.sh" ] && [ ! -e "$PK/tools/t9.json" ] \
+  && grep -qxF "  left out: config/packs/skills/s1/SKILL.md (the skill s1 is approved on this seat: a file added to it would change what was approved; add it by hand and approve it again (qargi skill seal s1))" "$T/plan" \
+  && grep -qF "  left out: config/packs/providers/p1/extra.sh (the provider pack p1 is sealed on this seat: " "$T/plan" && grep -qF "seal it again (qargi provider seal p1))" "$T/plan" \
+  && grep -qF "  left out: config/packs/tools/t9.json (the tool t9 is approved on this seat: " "$T/plan" \
+  && jq -e '[.import.left_out[].what] | (index("config/packs/skills/s1/run.sh") != null) and (index("config/packs/providers/p1/extra.sh") != null)' "$S_/s/lead-state/"import-*.json >/dev/null \
+  && ok "crafted (N9): the files a bundle would add to a skill, a provider pack or a tool this seat holds approved or sealed left out and named" \
+  || no "N9 sealed: rc=$rc $(out | tail -5) $(sed -n '/step library/,/step marshal/p' "$T/plan")"
 # N6: the audit line is written before the bundle is fetched into the repository: a fetch that fails leaves it, with the owner's words
 fresh_seat n6; mkdir -p "$T/shim"
 printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = fetch ] && exit 1; done\nexec %s "$@"\n' "$(command -v git)" > "$T/shim/git"; chmod 755 "$T/shim/git"
