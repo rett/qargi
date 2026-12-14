@@ -34,6 +34,7 @@
 #     CHECK_RECORD_TRUST or the trust set of a base commit held before the fetch, never one the bundle brought; each log against its record's
 #     log field; none into a seat with a ledger; an export leaves out and names a log no record names (a run still going or killed, an aborted
 #     one) and the rest of the ledger comes in whole;
+#     the audit of the ledger's chain made in memory (the plan of an import writes nothing), as the gate's audit finds it;
 #     the staging directory a killed import left removed);
 #     the audit line written before the bundle is fetched (a fetch made to fail leaves it);
 #     the temporary files a killed import left removed at the start; a file added to a pack this seat holds approved or sealed left out;
@@ -596,6 +597,67 @@ MS=$X/stray2/manifest.json
   && jq -e --arg w "$LD_REL/0002.log" '.left_out | map(select(.what == $w and (.why | test("the record 0003 of its run has no log field")))) | length == 1' "$MS" >/dev/null \
   && jq -e --arg w "$LD_REL/0004.log" '.left_out | map(select(.what == $w)) | length == 0' "$MS" >/dev/null \
   && ok "export (L1): the log of a record with no log field is left out and named, a log a record names is kept" || no "L1 export 2: rc=$rc $(jq -c .left_out "$MS" | head -c 600)"
+# L2: the audit of the chain of the whole ledger (check_record.audit) reads the bundle's bytes in memory: the plan of an import, which writes
+# nothing, makes no directory for it. The in-memory function finds what the gate's audit finds on the same ledgers, and makes none
+mkdir -p "$T/audit"
+l2=$(python3 -I - "$TOOL/lib" "$A/s/check-records" "$T/audit" 2>&1 <<'EOF'
+import os, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import check_record as CR
+import lead_state as L
+src, work = sys.argv[2:4]
+base = os.path.join(src, "check-record-1")
+good = {}
+for d, _, names in os.walk(base):
+    rel = os.path.relpath(d, base)
+    for n in names:
+        if (rel == "." and n == "HEAD") or (rel.count(os.sep) == 3 and CR.REC_NAME_RE.fullmatch(n)):
+            good[n if rel == "." else os.path.join(rel, n)] = open(os.path.join(d, n), "rb").read()
+recs = sorted(p for p in good if p != "HEAD")
+head = good["HEAD"]
+tree, bas, digest, env, name = recs[-1].split("/")
+scen = {
+    "whole": good, "no HEAD": {k: v for k, v in good.items() if k != "HEAD"}, "no first record": {k: v for k, v in good.items() if k != recs[0]},
+    "HEAD of another sha": dict(good, HEAD=head.replace(head.split()[1], b"0" * 64)), "HEAD of another path": dict(good, HEAD=head.replace(head.split()[2], b"x/y")),
+    "HEAD garbage": dict(good, HEAD=b"garbage\n"), "HEAD not ascii": dict(good, HEAD=b"\xff\xfe"), "HEAD empty": dict(good, HEAD=b""),
+    "HEAD alone": {"HEAD": head}, "empty HEAD alone": {"HEAD": b""}, "nothing": {},
+    "a record twice": dict(good, **{"/".join((tree, bas, "1" * 64, env, name)): good[recs[-1]]}),
+    "a record that is no JSON": dict(good, **{recs[0]: b"{"}),
+}
+def disk(files):
+    d = tempfile.mkdtemp(dir=work)
+    os.makedirs(os.path.join(d, "check-record-1"))
+    for rel, b in files.items():
+        p = os.path.join(d, "check-record-1", rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(b)
+    return d
+def mem(files):
+    return [({"rel": L.LEDGER_TOP + rel}, b) for rel, b in sorted(files.items())]
+bad = []
+for k, files in scen.items():
+    a, b = CR.audit(disk(files))[0], L.ledger_audit(CR, mem(files))
+    if a != b:
+        bad.append("%s: %r != %r" % (k, a, b))
+if not CR.audit(disk(good))[0] == [] == L.ledger_audit(CR, mem(good)) or not any(CR.audit(disk(f))[0] for f in scen.values()):
+    bad.append("the scenarios do not tell a sound ledger from a broken one")
+def boom(*a, **k):
+    raise AssertionError("the audit made a directory")
+mk, md = tempfile.mkdtemp, os.mkdir
+tempfile.mkdtemp, os.mkdir = boom, boom
+try:
+    L.ledger_audit(CR, mem(good))
+    L.ledger_audit(CR, mem(scen["no HEAD"]))
+except AssertionError as e:
+    bad.append(str(e))
+finally:
+    tempfile.mkdtemp, os.mkdir = mk, md
+print("same %d" % len(scen) if not bad else "; ".join(bad))
+EOF
+)
+[ "$l2" = "same 13" ] && ! grep -qE 'mkdtemp|tempfile' "$TOOL/lib/lead_state.py" \
+  && ok "import (L2): the audit of the ledger's chain is made in memory and finds what the gate's audit finds on 13 ledgers (sound, HEAD wrong or missing, a record gone, twice or unreadable)" || no "L2 audit: [$l2]"
 # M2: the trust set of a key's base commit counts only when this repository held the commit before the bundle was fetched (a ref the bundle does
 # not name reaches it); a base commit the bundle brought is never trusted, even once the bundle's ref is here
 gate_ledger() { # COMMIT LEDGER: a passing run of qargi gate of COMMIT, signed with the conformance suite's key, into LEDGER

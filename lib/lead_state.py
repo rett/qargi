@@ -74,7 +74,7 @@ no record names included).
 
 Exit status: 0 done, 1 refused or failed (a refusal prints the contract line of lib/refusals.json), 2 usage, 70 a defect.
 Run through lib/lead.sh; python3 -I, standard library only."""
-import argparse, contextlib, fcntl, hashlib, importlib.util, io, json, os, re, shlex, shutil, socket, stat, subprocess, sys, tempfile, time, unicodedata
+import argparse, contextlib, fcntl, hashlib, importlib.util, io, json, os, re, shlex, shutil, socket, stat, subprocess, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
@@ -710,6 +710,63 @@ def ledger_strays(state):
                 why = "no record names this log: no record %04d follows its pending record (a run still going, or killed)" % (int(n[:4]) + 1)
             out.append((what, why))
     return sorted(out)
+
+
+def ledger_audit(CR, files):
+    """[why] of every break in the chain of the whole ledger [(entry, bytes)] (spec 11.5), as lib/check_record.py audit finds them, read from the
+    bytes in hand: every ledger_seq is unique and they run from 0 to HEAD's with no gap, every ledger_prev names the record one lower, and HEAD
+    names the record with the highest ledger_seq with its sha256. Nothing is written, so the plan of an import (which writes nothing) audits
+    the ledger too; tests/test_lead_state.sh holds this function to CR.audit on the same ledgers."""
+    broken, recs, head = [], [], None
+    for f, d in files:
+        rel = f["rel"][len(LEDGER_TOP):]
+        if rel == "HEAD":
+            head = d
+        elif CR.REC_NAME_RE.fullmatch(rel.rsplit("/", 1)[-1]):
+            try:
+                ls, lp = CR._ledger_fields(d)
+            except (ValueError, RecursionError, KeyError, TypeError) as e:
+                broken.append("%s: its ledger_seq and ledger_prev cannot be read (%s)" % (rel, e))
+                continue
+            recs.append((ls, lp, CR.sha256(d), rel))
+    by_seq = {}
+    for r in recs:
+        by_seq.setdefault(r[0], []).append(r)
+    for ls in sorted(by_seq):
+        if len(by_seq[ls]) > 1:
+            broken.append("ledger_seq %d is held by %s" % (ls, ", ".join(r[3] for r in by_seq[ls])))
+    top = max(by_seq) if by_seq else None
+    if top is not None:
+        gaps = [n for n in range(top + 1) if n not in by_seq]
+        if gaps:
+            broken.append("no record has ledger_seq %s" % ", ".join(str(n) for n in gaps[:10]))
+    for ls, lp, _, rel in recs:
+        if ls == 0:
+            if lp is not None:
+                broken.append("%s: ledger_seq 0 with a ledger_prev" % rel)
+        elif lp is None or not any(r[2] == lp for r in by_seq.get(ls - 1, [])):
+            broken.append("%s: ledger_prev names no record of ledger_seq %d" % (rel, ls - 1))
+    text = None
+    if head is not None:
+        try:
+            text = head[:4096].decode("ascii")
+        except UnicodeDecodeError as e:
+            text = ""
+            broken.append("HEAD cannot be read (%s)" % e)
+    if head is None:
+        if recs:
+            broken.append("HEAD is absent while the ledger holds records")
+    elif text != "" or recs:
+        m = CR.HEAD_RE.fullmatch(text)
+        if not m:
+            broken.append("HEAD is not `LEDGER_SEQ SHA256 PATH`")
+        elif not recs:
+            broken.append("HEAD names %s, but the ledger holds no record" % m.group(3))
+        else:
+            hs, hsha, hrel = int(m.group(1)), m.group(2), os.path.normpath(m.group(3))
+            if hs != top or not any(r[2] == hsha and r[3] == hrel for r in by_seq.get(top, [])):
+                broken.append("HEAD (%d %s) is not the record with the highest ledger_seq (%d)" % (hs, m.group(3), top))
+    return broken
 
 
 class Export:
@@ -1936,18 +1993,7 @@ class Import:
             for tr, _ in trusts.values():
                 if tr is not None:
                     tr.close()
-        tmp = tempfile.mkdtemp(prefix="qargi-ledger-audit.")
-        try:
-            for f, d in files:
-                rel = f["rel"][len(LEDGER_TOP):]
-                if rel == "HEAD" or CR.REC_NAME_RE.fullmatch(rel.rsplit("/", 1)[-1]):
-                    p = os.path.join(tmp, "check-record-1", rel)
-                    os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
-                    with open(p, "wb") as fh:
-                        fh.write(d)
-            broken, _ = CR.audit(tmp)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+        broken = ledger_audit(CR, files)
         if broken:
             return "the chain of the whole ledger: %s" % clean(broken[0])[:200], 0, 0, against
         return None, n_rec, len(keyed), against
