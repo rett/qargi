@@ -30,6 +30,7 @@
 #     the marshal's records (by the store's rules), the ledger's records (verified against CHECK_RECORD_TRUST or the base commit's trust
 #     set) and the history's lines (the kind qargi-history-entry) checked, what fails left out and named; a record naming this seat's lead
 #     imported without its lead and lease;
+#     the audit line written before the bundle is fetched (a fetch made to fail leaves it);
 #   move-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
 #     cut with steps not done, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a remote that cannot be asked, a
 #     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed;
@@ -355,6 +356,9 @@ fresh_seat() { # NAME [ORIGIN]: a new seat with a clone of the origin; sets S_ a
 }
 SX() { env HOME="$S_/home" QARGI_CONF="$S_/c" QARGI_STATE="$S_/s" "$@"; }
 nothing_written() { { [ ! -e "$S_/s/lead-state" ] || [ -z "$(ls "$S_/s/lead-state")" ]; } && [ -z "$(git -C "$R_" for-each-ref refs/heads/feature/ refs/heads/agent/)" ] && [ ! -e "$S_/s/audit.log" ]; }
+# a refusal after the owner's approval: the audit line of the import is written first (N6), nothing else
+nothing_but_audit() { { [ ! -e "$S_/s/lead-state" ] || [ -z "$(ls "$S_/s/lead-state")" ]; } && [ -z "$(git -C "$R_" for-each-ref refs/heads/feature/ refs/heads/agent/)" ] \
+  && [ "$(tail -1 "$S_/s/audit.log" | jq -r .verb)" = lead-state-import ]; }
 copy_bundle() { rm -rf "$T/cb"; cp -a "$X/b1" "$T/cb"; }
 add_entry() { # PATH CLASS REL CONTENT: a file added to the copy $T/cb and listed in its manifest (rehash makes its digest true)
   mkdir -p "$(dirname "$T/cb/$1")"; printf '%s\n' "$4" > "$T/cb/$1"
@@ -469,6 +473,14 @@ CHECK_RECORD_TRUST=$T/trust QARGI_LEAD=alice imp SX "$T/cb" --repo "$R_"; rc=$?
   && jq -e '[.import.left_out[].what] | (index("state/history/app.jsonl line 2") != null) and (index("state/features/app-bogus.json") != null)' "$S_/s/lead-state/"import-*.json >/dev/null \
   && ok "crafted (N5): history lines that are no entry of the kind, or of another project, left out and named in the plan and the record" \
   || no "N5 history: $(cat "$S_/s/history/app.jsonl") $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+# N6: the audit line is written before the bundle is fetched into the repository: a fetch that fails leaves it, with the owner's words
+fresh_seat n6; mkdir -p "$T/shim"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = fetch ] && exit 1; done\nexec %s "$@"\n' "$(command -v git)" > "$T/shim/git"; chmod 755 "$T/shim/git"
+PATH="$T/shim:$PATH" imp SX "$X/b1" --repo "$R_"; rc=$?
+al=$(tail -1 "$S_/s/audit.log" 2>/dev/null)
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-bundle-invalid ] && grep -q '(fetch)' "$T/e" && [ "$(jq -r .verb <<<"$al")" = lead-state-import ] && [ "$(jq -r .approved <<<"$al")" = "$WORDS" ] \
+  && [ -z "$(git -C "$R_" for-each-ref refs/heads/feature/ refs/heads/agent/ refs/qargi-import/)" ] \
+  && ok "crafted (N6): the audit line is written before the fetch: a fetch that fails leaves it, and no ref" || no "N6: rc=$rc $(out | tail -5) audit: $al"
 # N7: text a bundle chose can neither start a line of the plan nor reorder one: a newline, a carriage return, a C1 control, a bidi control and a
 # line separator in a link's pack name are taken out of the line that shows it
 fresh_seat n7; copy_bundle
@@ -561,8 +573,8 @@ fresh_seat l7
 orphan=$(git -C "$R_" commit-tree "$(git -C "$R_" mktree </dev/null)" -m orphan)
 git -C "$R_" update-ref refs/remotes/origin/feature/f1 "$orphan"
 imp SX "$X/b1" --repo "$R_"; rc=$?
-[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-conflict ] && grep -q 'unrelated to origin/feature/f1' "$T/e" && nothing_written && [ -z "$(git -C "$R_" for-each-ref refs/qargi-import/)" ] \
-  && ok "import (L7): a branch unrelated to its remote-tracking ref is refused, nothing written, no fetch ref left" || no "L7: rc=$rc $(out)"
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-conflict ] && grep -q 'unrelated to origin/feature/f1' "$T/e" && nothing_but_audit && [ -z "$(git -C "$R_" for-each-ref refs/qargi-import/)" ] \
+  && ok "import (L7): a branch unrelated to its remote-tracking ref is refused, nothing written but the audit line, no fetch ref left" || no "L7: rc=$rc $(out)"
 
 # ---- the refusals of import: verified before anything is written -----------------------------------------------------------------------
 fresh_seat c1; mkdir -p "$S_/c/projects"; echo '[1]' > "$S_/c/projects/app.json"

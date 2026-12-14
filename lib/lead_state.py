@@ -2106,12 +2106,13 @@ class Import:
                 if self.a.plan != tok:
                     refuse("plan-stale", [("verb", self.verb), ("moved", "unrecorded"), ("token", tok)], self.verb, self.project)
                 try:
+                    # the audit line first: the owner's words and the bundle's digest are on record before anything of the bundle enters the repository
+                    load_lib("procenv").audit("lead-state-import", "project=%s bundle=sha256:%s plan=%s repo=%s" % (self.project, self.digest, tok, self.repo),
+                                              approved=self.a.approved, state=self.roots.state)
                     self.clean_ns()
                     if not done["repo"]["done"]:
                         self.fetch_bundle()
                         refs = self.plan_refs(self.remote, fetched=True)   # every commit is here now: the refs are checked whole before one is made
-                    load_lib("procenv").audit("lead-state-import", "project=%s bundle=sha256:%s plan=%s repo=%s" % (self.project, self.digest, tok, self.repo),
-                                              approved=self.a.approved, state=self.roots.state)
                     rec["import"]["plans"].append({"token": tok, "at": iso()})
                     if resumed:
                         say("resuming the import of %s (started %s)" % (self.project, rec["import"]["started"]))

@@ -133,9 +133,9 @@ carries authority:
 
 `qargi lead state import DIR --plan TOKEN --approved WORDS` takes the import's own lock, the answers' import lock and the project's lock
 (`lib/answers_lock.py`) and, when the library is written, the library's lock, then makes the plan again: a different token is refused
-(`plan-stale`; `--approved` without `--plan` is `plan-missing`). It removes the refs a killed import left in its fetch namespace, fetches the
-bundle, checks the refs again with every commit present, writes the audit line `lead-state-import` with the bundle's digest, the plan token
-and the owner's words, and only then writes.
+(`plan-stale`; `--approved` without `--plan` is `plan-missing`). It writes the audit line `lead-state-import` with the bundle's digest, the
+plan token and the owner's words first, before anything of the bundle enters the repository; then it removes the refs a killed import left in
+its fetch namespace, fetches the bundle, checks the refs again with every commit present, and only then writes.
 
 Before anything is written, the plan checks:
 
