@@ -1690,7 +1690,8 @@ class Import:
     def plan_record(self, f, data, me):
         """A local record of the marshal (state/features/P-NAME.json): imported only when it is one by the store's own rules (marshal_store
         local_r2 and sane, the feature name); a record whose lead is this seat's lead (me: its lead id and instance id) comes in without its
-        lead and lease, so the import never makes this seat the lead of a feature. -> (Item, the lines of the plan)."""
+        lead and lease, so the import never makes this seat the lead of a feature. The plan's line names the record's lead id and status as the
+        bundle has them. -> (Item, the lines of the plan)."""
         MS = load_lib("marshal_store")
         name = f["rel"][len("state/features/%s-" % self.project):-len(".json")]
         try:
@@ -1707,6 +1708,7 @@ class Import:
         if why:
             return Item(f, self.target(f), data, "left", why=why), []
         ld = MS.lead_of(rec)
+        who = "lead %s, status %s" % (clean(str(ld.get("id")))[:128] if ld else "none", clean(str(rec.get("status", "none")))[:40])   # as the bundle has them
         note = ""
         if ld and ((me["lead"] and ld.get("id") == me["lead"]) or (me["instance"] and ld.get("instance") == me["instance"])):
             rec["lead"] = None
@@ -1714,7 +1716,7 @@ class Import:
             data = (json.dumps(rec, indent=1) + "\n").encode("utf-8")      # the form of marshal_store write_local
             note = " (it names this seat's lead %s: imported without its lead and lease, so the feature has none here)" % clean(str(ld.get("id")))[:128]
         it = self.create_item(f, self.target(f), data)
-        return it, ["  record %s: %s%s" % (name, it.action, note)]
+        return it, ["  record %s (%s): %s%s" % (name, who, it.action, note)]
 
     def plan_ledger(self, entries):
         """The files of the gate's ledger (state/check-records/check-record-1/...), all or nothing: the records, their signatures, the logs and HEAD

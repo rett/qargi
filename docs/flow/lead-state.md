@@ -165,7 +165,8 @@ Before anything is written, the plan checks:
   named in the plan by its path;
 - the marshal's local records (`state/features/P-NAME.json`): each one must be a record by the store's own rules (`lib/marshal_store.py`
   `local_r2` and `sane`: record 2, a lead with an instance and no user or host, a known status; a feature name), since the marshal's record
-  has no kind of `lib/kinds`; the plan names each record with what it does (`record NAME: write`), and one that is not a record is left out
+  has no kind of `lib/kinds`; the plan names each record with its lead id and status as the bundle has them and what it does (`record NAME (lead ID, status
+  STATUS): write`), and one that is not a record is left out
   and named. A record whose lead is this seat's lead (the lead id, `QARGI_LEAD` or the instance id, or the instance id) comes in without its
   lead and lease (`lead` null, no `renewed_at`): an import never makes this seat the lead of a feature;
 - the ledger of `qargi gate` comes in whole or not at all, since it is one chain under its `HEAD` and a part of it stops the gate: its

@@ -347,7 +347,7 @@ jq -e '.sealed == false and (has("sha256") | not) and (has("approved") | not)' "
 [ "$(jq -c '.links' "$B/c/packs/links.json")" = '[{"scope":"project","pack":"s1","project":"app"}]' ] && ok "import: the link made (it was in the plan)" || no "links: $(cat "$B/c/packs/links.json")"
 [ ! -e "$B/s/marshal/app.signers" ] && [ ! -e "$B/s/marshal/app.enabled" ] && [ ! -e "$B/s/features/.accepted-r2-app.json" ] && ok "import: the signers, the switch and the accepted marks not written" || no "marshal written: $(ls -a "$B/s/marshal" "$B/s/features")"
 [ ! -e "$B/s/check-records" ] && grep -qF "  left out: state/check-records/check-record-1/ (the whole ledger of qargi gate, " "$P" && grep -qF "no trust set to verify it against" "$P" \
-  && ! grep -qF "left out: state/$LEDGER_REC" "$P" && grep -qF '  record f1: write' "$P" \
+  && ! grep -qF "left out: state/$LEDGER_REC" "$P" && grep -qF '  record f1 (lead alice, status active): write' "$P" \
   && ok "import: a ledger with no trust set here left out whole, in one line of the plan; each marshal record named in the plan" \
   || no "ledger without trust: $(sed -n '/step records/,/step memory/p' "$P")"
 ARC=$(echo "$B/s/lead-state/imported/"*)
@@ -500,7 +500,7 @@ rehash "$T/cb"
 CHECK_RECORD_TRUST=$T/trust QARGI_LEAD=alice imp SX "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && ok "crafted (N5): the import of a bundle with records, ledger files and history lines that do not check exits 0" || no "N5: rc=$rc $(out | tail -5)"
 [ ! -e "$S_/s/features/app-bogus.json" ] && grep -qF '  left out: state/features/app-bogus.json (not a local record of the marshal' "$T/plan" \
-  && grep -qF "  record f1: write (it names this seat's lead alice: imported without its lead and lease" "$T/plan" \
+  && grep -qF "  record f1 (lead alice, status active): write (it names this seat's lead alice: imported without its lead and lease" "$T/plan" \
   && jq -e '.lead == null and (has("renewed_at") | not) and .record == 2' "$S_/s/features/app-f1.json" >/dev/null \
   && ok "crafted (N5): a marshal record that is none by the store's rules left out and named; one naming this seat's lead comes in without its lead and lease" \
   || no "N5 records: $(sed -n '/step records/,/step release/p' "$T/plan") $(cat "$S_/s/features/app-f1.json" 2>&1)"
