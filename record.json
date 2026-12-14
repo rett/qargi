@@ -4,19 +4,14 @@
  "goal": "Prove and enable skills for Codex members (plan v2 F1): evidence rule, selection by the run's runtime, the evidence checker, live qualification arms A/B/C, read-exposure acknowledgement, date the codex skills claim",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "d58d54383df2ace617bc21e9ee9b73f8",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-12T19:51:26Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-14T13:32:12Z",
- "finished_at": null,
+ "finished_at": "2026-12-14T13:32:38Z",
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 59,
- "updated_at": "2026-12-14T13:32:12Z",
+ "rev": 60,
+ "updated_at": "2026-12-14T13:32:38Z",
  "feature": "codex-member-skills",
  "project": "qargi"
 }
