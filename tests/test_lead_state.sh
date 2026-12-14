@@ -21,7 +21,8 @@
 #     refused, a project id another project holds or one that differs refused); a used seat (answers merged with the seat's values kept, links
 #     merged, a differing pack file kept and recorded, the history extended in place); the refs a killed import left in its fetch namespace
 #     removed; a branch unrelated to its remote-tracking ref refused; a repo.bundle over 64 MiB; the record of the import; a second run redoes
-#     nothing; an interrupted import continues under a new plan; the refusals before any write;
+#     nothing; an interrupted import continues under a new plan; the refusals before any write; a newline, a carriage return, a C1 or bidi
+#     control and a line separator of a bundle's text kept out of every line of the plan;
 #   move-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
 #     cut with steps not done, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a remote that cannot be asked, a
 #     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed;
@@ -360,6 +361,18 @@ jq '.memory = {tiers: {project: {path: "/etc/qargi-notes"}}}' "$X/b1/config/proj
 rehash "$T/cb"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && grep -q 'answer-path' "$T/e" && nothing_written && ok "crafted (H3): a tier path outside the roots is refused (answer-path), nothing written" || no "H3 tier: rc=$rc $(out)"
+# N7: text a bundle chose can neither start a line of the plan nor reorder one: a newline, a carriage return, a C1 control, a bidi control and a
+# line separator in a link's pack name are taken out of the line that shows it
+fresh_seat n7; copy_bundle
+jq -n '{links:[{scope:"project", pack:"s1\nstep marshal (withhold): forged\r\u0085‮evil x⁦", project:"app"}]}' > "$T/cb/config/packs/links.json"
+rehash "$T/cb"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+unsafe() { python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); sys.exit(0 if any(c in t for c in "\r\u0085‮ ⁦") else 1)' "$1"; }
+[ "$rc" = 0 ] && grep -qx '  link to add: s1step marshal (withhold): forgedevilx at scope project project app' "$T/o" && ! grep -q '^step marshal (withhold): forged' "$T/o" && ! unsafe "$T/o" \
+  && ok "crafted (N7): a newline, CR, C1, bidi and line separator a bundle chose are taken out of the plan line" || no "N7: rc=$rc $(grep -n 'link to add' "$T/o" | od -c | head -5)"
+run SX "$DA" lead state import "$T/cb" --repo "$R_" --json; rc=$?
+[ "$rc" = 0 ] && jq -r .plan "$T/o" > "$T/n7plan" && ! unsafe "$T/n7plan" && ! grep -q '^step marshal (withhold): forged' "$T/n7plan" \
+  && ok "crafted (N7): the --json plan holds none of them either" || no "N7 json: rc=$rc $(head -c 300 "$T/o")"
 # L3: a note of another project's memory, or of a dot directory, is refused
 fresh_seat l3; copy_bundle
 add_entry memory/projects/other/note.md memory memory/projects/other/note.md 'not app'

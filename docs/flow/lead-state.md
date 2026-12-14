@@ -109,7 +109,10 @@ The manifest is not signed: its digests prove only that the bundle agrees with i
 `qargi lead state import DIR` without `--plan` verifies the bundle, writes nothing, and prints the plan and its token (`--json`: the plan
 object every gated verb prints, `{verb, plan, token, apply, exit}`). The plan names the bundle's digest, who exported it and when, the
 repository it imports into, and for each step what each file does: written (none is there), merged, already there, kept (this seat's file
-differs; it is never written over) or withheld. It shows every item that carries authority:
+differs; it is never written over) or withheld. Text the bundle chose (a name, a path, a link, a signer line, an answer) never starts a line
+of its own or reorders one: every line of the plan and of the report is printed without control characters (a newline, a carriage return,
+a tab, C1), format characters (the bidi controls, zero-width and tag characters) and line or paragraph separators. It shows every item that
+carries authority:
 
 | Item | In the plan | Taken in |
 | --- | --- | --- |

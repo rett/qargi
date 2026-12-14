@@ -60,7 +60,7 @@ gate ledger outside what a bundle carries), 0 otherwise; it lists what a bundle 
 
 Exit status: 0 done, 1 refused or failed (a refusal prints the contract line of lib/refusals.json), 2 usage, 70 a defect.
 Run through lib/lead.sh; python3 -I, standard library only."""
-import argparse, contextlib, fcntl, hashlib, importlib.util, json, os, re, shlex, socket, stat, subprocess, sys, time
+import argparse, contextlib, fcntl, hashlib, importlib.util, json, os, re, shlex, socket, stat, subprocess, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
@@ -150,8 +150,19 @@ class Defect(Exception):
 
 # ---- small helpers ---------------------------------------------------------------------------------------------------
 
+# what a line of the plan, the report or a refusal never shows from a bundle: the control characters (C0 with newline, carriage return and tab, DEL,
+# C1), the format characters (Unicode Cf: the bidi controls, zero-width characters, the tag characters), the line and paragraph separators and lone
+# surrogates. A bundle's text could otherwise start a forged line of the plan or reorder what the owner reads.
+UNSAFE_CATEGORIES = ("Cc", "Cf", "Zl", "Zp", "Cs")
+
+
+def unsafe_char(ch):
+    return unicodedata.category(ch) in UNSAFE_CATEGORIES
+
+
 def clean(s):
-    return re.sub(r"[\x00-\x1f\x7f]", "", s) if isinstance(s, str) else ""
+    """s without the characters a line never shows (UNSAFE_CATEGORIES); "" for a value that is no string."""
+    return "".join(ch for ch in s if not unsafe_char(ch)) if isinstance(s, str) else ""
 
 
 def iso(t=None):
@@ -1838,7 +1849,10 @@ class Import:
         self.verify_files()
         self.resolve_repo()
         apply = bool(self.a.plan or self.a.approved)
-        say = (lambda s: print(s, file=sys.stderr)) if self.a.json else print     # with --json standard output is the record alone
+        out = sys.stderr if self.a.json else sys.stdout                             # with --json standard output is the record alone
+
+        def say(s):
+            print(clean_line(s), file=out)
         rec, resumed = self.load_record()
         done = {s["name"]: s for s in rec["steps"]}
         if all(s["done"] for s in rec["steps"]):
@@ -1964,7 +1978,9 @@ def rel_shown(f):
 
 
 def clean_line(s):
-    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", s)
+    """One line of the plan or the report: every character of UNSAFE_CATEGORIES taken out, a newline and a carriage return included, so text a bundle
+    chose can neither start a line of its own nor reorder the line it is in."""
+    return clean(s)
 
 
 # ---- move-check ---------------------------------------------------------------------------------------------------
