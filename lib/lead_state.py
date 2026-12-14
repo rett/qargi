@@ -2,7 +2,7 @@
 """The lead's state as a bundle that a new seat imports: qargi lead state export|import and qargi lead migrate-check.
 
   lead_state.py export --state S --conf C --project P --repo R --out DIR [--json]
-  lead_state.py import --state S --conf C DIR [--repo R] [--json]
+  lead_state.py import --state S --conf C DIR [--repo R] [--plan TOKEN --approved WORDS] [--json]
   lead_state.py migrate-check --state S --conf C --project P [--json]
 
 export writes the bundle qargi.lead-state/1 into DIR, which must be new or empty and lie outside every repository and the qargi
@@ -11,39 +11,56 @@ file or audit line. The bundle:
 
   manifest.json         the document of the kind qargi-lead-state (lib/kinds/qargi-lead-state.json), written last: the project and
                         its root commit, the source instance id and lead id, the tool version, one entry per file {path, sha256,
-                        bytes, class, root, rel}, the refs of repo.bundle, the digest and length of the audit log, what is never
-                        copied and what was left out, and `steps`, the steps of an import in order (none done in an export)
+                        bytes, class, root, rel[, mode]}, the refs of repo.bundle, the remote its prerequisites were checked against,
+                        the answers that hold a placeholder, the digest and length of the audit log, what is never copied and what
+                        was left out, and `steps`, the steps of an import in order (none done in an export)
   handoff.json/.md      the note of marshal handoff, its paths stated against the roots, the host and the user taken out
-  config/               the project's answers (their paths stated against the roots) and the pack and provider libraries
-  records/              the marshal's local records, signers and accepted marks, the cut, intent and receipt records of the
+  config/               the project's answers (path answers stated against the roots; the seat marker, the push grant, a secret-named
+                        key and a URL's user information taken out) and the pack and provider libraries (no transaction file, no medium
+                        or generator)
+  records/              the marshal's local records, signers, switch and accepted marks, the cut, intent and receipt records of the
                         releases, the history of the whole-suite runs and the ledger of qargi gate: facts, copied byte for byte
-  memory/               the directory memory tiers of the answers that lie below QARGI_HOME/memory
-  repo.bundle           a git bundle of every local branch (and pending release ref) that the remote-tracking refs do not hold
+  memory/               the directory memory tiers of the answers that lie below QARGI_HOME/memory (no dot file), and the backlog file there
+  repo.bundle           a git bundle of every local branch (and pending release ref) that the project's remote does not hold, its
+                        prerequisites the tips the remote has now (git ls-remote)
 
-Every path in the bundle is relative to one of three named roots, QARGI_HOME, REPO and WORK: a file's `rel` is below the root it
-names (`config/` and `state/` below QARGI_HOME resolve through QARGI_CONF and QARGI_STATE as every verb resolves them), and the
-answers say ${REPO}, ${WORK} and ${QARGI_HOME} where they named those places. An answer that names an absolute path outside the
-three roots is refused (lead-state-unportable). Never copied (table (iii) of the delegation design; lead-seat R101): the instance
-id, the keys and tokens of state/credentials/ and config/credentials/, plans and tokens, grants and their ledger, the audit log (its
-digest and length only), the handoff stamp, the env state and the runs.
+Every path in the bundle is relative to one of three named roots, QARGI_HOME, REPO and WORK. A path answer (repo.path, the tier paths,
+backlog.file and backlog.archive) that names an absolute path outside them is refused (lead-state-unportable), and so is any other
+answer that still names a path of this machine (the home directory, the tool); a command answer that names another absolute path
+(/usr/bin/tool, /dev/shm) is copied as it is. The secret scan (lib/secret_scan.py, an empty allowlist) runs over the files of the bundle
+before repo.bundle and the manifest are written: a finding, or a scan that did not run, refuses the export (lead-state-secret). Never
+copied (table (iii) of the delegation design; lead-seat R101): the instance id, the keys and tokens of state/credentials/ and
+config/credentials/, plans and tokens, grants and their ledger, the audit log (its digest and length only), the handoff stamp, the env
+state and the runs.
 
 import verifies, before it writes anything, the manifest against its kind, the project's root commit in the repository it imports
-into, every file of the bundle (listed, a regular file, never a link, its length and sha256) and every target (inside the place its
-class allows, no link on the way). Then it runs the steps in order and records each completed step in its own record,
-$STATE/lead-state/import-<digest>.json (the manifest with the steps marked), so an interrupted import continues where it stopped
-and never redoes a step. A file is written only where none is, an identical one is left, and a different one is refused naming
-its path (lead-state-conflict); an append-only log that the bundle's extends is extended. repo.bundle is verified (git bundle
-verify), its heads compared with the manifest and fetched by exact refs into a namespace of its own with hooks off, no checkout,
-no filter, no submodule and only the file transport; then each ref is created, or moved forward when no work tree has it checked
-out. Nothing of the bundle is executed, and no configuration, attribute, hook or alternate is taken from it. It ends with the
-report of what the new session believes and the check of qargi-session.
+into, every file of the bundle (listed, a regular file, never a link, its length and sha256, repo.bundle hashed as a stream) and every
+target (inside the place its class allows, no link on the way). It is a planned verb (the rules of qargi import, lib/transfer.py): run
+without --plan it prints the plan, every item that bears authority among it (the links, the approvals and seals withheld, the signer
+lines, the switch, the held answers), and a plan token, and changes nothing; with --plan TOKEN --approved WORDS it takes its locks (the
+import lock and the lock of the project's answers of lib/answers_lock.py, the pack library's lock when the library is written, its own
+lock), plans again, applies exactly that plan and writes the audit line lead-state-import with the bundle's digest. Approvals, seals and
+acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); the gated
+and owner answers and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
+signers, the switch and the accepted marks of the marshal are written only where this seat holds the same file; the cut, intent and
+receipt records of the releases are archived as facts below $STATE/lead-state/imported/, where no release verb reads them. On a seat
+in use the answers are merged (this seat's value wins, the bundle adds what is missing), the links are merged, and a file of another
+class that differs is kept and named in the record. The steps run in order and each completed step is recorded in
+$STATE/lead-state/import-<digest>.json, so an interrupted import, planned and approved again, continues where it stopped and never
+redoes a step. repo.bundle is verified (git bundle verify), its heads compared with the manifest and fetched by exact refs into a
+namespace of its own (cleaned at the start and the end) with hooks off, no checkout, no filter, no submodule and only the file
+transport; then each ref is created, or moved forward when no work tree has it checked out, and never to a commit unrelated to the
+remote-tracking branch of the same name. Nothing of the bundle is executed, and no configuration, attribute, hook or alternate is taken
+from it. It ends with the report of what the new session believes and the check of qargi-session.
 
 migrate-check exits 1 while something would be lost by a move (an open or unverified run, a merge in conflict, a whole-suite run in
-progress, a release prepared, signed or past an attempted push), 0 otherwise.
+progress, a release prepared, signed or past an attempted push, a cut approved and not done, a work tree with uncommitted changes, a stash,
+a tag or another ref the remote does not hold, a stale remote-tracking ref, a remote that cannot be asked, a memory tier, backlog or
+gate ledger outside what a bundle carries), 0 otherwise; it lists what a bundle leaves out in either case.
 
 Exit status: 0 done, 1 refused or failed (a refusal prints the contract line of lib/refusals.json), 2 usage, 70 a defect.
 Run through lib/lead.sh; python3 -I, standard library only."""
-import argparse, fcntl, hashlib, importlib.util, json, os, re, socket, stat, subprocess, sys, time, pwd
+import argparse, contextlib, fcntl, hashlib, importlib.util, json, os, re, shlex, socket, stat, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
@@ -55,17 +72,20 @@ import refusal  # noqa: E402
 KIND = "qargi-lead-state"
 SCHEMA = 1
 FORMAT = "qargi.lead-state/1"
+VERB_IMPORT = "lead state import"
 ROOTS = ("QARGI_HOME", "REPO", "WORK")
 # The steps of an import, in order, with the rule each applies to what is already there. A file entry's class is the step that writes it.
-STEPS = (("repo", "fast-forward"), ("answers", "create"), ("library", "create"), ("marshal", "create"), ("records", "create"),
-         ("release", "create"), ("checks", "extend"), ("memory", "create"), ("handoff", "report"))
+STEPS = (("repo", "fast-forward"), ("answers", "merge"), ("library", "merge"), ("marshal", "withhold"), ("records", "create"),
+         ("release", "archive"), ("checks", "extend"), ("memory", "create"), ("handoff", "report"))
 STEP_NAMES = tuple(s for s, _ in STEPS)
 RULE = dict(STEPS)
 PROJECT_RE = re.compile(r"^[a-z][a-z0-9]{0,23}$")
 ID_RE = re.compile(r"^[A-Za-z0-9._@:+-]{1,128}$")
-FILE_MAX = 64 * 1024 * 1024          # a file larger than this is left out (and refused on import)
+SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+FILE_MAX = 64 * 1024 * 1024          # a file larger than this is left out (and refused on import); repo.bundle has no such limit
 MANIFEST_MAX = 16 * 1024 * 1024
 ENTRIES_MAX = 50000
+CHUNK = 1 << 20
 SKIP_SUFFIX = (".lock", ".tmp", ".run")      # lock files, temporary files and the run lock of an intent record are no state
 NEVER = (
     ("the instance id (state/marshal/instance.json)", "bound to the machine and the user, so a copy reads moved; the new seat makes its own"),
@@ -76,11 +96,41 @@ NEVER = (
     ("the handoff stamp and the env state (state/handoff/, state/env/)", "regenerated by the new seat; the conversation does not transfer"),
     ("the runs (their directories and the registry state/local-runs.jsonl)", "finished or verified before the move (qargi lead migrate-check)"),
 )
+# What a bundle does not carry although it is the seat's state, named under left_out when it exists (rel below QARGI_STATE or QARGI_CONF)
+NOT_CARRIED = (
+    ("state", "marshal/{P}.remote", "the stamp of this machine's last fetch of the marshal's refs: the new seat fetches again (qargi marshal enable empties its cache)"),
+    ("state", "ref-journal.jsonl", "the ref journal of this repository's rewrites (qargi ref): it names commits of this clone; the new seat journals its own"),
+    ("state", "suite-queue", "the queue of whole-suite runs of this machine"),
+    ("state", "capabilities", "the capability needs and decisions of this machine (qargi capability): move them by hand when they still matter"),
+    ("state", "research", "the research records and their cache (qargi discover research)"),
+    ("state", "scrub_ok", "the scrub marks of runs taken in on this machine"),
+    ("state", "runs", "the saved copies of runs (finished or verified before the move)"),
+    ("state", "providers", "the verification records of the provider packs (verified.json): bound to the sealed hash of this machine; qargi provider check records them again"),
+    ("state", "verify-env.json", "the approved declaration of verify.environment: the owner approves it again on the new seat"),
+    ("state", "definitions", "the cloud definitions read on this machine"),
+    ("config", "roles", "the role definitions of this machine: the new seat's install provides them"),
+    ("config", "methodologies", "the methodologies of this machine: the new seat's install provides them"),
+    ("config", "profiles", "the profiles of this machine (qargi export carries them)"),
+    ("config", "secret-scan", "the secret-scan allowlists: project data the owner keeps; copy them by hand"),
+    ("config", "check-record", "the check-record trust set and profiles of qargi gate: the owner sets them up again"),
+    ("config", "instances.json", "the instance registry of this machine (qargi export carries it)"),
+    ("config", "agents.json", "the agents of this machine"),
+)
 GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", "-c", "protocol.file.allow=always",
             "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false", "-c", "transfer.fsckObjects=true",
             "-c", "gc.auto=0", "-c", "maintenance.auto=false", '--no-replace-objects']
+GIT_ASK = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", '--no-replace-objects']     # git ls-remote: the remote's own transport
 GIT_DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
             "GIT_COMMON_DIR", "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_EXTERNAL_DIFF", "GIT_SSH", "GIT_SSH_COMMAND")
+IMPORT_NS = "refs/qargi-import/"
+# the answers that name a place: only these are held to the three roots (an absolute command line elsewhere is the project's own)
+PATH_KEYS = (("repo", "path"), ("memory", "tiers", "project", "path"), ("memory", "tiers", "shared", "path"), ("memory", "tiers", "system", "path"),
+             ("backlog", "file"), ("backlog", "archive"))
+PLACEHOLDER_RE = re.compile(r"\$\{(QARGI_HOME|REPO|WORK)\}")
+USERINFO_RE = re.compile(r"^([a-z][a-z0-9+.-]*://)[^/@\s]+@", re.I)
+SECRET_KEY = re.compile(r"token|secret|password|authorization|credential", re.I)      # the rule of lib/transfer.py scrub
+# git ls-remote of the project's remote: a bound on the question
+ASK_TIMEOUT = 60
 
 
 class Fail(Exception):
@@ -110,6 +160,17 @@ def iso(t=None):
 
 def sha256_bytes(b):
     return hashlib.sha256(b).hexdigest()
+
+
+def sha256_fd(fd):
+    """(sha256, length) of what the open file holds, read as a stream: a file of any length is hashed without being held in memory."""
+    h, n = hashlib.sha256(), 0
+    while True:
+        b = os.read(fd, CHUNK)
+        if not b:
+            return h.hexdigest(), n
+        h.update(b)
+        n += len(b)
 
 
 def tool_version():
@@ -146,6 +207,81 @@ def git(repo, *args, check=False, binary=False):
     return r.stdout if binary else r.stdout.decode(errors="replace")
 
 
+def ls_remote(repo, remote):
+    """{ref: sha} the remote advertises now (git ls-remote, the remote's own transport, no prompt, bounded), or None when it cannot be asked."""
+    if not remote or remote.startswith("-"):
+        return None
+    try:
+        r = subprocess.run(["git"] + GIT_ASK + ["-C", repo, "ls-remote", remote], capture_output=True, stdin=subprocess.DEVNULL, env=git_env(), timeout=ASK_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    out = {}
+    for ln in r.stdout.decode(errors="replace").splitlines():
+        parts = ln.split("\t")
+        if len(parts) == 2 and SHA_RE.match(parts[0]) and not parts[1].endswith("^{}"):
+            out[parts[1]] = parts[0]
+    return out
+
+
+def norm_url(u):
+    u = USERINFO_RE.sub(r"\1", (u or "").strip()).rstrip("/")
+    return u[:-4] if u.endswith(".git") else u
+
+
+def project_remote(repo, url):
+    """The remote of the project in repo: the one whose URL is the answer repo.url (user information and .git aside), else origin, else the only one."""
+    names = (git(repo, "remote") or "").split()
+    want = norm_url(url) if isinstance(url, str) else ""
+    if want:
+        for n in names:
+            u = git(repo, "config", '--get', "remote.%s.url" % n)
+            if u and norm_url(u.strip()) == want:
+                return n
+    if "origin" in names:
+        return "origin"
+    return names[0] if len(names) == 1 else None
+
+
+def present_commits(repo, shas):
+    """The ones of shas that name a commit (or a tag of one) this repository holds, sorted: one git cat-file --batch-check for all of them."""
+    shas = sorted(s for s in shas if SHA_RE.match(s))
+    if not shas:
+        return []
+    try:
+        r = subprocess.run(["git"] + GIT_SAFE + ["-C", repo, "cat-file", '--batch-check=%(objecttype)'], input=("".join(s + "^{commit}\n" for s in shas)).encode(),
+                           capture_output=True, env=git_env(), timeout=600)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if r.returncode != 0:
+        return []
+    kinds = r.stdout.decode(errors="replace").splitlines()
+    return [s for s, k in zip(shas, kinds) if k.strip() == "commit"] if len(kinds) == len(shas) else []
+
+
+def is_ancestor(repo, a, b):
+    return git(repo, "merge-base", '--is-ancestor', a, b) is not None
+
+
+def bundle_prerequisites(path):
+    """The prerequisite commits a git bundle names in its header (the lines that start with -), sorted."""
+    out = set()
+    with open(path, "rb") as f:
+        first = f.readline()
+        if not first.startswith(b"# v") or b"git bundle" not in first:
+            return []
+        for _ in range(1000000):
+            ln = f.readline()
+            if not ln or ln in (b"\n", b"\r\n"):
+                break
+            if ln.startswith(b"-"):
+                sha = ln[1:].split()[0].decode("ascii", "replace") if ln[1:].split() else ""
+                if SHA_RE.match(sha):
+                    out.add(sha)
+    return sorted(out)
+
+
 def refuse(code, pairs, verb, project=None):
     """Print the refusal CODE (lib/refusals.json) and raise Refused with its exit status. A literal refusal.refuse("CODE", ...) for each code (the catalogue's lint reads them)."""
     kw = {"verb": verb, "project": project}
@@ -167,6 +303,16 @@ def refuse(code, pairs, verb, project=None):
         raise Refused(refusal.refuse("lead-state-conflict", pairs, **kw))
     elif code == "lead-state-bundle-invalid":
         raise Refused(refusal.refuse("lead-state-bundle-invalid", pairs, **kw))
+    elif code == "lead-state-secret":
+        raise Refused(refusal.refuse("lead-state-secret", pairs, **kw))
+    elif code == "plan-missing":
+        raise Refused(refusal.refuse("plan-missing", pairs, **kw))
+    elif code == "plan-stale":
+        raise Refused(refusal.refuse("plan-stale", pairs, **kw))
+    elif code == "project-id-change":
+        raise Refused(refusal.refuse("project-id-change", pairs, **kw))
+    elif code == "project-id-taken":
+        raise Refused(refusal.refuse("project-id-taken", pairs, **kw))
     raise Defect("the refusal code %s is not one of this verb" % code)
 
 
@@ -183,6 +329,12 @@ def answers_of(conf, project):
 def repo_of(answers):
     r = (answers.get("repo") or {}).get("path") if isinstance(answers.get("repo"), dict) else ""
     return os.path.abspath(os.path.expanduser(r)) if isinstance(r, str) and r else ""
+
+
+def url_of(answers):
+    r = answers.get("repo") if isinstance(answers, dict) else None
+    u = r.get("url") if isinstance(r, dict) else None
+    return u if isinstance(u, str) else ""
 
 
 def toplevel(path):
@@ -206,14 +358,26 @@ def work_of(repo):
     return repo
 
 
+def load_lib(name):
+    m = sys.modules.get(name)
+    if m is None:
+        spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules[name] = m
+        spec.loader.exec_module(m)
+    return m
+
+
 def in_member_run(*where):
-    spec = importlib.util.spec_from_file_location("marshal_refs", os.path.join(HERE, "marshal_refs.py"))
-    R = sys.modules.get("marshal_refs")
-    if R is None:
-        R = importlib.util.module_from_spec(spec)
-        sys.modules["marshal_refs"] = R
-        spec.loader.exec_module(R)
+    R = load_lib("marshal_refs")
     return any(R.in_member_run(w) for w in (None, os.environ.get("PWD") or None) + tuple(w for w in where if w))
+
+
+def transfer(conf, state):
+    """lib/transfer.py, the rules of qargi import, reading this seat's configuration and state."""
+    T = load_lib("transfer")
+    T.CONF, T.STATE = os.path.abspath(conf), os.path.abspath(state)
+    return T
 
 
 def root_commit(repo, answers):
@@ -247,6 +411,72 @@ def checked(doc):
     return text
 
 
+# ---- JSON pointers (RFC 6901) into an answers file -------------------------------------------------------------------
+
+def ptr_part(k):
+    return str(k).replace("~", "~0").replace("/", "~1")
+
+
+def ptr_parts(ptr):
+    return [p.replace("~1", "/").replace("~0", "~") for p in ptr.split("/")[1:]]
+
+
+def ptr_walk(doc, ptr):
+    """(the container, the key) of the value the pointer names, or (None, None)."""
+    node, parts = doc, ptr_parts(ptr)
+    if not parts:
+        return None, None
+    for p in parts[:-1]:
+        if isinstance(node, dict) and p in node:
+            node = node[p]
+        elif isinstance(node, list) and p.isdigit() and int(p) < len(node):
+            node = node[int(p)]
+        else:
+            return None, None
+    last = parts[-1]
+    if isinstance(node, dict) and last in node:
+        return node, last
+    if isinstance(node, list) and last.isdigit() and int(last) < len(node):
+        return node, int(last)
+    return None, None
+
+
+def strings(obj, ptr=""):
+    """[(pointer, string)] of every string of obj, in document order."""
+    if isinstance(obj, dict):
+        return [x for k, v in obj.items() for x in strings(v, ptr + "/" + ptr_part(k))]
+    if isinstance(obj, list):
+        return [x for i, v in enumerate(obj) for x in strings(v, ptr + "/" + str(i))]
+    return [(ptr, obj)] if isinstance(obj, str) else []
+
+
+def path_key(ptr):
+    return tuple(ptr_parts(ptr)) in PATH_KEYS
+
+
+def get_in(doc, names):
+    node = doc
+    for n in names:
+        if not isinstance(node, dict) or n not in node:
+            return None
+        node = node[n]
+    return node
+
+
+def merge_keep(mine, theirs, ptr, added):
+    """mine with what theirs adds: a key mine lacks is taken from theirs (named in added as a pointer), an object both hold is merged the same way,
+    and every other value of mine stays as it is (this seat's answer wins)."""
+    out = dict(mine)
+    for k, v in theirs.items():
+        p = ptr + "/" + ptr_part(k)
+        if k not in mine:
+            out[k] = v
+            added.append(p)
+        elif isinstance(mine[k], dict) and isinstance(v, dict):
+            out[k] = merge_keep(mine[k], v, p, added)
+    return out
+
+
 # ---- the roots and the portable form of a path -----------------------------------------------------------------------
 
 class Roots:
@@ -269,6 +499,18 @@ class Roots:
                 if v and v != "/":
                     out.append((v.rstrip("/"), tok))
         return sorted(set(out), key=lambda x: -len(x[0]))
+
+    def tops(self):
+        """The directories a path answer may name on this side."""
+        return [d for d in (self.home, self.conf, self.state, self.repo, self.work) if d]
+
+    def inside(self, p):
+        return any(below(os.path.normpath(p), os.path.normpath(t)) or below(os.path.realpath(p), os.path.realpath(t)) for t in self.tops())
+
+    def expand(self, s):
+        """A string of an answer with the placeholders replaced by this side's roots."""
+        s = s.replace("${QARGI_HOME}/config", self.conf).replace("${QARGI_HOME}/state", self.state).replace("${QARGI_HOME}", self.home)
+        return s.replace("${REPO}", self.repo or "${REPO}").replace("${WORK}", self.work or self.repo or "${WORK}")
 
     def target(self, root, rel):
         """The absolute place of an entry on this side."""
@@ -308,37 +550,6 @@ def portable_text(s, tokens):
 ABS_TOKEN = re.compile(r"(?:^|(?<=[\s='\"(,;]))/(?!/)[^\s'\"`),;]*")
 
 
-def absolute_left(s):
-    """The absolute paths left in s once the roots are placeholders."""
-    return [m.group(0) for m in ABS_TOKEN.finditer(s) if len(m.group(0)) > 1]
-
-
-def portable_json(obj, tokens, where, found):
-    """obj with every root path of every string replaced by its placeholder; an absolute path that is left goes to found as (key path, path)."""
-    if isinstance(obj, dict):
-        return {k: portable_json(v, tokens, "%s.%s" % (where, k) if where else k, found) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [portable_json(v, tokens, "%s[%d]" % (where, i), found) for i, v in enumerate(obj)]
-    if isinstance(obj, str):
-        s = portable_text(obj, tokens)
-        for p in absolute_left(s):
-            found.append((where or "(top)", p))
-        return s
-    return obj
-
-
-def expand_json(obj, roots):
-    """The placeholders of an imported answer replaced by this side's roots."""
-    if isinstance(obj, dict):
-        return {k: expand_json(v, roots) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [expand_json(v, roots) for v in obj]
-    if isinstance(obj, str) and "${" in obj:
-        s = obj.replace("${QARGI_HOME}/config", roots.conf).replace("${QARGI_HOME}/state", roots.state).replace("${QARGI_HOME}", roots.home)
-        return s.replace("${REPO}", roots.repo or "${REPO}").replace("${WORK}", roots.work or roots.repo or "${WORK}")
-    return obj
-
-
 def json_bytes(obj):
     return (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode()
 
@@ -356,6 +567,13 @@ def bundle_path(cls, root, rel):
     return rel
 
 
+def pack_rule(rel):
+    """True when rel below config/packs/ is a published file of a pack: not the library's transaction, not a medium or a generator (lib/transfer.py)."""
+    T = load_lib("transfer")
+    sub = rel[len("config/packs/"):]
+    return bool(sub) and not T.pack_internal(sub) and not T.pack_seed_only(sub)
+
+
 def allowed(cls, root, rel, project):
     """True when the class may write rel below root: the closed list of places an import writes, so a bundle cannot name another."""
     if cls == "repo":
@@ -370,9 +588,11 @@ def allowed(cls, root, rel, project):
         "records": [r"state/features/%s-[^/]+\.json" % P],
         "release": [r"state/release/%s-[^/]+" % P, r"state/finish-intent/%s-[^/]+\.json" % P],
         "checks": [r"state/history/%s\.jsonl" % P, r"state/check-records/check-record-1/.+"],
-        "memory": [r"memory/.+"],
+        "memory": [r"memory/[^.][^/]*(/[^./][^/]*)*"],
     }.get(cls, [])
     if not any(re.fullmatch(r, rel) for r in rules):
+        return False
+    if cls == "library" and not pack_rule(rel):
         return False
     parts = rel.split("/")
     if parts[0] in ("config", "state") and "credentials" in parts[1:2]:
@@ -384,6 +604,17 @@ def safe_rel(rel):
     """A relative path of plain components: no leading slash, no empty, `.` or `..` component, no control character, no backslash."""
     return (isinstance(rel, str) and 0 < len(rel) <= 4096 and not rel.startswith("/") and "\\" not in rel
             and not re.search(r"[\x00-\x1f\x7f]", rel) and all(p not in ("", ".", "..") for p in rel.split("/")))
+
+
+def not_carried(conf, state, project):
+    """[(what, why)] of the seat's state a bundle does not carry, for what exists here."""
+    out = []
+    for top, rel, why in NOT_CARRIED:
+        rel = rel.replace("{P}", project)
+        p = os.path.join(conf if top == "config" else state, rel)
+        if os.path.lexists(p):
+            out.append(("%s/%s" % (top, rel), why))
+    return out
 
 
 class Export:
@@ -398,15 +629,17 @@ class Export:
             raise Fail("the repository of %s (%s) is not a git work tree on this host: nothing to export" % (a.project, self.repo or "no repo.path"))
         self.roots = Roots(a.conf, a.state, self.repo, work_of(self.repo))
         self.tokens = self.roots.tokens()
-        self.entries = []        # [(cls, root, rel, bytes)]
+        self.entries = []        # [(cls, root, rel, bytes, mode)]
         self.left = []           # [{what, why}]
-        self.refs = []
+        self.placeholders = []   # [{path, pointer}]
+        self.remote = None
 
     # -- collecting
     def left_out(self, what, why):
         self.left.append({"what": clean(what)[:300], "why": why})
 
     def read_file(self, path, shown):
+        """(bytes, executable) of a regular file, or None (a link, a special file, one too large: left out and named)."""
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError as e:
@@ -423,16 +656,18 @@ class Export:
             if st.st_size > FILE_MAX:
                 self.left_out(shown, "larger than %d bytes" % FILE_MAX)
                 return None
-            return f.read(FILE_MAX + 1)
+            return f.read(FILE_MAX + 1), bool(st.st_mode & 0o100)
 
     def add(self, cls, rel, src, data=None):
         if not allowed(cls, "QARGI_HOME", rel, self.a.project):
             return
+        exe = False
         if data is None:
-            data = self.read_file(src, rel)
-            if data is None:
+            got = self.read_file(src, rel)
+            if got is None:
                 return
-        self.entries.append((cls, "QARGI_HOME", rel, data))
+            data, exe = got
+        self.entries.append((cls, "QARGI_HOME", rel, data, "0700" if exe and cls == "library" else "0600"))
 
     def add_tree(self, cls, top, rel_top, skip=None):
         """Every regular file below top (rel_top/...); a link (file or directory) and a special file are left out and named."""
@@ -445,42 +680,94 @@ class Export:
             for n in sorted(dirs):
                 if os.path.islink(os.path.join(d, n)):
                     self.left_out(os.path.join(rel_top, os.path.relpath(os.path.join(d, n), top)), "a symbolic link: never copied")
-            dirs[:] = sorted(n for n in dirs if not os.path.islink(os.path.join(d, n)))
+            dirs[:] = sorted(n for n in dirs if not os.path.islink(os.path.join(d, n)) and not (skip and skip(os.path.join(d, n), True)))
             for n in sorted(files):
-                if n.endswith(SKIP_SUFFIX) or (skip and skip(n)):
-                    continue
                 p = os.path.join(d, n)
+                if n.endswith(SKIP_SUFFIX) or (skip and skip(p, False)):
+                    continue
                 self.add(cls, os.path.join(rel_top, os.path.relpath(p, top)), p)
                 if len(self.entries) > ENTRIES_MAX:
                     raise Fail("more than %d files to export: the bundle is not made" % ENTRIES_MAX)
 
-    def portable(self, cls, rel, src, verb_label):
-        """A JSON file of configuration (the answers, the marshal switch) in its portable form; an absolute path outside the roots is refused."""
-        data = self.read_file(src, rel)
-        if data is None:
+    def unportable(self, key, path):
+        refuse("lead-state-unportable", [("verb", self.verb), ("answer", clean(key)[:200] or "(top)"), ("path", clean(path)[:200] or "?")], self.verb, self.a.project)
+
+    def machine_path(self, s):
+        """A path of this machine (a root, the home directory, the tool) left in s, or None."""
+        return machine_strings([s.encode()], self.roots, self.tokens)
+
+    def portable_answers(self, rel, src, path_rule):
+        """A JSON file of configuration (the answers, the marshal switch) in its portable form. With path_rule (the answers): the seat marker, the push
+        grant, a value whose key names a secret and the user information of a URL are taken out (named under left_out); a path answer is stated
+        against the roots and refused when it names an absolute path outside them; any other answer gets a placeholder where it names a root,
+        recorded in `placeholders`, and is refused while it still names a path of this machine (the home directory, the tool)."""
+        got = self.read_file(src, rel)
+        if got is None:
             return
         try:
-            obj = json.loads(data)
+            obj = json.loads(got[0])
         except ValueError:
             self.left_out(rel, "not JSON")
             return
-        found = []
-        obj = portable_json(obj, self.tokens, "", found)
-        if found:
-            key, path = found[0]
-            refuse("lead-state-unportable", [("verb", self.verb), ("answer", clean(key)[:200] or "(top)"), ("path", clean(path)[:200])], self.verb, self.a.project)
+        bpath = bundle_path("answers", "QARGI_HOME", rel)
+        if path_rule and isinstance(obj, dict):
+            m = obj.get("marshal")
+            if isinstance(m, dict) and "seat" in m:
+                del m["seat"]
+                self.left_out("the answer marshal.seat (the seat marker)", "only the broker writes it (lead-seat R16): the new seat has its own, and an import never carries one")
+            lead = obj.get("lead")
+            if isinstance(lead, dict) and "push" in lead:
+                del lead["push"]
+                self.left_out("the answer lead.push (the push grant: its credential file and vault)", "a managed lead holds no push key and no hosting token (lead-seat R101): the new seat's grant is issued again (qargi lead grant)")
+            for ptr in drop_secret_keys(obj):
+                self.left_out("the answer %s" % ptr, "its key names a secret (token, secret, password, authorization, credential): its value is never copied")
+            for ptr in strip_userinfo(obj):
+                self.left_out("the user information of the URL %s" % ptr, "a URL's user information can hold a credential: the bundle has the URL without it")
+        for ptr, s in strings(obj):
+            node, key = ptr_walk(obj, ptr)
+            if path_rule and path_key(ptr):
+                v = os.path.expanduser(s) if s.startswith("~") else s
+                if not os.path.isabs(v):
+                    continue                                    # a path relative to the repository travels as it is
+                pv = portable_text(os.path.normpath(v), self.tokens)
+                if not PLACEHOLDER_RE.match(pv):
+                    self.unportable(ptr, v)
+                node[key] = pv
+                self.placeholders.append({"path": bpath, "pointer": ptr})
+                continue
+            ns = portable_text(s, self.tokens)
+            if ns != s:
+                if PLACEHOLDER_RE.search(s):
+                    self.unportable(ptr, PLACEHOLDER_RE.search(s).group(0))       # a literal placeholder beside a root: an import could not tell them apart
+                node[key] = ns
+                self.placeholders.append({"path": bpath, "pointer": ptr})
+            leak = self.machine_path(ns)
+            if leak:
+                self.unportable(ptr, leak)
+        cls = "answers" if path_rule else "marshal"
         self.add(cls, rel, src, json_bytes(obj))
 
     def collect(self):
         P, conf, state = self.a.project, self.roots.conf, self.roots.state
-        self.portable("answers", "config/projects/%s.json" % P, os.path.join(conf, "projects", P + ".json"), "answers")
-        self.add_tree("library", os.path.join(conf, "packs"), "config/packs")
+        self.portable_answers("config/projects/%s.json" % P, os.path.join(conf, "projects", P + ".json"), True)
+        T = load_lib("transfer")
+        pk = os.path.join(conf, "packs")
+
+        def pack_skip(p, is_dir):
+            sub = os.path.relpath(p, pk)
+            if T.pack_seed_only(sub):
+                if sub in T.SEED_ONLY and is_dir:
+                    for n in sorted(os.listdir(p)):
+                        self.left_out("config/packs/%s/%s" % (sub, n), "a medium or a generator enters a library only through qargi packs seed")
+                return True
+            return T.pack_internal(sub)
+        self.add_tree("library", pk, "config/packs", pack_skip)
         signers = os.path.join(state, "marshal", P + ".signers")
         if os.path.lexists(signers):
             self.add("marshal", "state/marshal/%s.signers" % P, signers)
         switch = os.path.join(state, "marshal", P + ".enabled")
         if os.path.lexists(switch):
-            self.portable("marshal", "state/marshal/%s.enabled" % P, switch, "switch")
+            self.portable_answers("state/marshal/%s.enabled" % P, switch, False)
         marks = os.path.join(state, "features", ".accepted-r2-%s.json" % P)
         if os.path.lexists(marks):
             self.add("marshal", "state/features/.accepted-r2-%s.json" % P, marks)
@@ -498,16 +785,23 @@ class Export:
             self.add("checks", "state/history/%s.jsonl" % P, hist)
         ledger = os.environ.get("GATE_LEDGER")
         if ledger and os.path.abspath(ledger) != os.path.join(state, "check-records"):
-            self.left_out("the ledger of qargi gate named by GATE_LEDGER", "outside the state directory: copy it with the ledger's own means")
+            self.left_out("the ledger of qargi gate named by GATE_LEDGER", "outside the state directory: copy it with the ledger's own means (qargi lead migrate-check names it)")
         else:
             self.add_tree("checks", os.path.join(state, "check-records", "check-record-1"), "state/check-records/check-record-1")
         self.memory()
+        for what, why in not_carried(conf, state, P):
+            self.left_out(what, why)
+        self.left_out("the paths, host and user names in the records", "the records, the history and the ledger are copied byte for byte as facts (a signed record must still verify): "
+                      "they may name paths, the host and the user of the seat that made them")
         self.audit = None
         audit = os.path.join(state, "audit.log")
         try:
-            with open(audit, "rb") as f:
-                b = f.read()
-            self.audit = {"sha256": sha256_bytes(b), "bytes": len(b)}
+            fd = os.open(audit, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                digest, n = sha256_fd(fd)
+            finally:
+                os.close(fd)
+            self.audit = {"sha256": digest, "bytes": n}
         except OSError:
             pass
 
@@ -520,6 +814,12 @@ class Export:
         except Exception:                      # noqa: BLE001  (an answer the tiers module refuses is said, not fatal)
             rows = []
             self.left_out("the memory tiers", "the answers memory.tiers cannot be read")
+
+        def dot(p, is_dir):
+            if os.path.basename(p).startswith("."):
+                self.left_out(os.path.relpath(p, self.roots.home), "a dot file or directory of a memory tier: never copied")
+                return True
+            return False
         for t in rows:
             if t.get("kind") != "dir" or t.get("tier") == "repo":
                 continue
@@ -528,35 +828,44 @@ class Export:
                 continue
             loc = os.path.abspath(os.path.expanduser(loc))
             if not below(loc, base):
-                self.left_out("the %s memory tier" % t.get("tier"), "outside QARGI_HOME/memory: copy it with the store's own means")
+                self.left_out("the %s memory tier" % t.get("tier"), "outside QARGI_HOME/memory: copy it with the store's own means (qargi lead migrate-check names it)")
                 continue
-            self.add_tree("memory", loc, os.path.relpath(loc, self.roots.home))
+            self.add_tree("memory", loc, os.path.relpath(loc, self.roots.home), dot)
         bl = (self.answers.get("backlog") or {}).get("file") if isinstance(self.answers.get("backlog"), dict) else None
         if isinstance(bl, str) and bl:
             p = os.path.abspath(os.path.expanduser(bl))
             if below(p, base):
                 self.add("memory", os.path.relpath(p, self.roots.home), p)
-            elif not below(p, self.roots.repo):
-                self.left_out("the backlog file", "outside QARGI_HOME/memory and the repository: copy it by hand")
+            elif os.path.isabs(os.path.expanduser(bl)) and not below(p, self.roots.repo):
+                self.left_out("the backlog file", "outside QARGI_HOME/memory and the repository: copy it by hand (qargi lead migrate-check names it)")
 
     def repo_refs(self):
-        """[(ref, sha)] of the local branches and pending release refs that no remote-tracking ref holds by the same name at the same commit."""
-        out = git(self.repo, "for-each-ref", '--format=%(refname) %(objectname)', "refs/heads/", "refs/qargi/pending/", "refs/remotes/") or ""
-        remote = {}
+        """[(ref, sha)] of the local branches and pending release refs that the project's remote does not hold by the same name at the same commit,
+        and the commits the bundle may take for granted: the tips the remote advertises now (git ls-remote), else, when it cannot be asked, its
+        remote-tracking refs (said under left_out)."""
+        self.remote_name = project_remote(self.repo, url_of(self.answers))
+        tips = ls_remote(self.repo, self.remote_name)
+        self.verified = tips is not None
+        if tips is None:
+            held = {}
+            out = git(self.repo, "for-each-ref", '--format=%(refname) %(objectname)', "refs/remotes/%s/" % self.remote_name) if self.remote_name else ""
+            for ln in (out or "").splitlines():
+                parts = ln.split()
+                if len(parts) == 2 and not parts[0].endswith("/HEAD"):
+                    held["refs/heads/" + parts[0][len("refs/remotes/%s/" % self.remote_name):]] = parts[1]
+            self.left_out("the check of the bundle's prerequisites against the remote",
+                          "the remote %s could not be asked (git ls-remote failed): the bundle takes for granted the commits of its remote-tracking refs, "
+                          "which may be stale" % (self.remote_name or "(none)"))
+        else:
+            held = {r: s for r, s in tips.items() if r.startswith("refs/heads/")}
+        self.exclude = present_commits(self.repo, set((tips or held).values()))
+        out = git(self.repo, "for-each-ref", '--format=%(refname) %(objectname)', "refs/heads/", "refs/qargi/pending/") or ""
         mine = []
         for ln in out.splitlines():
             parts = ln.split()
-            if len(parts) != 2:
-                continue
-            ref, sha = parts
-            if ref.startswith("refs/remotes/"):
-                rest = ref.split("/", 3)
-                if len(rest) == 4:
-                    remote.setdefault(rest[3], set()).add(sha)
-            else:
-                mine.append((ref, sha))
-        return [(ref, sha) for ref, sha in mine
-                if not (ref.startswith("refs/heads/") and sha in remote.get(ref[len("refs/heads/"):], set()))]
+            if len(parts) == 2:
+                mine.append((parts[0], parts[1]))
+        return [(ref, sha) for ref, sha in mine if held.get(ref) != sha]
 
     # -- the handoff note
     def handoff(self):
@@ -579,7 +888,7 @@ class Export:
     # -- the bundle
     def out_refusal(self, out):
         """Why DIR may not take the bundle (an enum word), or None."""
-        if in_member_run(os.path.dirname(os.path.abspath(out)) or ".", self.repo):
+        if in_member_run(os.path.dirname(os.path.abspath(out)) or ".", self.repo, self.a.state, self.a.conf):
             refuse("lead-state-member-run", [("verb", self.verb)], self.verb, self.a.project)
         real = os.path.realpath(out)
         if os.path.islink(out):
@@ -604,6 +913,16 @@ class Export:
             return "inside-repository"
         return None
 
+    def secret_scan(self, out):
+        """The secret scan of the files written so far (everything but repo.bundle and the manifest) with an empty allowlist: a finding, or a scan
+        that did not run, refuses the export. The verdict line names rule, file and line, never the secret."""
+        S = load_lib("secret_scan")
+        res = S.scan(out, tree=out, allow_path=os.devnull)
+        if res.ok:
+            return
+        print("qargi: the secret scan of the bundle: %s" % clean(res.line()), file=sys.stderr)
+        refuse("lead-state-secret", [("verb", self.verb), ("why", "finding" if res.findings else "not-run")], self.verb, self.a.project)
+
     def run(self):
         out = self.a.out
         why = self.out_refusal(out)
@@ -620,27 +939,36 @@ class Export:
             if made_dir:
                 os.mkdir(out, 0o700)
             files = []
-            for cls, rtn, rel, data in sorted(self.entries, key=lambda e: bundle_path(e[0], e[1], e[2])):
+            for cls, rtn, rel, data, mode in sorted(self.entries, key=lambda e: bundle_path(e[0], e[1], e[2])):
                 path = bundle_path(cls, rtn, rel)
                 write_new(out, path, data, written)
-                files.append({"path": path, "sha256": sha256_bytes(data), "bytes": len(data), "class": cls, "root": rtn, "rel": rel})
+                entry = {"path": path, "sha256": sha256_bytes(data), "bytes": len(data), "class": cls, "root": rtn, "rel": rel}
+                if cls == "library":
+                    entry["mode"] = mode
+                files.append(entry)
             for name, data in (("handoff.json", hj), ("handoff.md", hm)):
                 write_new(out, name, data, written)
                 files.append({"path": name, "sha256": sha256_bytes(data), "bytes": len(data), "class": "handoff", "root": None, "rel": None})
+            self.secret_scan(out)
             refs = self.repo_refs()
-            bundled = set()
+            bundled, prereq = set(), []
             if refs:
                 bpath = os.path.join(out, "repo.bundle")
                 written.append(bpath)
-                r = subprocess.run(["git"] + GIT_SAFE + ["-C", self.repo, "bundle", "create", bpath] + [r for r, _ in refs] + ['--not', '--remotes'],
+                r = subprocess.run(["git"] + GIT_SAFE + ["-C", self.repo, "bundle", "create", bpath] + [r for r, _ in refs]
+                                   + (['--not'] + self.exclude if self.exclude else []),
                                    capture_output=True, stdin=subprocess.DEVNULL, env=git_env(), timeout=3600)
                 if r.returncode == 0 and os.path.isfile(bpath):
                     os.chmod(bpath, 0o600)
                     heads = git(self.repo, "bundle", "list-heads", bpath, check=True)
                     bundled = {ln.split()[1] for ln in heads.splitlines() if len(ln.split()) == 2}
-                    with open(bpath, "rb") as f:
-                        data = f.read()
-                    files.append({"path": "repo.bundle", "sha256": sha256_bytes(data), "bytes": len(data), "class": "repo", "root": "REPO", "rel": ""})
+                    prereq = bundle_prerequisites(bpath)
+                    fd = os.open(bpath, os.O_RDONLY | os.O_NOFOLLOW)
+                    try:
+                        digest, n = sha256_fd(fd)
+                    finally:
+                        os.close(fd)
+                    files.append({"path": "repo.bundle", "sha256": digest, "bytes": n, "class": "repo", "root": "REPO", "rel": ""})
                 elif b"empty bundle" in r.stderr:
                     written.remove(bpath)          # every commit is one the remote holds: no bundle, the refs are made from those commits
                 else:
@@ -652,10 +980,13 @@ class Export:
             doc = {"schema": SCHEMA, "kind": KIND, "format": FORMAT, "project": self.a.project, "root_commit": root,
                    "source": source_of(self.a.state), "tool_version": tool_version(), "created": iso(), "roots": list(ROOTS),
                    "files": files, "refs": [{"ref": r, "sha": s, "bundled": r in bundled} for r, s in refs],
+                   "remote": {"name": self.remote_name if self.remote_name and ID_RE.match(self.remote_name) else None,
+                              "verified": self.verified, "prerequisites": prereq},
+                   "placeholders": self.placeholders,
                    "audit": self.audit, "not_copied": [{"what": w, "why": y} for w, y in NEVER], "left_out": self.left,
                    "steps": [{"name": n, "rule": RULE[n], "files": counts[n] if n != "repo" else len(refs), "done": False, "at": None} for n in STEP_NAMES]}
             text = checked(doc)
-            leak = machine_strings([text.encode(), hj, hm] + [d for c, _, rel, d in self.entries if c == "answers" or rel.endswith(".enabled")],
+            leak = machine_strings([text.encode(), hj, hm] + [d for c, _, rel, d, _ in self.entries if c == "answers" or rel.endswith(".enabled")],
                                    self.roots, self.tokens)
             if leak:
                 raise Defect("the bundle would hold a path of this machine (%s): nothing is written" % leak)
@@ -668,7 +999,40 @@ class Export:
                     pass
             prune(out, made_dir)
             raise
+        if not self.verified:
+            print("qargi: note: the remote %s could not be asked: the bundle takes for granted the commits of its remote-tracking refs (manifest left_out)"
+                  % (self.remote_name or "(none)"), file=sys.stderr)
         return doc
+
+
+def drop_secret_keys(obj, ptr=""):
+    """Removes, in place, every value whose key names a secret (lib/transfer.py SECRET_KEY: a name is kept by nobody, a value never travels) that
+    is a non-empty plain value; returns their pointers."""
+    out = []
+    if isinstance(obj, dict):
+        for k in list(obj):
+            p = ptr + "/" + ptr_part(k)
+            v = obj[k]
+            if SECRET_KEY.search(k) and v not in (None, "", False, [], {}) and not isinstance(v, (dict, list)):
+                del obj[k]
+                out.append(p)
+            else:
+                out += drop_secret_keys(v, p)
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            out += drop_secret_keys(v, ptr + "/" + str(i))
+    return out
+
+
+def strip_userinfo(obj):
+    """Takes the user information out of every URL of obj, in place; returns their pointers."""
+    out = []
+    for ptr, s in strings(obj):
+        if USERINFO_RE.match(s):
+            node, key = ptr_walk(obj, ptr)
+            node[key] = USERINFO_RE.sub(r"\1", s)
+            out.append(ptr)
+    return out
 
 
 def write_new(top, rel, data, written):
@@ -748,17 +1112,28 @@ def source_of(state):
 
 # ---- import ----------------------------------------------------------------------------------------------------------
 
+class Item:
+    """What an import does with one file entry: the target, the bytes and mode it writes, the action (write, same, merge, extend, kept,
+    withheld) and, for a history, the lines it adds."""
+    def __init__(self, f, target, want=b"", action="write", mode=0o600, lines=None, why=""):
+        self.f, self.target, self.want, self.action, self.mode, self.lines, self.why = f, target, want, action, mode, lines, why
+
+
 class Import:
     def __init__(self, a):
         self.a = a
-        self.verb = "lead state import"
+        self.verb = VERB_IMPORT
         self.dir = os.path.abspath(a.dir)
+        self.project = None
 
     def bad_manifest(self, why):
         refuse("lead-state-manifest-invalid", [("verb", self.verb), ("why", why)], self.verb)
 
     def entry_refused(self, path, why):
         refuse("lead-state-entry-refused", [("verb", self.verb), ("path", clean(path)[:200] or "?"), ("why", why)], self.verb, self.project)
+
+    def conflict(self, what):
+        refuse("lead-state-conflict", [("verb", self.verb), ("path", clean(what)[:200] or "?")], self.verb, self.project)
 
     def read_manifest(self):
         if os.path.islink(self.dir) or not os.path.isdir(self.dir):
@@ -783,6 +1158,8 @@ class Import:
         self.raw, self.doc = raw, json.loads(text)
         self.digest = sha256_bytes(raw)
         d = self.doc
+        if "import" in d or "plan" in d or "token" in d:
+            self.bad_manifest("kind")                 # the record of an import, or a manifest carrying a plan, is no bundle's manifest
         self.project = d["project"]
         if [s["name"] for s in d["steps"]] != list(STEP_NAMES) or any(s["rule"] != RULE[s["name"]] for s in d["steps"]):
             self.bad_manifest("steps")
@@ -803,6 +1180,8 @@ class Import:
             if f["root"] is None or f["rel"] is None or not allowed(f["class"], f["root"], f["rel"], self.project) \
                     or bundle_path(f["class"], f["root"], f["rel"]) != p:
                 self.entry_refused(p, "outside-class")
+            if f.get("mode") == "0700" and f["class"] != "library":
+                self.entry_refused(p, "outside-class")   # only a pack's file carries the executable bit
         counts = {n: 0 for n in STEP_NAMES}
         for f in d["files"]:
             counts[f["class"]] += 1
@@ -819,6 +1198,11 @@ class Import:
             if not (r["ref"].startswith("refs/heads/") or r["ref"].startswith("refs/qargi/pending/")) \
                     or subprocess.run(["git", "check-ref-format", r["ref"]], capture_output=True, env=git_env()).returncode != 0:
                 self.entry_refused(r["ref"], "ref")
+        by_path = {f["path"]: f for f in d["files"]}
+        for x in d.get("placeholders") or []:
+            f = by_path.get(x["path"])
+            if f is None or not (f["class"] == "answers" or (f["class"] == "marshal" and f["rel"].endswith(".enabled"))):
+                self.bad_manifest("placeholders")
 
     def verify_files(self):
         """Every file of the directory is listed, a regular file and no link, with the length and the sha256 the manifest says."""
@@ -840,7 +1224,8 @@ class Import:
             self.content(f)
 
     def content(self, f):
-        """The bytes of a listed file, checked against its length and sha256 (read without following a link)."""
+        """The bytes of a listed file, checked against its length and sha256 (read without following a link). repo.bundle is hashed as a stream
+        and not held: None."""
         p = os.path.join(self.dir, f["path"])
         try:
             fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -849,8 +1234,13 @@ class Import:
         with os.fdopen(fd, "rb") as fh:
             if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
                 self.entry_refused(f["path"], "not-a-file")
-            data = fh.read(FILE_MAX + 1)
-        if len(data) != f["bytes"] or sha256_bytes(data) != f["sha256"]:
+            if f["class"] == "repo":
+                digest, n = sha256_fd(fh.fileno())
+                data = None
+            else:
+                data = fh.read(FILE_MAX + 1)
+                digest, n = sha256_bytes(data), len(data)
+        if n != f["bytes"] or digest != f["sha256"]:
             refuse("lead-state-digest-mismatch", [("verb", self.verb), ("path", clean(f["path"])[:200])], self.verb, self.project)
         return data
 
@@ -873,13 +1263,13 @@ class Import:
         if not kind or kind.strip() != "commit" or not parents or len(parents.split()) != 1:
             refuse("lead-state-project-mismatch", [("verb", self.verb), ("why", "root-commit")], self.verb, self.project)
         self.repo = toplevel(repo)
+        if in_member_run(self.repo):
+            refuse("lead-state-member-run", [("verb", self.verb)], self.verb, self.project)
         self.roots = Roots(self.a.conf, self.a.state, self.repo, work_of(self.repo))
 
     # -- targets and what is there
-    def target(self, f):
-        """The absolute target of a file entry, checked: below its base, no link on the way."""
-        base = self.roots.base_of(f["root"], f["rel"])
-        t = self.roots.target(f["root"], f["rel"])
+    def checked_target(self, f, t, base):
+        """t, once it is below base with no link on the way and no file of another kind there."""
         if not below(os.path.normpath(t), os.path.normpath(base)):
             self.entry_refused(f["path"], "outside-class")
         p = os.path.normpath(t)
@@ -893,37 +1283,253 @@ class Import:
             self.entry_refused(f["path"], "not-a-file")
         return t
 
-    def wanted(self, f, data):
-        """The bytes an entry writes: an answer or a marshal switch with the placeholders replaced by this side's roots, every other file as it is."""
-        if f["class"] == "answers" or (f["class"] == "marshal" and f["rel"].endswith(".enabled")):
-            try:
-                return json_bytes(expand_json(json.loads(data), self.roots))
-            except ValueError:
-                self.entry_refused(f["path"], "not-json")
-        return data
+    def target(self, f):
+        """The absolute target of a file entry, checked: below its base, no link on the way."""
+        return self.checked_target(f, self.roots.target(f["root"], f["rel"]), self.roots.base_of(f["root"], f["rel"]))
 
-    def plan_file(self, f, data):
-        """'write', 'same', 'extend', or a refusal (lead-state-conflict) naming the target."""
-        t = self.target(f)
-        want = self.wanted(f, data)
-        if not os.path.lexists(t):
-            return t, want, "write"
-        with open(t, "rb") as fh:
-            have = fh.read()
+    def archive_dir(self):
+        return os.path.join(self.roots.state, "lead-state", "imported", self.digest[:16])
+
+    def archive_target(self, f):
+        """Where a record of the releases goes: below the import's own archive, where no release verb reads it."""
+        return self.checked_target(f, os.path.join(self.archive_dir(), f["rel"][len("state/"):]), self.roots.state)
+
+    def expanded(self, f, data):
+        """The JSON object of an answers or switch file with the placeholders the manifest names replaced by this side's roots; a placeholder
+        anywhere else stays as it is written."""
+        try:
+            obj = json.loads(data)
+        except ValueError:
+            self.entry_refused(f["path"], "not-json")
+        if not isinstance(obj, dict):
+            self.entry_refused(f["path"], "not-json")
+        for x in self.doc.get("placeholders") or []:
+            if x["path"] != f["path"]:
+                continue
+            node, key = ptr_walk(obj, x["pointer"])
+            if node is not None and isinstance(node[key], str):
+                node[key] = self.roots.expand(node[key])
+        return obj
+
+    def have(self, t):
+        try:
+            fd = os.open(t, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            self.conflict(t)
+        with os.fdopen(fd, "rb") as fh:
+            return fh.read(FILE_MAX + 1)
+
+    def create_item(self, f, t, want, mode=0o600):
+        """write where nothing is, same where the same bytes are, kept where this seat's file differs (named in the record)."""
+        have = self.have(t)
+        if have is None:
+            return Item(f, t, want, "write", mode)
         if have == want:
-            return t, want, "same"
-        if f["class"] in ("answers",) or (f["class"] == "marshal" and f["rel"].endswith(".enabled")):
-            try:
-                if json.loads(have) == json.loads(want):
-                    return t, want, "same"
-            except ValueError:
-                pass
-        if RULE[f["class"]] == "extend" and f["rel"].endswith(".jsonl") and want.startswith(have):
-            return t, want, "extend"
-        refuse("lead-state-conflict", [("verb", self.verb), ("path", clean(t)[:200])], self.verb, self.project)
+            return Item(f, t, want, "same", mode)
+        return Item(f, t, want, "kept", mode, why="this seat's file differs: kept, never written over")
 
-    def plan_refs(self):
-        """[(ref, sha, old or None, action)] with action create, same or forward; a ref that moved elsewhere, or is checked out, is refused."""
+    # -- the plan: what each entry does, decided on what this seat holds now
+    def plan_answers(self, f, data, T):
+        P = self.project
+        t = self.target(f)
+        doc = self.expanded(f, data)
+        lines = []
+        m = doc.get("marshal")
+        had_seat = isinstance(m, dict) and "seat" in m
+        if had_seat:
+            del m["seat"]                                   # the seat marker never comes from a bundle (lead-seat R16)
+        for names in PATH_KEYS:
+            v = get_in(doc, names)
+            if not isinstance(v, str) or names == ("repo", "path"):
+                continue
+            p = os.path.expanduser(v) if v.startswith("~") else v
+            if os.path.isabs(p) and not self.roots.inside(p):
+                self.entry_refused("%s: %s" % (f["path"], ".".join(names)), "answer-path")
+        rt = get_in(doc, ("memory", "tiers", "repo", "path"))
+        if isinstance(rt, str) and (rt.startswith(("/", "~")) or ".." in rt.split("/")):
+            self.entry_refused("%s: memory.tiers.repo.path" % f["path"], "answer-path")
+        if not isinstance(doc.get("repo"), dict):
+            doc["repo"] = {}
+        doc["repo"]["path"] = self.repo                     # the answers name the repository the refs go into, never another
+        stored = answers_of(self.a.conf, P)
+        if stored is None and os.path.lexists(t):
+            self.conflict(t)                                # a stored answers file that is no JSON object: the owner looks at it first
+        key = "config/projects/%s.json" % P
+        _, refused = T.check_ids({key: (json_bytes(doc), P)}, ["config"], [P])     # the bundle's own id, before the seat's values are kept
+        if refused:
+            code, pairs, proj = refused
+            refuse(code, pairs, self.verb, proj)
+        added = []
+        if stored is not None:
+            sp = repo_of(stored)
+            if sp and os.path.realpath(sp) != os.path.realpath(self.repo):
+                self.conflict("%s: repo.path" % t)
+            merged = merge_keep(stored, doc, "", added)
+        else:
+            merged = doc
+        arch = {key: (json_bytes(merged), P)}
+        hits = T.gate_answers(arch)
+        gated = json.loads(arch[key][0])
+        held_m = stored.get("marshal") if isinstance(stored, dict) and isinstance(stored.get("marshal"), dict) else {}
+        T._held_exact(gated, ["marshal", "seat"], held_m)
+        ids, refused = T.check_ids({key: (json_bytes(gated), P)}, ["config"], [P])
+        if refused:
+            code, pairs, proj = refused
+            refuse(code, pairs, self.verb, proj)
+        if ids:
+            gated = json.loads(ids[key][0])
+        want = json_bytes(gated)
+        if stored is None:
+            act = "write"
+        elif json.loads(json_bytes(stored)) == gated:
+            act = "same"
+        else:
+            act = "merge"
+        self.effective = gated
+        for _, keys in hits:
+            for k in keys:
+                lines.append("  held: %s (%s): this seat's value stays, the bundle's is not taken" % (k, held_why(k, T)))
+        if had_seat:
+            lines.append("  held: marshal.seat (the seat marker: only the broker writes it; the bundle's is not taken)")
+        if added:
+            lines.append("  adds the answers this seat lacks: %s" % ", ".join(a.lstrip("/").replace("/", ".") for a in added[:20])
+                         + (" and %d more" % (len(added) - 20) if len(added) > 20 else ""))
+        return Item(f, t, want, act), ["  %s: %s; repo.path: %s" % (rel_shown(f), act, self.repo)] + lines
+
+    def plan_library(self, entries, T):
+        """The library's entries with the rules of qargi import: no transaction file, no medium or generator, origins marked restored, approvals and
+        seals withheld unless this seat holds the same, acceptances withheld unless held, links merged; a pack file that differs is kept."""
+        items, lines = [], []
+        if not entries:
+            return items, lines
+        archive = {f["rel"]: (data, None, f.get("mode") == "0700") for f, data in entries}
+        T.refuse_clashes(archive)
+        planned, marked = T.mark_restored(archive)
+        planned, withheld = T.withhold_approvals(planned)
+        planned, unaccepted = T.withhold_acceptances(planned)
+        for f, _ in entries:
+            rel = f["rel"]
+            t = self.target(f)
+            want, mode = planned[rel][0], (0o700 if planned[rel][2] else 0o600)
+            if rel == "config/packs/links.json":
+                it, ll = self.plan_links(f, t, want)
+                items.append(it)
+                lines += ll
+                continue
+            items.append(self.create_item(f, t, want, mode))
+        for k in sorted(withheld):
+            if T.PROVIDER_RECORD.match(k):
+                lines.append("  seal withheld: %s (seal it here: qargi provider seal %s)" % (k, k.split("/")[3]))
+            else:
+                lines.append("  approval withheld: %s (approve it here: qargi %s seal %s)" % (k, "skill" if k.split("/")[2] == "skills" else "tool",
+                                                                                             pack_name(k)))
+        if unaccepted:
+            lines.append("  acceptances withheld: %d of config/packs/accepted.json (accept here: qargi skill accept PROJECT NAME)" % unaccepted)
+        if marked:
+            lines.append("  pack origins marked restored: %d (confirm one here: qargi skill|tool update NAME --set-origin URL --ref REF)" % len(marked))
+        return items, lines
+
+    def plan_links(self, f, t, want):
+        """links.json: this seat's links stay, the bundle's that this seat lacks are added; every added link is named in the plan."""
+        try:
+            theirs = json.loads(want)
+        except ValueError:
+            self.entry_refused(f["path"], "not-json")
+        if not (isinstance(theirs, dict) and isinstance(theirs.get("links"), list)):
+            self.entry_refused(f["path"], "not-json")
+        have = self.have(t)
+        mine = None
+        if have is not None:
+            try:
+                mine = json.loads(have)
+            except ValueError:
+                mine = None
+            if not (isinstance(mine, dict) and isinstance(mine.get("links"), list)):
+                return Item(f, t, want, "kept", why="this seat's links.json is not what qargi writes: kept"), []
+        base = mine["links"] if mine else []
+        add = [x for x in theirs["links"] if x not in base]
+        lines = ["  link to add: %s" % link_text(x) for x in add]
+        if mine is None:
+            return Item(f, t, json_bytes(dict(theirs)), "write"), lines
+        if not add:
+            return Item(f, t, have, "same"), lines
+        return Item(f, t, json_bytes(dict(mine, links=base + add)), "merge"), lines
+
+    def plan_marshal(self, f, data):
+        """The signers, the switch and the accepted marks: authority of this seat's owner. Written only where this seat holds the same file."""
+        t = self.target(f)
+        want = json_bytes(self.expanded(f, data)) if f["rel"].endswith(".enabled") else data
+        have = self.have(t)
+        same = have is not None and (have == want or (f["rel"].endswith(".enabled") and json_equal(have, want)))
+        if same:
+            return Item(f, t, want, "same"), []
+        P = self.project
+        if f["rel"].endswith(".signers"):
+            lines = []
+            for ln in data.decode(errors="replace").splitlines():
+                if ln.strip() and not ln.lstrip().startswith("#"):
+                    lines.append("  signer withheld: %s (trust it here: qargi marshal signers add --project %s --line '%s')" % (clean(ln)[:300], P, clean(ln)[:300]))
+            return Item(f, t, want, "withheld", why="the trusted signers are the owner's (qargi marshal signers add)"), lines
+        if f["rel"].endswith(".enabled"):
+            try:
+                sw = json.loads(want)
+            except ValueError:
+                sw = {}
+            sw = sw if isinstance(sw, dict) else {}
+            rem, integ = clean(str(sw.get("remote") or "origin")), clean(str(sw.get("integrity") or "off"))
+            return (Item(f, t, want, "withheld", why="the switch is the owner's (qargi marshal enable)"),
+                    ["  switch withheld: remote %s, integrity %s (make it here: qargi marshal enable --project %s --remote %s%s)"
+                     % (rem, integ, P, rem, "" if integ == "off" else " --integrity " + integ)])
+        try:
+            n = len(json.loads(data))
+        except (ValueError, TypeError):
+            n = 0
+        return (Item(f, t, want, "withheld", why="the accepted marks are this seat's (it accepts the shared records again under its own signers)"),
+                ["  accepted marks withheld: %d (this seat accepts the shared records again on first sight, under its own signers)" % n])
+
+    def plan_history(self, f, data):
+        t = self.target(f)
+        have = self.have(t) or b""
+        mine = set(have.splitlines())
+        add = [ln for ln in data.splitlines() if ln.strip() and ln not in mine]
+        act = "same" if not add else ("write" if not os.path.lexists(t) else "extend")
+        return Item(f, t, data, act, lines=add)
+
+    def plan_memory(self, f, data, tops):
+        t = self.target(f)
+        if not any(below(os.path.normpath(t), d) for d in tops):
+            self.entry_refused(f["path"], "outside-class")       # only the tiers (and the backlog file) the answers of this seat name
+        return self.create_item(f, t, data)
+
+    def memory_tops(self):
+        """The directories (and the backlog file) below QARGI_HOME/memory where an import may write a note: the directory tiers the answers in
+        effect name for this project."""
+        import tiers
+        base = os.path.join(self.roots.home, "memory")
+        ans = getattr(self, "effective", None) or answers_of(self.a.conf, self.project) or {}
+        out = []
+        try:
+            rows = tiers.resolve(ans, self.project)
+        except Exception:                      # noqa: BLE001  (answers the tiers module refuses name no tier)
+            rows = []
+        for t in rows:
+            loc = t.get("location")
+            if t.get("kind") == "dir" and t.get("tier") != "repo" and isinstance(loc, str) and loc:
+                loc = os.path.normpath(os.path.abspath(os.path.expanduser(loc)))
+                if below(loc, base):
+                    out.append(loc)
+        bl = (ans.get("backlog") or {}).get("file") if isinstance(ans.get("backlog"), dict) else None
+        if isinstance(bl, str) and bl:
+            p = os.path.normpath(os.path.abspath(os.path.expanduser(bl)))
+            if below(p, base):
+                out.append(p)
+        return out
+
+    def plan_refs(self, remote, fetched=False):
+        """[(ref, sha, old or None, action)] with action create, same or forward; a ref that moved elsewhere, is checked out, or would be unrelated
+        to the remote-tracking branch of its name, is refused. Before the fetch a bundled commit this clone lacks is checked once it is fetched."""
         out = []
         checked_out = set()
         wl = git(self.repo, "worktree", "list", '--porcelain') or ""
@@ -932,27 +1538,115 @@ class Import:
                 checked_out.add(ln[len("branch "):].strip())
         for r in self.doc["refs"]:
             ref, sha = r["ref"], r["sha"]
-            if not r["bundled"] and not self.has_commit(sha):
+            present = self.has_commit(sha)
+            if not present and (fetched or not r["bundled"]):
                 refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "commit-absent")], self.verb, self.project)
             have = git(self.repo, "rev-parse", "-q", '--verify', ref + "^{commit}")
             have = have.strip() if have else None
             if have is None:
                 if git(self.repo, "rev-parse", "-q", '--verify', ref) is not None:
-                    refuse("lead-state-conflict", [("verb", self.verb), ("path", ref)], self.verb, self.project)
-                out.append((ref, sha, None, "create"))
+                    self.conflict(ref)
+                act = "create"
             elif have == sha:
-                out.append((ref, sha, have, "same"))
-            elif ref not in checked_out and self.has_commit(sha) and git(self.repo, "merge-base", '--is-ancestor', have, sha) is not None:
-                out.append((ref, sha, have, "forward"))
-            elif ref not in checked_out and not self.has_commit(sha):
-                out.append((ref, sha, have, "forward?"))      # decided once the bundle is fetched
+                act = "same"
+            elif ref in checked_out:
+                self.conflict(ref)
+            elif present:
+                if not is_ancestor(self.repo, have, sha):
+                    self.conflict(ref)
+                act = "forward"
             else:
-                refuse("lead-state-conflict", [("verb", self.verb), ("path", ref)], self.verb, self.project)
+                act = "forward"                             # decided once the bundle is fetched
+            if present and act != "same" and remote and ref.startswith("refs/heads/"):
+                rt = git(self.repo, "rev-parse", "-q", '--verify', "refs/remotes/%s/%s^{commit}" % (remote, ref[len("refs/heads/"):]))
+                rt = rt.strip() if rt else None
+                if rt and not (is_ancestor(self.repo, rt, sha) or is_ancestor(self.repo, sha, rt)):
+                    self.conflict("%s (unrelated to %s/%s)" % (ref, remote, ref[len("refs/heads/"):]))
+            out.append((ref, sha, have, act))
         return out
 
     def has_commit(self, sha):
         t = git(self.repo, "cat-file", "-t", sha)
         return bool(t) and t.strip() == "commit"
+
+    def make_plan(self, done):
+        """(items by class, the refs plan, the lines of the plan): decided on what this seat holds now, nothing written."""
+        T = transfer(self.a.conf, self.a.state)
+        items = {n: [] for n in STEP_NAMES}
+        lines = {n: [] for n in STEP_NAMES}
+        data = {f["path"]: self.content(f) for f in self.doc["files"] if f["class"] not in ("repo", "handoff") and not done[f["class"]]["done"]}
+        self.effective = None
+        for f in self.doc["files"]:
+            c = f["class"]
+            if c != "answers" or done[c]["done"]:
+                continue
+            it, ll = self.plan_answers(f, data[f["path"]], T)
+            items[c].append(it)
+            lines[c] += ll
+        if not done["library"]["done"]:
+            its, ll = self.plan_library([(f, data[f["path"]]) for f in self.doc["files"] if f["class"] == "library"], T)
+            items["library"] += its
+            lines["library"] += ll
+        tops = self.memory_tops()
+        for f in self.doc["files"]:
+            c = f["class"]
+            if c in ("repo", "handoff", "answers", "library") or done[c]["done"]:
+                continue
+            d = data[f["path"]]
+            if c == "marshal":
+                it, ll = self.plan_marshal(f, d)
+                lines[c] += ll
+            elif c == "release":
+                it = self.create_item(f, self.archive_target(f), d)
+                if it.action == "kept":
+                    self.conflict(it.target)            # the import's own archive holds another file of that name: it was changed by hand
+            elif c == "checks" and f["rel"].endswith(".jsonl"):
+                it = self.plan_history(f, d)
+            elif c == "memory":
+                it = self.plan_memory(f, d, tops)
+            else:
+                it = self.create_item(f, self.target(f), d)
+            items[c].append(it)
+        refs = []
+        self.remote = project_remote(self.repo, url_of(self.effective or answers_of(self.a.conf, self.project) or {}))
+        if not done["repo"]["done"]:
+            if any(r["bundled"] for r in self.doc["refs"]):
+                self.verify_bundle()
+            refs = self.plan_refs(self.remote)
+        return items, refs, lines
+
+    def plan_text(self, items, refs, lines, done):
+        src = self.doc["source"]
+        out = ["lead state import of %s: the bundle sha256:%s, exported by lead %s of instance %s with qargi %s at %s"
+               % (self.project, self.digest, src["lead"] or "unknown", src["instance"] or "unknown", self.doc["tool_version"], self.doc["created"]),
+               "into the repository %s (root commit %s); never carried over: the instance id, keys and tokens, plans, grants, the audit log; "
+               "no approval, seal, acceptance, signer or switch is taken that this seat does not hold already" % (self.repo, self.doc["root_commit"][:12])]
+        for name in STEP_NAMES:
+            if done[name]["done"]:
+                out.append("step %s: done earlier (%s)" % (name, done[name]["at"]))
+                continue
+            if name == "repo":
+                out.append("step repo (fast-forward): %d ref(s)" % len(refs))
+                for ref, sha, old, act in refs:
+                    out.append("  %s %s %s%s" % (act, ref, sha[:12], " from %s" % old[:12] if act == "forward" and old else ""))
+                continue
+            if name == "handoff":
+                out.append("step handoff (report): what the new session believes; the note handoff.md of the bundle")
+                continue
+            its = items[name]
+            counts = {}
+            for it in its:
+                counts[it.action] = counts.get(it.action, 0) + 1
+            out.append("step %s (%s): %s" % (name, RULE[name], ", ".join("%d %s" % (counts[k], k) for k in sorted(counts)) or "nothing"))
+            if name == "release" and its:
+                out.append("  archived as facts in %s: no release verb reads them there (no cut, approval or finish carries over)" % self.archive_dir())
+            for it in its:
+                if it.action in ("kept", "withheld") and name not in ("marshal",):
+                    out.append("  %s: %s (%s)" % (it.action, rel_shown(it.f), it.why))
+                elif it.action == "extend":
+                    out.append("  extend: %s by %d line(s)" % (rel_shown(it.f), len(it.lines or [])))
+            out += lines[name]
+        return "\n".join(clean_line(x) for x in out) + "\n"
 
     # -- the record of the import
     def record_path(self):
@@ -962,7 +1656,7 @@ class Import:
         p = self.record_path()
         if not os.path.lexists(p):
             rec = json.loads(self.raw)
-            rec["import"] = {"bundle": self.digest, "started": iso(), "finished": None}
+            rec["import"] = {"bundle": self.digest, "started": iso(), "finished": None, "plans": [], "kept": [], "withheld": []}
             return rec, False
         try:
             fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
@@ -975,6 +1669,8 @@ class Import:
                 raise ValueError
         except (OSError, ValueError, UnicodeError):
             raise Fail("the record of this import, %s, cannot be read or is not the record of this bundle: nothing was changed; the owner removes it before the import is run again" % p)
+        for k in ("plans", "kept", "withheld"):
+            rec["import"].setdefault(k, [])
         return rec, True
 
     def save(self, rec):
@@ -987,42 +1683,84 @@ class Import:
         os.replace(tmp, p)
 
     # -- the steps
-    def step_files(self, name, say):
-        n = {"write": 0, "same": 0, "extend": 0}
-        for f in self.doc["files"]:
-            if f["class"] != name:
-                continue
-            data = self.content(f)
-            t, want, act = self.plan_file(f, data)
-            n[act] += 1
-            if act == "same":
-                continue
-            os.makedirs(os.path.dirname(t), mode=0o700, exist_ok=True)
-            tmp = "%s.qargi-import.%d" % (t, os.getpid())
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            try:
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(want)
-                if act == "write":
-                    os.link(tmp, t)              # never over a file that appeared meanwhile
-                    os.unlink(tmp)
-                else:
-                    os.replace(tmp, t)
-            except FileExistsError:
+    def write_item(self, it):
+        t = it.target
+        os.makedirs(os.path.dirname(t), mode=0o700, exist_ok=True)
+        tmp = "%s.qargi-import.%d" % (t, os.getpid())
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, it.mode)
+        try:
+            os.fchmod(fd, it.mode)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(it.want)
+            if it.action == "write":
+                os.link(tmp, t)              # never over a file that appeared meanwhile
                 os.unlink(tmp)
-                refuse("lead-state-conflict", [("verb", self.verb), ("path", clean(t)[:200])], self.verb, self.project)
-            except BaseException:
-                if os.path.lexists(tmp):
-                    os.unlink(tmp)
-                raise
-        say("step %s: %d written, %d extended, %d already there" % (name, n["write"], n["extend"], n["same"]))
+            else:
+                os.replace(tmp, t)           # merge: the answers under their lock, links.json under the library's
+        except FileExistsError:
+            os.unlink(tmp)
+            self.conflict(t)
+        except BaseException:
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+            raise
+
+    def extend_history(self, it):
+        """The history's lines this seat lacks, appended in the bundle's order under the flock of the file (lib/history.py append), never a rewrite."""
+        os.makedirs(os.path.dirname(it.target), mode=0o700, exist_ok=True)
+        fd = os.open(it.target, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                self.conflict(it.target)
+            have = b""
+            while True:
+                b = os.pread(fd, CHUNK, len(have))
+                if not b:
+                    break
+                have += b
+            mine = set(have.splitlines())
+            add = [ln for ln in it.want.splitlines() if ln.strip() and ln not in mine]
+            if add:
+                data = (b"\n" if have and not have.endswith(b"\n") else b"") + b"".join(ln + b"\n" for ln in add)
+                while data:
+                    n = os.write(fd, data)
+                    data = data[n:]
+                os.fsync(fd)
+            return len(add)
+        finally:
+            os.close(fd)
+
+    def step_files(self, name, items, rec, say):
+        n = {}
+        for it in items:
+            act = it.action
+            if it.f["class"] != "repo":
+                self.content(it.f)                         # the bytes are verified again right before they are written
+            if act in ("write", "merge") and not (name == "checks" and it.f["rel"].endswith(".jsonl")):
+                self.write_item(it)
+            elif act in ("write", "extend"):
+                self.extend_history(it)
+            elif act == "kept":
+                rec["import"]["kept"].append(clean(it.target)[:300])
+            elif act == "withheld":
+                rec["import"]["withheld"].append({"what": rel_shown(it.f), "why": it.why})
+            n[act] = n.get(act, 0) + 1
+        say("step %s: %s" % (name, ", ".join("%d %s" % (n[k], WORD.get(k, k)) for k in sorted(n)) or "nothing to do"))
 
     def verify_bundle(self):
-        """The path of repo.bundle once git verified it against the repository and its heads are exactly the bundled refs of the manifest."""
+        """The path of repo.bundle once git verified it against the repository, its heads are exactly the bundled refs of the manifest and its
+        prerequisites the ones the manifest names."""
         bundled = {r["ref"]: r["sha"] for r in self.doc["refs"] if r["bundled"]}
         f = next(x for x in self.doc["files"] if x["class"] == "repo")
         self.content(f)
         bpath = os.path.join(self.dir, f["path"])
+        rem = self.doc.get("remote") or {}
+        if rem and sorted(rem.get("prerequisites") or []) != bundle_prerequisites(bpath):
+            refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "heads")], self.verb, self.project)
+        for p in rem.get("prerequisites") or []:
+            if not self.has_commit(p):
+                refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "commit-absent")], self.verb, self.project)
         if git(self.repo, "bundle", "verify", '--quiet', bpath) is None:
             refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "verify")], self.verb, self.project)
         got = {}
@@ -1034,42 +1772,38 @@ class Import:
             refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "heads")], self.verb, self.project)
         return bpath
 
-    def step_repo(self, say):
-        refs = self.doc["refs"]
-        if not refs:
-            say("step repo: no ref to import")
+    def clean_ns(self):
+        """Removes every ref of the import's own namespace, the ones a killed import left too."""
+        for ln in (git(self.repo, "for-each-ref", '--format=%(refname)', IMPORT_NS) or "").splitlines():
+            if ln.startswith(IMPORT_NS):
+                git(self.repo, "update-ref", "-d", ln)
+
+    def fetch_bundle(self):
+        """The bundled refs fetched into the import's namespace by exact refs; their heads checked. The refs are not made here."""
+        bundled = [r for r in self.doc["refs"] if r["bundled"]]
+        if not bundled:
             return
-        bundled = [r for r in refs if r["bundled"]]
-        if bundled:
-            bpath = self.verify_bundle()
-            ns = "refs/qargi-import/%s/" % self.digest[:16]
-            specs = ["%s:%s%s" % (r["ref"], ns, r["ref"][len("refs/"):]) for r in bundled]
-            try:
-                r = subprocess.run(["git"] + GIT_SAFE + ["-C", self.repo, "fetch", '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules',
-                                                         '--quiet', bpath] + specs,
-                                   capture_output=True, stdin=subprocess.DEVNULL, env=git_env(), timeout=3600)
-                if r.returncode != 0:
-                    refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "fetch")], self.verb, self.project)
-                for b in bundled:
-                    have = git(self.repo, "rev-parse", "-q", '--verify', ns + b["ref"][len("refs/"):])
-                    if not have or have.strip() != b["sha"]:
-                        refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "heads")], self.verb, self.project)
-            finally:
-                for b in bundled:
-                    git(self.repo, "update-ref", "-d", ns + b["ref"][len("refs/"):])
+        bpath = self.verify_bundle()
+        ns = IMPORT_NS + self.digest[:16] + "/"
+        specs = ["%s:%s%s" % (r["ref"], ns, r["ref"][len("refs/"):]) for r in bundled]
+        r = subprocess.run(["git"] + GIT_SAFE + ["-C", self.repo, "fetch", '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules',
+                                                 '--quiet', bpath] + specs,
+                           capture_output=True, stdin=subprocess.DEVNULL, env=git_env(), timeout=3600)
+        if r.returncode != 0:
+            refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "fetch")], self.verb, self.project)
+        for b in bundled:
+            have = git(self.repo, "rev-parse", "-q", '--verify', ns + b["ref"][len("refs/"):])
+            if not have or have.strip() != b["sha"]:
+                refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "heads")], self.verb, self.project)
+
+    def step_repo(self, refs, say):
         n = {"create": 0, "same": 0, "forward": 0}
-        for ref, sha, old, act in self.plan_refs():
-            if not self.has_commit(sha):
-                refuse("lead-state-bundle-invalid", [("verb", self.verb), ("why", "commit-absent")], self.verb, self.project)
-            if act == "forward?":
-                if git(self.repo, "merge-base", '--is-ancestor', old, sha) is None:
-                    refuse("lead-state-conflict", [("verb", self.verb), ("path", ref)], self.verb, self.project)
-                act = "forward"
+        for ref, sha, old, act in refs:
             n[act] += 1
             if act == "same":
                 continue
             if git(self.repo, "update-ref", "-m", "qargi lead state import", ref, sha, old or "") is None:
-                refuse("lead-state-conflict", [("verb", self.verb), ("path", ref)], self.verb, self.project)
+                self.conflict(ref)
         say("step repo: %d refs created, %d moved forward, %d already there" % (n["create"], n["forward"], n["same"]))
 
     def believes(self):
@@ -1088,16 +1822,47 @@ class Import:
         say("  feature branches: %s" % (" ".join(b["features"]) or "none"))
         say("  exported by lead %s of instance %s with qargi %s at %s" % (src["lead"] or "unknown", src["instance"] or "unknown", self.doc["tool_version"], self.doc["created"]))
         say("  never carried over: the instance id, keys and tokens, plans, grants, the audit log, the handoff stamp and env state; no approval transfers")
+        imp = rec.get("import") or {}
+        for w in imp.get("withheld") or []:
+            say("  withheld: %s (%s)" % (w["what"], w["why"]))
+        for k in imp.get("kept") or []:
+            say("  kept (this seat's file differs, the bundle's was not written): %s" % k)
         say("next: read %s; report what you believe (host, repository, branch and HEAD, the feature tips, who leads, the skills you see) and have it checked against the note before you act;"
             % os.path.join(self.dir, "handoff.md"))
         say("      who leads after a move is the owner's takeover (qargi marshal takeover, a plan token and the owner's words); run qargi marshal status --all")
 
     def run(self):
-        if in_member_run(self.dir):
+        if in_member_run(self.dir, self.a.repo or None, self.a.state, self.a.conf):
             refuse("lead-state-member-run", [("verb", self.verb)], self.verb)
         self.read_manifest()
         self.verify_files()
         self.resolve_repo()
+        apply = bool(self.a.plan or self.a.approved)
+        say = (lambda s: print(s, file=sys.stderr)) if self.a.json else print     # with --json standard output is the record alone
+        rec, resumed = self.load_record()
+        done = {s["name"]: s for s in rec["steps"]}
+        if all(s["done"] for s in rec["steps"]):
+            say("the import of this bundle is done (%s): nothing to do" % rec["import"]["finished"])
+            self.report(rec, say)                      # a completed import changes nothing: it says again what the session believes
+            if self.a.json:
+                sys.stdout.write(checked(rec))
+            return 0
+        if not apply:
+            items, refs, lines = self.make_plan(done)
+            text = self.plan_text(items, refs, lines, done)
+            tok = sha256_bytes(text.encode())[:12]
+            apply_line = "qargi lead state import %s%s%s --plan %s --approved " % (shlex.quote(self.dir), " --repo %s" % shlex.quote(self.repo) if self.a.repo else "",
+                                                                                   " --json" if self.a.json else "", tok)
+            if self.a.json:                              # the plan object of every gated verb (lib/jsonplan.py), not a document of the kind
+                JP = load_lib("jsonplan")
+                sys.stdout.write(json.dumps({"verb": self.verb, "plan": text, "token": tok, "apply": apply_line + shlex.quote(JP.GO_AHEAD), "exit": 0}, indent=1) + "\n")
+            else:
+                sys.stdout.write(text)
+                print("plan token: %s   (apply with: %s\"...\")" % (tok, apply_line))
+            return 0
+        if not self.a.approved:
+            raise Fail("lead state import needs --approved WORDS (the owner's words) with --plan: run it without --plan for the plan; nothing was changed")
+        T = transfer(self.a.conf, self.a.state)
         os.makedirs(os.path.join(self.roots.state, "lead-state"), mode=0o700, exist_ok=True)
         lock = os.open(os.path.join(self.roots.state, "lead-state", ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
@@ -1105,39 +1870,52 @@ class Import:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 raise Fail("another import is running (the lock %s is held): nothing was changed" % os.path.join(self.roots.state, "lead-state", ".lock"))
-            rec, resumed = self.load_record()
-            done = {s["name"]: s for s in rec["steps"]}
-            # repo.bundle is verified, and every conflict found, before the first write of this run
-            if not done["repo"]["done"]:
-                if any(r["bundled"] for r in self.doc["refs"]):
-                    self.verify_bundle()
-                self.plan_refs()
-            for f in self.doc["files"]:
-                if f["class"] not in ("repo", "handoff") and not done[f["class"]]["done"]:
-                    self.plan_file(f, self.content(f))
-            say = (lambda s: print(s, file=sys.stderr)) if self.a.json else print     # with --json standard output is the record alone
-            if not resumed:
-                self.save(rec)
-            else:
-                say("resuming the import of %s (started %s)" % (self.project, rec["import"]["started"]))
-            all_earlier = all(s["done"] for s in rec["steps"])
-            for name in STEP_NAMES:
-                st = done[name]
-                if st["done"]:
-                    say("step %s: done earlier (%s)" % (name, st["at"]))
-                    continue
-                if name == "repo":
-                    self.step_repo(say)
-                elif name == "handoff":
-                    self.report(rec, say)
-                else:
-                    self.step_files(name, say)
-                st["done"], st["at"] = True, iso()
-                if name == "handoff":
-                    rec["import"]["finished"] = st["at"]
-                self.save(rec)
-            if all_earlier:
-                self.report(rec, say)          # a completed import changes nothing: it says again what the session believes
+            with contextlib.ExitStack() as locks:
+                try:
+                    locks.enter_context(load_lib("answers_lock").import_held(self.roots.conf))
+                    locks.enter_context(load_lib("answers_lock").held(self.roots.conf, self.project))
+                except load_lib("answers_lock").LockError as e:
+                    raise Fail(str(e))
+                if any(f["class"] == "library" for f in self.doc["files"]) and not done["library"]["done"]:
+                    os.makedirs(os.path.join(self.roots.conf, "packs"), mode=0o700, exist_ok=True)
+                    locks.enter_context(T.library_locked(os.path.join(self.roots.conf, "packs"), True))
+                rec, resumed = self.load_record()          # read again under the lock
+                done = {s["name"]: s for s in rec["steps"]}
+                items, refs, lines = self.make_plan(done)  # decided again under the locks: what is applied is what this plan says
+                text = self.plan_text(items, refs, lines, done)
+                tok = sha256_bytes(text.encode())[:12]
+                if not self.a.plan:
+                    refuse("plan-missing", [("verb", self.verb), ("token", tok)], self.verb, self.project)
+                if self.a.plan != tok:
+                    refuse("plan-stale", [("verb", self.verb), ("moved", "unrecorded"), ("token", tok)], self.verb, self.project)
+                try:
+                    self.clean_ns()
+                    if not done["repo"]["done"]:
+                        self.fetch_bundle()
+                        refs = self.plan_refs(self.remote, fetched=True)   # every commit is here now: the refs are checked whole before one is made
+                    load_lib("procenv").audit("lead-state-import", "project=%s bundle=sha256:%s plan=%s repo=%s" % (self.project, self.digest, tok, self.repo),
+                                              approved=self.a.approved, state=self.roots.state)
+                    rec["import"]["plans"].append({"token": tok, "at": iso()})
+                    if resumed:
+                        say("resuming the import of %s (started %s)" % (self.project, rec["import"]["started"]))
+                    self.save(rec)
+                    for name in STEP_NAMES:
+                        st = done[name]
+                        if st["done"]:
+                            say("step %s: done earlier (%s)" % (name, st["at"]))
+                            continue
+                        if name == "repo":
+                            self.step_repo(refs, say)
+                        elif name == "handoff":
+                            self.report(rec, say)
+                        else:
+                            self.step_files(name, items[name], rec, say)
+                        st["done"], st["at"] = True, iso()
+                        if name == "handoff":
+                            rec["import"]["finished"] = st["at"]
+                        self.save(rec)
+                finally:
+                    self.clean_ns()
             if self.a.json:
                 sys.stdout.write(checked(rec))
             return 0
@@ -1145,27 +1923,110 @@ class Import:
             os.close(lock)
 
 
+WORD = {"write": "written", "merge": "merged", "same": "already there", "kept": "kept (this seat's differ)", "withheld": "withheld", "extend": "extended"}
+
+
+def json_equal(a, b):
+    try:
+        return json.loads(a) == json.loads(b)
+    except ValueError:
+        return False
+
+
+def held_why(key, T):
+    if key in T.OWNER_HELD:
+        return "an owner answer: only qargi project set and unset change it, with a plan token and the owner's words"
+    if key in T.PROVIDER_KEYS:
+        return "only qargi provider enable|disable|accept store it, with a plan token and an approval"
+    if key in T.OWN_VERB_KEYS:
+        return "only %s stores it, with a plan token and an approval" % T.OWN_VERB_KEYS[key]
+    return "the lead's own answer, which a bundle does not set"
+
+
+def pack_name(k):
+    parts = k.split("/")
+    if parts[2] == "skills":
+        return parts[3]
+    n = parts[3]
+    return n[:-len(".pack.json")] if n.endswith(".pack.json") else n[:-len(".json")] if n.endswith(".json") else n
+
+
+def link_text(x):
+    if not isinstance(x, dict):
+        return clean(json.dumps(x))[:200]
+    return "%s at scope %s%s%s" % (clean(str(x.get("pack")))[:100], clean(str(x.get("scope")))[:40],
+                                   " project %s" % clean(str(x["project"]))[:40] if "project" in x else "",
+                                   " role %s" % clean(str(x["role"]))[:40] if "role" in x else "")
+
+
+def rel_shown(f):
+    return f["rel"] if f.get("rel") else f["path"]
+
+
+def clean_line(s):
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", s)
+
+
 # ---- migrate-check ---------------------------------------------------------------------------------------------------
-
-def lead_usage():
-    spec = importlib.util.spec_from_file_location("lead_usage", os.path.join(HERE, "lead_usage.py"))
-    L = sys.modules.get("lead_usage")
-    if L is None:
-        L = importlib.util.module_from_spec(spec)
-        sys.modules["lead_usage"] = L
-        spec.loader.exec_module(L)
-    return L
-
 
 HELD = ("prepared", "signed", "push-attempted")
 
 
+def repo_losses(repo, url, lost):
+    """What the repository holds that a bundle does not carry: uncommitted changes and stashes, and the tags and other refs the remote does not
+    hold, a stale remote-tracking ref, a remote that cannot be asked."""
+    if not repo or not toplevel(repo):
+        return
+    wl = git(repo, "worktree", "list", '--porcelain') or ""
+    for ln in wl.splitlines():
+        if ln.startswith("worktree "):
+            w = ln[len("worktree "):]
+            st = git(w, "status", '--porcelain', '--untracked-files=normal')
+            if st and st.strip():
+                lost.append({"kind": "dirty", "what": "the work tree %s has uncommitted changes (%d path(s))" % (clean(w), len(st.splitlines())),
+                             "next": "commit them on a branch, or discard them"})
+    stashes = (git(repo, "stash", "list") or "").splitlines()
+    if stashes:
+        lost.append({"kind": "stash", "what": "%d stash(es) in the repository" % len(stashes), "next": "apply each on a branch and commit it, or drop it (git stash list)"})
+    remote = project_remote(repo, url)
+    tips = ls_remote(repo, remote) if remote else {}         # no remote: the bundle carries the whole history, and nothing is taken for granted
+    if tips is None:
+        lost.append({"kind": "remote", "what": "the remote %s cannot be asked (git ls-remote failed)" % remote,
+                     "next": "make the remote reachable: a bundle takes for granted what the remote holds, so it is checked against it"})
+        return
+    out = git(repo, "for-each-ref", '--format=%(refname) %(objectname)') or ""
+    for ln in out.splitlines():
+        parts = ln.split()
+        if len(parts) != 2:
+            continue
+        ref, sha = parts
+        if ref.startswith(("refs/heads/", "refs/qargi/pending/", IMPORT_NS)) or ref == "refs/stash":
+            continue
+        if ref.startswith("refs/remotes/"):
+            rest = ref[len("refs/remotes/"):]
+            if not remote or not rest.startswith(remote + "/") or rest.endswith("/HEAD"):
+                continue
+            want = tips.get("refs/heads/" + rest[len(remote) + 1:])
+            if want != sha:
+                lost.append({"kind": "remote", "what": "the remote-tracking ref %s is stale (the remote has %s)" % (clean(rest), (want or "no such branch")[:12]),
+                             "next": "git fetch --prune %s, then check again" % remote})
+            continue
+        if tips.get(ref) == sha:
+            continue
+        if ref.startswith("refs/tags/"):
+            lost.append({"kind": "tag", "what": "the tag %s is not on the remote %s" % (clean(ref[len("refs/tags/"):]), remote or "(none)"),
+                         "next": "push it to the project's remote, or delete it: a bundle carries no tag"})
+        else:
+            lost.append({"kind": "ref", "what": "the ref %s is not on the remote %s at that commit" % (clean(ref), remote or "(none)"),
+                         "next": "push it, or delete it: a bundle carries only branches and pending release refs"})
+
+
 def migrate_check(a):
-    """{project, ok, lost: [{kind, what, next}]}: what a move of the lead would lose now."""
-    L = lead_usage()
+    """{project, ok, lost: [{kind, what, next}], left_out: [{what, why}]}: what a move of the lead would lose now, and what a bundle leaves out."""
+    L = load_lib("lead_usage")
     answers = answers_of(a.conf, a.project) or {}
     repo = repo_of(answers)
-    url = (answers.get("repo") or {}).get("url") if isinstance(answers.get("repo"), dict) else ""
+    url = url_of(answers)
     lost = []
     for run in L.open_runs(a.state, repo, url):
         d, slug, role, base, what = run
@@ -1188,7 +2049,52 @@ def migrate_check(a):
         if isinstance(rec, dict) and rec.get("schema") == 2 and rec.get("state") in HELD:
             lost.append({"kind": "release", "what": "the %s %s is %s" % (m.group(1), clean(m.group(2)), rec["state"]),
                          "next": "finish it first: qargi release finish %s%s" % (clean(m.group(2)), " --hotfix" if m.group(1) == "hotfix" else "")})
-    return {"project": a.project, "ok": not lost, "lost": lost}
+    d = os.path.join(a.state, "release")
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        m = re.fullmatch(r"%s-(.+)\.cut\.json" % re.escape(a.project), n)
+        if not m:
+            continue
+        try:
+            with open(os.path.join(d, n)) as f:
+                cut = json.load(f)
+        except (OSError, ValueError):
+            continue
+        approval = cut.get("approval") if isinstance(cut, dict) else None
+        if not isinstance(approval, dict) or not approval.get("words"):
+            continue
+        steps = cut.get("steps") if isinstance(cut.get("steps"), list) else []
+        doneset = cut.get("done") if isinstance(cut.get("done"), dict) else {}
+        left = [s for s in steps if isinstance(s, str) and s not in doneset]
+        if left:
+            lost.append({"kind": "release", "what": "the approved cut of %s has steps not done (%s): its approval stays on this seat" % (clean(m.group(1)), ", ".join(clean(s) for s in left)),
+                         "next": "run the steps first (qargi release plan %s shows where the cut is)" % clean(m.group(1))})
+    repo_losses(repo, url, lost)
+    import tiers
+    home = os.path.abspath(PA.root())
+    base = os.path.join(home, "memory")
+    try:
+        rows = tiers.resolve(answers, a.project)
+    except Exception:                      # noqa: BLE001
+        rows = []
+    for t in rows:
+        loc = t.get("location")
+        if t.get("kind") == "dir" and t.get("tier") != "repo" and isinstance(loc, str) and loc:
+            p = os.path.abspath(os.path.expanduser(loc))
+            if os.path.isdir(p) and not below(p, base):
+                lost.append({"kind": "memory", "what": "the %s memory tier lies outside QARGI_HOME/memory (%s)" % (t.get("tier"), clean(p)),
+                             "next": "move it below QARGI_HOME/memory (and the answer memory.tiers.%s.path), or copy it by hand after the move" % t.get("tier")})
+    bl = (answers.get("backlog") or {}).get("file") if isinstance(answers.get("backlog"), dict) else None
+    if isinstance(bl, str) and bl and os.path.isabs(os.path.expanduser(bl)):
+        p = os.path.abspath(os.path.expanduser(bl))
+        if not below(p, base) and not (repo and below(p, repo)):
+            lost.append({"kind": "memory", "what": "the backlog file lies outside QARGI_HOME/memory and the repository (%s)" % clean(p),
+                         "next": "move it there (and the answer backlog.file), or copy it by hand after the move"})
+    ledger = os.environ.get("GATE_LEDGER")
+    if ledger and os.path.abspath(ledger) != os.path.join(os.path.abspath(a.state), "check-records") and os.path.isdir(ledger):
+        lost.append({"kind": "ledger", "what": "the ledger of qargi gate lies outside the state directory (GATE_LEDGER %s)" % clean(ledger),
+                     "next": "copy it with the ledger's own means after the move"})
+    left = [{"what": w, "why": y} for w, y in not_carried(a.conf, a.state, a.project)]
+    return {"project": a.project, "ok": not lost, "lost": lost, "left_out": left}
 
 
 # ---- the command line ------------------------------------------------------------------------------------------------
@@ -1204,6 +2110,8 @@ def main(argv):
     p.add_argument('--project', default="")
     p.add_argument('--repo', default="")
     p.add_argument('--out', default="")
+    p.add_argument('--plan', default="")
+    p.add_argument('--approved', default="")
     p.add_argument('--json', action="store_true")
     try:
         a = p.parse_args(argv)
@@ -1212,9 +2120,12 @@ def main(argv):
     try:
         if a.verb == "import":
             if not a.dir:
-                print("qargi: usage: qargi lead state import DIR [--repo DIR] [--json]", file=sys.stderr)
+                print("qargi: usage: qargi lead state import DIR [--repo DIR] [--plan TOKEN --approved WORDS] [--json]", file=sys.stderr)
                 return 2
             return Import(a).run()
+        if a.plan or a.approved:
+            print("qargi: --plan and --approved belong to lead state import", file=sys.stderr)
+            return 2
         if not a.project or not PROJECT_RE.match(a.project):
             print("qargi: which project? Give --project NAME or run this inside its repository", file=sys.stderr)
             return 2
@@ -1225,12 +2136,17 @@ def main(argv):
             r = migrate_check(a)
             if a.json:
                 print(json.dumps(r, indent=1))
-            elif r["ok"]:
-                print("nothing would be lost: the lead's state of %s can move (qargi lead state export --out DIR)" % a.project)
             else:
-                print("a move of the lead of %s would lose:" % a.project)
-                for x in r["lost"]:
-                    print("  - %s; next: %s" % (x["what"], x["next"]))
+                if r["ok"]:
+                    print("nothing would be lost: the lead's state of %s can move (qargi lead state export --out DIR)" % a.project)
+                else:
+                    print("a move of the lead of %s would lose:" % a.project)
+                    for x in r["lost"]:
+                        print("  - %s; next: %s" % (x["what"], x["next"]))
+                if r["left_out"]:
+                    print("a bundle does not carry (the new seat makes its own, or you copy it by hand):")
+                    for x in r["left_out"]:
+                        print("  - %s: %s" % (x["what"], x["why"]))
             return 0 if r["ok"] else 1
         if not a.out:
             print("qargi: usage: qargi lead state export --out DIR [--project P] [--json]", file=sys.stderr)

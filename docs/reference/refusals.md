@@ -94,7 +94,8 @@ compares them with that page.
 | [`lead-state-project-mismatch`](#lead-state-project-mismatch) | lead-state | 1 | live | A bundle is imported only into a repository of the project it was exported from |
 | [`lead-state-digest-mismatch`](#lead-state-digest-mismatch) | lead-state | 1 | live | Every file of a bundle has the length and the sha256 its manifest says |
 | [`lead-state-entry-refused`](#lead-state-entry-refused) | lead-state | 1 | live | An import takes in only the regular files its manifest lists, each at a place of the closed list of its class, never through a link |
-| [`lead-state-conflict`](#lead-state-conflict) | lead-state | 1 | live | An import writes a file only where none is, and moves a ref only forward and never under a work tree that has it checked out |
+| [`lead-state-conflict`](#lead-state-conflict) | lead-state | 1 | live | An import never writes over what this seat holds: it moves a ref only forward, never under a work tree that has it checked out and never to a commit unrelated to the remote-tracking branch of its name, and it keeps the answers' repo.path |
+| [`lead-state-secret`](#lead-state-secret) | lead-state | 1 | live | A bundle of the lead's state holds no secret: the secret scan of its files passes before it is written |
 | [`lead-state-bundle-invalid`](#lead-state-bundle-invalid) | lead-state | 1 | live | repo.bundle is verified by git, holds exactly the refs the manifest names, and every ref's commit is in the repository before a ref is made |
 | [`origin-none`](#origin-none) | library | 1 | live | An update or an origin check needs a pack whose origin can be fetched again |
 | [`origin-unconfirmed`](#origin-unconfirmed) | library | 1 | live | The origin of a pack is contacted only once the owner confirmed it |
@@ -672,7 +673,7 @@ compares them with that page.
 - Rule: An import reads a bundle only through a manifest that is a valid document of the kind qargi-lead-state.
 - Why: the manifest says what the bundle holds and where each file goes; a bundle without a valid one is untrusted data that names nothing an import may write.
 - Exit 1, live.
-- Fields: `verb` (verb), `why` (enum:no-bundle,unreadable,too-large,not-json,kind,steps,duplicate,refs).
+- Fields: `verb` (verb), `why` (enum:no-bundle,unreadable,too-large,not-json,kind,steps,duplicate,refs,placeholders).
 - Message: `{verb}: the bundle's manifest is not valid ({why}); nothing was written`
 - Next, for a lead: export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one
 
@@ -699,18 +700,27 @@ compares them with that page.
 - Rule: An import takes in only the regular files its manifest lists, each at a place of the closed list of its class, never through a link.
 - Why: a bundle is data: a path that leaves its root, a link, a file the manifest does not name or a place no class may write could make an import write where the lead's state does not live.
 - Exit 1, live.
-- Fields: `verb` (verb), `path` (path), `why` (enum:path,outside-class,link,not-a-file,unlisted,ref,not-json).
+- Fields: `verb` (verb), `path` (path), `why` (enum:path,outside-class,link,not-a-file,unlisted,ref,not-json,answer-path).
 - Message: `{verb}: {path} is refused ({why}); nothing was written by this step`
 - Next, for a lead: export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target
 
 ### lead-state-conflict
 
-- Rule: An import writes a file only where none is, and moves a ref only forward and never under a work tree that has it checked out.
-- Why: a different file or ref at the target holds work or state of this seat that the import would destroy.
+- Rule: An import never writes over what this seat holds: it moves a ref only forward, never under a work tree that has it checked out and never to a commit unrelated to the remote-tracking branch of its name, and it keeps the answers' repo.path.
+- Why: a different ref, a stored repo.path that names another repository, or a file that appeared or cannot be read at the target holds work or state of this seat that the import would destroy.
 - Exit 1, live.
 - Fields: `verb` (verb), `path` (path).
 - Message: `{verb}: {path} is there and differs from the bundle's; nothing was written over it`
 - Next, for a lead: compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped
+
+### lead-state-secret
+
+- Rule: A bundle of the lead's state holds no secret: the secret scan of its files passes before it is written.
+- Why: a bundle is copied to another seat and may be read by whoever holds it; a token or key in a note, a record or the library would travel with it, and a scan that did not run proves nothing.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:finding,not-run).
+- Message: `{verb}: the secret scan of the bundle did not pass ({why}); nothing was written`
+- Next, for a lead: remove the secret from the file the verdict line names (and rotate it), or make the scan run (gitleaks on PATH, every file readable), then export again
 
 ### lead-state-bundle-invalid
 

@@ -1,19 +1,31 @@
 #!/usr/bin/env bash
 # qargi lead state export|import and qargi lead migrate-check (lib/lead_state.py): the bundle qargi.lead-state/1 of the managed lead's
 # design (section 10 (i) and the table (iii) of what migrates). A project "app" with a bare origin, a clone with local branches the origin
-# does not have, marshal records, release and history records, a pack library, a memory tier, and everything that must never be copied
-# (the instance id, keys and tokens of both credentials directories, plans, grants, the audit log, the handoff stamp, the env state).
+# does not have, marshal records (signers, switch, accepted marks), release and history records, a pack library with an approval, a seal and
+# an acceptance, a memory tier, and everything that must never be copied (the instance id, keys and tokens of both credentials directories,
+# plans, grants, the audit log, the handoff stamp, the env state).
 # What this covers:
-#   export: the files of the manifest by class, the manifest valid against the kind qargi-lead-state, nothing of the never-copied list in
-#     the bundle, no absolute path of the machine in the bundle's own files (the answers say ${REPO}), the audit log as digest and length,
-#     the refs (bundled or not), read only (state, configuration and refs unchanged), repeatable, --json, and its refusals (a directory
-#     that is not empty, inside the repository or the qargi directories, an answer outside the three roots, a member run);
-#   import: into a second seat (another qargi home and a clone of the origin) every file at its place, the answers pointing at the new
-#     clone, the refs made; the record of the import; a second run redoes nothing; an interrupted import continues and does not redo a
-#     done step; the refusals before any write (a different file there, a ref that moved elsewhere, a file changed, unlisted or a link,
-#     a manifest that is not of the kind or names a place outside its class, a repository of another project, a repo.bundle whose heads
-#     differ from the manifest), each with its code and nothing written;
-#   migrate-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run and a release prepared.
+#   export: the files of the manifest by class, the manifest valid against the kind qargi-lead-state, nothing of the never-copied list in the
+#     bundle, no absolute path of the machine in the bundle's own files (the answers say ${REPO}), a command answer that names /dev/null
+#     carried as it is and a literal ${REPO} in one carried literal, the seat marker, the push grant, a secret-named answer and a URL's user
+#     information left out and named, the executable bit of a pack's file kept, the audit log as digest and length, the refs (bundled or not),
+#     the remote asked with git ls-remote and the bundle's prerequisites recorded, read only, repeatable, --json, a secret in a memory note
+#     refused (lead-state-secret, nothing written), a remote that cannot be asked said, and its refusals (a directory that is not empty, inside
+#     the repository or the qargi directories, a path answer outside the three roots, a root beside a literal placeholder, a member run);
+#   import: a planned verb: the plan names every signer line, the switch, each link, each approval, seal and acceptance withheld and the answers
+#     held; without --plan nothing is written; the token and the owner's words apply it, with an audit line naming the bundle's digest;
+#     plan-missing and plan-stale; into a second seat every file at its place, the answers pointing at the verified clone, approvals, seals,
+#     acceptances, signers, switch and accepted marks withheld, owner answers held, the cut and finish records archived where no release verb
+#     reads them, the refs made; a crafted bundle per finding (a tool approval injected and withheld, a cut injected and archived, a seat marker
+#     injected and held with repo.path replaced by the verified clone, an absolute tier path refused, another project's memory and a dot directory
+#     refused, a project id another project holds or one that differs refused); a used seat (answers merged with the seat's values kept, links
+#     merged, a differing pack file kept and recorded, the history extended in place); the refs a killed import left in its fetch namespace
+#     removed; a branch unrelated to its remote-tracking ref refused; a repo.bundle over 64 MiB; the record of the import; a second run redoes
+#     nothing; an interrupted import continues under a new plan; the refusals before any write;
+#   migrate-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
+#     cut with steps not done, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a remote that cannot be asked, a
+#     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed;
+#   the guard: a member is refused qargi lead state export|import and allowed qargi lead migrate-check.
 # Run: tests/test_lead_state.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -25,6 +37,7 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 . tests/fixtures.sh
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 JK="python3 -I $TOOL/lib/jsonkind.py"
+WORDS="the owner: go"
 run() { "$@" >"$T/o" 2>"$T/e"; }
 code_of() { sed -n 's/^qargi-refusal\/1 //p' "$T/e" | jq -r .code 2>/dev/null; }      # the code of the refusal on stderr
 snapshot() { # DIR...: every file (path and sha256) below the directories, and the refs of the repositories given after --
@@ -35,16 +48,42 @@ snapshot() { # DIR...: every file (path and sha256) below the directories, and t
   done
   for d in "$@"; do git -C "$d" for-each-ref; git -C "$d" worktree list; done
 }
+imp() { # SEAT DIR [ARG...]: the plan of the import (in $T/plan), then the import with its token and the owner's words (output in $T/o and $T/e)
+  local s=$1 d=$2 tk; shift 2
+  "$s" "$DA" lead state import "$d" "$@" >"$T/plan" 2>"$T/e" || { cp "$T/plan" "$T/o"; return 1; }
+  tk=$(tok < "$T/plan"); [ -n "$tk" ] || tk=$(jq -r '.token // empty' "$T/plan" 2>/dev/null)
+  [ -n "$tk" ] || { cp "$T/plan" "$T/o"; echo "no plan token" >> "$T/e"; return 1; }
+  "$s" "$DA" lead state import "$d" "$@" --plan "$tk" --approved "$WORDS" >"$T/o" 2>"$T/e"
+}
+rehash() { # DIR: the sha256 and length of every file of the manifest, and the steps' counts, made true again after a test crafted the bundle
+  python3 -I - "$1" <<'EOF'
+import hashlib, json, os, sys
+d = sys.argv[1]
+m = json.load(open(os.path.join(d, "manifest.json")))
+for f in m["files"]:
+    b = open(os.path.join(d, f["path"]), "rb").read()
+    f["sha256"], f["bytes"] = hashlib.sha256(b).hexdigest(), len(b)
+n = {}
+for f in m["files"]:
+    n[f["class"]] = n.get(f["class"], 0) + 1
+for s in m["steps"]:
+    s["files"] = len(m["refs"]) if s["name"] == "repo" else n.get(s["name"], 0)
+open(os.path.join(d, "manifest.json"), "w").write(json.dumps(m, indent=1) + "\n")
+EOF
+}
+commit_on() { # REPO BRANCH FILE: one commit on BRANCH (in a temporary worktree)
+  local w; w=$(mktemp -d "$T/w.XXXXXX"); rmdir "$w"; git -C "$1" worktree add -q "$w" "$2"
+  echo "$2 $3" > "$w/$3"; git -C "$w" add -A; git -C "$w" commit -q -m "$2 $3"; git -C "$1" worktree remove --force "$w"
+}
+prereqs() { sed -n '/^$/q;s/^-\([0-9a-f]\{40\}\).*/\1/p' "$1" | sort | tr '\n' ' '; }      # BUNDLE: the commits its header requires
+PID=0123456789abcdef0123456789abcdef
 
 # ---- the first seat: origin, clone, answers, records -------------------------------------------------------------------------------
 ORIGIN=$T/origin.git; make_origin "$ORIGIN"
 A=$T/a; mkdir -p "$A/home" "$A/c/projects" "$A/s" "$A/work"
 R=$A/app; git clone -q "$ORIGIN" "$R"; git -C "$R" branch develop origin/develop >/dev/null 2>&1
-jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, models:{provider:{local:"claude-code",cloud:"claude-platform"}}, test_command:"true"}' > "$A/c/projects/app.json"
-commit_on() { # REPO BRANCH FILE: one commit on BRANCH (in a temporary worktree)
-  local w; w=$(mktemp -d "$T/w.XXXXXX"); rmdir "$w"; git -C "$1" worktree add -q "$w" "$2"
-  echo "$2 $3" > "$w/$3"; git -C "$w" add -A; git -C "$w" commit -q -m "$2 $3"; git -C "$1" worktree remove --force "$w"
-}
+jq -n --arg p "$R" --arg id "$PID" '{schema:1, project:"app", id:$id, methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]},
+  models:{provider:{local:"claude-code",cloud:"claude-platform"}}, test_command:"true"}' > "$A/c/projects/app.json"
 git -C "$R" branch feature/f1 develop; commit_on "$R" feature/f1 a.txt
 git -C "$R" branch agent/a1 feature/f1; commit_on "$R" agent/a1 b.txt
 git -C "$R" branch feature/f2 develop                 # a local name at a commit the origin holds: no bundle needed for it
@@ -53,9 +92,9 @@ cd "$A/work" || exit 1
 SA "$DA" marshal claim f1 --project app --as alice --goal "ship the thing" >"$T/o" 2>&1 || no "setup: claim f1: $(tail -2 "$T/o")"
 [ -f "$A/s/features/app-f1.json" ] && [ -f "$A/s/marshal/instance.json" ] && ok "setup: the marshal record and the instance id exist" || no "setup: no record or instance: $(ls -R "$A/s" | head -20)"
 mkdir -p "$A/s/history" "$A/s/release" "$A/s/finish-intent" "$A/s/credentials" "$A/c/credentials" "$A/s/plans" "$A/s/grants" "$A/s/handoff" "$A/s/env" \
-  "$A/c/packs/skills/s1" "$A/home/.qargi/memory/projects/app/roles/build" "$A/s/check-records/check-record-1/aa/bb"
+  "$A/c/packs/skills/s1" "$A/c/packs/providers/p1" "$A/c/packs/media/m1" "$A/home/.qargi/memory/projects/app/roles/build" "$A/s/check-records/check-record-1/aa/bb" "$A/s/marshal"
 echo '{"verb":"feature verify","result":"pass"}' > "$A/s/history/app.jsonl"
-echo '{"token":"cafe00000000"}' > "$A/s/release/app-1.0.0.cut.json"
+echo '{"token":"cafe00000000","approval":{"words":"the owner: cut it"},"steps":["sign","tag"],"done":{"sign":"x","tag":"y"}}' > "$A/s/release/app-1.0.0.cut.json"
 echo '{"schema":2,"state":"completed"}' > "$A/s/finish-intent/app-release-1.0.0.json"
 echo 'lock' > "$A/s/finish-intent/app-release-1.0.0.json.lock"
 echo '{"pass":true}' > "$A/s/check-records/check-record-1/aa/bb/0001.pass.json"
@@ -66,9 +105,26 @@ echo '{"grant":1}' > "$A/s/grants/g.json"
 echo 'line one' > "$A/s/audit.log"
 echo '{"epoch":1}' > "$A/s/handoff/app.json"
 echo '{"env":1}' > "$A/s/env/app.json"
+echo '[]' > "$A/s/ref-journal.jsonl"
 printf -- '---\nname: s1\ndescription: a skill\n---\nbody\n' > "$A/c/packs/skills/s1/SKILL.md"
+printf '#!/bin/sh\necho s1\n' > "$A/c/packs/skills/s1/run.sh"; chmod 755 "$A/c/packs/skills/s1/run.sh"
+jq -n '{name:"s1", sha256:"1111111111111111111111111111111111111111111111111111111111111111", origin:{url:"https://example.net/s1", ref:"main"}}' > "$A/c/packs/skills/s1/.pack.json"
+jq -n '{name:"p1", sealed:true, sha256:"2222222222222222222222222222222222222222222222222222222222222222", approved:"the owner: seal p1", executables:{}}' > "$A/c/packs/providers/p1/.pack.json"
+jq -n '{user:{s9:{sha256:"3333333333333333333333333333333333333333333333333333333333333333", resource:"skill", provider:"claude-code"}}, projects:{}}' > "$A/c/packs/accepted.json"
+jq -n '{links:[{scope:"project", pack:"s1", project:"app"}]}' > "$A/c/packs/links.json"
+echo 'medium' > "$A/c/packs/media/m1/medium.json"
 ln -s /etc/hostname "$A/c/packs/skills/s1/link.md"
+echo 'alice ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnlytestkeyonlyfortheleadstatetest0000000 lead' > "$A/s/marshal/app.signers"
+jq -n '{remote:"origin", integrity:"signed"}' > "$A/s/marshal/app.enabled"
+echo '{"r":1}' > "$A/s/marshal/app.remote"
+jq -n '{"refs/qargi/x":"aaaa"}' > "$A/s/features/.accepted-r2-app.json"
 echo '# a note' > "$A/home/.qargi/memory/projects/app/roles/build/note.md"
+echo 'hidden' > "$A/home/.qargi/memory/projects/app/roles/build/.cache"
+# the answers of a seated lead with a push grant, a secret-named answer, a URL with user information, a command naming /dev/null, a literal
+# placeholder in a command, and an owner answer
+jq '.marshal = {seat:{mode:"managed", assignment_dir:"/run/seat/assign", projection_dir:"/run/seat/proj"}}
+  | .lead = {push:{key:"/run/seat/push_key"}} | .api = {auth_token:"abc123"} | .upstream = {url:"https://bob:pw@example.net/up/app"}
+  | .test_command = "make -C /dev/null check" | .lint_command = "echo ${REPO} is literal" | .owner = {name:"o1"}' "$A/c/projects/app.json" > "$T/ans" && cp "$T/ans" "$A/c/projects/app.json"
 
 # ---- export ------------------------------------------------------------------------------------------------------------------------
 X=$T/x; mkdir -p "$X"
@@ -76,7 +132,7 @@ SA "$DA" lead migrate-check --project app >/dev/null 2>&1              # the set
 SA "$DA" lead state export --out "$X/warm" --project app >/dev/null 2>&1; rm -rf "$X/warm"
 before=$(snapshot "$A/s" "$A/c" "$A/home" -- "$R")
 run SA "$DA" lead state export --out "$X/b1" --project app; rc=$?
-[ "$rc" = 0 ] && ok "export: exit 0" || no "export: rc=$rc $(out)"
+[ "$rc" = 0 ] && ok "export: exit 0 (a seated lead with a push grant exports)" || no "export: rc=$rc $(out)"
 grep -q "^wrote the lead state of app to $X/b1" "$T/o" && ok "export: says where it wrote the bundle" || no "export: $(out)"
 [ "$(snapshot "$A/s" "$A/c" "$A/home" -- "$R")" = "$before" ] && ok "export: read only (state, configuration, memory and refs unchanged)" || no "export changed state: $(diff <(echo "$before") <(snapshot "$A/s" "$A/c" "$A/home" -- "$R") | head)"
 M=$X/b1/manifest.json
@@ -84,31 +140,55 @@ $JK validate qargi-lead-state "$M" 2>"$T/v" && ok "export: manifest.json is a va
 [ "$(jq -r '[.schema, .kind, .format, .project] | @tsv' "$M")" = "$(printf '1\tqargi-lead-state\tqargi.lead-state/1\tapp')" ] && ok "export: schema, kind, format and project" || no "manifest head: $(jq -c '[.schema,.kind,.format,.project]' "$M")"
 [ "$(jq -r .root_commit "$M")" = "$(git -C "$R" rev-list --max-parents=0 master)" ] && ok "export: the root commit of the project" || no "root commit: $(jq -r .root_commit "$M")"
 [ "$(jq -r .source.lead "$M")" = alice ] && [ "$(jq -r .source.instance "$M")" = "$(jq -r .id "$A/s/marshal/instance.json")" ] && ok "export: the source lead id and instance id, as facts" || no "source: $(jq -c .source "$M")"
-for p in config/projects/app.json config/packs/skills/s1/SKILL.md records/features/app-f1.json records/history/app.jsonl records/release/app-1.0.0.cut.json \
-         records/finish-intent/app-release-1.0.0.json records/check-records/check-record-1/aa/bb/0001.pass.json memory/projects/app/roles/build/note.md handoff.json handoff.md repo.bundle; do
+for p in config/projects/app.json config/packs/skills/s1/SKILL.md config/packs/skills/s1/.pack.json config/packs/providers/p1/.pack.json config/packs/accepted.json \
+         config/packs/links.json records/marshal/app.signers records/marshal/app.enabled records/features/.accepted-r2-app.json records/features/app-f1.json \
+         records/history/app.jsonl records/release/app-1.0.0.cut.json records/finish-intent/app-release-1.0.0.json \
+         records/check-records/check-record-1/aa/bb/0001.pass.json memory/projects/app/roles/build/note.md handoff.json handoff.md repo.bundle; do
   { [ -f "$X/b1/$p" ] && jq -e --arg p "$p" '.files | map(.path) | index($p) != null' "$M" >/dev/null; } && ok "export: $p in the bundle and the manifest" || no "export: $p missing: $(jq -c '[.files[].path]' "$M")"
 done
 [ "$(jq -r '[.files[] | select(.path == "config/projects/app.json") | .class, .root, .rel] | @tsv' "$M")" = "$(printf 'answers\tQARGI_HOME\tconfig/projects/app.json')" ] && ok "export: an entry names its class, root and rel" || no "answers entry: $(jq -c '.files[0]' "$M")"
-bad=$(cd "$X/b1" && find . -type f | grep -E 'credentials|instance\.json|plans/|grants/|audit\.log|/handoff/|/env/|\.lock$|link\.md')
-[ -z "$bad" ] && ok "export: nothing of the never-copied list (instance id, keys, tokens, plans, grants, audit log, handoff stamp, env state), no lock and no link" || no "never-copied files in the bundle: $bad"
-grep -rqF -e 'PRIVATE KEY' -e 'TOKEN' "$X/b1" && no "a key or token is in the bundle" || ok "export: no key or token content anywhere in the bundle"
+bad=$(cd "$X/b1" && find . -type f | grep -E 'credentials|instance\.json|plans/|grants/|audit\.log|/handoff/|/env/|\.lock$|link\.md|media/|\.cache$|app\.remote|ref-journal')
+[ -z "$bad" ] && ok "export: nothing of the never-copied list, no lock, link, medium, dot file, fetch stamp or ref journal" || no "never-copied files in the bundle: $bad"
+grep -rqF -e 'PRIVATE KEY' -e 'TOKEN' -e 'abc123' -e 'bob:pw' -e push_key "$X/b1" && no "a key, token, secret answer or URL user information is in the bundle" || ok "export: no key, token, secret-named answer, push grant or URL user information anywhere in the bundle"
 jq -e '[.not_copied[].what] | (map(test("instance id")) | any) and (map(test("credentials")) | any) and (map(test("audit log")) | any)' "$M" >/dev/null && ok "export: not_copied says what is never copied" || no "not_copied: $(jq -c .not_copied "$M")"
-jq -e '.left_out | map(.what) | index("config/packs/skills/s1/link.md") != null' "$M" >/dev/null && ok "export: a link is left out and named" || no "left_out: $(jq -c .left_out "$M")"
+lo() { jq -e --arg w "$1" '.left_out | map(.what) | map(test($w)) | any' "$M" >/dev/null; }
+lo '^config/packs/skills/s1/link\.md$' && ok "export: a link is left out and named" || no "left_out link: $(jq -c .left_out "$M")"
+lo 'marshal\.seat' && lo 'lead\.push' && lo '/api/auth_token' && lo 'user information of the URL /upstream/url' \
+  && ok "export: the seat marker, the push grant, a secret-named answer and a URL's user information left out and named" || no "left_out answers: $(jq -c .left_out "$M")"
+lo '^config/packs/media/m1$' && lo 'state/ref-journal\.jsonl' && lo 'state/marshal/app\.remote' && lo 'roles/build/\.cache$' \
+  && ok "export: a medium, the ref journal, the fetch stamp and a memory dot file left out and named" || no "left_out state: $(jq -c .left_out "$M")"
+lo 'paths, host and user names in the records' && ok "export: says the records may name paths, the host and the user (they are copied as facts)" || no "no records disclosure: $(jq -c .left_out "$M")"
 [ "$(jq -r '.audit | "\(.sha256) \(.bytes)"' "$M")" = "$(sha256sum < "$A/s/audit.log" | cut -d' ' -f1) $(wc -c < "$A/s/audit.log")" ] && ok "export: the audit log as its sha256 and length only" || no "audit: $(jq -c .audit "$M")"
-[ "$(jq -r '.repo.path' "$X/b1/config/projects/app.json")" = '${REPO}' ] && ok "export: the answers name the repository as \${REPO}" || no "answers: $(cat "$X/b1/config/projects/app.json")"
-leak=$(grep -lF -e "$T" -e "$HOME" "$M" "$X/b1/handoff.json" "$X/b1/handoff.md" "$X/b1/config/projects/app.json")
-[ -z "$leak" ] && ok "export: no absolute path of the machine in the manifest, the handoff note or the answers" || no "a path of the machine in: $leak: $(grep -hF "$T" $leak | head -3)"
+BA=$X/b1/config/projects/app.json
+[ "$(jq -r '.repo.path' "$BA")" = '${REPO}' ] && ok "export: the answers name the repository as \${REPO}" || no "answers: $(cat "$BA")"
+[ "$(jq -r '.test_command' "$BA")" = 'make -C /dev/null check' ] && [ "$(jq -r '.lint_command' "$BA")" = 'echo ${REPO} is literal' ] \
+  && ok "export: a command answer naming /dev/null and one with a literal \${REPO} carried as they are" || no "commands: $(jq -c '[.test_command, .lint_command]' "$BA")"
+jq -e '((.marshal // {}) | has("seat") | not) and ((.lead // {}) | has("push") | not) and ((.api // {}) | has("auth_token") | not) and .upstream.url == "https://example.net/up/app"' "$BA" >/dev/null \
+  && ok "export: the answers hold no seat marker, push grant or secret, and the URL without user information" || no "answers: $(cat "$BA")"
+[ "$(jq -c '[.placeholders[] | select(.path == "config/projects/app.json") | .pointer]' "$M")" = '["/repo/path"]' ] && ok "export: the placeholders it wrote are listed (the literal one is not)" || no "placeholders: $(jq -c .placeholders "$M")"
+leak=$(grep -lF -e "$T" -e "$HOME" "$M" "$X/b1/handoff.json" "$X/b1/handoff.md" "$BA")
+[ -z "$leak" ] && ok "export: no absolute path of the machine in the manifest, the handoff note or the answers" || no "a path of the machine in: $leak"
 host=$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname)
 [ "${#host}" -ge 3 ] && grep -qw -F -e "$host" "$M" "$X/b1/handoff.json" "$X/b1/handoff.md" && no "the host name is in the bundle" || ok "export: no host name in the manifest or the handoff note"
 grep -q '^host: (not in the bundle)' "$X/b1/handoff.md" && grep -q '^repository: \${REPO}$' "$X/b1/handoff.md" && ok "export: the handoff note states the repository against its root and no host" || no "handoff.md: $(sed -n '/== where/,/== features/p' "$X/b1/handoff.md")"
 $JK validate qargi-handoff "$X/b1/handoff.json" 2>"$T/v" && ok "export: handoff.json is a valid qargi-handoff document" || no "handoff.json: $(cat "$T/v")"
 refs=$(jq -r '.refs[] | "\(.ref) \(.bundled)"' "$M" | sort | tr '\n' ' ')
 [ "$refs" = "refs/heads/agent/a1 true refs/heads/feature/f1 true refs/heads/feature/f2 false " ] && ok "export: the refs the remote does not have (bundled, or a local name at a commit the origin holds)" || no "refs: $refs"
+[ "$(jq -r '.remote | "\(.name) \(.verified)"' "$M")" = "origin true" ] && [ -n "$(prereqs "$X/b1/repo.bundle")" ] \
+  && [ "$(jq -r '.remote.prerequisites[]' "$M" | sort | tr '\n' ' ')" = "$(prereqs "$X/b1/repo.bundle")" ] \
+  && ok "export: the remote asked (git ls-remote) and the bundle's prerequisites recorded" || no "remote: $(jq -c .remote "$M") / $(prereqs "$X/b1/repo.bundle")"
+for p in $(jq -r '.remote.prerequisites[]' "$M"); do
+  git -C "$ORIGIN" cat-file -e "$p^{commit}" 2>/dev/null || { no "export: the prerequisite $p is not on the remote"; break; }
+done && ok "export: every prerequisite is a commit the remote holds"
+[ "$(jq -r '.files[] | select(.path == "config/packs/skills/s1/run.sh") | .mode' "$M")" = 0700 ] && [ "$(jq -r '.files[] | select(.path == "config/packs/skills/s1/SKILL.md") | .mode' "$M")" = 0600 ] \
+  && ok "export: a pack's executable file is marked mode 0700, the others 0600" || no "modes: $(jq -c '[.files[] | select(.class == "library") | [.path, .mode]]' "$M")"
 for f in $(jq -r '.files[].path' "$M"); do
   [ "$(sha256sum < "$X/b1/$f" | cut -d' ' -f1)" = "$(jq -r --arg p "$f" '.files[] | select(.path == $p) | .sha256' "$M")" ] || { no "export: the sha256 of $f differs from the manifest"; break; }
 done && ok "export: every file has the sha256 the manifest says"
 [ "$(stat -c %a "$M")" = 600 ] && [ "$(stat -c %a "$X/b1")" = 700 ] && ok "export: files mode 600 in a directory of mode 700" || no "modes: $(stat -c '%a %n' "$M" "$X/b1")"
-jq -e '[.steps[] | .name] == ["repo","answers","library","marshal","records","release","checks","memory","handoff"] and ([.steps[] | .done] | any | not)' "$M" >/dev/null && ok "export: the steps of an import in order, none done" || no "steps: $(jq -c .steps "$M")"
+jq -e '[.steps[] | .name] == ["repo","answers","library","marshal","records","release","checks","memory","handoff"] and ([.steps[] | .done] | any | not)
+       and ([.steps[] | .rule] == ["fast-forward","merge","merge","withhold","create","archive","extend","create","report"])' "$M" >/dev/null \
+  && ok "export: the steps of an import in order with their rules, none done" || no "steps: $(jq -c .steps "$M")"
 # repeatable: a second export gives the same files (but the note, which says when it was made)
 run SA "$DA" lead state export --out "$X/b2" --project app --json; rc=$?
 [ "$rc" = 0 ] && $JK validate qargi-lead-state "$T/o" 2>/dev/null && ok "export --json: prints the manifest, a valid document" || no "export --json: rc=$rc $(head -c 300 "$T/e")"
@@ -124,69 +204,220 @@ run SA "$DA" lead state export --out "$R/bundle" --project app; rc=$?
 run SA "$DA" lead state export --out "$A/s/bundle" --project app; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-out-invalid ] && grep -q 'inside-qargi' "$T/e" && [ ! -e "$A/s/bundle" ] && ok "export: a directory inside the qargi directories is refused" || no "inside qargi: rc=$rc $(out)"
 cp "$A/c/projects/app.json" "$T/answers.keep"
-jq '.notes_dir = "/opt/elsewhere/notes"' "$T/answers.keep" > "$A/c/projects/app.json"
+jq '.backlog = {file: "/opt/elsewhere/backlog.md"}' "$T/answers.keep" > "$A/c/projects/app.json"
 run SA "$DA" lead state export --out "$X/unport" --project app; rc=$?
-[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-unportable ] && grep -q 'notes_dir' "$T/e" && [ ! -e "$X/unport" ] && ok "export: an answer naming a path outside the three roots is refused (lead-state-unportable), no directory made" || no "unportable: rc=$rc $(out)"
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-unportable ] && grep -q 'backlog/file' "$T/e" && [ ! -e "$X/unport" ] && ok "export: a path answer outside the three roots is refused (lead-state-unportable), no directory made" || no "unportable: rc=$rc $(out)"
+jq --arg r "$R" '.notes = ("see " + $r + "/NOTES and ${REPO}")' "$T/answers.keep" > "$A/c/projects/app.json"
+run SA "$DA" lead state export --out "$X/unport" --project app; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-unportable ] && [ ! -e "$X/unport" ] && ok "export: an answer with both a root and a literal placeholder is refused (an import could not tell them apart)" || no "literal beside root: rc=$rc $(out)"
 cp "$T/answers.keep" "$A/c/projects/app.json"
+# a secret in a memory note: the export's secret scan refuses it, nothing written
+KEYDIR=$(mktemp -d "$T/k.XXXXXX")
+ssh-keygen -q -t ed25519 -N '' -C test -f "$KEYDIR/k" </dev/null && cp "$KEYDIR/k" "$A/home/.qargi/memory/projects/app/roles/build/key-note.md"
+run SA "$DA" lead state export --out "$X/secret" --project app; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-secret ] && grep -q 'finding' "$T/e" && [ ! -e "$X/secret" ] && ! grep -q 'OPENSSH PRIVATE KEY-----.' "$T/o" "$T/e" \
+  && ok "export: a secret in a memory note is refused (lead-state-secret), nothing written, the secret not printed" || no "secret: rc=$rc $(out | tail -5) $(ls -R "$X/secret" 2>&1 | head -5)"
+rm -f "$A/home/.qargi/memory/projects/app/roles/build/key-note.md"
 mkdir -p "$T/runlike/sub"; : > "$T/runlike/ability"; : > "$T/runlike/refs.before"
 ( cd "$T/runlike/sub" && SA "$DA" lead state export --out "$X/member" --project app >"$T/o" 2>"$T/e" ); rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-member-run ] && [ ! -e "$X/member" ] && ok "export: refused in a member run (lead-state-member-run)" || no "member run: rc=$rc $(out)"
 run SA "$DA" lead state; [ $? = 2 ] && ok "lead state without export or import: usage, exit 2" || no "lead state: $(out)"
 run SA "$DA" lead state import; [ $? = 2 ] && ok "lead state import without DIR: usage, exit 2" || no "import without DIR: $(out)"
+run SA "$DA" lead state export --out "$X/never" --project app --plan abc; [ $? = 2 ] && [ ! -e "$X/never" ] && ok "export with --plan: usage, exit 2" || no "export --plan: $(out)"
 
-# ---- import into a second seat ------------------------------------------------------------------------------------------------------
+# ---- import into a second seat: the plan, then the owner's words -------------------------------------------------------------------
 B=$T/b; mkdir -p "$B/home" "$B/c" "$B/s" "$B/work"
 R2=$B/app; git clone -q "$ORIGIN" "$R2"; git -C "$R2" branch develop origin/develop >/dev/null 2>&1
 SB() { env HOME="$B/home" QARGI_CONF="$B/c" QARGI_STATE="$B/s" "$@"; }
 cd "$B/work" || exit 1
 cfg2=$(git -C "$R2" config --list --local)
+git -C "$R2" update-ref refs/qargi-import/deadbeef/heads/left "$(git -C "$R2" rev-parse master)"    # what a killed import left
+SB "$DA" lead state import "$T/none" >/dev/null 2>&1                     # the setup files of qargi, before the snapshot
+b0=$(snapshot "$B/s" "$B/c" "$B/home" -- "$R2")
 run SB "$DA" lead state import "$X/b1" --repo "$R2"; rc=$?
-[ "$rc" = 0 ] && ok "import: exit 0" || no "import: rc=$rc $(out)"
+TK=$(tok < "$T/o")
+[ "$rc" = 0 ] && [ -n "$TK" ] && ok "import without --plan: prints the plan and its token, exit 0" || no "import plan: rc=$rc $(out)"
+[ "$(snapshot "$B/s" "$B/c" "$B/home" -- "$R2")" = "$b0" ] && ok "import without --plan: nothing written (no file, no ref)" || no "the plan wrote: $(diff <(echo "$b0") <(snapshot "$B/s" "$B/c" "$B/home" -- "$R2") | head)"
+cp "$T/o" "$T/plan1"; P=$T/plan1
+grep -qF "bundle sha256:$(sha256sum < "$M" | cut -d' ' -f1)" "$P" && ok "import plan: names the bundle's digest" || no "plan digest: $(head -3 "$P")"
+grep -qF "signer withheld: alice ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnlytestkeyonlyfortheleadstatetest0000000 lead (trust it here: qargi marshal signers add --project app" "$P" \
+  && ok "import plan: every signer line shown, withheld, with the owner verb that trusts it" || no "plan signers: $(grep -n signer "$P")"
+grep -qF "switch withheld: remote origin, integrity signed (make it here: qargi marshal enable --project app --remote origin --integrity signed)" "$P" && ok "import plan: the switch shown, withheld, with the owner verb" || no "plan switch: $(grep -n switch "$P")"
+grep -q "accepted marks withheld: 1" "$P" && ok "import plan: the accepted marks withheld" || no "plan marks: $(grep -n marks "$P")"
+grep -qF "link to add: s1 at scope project project app" "$P" && ok "import plan: each link to add shown" || no "plan links: $(grep -n link "$P")"
+grep -qF "approval withheld: config/packs/skills/s1/.pack.json (approve it here: qargi skill seal s1)" "$P" && grep -qF "seal withheld: config/packs/providers/p1/.pack.json (seal it here: qargi provider seal p1)" "$P" \
+  && grep -qF "acceptances withheld: 1 of config/packs/accepted.json" "$P" && ok "import plan: each approval, seal and acceptance withheld is shown" || no "plan library: $(sed -n '/step library/,/step marshal/p' "$P")"
+grep -qF "held: owner (an owner answer" "$P" && ok "import plan: the owner answer held" || no "plan held: $(sed -n '/step answers/,/step library/p' "$P")"
+grep -q "archived as facts in $B/s/lead-state/imported/" "$P" && ok "import plan: the release records archived where no release verb reads them" || no "plan release: $(sed -n '/step release/,/step checks/p' "$P")"
+grep -q "^  create refs/heads/agent/a1 " "$P" && grep -q "^  create refs/heads/feature/f2 " "$P" && ok "import plan: the refs it makes" || no "plan refs: $(sed -n '/step repo/,/step answers/p' "$P")"
+tail -1 "$P" | grep -qF -- "--plan $TK --approved" && ok "import plan: the last line says how to apply it" || no "plan last line: $(tail -1 "$P")"
+run SB "$DA" lead state import "$X/b1" --repo "$R2" --json; rc=$?
+cp "$T/o" "$T/planjson"
+[ "$rc" = 0 ] && jq -e --arg t "$TK" '.verb == "lead state import" and .token == $t and .exit == 0 and (.plan | test("signer withheld")) and (.apply | test("--json --plan " + $t + " --approved"))' "$T/o" >/dev/null \
+  && ok "import --json without --plan: the plan object of every gated verb (verb, plan, token, apply)" || no "import --json plan: rc=$rc $(head -c 300 "$T/o") $(head -3 "$T/e")"
+# the owner's words and the token, or nothing
+run SB "$DA" lead state import "$X/b1" --repo "$R2" --plan "$TK"; rc=$?
+[ "$rc" = 1 ] && grep -q 'needs --approved' "$T/e" && [ "$(snapshot "$B/s" "$B/c" "$B/home" -- "$R2")" = "$b0" ] && ok "import --plan without --approved: refused, nothing written" || no "no approved: rc=$rc $(out)"
+run SB "$DA" lead state import "$X/b1" --repo "$R2" --approved "$WORDS"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = plan-missing ] && [ ! -e "$B/s/audit.log" ] && [ ! -e "$B/c/projects/app.json" ] && ok "import --approved without --plan: plan-missing, nothing written" || no "plan-missing: rc=$rc $(out)"
+run SB "$DA" lead state import "$X/b1" --repo "$R2" --plan 000000000000 --approved "$WORDS"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = plan-stale ] && [ ! -e "$B/s/audit.log" ] && [ ! -e "$B/c/projects/app.json" ] && ok "import with another token: plan-stale, nothing written" || no "plan-stale: rc=$rc $(out)"
+run SB "$DA" lead state import "$X/b1" --repo "$R2" --plan "$TK" --approved "$WORDS"; rc=$?
+[ "$rc" = 0 ] && ok "import with the token and the owner's words: exit 0" || no "import: rc=$rc $(out)"
 for s in repo answers library marshal records release checks memory; do
   grep -q "^step $s: " "$T/o" || { no "import: no line for the step $s: $(cat "$T/o")"; break; }
 done && ok "import: one line for each step"
 grep -q '^What this session now believes' "$T/o" && grep -q "^next: read $X/b1/handoff.md" "$T/o" && ok "import: ends with what the new session believes and the qargi-session check" || no "report: $(cat "$T/o")"
-[ "$(jq -r .repo.path "$B/c/projects/app.json")" = "$R2" ] && ok "import: the answers name the new clone" || no "answers: $(cat "$B/c/projects/app.json" 2>&1)"
-cmp -s "$A/s/features/app-f1.json" "$B/s/features/app-f1.json" && cmp -s "$A/s/history/app.jsonl" "$B/s/history/app.jsonl" && cmp -s "$A/s/release/app-1.0.0.cut.json" "$B/s/release/app-1.0.0.cut.json" \
+grep -q '^  withheld: state/marshal/app.signers' "$T/o" && ok "import: the report names what was withheld" || no "report withheld: $(cat "$T/o")"
+al=$(tail -1 "$B/s/audit.log" 2>/dev/null)
+[ "$(jq -r .verb <<<"$al")" = lead-state-import ] && [ "$(jq -r .approved <<<"$al")" = "$WORDS" ] && jq -r .detail <<<"$al" | grep -qF "bundle=sha256:$(sha256sum < "$M" | cut -d' ' -f1) plan=$TK" \
+  && ok "import: an audit line with the owner's words, the bundle's digest and the plan token" || no "audit: $al"
+BB=$B/c/projects/app.json
+[ "$(jq -r .repo.path "$BB")" = "$R2" ] && ok "import: the answers name the new clone" || no "answers: $(cat "$BB" 2>&1)"
+[ "$(jq -r .lint_command "$BB")" = 'echo ${REPO} is literal' ] && [ "$(jq -r .test_command "$BB")" = 'make -C /dev/null check' ] && ok "import: a literal \${REPO} in a command stays literal; the command naming /dev/null as it was" || no "commands: $(jq -c '[.test_command,.lint_command]' "$BB")"
+jq -e '(has("owner") | not) and ((.marshal // {}) | has("seat") | not)' "$BB" >/dev/null && [ "$(jq -r .id "$BB")" = "$PID" ] \
+  && ok "import: the owner answer and the seat marker are not taken; the project id is" || no "answers held: $(cat "$BB")"
+cmp -s "$A/s/features/app-f1.json" "$B/s/features/app-f1.json" && cmp -s "$A/s/history/app.jsonl" "$B/s/history/app.jsonl" \
   && cmp -s "$A/c/packs/skills/s1/SKILL.md" "$B/c/packs/skills/s1/SKILL.md" && cmp -s "$A/home/.qargi/memory/projects/app/roles/build/note.md" "$B/home/.qargi/memory/projects/app/roles/build/note.md" \
-  && ok "import: records, history, cut record, pack library and memory byte for byte at their places" || no "import: a file differs or is missing: $(find "$B" -path "$R2" -prune -o -type f -print | head -30)"
+  && ok "import: records, history, pack files and memory byte for byte at their places" || no "import: a file differs or is missing: $(find "$B" -path "$R2" -prune -o -type f -print | head -30)"
+[ "$(stat -c %a "$B/c/packs/skills/s1/run.sh")" = 700 ] && [ "$(stat -c %a "$B/c/packs/skills/s1/SKILL.md")" = 600 ] && ok "import: a pack's executable file keeps its executable bit" || no "exec bit: $(stat -c '%a %n' "$B/c/packs/skills/s1/"*)"
+jq -e 'has("sha256") | not' "$B/c/packs/skills/s1/.pack.json" >/dev/null && [ "$(jq -r .origin.restored "$B/c/packs/skills/s1/.pack.json")" = true ] \
+  && ok "import: the skill's approval withheld (no sha256) and its origin marked restored" || no "pack record: $(cat "$B/c/packs/skills/s1/.pack.json")"
+jq -e '.sealed == false and (has("sha256") | not) and (has("approved") | not)' "$B/c/packs/providers/p1/.pack.json" >/dev/null && ok "import: the provider pack comes in unsealed" || no "provider: $(cat "$B/c/packs/providers/p1/.pack.json")"
+[ "$(jq -c '.user' "$B/c/packs/accepted.json")" = '{}' ] && ok "import: the acceptance withheld" || no "accepted: $(cat "$B/c/packs/accepted.json")"
+[ "$(jq -c '.links' "$B/c/packs/links.json")" = '[{"scope":"project","pack":"s1","project":"app"}]' ] && ok "import: the link made (it was in the plan)" || no "links: $(cat "$B/c/packs/links.json")"
+[ ! -e "$B/s/marshal/app.signers" ] && [ ! -e "$B/s/marshal/app.enabled" ] && [ ! -e "$B/s/features/.accepted-r2-app.json" ] && ok "import: the signers, the switch and the accepted marks not written" || no "marshal written: $(ls -a "$B/s/marshal" "$B/s/features")"
+ARC=$(echo "$B/s/lead-state/imported/"*)
+[ ! -e "$B/s/release/app-1.0.0.cut.json" ] && [ ! -e "$B/s/finish-intent/app-release-1.0.0.json" ] \
+  && cmp -s "$A/s/release/app-1.0.0.cut.json" "$ARC/release/app-1.0.0.cut.json" && cmp -s "$A/s/finish-intent/app-release-1.0.0.json" "$ARC/finish-intent/app-release-1.0.0.json" \
+  && ok "import: the cut record and the finish intent archived, not where a release verb reads them" || no "release records: $(find "$B/s" -name '*1.0.0*')"
 for r in feature/f1 agent/a1 feature/f2; do
   [ "$(git -C "$R2" rev-parse "refs/heads/$r")" = "$(git -C "$R" rev-parse "refs/heads/$r")" ] || { no "import: refs/heads/$r is not at the exported commit"; break; }
 done && ok "import: the refs made at the exported commits (bundled and not bundled)"
-[ -z "$(git -C "$R2" for-each-ref refs/qargi-import/)" ] && ok "import: no ref of its fetch namespace is left" || no "fetch namespace left: $(git -C "$R2" for-each-ref refs/qargi-import/)"
+[ -z "$(git -C "$R2" for-each-ref refs/qargi-import/)" ] && ok "import: no ref of its fetch namespace is left, the one a killed import left removed too" || no "fetch namespace left: $(git -C "$R2" for-each-ref refs/qargi-import/)"
 [ "$(git -C "$R2" config --list --local)" = "$cfg2" ] && [ -z "$(find "$R2/.git/hooks" -type f ! -name '*.sample')" ] \
   && ok "import: nothing taken into the clone's configuration or hooks" || no "config changed: $(git -C "$R2" config --list --local)"
-[ ! -e "$B/s/marshal/instance.json" ] && [ ! -e "$B/s/credentials" ] && [ ! -e "$B/c/credentials" ] && [ ! -e "$B/s/audit.log" ] && [ ! -e "$B/s/plans/abc.json" ] && ok "import: no instance id, credential, audit log or plan in the new seat" || no "never-copied in the new seat: $(ls -R "$B/s" "$B/c" | head -30)"
+[ ! -e "$B/s/marshal/instance.json" ] && [ ! -e "$B/s/credentials" ] && [ ! -e "$B/c/credentials" ] && [ ! -e "$B/s/plans/abc.json" ] && [ ! -e "$B/c/packs/media" ] \
+  && ok "import: no instance id, credential, plan or medium in the new seat" || no "never-copied in the new seat: $(ls -R "$B/s" "$B/c" | head -30)"
 rec=$(ls "$B/s/lead-state/"import-*.json 2>/dev/null | head -1)
-[ -n "$rec" ] && $JK validate qargi-lead-state "$rec" 2>/dev/null && jq -e '([.steps[].done] | all) and .import.finished != null and .import.bundle == $d' --arg d "$(sha256sum < "$M" | cut -d' ' -f1)" "$rec" >/dev/null \
-  && ok "import: its record (the manifest with every step done, the bundle's digest) is a valid document" || no "import record: $(cat "$rec" 2>&1 | head -c 400)"
+[ -n "$rec" ] && $JK validate qargi-lead-state "$rec" 2>/dev/null && jq -e '([.steps[].done] | all) and .import.finished != null and .import.bundle == $d and (.import.plans | length) == 1 and .import.plans[0].token == $t
+     and ([.import.withheld[].what] | index("state/marshal/app.signers") != null)' --arg d "$(sha256sum < "$M" | cut -d' ' -f1)" --arg t "$TK" "$rec" >/dev/null \
+  && ok "import: its record (every step done, the bundle's digest, the plan, what was withheld) is a valid document" || no "import record: $(head -c 600 "$rec" 2>&1)"
 # a second run redoes nothing
 b2=$(snapshot "$B/s" "$B/c" "$B/home" -- "$R2")
 run SB "$DA" lead state import "$X/b1" --repo "$R2"; rc=$?
-[ "$rc" = 0 ] && [ "$(grep -c 'done earlier' "$T/o")" = 9 ] && ok "import again: every step done earlier, exit 0" || no "import again: rc=$rc $(out)"
+[ "$rc" = 0 ] && grep -q '^the import of this bundle is done' "$T/o" && ok "import again: done, exit 0" || no "import again: rc=$rc $(out)"
 [ "$(snapshot "$B/s" "$B/c" "$B/home" -- "$R2")" = "$b2" ] && ok "import again: nothing changed" || no "import again changed: $(diff <(echo "$b2") <(snapshot "$B/s" "$B/c" "$B/home" -- "$R2") | head)"
-# interrupted after the release step: the record says so; a done step is not redone (a ref removed since stays removed), the rest is done
+# interrupted after the release step: the record says so; a new plan (the old token is stale), a done step is not redone
 jq '(.steps[] | select(.name == "checks" or .name == "memory" or .name == "handoff")) |= (.done = false | .at = null) | .import.finished = null' "$rec" > "$T/rec" && cp "$T/rec" "$rec"
 rm -f "$B/home/.qargi/memory/projects/app/roles/build/note.md" "$B/s/history/app.jsonl"
 git -C "$R2" update-ref -d refs/heads/feature/f2
-run SB "$DA" lead state import "$X/b1" --repo "$R2" --json; rc=$?
+run SB "$DA" lead state import "$X/b1" --repo "$R2" --plan "$TK" --approved "$WORDS"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = plan-stale ] && [ ! -e "$B/s/history/app.jsonl" ] && ok "import resumed: the first plan's token is stale" || no "resume stale: rc=$rc $(out)"
+imp SB "$X/b1" --repo "$R2" --json; rc=$?
+jq -r .plan "$T/plan" 2>/dev/null | grep -q '^step repo: done earlier' && ok "import resumed: the plan says which steps are done" || no "resume plan: $(head -c 400 "$T/plan")"
 [ "$rc" = 0 ] && grep -q '^resuming the import' "$T/e" && grep -q '^step repo: done earlier' "$T/e" && grep -q '^step memory: 1 written' "$T/e" && ok "import resumed: continues after the last done step" || no "resume: rc=$rc $(out)"
 [ -f "$B/home/.qargi/memory/projects/app/roles/build/note.md" ] && [ -f "$B/s/history/app.jsonl" ] && ok "import resumed: the steps not done wrote their files" || no "resume: files missing"
 git -C "$R2" rev-parse -q --verify refs/heads/feature/f2 >/dev/null && no "import resumed: the done repo step was run again" || ok "import resumed: a done step is not redone"
-$JK validate qargi-lead-state "$T/o" 2>/dev/null && jq -e '[.steps[].done] | all' "$T/o" >/dev/null && ok "import --json: prints its record, every step done" || no "import --json: $(head -c 300 "$T/o")"
+$JK validate qargi-lead-state "$T/o" 2>/dev/null && jq -e '([.steps[].done] | all) and (.import.plans | length) == 2' "$T/o" >/dev/null && ok "import --json: prints its record, every step done, both plans" || no "import --json: $(head -c 300 "$T/o")"
 
-# ---- the refusals of import: verified before anything is written -----------------------------------------------------------------------
-fresh_seat() { # NAME: a new seat with a clone of the origin; sets S_ and R_
-  S_=$T/$1; R_=$S_/app; mkdir -p "$S_/home" "$S_/c" "$S_/s"; git clone -q "$ORIGIN" "$R_"
+# ---- crafted bundles and used seats ------------------------------------------------------------------------------------------------
+fresh_seat() { # NAME [ORIGIN]: a new seat with a clone of the origin; sets S_ and R_
+  S_=$T/$1; R_=$S_/app; mkdir -p "$S_/home" "$S_/c" "$S_/s"; git clone -q "${2:-$ORIGIN}" "$R_"
 }
 SX() { env HOME="$S_/home" QARGI_CONF="$S_/c" QARGI_STATE="$S_/s" "$@"; }
-nothing_written() { { [ ! -e "$S_/s/lead-state" ] || [ -z "$(ls "$S_/s/lead-state")" ]; } && [ -z "$(git -C "$R_" for-each-ref refs/heads/feature/ refs/heads/agent/)" ]; }
+nothing_written() { { [ ! -e "$S_/s/lead-state" ] || [ -z "$(ls "$S_/s/lead-state")" ]; } && [ -z "$(git -C "$R_" for-each-ref refs/heads/feature/ refs/heads/agent/)" ] && [ ! -e "$S_/s/audit.log" ]; }
 copy_bundle() { rm -rf "$T/cb"; cp -a "$X/b1" "$T/cb"; }
-fresh_seat c1; mkdir -p "$S_/c/projects"; echo '{"schema":1,"project":"app"}' > "$S_/c/projects/app.json"
+add_entry() { # PATH CLASS REL CONTENT: a file added to the copy $T/cb and listed in its manifest (rehash makes its digest true)
+  mkdir -p "$(dirname "$T/cb/$1")"; printf '%s\n' "$4" > "$T/cb/$1"
+  jq --arg p "$1" --arg c "$2" --arg r "$3" '.files += [{path: $p, sha256: "", bytes: 0, class: $c, root: "QARGI_HOME", rel: $r}]' "$T/cb/manifest.json" > "$T/m" && cp "$T/m" "$T/cb/manifest.json"
+}
+# H1: an approval injected into a tool record is withheld, shown in the plan
+fresh_seat h1; copy_bundle
+add_entry config/packs/tools/t1.pack.json library config/packs/tools/t1.pack.json '{"name":"t1","sha256":"4444444444444444444444444444444444444444444444444444444444444444"}'
+add_entry config/packs/tools/t1.json library config/packs/tools/t1.json '{"command":"t1"}'
+rehash "$T/cb"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && grep -qF "approval withheld: config/packs/tools/t1.pack.json (approve it here: qargi tool seal t1)" "$T/plan" && jq -e 'has("sha256") | not' "$S_/c/packs/tools/t1.pack.json" >/dev/null \
+  && ok "crafted (H1): an approval injected into a tool record is shown in the plan and withheld" || no "H1 crafted: rc=$rc $(out | tail -5)"
+# H2: a cut record injected is archived, never in state/release
+fresh_seat h2; copy_bundle
+add_entry records/release/app-2.0.0.cut.json release state/release/app-2.0.0.cut.json '{"token":"beef00000000","approval":{"words":"the owner: cut 2.0.0"},"steps":["sign"],"done":{}}'
+rehash "$T/cb"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$S_/s/release/app-2.0.0.cut.json" ] && [ -f "$(echo "$S_/s/lead-state/imported/"*)/release/app-2.0.0.cut.json" ] \
+  && ok "crafted (H2): a cut record with an approval is archived, no release verb reads it" || no "H2 crafted: rc=$rc $(out | tail -5) $(find "$S_/s" -name '*2.0.0*')"
+# H3: a seat marker injected into the answers is held, repo.path is the verified clone
+fresh_seat h3; copy_bundle
+jq '.marshal = {seat:{mode:"managed", assignment_dir:"/x/a", projection_dir:"/x/p"}} | .repo.path = "/elsewhere/app"' "$X/b1/config/projects/app.json" > "$T/cb/config/projects/app.json"
+rehash "$T/cb"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && grep -qF "held: marshal.seat" "$T/plan" && jq -e '(.marshal // {}) | has("seat") | not' "$S_/c/projects/app.json" >/dev/null && [ "$(jq -r .repo.path "$S_/c/projects/app.json")" = "$R_" ] \
+  && ok "crafted (H3): a seat marker in the answers is held, repo.path is the clone the refs go into" || no "H3 crafted: rc=$rc $(out | tail -5) $(cat "$S_/c/projects/app.json")"
+# H3: an absolute path of a memory tier is refused before anything is written
+fresh_seat h3b; copy_bundle
+jq '.memory = {tiers: {project: {path: "/etc/qargi-notes"}}}' "$X/b1/config/projects/app.json" > "$T/cb/config/projects/app.json"
+rehash "$T/cb"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && grep -q 'answer-path' "$T/e" && nothing_written && ok "crafted (H3): a tier path outside the roots is refused (answer-path), nothing written" || no "H3 tier: rc=$rc $(out)"
+# L3: a note of another project's memory, or of a dot directory, is refused
+fresh_seat l3; copy_bundle
+add_entry memory/projects/other/note.md memory memory/projects/other/note.md 'not app'
+rehash "$T/cb"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && grep -q 'outside-class' "$T/e" && nothing_written && ok "crafted (L3): a note of another project's memory is refused" || no "L3: rc=$rc $(out)"
+copy_bundle
+add_entry memory/projects/app/.hidden/x.md memory memory/projects/app/.hidden/x.md 'dot'
+rehash "$T/cb"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && nothing_written && ok "crafted (L3): a dot directory of a memory tier is refused" || no "L3 dot: rc=$rc $(out)"
+# the project id: one another project of this seat holds, or one that differs from this seat's, is refused
+fresh_seat id; mkdir -p "$S_/c/projects"; jq -n --arg id "$PID" '{schema:1, project:"zed", id:$id}' > "$S_/c/projects/zed.json"
 run SX "$DA" lead state import "$X/b1" --repo "$R_"; rc=$?
-[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-conflict ] && grep -qF "$S_/c/projects/app.json" "$T/e" && nothing_written && ok "import: a different file there is refused, naming its path (lead-state-conflict); no ref and no record made" || no "conflict: rc=$rc $(out)"
-fresh_seat c2; git -C "$R_" branch feature/f1 origin/develop; commit_on "$R_" feature/f1 other.txt
+[ "$rc" = 1 ] && [ "$(code_of)" = project-id-taken ] && nothing_written && [ ! -e "$S_/c/projects/app.json" ] && ok "import: a project id another project of this seat holds is refused (project-id-taken)" || no "id taken: rc=$rc $(out)"
+fresh_seat id2; mkdir -p "$S_/c/projects"; jq -n --arg r "$R_" '{schema:1, project:"app", id:"ffffffffffffffffffffffffffffffff", repo:{path:$r}}' > "$S_/c/projects/app.json"
 run SX "$DA" lead state import "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = project-id-change ] && nothing_written && ok "import: a bundle whose project id differs from this seat's is refused (project-id-change)" || no "id change: rc=$rc $(out)"
+# M1: a used seat: its answers, links, pack files and history stay; what it lacks is added
+fresh_seat used; mkdir -p "$S_/c/projects" "$S_/c/packs/skills/s1" "$S_/s/history"
+jq -n --arg r "$R_" --arg id "$PID" '{schema:1, project:"app", id:$id, repo:{url:"https://github.com/acme/app", path:$r}, test_command:"make check", notes:"mine", owner:{name:"o2"}}' > "$S_/c/projects/app.json"
+jq -n '{links:[{scope:"user", pack:"s7"}]}' > "$S_/c/packs/links.json"
+echo 'my own skill' > "$S_/c/packs/skills/s1/SKILL.md"
+printf '%s\n' '{"verb":"feature start","result":"ok"}' '{"verb":"feature verify","result":"pass"}' '{"verb":"feature finish","result":"ok"}' > "$S_/s/history/app.jsonl"
+cp "$S_/s/history/app.jsonl" "$T/hist.before"
+imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && ok "import into a used seat: exit 0" || no "used seat: rc=$rc $(out)"
+grep -q 'config/projects/app.json: merge' "$T/plan" && grep -q 'adds the answers this seat lacks:.*lint_command' "$T/plan" && grep -q 'kept: config/packs/skills/s1/SKILL.md' "$T/plan" \
+  && ok "import into a used seat: the plan says merge, names the answers added and the file kept" || no "used plan: $(cat "$T/plan")"
+jq -e --arg r "$R_" '.test_command == "make check" and .notes == "mine" and .owner == {name:"o2"} and .lint_command == "echo ${REPO} is literal" and .repo.path == $r' "$S_/c/projects/app.json" >/dev/null \
+  && ok "import into a used seat: the seat's answers kept, the ones it lacked added" || no "used answers: $(cat "$S_/c/projects/app.json")"
+[ "$(jq -c .links "$S_/c/packs/links.json")" = '[{"scope":"user","pack":"s7"},{"scope":"project","pack":"s1","project":"app"}]' ] && ok "import into a used seat: the links merged" || no "used links: $(cat "$S_/c/packs/links.json")"
+[ "$(cat "$S_/c/packs/skills/s1/SKILL.md")" = 'my own skill' ] && jq -e --arg p "$S_/c/packs/skills/s1/SKILL.md" '.import.kept | index($p) != null' "$S_/s/lead-state/"import-*.json >/dev/null \
+  && ok "import into a used seat: a pack file that differs is kept and named in the record" || no "used kept: $(cat "$S_/c/packs/skills/s1/SKILL.md"; jq -c .import.kept "$S_/s/lead-state/"import-*.json)"
+[ "$(cat "$S_/s/history/app.jsonl")" = "$(cat "$T/hist.before")" ] && ok "import into a used seat: a longer history that holds the bundle's lines stays as it was" || no "used history: $(cat "$S_/s/history/app.jsonl")"
+fresh_seat used2; mkdir -p "$S_/s/history"
+printf '%s\n' '{"verb":"feature start","result":"ok"}' > "$S_/s/history/app.jsonl"
+imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$S_/s/history/app.jsonl")" = "$(printf '%s\n' '{"verb":"feature start","result":"ok"}' '{"verb":"feature verify","result":"pass"}')" ] \
+  && ok "import into a used seat: the history extended by the lines it lacks, its own first" || no "history extend: rc=$rc $(cat "$S_/s/history/app.jsonl")"
+# a seat whose answers name another repository is refused
+fresh_seat other; mkdir -p "$S_/c/projects"; jq -n --arg id "$PID" '{schema:1, project:"app", id:$id, repo:{path:"/srv/another/app"}}' > "$S_/c/projects/app.json"
+run SX "$DA" lead state import "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-conflict ] && grep -q 'repo.path' "$T/e" && nothing_written && ok "import: a seat whose answers name another repository is refused (lead-state-conflict)" || no "other repo: rc=$rc $(out)"
+# L7: a branch the bundle would make, unrelated to the remote-tracking ref of its name
+fresh_seat l7
+orphan=$(git -C "$R_" commit-tree "$(git -C "$R_" mktree </dev/null)" -m orphan)
+git -C "$R_" update-ref refs/remotes/origin/feature/f1 "$orphan"
+imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-conflict ] && grep -q 'unrelated to origin/feature/f1' "$T/e" && nothing_written && [ -z "$(git -C "$R_" for-each-ref refs/qargi-import/)" ] \
+  && ok "import (L7): a branch unrelated to its remote-tracking ref is refused, nothing written, no fetch ref left" || no "L7: rc=$rc $(out)"
+
+# ---- the refusals of import: verified before anything is written -----------------------------------------------------------------------
+fresh_seat c1; mkdir -p "$S_/c/projects"; echo '[1]' > "$S_/c/projects/app.json"
+run SX "$DA" lead state import "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-conflict ] && grep -qF "$S_/c/projects/app.json" "$T/e" && nothing_written && ok "import: answers that are no JSON object are refused, naming the path (lead-state-conflict)" || no "conflict: rc=$rc $(out)"
+fresh_seat c2; git -C "$R_" branch -q --no-track feature/f1 origin/develop; commit_on "$R_" feature/f1 other.txt
+imp SX "$X/b1" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-conflict ] && grep -q 'refs/heads/feature/f1' "$T/e" && [ ! -e "$S_/c/projects/app.json" ] && ok "import: a ref that moved elsewhere is refused (lead-state-conflict), nothing written" || no "ref conflict: rc=$rc $(out)"
 fresh_seat c3; copy_bundle; echo tampered >> "$T/cb/records/features/app-f1.json"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
@@ -197,32 +428,79 @@ run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 copy_bundle; rm "$T/cb/records/history/app.jsonl"; ln -s "$A/s/history/app.jsonl" "$T/cb/records/history/app.jsonl"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && grep -q '(link)' "$T/e" && nothing_written && ok "import: a link in the bundle is refused" || no "link: rc=$rc $(out)"
-copy_bundle; mkdir -p "$T/cb/records/credentials"; cp "$T/cb/records/history/app.jsonl" "$T/cb/records/credentials/x"
-jq '.files += [{path: "records/credentials/x", sha256: .files[0].sha256, bytes: 0, class: "records", root: "QARGI_HOME", rel: "state/credentials/x"}]' "$M" > "$T/cb/manifest.json"
+copy_bundle; add_entry records/credentials/x records state/credentials/x 'x'; rehash "$T/cb"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && grep -q 'outside-class' "$T/e" && nothing_written && ok "import: a place outside its class (the credentials directory) is refused" || no "outside class: rc=$rc $(out)"
+copy_bundle; jq '(.files[] | select(.path == "records/history/app.jsonl")) |= (.mode = "0700")' "$M" > "$T/cb/manifest.json"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && nothing_written && ok "import: an executable mode outside the library is refused" || no "mode outside library: rc=$rc $(out)"
 copy_bundle; jq '.files[0].rel = "../../etc/x"' "$M" > "$T/cb/manifest.json"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && nothing_written && ok "import: a path that leaves its root is refused by the kind (lead-state-manifest-invalid)" || no "dotdot: rc=$rc $(out)"
+copy_bundle; jq '.placeholders += [{path: "records/history/app.jsonl", pointer: "/x"}]' "$M" > "$T/cb/manifest.json"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && grep -q placeholders "$T/e" && nothing_written && ok "import: a placeholder outside the answers and the switch is refused" || no "placeholder: rc=$rc $(out)"
+copy_bundle; cp "$T/planjson" "$T/cb/manifest.json"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && nothing_written && ok "import: a printed plan in place of a manifest is refused" || no "plan as manifest: rc=$rc $(out)"
+copy_bundle; jq --arg t "$TK" '.token = $t' "$M" > "$T/cb/manifest.json"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && nothing_written && ok "import: a manifest that carries a plan token is refused" || no "token in manifest: rc=$rc $(out)"
 copy_bundle; echo '{"schema":1,"kind":"qargi-other"}' > "$T/cb/manifest.json"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && nothing_written && ok "import: a manifest of another kind is refused" || no "kind: rc=$rc $(out)"
-copy_bundle; git -C "$R" bundle create -q "$T/other.bundle" refs/heads/master 2>/dev/null; cp "$T/other.bundle" "$T/cb/repo.bundle"
-jq --arg s "$(sha256sum < "$T/other.bundle" | cut -d' ' -f1)" --argjson n "$(wc -c < "$T/other.bundle")" '(.files[] | select(.path == "repo.bundle")) |= (.sha256 = $s | .bytes = $n)' "$M" > "$T/cb/manifest.json"
+copy_bundle; jq '.project = "app\n"' "$M" > "$T/cb/manifest.json"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
-[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-bundle-invalid ] && [ -z "$(git -C "$R_" for-each-ref refs/heads/feature/ refs/heads/agent/ refs/qargi-import/)" ] && ok "import: a repo.bundle whose heads differ from the manifest is refused (lead-state-bundle-invalid), no ref made" || no "bundle heads: rc=$rc $(out)"
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && nothing_written && ok "import: a project name with a trailing newline is refused by the kind" || no "newline: rc=$rc $(out)"
+copy_bundle; git -C "$R" bundle create -q "$T/other.bundle" refs/heads/master 2>/dev/null; cp "$T/other.bundle" "$T/cb/repo.bundle"; rehash "$T/cb"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-bundle-invalid ] && [ -z "$(git -C "$R_" for-each-ref refs/heads/feature/ refs/heads/agent/ refs/qargi-import/)" ] && ok "import: a repo.bundle whose heads or prerequisites differ from the manifest is refused (lead-state-bundle-invalid), no ref made" || no "bundle heads: rc=$rc $(out)"
 git init -q -b master "$T/unrelated"; echo z > "$T/unrelated/z"; git -C "$T/unrelated" add -A; git -C "$T/unrelated" commit -q -m z
 run SX "$DA" lead state import "$X/b1" --repo "$T/unrelated"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-project-mismatch ] && grep -q 'root-commit' "$T/e" && ok "import: a repository without the project's root commit is refused (lead-state-project-mismatch)" || no "root commit: rc=$rc $(out)"
 ( cd "$T/runlike/sub" && SX "$DA" lead state import "$X/b1" --repo "$R_" >"$T/o" 2>"$T/e" ); rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-member-run ] && ok "import: refused in a member run" || no "import member run: rc=$rc $(out)"
+fresh_seat mr; : > "$S_/s/ability"; : > "$S_/s/refs.before"
+run SX "$DA" lead state import "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-member-run ] && ok "import: refused when the state directory is a member run's" || no "import member state: rc=$rc $(out)"
+
+# ---- a repo.bundle over 64 MiB -----------------------------------------------------------------------------------------------------
+G=$T/g; mkdir -p "$G/home" "$G/c/projects" "$G/s"; ORIG2=$T/origin2.git; make_origin "$ORIG2"
+RG=$G/app; git clone -q "$ORIG2" "$RG"; git -C "$RG" branch develop origin/develop >/dev/null 2>&1; git -C "$RG" branch feature/big develop
+w=$(mktemp -d "$T/w.XXXXXX"); rmdir "$w"; git -C "$RG" worktree add -q "$w" feature/big
+head -c 70000000 /dev/urandom > "$w/big.bin"; git -C "$w" add -A; git -C "$w" commit -q -m big; git -C "$RG" worktree remove --force "$w"
+jq -n --arg p "$RG" '{schema:1, project:"big", repo:{path:$p}, models:{provider:{local:"claude-code",cloud:"claude-platform"}}}' > "$G/c/projects/big.json"
+SG() { env HOME="$G/home" QARGI_CONF="$G/c" QARGI_STATE="$G/s" "$@"; }
+run SG "$DA" lead state export --out "$X/big" --project big; rc=$?
+sz=$(stat -c %s "$X/big/repo.bundle" 2>/dev/null || echo 0)
+[ "$rc" = 0 ] && [ "$sz" -gt 67108864 ] && [ "$(jq -r '.files[] | select(.path == "repo.bundle") | "\(.bytes) \(.sha256)"' "$X/big/manifest.json")" = "$sz $(sha256sum < "$X/big/repo.bundle" | cut -d' ' -f1)" ] \
+  && ok "export: a repo.bundle over 64 MiB, its length and sha256 in the manifest" || no "big export: rc=$rc size $sz $(out | tail -3)"
+fresh_seat bigseat "$ORIG2"
+imp SX "$X/big" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$R_" rev-parse refs/heads/feature/big)" = "$(git -C "$RG" rev-parse refs/heads/feature/big)" ] && ok "import: a repo.bundle over 64 MiB verified and its ref made" || no "big import: rc=$rc $(out | tail -5)"
+rm -rf "$X/big" "$G" "$ORIG2" "$S_"
+
+# ---- the guard: the verbs that write are the lead's -----------------------------------------------------------------------------------
+guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | HOME=$T/gh QARGI_CONF=$T/gc "$DA" __guard >"$T/g" 2>&1; }
+mkdir -p "$T/gh" "$T/gc"
+gok=1; for c in "qargi lead state export --out /x --project app" "qargi lead state import /x" "qargi lead state import /x --plan abc --approved go" \
+               "python3 -I $TOOL/lib/lead_state.py import /x --state s --conf c"; do
+  if guard "$c"; then gok=0; no "the guard allowed a member: $c"
+  elif ! grep -q 'member-lead-verb' "$T/g"; then gok=0; no "refused without its code: $c ($(cat "$T/g"))"; fi
+done
+[ "$gok" = 1 ] && ok "the guard refuses a member qargi lead state export|import (member-lead-verb)"
+guard "qargi lead migrate-check --project app" && ok "the guard allows a member qargi lead migrate-check" || no "the guard refused migrate-check: $(cat "$T/g")"
 
 # ---- migrate-check ----------------------------------------------------------------------------------------------------------------------
 cd "$A/work" || exit 1
+rm -f "$A/s/ref-journal.jsonl" "$A/s/marshal/app.remote"
 run SA "$DA" lead migrate-check --project app; rc=$?
 [ "$rc" = 0 ] && grep -q '^nothing would be lost' "$T/o" && ok "migrate-check: exit 0 with nothing to lose" || no "migrate-check clean: rc=$rc $(out)"
 run SA "$DA" lead migrate-check --project app --json; rc=$?
-[ "$rc" = 0 ] && jq -e '.ok == true and .lost == [] and .project == "app"' "$T/o" >/dev/null && ok "migrate-check --json: ok and nothing lost" || no "migrate-check --json: rc=$rc $(out)"
+[ "$rc" = 0 ] && jq -e '.ok == true and .lost == [] and .project == "app" and (.left_out | type) == "array"' "$T/o" >/dev/null && ok "migrate-check --json: ok and nothing lost" || no "migrate-check --json: rc=$rc $(out)"
+echo '[]' > "$A/s/ref-journal.jsonl"
+run SA "$DA" lead migrate-check --project app; rc=$?
+[ "$rc" = 0 ] && grep -q '^a bundle does not carry' "$T/o" && grep -q 'state/ref-journal.jsonl' "$T/o" && ok "migrate-check: lists what a bundle does not carry (exit 0)" || no "migrate-check left out: rc=$rc $(out)"
 echo '{"schema":2,"state":"prepared"}' > "$A/s/finish-intent/app-release-1.1.0.json"
 mkdir -p "$A/s/busy" "$A/s/conflicts/app-feature-f1"; echo "$$" > "$A/s/busy/app.feature.f1.pid"
 mkdir -p "$T/run1"; printf '{"run":"%s","slug":"s1","base":"feature/f1","ability":"build","class":"write","repo":"%s"}\n' "$T/run1" "$R" > "$A/s/local-runs.jsonl"
@@ -237,6 +515,29 @@ for st in signed push-attempted; do
   run SA "$DA" lead migrate-check --project app; rc=$?
   [ "$rc" = 1 ] && grep -q "the hotfix 1.0.1 is $st" "$T/o" && ok "migrate-check: a hotfix $st would be lost" || no "migrate-check $st: rc=$rc $(out)"
 done
+rm -f "$A/s/finish-intent/app-hotfix-1.0.1.json"
+# what the repository holds that a bundle does not carry, an approved cut not finished, a tier and the ledger outside
+echo '{"token":"abcd00000000","approval":{"words":"the owner: cut 1.2.0"},"steps":["sign","tag","push"],"done":{"sign":"x"}}' > "$A/s/release/app-1.2.0.cut.json"
+echo dirty > "$R/dirty.txt"
+git -C "$R" update-ref --create-reflog -m "WIP on master" refs/stash "$(git -C "$R" rev-parse master)"
+git -C "$R" tag local-only master
+git -C "$R" update-ref refs/check-record/1/x "$(git -C "$R" rev-parse master)"
+U=$T/up; git clone -q "$ORIGIN" "$U"; git -C "$U" checkout -q develop; echo u > "$U/u.txt"; git -C "$U" add -A; git -C "$U" commit -q -m up
+git -C "$U" push -q origin develop 2>/dev/null
+mkdir -p "$T/outside-mem" "$T/ledger"
+jq --arg m "$T/outside-mem" '.memory = {tiers: {shared: {path: $m}}}' "$T/answers.keep" > "$A/c/projects/app.json"
+run env GATE_LEDGER="$T/ledger" HOME="$A/home" QARGI_CONF="$A/c" QARGI_STATE="$A/s" "$DA" lead migrate-check --project app --json; rc=$?
+kinds=$(jq -r '[.lost[].kind] | sort | join(",")' "$T/o" 2>/dev/null)
+[ "$rc" = 1 ] && [ "$kinds" = "dirty,ledger,memory,ref,release,remote,stash,tag" ] && ok "migrate-check: an approved cut not finished, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a tier and a ledger outside" || no "migrate-check losses: rc=$rc $kinds $(out | head -30)"
+jq -e '.lost[] | select(.kind == "remote") | .what | test("origin/develop is stale")' "$T/o" >/dev/null && jq -e '.lost[] | select(.kind == "release") | .what | test("1.2.0 has steps not done \\(tag, push\\)")' "$T/o" >/dev/null \
+  && ok "migrate-check: names the stale ref and the cut's steps not done" || no "migrate-check names: $(jq -c .lost "$T/o")"
+git -C "$R" remote set-url origin "$T/no-such-remote.git"
+run SA "$DA" lead migrate-check --project app --json; rc=$?
+[ "$rc" = 1 ] && jq -e '.lost[] | select(.kind == "remote") | .what | test("cannot be asked")' "$T/o" >/dev/null && ok "migrate-check: a remote that cannot be asked" || no "migrate-check remote: rc=$rc $(out)"
+cp "$T/answers.keep" "$A/c/projects/app.json"; rm -f "$R/dirty.txt"
+run SA "$DA" lead state export --out "$X/noremote" --project app; rc=$?
+[ "$rc" = 0 ] && grep -q 'could not be asked' "$T/e" && jq -e '.remote.verified == false and (.left_out | map(.what) | map(test("prerequisites against the remote")) | any)' "$X/noremote/manifest.json" >/dev/null \
+  && ok "export: a remote that cannot be asked is said (remote.verified false, left_out, a note)" || no "export no remote: rc=$rc $(out | tail -3)"
 
 [ $fail = 0 ] && echo "all lead state tests passed" || echo "lead state tests FAILED"
 exit $fail

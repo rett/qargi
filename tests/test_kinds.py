@@ -648,8 +648,8 @@ class Broken(unittest.TestCase):
 
 LS_KIND = "qargi-lead-state"
 LS_FILE = os.path.join(KINDS, LS_KIND + ".json")
-LS_STEPS = [("repo", "fast-forward"), ("answers", "create"), ("library", "create"), ("marshal", "create"), ("records", "create"),
-            ("release", "create"), ("checks", "extend"), ("memory", "create"), ("handoff", "report")]
+LS_STEPS = [("repo", "fast-forward"), ("answers", "merge"), ("library", "merge"), ("marshal", "withhold"), ("records", "create"),
+            ("release", "archive"), ("checks", "extend"), ("memory", "create"), ("handoff", "report")]
 
 
 def ls_registry():
@@ -663,6 +663,7 @@ def ls_example():
     sha = "a" * 64
     files = [
         ("config/packs/skills/s1/SKILL.md", "library", "QARGI_HOME", "config/packs/skills/s1/SKILL.md"),
+        ("config/packs/skills/s1/run.sh", "library", "QARGI_HOME", "config/packs/skills/s1/run.sh"),
         ("config/projects/demo.json", "answers", "QARGI_HOME", "config/projects/demo.json"),
         ("handoff.json", "handoff", None, None),
         ("handoff.md", "handoff", None, None),
@@ -680,8 +681,11 @@ def ls_example():
     return {"schema": 1, "kind": LS_KIND, "format": "qargi.lead-state/1", "project": "demo", "root_commit": "3" * 40,
             "source": {"instance": "0123456789abcdef0123456789abcdef", "lead": "lead-a"}, "tool_version": "0.3.24", "created": "2026-01-02T03:04:05Z",
             "roots": ["QARGI_HOME", "REPO", "WORK"],
-            "files": [{"path": p, "sha256": sha, "bytes": 10, "class": c, "root": r, "rel": rel} for p, c, r, rel in files],
-            "refs": refs, "audit": {"sha256": "b" * 64, "bytes": 120},
+            "files": [dict({"path": p, "sha256": sha, "bytes": 10, "class": c, "root": r, "rel": rel},
+                           **({"mode": "0700" if p.endswith(".sh") else "0600"} if c == "library" else {})) for p, c, r, rel in files],
+            "refs": refs, "remote": {"name": "origin", "verified": True, "prerequisites": ["4" * 40]},
+            "placeholders": [{"path": "config/projects/demo.json", "pointer": "/repo/path"}],
+            "audit": {"sha256": "b" * 64, "bytes": 120},
             "not_copied": [{"what": "the instance id (state/marshal/instance.json)", "why": "bound to the machine and the user"}],
             "left_out": [{"what": "config/packs/skills/s1/link.md", "why": "a symbolic link: never copied"}],
             "steps": [{"name": n, "rule": r, "files": len(refs) if n == "repo" else counts.get(n, 0), "done": False, "at": None} for n, r in LS_STEPS]}
@@ -697,7 +701,8 @@ class LeadStateRegistry(unittest.TestCase):
         self.assertEqual((r["registry"], r["kind"], r["schema"], r["status"], r["stream"]), (2, LS_KIND, 1, "draft", "stdout"))
         self.assertEqual(r["verbs"], ["lead state export --out DIR --json", "lead state import DIR --json"])
         self.assertEqual({k: [w["target"] for w in v] for k, v in r["writes"].items()},
-                         {"lead state export --out DIR --json": ["qargi-setup", "lead-state-bundle"], "lead state import DIR --json": ["qargi-setup", "lead-state-import"]})
+                         {"lead state export --out DIR --json": ["qargi-setup", "lead-state-bundle"],
+                          "lead state import DIR --json": ["audit-log", "qargi-setup", "lead-state-import"]})
         self.assertEqual(r["forms"], {"ignore": ["--project", "--repo"], "precedence": ["--out"]})
         loaded, fs = J.load_registry(LS_FILE)
         self.assertEqual((fs, loaded is None), ([], False))
@@ -715,7 +720,7 @@ class LeadStateRegistry(unittest.TestCase):
         self.assertEqual(d["properties"]["roots"]["items"]["enum"], ["QARGI_HOME", "REPO", "WORK"])
         self.assertEqual(d["$defs"]["step"]["properties"]["name"]["enum"], [n for n, _ in LS_STEPS])
         self.assertEqual(d["$defs"]["file"]["properties"]["class"]["enum"], [n for n, _ in LS_STEPS])
-        self.assertEqual(d["$defs"]["step"]["properties"]["rule"]["enum"], ["fast-forward", "create", "extend", "report"])
+        self.assertEqual(d["$defs"]["step"]["properties"]["rule"]["enum"], ["fast-forward", "merge", "withhold", "create", "archive", "extend", "report"])
         sys.path.insert(0, LIB)
         import lead_state as LS
         self.assertEqual(list(LS.STEPS), LS_STEPS, "the module runs the steps the kind names, in that order")
@@ -734,7 +739,9 @@ class LeadStateExample(unittest.TestCase):
         rec = ls_example()
         for s in rec["steps"]:
             s.update(done=True, at="2026-01-02T03:05:00Z")
-        rec["import"] = {"bundle": "c" * 64, "started": "2026-01-02T03:04:59Z", "finished": "2026-01-02T03:05:00Z"}
+        rec["import"] = {"bundle": "c" * 64, "started": "2026-01-02T03:04:59Z", "finished": "2026-01-02T03:05:00Z",
+                         "plans": [{"token": "0" * 12, "at": "2026-01-02T03:04:59Z"}], "kept": ["/seat/conf/packs/skills/s1/SKILL.md"],
+                         "withheld": [{"what": "state/marshal/demo.signers", "why": "the trusted signers are the owner's"}]}
         self.assertEqual(ls_rules(rec), set())
         rec["import"]["finished"] = None
         self.assertEqual(ls_rules(rec), set())
@@ -790,8 +797,17 @@ class LeadStateBroken(unittest.TestCase):
     def test_a_value_of_the_wrong_type_or_a_null_that_is_not_allowed(self):
         self.assertEqual(self.broken(lambda d: d["files"][0].update(bytes="10")), {"integer-string"})
         self.assertEqual(self.broken(lambda d: d.update(project=None)), {"null-not-allowed"})
+        self.assertEqual(self.broken(lambda d: d["files"][0].update(mode="0755")), {"enum-unknown"})
+        self.assertEqual(self.broken(lambda d: d["placeholders"][0].update(pointer="repo/path")), {"pattern-mismatch"})
         self.assertEqual(self.broken(lambda d: d["steps"][0].update(at="yesterday")), {"pattern-mismatch"})
         self.assertEqual(self.broken(lambda d: d["source"].update(lead="a lead")), {"pattern-mismatch"})
+
+    def test_a_pattern_is_anchored_at_the_end_of_the_value(self):
+        """A pattern's $ is the end of the value (ECMA-262), not the place before a final newline (Python's re): a trailing newline breaks it."""
+        self.assertEqual(self.broken(lambda d: d.update(project="demo\n")), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d.update(root_commit="3" * 40 + "\n")), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d["files"][0].update(sha256="a" * 64 + "\n")), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d["refs"][0].update(ref="refs/heads/agent/a1\n")), {"pattern-mismatch"})
 
 
 if __name__ == "__main__":

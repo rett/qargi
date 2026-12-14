@@ -2701,30 +2701,57 @@ COMMANDS = {
                                         "tokens and says the window is unknown, with no word of compacting."),
                                   examples=["qargi lead compact-check --advise"]),
             "migrate-check": verb("Would a move of the lead lose anything now? Exit 0 no, 1 yes, with each thing and how to clear it", [],
-                                  [PROJECT_OPT, opt("--json", "machine-readable: project, ok and lost (kind, what, next)")],
-                                  desc=("Exit 1 while a move would lose something: a local run that is open or not verified (prepared, verified and not applied, applied and not merged), "
-                                        "a merge in conflict, a whole-suite run in progress, or a release or hotfix whose owner-signed finish is prepared, signed or past an attempted push. "
-                                        "Each line says what to run to clear it. Read only."),
+                                  [PROJECT_OPT, opt("--json", "machine-readable: project, ok, lost (kind, what, next) and left_out (what, why)")],
+                                  desc=("Exit 1 while a move would lose something (kind in --json): a local run that is open or not verified (run: prepared, verified and not applied, "
+                                        "applied and not merged), a merge in conflict (merge), a whole-suite run in progress (suite), a release or hotfix whose owner-signed finish is "
+                                        "prepared, signed or past an attempted push, or an approved cut with steps not done (release), uncommitted changes in a work tree of the "
+                                        "repository (dirty), a stash (stash), a tag (tag) or another ref (ref) the project's remote does not hold at that commit, a remote-tracking ref "
+                                        "the remote has moved or a remote that cannot be asked (remote; the remote is asked with git ls-remote), a directory memory tier or the backlog "
+                                        "file outside QARGI_HOME/memory and the repository (memory), and the ledger of qargi gate outside the state directory (ledger). Each line says "
+                                        "what to run to clear it. It then lists what a bundle does not carry although it is the seat's state (the ref journal, the suite queue, the "
+                                        "capability, research and verification records, the fetch stamp of the marshal, the roles, methodologies, profiles, secret-scan allowlists and "
+                                        "check-record trust set of the configuration): the new seat makes its own, or you copy it by hand. Read only."),
                                   examples=["qargi lead migrate-check", "qargi lead migrate-check --project acme --json"]),
-            "state": verb("Export the lead's state as a bundle a new seat imports, or import one (export DIR is --out)", [("ACTION", ("export", "import")), ("DIR", "dir", True)],
+            "state": verb("Export the lead's state as a bundle a new seat imports, or plan and import one (export DIR is --out)", [("ACTION", ("export", "import")), ("DIR", "dir", True)],
                           [opt("--out", "export: the directory the bundle is written into; new or empty, outside every repository and the qargi directories", "DIR", "dir"),
                            PROJECT_OPT,
                            opt("--repo", "import: the clone of the project to import into (default: the answer repo.path of the project, else the repository around here)", "DIR", "dir"),
-                           opt("--json", "export: print the manifest (the kind qargi-lead-state); import: print the record of the import, the manifest with its steps marked")],
+                           opt("--plan", "import: the plan token printed by the same import without --plan (the import is planned again under its locks and must give the same token)", "TOKEN"),
+                           opt("--approved", "import: the owner's go-ahead for exactly that plan, in the owner's words (written to the audit log)", "WORDS"),
+                           opt("--json", "export: print the manifest (the kind qargi-lead-state); import without --plan: the plan object (verb, plan, token, apply, exit); "
+                                         "import with --plan: the record of the import, the manifest with its steps marked")],
                           desc=("export --out DIR writes the bundle qargi.lead-state/1 (docs/flow/lead-state.md): manifest.json (the kind qargi-lead-state, written last), the handoff note "
-                                "of marshal handoff as handoff.json and handoff.md, config/ (the project's answers, their paths stated as ${QARGI_HOME}, ${REPO} and ${WORK}, and the pack "
-                                "and provider libraries), records/ (the marshal's local records, signers and accepted marks, the cut, intent and receipt records, the history of the whole-suite runs "
-                                "and the ledger of qargi gate, byte for byte), memory/ (the directory memory tiers below QARGI_HOME/memory) and repo.bundle (the local branches and pending "
-                                "release refs the remote-tracking refs do not hold). Every path is relative to QARGI_HOME, REPO or WORK: no absolute path, host name or OS user. An answer that "
-                                "names an absolute path outside the three is refused (lead-state-unportable). Never copied: the instance id, keys and tokens (no credential of any kind), plans, "
-                                "grants, the audit log (its sha256 and length only), the handoff stamp, the env state and the runs. Export is read only otherwise and may be repeated. "
-                                "import DIR treats the bundle as data: before it writes anything it checks the manifest against its kind, the root commit in the repository, every file "
-                                "(listed, regular, no link, its length and sha256) and every target (its class's places, no link on the way), then runs the steps repo, answers, library, "
-                                "marshal, records, release, checks, memory and handoff in order, recording each completed step in STATE/lead-state, so an interrupted import continues and "
-                                "never redoes a step. A file is written where none is; a different one is refused, naming it (lead-state-conflict). repo.bundle is verified by git and fetched by "
-                                "exact refs with hooks off, no checkout, no filter and no submodule; a ref is created, or moved forward when no work tree has it checked out. It ends with what "
-                                "the new session believes, for the check of qargi-session. Exit 0 done, 1 refused or failed, 2 usage, 70 a defect."),
-                          examples=["qargi lead state export --out /tmp/acme-lead --project acme", "qargi lead state import /tmp/acme-lead --repo ~/src/acme"]),
+                                "of marshal handoff as handoff.json and handoff.md, config/ (the project's answers, their path answers stated as ${QARGI_HOME}, ${REPO} and ${WORK}, and the pack "
+                                "and provider libraries, a pack's executable file marked mode 0700), records/ (the marshal's signers, switch and accepted marks, its local records, the cut, intent "
+                                "and receipt records, the history of the whole-suite runs and the ledger of qargi gate, byte for byte), memory/ (the directory memory tiers below QARGI_HOME/memory, "
+                                "no dot file) and repo.bundle (the local branches and pending release refs the project's remote does not hold at the same commit; the remote is asked with git "
+                                "ls-remote and the bundle's prerequisites are recorded, or, when it cannot be asked, its remote-tracking refs stand in and the manifest says so). Every path is "
+                                "relative to QARGI_HOME, REPO or WORK. A path answer (repo.path, the tier paths, backlog.file, backlog.archive) that names an absolute path outside the three is "
+                                "refused (lead-state-unportable); any other answer, a command line for one, is carried as written, with a placeholder only where it names a root (listed in the "
+                                "manifest's placeholders, the only strings an import expands). Left out and named: the seat marker marshal.seat, the push grant lead.push, a value whose key names "
+                                "a secret, the user information of a URL, a link, a medium or generator, and the state a bundle does not carry. Never copied: the instance id, keys and tokens, "
+                                "plans, grants, the audit log (its sha256 and length only), the handoff stamp, the env state and the runs. The records are copied as facts and may name paths, the "
+                                "host and the user of the seat that made them. Before the bundle is complete its files pass the secret scan (gitleaks, empty allowlist): a finding, or a scan that "
+                                "did not run, refuses the export and removes what it wrote (lead-state-secret). Export is read only otherwise and may be repeated. "
+                                "import DIR is planned: without --plan it writes nothing and prints the plan and its token. The plan names the bundle's digest and source and, per step, what is "
+                                "written, merged, already there, kept or withheld: every signer line, the marshal switch and the accepted marks are withheld unless this seat holds the same file "
+                                "(each with the owner verb that makes it here), each link to add is named, the approval of a pack record, the seal of a provider pack and an acceptance are "
+                                "withheld unless this seat holds the same (the rules of qargi import), the origins are marked restored, the owner answers and the gated answers keep this seat's "
+                                "values, the seat marker is never taken, a project id that differs from this seat's or that another project holds is refused (project-id-change, project-id-taken). "
+                                "With --plan TOKEN --approved WORDS it takes its lock, the answers' import and project locks and the library's lock, plans again, refuses a different token "
+                                "(plan-stale; plan-missing without --plan), removes the refs a killed import left in its fetch namespace, writes the audit line lead-state-import (the bundle's "
+                                "digest, the plan token and the owner's words), then runs the steps repo, answers, library, marshal, records, release, checks, memory and handoff in order, recording "
+                                "each completed step in STATE/lead-state, so an interrupted import continues under a new plan and never redoes a step. Before it writes anything it checks the "
+                                "manifest against its kind, the root commit, every file (listed, regular, no link, its length and sha256, a repo.bundle of any size hashed as a stream), every target "
+                                "(its class's places, no link on the way; memory only in the tiers this seat's answers name) and every ref. The answers are merged: this seat's values stay, the ones "
+                                "it lacks are added, repo.path is the clone imported into (stored answers that name another repository are refused, lead-state-conflict); links.json is merged; any "
+                                "other file is written where none is and kept where this seat's differs (named in the record); the history gets the lines this seat lacks, under its lock; the "
+                                "cut, intent and receipt records are archived below STATE/lead-state/imported/ where no release verb reads them. repo.bundle is verified by git (its prerequisites "
+                                "too) and fetched by exact refs with hooks off, no checkout, no filter and no submodule; a ref is created, or moved forward when no work tree has it checked out and "
+                                "it stays related to the remote-tracking branch of its name. It ends with what the new session believes, for the check of qargi-session. A member is refused both "
+                                "verbs by the guard. Exit 0 done or planned, 1 refused or failed, 2 usage, 70 a defect."),
+                          examples=["qargi lead state export --out /tmp/acme-lead --project acme", "qargi lead state import /tmp/acme-lead --repo ~/src/acme",
+                                    "qargi lead state import /tmp/acme-lead --plan 0123456789ab --approved \"import it\""]),
             "grant": verb("Guided: create or rotate the grant in three confirmed steps", [("PROJECT", "project:teams")],
                           [opt("--from-file", "read the token from a file instead of asking", "FILE", "file")],
                           desc="Explains how to create the fine-grained token, checks it, then: token and vault; the GitHub tool; the Push rules. Skips what is in place.",
