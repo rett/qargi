@@ -182,7 +182,10 @@ Before anything is written, the plan checks:
   records, their `.sig`, the logs and `HEAD` are written as one directory (staged beside it and renamed into place, so no partial ledger can
   result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or one that holds no file but locks (`lock`, `append.lock`), which the import takes, each with an exclusive
   flock that does not wait, and removes before it renames the ledger into place: a lock that another process holds, a gate run say, is a
-  conflict (`lead-state-conflict`) and nothing is removed, and no `GATE_LEDGER` elsewhere) and the
+  conflict (`lead-state-conflict`) and nothing is removed; only a lock whose descriptor the import holds, still the file it holds (its
+  device and inode), is unlinked, and a lock, file or directory that appears or is replaced after the locks were taken is a conflict too,
+  left as it is; a gate run that opened a lock before the import unlinked it sees after its flock that the path no longer names its file,
+  and opens it again; and no `GATE_LEDGER` elsewhere) and the
   whole ledger verifies: every key directory holds only records, signatures and logs, and every record verifies as the gate verifies a key
   directory (`lib/check_record.py` `verify_keydir`: its form, its chain, the profile and env it names and its signature) against
   `CHECK_RECORD_TRUST`, else the `.check-record/` of the record key's base commit, which counts only when this repository held it before the

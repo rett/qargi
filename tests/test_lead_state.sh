@@ -692,6 +692,62 @@ CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && [ ! -e "$L7LOCK" ] \
   && ok "import (L7): once the lock is free, the import planned and approved again takes the locks, removes them and the ledger comes in" \
   || no "L7 after the lock: rc=$rc $(out | tail -5)"
+# N6: the import unlinks only the locks whose descriptors it holds, each still the file it holds; a lock, a file or a directory that appears
+# after the locks were taken (a gate run making its key directory's lock), or a lock replaced meanwhile, is a conflict, and nothing is removed
+n6=$(python3 -I - "$TOOL/lib" "$T" 2>&1 <<'EOF'
+import os, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import lead_state as L
+class Conflict(Exception):
+    pass
+def conflict(what):
+    raise Conflict(what)
+imp = L.Import.__new__(L.Import)
+imp.conflict = conflict
+real, bad = L.fcntl.flock, []
+def scenario(name, during):
+    top = tempfile.mkdtemp(dir=sys.argv[2])
+    kd = os.path.join(top, "a", "b")
+    os.makedirs(kd)
+    for p in (os.path.join(top, "append.lock"), os.path.join(kd, "lock")):
+        open(p, "w").close()
+    calls = []
+    def flock(fd, op):
+        calls.append(fd)
+        r = real(fd, op)
+        if len(calls) == 2:
+            during(top, kd)
+        return r
+    L.fcntl.flock = flock
+    try:
+        imp.clear_locks(top)
+        got = "cleared"
+    except Conflict as e:
+        got = "conflict " + os.path.relpath(str(e), top)
+    finally:
+        L.fcntl.flock = real
+    left = sorted(os.path.relpath(os.path.join(d, n), top) for d, ds, ns in os.walk(top) for n in ds + ns)
+    return got, left
+def new_dir(top, kd):
+    os.makedirs(os.path.join(top, "c", "d"))
+    open(os.path.join(top, "c", "d", "lock"), "w").close()
+def replaced(top, kd):
+    os.unlink(os.path.join(kd, "lock"))
+    open(os.path.join(kd, "lock"), "w").close()
+def nothing(top, kd):
+    pass
+want = {"nothing": ("cleared", []),
+        "a key directory made meanwhile": ("conflict c/d/lock", ["a", "a/b", "a/b/lock", "append.lock", "c", "c/d", "c/d/lock"]),
+        "a lock replaced meanwhile": ("conflict a/b/lock", ["a", "a/b", "a/b/lock", "append.lock"])}
+for name, during in (("nothing", nothing), ("a key directory made meanwhile", new_dir), ("a lock replaced meanwhile", replaced)):
+    got = scenario(name, during)
+    if got != want[name]:
+        bad.append("%s: %r" % (name, got))
+print("; ".join(bad) or "ok")
+EOF
+)
+[ "$n6" = ok ] && ok "import (N6): only the locks held, each still the file held, are unlinked; a lock or directory made or replaced after they were taken is a conflict and nothing is removed" \
+  || no "N6 clear_locks: $n6"
 # M2: the trust set of a key's base commit counts only when this repository held the commit before the bundle was fetched (a ref the bundle does
 # not name reaches it); a base commit the bundle brought is never trusted, even once the bundle's ref is here
 gate_ledger() { # COMMIT LEDGER: a passing run of qargi gate of COMMIT, signed with the conformance suite's key, into LEDGER

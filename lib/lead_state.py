@@ -1939,35 +1939,62 @@ class Import:
         """Removes the locks (and the directories) of a ledger directory this seat holds with locks only, which ledger_held counts as no ledger and
         the rename of the staged ledger needs gone; anything else there is a conflict (a ledger that appeared meanwhile). Each lock is taken first,
         an exclusive flock that does not wait (the gate holds append.lock and a key directory's lock while it runs, and a reader holds a shared
-        one): a lock held by another is a conflict, and nothing is removed until every lock is held here."""
-        held = []
+        one): a lock held by another is a conflict, and nothing is removed until every lock is held here. Only a path whose descriptor is held
+        here, and that is still the file held (its device and inode), is unlinked, and only a directory seen while the locks were taken is
+        removed: a file or a directory that appeared after (a gate run that made its key directory's lock meanwhile, say) is a conflict and is
+        left as it is. A gate run that opened a lock before it was unlinked sees, after its flock, that the path is no longer its file and opens
+        it again (lib/check_record.py)."""
+        held, seen = {}, set()
         try:
-            for d, _, names in os.walk(target, followlinks=False):
+            for d, dirs, names in os.walk(target, followlinks=False):
+                seen.update(os.path.normpath(os.path.join(d, n)) for n in dirs)
                 for n in names:
-                    p = os.path.join(d, n)
+                    p = os.path.normpath(os.path.join(d, n))
                     if n not in LEDGER_LOCKS:
                         self.conflict(target)
                     try:
                         fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
                     except OSError:
                         self.conflict(target)
-                    held.append(fd)
+                    held[p] = fd
                     if not stat.S_ISREG(os.fstat(fd).st_mode):
                         self.conflict(target)
                     try:
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except OSError:
                         self.conflict(p)
-            for d, dirs, names in os.walk(target, topdown=False, followlinks=False):
+
+            def same(p):
+                fd = held.get(p)
+                try:
+                    st, have = os.lstat(p), os.fstat(fd) if fd is not None else None
+                except OSError:
+                    return False
+                return have is not None and (st.st_dev, st.st_ino) == (have.st_dev, have.st_ino)
+            plan = []
+            for d, dirs, names in os.walk(target, topdown=False, followlinks=False):     # nothing is removed before all of it is what was locked
                 for n in names:
-                    os.unlink(os.path.join(d, n))
+                    p = os.path.normpath(os.path.join(d, n))
+                    if not same(p):
+                        self.conflict(p)
+                    plan.append((p, False))
                 for n in dirs:
+                    p = os.path.normpath(os.path.join(d, n))
+                    if p not in seen:
+                        self.conflict(p)
+                    plan.append((p, True))
+            for p, is_dir in plan:
+                if is_dir:
                     try:
-                        os.rmdir(os.path.join(d, n))
+                        os.rmdir(p)
                     except OSError:
-                        self.conflict(target)
+                        self.conflict(p)
+                elif not same(p):
+                    self.conflict(p)
+                else:
+                    os.unlink(p)
         finally:
-            for fd in held:
+            for fd in held.values():
                 os.close(fd)
 
     def ledger_trusted_base(self, base):
