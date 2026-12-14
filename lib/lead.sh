@@ -10,7 +10,7 @@
 #                                            exit 0 when a compact is safe now, 1 when not, with the reasons and what to re-read after it
 #   lead.sh state export --out DIR [--project P] [--json]
 #   lead.sh state import DIR [--repo DIR] [--plan TOKEN --approved WORDS] [--json]
-#   lead.sh migrate-check [--project P] [--json]
+#   lead.sh move-check [--project P] [--json]
 #                                            the lead's state as a bundle a new seat imports, and whether a move would lose anything (lib/lead_state.py)
 #
 # grant and revoke are interactive: each step prints its plan and asks you at the terminal, and your
@@ -40,12 +40,12 @@ case $verb in
     done
     [ -n "$ctx_proj" ] || ctx_proj=$(pymod help infer)
     pymod lead_usage "$verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$ctx_proj" ${ctx_args[@]+"${ctx_args[@]}"}; exit $?;;
-  state|migrate-check)
-    # the lead's state as a bundle a new seat imports (lib/lead_state.py): export and migrate-check only read (export writes the bundle into
+  state|move-check)
+    # the lead's state as a bundle a new seat imports (lib/lead_state.py): export and move-check only read (export writes the bundle into
     # --out DIR); import prints its plan and a plan token, and with --plan TOKEN --approved WORDS writes what the plan says, after verifying all of it
     shift
-    st_verb=migrate-check st_proj='' st_dir='' st_args=()
-    st_usage="usage: qargi lead state export --out DIR [--project P] [--json]; qargi lead state import DIR [--repo DIR] [--plan TOKEN --approved WORDS] [--json]; qargi lead migrate-check [--project P] [--json]"
+    st_verb=move-check st_proj='' st_dir='' st_args=()
+    st_usage="usage: qargi lead state export --out DIR [--project P] [--json]; qargi lead state import DIR [--repo DIR] [--plan TOKEN --approved WORDS] [--json]; qargi lead move-check [--project P] [--json]"
     if [ "$verb" = state ]; then
       st_verb=${1:-}; shift || true
       case $st_verb in export|import) ;; *) usage_die "$st_usage";; esac

@@ -2700,7 +2700,7 @@ COMMANDS = {
                                         "\"lead: 50%, 100k tokens of context; compact is safe now: compact the session\", or that a compact is not safe yet, with the first reason; while the window is only assumed that line names the "
                                         "tokens and says the window is unknown, with no word of compacting."),
                                   examples=["qargi lead compact-check --advise"]),
-            "migrate-check": verb("Would a move of the lead lose anything now? Exit 0 no, 1 yes, with each thing and how to clear it", [],
+            "move-check": verb("Would a move of the lead lose anything now? Exit 0 no, 1 yes, with each thing and how to clear it", [],
                                   [PROJECT_OPT, opt("--json", "machine-readable: project, ok, lost (kind, what, next) and left_out (what, why)")],
                                   desc=("Exit 1 while a move would lose something (kind in --json): a local run that is open or not verified (run: prepared, verified and not applied, "
                                         "applied and not merged), a merge in conflict (merge), a whole-suite run in progress (suite), a release or hotfix whose owner-signed finish is "
@@ -2711,7 +2711,7 @@ COMMANDS = {
                                         "what to run to clear it. It then lists what a bundle does not carry although it is the seat's state (the ref journal, the suite queue, the "
                                         "capability, research and verification records, the fetch stamp of the marshal, the roles, methodologies, profiles, secret-scan allowlists and "
                                         "check-record trust set of the configuration): the new seat makes its own, or you copy it by hand. Read only."),
-                                  examples=["qargi lead migrate-check", "qargi lead migrate-check --project acme --json"]),
+                                  examples=["qargi lead move-check", "qargi lead move-check --project acme --json"]),
             "state": verb("Export the lead's state as a bundle a new seat imports, or plan and import one (export DIR is --out)", [("ACTION", ("export", "import")), ("DIR", "dir", True)],
                           [opt("--out", "export: the directory the bundle is written into; new or empty, outside every repository and the qargi directories", "DIR", "dir"),
                            PROJECT_OPT,

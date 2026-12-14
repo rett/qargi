@@ -1332,7 +1332,7 @@ class FakeAgent:
 
 class Managed(unittest.TestCase):
     """qargi doctor --managed: the forbidden list of lib/paths_doc.py, checked in the process's own environment. A scratch qargi home and home, the
-    system's paths (/dev, /run, /etc/qargi) below a scratch root that the test owns (sysroot, with root_uid the test's own uid), fake files only:
+    system's device, run and qargi configuration directories below a scratch root that the test owns (sysroot, with root_uid the test's own uid), fake files only:
     no real key, agent or ~/.ssh is touched."""
     IDS = ["authority-store", "credentials-directory", "owner-keys", "security-key-device", "agent-sockets", "broker-key-agent", "push-credentials",
            "hosting-login", "cloud-keys", "trusted-signing-keys", "owner-signers-writable"]
@@ -1529,6 +1529,21 @@ class Managed(unittest.TestCase):
 
     def test_the_cloud_clients_logins_fail_cloud_keys(self):
         os.makedirs(os.path.join(self.home, ".config", "anthropic"))
+        self.assertEqual(self.failing()[0], ["cloud-keys"])
+
+    def test_the_login_directories_come_from_the_definitions_of_the_runtimes(self):
+        """cloud-keys reads resources.logins.config_dirs of every definition, the library's too (even unsealed), and no other directory is named
+        in the code: a runtime that names none leaves the check clean, one that names a directory below the configuration adds it."""
+        self.assertEqual(self.failing()[0], [])
+        pack = os.path.join(self.q, "config", "packs", "providers", "otherrt")
+        os.makedirs(pack)
+        with open(os.path.join(ROOT, "lib", "providers", "claude-platform.json")) as f:
+            doc = json.load(f)
+        doc["provider"] = "otherrt"
+        doc["resources"]["logins"] = {"config_dirs": ["othercli"]}
+        with open(os.path.join(pack, "definition.json"), "w") as f:
+            json.dump(doc, f)
+        os.makedirs(os.path.join(self.home, ".config", "othercli"))
         self.assertEqual(self.failing()[0], ["cloud-keys"])
 
     def test_a_readable_private_key_whose_public_half_a_trust_set_lists_fails(self):

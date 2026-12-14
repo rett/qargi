@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# qargi lead state export|import and qargi lead migrate-check (lib/lead_state.py): the bundle qargi.lead-state/1 of the managed lead's
-# design (section 10 (i) and the table (iii) of what migrates). A project "app" with a bare origin, a clone with local branches the origin
+# qargi lead state export|import and qargi lead move-check (lib/lead_state.py): the bundle qargi.lead-state/1 of the managed lead's
+# design (section 10 (i) and the table (iii) of what moves). A project "app" with a bare origin, a clone with local branches the origin
 # does not have, marshal records (signers, switch, accepted marks), release and history records, a pack library with an approval, a seal and
 # an acceptance, a memory tier, and everything that must never be copied (the instance id, keys and tokens of both credentials directories,
 # plans, grants, the audit log, the handoff stamp, the env state).
@@ -22,10 +22,10 @@
 #     merged, a differing pack file kept and recorded, the history extended in place); the refs a killed import left in its fetch namespace
 #     removed; a branch unrelated to its remote-tracking ref refused; a repo.bundle over 64 MiB; the record of the import; a second run redoes
 #     nothing; an interrupted import continues under a new plan; the refusals before any write;
-#   migrate-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
+#   move-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
 #     cut with steps not done, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a remote that cannot be asked, a
 #     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed;
-#   the guard: a member is refused qargi lead state export|import and allowed qargi lead migrate-check.
+#   the guard: a member is refused qargi lead state export|import and allowed qargi lead move-check.
 # Run: tests/test_lead_state.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -122,13 +122,13 @@ echo '# a note' > "$A/home/.qargi/memory/projects/app/roles/build/note.md"
 echo 'hidden' > "$A/home/.qargi/memory/projects/app/roles/build/.cache"
 # the answers of a seated lead with a push grant, a secret-named answer, a URL with user information, a command naming /dev/null, a literal
 # placeholder in a command, and an owner answer
-jq '.marshal = {seat:{mode:"managed", assignment_dir:"/run/seat/assign", projection_dir:"/run/seat/proj"}}
-  | .lead = {push:{key:"/run/seat/push_key"}} | .api = {auth_token:"abc123"} | .upstream = {url:"https://bob:pw@example.net/up/app"}
+jq '.marshal = {seat:{mode:"managed", assignment_dir:"/x/seat/assign", projection_dir:"/x/seat/proj"}}
+  | .lead = {push:{key:"/x/seat/push_key"}} | .api = {auth_token:"abc123"} | .upstream = {url:"https://bob:pw@example.net/up/app"}
   | .test_command = "make -C /dev/null check" | .lint_command = "echo ${REPO} is literal" | .owner = {name:"o1"}' "$A/c/projects/app.json" > "$T/ans" && cp "$T/ans" "$A/c/projects/app.json"
 
 # ---- export ------------------------------------------------------------------------------------------------------------------------
 X=$T/x; mkdir -p "$X"
-SA "$DA" lead migrate-check --project app >/dev/null 2>&1              # the setup files of qargi, before the snapshot
+SA "$DA" lead move-check --project app >/dev/null 2>&1              # the setup files of qargi, before the snapshot
 SA "$DA" lead state export --out "$X/warm" --project app >/dev/null 2>&1; rm -rf "$X/warm"
 before=$(snapshot "$A/s" "$A/c" "$A/home" -- "$R")
 run SA "$DA" lead state export --out "$X/b1" --project app; rc=$?
@@ -489,31 +489,31 @@ gok=1; for c in "qargi lead state export --out /x --project app" "qargi lead sta
   elif ! grep -q 'member-lead-verb' "$T/g"; then gok=0; no "refused without its code: $c ($(cat "$T/g"))"; fi
 done
 [ "$gok" = 1 ] && ok "the guard refuses a member qargi lead state export|import (member-lead-verb)"
-guard "qargi lead migrate-check --project app" && ok "the guard allows a member qargi lead migrate-check" || no "the guard refused migrate-check: $(cat "$T/g")"
+guard "qargi lead move-check --project app" && ok "the guard allows a member qargi lead move-check" || no "the guard refused move-check: $(cat "$T/g")"
 
-# ---- migrate-check ----------------------------------------------------------------------------------------------------------------------
+# ---- move-check ----------------------------------------------------------------------------------------------------------------------
 cd "$A/work" || exit 1
 rm -f "$A/s/ref-journal.jsonl" "$A/s/marshal/app.remote"
-run SA "$DA" lead migrate-check --project app; rc=$?
-[ "$rc" = 0 ] && grep -q '^nothing would be lost' "$T/o" && ok "migrate-check: exit 0 with nothing to lose" || no "migrate-check clean: rc=$rc $(out)"
-run SA "$DA" lead migrate-check --project app --json; rc=$?
-[ "$rc" = 0 ] && jq -e '.ok == true and .lost == [] and .project == "app" and (.left_out | type) == "array"' "$T/o" >/dev/null && ok "migrate-check --json: ok and nothing lost" || no "migrate-check --json: rc=$rc $(out)"
+run SA "$DA" lead move-check --project app; rc=$?
+[ "$rc" = 0 ] && grep -q '^nothing would be lost' "$T/o" && ok "move-check: exit 0 with nothing to lose" || no "move-check clean: rc=$rc $(out)"
+run SA "$DA" lead move-check --project app --json; rc=$?
+[ "$rc" = 0 ] && jq -e '.ok == true and .lost == [] and .project == "app" and (.left_out | type) == "array"' "$T/o" >/dev/null && ok "move-check --json: ok and nothing lost" || no "move-check --json: rc=$rc $(out)"
 echo '[]' > "$A/s/ref-journal.jsonl"
-run SA "$DA" lead migrate-check --project app; rc=$?
-[ "$rc" = 0 ] && grep -q '^a bundle does not carry' "$T/o" && grep -q 'state/ref-journal.jsonl' "$T/o" && ok "migrate-check: lists what a bundle does not carry (exit 0)" || no "migrate-check left out: rc=$rc $(out)"
+run SA "$DA" lead move-check --project app; rc=$?
+[ "$rc" = 0 ] && grep -q '^a bundle does not carry' "$T/o" && grep -q 'state/ref-journal.jsonl' "$T/o" && ok "move-check: lists what a bundle does not carry (exit 0)" || no "move-check left out: rc=$rc $(out)"
 echo '{"schema":2,"state":"prepared"}' > "$A/s/finish-intent/app-release-1.1.0.json"
 mkdir -p "$A/s/busy" "$A/s/conflicts/app-feature-f1"; echo "$$" > "$A/s/busy/app.feature.f1.pid"
 mkdir -p "$T/run1"; printf '{"run":"%s","slug":"s1","base":"feature/f1","ability":"build","class":"write","repo":"%s"}\n' "$T/run1" "$R" > "$A/s/local-runs.jsonl"
-run SA "$DA" lead migrate-check --project app; rc=$?
-[ "$rc" = 1 ] && ok "migrate-check: exit 1 while something would be lost" || no "migrate-check lost: rc=$rc $(out)"
+run SA "$DA" lead move-check --project app; rc=$?
+[ "$rc" = 1 ] && ok "move-check: exit 1 while something would be lost" || no "move-check lost: rc=$rc $(out)"
 grep -q 'a local run is prepared, not verified' "$T/o" && grep -q 'a merge is in conflict' "$T/o" && grep -q 'the whole suite is running' "$T/o" && grep -q 'the release 1.1.0 is prepared' "$T/o" \
-  && ok "migrate-check: names the open run, the merge, the suite and the release prepared" || no "migrate-check lines: $(cat "$T/o")"
-run SA "$DA" lead migrate-check --project app --json; rc=$?
-[ "$rc" = 1 ] && [ "$(jq -r '[.lost[].kind] | sort | join(",")' "$T/o")" = "merge,release,run,suite" ] && ok "migrate-check --json: the kinds of what would be lost" || no "migrate-check --json lost: $(cat "$T/o")"
+  && ok "move-check: names the open run, the merge, the suite and the release prepared" || no "move-check lines: $(cat "$T/o")"
+run SA "$DA" lead move-check --project app --json; rc=$?
+[ "$rc" = 1 ] && [ "$(jq -r '[.lost[].kind] | sort | join(",")' "$T/o")" = "merge,release,run,suite" ] && ok "move-check --json: the kinds of what would be lost" || no "move-check --json lost: $(cat "$T/o")"
 for st in signed push-attempted; do
   rm -rf "$A/s/busy" "$A/s/conflicts" "$A/s/local-runs.jsonl"; echo "{\"schema\":2,\"state\":\"$st\"}" > "$A/s/finish-intent/app-hotfix-1.0.1.json"; rm -f "$A/s/finish-intent/app-release-1.1.0.json"
-  run SA "$DA" lead migrate-check --project app; rc=$?
-  [ "$rc" = 1 ] && grep -q "the hotfix 1.0.1 is $st" "$T/o" && ok "migrate-check: a hotfix $st would be lost" || no "migrate-check $st: rc=$rc $(out)"
+  run SA "$DA" lead move-check --project app; rc=$?
+  [ "$rc" = 1 ] && grep -q "the hotfix 1.0.1 is $st" "$T/o" && ok "move-check: a hotfix $st would be lost" || no "move-check $st: rc=$rc $(out)"
 done
 rm -f "$A/s/finish-intent/app-hotfix-1.0.1.json"
 # what the repository holds that a bundle does not carry, an approved cut not finished, a tier and the ledger outside
@@ -526,14 +526,14 @@ U=$T/up; git clone -q "$ORIGIN" "$U"; git -C "$U" checkout -q develop; echo u > 
 git -C "$U" push -q origin develop 2>/dev/null
 mkdir -p "$T/outside-mem" "$T/ledger"
 jq --arg m "$T/outside-mem" '.memory = {tiers: {shared: {path: $m}}}' "$T/answers.keep" > "$A/c/projects/app.json"
-run env GATE_LEDGER="$T/ledger" HOME="$A/home" QARGI_CONF="$A/c" QARGI_STATE="$A/s" "$DA" lead migrate-check --project app --json; rc=$?
+run env GATE_LEDGER="$T/ledger" HOME="$A/home" QARGI_CONF="$A/c" QARGI_STATE="$A/s" "$DA" lead move-check --project app --json; rc=$?
 kinds=$(jq -r '[.lost[].kind] | sort | join(",")' "$T/o" 2>/dev/null)
-[ "$rc" = 1 ] && [ "$kinds" = "dirty,ledger,memory,ref,release,remote,stash,tag" ] && ok "migrate-check: an approved cut not finished, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a tier and a ledger outside" || no "migrate-check losses: rc=$rc $kinds $(out | head -30)"
+[ "$rc" = 1 ] && [ "$kinds" = "dirty,ledger,memory,ref,release,remote,stash,tag" ] && ok "move-check: an approved cut not finished, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a tier and a ledger outside" || no "move-check losses: rc=$rc $kinds $(out | head -30)"
 jq -e '.lost[] | select(.kind == "remote") | .what | test("origin/develop is stale")' "$T/o" >/dev/null && jq -e '.lost[] | select(.kind == "release") | .what | test("1.2.0 has steps not done \\(tag, push\\)")' "$T/o" >/dev/null \
-  && ok "migrate-check: names the stale ref and the cut's steps not done" || no "migrate-check names: $(jq -c .lost "$T/o")"
+  && ok "move-check: names the stale ref and the cut's steps not done" || no "move-check names: $(jq -c .lost "$T/o")"
 git -C "$R" remote set-url origin "$T/no-such-remote.git"
-run SA "$DA" lead migrate-check --project app --json; rc=$?
-[ "$rc" = 1 ] && jq -e '.lost[] | select(.kind == "remote") | .what | test("cannot be asked")' "$T/o" >/dev/null && ok "migrate-check: a remote that cannot be asked" || no "migrate-check remote: rc=$rc $(out)"
+run SA "$DA" lead move-check --project app --json; rc=$?
+[ "$rc" = 1 ] && jq -e '.lost[] | select(.kind == "remote") | .what | test("cannot be asked")' "$T/o" >/dev/null && ok "move-check: a remote that cannot be asked" || no "move-check remote: rc=$rc $(out)"
 cp "$T/answers.keep" "$A/c/projects/app.json"; rm -f "$R/dirty.txt"
 run SA "$DA" lead state export --out "$X/noremote" --project app; rc=$?
 [ "$rc" = 0 ] && grep -q 'could not be asked' "$T/e" && jq -e '.remote.verified == false and (.left_out | map(.what) | map(test("prerequisites against the remote")) | any)' "$X/noremote/manifest.json" >/dev/null \
