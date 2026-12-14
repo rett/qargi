@@ -2455,6 +2455,96 @@
         {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-trust]: REASON"}
       ]
     },
+    "lead-state-member-run": {
+      "rule": "The lead's state is exported and imported by the lead, never in a member's run",
+      "why": "a bundle holds the lead's records, answers and unpushed work, and an import writes into the lead's state and repository; a member returns its findings in its task output",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "{verb} is not available in a member run",
+      "next": {"lead": "run it in the lead's own session, outside every run directory of qargi local prepare", "host": "run it in the lead's own session, outside every run directory of qargi local prepare"}
+    },
+    "lead-state-out-invalid": {
+      "rule": "A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories",
+      "why": "a bundle holds goals, plans, records and unpushed work that must not end up in a repository or among the state it was made from, and an export never writes over a file",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path", "why": "enum:link,not-a-directory,not-empty,no-parent,not-writable,inside-qargi,inside-repository"},
+      "message": "{verb}: the directory {path} cannot take the bundle ({why}); nothing was written",
+      "next": {"lead": "name a new or empty directory in a scratch place outside every repository and outside the qargi directories, then export again", "host": "name a new or empty directory in a scratch place outside every repository and outside the qargi directories, then export again"}
+    },
+    "lead-state-unportable": {
+      "rule": "The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree",
+      "why": "a bundle resolves inside any sandbox that sets the three roots; a path of this machine outside them would point nowhere, or somewhere else, in the new seat",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "answer": "name", "path": "path"},
+      "message": "{verb}: the answer {answer} names {path}, outside QARGI_HOME, the repository and the work tree; nothing was written",
+      "next": {"lead": "move what it names below one of the three roots, or change the answer (qargi project set, with the owner's words where the answer is gated), then export again", "host": "move what it names below one of the three roots, or change the answer (qargi project set, with the owner's words where the answer is gated), then export again"}
+    },
+    "lead-state-manifest-invalid": {
+      "rule": "An import reads a bundle only through a manifest that is a valid document of the kind qargi-lead-state",
+      "why": "the manifest says what the bundle holds and where each file goes; a bundle without a valid one is untrusted data that names nothing an import may write",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:no-bundle,unreadable,too-large,not-json,kind,steps,duplicate,refs"},
+      "message": "{verb}: the bundle's manifest is not valid ({why}); nothing was written",
+      "next": {"lead": "export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one", "host": "export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one"}
+    },
+    "lead-state-project-mismatch": {
+      "rule": "A bundle is imported only into a repository of the project it was exported from",
+      "why": "the root commit names the project's history; refs, records and answers of one project imported into another repository would describe work that is not there",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:no-repository,root-commit"},
+      "message": "{verb}: the repository is not one of the bundle's project ({why}); nothing was written",
+      "next": {"lead": "run the import in a clone of the project (or name it with --repo DIR), one that holds the bundle's root commit", "host": "run the import in a clone of the project (or name it with --repo DIR), one that holds the bundle's root commit"}
+    },
+    "lead-state-digest-mismatch": {
+      "rule": "Every file of a bundle has the length and the sha256 its manifest says",
+      "why": "a file that differs from the manifest was changed or cut after the export, and an import takes in nothing it cannot verify",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path"},
+      "message": "{verb}: {path} of the bundle is missing or is not what the manifest says",
+      "next": {"lead": "copy the whole bundle again from the seat it comes from, or export it again, then import", "host": "copy the whole bundle again from the seat it comes from, or export it again, then import"}
+    },
+    "lead-state-entry-refused": {
+      "rule": "An import takes in only the regular files its manifest lists, each at a place of the closed list of its class, never through a link",
+      "why": "a bundle is data: a path that leaves its root, a link, a file the manifest does not name or a place no class may write could make an import write where the lead's state does not live",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path", "why": "enum:path,outside-class,link,not-a-file,unlisted,ref,not-json"},
+      "message": "{verb}: {path} is refused ({why}); nothing was written by this step",
+      "next": {"lead": "export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target", "host": "export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target"}
+    },
+    "lead-state-conflict": {
+      "rule": "An import writes a file only where none is, and moves a ref only forward and never under a work tree that has it checked out",
+      "why": "a different file or ref at the target holds work or state of this seat that the import would destroy",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path"},
+      "message": "{verb}: {path} is there and differs from the bundle's; nothing was written over it",
+      "next": {"lead": "compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped", "host": "compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped"}
+    },
+    "lead-state-bundle-invalid": {
+      "rule": "repo.bundle is verified by git, holds exactly the refs the manifest names, and every ref's commit is in the repository before a ref is made",
+      "why": "unverified objects or refs that differ from the manifest would put commits in the repository that nobody exported",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:verify,heads,fetch,commit-absent"},
+      "message": "{verb}: repo.bundle cannot be taken in ({why}); no ref was made",
+      "next": {"lead": "fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again", "host": "fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again"}
+    },
     "owner-answer-unapproved": {
       "rule": "A change of an owner answer takes a plan token and the owner's words",
       "why": "owner.principal, owner.application, owner.grant_application, release.tag_sign, grants.enabled and grants.epoch say who the owner is to qargi, which credential of the owner's keys counts, whether release tags are signed by the owner and whether grants are honoured: a change of any of them decides who may approve what",

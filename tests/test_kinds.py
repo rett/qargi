@@ -13,6 +13,11 @@ and executes for one project and which network destinations it contacts, so that
      checks of lead-seat R101), and uses every word of the `role` vocabulary, so the list and the example cannot drift apart;
   4. each field's rule breaks on its own: a document with a rule broken once is refused by the rule that says so.
 
+The draft kind `qargi-lead-state` (lib/kinds/qargi-lead-state.json), the manifest of a bundle of the lead's state (`qargi lead state export|import`,
+lib/lead_state.py), is checked here too: the registry file, its writes and its entry in the manifest, the steps and roots of the design (the module
+runs the steps the kind names), an example manifest and the record of an import are valid, and each field's rule breaks on its own (a path that
+leaves the bundle or its root, a class, root, rule or step outside its enum, a digest, a ref, a type).
+
 Offline; no repository state. Run: python3 tests/test_kinds.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, hashlib, json, os, re, subprocess, sys, unittest
@@ -637,6 +642,156 @@ class Broken(unittest.TestCase):
         self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(paths=["/a/*/b?"])), set())
         self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(paths=["/a/../b"])), {"pattern-mismatch"})
         self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(paths=["a"])), {"pattern-mismatch"})
+
+
+# ---- the draft kind qargi-lead-state: the manifest of a bundle of the lead's state (lib/lead_state.py) ------------------------------
+
+LS_KIND = "qargi-lead-state"
+LS_FILE = os.path.join(KINDS, LS_KIND + ".json")
+LS_STEPS = [("repo", "fast-forward"), ("answers", "create"), ("library", "create"), ("marshal", "create"), ("records", "create"),
+            ("release", "create"), ("checks", "extend"), ("memory", "create"), ("handoff", "report")]
+
+
+def ls_registry():
+    with open(LS_FILE) as f:
+        return json.load(f)
+
+
+def ls_example():
+    """A whole manifest as an export writes it: every class, a bundled ref and one the remote holds, the audit digest, what is never copied and
+    what was left out. The names are invented."""
+    sha = "a" * 64
+    files = [
+        ("config/packs/skills/s1/SKILL.md", "library", "QARGI_HOME", "config/packs/skills/s1/SKILL.md"),
+        ("config/projects/demo.json", "answers", "QARGI_HOME", "config/projects/demo.json"),
+        ("handoff.json", "handoff", None, None),
+        ("handoff.md", "handoff", None, None),
+        ("memory/projects/demo/roles/build/note.md", "memory", "QARGI_HOME", "memory/projects/demo/roles/build/note.md"),
+        ("records/features/.accepted-r2-demo.json", "marshal", "QARGI_HOME", "state/features/.accepted-r2-demo.json"),
+        ("records/features/demo-f1.json", "records", "QARGI_HOME", "state/features/demo-f1.json"),
+        ("records/history/demo.jsonl", "checks", "QARGI_HOME", "state/history/demo.jsonl"),
+        ("records/release/demo-1.0.0.cut.json", "release", "QARGI_HOME", "state/release/demo-1.0.0.cut.json"),
+        ("repo.bundle", "repo", "REPO", ""),
+    ]
+    counts = {}
+    for _, c, _, _ in files:
+        counts[c] = counts.get(c, 0) + 1
+    refs = [{"ref": "refs/heads/agent/a1", "sha": "1" * 40, "bundled": True}, {"ref": "refs/heads/feature/f2", "sha": "2" * 40, "bundled": False}]
+    return {"schema": 1, "kind": LS_KIND, "format": "qargi.lead-state/1", "project": "demo", "root_commit": "3" * 40,
+            "source": {"instance": "0123456789abcdef0123456789abcdef", "lead": "lead-a"}, "tool_version": "0.3.24", "created": "2026-01-02T03:04:05Z",
+            "roots": ["QARGI_HOME", "REPO", "WORK"],
+            "files": [{"path": p, "sha256": sha, "bytes": 10, "class": c, "root": r, "rel": rel} for p, c, r, rel in files],
+            "refs": refs, "audit": {"sha256": "b" * 64, "bytes": 120},
+            "not_copied": [{"what": "the instance id (state/marshal/instance.json)", "why": "bound to the machine and the user"}],
+            "left_out": [{"what": "config/packs/skills/s1/link.md", "why": "a symbolic link: never copied"}],
+            "steps": [{"name": n, "rule": r, "files": len(refs) if n == "repo" else counts.get(n, 0), "done": False, "at": None} for n, r in LS_STEPS]}
+
+
+def ls_rules(doc):
+    return {f.rule for f in J.validate(LS_FILE, json.dumps(doc))}
+
+
+class LeadStateRegistry(unittest.TestCase):
+    def test_the_file_is_a_draft_printed_by_export_and_import_with_its_writes(self):
+        r = ls_registry()
+        self.assertEqual((r["registry"], r["kind"], r["schema"], r["status"], r["stream"]), (2, LS_KIND, 1, "draft", "stdout"))
+        self.assertEqual(r["verbs"], ["lead state export --out DIR --json", "lead state import DIR --json"])
+        self.assertEqual({k: [w["target"] for w in v] for k, v in r["writes"].items()},
+                         {"lead state export --out DIR --json": ["qargi-setup", "lead-state-bundle"], "lead state import DIR --json": ["qargi-setup", "lead-state-import"]})
+        self.assertEqual(r["forms"], {"ignore": ["--project", "--repo"], "precedence": ["--out"]})
+        loaded, fs = J.load_registry(LS_FILE)
+        self.assertEqual((fs, loaded is None), ([], False))
+
+    def test_the_manifest_lists_the_kind_with_the_digest_of_its_file(self):
+        with open(os.path.join(KINDS, "MANIFEST.json")) as f:
+            rows = [k for k in json.load(f)["kinds"] if k["kind"] == LS_KIND]
+        self.assertEqual(len(rows), 1)
+        with open(LS_FILE, "rb") as f:
+            self.assertEqual((rows[0]["status"], rows[0]["schema"], rows[0]["sha256"]), ("draft", 1, hashlib.sha256(f.read()).hexdigest()))
+
+    def test_the_vocabularies_are_the_steps_and_roots_of_the_design(self):
+        d = ls_registry()["document"]
+        self.assertEqual(d["properties"]["format"]["const"], "qargi.lead-state/1")
+        self.assertEqual(d["properties"]["roots"]["items"]["enum"], ["QARGI_HOME", "REPO", "WORK"])
+        self.assertEqual(d["$defs"]["step"]["properties"]["name"]["enum"], [n for n, _ in LS_STEPS])
+        self.assertEqual(d["$defs"]["file"]["properties"]["class"]["enum"], [n for n, _ in LS_STEPS])
+        self.assertEqual(d["$defs"]["step"]["properties"]["rule"]["enum"], ["fast-forward", "create", "extend", "report"])
+        sys.path.insert(0, LIB)
+        import lead_state as LS
+        self.assertEqual(list(LS.STEPS), LS_STEPS, "the module runs the steps the kind names, in that order")
+
+    def test_no_field_or_class_names_a_credential(self):
+        """A managed lead holds no push key or hosting token (lead-seat R101): the bundle has no class for one."""
+        d = ls_registry()["document"]
+        words = json.dumps(d["$defs"]["file"]["properties"]["class"]["enum"]) + json.dumps(list(d["properties"]))
+        for word in ("credential", "token", "key", "grant", "plan"):
+            self.assertNotIn(word, words)
+
+
+class LeadStateExample(unittest.TestCase):
+    def test_the_example_is_valid_and_so_is_the_record_of_an_import(self):
+        self.assertEqual(ls_rules(ls_example()), set())
+        rec = ls_example()
+        for s in rec["steps"]:
+            s.update(done=True, at="2026-01-02T03:05:00Z")
+        rec["import"] = {"bundle": "c" * 64, "started": "2026-01-02T03:04:59Z", "finished": "2026-01-02T03:05:00Z"}
+        self.assertEqual(ls_rules(rec), set())
+        rec["import"]["finished"] = None
+        self.assertEqual(ls_rules(rec), set())
+
+    def test_a_bundle_with_no_ref_no_audit_log_and_nothing_left_out_is_valid(self):
+        d = ls_example()
+        d.update(refs=[], audit=None, left_out=[])
+        d["files"] = [f for f in d["files"] if f["class"] != "repo"]
+        self.assertEqual(ls_rules(d), set())
+
+    def test_the_example_has_no_absolute_path(self):
+        for f in ls_example()["files"]:
+            self.assertFalse(f["path"].startswith("/") or (f["rel"] or "").startswith("/"), f)
+
+
+class LeadStateBroken(unittest.TestCase):
+    def broken(self, change):
+        d = ls_example()
+        change(d)
+        return ls_rules(d)
+
+    def test_the_markers_and_the_format(self):
+        self.assertEqual(self.broken(lambda d: d.update(kind="qargi-paths")), {"kind-wrong"})
+        self.assertEqual(self.broken(lambda d: d.update(schema=2)), {"schema-unknown"})
+        self.assertEqual(self.broken(lambda d: d.update(format="qargi.lead-state/2")), {"const-wrong"})
+
+    def test_a_required_field_that_is_missing(self):
+        for key in ("format", "project", "root_commit", "source", "files", "refs", "audit", "not_copied", "left_out", "steps"):
+            self.assertEqual(self.broken(lambda d: d.pop(key)), {"required-missing"}, key)
+        self.assertEqual(self.broken(lambda d: d["files"][0].pop("sha256")), {"required-missing"})
+        self.assertEqual(self.broken(lambda d: d["steps"][0].pop("done")), {"required-missing"})
+
+    def test_a_path_that_leaves_the_bundle_or_its_root(self):
+        for bad in ("/etc/passwd", "../x", "a/../b", "a//b", "./a", "a/", ""):
+            self.assertEqual(self.broken(lambda d: d["files"][0].update(path=bad)), {"pattern-mismatch"}, bad)
+            if bad:
+                self.assertEqual(self.broken(lambda d: d["files"][0].update(rel=bad)), {"pattern-mismatch"}, bad)
+
+    def test_a_word_outside_a_closed_enum(self):
+        self.assertEqual(self.broken(lambda d: d["files"][0].update({"class": "credentials"})), {"enum-unknown"})
+        self.assertEqual(self.broken(lambda d: d["files"][0].update(root="SYSTEM")), {"enum-unknown"})
+        self.assertEqual(self.broken(lambda d: d["steps"][0].update(rule="overwrite")), {"enum-unknown"})
+        self.assertEqual(self.broken(lambda d: d["steps"][0].update(name="credentials")), {"enum-unknown"})
+        self.assertEqual(self.broken(lambda d: d.update(roots=["QARGI_HOME", "SYSTEM"])), {"enum-unknown"})
+
+    def test_digests_shas_and_refs(self):
+        self.assertEqual(self.broken(lambda d: d["files"][0].update(sha256="A" * 64)), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d.update(root_commit="abc")), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d["refs"][0].update(ref="refs/tags/v1")), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d["refs"][0].update(ref="refs/heads/a b")), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d["refs"][0].update(bundled="yes")), {"type-wrong"})
+
+    def test_a_value_of_the_wrong_type_or_a_null_that_is_not_allowed(self):
+        self.assertEqual(self.broken(lambda d: d["files"][0].update(bytes="10")), {"integer-string"})
+        self.assertEqual(self.broken(lambda d: d.update(project=None)), {"null-not-allowed"})
+        self.assertEqual(self.broken(lambda d: d["steps"][0].update(at="yesterday")), {"pattern-mismatch"})
+        self.assertEqual(self.broken(lambda d: d["source"].update(lead="a lead")), {"pattern-mismatch"})
 
 
 if __name__ == "__main__":
