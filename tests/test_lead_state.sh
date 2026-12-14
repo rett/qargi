@@ -35,6 +35,7 @@
 #     log field; none into a seat with a ledger; an export leaves out and names a log no record names (a run still going or killed, an aborted
 #     one) and the rest of the ledger comes in whole;
 #     the audit of the ledger's chain made in memory (the plan of an import writes nothing), as the gate's audit finds it;
+#     a ledger directory that holds locks only is no ledger (the locks are removed), and the line for one that holds more says what it holds;
 #     the staging directory a killed import left removed);
 #     the audit line written before the bundle is fetched (a fetch made to fail leaves it);
 #     the temporary files a killed import left removed at the start; a file added to a pack this seat holds approved or sealed left out;
@@ -658,6 +659,25 @@ EOF
 )
 [ "$l2" = "same 13" ] && ! grep -qE 'mkdtemp|tempfile' "$TOOL/lib/lead_state.py" \
   && ok "import (L2): the audit of the ledger's chain is made in memory and finds what the gate's audit finds on 13 ledgers (sound, HEAD wrong or missing, a record gone, twice or unreadable)" || no "L2 audit: [$l2]"
+# L4: a ledger directory that holds locks only (the gate leaves append.lock behind a run that wrote no record) is no ledger: the bundle's comes in
+# and the locks are removed; a directory that holds anything else is one, and the line that leaves the bundle's out says what it holds
+fresh_seat l4lock; mkdir -p "$S_/s/$LDIR"; : > "$S_/s/check-records/check-record-1/append.lock"; : > "$S_/s/$LDIR/lock"
+CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && cmp -s "$A/s/check-records/check-record-1/HEAD" "$S_/s/check-records/check-record-1/HEAD" \
+  && [ ! -e "$S_/s/check-records/check-record-1/append.lock" ] && [ ! -e "$S_/s/$LDIR/lock" ] \
+  && grep -qF '  ledger: 2 record(s) of 1 key director(ies) verified against CHECK_RECORD_TRUST, its chain and HEAD checked: the whole ledger comes in' "$T/plan" \
+  && ok "import (L4): a ledger directory that holds locks only is no ledger: the bundle's comes in whole and the locks are gone" \
+  || no "L4 locks only: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(find "$S_/s/check-records" 2>&1 | head)"
+fresh_seat l4rec; mkdir -p "$S_/s/$LDIR"; cp "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC"; : > "$S_/s/check-records/check-record-1/append.lock"; echo x > "$S_/s/$LDIR/notes"
+CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && grep -qF "file(s): this seat holds a ledger of its own ($S_/s/check-records/check-record-1: 1 record(s), 1 other file(s))" "$T/plan" \
+  && [ -f "$S_/s/check-records/check-record-1/append.lock" ] && [ ! -e "$S_/s/$LDIR/0000.log" ] \
+  && ok "import (L4): a seat that holds a record says so (its directory, the records, the other files; a lock is not counted) and takes none of the bundle's" \
+  || no "L4 a record: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+fresh_seat l4head; mkdir -p "$S_/s/check-records/check-record-1"; echo 'mine' > "$S_/s/check-records/check-record-1/HEAD"
+CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && grep -qF "this seat holds a ledger of its own ($S_/s/check-records/check-record-1: no record, HEAD)" "$T/plan" \
+  && ok "import (L4): a seat that holds a HEAD and no record says so" || no "L4 HEAD only: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 # M2: the trust set of a key's base commit counts only when this repository held the commit before the bundle was fetched (a ref the bundle does
 # not name reaches it); a base commit the bundle brought is never trusted, even once the bundle's ref is here
 gate_ledger() { # COMMIT LEDGER: a passing run of qargi gate of COMMIT, signed with the conformance suite's key, into LEDGER

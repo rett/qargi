@@ -149,6 +149,7 @@ SECRET_KEY = re.compile(r"token|secret|password|authorization|credential", re.I)
 # git ls-remote of the project's remote: a bound on the question
 ASK_TIMEOUT = 60
 LEDGER_TOP = "state/check-records/check-record-1/"     # the gate's ledger below QARGI_STATE: it comes in whole or not at all (plan_ledger)
+LEDGER_LOCKS = ("lock", "append.lock")                  # the locks of a key directory and of the ledger: no state of it
 LOG_RE = re.compile(r"[0-9]{4}\.log")                  # the log of a run of the gate, beside its records: NNNN.log
 LEDGER_HELP = "run qargi lead move-check before the move, and move the ledger with its own means (docs/flow/gate.md, The ledger and The signing key and the trust set)"
 
@@ -941,7 +942,7 @@ class Export:
                 if p in by_path:                   # a log no record names is no part of the ledger: it would leave a verifying ledger out whole
                     self.left_out(by_path[p], strays[by_path[p]])
                     return True
-                return n.startswith(".") or (not is_dir and n in ("lock", "append.lock"))
+                return n.startswith(".") or (not is_dir and n in LEDGER_LOCKS)
             self.add_tree("checks", os.path.join(state, "check-records", "check-record-1"), "state/check-records/check-record-1", ledger_skip)
         self.memory()
         for what, why in not_carried(conf, state, P):
@@ -1905,25 +1906,46 @@ class Import:
         return target
 
     def ledger_held(self, target, files):
-        """(write or same, None) when this seat holds no ledger (no directory, an empty one) or exactly the bundle's (an import that wrote it and
-        stopped before it recorded the step), else (None, why): this seat's ledger is one chain under its own HEAD, and two are never merged."""
+        """(write or same, None) when this seat holds no ledger (no directory, or one that holds no file but locks: a lock is no state of a ledger,
+        and the gate leaves append.lock behind a run that wrote no record) or exactly the bundle's (an import that wrote it and stopped before it
+        recorded the step), else (None, why: it says what this seat holds): this seat's ledger is one chain under its own HEAD, and two are never
+        merged."""
         ledger = os.environ.get("GATE_LEDGER")
         if ledger and os.path.abspath(ledger) != os.path.dirname(target):
             return None, "this seat's ledger is the one GATE_LEDGER names (%s), not the state directory's" % clean(ledger)[:200]
-        if not os.path.lexists(target) or not os.listdir(target):
+        found = {}
+        if os.path.lexists(target):
+            for d, dirs, names in os.walk(target, followlinks=False):
+                for n in dirs + names:
+                    p = os.path.join(d, n)
+                    if os.path.islink(p) or not (os.path.isdir(p) or os.path.isfile(p)):
+                        return None, "this seat holds a ledger of its own (%s: a link or a special file, %s)" % (target, clean(os.path.relpath(p, target))[:200])
+                    if os.path.isfile(p) and n not in LEDGER_LOCKS:
+                        found[os.path.relpath(p, target)] = self.have(p)
+        if not found:
             return "write", None
         want = {f["rel"][len(LEDGER_TOP):]: d for f, d in files}
-        found = {}
-        for d, dirs, names in os.walk(target, followlinks=False):
-            for n in dirs + names:
-                p = os.path.join(d, n)
-                if os.path.islink(p) or not (os.path.isdir(p) or os.path.isfile(p)):
-                    return None, "this seat holds a ledger of its own (%s)" % target
-                if os.path.isfile(p):
-                    found[os.path.relpath(p, target)] = self.have(p)
         if found == want:
             return "same", None
-        return None, "this seat holds a ledger of its own (%s)" % target
+        CR = load_lib("check_record")
+        recs = [r for r in found if CR.REC_NAME_RE.fullmatch(r.rsplit("/", 1)[-1])]
+        more = [r for r in found if r not in recs and r != "HEAD"]
+        holds = ", ".join(["%d record(s)" % len(recs) if recs else "no record"] + (["HEAD"] if "HEAD" in found else []) + (["%d other file(s)" % len(more)] if more else []))
+        return None, "this seat holds a ledger of its own (%s: %s)" % (target, holds)
+
+    def clear_locks(self, target):
+        """Removes the locks (and the directories) of a ledger directory this seat holds with locks only, which ledger_held counts as no ledger and
+        the rename of the staged ledger needs gone; anything else there is a conflict (a ledger that appeared meanwhile)."""
+        for d, dirs, names in os.walk(target, topdown=False, followlinks=False):
+            for n in names:
+                if n not in LEDGER_LOCKS:
+                    self.conflict(target)
+                os.unlink(os.path.join(d, n))
+            for n in dirs:
+                try:
+                    os.rmdir(os.path.join(d, n))
+                except OSError:
+                    self.conflict(target)
 
     def ledger_trusted_base(self, base):
         """True when a ref of this repository that the bundle does not name (and none of the import's fetch namespace) reaches the commit BASE: a
@@ -2264,7 +2286,7 @@ class Import:
 
     def write_ledger(self, it):
         """The whole ledger as one directory: every file written (its bytes verified again) into CHECK-RECORD-1.qargi-import.PID beside it, then
-        renamed into place, which succeeds only where no ledger is (none, or an empty directory): a ledger that appeared meanwhile is a conflict
+        renamed into place, which succeeds only where no ledger is (none, or a directory that holds locks only, which is emptied first): a ledger that appeared meanwhile is a conflict
         and nothing of the bundle's is left in it."""
         os.makedirs(os.path.dirname(it.target), mode=0o700, exist_ok=True)
         stage = "%s.qargi-import.%d" % (it.target, os.getpid())
@@ -2279,6 +2301,8 @@ class Import:
                     fh.write(data)
                     fh.flush()
                     os.fsync(fh.fileno())
+            if os.path.lexists(it.target):
+                self.clear_locks(it.target)
             try:
                 os.rename(stage, it.target)
             except OSError:
