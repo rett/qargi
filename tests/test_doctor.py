@@ -1332,7 +1332,7 @@ class FakeAgent:
 
 class Managed(unittest.TestCase):
     """qargi doctor --managed: the forbidden list of lib/paths_doc.py, checked in the process's own environment. A scratch qargi home and home, the
-    system's paths (/dev, /run, /etc/qargi) below a scratch root that the test owns (sysroot, with root_uid the test's own uid), fake files only:
+    system's device, run and qargi configuration directories below a scratch root that the test owns (sysroot, with root_uid the test's own uid), fake files only:
     no real key, agent or ~/.ssh is touched."""
     IDS = ["authority-store", "credentials-directory", "owner-keys", "security-key-device", "agent-sockets", "broker-key-agent", "push-credentials",
            "hosting-login", "cloud-keys", "trusted-signing-keys", "owner-signers-writable"]

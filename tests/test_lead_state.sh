@@ -122,8 +122,8 @@ echo '# a note' > "$A/home/.qargi/memory/projects/app/roles/build/note.md"
 echo 'hidden' > "$A/home/.qargi/memory/projects/app/roles/build/.cache"
 # the answers of a seated lead with a push grant, a secret-named answer, a URL with user information, a command naming /dev/null, a literal
 # placeholder in a command, and an owner answer
-jq '.marshal = {seat:{mode:"managed", assignment_dir:"/run/seat/assign", projection_dir:"/run/seat/proj"}}
-  | .lead = {push:{key:"/run/seat/push_key"}} | .api = {auth_token:"abc123"} | .upstream = {url:"https://bob:pw@example.net/up/app"}
+jq '.marshal = {seat:{mode:"managed", assignment_dir:"/x/seat/assign", projection_dir:"/x/seat/proj"}}
+  | .lead = {push:{key:"/x/seat/push_key"}} | .api = {auth_token:"abc123"} | .upstream = {url:"https://bob:pw@example.net/up/app"}
   | .test_command = "make -C /dev/null check" | .lint_command = "echo ${REPO} is literal" | .owner = {name:"o1"}' "$A/c/projects/app.json" > "$T/ans" && cp "$T/ans" "$A/c/projects/app.json"
 
 # ---- export ------------------------------------------------------------------------------------------------------------------------
