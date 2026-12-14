@@ -677,7 +677,8 @@ def forbidden(ctx, sysroot="/"):
          "each private key the lead can read below its ssh directory, the credentials of its state and its configuration and CHECK_RECORD_KEY is compared, "
          "by its public half, with .check-record/allowed_signers, the owner signers file and the signers line of the projection, and none is there; none is "
          "a marshal key (named marshal_*, or with its public half in a marshal signers file of the state); a grantee key (named grantee_*) lies below the "
-         "credentials of the state root; whether a grantee key is of an earlier epoch is not shown here", no_trust or no_home),
+         "credentials of the state root; a readable key with no public half NAME.pub beside it cannot be compared and fails; whether a grantee key is of "
+         "an earlier epoch is not shown here", no_trust or no_home),
         ("owner-signers-writable", "signers-file", "the owner signers file is readable and no one the lead can act as can rewrite it", [signers], [],
          "the file and every directory above it are owned by root and not writable by group or others; the fallback file of the qargi home fails the check", None),
     ]

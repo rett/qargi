@@ -1472,7 +1472,7 @@ class Managed(unittest.TestCase):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w") as f:
                     f.write("not a key\n")
-                self.assertEqual(self.failing()[0], ["owner-keys"])
+                self.assertEqual(self.failing()[0], ["owner-keys", "trusted-signing-keys"], "with no NAME.pub it cannot be compared either")
                 os.chmod(path, 0)
                 if not os.access(path, os.R_OK):              # root reads anything: the check is the access
                     self.assertEqual(self.failing()[0], [], "a stub that cannot be read is not reachable")
@@ -1609,6 +1609,19 @@ class Managed(unittest.TestCase):
         with open(self.signers, "a") as f:
             f.write('qargi-owner namespaces="git" %s\n' % gline)
         self.assertEqual(self.failing("--project", "demo")[0], ["trusted-signing-keys"])
+
+    def test_a_readable_key_with_no_public_half_cannot_be_compared_and_fails(self):
+        """A private key with no NAME.pub beside it is never taken as one that no trust set lists: it is reported (the file is not opened)."""
+        key = os.path.join(self.q, "state", "credentials", "grantee_lead_ed25519")
+        self.keypair(key)
+        self.assertEqual(self.failing()[0], [])
+        os.remove(key + ".pub")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and has no public half grantee_lead_ed25519.pub to compare with the trust sets" % key, checks["trusted-signing-keys"]["detail"])
+        os.chmod(key, 0)
+        if not os.access(key, os.R_OK):              # root reads anything: the check is the access
+            self.assertEqual(self.failing()[0], [], "a key that cannot be read is not reachable")
 
     def test_a_marshal_key_or_a_grantee_key_outside_the_state_root_fails_trusted_signing_keys(self):
         """R101 check 4 beside the trust sets: no marshal key can be read (named marshal_*, or with its public half in a marshal signers file of the

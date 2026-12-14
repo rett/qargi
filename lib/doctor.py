@@ -979,6 +979,8 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
             trust, marshal = trust_blobs(ctx, signers_entry), marshal_blobs()
             grantee_top = os.path.join(os.path.normpath(PA.state()), "credentials")
             for key, blob in private_keys(ctx):
+                if blob is None:                     # a key that cannot be compared is never taken as one no trust set lists
+                    found.append("%s can be read and has no public half %s.pub to compare with the trust sets" % (key, os.path.basename(key)))
                 src = in_trust(blob, trust) if blob else None
                 if src:
                     found.append("%s can be read and its public half is in %s" % (key, src))
