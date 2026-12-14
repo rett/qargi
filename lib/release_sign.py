@@ -722,7 +722,7 @@ def coverage(rec, root, upload):
 
 TAG_NAME_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
 OID_RE = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?\Z")
-TAGGER_RE = re.compile(r"[^<>\n]*<[^<>\n]*> [0-9]{1,20} [+-][0-9]{4}\Z")
+TAGGER_RE = re.compile(r"[^<>\n]*<[^<>\n]*> ([0-9]{1,11}) [+-][0-9]{4}\Z")    # a tagger, as bin/qargi-sign-check reads it (PERSON)
 
 
 def owner_of(af, tag_sign=True):
@@ -886,6 +886,9 @@ def _finish_record(path):
             raise ValueError("the record %s holds no name for %s" % (path, k))
     if not (isinstance(v["version"], str) and TAG_NAME_RE.match(v["version"])):
         raise ValueError("the record %s holds no version" % path)
+    if not PROJECT_RE.match(v["project"]):
+        raise ValueError("the record %s holds the project %r, which is not a project name as the checker on the signing machine reads one (letters, "
+                         "digits and ._-, starting with a letter or digit, at most 64): no request is named after it" % (path, v["project"]))
     return v
 
 

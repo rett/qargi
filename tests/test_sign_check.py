@@ -25,7 +25,8 @@ and runs the checker as a separate process.
   sign           the checker signs a private copy of the checked payload with a stand-in software key after `yes` and writes
                  PAYLOAD.sig, which lib/owner_sig.py accept() takes in on the host and `git mktag` accepts as payload + armour; any other
                  answer signs nothing; a .pub key file is a usage error; a request that fails is never offered for signing
-  lint           the checker imports only the standard library, never qargi, and stays under its line limit
+  lint           the checker imports only the standard library, never qargi, and stays under its line limit; the project name, a listed
+                 name and the tagger line are read by the same pattern here and in lib/release_sign.py, which writes the request
 Offline; needs the real git (2.38 or newer) and ssh-keygen. No agent, no ~/.ssh and no device. Run: python3 tests/test_sign_check.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import ast, base64, datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
@@ -679,6 +680,16 @@ class Lint(unittest.TestCase):
         self.assertLessEqual(lines, LINE_LIMIT, "the checker has %d lines; the owner reads it whole: keep it under %d" % (lines, LINE_LIMIT))
         self.assertTrue(text.startswith("#!/usr/bin/env python3\n"))
         self.assertTrue(os.access(CHECKER, os.X_OK))
+
+    def test_the_host_writes_what_the_checker_reads(self):
+        import importlib.machinery, importlib.util
+        import release_sign as RS
+        loader = importlib.machinery.SourceFileLoader("qargi_sign_check", CHECKER)
+        c = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(c)
+        self.assertEqual(c.RULES["project"] + r"\Z", RS.PROJECT_RE.pattern)
+        self.assertEqual(c.NAME + r"\Z", RS.LIST_NAME_RE.pattern)
+        self.assertEqual(c.PERSON.pattern.decode(), RS.TAGGER_RE.pattern)     # the tagger seconds: the same limit on both sides
 
 
 if __name__ == "__main__":

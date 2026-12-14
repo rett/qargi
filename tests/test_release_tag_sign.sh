@@ -407,7 +407,21 @@ out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?; psha=$(jq -r '.request.payload_
   && grep -qx "master-before $m0" "$PF.request" && grep -qx "release-head $h" "$PF.request" && grep -qx "second-merge $ns" "$PF.request" && grep -qx "push-to $O" "$PF.request" \
   && [ "$(awk '$1 == "target-commit" {print $2}' "$PF.request" | base64 -d | git hash-object -t commit --stdin)" = "$nm" ] \
   && ok "the request file: every line in its order, the merge commit's raw bytes that hash to the target, the parents and the push address" || no "request file: $(cat "$PF.request")"
+# the request as the owner's checker reads it (bin/qargi-sign-check, as the owner runs it with the remote's URL): the project, the release branch of the
+# version, the tagger and every other line are within its rules, and the commit is the mechanical merge of the remote's master and release head
+out=$("$PYREAL" -I "$TOOL/bin/qargi-sign-check" check "$RD" --remote "$O" 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "^PASS: payload sha256 $psha" <<<"$out" && grep -q "identical to the release head of release/0.6.5 (the tree the pull request's checks ran on)" <<<"$out" \
+  && ok "bin/qargi-sign-check passes the request --request wrote, against the origin" || no "the checker on the request: rc=$rc $out"
 cp "$PF" "$T/pf.1"; cp "$PF.request" "$T/pfr.1"
+# the record's project names the payload file: one that is not a project name as the checker reads it is refused before any file is written
+cp "$(rec release-0.6.5)" "$T/rec.proj"
+for bad in ../app app/x -app; do
+  jq --arg p "$bad" '.project = $p' "$T/rec.proj" > "$(rec release-0.6.5)"
+  out=$(REL sign-tag 0.6.5 --request --renew 2>&1); rc=$?; cp "$T/rec.proj" "$(rec release-0.6.5)"
+  [ $rc = 1 ] && grep -q "holds the project '$bad', which is not a project name" <<<"$out" && [ ! -e "$T/s/sign-requests/app-0.6.5.tag" ] \
+    && [ -z "$(find "$T/s/sign-requests" -name '*0.6.5.tag*' ! -path "$RD/*")" ] && cmp -s "$PF" "$T/pf.1" && cmp -s "$PF.request" "$T/pfr.1" \
+    && ok "a record whose project is $bad: --request is refused, and no payload file is named after it" || no "record project $bad: rc=$rc $out"
+done
 out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?
 [ $rc = 0 ] && cmp -s "$PF" "$T/pf.1" && cmp -s "$PF.request" "$T/pfr.1" && [ "$(jq -r '.request.tagger' "$(rec release-0.6.5)")" = "$tagger" ] && grep -q "is open already, shown again as it was written" <<<"$out" && [ "$(snap 0.6.5)" = "$before" ] \
   && ok "--request again gives the identical bytes (the tagger read once) and moves nothing" || no "request twice: rc=$rc $out"
