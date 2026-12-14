@@ -2747,7 +2747,7 @@ COMMANDS = {
                                   desc=("Exit 1 while a move would lose something (kind in --json): a local run that is open or not verified (run: prepared, verified and not applied, "
                                         "applied and not merged), a merge in conflict (merge), a whole-suite run in progress (suite), a release or hotfix whose owner-signed finish is "
                                         "prepared, signed or past an attempted push, an approved cut with steps not done, or an open request for the owner's signature under "
-                                        "STATE/sign-requests/ (release; its next step takes the signature in: qargi release sign-tag VERSION --signature FILE, or qargi release "
+                                        "STATE/sign-requests/ (release; open while the record the verb taking its signature in reads holds it unused and unexpired, and a record that cannot be read is not checked, which is a loss; its next step takes the signature in: qargi release sign-tag VERSION --signature FILE, or qargi release "
                                         "sign VERSION --signature FILE for the release files), uncommitted changes in a work tree of the "
                                         "repository (dirty), a stash (stash), a tag (tag) or another ref (ref) the project's remote does not hold at that commit, a remote-tracking ref "
                                         "the remote has moved or a remote that cannot be asked (remote; the remote is asked with git ls-remote), a directory memory tier or the backlog "

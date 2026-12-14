@@ -23,7 +23,7 @@ it leaves a member `lead move-check`, which only reads.
 | `run` | a local run that is open or not verified (prepared, verified and not applied, applied and not merged) |
 | `merge` | a merge in conflict |
 | `suite` | a whole-suite run in progress |
-| `release` | a release or hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`, or an approved cut with steps not done: its approval stays on this seat; or an open request for the owner's signature, `STATE/sign-requests/PROJECT-VERSION-tag/` (next: `qargi release sign-tag VERSION --signature FILE`, with `--hotfix` for a hotfix) or `PROJECT-VERSION-files/` (next: `qargi release sign VERSION --signature FILE`): its signature is taken in on this seat only |
+| `release` | a release or hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`, or an approved cut with steps not done: its approval stays on this seat; or an open request for the owner's signature, `STATE/sign-requests/PROJECT-VERSION-tag/` (next: `qargi release sign-tag VERSION --signature FILE`, with `--hotfix` for a hotfix) or `PROJECT-VERSION-files/` (next: `qargi release sign VERSION --signature FILE`): its signature is taken in on this seat only. A request is open only while the record that verb reads holds it unused (no `used_at`) and unexpired: for the tag, `.request` of the finish's record in `STATE/finish-intent/`, whose state is `prepared`; for the release files, `STATE/release/PROJECT-VERSION.sign-request.json`. A directory with no such record is none; a record that cannot be read is listed as `not checked:`, never passed over |
 | `dirty` | uncommitted changes in a work tree of the repository |
 | `stash` | a stash |
 | `tag` | a tag the project's remote does not hold at that commit |

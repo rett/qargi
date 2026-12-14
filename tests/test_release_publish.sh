@@ -448,10 +448,16 @@ out=$($REL sign 0.1.0 2>&1 </dev/null); rc=$?
 setans 'del(.release.sign)'; out=$($REL sign 0.1.0 --request 2>&1 </dev/null); rc=$?
 [ $rc = 2 ] && grep -q "signing is not enabled for this project" <<<"$out" && untouched && ok "without release.sign (not even {}) the project does not sign: --request is refused (exit 2)" || no "no release.sign: rc=$rc $out"
 cp "$T/relpub.withkey" "$T/c/projects/relpub.json"; rm -rf "$REQD" "$LREQ"; mv "$T/aside/files" "$REQD"; mv "$T/aside/lreq.json" "$LREQ"
-# the owner's signature of the payload: the list and its .sig written beside the files, recorded with origin request
+# the owner's signature of the payload: the list and its .sig written beside the files, recorded with origin request, and the request's directory
+# removed. Before it, a move of the lead would lose the open request (lead move-check lists it); after it, nothing of the request is listed
+mc_requests() { $DA lead move-check --project relpub --json 2>/dev/null | jq -r '[.lost[] | select(.what | test("sign-requests"))] | length'; }
+[ "$(mc_requests)" = 1 ] && ok "lead move-check lists the open request of the release files before its signature is taken in" || no "move-check before: $($DA lead move-check --project relpub 2>&1)"
+cp "$PL" "$T/pl.taken"
 out=$(SIGR "$GOOD"); rc=$?
-[ $rc = 0 ] && cmp -s "$LIST" "$PL" && ssh-keygen -Y verify -f "$SG" -I owner@test.invalid -n qargi-release-file/1 -s "$LIST.sig" < "$LIST" >/dev/null 2>&1 \
-  && [ "$(jq -r '.result' "$rec")" = ok ] && [ "$(jq -r '.origin' "$rec")" = request ] && [ "$(jq -r '.owner.origin' "$rec")" = request ] && [ "$(jq -r '.owner.payload_sha256' "$rec")" = "$(digest "$PL")" ] \
+[ $rc = 0 ] && [ ! -e "$REQD" ] && [ -f "$LREQ" ] && [ "$(mc_requests)" = 0 ] && ok "the signature taken in removes the request's directory (the record keeps used_at), and lead move-check lists nothing of it" \
+  || no "request directory after the signature: rc=$rc $(ls -la "$REQD" 2>&1 | head -3) $($DA lead move-check --project relpub 2>&1 | grep sign-requests)"
+[ $rc = 0 ] && cmp -s "$LIST" "$T/pl.taken" && ssh-keygen -Y verify -f "$SG" -I owner@test.invalid -n qargi-release-file/1 -s "$LIST.sig" < "$LIST" >/dev/null 2>&1 \
+  && [ "$(jq -r '.result' "$rec")" = ok ] && [ "$(jq -r '.origin' "$rec")" = request ] && [ "$(jq -r '.owner.origin' "$rec")" = request ] && [ "$(jq -r '.owner.payload_sha256' "$rec")" = "$(digest "$T/pl.taken")" ] \
   && [ -n "$(jq -r '.used_at // empty' "$LREQ")" ] && grep -q "took in the owner's signature of the list $LN" <<<"$out" && grep -q '"verb":"release:sign".*by request' "$T/s/audit.log" \
   && ok "--signature FILE takes the owner's signature in: the list and its .sig beside the files, recorded with origin request, the request used" || no "signature: rc=$rc $out"
 mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
