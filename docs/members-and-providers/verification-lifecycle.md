@@ -8,6 +8,10 @@ Dry-run, invalid configuration and other preflight refusals preserve earlier out
 
 ## Accepting and recovering output
 
+`qargi local verify` and `qargi local clean` can explain a ref move recorded from any worktree of the same repository. The ref journal keys `repo` by the absolute path of the Git common directory with symlinks resolved. For a bare repository this is the repository directory itself. Runs prepared from a URL still match origin moves by the journal's `url` key.
+
+After upgrading, `local verify` and `local clean` refuse open runs whose only explanation for a local ref move is a pre-upgrade journal entry (prepare them again or discard them), previously journaled apply tips no longer match (clean applied runs before upgrading or reapply or discard them afterward), and the next `qargi ref note` starts from absent because it cannot find the previous note for that branch.
+
 Verification reads the private attempt's baseline, epoch and phase and compares refs in a private temporary directory. `RUN/verified`, `refs.before`, `started` and `dispatch.json` are compatibility and diagnostic files; changing them cannot grant verification or change the prepared base. Apply and the declared scrub use the original prepared base commit.
 
 The retry epoch is captured before collecting its ref snapshot, so journaled lead moves during a slow remote query remain inside the comparison interval. Lead-written report manifests also use the private prepared base commit, never the mutable `refs.before` mirror.

@@ -1528,7 +1528,8 @@ fi
 if part list; then
 # the readers of the ref journal compare a repository path byte for byte: jq reads a byte that is not UTF-8 as U+FFFD, so the journal line of a repository whose name
 # holds U+FFFD matched the repository whose name holds the byte ff in its place. rewrite_hint and journal_steps, taken from lib/local.sh, on two such repositories
-sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p; /^journal_steps() {/,/^}/p' lib/local.sh > "$T/jfns.sh"
+sed -n '/^git_common() {/,/^}/p' lib/lib.sh > "$T/jfns.sh"
+sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p; /^journal_steps() {/,/^}/p' lib/local.sh >> "$T/jfns.sh"
 for f in jq_exact rewrite_hint journal_steps; do grep -q "^$f() {" "$T/jfns.sh" || no "lib/local.sh has no function $f to test"; done
 RT=$(readlink -f "$T"); JB=$RT/$'enc\xffrepo' JU=$RT/$'enc�repo'; mkdir -p "$T/js"
 for r in "$JB" "$JU"; do   # the same commits in both (one date), so that the tip the journal names is a commit of each
@@ -1536,8 +1537,8 @@ for r in "$JB" "$JU"; do   # the same commits in both (one date), so that the ti
   git -C "$r" branch agent/x "$(GIT_AUTHOR_DATE=@1700000000 GIT_COMMITTER_DATE=@1700000000 git -C "$r" -c user.name=t -c user.email=t@example.net commit-tree -p main -m rewritten 'main^{tree}')"
 done
 JT=$(git -C "$JU" rev-parse main); JN=$(git -C "$JU" rev-parse agent/x)
-jq -nc --arg r "$JU" --arg t "$JT" '{epoch: 1, verb: "review:apply", repo: $r, ref: "refs/heads/agent/x", old: ("0" * 40), new: $t}' > "$T/js/ref-journal.jsonl"
-jq -nc --arg r "$JU" --arg t "$JT" --arg n "$JN" '{epoch: 1, verb: "feature:finish", repo: $r, ref: "refs/heads/agent/x", old: $t, new: $n}' >> "$T/js/ref-journal.jsonl"
+jq -nc --arg r "$JU/.git" --arg t "$JT" '{epoch: 1, verb: "review:apply", repo: $r, ref: "refs/heads/agent/x", old: ("0" * 40), new: $t}' > "$T/js/ref-journal.jsonl"
+jq -nc --arg r "$JU/.git" --arg t "$JT" --arg n "$JN" '{epoch: 1, verb: "feature:finish", repo: $r, ref: "refs/heads/agent/x", old: $t, new: $n}' >> "$T/js/ref-journal.jsonl"
 jrun() { CODE=$1 DA_STATE=$T/js bash -c '. "$1"; shift; eval "$CODE"' _ "$T/jfns.sh" "${@:2}"; }
 hb=$(jrun 'rewrite_hint "$1" agent/x' "$JB"); hu=$(jrun 'rewrite_hint "$1" agent/x' "$JU")
 { [ -z "$hb" ] && grep -qF "agent/x is at $JN, not at the tip $JT that review apply journaled" <<<"$hu"; } \

@@ -1027,6 +1027,12 @@ cred_file() { # project -> expanded credential file path, or empty
 git_auth_env() { # credential-file -> exports for the caller's subshell
   export QARGI_ASKPASS_FILE=$1 GIT_ASKPASS=$QARGI_TOOL/lib/askpass.sh GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_SSH_COMMAND=false
 }
+# git_common DIR -> the ref journal's repo key, shared by every worktree and the bare repository if there is one.
+git_common() {
+  local c
+  [ -n "$1" ] && c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  readlink -f -- "$c"
+}
 # url_key URL -> the one spelling of a repository URL that the ref journal records and `local verify` compares: https://HOST/PATH with
 # no user or password, no trailing / and no .git (git@HOST:PATH and ssh://git@HOST/PATH give the same); a local path stays a path
 url_key() {
