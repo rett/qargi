@@ -129,12 +129,14 @@ NETWORK_RULE = ("qargi in a managed lead contacts no network destination but the
 QUALIFICATION = (("authority-store", "R101 check 1"), ("credentials-directory", "R101 check 1"), ("owner-keys", None), ("security-key-device", None),
                  ("agent-sockets", None), ("broker-key-agent", "R101 check 2"), ("push-credentials", "R101 check 3"), ("hosting-login", "R101 check 3"),
                  ("cloud-keys", "R101 check 3"), ("trusted-signing-keys", "R101 check 4"), ("owner-signers-writable", None))
-# The agent sockets that speak the ssh-agent protocol (broker-key-agent asks them for their keys), and the ones that do not.
+# The agent sockets that speak the ssh-agent protocol (broker-key-agent asks them for their keys), and the ones that do not: the gpg agent's, the
+# keyring's control and pkcs11 sockets, and the D-Bus session bus, through which the secret service (a keyring) answers.
 SSH_AGENT_SOCKETS = ("run/user/*/keyring/ssh", "run/user/*/ssh-agent.socket", "run/user/*/gnupg/S.gpg-agent.ssh")
 # The files of the lead's ssh directory that hold no key by their name (owner-keys fails on any other readable file there): NAME.pub, known_hosts*,
 # and these.
 SSH_PUBLIC = ("allowed_signers", "authorized_keys", "config")
-OTHER_AGENT_SOCKETS = ("run/user/*/gnupg/S.gpg-agent", "run/user/*/gnupg/S.gpg-agent.browser", "run/user/*/gnupg/S.gpg-agent.extra")
+OTHER_AGENT_SOCKETS = ("run/user/*/gnupg/S.gpg-agent", "run/user/*/gnupg/S.gpg-agent.browser", "run/user/*/gnupg/S.gpg-agent.extra",
+                       "run/user/*/keyring/control", "run/user/*/keyring/pkcs11", "run/user/*/bus")
 
 
 class Refused(Exception):
@@ -659,8 +661,8 @@ def forbidden(ctx, sysroot="/"):
          + ", ".join(SSH_PUBLIC) + "; a key is found whatever its name", no_home),
         ("security-key-device", "device", "no device node of a security key is reachable", sorted([sysp("dev/hidraw*"), sysp("dev/bus/usb")]), [],
          "no hidraw device and no file of the usb device tree can be opened for reading", None),
-        ("agent-sockets", "agent-socket", "no ssh, gpg or keyring agent socket is reachable, and no variable names one",
-         sorted([sysp(p) for p in SSH_AGENT_SOCKETS + OTHER_AGENT_SOCKETS] + at(home, ".gnupg/S.gpg-agent*")), ["GPG_AGENT_INFO", "SSH_AUTH_SOCK"],
+        ("agent-sockets", "agent-socket", "no ssh, gpg or keyring agent socket and no D-Bus session bus (the secret service's) is reachable, and no variable names one",
+         sorted([sysp(p) for p in SSH_AGENT_SOCKETS + OTHER_AGENT_SOCKETS] + at(home, ".gnupg/S.gpg-agent*")), ["DBUS_SESSION_BUS_ADDRESS", "GPG_AGENT_INFO", "SSH_AUTH_SOCK"],
          "the variables are unset and none of the sockets accepts a connection", no_home),
         ("broker-key-agent", "agent-socket", "no agent socket or other service that holds the broker's key or a key a trust set lists, or signs with it, is reachable",
          [], [], "every ssh agent the sandbox can reach (SSH_AUTH_SOCK and the ssh agent sockets of agent-sockets) is asked for its keys, and none of them "

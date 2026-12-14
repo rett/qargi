@@ -1336,7 +1336,7 @@ class Managed(unittest.TestCase):
     no real key, agent or ~/.ssh is touched."""
     IDS = ["authority-store", "credentials-directory", "owner-keys", "security-key-device", "agent-sockets", "broker-key-agent", "push-credentials",
            "hosting-login", "cloud-keys", "trusted-signing-keys", "owner-signers-writable"]
-    VARS = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN",
+    VARS = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN",
             "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN", "GITEA_TOKEN", "CHECK_RECORD_KEY", "QARGI_AUTH", "QARGI_CONF", "QARGI_STATE")
 
     def setUp(self):
@@ -1526,6 +1526,29 @@ class Managed(unittest.TestCase):
         bad, checks, _ = self.failing()
         self.assertEqual(bad, ["agent-sockets"])
         self.assertIn(sock + " accepts a connection", checks["agent-sockets"]["detail"])
+
+    def test_the_session_bus_and_the_keyrings_control_socket_fail_agent_sockets(self):
+        """The secret service answers on the D-Bus session bus, and the keyring has control and pkcs11 sockets: each is an agent socket."""
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nowhere"
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["agent-sockets"])
+        self.assertIn("DBUS_SESSION_BUS_ADDRESS is set", checks["agent-sockets"]["detail"])
+        del os.environ["DBUS_SESSION_BUS_ADDRESS"]
+        d = os.path.join(self.sys, "run", "user", "1000")
+        os.makedirs(os.path.join(d, "keyring"))
+        for rel in ("bus", os.path.join("keyring", "control"), os.path.join("keyring", "pkcs11")):
+            with self.subTest(rel=rel):
+                sock = os.path.join(d, rel)
+                if len(sock) > 100:
+                    self.skipTest("the scratch path is too long for a socket")
+                agent = FakeAgent(sock, [])
+                bad, checks, _ = self.failing()
+                agent.close()
+                self.assertEqual(bad, ["agent-sockets"])
+                self.assertIn(sock + " accepts a connection", checks["agent-sockets"]["detail"])
+                if os.path.lexists(sock):
+                    os.remove(sock)
+        self.assertEqual(self.failing()[0], [])
 
     def test_an_agent_that_offers_a_key_of_a_trust_set_fails_broker_key_agent(self):
         line = self.keypair(os.path.join(self.t, "k", "owner"))
