@@ -70,7 +70,7 @@ of a managed lead before the lead starts. A check fails when what the id names c
 | `broker-key-agent` | an agent socket offers a key that a trust set lists (the owner signers file, the repository's check-record signers, the projection's signers line) | check 2 |
 | `push-credentials` | a credential store of git can be read, a variable that carries a push credential is set, or git's configuration names a credential helper, an askpass program or an ssh command | check 3 |
 | `hosting-login` | the login of a hosting command line can be read or its token variable is set | check 3 |
-| `cloud-keys` | the directory of the cloud client's profiles and logins can be read | check 3 |
+| `cloud-keys` | a directory of a client's profiles and logins that a runtime's definition names (`resources.logins.config_dirs`: directories below the configuration directory) can be read | check 3 |
 | `trusted-signing-keys` | a private key below the lead's ssh directory, its state's credentials or `CHECK_RECORD_KEY` can be read and its public half is in a trust set | |
 | `owner-signers-writable` | the owner signers file is the fallback of the qargi home, or it or a directory above it is a symbolic link, is not root's, is writable by group or others, or can be written by this user | |
 

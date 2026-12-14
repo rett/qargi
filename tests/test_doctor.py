@@ -1531,6 +1531,21 @@ class Managed(unittest.TestCase):
         os.makedirs(os.path.join(self.home, ".config", "anthropic"))
         self.assertEqual(self.failing()[0], ["cloud-keys"])
 
+    def test_the_login_directories_come_from_the_definitions_of_the_runtimes(self):
+        """cloud-keys reads resources.logins.config_dirs of every definition, the library's too (even unsealed), and no other directory is named
+        in the code: a runtime that names none leaves the check clean, one that names a directory below the configuration adds it."""
+        self.assertEqual(self.failing()[0], [])
+        pack = os.path.join(self.q, "config", "packs", "providers", "otherrt")
+        os.makedirs(pack)
+        with open(os.path.join(ROOT, "lib", "providers", "claude-platform.json")) as f:
+            doc = json.load(f)
+        doc["provider"] = "otherrt"
+        doc["resources"]["logins"] = {"config_dirs": ["othercli"]}
+        with open(os.path.join(pack, "definition.json"), "w") as f:
+            json.dump(doc, f)
+        os.makedirs(os.path.join(self.home, ".config", "othercli"))
+        self.assertEqual(self.failing()[0], ["cloud-keys"])
+
     def test_a_readable_private_key_whose_public_half_a_trust_set_lists_fails(self):
         key = os.path.join(self.home, ".ssh", "gate")
         line = self.keypair(key)

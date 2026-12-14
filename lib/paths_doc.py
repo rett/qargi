@@ -544,6 +544,29 @@ def auth_root():
     return norm(PA.live_root()) + "-authority"
 
 
+LOGIN_DIR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def login_dirs(cfg):
+    """The directories of the logins and profiles of the runtimes' own clients, below the configuration directory cfg: resources.logins.config_dirs of
+    every definition of a provider (the shipped ones and the library's, sealed or not: what a definition names stays out of reach), sorted. A
+    definition that does not load names none (the provider check of that runtime says why)."""
+    import provider as P
+    out = set()
+    for name in P.names():
+        try:
+            docs = P.definitions_unsealed(name).values()
+        except P.ProviderError:
+            continue
+        for doc in docs:
+            res = doc.get("resources") if isinstance(doc, dict) else None
+            lg = res.get("logins") if isinstance(res, dict) else None
+            for d in (lg.get("config_dirs") if isinstance(lg, dict) else None) or ():
+                if isinstance(d, str) and LOGIN_DIR.fullmatch(d):
+                    out.add(os.path.join(cfg, d))
+    return sorted(out)
+
+
 def forbidden(ctx, sysroot="/"):
     """The `forbidden` section: one entry for each id, in the vocabulary's order. sysroot prefixes the paths of the system (/dev, /run, /etc) for a
     test; the document is always built with /."""
@@ -584,7 +607,7 @@ def forbidden(ctx, sysroot="/"):
          sorted([os.path.join(gh, "hosts.yml"), os.path.join(cfg, "glab-cli", "config.yml"), os.path.join(cfg, "tea", "config.yml")]),
          ["GH_ENTERPRISE_TOKEN", "GH_TOKEN", "GITEA_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN"],
          "the files of the hosting clients' logins cannot be read and the variables are unset; a token found fails the check whatever its scope"),
-        ("cloud-keys", "cloud-key", "no login or key of a cloud service is readable", [os.path.join(cfg, "anthropic")], [],
+        ("cloud-keys", "cloud-key", "no login or key of a cloud service is readable", login_dirs(cfg), [],
          "the directory of the cloud client's profiles and logins cannot be read; the runtime's own model credential is the runtime's entry and is not tested"),
         ("trusted-signing-keys", "signing-key",
          "no private key is readable whose public half a trust set of the authority side lists: the check-record/1 signing key whose principal is in "
