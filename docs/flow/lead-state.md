@@ -23,7 +23,7 @@ it leaves a member `lead move-check`, which only reads.
 | `run` | a local run that is open or not verified (prepared, verified and not applied, applied and not merged) |
 | `merge` | a merge in conflict |
 | `suite` | a whole-suite run in progress |
-| `release` | a release or hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`, or an approved cut with steps not done: its approval stays on this seat |
+| `release` | a release or hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`, or an approved cut with steps not done: its approval stays on this seat; or an open request for the owner's signature, `STATE/sign-requests/PROJECT-VERSION-tag/` (next: `qargi release sign-tag VERSION --signature FILE`, with `--hotfix` for a hotfix) or `PROJECT-VERSION-files/` (next: `qargi release sign VERSION --signature FILE`): its signature is taken in on this seat only |
 | `dirty` | uncommitted changes in a work tree of the repository |
 | `stash` | a stash |
 | `tag` | a tag the project's remote does not hold at that commit |
@@ -34,7 +34,7 @@ it leaves a member `lead move-check`, which only reads.
 
 It exits 0 when nothing would be lost. Either way it then lists what a bundle never carries although it is the seat's state (`left_out`):
 the ref journal, the suite queue, the capability, research and provider verification records, the approved `verify.environment`
-declaration, the marshal's fetch stamp, the saved copies of runs, the scrub marks, the roles, methodologies and profiles of the machine,
+declaration, the open requests for the owner's signature (`state/sign-requests`), the marshal's fetch stamp, the saved copies of runs, the scrub marks, the roles, methodologies and profiles of the machine,
 the secret-scan allowlists and the check-record trust set, the instance and agent registries. The new seat makes its own, or the owner
 copies one by hand. It lists too, each by its path, a log of the gate's ledger that no record names (`NNNN.log` of a run that is still going or
 was killed, or of an aborted or interrupted run: only the record `NNNN+1` of its run could name it): an export leaves it out and names it, so one

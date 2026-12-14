@@ -122,6 +122,8 @@ NOT_CARRIED = (
     ("state", "providers", "the verification records of the provider packs (verified.json): bound to the sealed hash of this machine; qargi provider check records them again"),
     ("state", "verify-env.json", "the approved declaration of verify.environment: the owner approves it again on the new seat"),
     ("state", "definitions", "the cloud definitions read on this machine"),
+    ("state", "sign-requests", "the open requests for the owner's signature made on the signing machine (qargi release sign-tag --request, release sign "
+     "--request): the signature is taken in on this seat (--signature FILE), or the request is made again on the new seat"),
     ("config", "roles", "the role definitions of this machine: the new seat's install provides them"),
     ("config", "methodologies", "the methodologies of this machine: the new seat's install provides them"),
     ("config", "profiles", "the profiles of this machine (qargi export carries them)"),
@@ -2770,6 +2772,21 @@ def move_check(a):
         if isinstance(rec, dict) and rec.get("schema") == 2 and rec.get("state") in HELD:
             lost.append({"kind": "release", "what": "the %s %s is %s" % (m.group(1), clean(m.group(2)), rec["state"]),
                          "next": "finish it first: qargi release finish %s%s" % (clean(m.group(2)), " --hotfix" if m.group(1) == "hotfix" else "")})
+    d = os.path.join(a.state, "sign-requests")
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        m = re.fullmatch(r"%s-(.+)-(tag|files)" % re.escape(a.project), n)
+        if not m or not os.path.isdir(os.path.join(d, n)):
+            continue
+        ver = clean(m.group(1))
+        hotfix = " --hotfix" if os.path.lexists(os.path.join(a.state, "finish-intent", "%s-hotfix-%s.json" % (a.project, m.group(1)))) else ""
+        if m.group(2) == "tag":
+            lost.append({"kind": "release", "what": "the request for the owner's signature of the tag of %s is open (state/sign-requests/%s): its signature is taken in on "
+                                                    "this seat only" % (ver, clean(n)),
+                         "next": "take the signature in first: qargi release sign-tag %s%s --signature FILE" % (ver, hotfix)})
+        else:
+            lost.append({"kind": "release", "what": "the request for the owner's signature of the release files of %s is open (state/sign-requests/%s): its signature is "
+                                                    "taken in on this seat only" % (ver, clean(n)),
+                         "next": "take the signature in first: qargi release sign %s --signature FILE" % ver})
     d = os.path.join(a.state, "release")
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         m = re.fullmatch(r"%s-(.+)\.cut\.json" % re.escape(a.project), n)

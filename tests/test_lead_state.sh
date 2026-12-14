@@ -1017,6 +1017,20 @@ for st in signed push-attempted; do
   [ "$rc" = 1 ] && grep -q "the hotfix 1.0.1 is $st" "$T/o" && ok "move-check: a hotfix $st would be lost" || no "move-check $st: rc=$rc $(out)"
 done
 rm -f "$A/s/finish-intent/app-hotfix-1.0.1.json"
+# L6: an open request for the owner's signature (release sign-tag --request, release sign --request) is lost by a move: the step that takes the
+# signature in is named (with --hotfix for a hotfix's finish), and a bundle does not carry the requests
+mkdir -p "$A/s/sign-requests/app-1.1.0-tag" "$A/s/sign-requests/app-1.1.0-files" "$A/s/sign-requests/app-1.0.2-tag" "$A/s/sign-requests/other-1.1.0-tag"
+echo '{"schema":2,"state":"completed"}' > "$A/s/finish-intent/app-hotfix-1.0.2.json"
+run SA "$DA" lead move-check --project app --json; rc=$?
+[ "$rc" = 1 ] && [ "$(jq -r '[.lost[] | select(.kind == "release") | .next] | sort | join(";")' "$T/o")" \
+  = "take the signature in first: qargi release sign 1.1.0 --signature FILE;take the signature in first: qargi release sign-tag 1.0.2 --hotfix --signature FILE;take the signature in first: qargi release sign-tag 1.1.0 --signature FILE" ] \
+  && jq -e '[.lost[].what] | map(test("state/sign-requests/app-1.1.0-tag")) | any' "$T/o" >/dev/null \
+  && jq -e '[.left_out[].what] | index("state/sign-requests") != null' "$T/o" >/dev/null \
+  && ok "move-check (L6): an open request for the owner's signature of a tag or of the release files would be lost, with the verb that takes the signature in; a bundle does not carry it" \
+  || no "L6 move-check: rc=$rc $(out)"
+run SA "$DA" lead move-check --project app; rc=$?
+[ "$rc" = 1 ] && grep -qF 'qargi release sign-tag 1.1.0 --signature FILE' "$T/o" && ok "move-check (L6): the text names the step too" || no "L6 move-check text: rc=$rc $(out)"
+rm -rf "$A/s/sign-requests" "$A/s/finish-intent/app-hotfix-1.0.2.json"
 # what the repository holds that a bundle does not carry, an approved cut not finished, a tier and the ledger outside
 echo '{"token":"abcd00000000","approval":{"words":"the owner: cut 1.2.0"},"steps":["sign","tag","push"],"done":{"sign":"x"}}' > "$A/s/release/app-1.2.0.cut.json"
 echo dirty > "$R/dirty.txt"
