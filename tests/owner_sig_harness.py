@@ -1,4 +1,4 @@
-"""The test seam of lib/owner_sig.py's sign(): what a test injects, always by function argument (an owner_sig.SignContext), never by an
+"""The test seam of lib/owner_sig.py's sign() and accept(): what a test injects, always by function argument (an owner_sig.SignContext), never by an
 environment variable. There is no QARGI_OWNER_KEYGEN or any other variable that names the key tool, a terminal or a root.
 
   context(**fields)              a SignContext with test values: this checkout as both tool roots, a terminal, no member run, the real
@@ -16,6 +16,10 @@ environment variable. There is no QARGI_OWNER_KEYGEN or any other variable that 
                                  and then answered as configured: answer(TEXT) writes TEXT as the signature, twin(PATH) signs for real
                                  with the real ssh-keygen and the unencrypted key PATH, fail(N) exits N, nothing() writes no signature.
                                  Every other use (`-Y verify`) runs the real ssh-keygen with the same arguments.
+  plain_sign(dir, key, namespace, payload, name="payload")
+                                 the owner's laptop: the real `ssh-keygen -Y sign -f KEY -n NAMESPACE DIR/NAME` over PAYLOAD written to
+                                 the file DIR/NAME, run as a person runs it there (no qargi code, no agent: a minimal environment); the
+                                 bytes of the DIR/NAME.sig it wrote, which accept() takes in
   signers(root, lines)           the snapshot (owner_sig.read_signers) of an owner signers file with LINES, below a scratch root
   in_pty(fn, typed=(), timeout=30) -> (result, transcript)
                                  runs FN() in a child on a new pseudo-terminal (its stdin, stdout, stderr and controlling terminal), types
@@ -178,6 +182,15 @@ class StandIn:
             os.unlink(self.record_path)
         except FileNotFoundError:
             pass
+
+
+def plain_sign(directory, key, namespace, payload, name="payload"):
+    path = os.path.join(directory, name)
+    with open(path, "wb") as f:
+        f.write(payload)
+    _keygen(["-Y", "sign", "-f", key, "-n", namespace, path], directory)
+    with open(path + ".sig", "rb") as f:
+        return f.read()
 
 
 def signers(root, lines):

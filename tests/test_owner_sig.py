@@ -9,7 +9,9 @@
   policy         require_uv only raises the requirement; git is reserved for the object verifiers; key, namespace, principal and
                  application mismatches; valid-before in UTC, at its boundary, the same as ssh-keygen reads it
   wire           every truncation, trailing bytes at every level, bounds, mpint encodings, points, algorithm and key type mismatches,
-                 certificates, WebAuthn and unknown kinds, the armour
+                 certificates, WebAuthn and unknown kinds, the armour; canonical_armor() of a signature file from another machine
+                 (CR line ends and blank lines around removed, re-armoured as ssh-keygen writes it; two armours, an oversized file and
+                 everything parse_signature() refuses are refused)
   grammar        one comma-separated options field (a space-separated one is refused), literal principals and namespaces, the
                  refused options, key types and lines, calendar dates; ssh-keygen accepts the lines the grammar accepts
   location       /etc/qargi/owner_signers below an injected root when it exists (no fallback when it is unsafe), else the qargi home,
@@ -522,6 +524,41 @@ class Wire(Base):
             text = "-----BEGIN SSH SIGNATURE-----\n" + "\n".join(bad[j:j + 70] for j in range(0, len(bad), 70)) + "\n-----END SSH SIGNATURE-----\n"
             with self.subTest(name):
                 self.refused("sig-armor", O.parse_signature, text)
+
+    def test_the_canonical_armour_of_a_signature_file(self):
+        """canonical_armor(): what a signature file may carry from another machine (CR line ends, blank lines around the armour, another
+        line width) is armoured again as ssh-keygen writes it; anything else is refused as parse_signature() refuses it."""
+        for name in ("ske-owner-file-05", "skp-owner-file-05-r-short", "ed-owner-file"):
+            a = V[name]["armored"]
+            want = a.encode("ascii")
+            lines = a.strip().split("\n")
+            for label, text in {"as written": a, "bytes": want, "CRLF": a.replace("\n", "\r\n"),
+                                "CRLF, no last line end": a.replace("\n", "\r\n")[:-2], "no last line end": a.rstrip("\n"),
+                                "blank lines around": "\n \t\r\n\r\n" + a.replace("\n", "\r\n") + "\r\n\t\n\n",
+                                "a CR before the end": a.rstrip("\n") + "\r", "another width": armor(unarmor(a), width=64),
+                                "mixed line ends": a.replace("\n", "\r\n", 2)}.items():
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(O.canonical_armor(text), want)
+                    self.assertEqual(O.parse_signature(O.canonical_armor(text)).blob, unarmor(a))
+            body = "\n".join(lines[1:-1])
+            for label, text in {"two armours": a + a, "two armours apart": a + "\r\n\r\n" + a.replace("\n", "\r\n"),
+                                "a blank line inside": lines[0] + "\n\r\n" + body + "\n" + lines[-1] + "\n",
+                                "a CR inside a line": a.replace(lines[1], lines[1][:10] + "\r" + lines[1][10:]),
+                                "a bare CR line end": a.replace("\n", "\r"),
+                                "text after": a + "trailer\n", "text before": "x\r\n" + a,
+                                "a byte order mark": b"\xef\xbb\xbf" + want, "not ASCII": a + "é\n",
+                                "over its bound in bytes": want + b"\n" * (O.MAX_ARMOR + 1 - len(want)),
+                                "over its bound in text": a + " " * (O.MAX_ARMOR + 1 - len(a)),
+                                "only blank lines": "\r\n \r\n", "empty": b"", "not text": 42}.items():
+                with self.subTest(name=name, label=label):
+                    self.refused("sig-armor", O.canonical_armor, text)
+            # the bound is on what came, before anything is removed: exactly MAX_ARMOR bytes is taken in
+            self.assertEqual(O.canonical_armor(want + b"\r\n" * ((O.MAX_ARMOR - len(want)) // 2)), want)
+        msg = self.refused("sig-armor", O.canonical_armor, V["ed-owner-file"]["armored"] * 2)
+        self.assertIn("2 armours", msg)
+        # the wire contract still holds after the armour is normalised
+        self.refused("sig-malformed", O.canonical_armor, build(b"x", b"git", b"", b"sha512", b"y"))
+        self.refused("sig-kind", O.canonical_armor, with_parts(V["ske-owner-file-05"]["armored"], key=sstr(b"ssh-rsa") + sstr(b"x")))
 
 
 # ---- the grammar of the signers file ---------------------------------------------------------------------------------

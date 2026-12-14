@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""lib/owner_sig.py sign(): the owner signing helper of release sign-tag, release file signing and grant issue (design section 4).
+"""lib/owner_sig.py sign(): the owner signing helper of release sign-tag, release file signing and grant issue (design section 4), and
+accept(): the same checks without the terminal and the key file, for a signature the owner made elsewhere from a request.
 
   keytool        ssh-keygen only from the fixed system list, root's file in root's directories, never from PATH or a variable; the first
                  that exists is the one (no fallback past an unsafe one)
@@ -14,7 +15,12 @@
   outcomes       a failing tool, no signature, another key's signature, a signature over other bytes
   sk             sk-ed25519 and sk-ecdsa key files (the fixed vectors of tests/sk_forge.py answered by a stand-in: no device), the flags of
                  the namespace required after signing, the grant application, distinctness
-  terminal       on a pseudo-terminal with the real ssh-keygen and an encrypted test key: the display comes before the passphrase prompt,
+  accept         a signature made by plain `ssh-keygen -Y sign` on the payload file is taken in and is the very signature and receipt
+                 sign() gives (origin request), and the tag object of payload and armour verifies by its id; CRLF and blank lines are
+                 armoured again; wrong namespace, unlisted key, sk signatures without the PIN or touch flag (the forged vectors), other
+                 bytes, an oversized file and two armours refused; a member run, a nested call, a coordinator and a checkout refused
+                 before the signature is read; no terminal, no key file, no environment of the module's own; describe() with no key
+ with the real ssh-keygen and an encrypted test key: the display comes before the passphrase prompt,
                  the passphrase is typed at the terminal, a wrong one signs nothing; a fake ssh-keygen first on PATH and the agent and
                  askpass variables of the caller are not used
 The seam is tests/owner_sig_harness.py (an owner_sig.SignContext passed as an argument). Offline; needs the real ssh-keygen (a bootstrap
@@ -628,6 +634,192 @@ class SecurityKey(Base):
         subprocess.run(["git", "init", "-q", repo], check=True, stdin=subprocess.DEVNULL)
         key = H.sk_stub(repo, "ske-owner", VKEYS["ske-owner"])
         self.assertEqual(self.sk_sign("ske-owner", "ske-owner-file-05", key=key)[1]["flags"], 5)
+
+
+# ---- a signature made elsewhere: accept() -----------------------------------------------------------------------------
+
+class Accept(Base):
+    """The owner signs on the laptop with plain `ssh-keygen -Y sign` over the payload file (TWIN stands in for the laptop's key: the
+    same key as KEY, unencrypted, in a scratch directory); the lead or the owner takes the .sig in with accept()."""
+
+    def laptop(self, payload, namespace=O.NS_FILE, key=TWIN):
+        return H.plain_sign(self.mkdir("laptop-%d" % len(os.listdir(self.root))), key, namespace, payload)
+
+    def accept(self, payload, armored, namespace=O.NS_FILE, ctx=None, **kw):
+        kw.setdefault("environ", {})
+        kw.setdefault("now", NOW)
+        kw.setdefault("git_object", namespace == O.NS_GIT)
+        s = kw.pop("signers", None) or self.signers(kw.pop("lines", None))
+        return O.accept(namespace, payload, armored, signers=s, principal=kw.pop("principal", PRINCIPAL),
+                        context=ctx or self.ctx(terminal=False), **kw)
+
+    def nothing_asked(self):
+        self.nothing_signed()
+        self.nothing_shown()
+
+    def test_a_plain_ssh_keygen_signature_is_what_sign_would_verify(self):
+        for namespace, payload in ((O.NS_FILE, FILE_PAYLOAD), (O.NS_GIT, tag())):
+            with self.subTest(namespace=namespace):
+                s = self.signers()
+                sig = self.laptop(payload, namespace)
+                self.tool.clear()
+                before = self.shown()
+                armored, receipt = self.accept(payload, sig, namespace, signers=s)
+                self.assertEqual(armored, sig, "ssh-keygen writes the canonical armour")
+                self.assertEqual(receipt["origin"], "request")
+                self.assertEqual(receipt["note"], O.SOFTWARE_NOTE + "; signed elsewhere")
+                self.assertEqual((receipt["namespace"], receipt["message_sha256"], receipt["signers_sha256"]),
+                                 (namespace, hashlib.sha256(payload).hexdigest(), s.sha256))
+                self.nothing_signed()
+                self.assertEqual(self.shown(), before, "accept() shows nothing")
+                # sign() with the same key over the same bytes: Ed25519 is deterministic, so the very same signature and receipt
+                signed, sign_receipt = self.sign(namespace=namespace, payload=payload, signers=s, git_object=namespace == O.NS_GIT,
+                                                 name="release-1.2.3.tar.gz" if namespace == O.NS_FILE else None)
+                self.assertEqual(signed, armored)
+                self.assertEqual({k: v for k, v in receipt.items() if k not in ("origin", "note")},
+                                 {k: v for k, v in sign_receipt.items() if k != "note"})
+                self.assertNotIn("origin", sign_receipt)
+                O.verify(payload, armored, signers=s, principal=PRINCIPAL, namespace=namespace, now=NOW, keygen=H.REAL_KEYGEN,
+                         git_object=namespace == O.NS_GIT)
+
+    def test_the_tag_object_of_payload_and_armour_verifies_by_its_id(self):
+        repo = os.path.join(self.root, "repo")
+        git = ["git", "-c", "user.name=Owner", "-c", "user.email=owner@test.invalid", "-C", repo]
+        subprocess.run(["git", "init", "-q", repo], check=True, stdin=subprocess.DEVNULL)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "release"], check=True, stdin=subprocess.DEVNULL)
+        target = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        payload = tag(target=target, message="1.2.3\n")
+        crlf = self.laptop(payload, O.NS_GIT).replace(b"\n", b"\r\n")
+        s = self.signers()
+        armored, _ = self.accept(payload, crlf, O.NS_GIT, signers=s)
+        oid = subprocess.run(git + ["mktag"], input=payload + armored, check=True, capture_output=True).stdout.decode("ascii").strip()
+        receipt = O.verify_object(os.path.join(repo, ".git"), oid, "tag", signers=s, principal=PRINCIPAL, application=APP["owner"],
+                                  tag_name="1.2.3", target=target, now=NOW)
+        self.assertEqual((receipt["object_id"], receipt["target"]), (oid, target))
+
+    def test_crlf_and_blank_lines_are_armoured_again(self):
+        sig = self.laptop(FILE_PAYLOAD)
+        for what, sent in (("crlf", sig.replace(b"\n", b"\r\n")),
+                           ("crlf without the last line end", sig.replace(b"\n", b"\r\n")[:-2]),
+                           ("blank lines around", b"\r\n\n \t\r\n" + sig.replace(b"\n", b"\r\n") + b"\r\n\r\n  \n"),
+                           ("text", sig.decode("ascii").replace("\n", "\r\n"))):
+            with self.subTest(what=what):
+                armored, receipt = self.accept(FILE_PAYLOAD, sent)
+                self.assertEqual(armored, sig)
+                self.assertNotIn(b"\r", armored)
+                self.assertEqual(receipt["origin"], "request")
+
+    def test_an_sk_signature(self):
+        lines = [sk_line(k) for k in sorted(VKEYS) if k != "ed-owner"]
+        for vector in ("ske-owner-file-05", "skp-owner-file-05"):
+            with self.subTest(vector=vector):
+                armored, receipt = self.accept(MESSAGE, V[vector]["armored"].replace("\n", "\r\n"), lines=lines, application=APP["owner"])
+                self.assertEqual(armored, V[vector]["armored"].encode("ascii"))
+                self.assertEqual((receipt["flags"], receipt["flags_required"], receipt["note"], receipt["origin"]), (5, 5, "touch and PIN", "request"))
+
+    def test_an_sk_signature_without_the_pin_flag(self):
+        # authentic signatures of the forged sk keys (tests/sk_forge.py) whose flags lack PIN (0x01), touch (0x04) or both
+        lines = [sk_line(k) for k in sorted(VKEYS) if k != "ed-owner"]
+        for vector in ("ske-owner-file-01", "skp-owner-file-01", "ske-owner-file-04", "skp-owner-file-00"):
+            with self.subTest(vector=vector):
+                self.refused("sig-flags", self.accept, MESSAGE, V[vector]["armored"], lines=lines, application=APP["owner"])
+
+    def test_the_refusals_of_the_signature(self):
+        sig = self.laptop(FILE_PAYLOAD)
+        cases = [("sig-namespace", "a scratch signature", FILE_PAYLOAD, self.laptop(FILE_PAYLOAD, "qargi-scratch"), {}),
+                 ("sig-namespace", "signed as a tag object", tag(), self.laptop(tag(), O.NS_GIT), {}),
+                 ("sig-key", "an unlisted key", FILE_PAYLOAD, self.laptop(FILE_PAYLOAD, key=OTHER_TWIN), {}),
+                 ("sig-invalid", "other bytes", FILE_PAYLOAD + b"x", sig, {}),
+                 ("sig-expired", "a line that has ended", FILE_PAYLOAD, sig, {"lines": [sw_line(extra=',valid-before="20261212"')]}),
+                 ("sig-armor", "two armours", FILE_PAYLOAD, sig + sig, {}),
+                 ("sig-armor", "two armours apart", FILE_PAYLOAD, sig + b"\r\n\r\n" + sig, {}),
+                 ("sig-armor", "an oversized file", FILE_PAYLOAD, sig + b"\n" * (O.MAX_ARMOR + 1 - len(sig)), {}),
+                 ("sig-armor", "an oversized text", FILE_PAYLOAD, sig.decode("ascii") + " " * (O.MAX_ARMOR + 1 - len(sig)), {}),
+                 ("sig-armor", "a blank line inside", FILE_PAYLOAD, sig.replace(b"\n", b"\n\n", 1), {}),
+                 ("sig-armor", "a CR inside a line", FILE_PAYLOAD, sig.replace(b"SSH SIGNATURE-----\n", b"SSH SIGNATURE-----\rx\n", 1), {}),
+                 ("sig-armor", "not ASCII", FILE_PAYLOAD, b"\xef\xbb\xbf" + sig, {}),
+                 ("sig-armor", "not a signature", FILE_PAYLOAD, b"\r\n\r\n", {})]
+        for code, what, payload, sent, kw in cases:
+            with self.subTest(what=what):
+                self.refused(code, self.accept, payload, sent, **kw)
+                self.nothing_asked()
+        # the size bound is on the file as it came, before anything is removed: one byte under it is taken in
+        armored, _ = self.accept(FILE_PAYLOAD, sig + b"\n" * (O.MAX_ARMOR - len(sig)))
+        self.assertEqual(armored, sig)
+
+    def test_member_run_nested_coordinator_and_checkout_are_refused_first(self):
+        sig = self.laptop(FILE_PAYLOAD)
+        elsewhere = self.mkdir("elsewhere")
+        cases = [({"member_run": True}, {}, "sign-context", "a member run cannot take in an owner signature"),
+                 ({}, {"QARGI_NESTED": "1"}, "sign-context", "QARGI_NESTED"),
+                 ({}, {"QARGI_ACTOR": "lead-a:coord:f:1"}, "sign-context", "QARGI_ACTOR"),
+                 ({"installed_root": None}, {}, "sign-checkout", "no installed tool root"),
+                 ({"installed_root": elsewhere}, {}, "sign-checkout", "never runs from a checkout"),
+                 ({"tool_root": elsewhere}, {}, "sign-checkout", "never runs from a checkout")]
+        for fields, environ, code, words in cases:
+            for sent in (sig, b"not a signature"):              # refused before the signature is read at all
+                with self.subTest(fields=fields, environ=environ, sent=sent[:3]):
+                    msg = self.refused(code, self.accept, FILE_PAYLOAD, sent, ctx=self.ctx(terminal=False, **fields), environ=environ)
+                    self.assertIn(words, msg)
+                    self.nothing_asked()
+
+    def test_the_live_context_of_a_checkout_never_takes_one_in(self):
+        with self.assertRaises(O.OwnerSigError) as cm:
+            O.accept(O.NS_FILE, FILE_PAYLOAD, self.laptop(FILE_PAYLOAD), signers=self.signers(), principal=PRINCIPAL, environ=os.environ,
+                     now=NOW)
+        self.assertIn(cm.exception.code, ("sign-context", "sign-checkout"), str(cm.exception))
+
+    def test_no_terminal_no_key_file_and_no_environment_of_its_own(self):
+        saved = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        os.environ.update(QARGI_NESTED="1", QARGI_ACTOR="lead-a:coord:f:1", SSH_AUTH_SOCK=os.path.join(self.root, "no-agent"))
+        # the process environment says nested and coordinator; the module reads only its argument ENVIRON, which says neither
+        armored, receipt = self.accept(FILE_PAYLOAD, self.laptop(FILE_PAYLOAD), ctx=self.ctx(terminal=False, qargi_dirs=[self.root]))
+        self.assertEqual(receipt["origin"], "request")
+        self.nothing_asked()
+        with open(O.__file__) as f:
+            src = f.read()
+        for word in ("os.environ", "getenv", "shutil.which"):
+            self.assertNotIn(word, src)
+        with self.assertRaises(TypeError):
+            O.accept(O.NS_FILE, FILE_PAYLOAD, armored, signers=self.signers(), principal=PRINCIPAL, context=self.ctx())
+
+    def test_payloads_and_usage(self):
+        sig = self.laptop(FILE_PAYLOAD)
+        self.refused("sig-reserved", self.accept, tag(), self.laptop(tag(), O.NS_GIT), O.NS_GIT, git_object=False)
+        for payload in (b"no header and message", b"blob\n\nneither\n"):
+            with self.subTest(payload=payload):
+                self.refused("sign-payload", self.accept, payload, self.laptop(payload, O.NS_GIT), O.NS_GIT)
+        self.refused("sig-namespace", self.accept, FILE_PAYLOAD, sig, "file")
+        self.refused("usage", self.accept, "text", sig)
+        self.refused("usage", self.accept, FILE_PAYLOAD, sig, principal="owner*")
+        self.refused("usage", self.accept, FILE_PAYLOAD, sig, environ=None)
+        self.refused("usage", self.accept, FILE_PAYLOAD, sig, ctx="a context")
+        self.refused("usage", O.accept, O.NS_FILE, FILE_PAYLOAD, sig, signers=b"x", principal=PRINCIPAL, environ={}, context=self.ctx())
+        self.refused("usage", self.accept, FILE_PAYLOAD, sig, ctx=self.ctx(terminal=False, keygen="ssh-keygen"))
+
+    def test_a_grant_needs_an_sk_key(self):
+        lines = [sk_line(k) for k in sorted(VKEYS) if k != "ed-owner"]
+        armored, receipt = self.accept(MESSAGE, V["ske-grant-grant-01"]["armored"], O.NS_GRANT, lines=lines, application=APP["grant"])
+        self.assertEqual((receipt["flags_required"], receipt["origin"]), (1, "request"))
+        self.refused("sig-type", self.accept, MESSAGE, V["ed-owner-grant"]["armored"], O.NS_GRANT, application=APP["grant"],
+                     lines=lines + [sw_line(VKEYS["ed-owner"]["public"])])
+
+    def test_the_display_of_a_request_has_no_key(self):
+        for namespace, payload, words in ((O.NS_GIT, tag(), "an sk key must show touch and PIN or a listed software key"),
+                                          (O.NS_FILE, FILE_PAYLOAD, "an sk key must show touch and PIN or a listed software key"),
+                                          (O.NS_GRANT, b'{"grant": 1}\n', "an sk key must show touch\n")):
+            with self.subTest(namespace=namespace):
+                shown = "\n".join(O.describe(namespace, payload, principal=PRINCIPAL, name="release-1.2.3.tar.gz", lines=["project p"])) + "\n"
+                self.assertIn("before you sign it on the signing machine", shown)
+                self.assertIn("  key         none here: signed elsewhere", shown)
+                self.assertIn(words, shown)
+                self.assertIn("sha256 %s" % hashlib.sha256(payload).hexdigest(), shown)
+                self.assertIn("  context\n    project p", shown)
+                self.assertNotIn("SHA256:", shown)
+        self.assertIn("tagger    Owner <owner@test.invalid>", "\n".join(O.describe(O.NS_GIT, tag(), principal=PRINCIPAL)))
+        self.refused("sign-payload", O.describe, O.NS_GIT, b"neither\n\nx\n", principal=PRINCIPAL)
+        self.refused("usage", O.describe, O.NS_FILE, FILE_PAYLOAD, principal=PRINCIPAL, name="f", key_file="/k")
 
 
 # ---- at a terminal, with the real ssh-keygen ---------------------------------------------------------------------------
