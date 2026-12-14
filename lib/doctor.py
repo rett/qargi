@@ -961,6 +961,20 @@ def ssh_files(top):
     return sorted(out)
 
 
+def overflow_uid():
+    """The uid the kernel shows for an owner a user namespace does not map (/proc/sys/kernel/overflowuid, 65534 when it cannot be read)."""
+    try:
+        with open("/proc/sys/kernel/overflowuid") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return 65534
+
+
+UNMAPPED = ("; uid %d is the overflow uid, the owner a user namespace shows for a uid it does not map: in an unprivileged user namespace root's "
+            "files are never uid 0, so the check cannot pass there; the sandbox must show root's files as uid 0 (no user namespace, or one whose map "
+            "a privileged helper made with root in it)")
+
+
 def owner_signers_problem(path, sysroot, root_uid, fallback):
     """None when the owner signers file is the protected one and no one the lead can act as can rewrite it, else why not."""
     if fallback:
@@ -980,8 +994,9 @@ def owner_signers_problem(path, sysroot, root_uid, fallback):
         if stat.S_ISLNK(st.st_mode):
             return "%s is a symbolic link" % p
         if st.st_uid != root_uid or st.st_mode & 0o022:
-            return "%s is %s by uid %d with mode %03o: it must be root's and not writable by group or others" % (p, "a directory" if stat.S_ISDIR(st.st_mode) else "a file",
-                                                                                                                   st.st_uid, st.st_mode & 0o777)
+            hint = UNMAPPED % st.st_uid if st.st_uid != root_uid and st.st_uid == overflow_uid() else ""
+            return "%s is %s by uid %d with mode %03o: it must be root's and not writable by group or others%s" % (
+                p, "a directory" if stat.S_ISDIR(st.st_mode) else "a file", st.st_uid, st.st_mode & 0o777, hint)
     if os.geteuid() != root_uid and any(os.access(p, os.W_OK) for p in walk):
         return "this user can write %s" % next(p for p in walk if os.access(p, os.W_OK))
     return None

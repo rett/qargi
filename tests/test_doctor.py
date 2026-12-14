@@ -1765,6 +1765,18 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["owner-signers-writable"])
         self.assertIn("fallback", checks["owner-signers-writable"]["detail"])
 
+    def test_root_files_an_unprivileged_user_namespace_shows_as_the_overflow_uid_say_so(self):
+        """In an unprivileged user namespace root's files are the overflow uid, never 0: the check cannot pass there, and its line says why."""
+        other = os.getuid() + 1
+        why = D.owner_signers_problem(self.signers, self.sys, other, False)
+        self.assertIn("it must be root's", why)
+        if os.getuid() != D.overflow_uid():
+            self.assertNotIn("overflow uid", why, "an owner that is not the overflow uid gets no hint")
+        with mock.patch.object(D, "overflow_uid", lambda: os.getuid()):
+            why = D.owner_signers_problem(self.signers, self.sys, other, False)
+        self.assertIn("uid %d is the overflow uid" % os.getuid(), why)
+        self.assertIn("the sandbox must show root's files as uid 0", why)
+
     def test_every_id_at_once_fails_and_the_last_line_names_each(self):
         os.makedirs(self.q + "-authority")
         os.makedirs(os.path.join(self.q, "config", "credentials"))
