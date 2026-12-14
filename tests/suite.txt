@@ -331,6 +331,9 @@ fast | par | 300 | 3 | python3 tests/test_jsonkind.py | lib/jsonkind.py lib/kind
 # The draft kinds qargi-paths (a full example document, the rules a validator cannot say, each field rule broken once) and qargi-lead-state (an example
 # manifest, the record of an import, each field rule broken once): 47 tests measured 2.6s in a member run (not the reference machine); budget ceil(2.6 * 1.10) = 3s.
 fast | par | 300 | 3 | python3 tests/test_kinds.py | lib/jsonkind.py lib/kinds/* tests/test_kinds.py
+# qargi paths (lib/paths_doc.py): the three forms of the document of the kind qargi-paths, the refusals, the table against the real paths and against the
+# verbs of lib/commands.py, and the text form. 20 tests measured 11.8s in a member run (not the reference machine); budget ceil(11.8 * 1.10) = 13s.
+fast | par | 300 | 13 | python3 tests/test_paths_json.py | lib/paths_doc.py lib/paths.py lib/lib.sh lib/commands.py lib/guard.py lib/jsonkind.py lib/kinds/* bin/qargi tests/test_kinds.py
 fast | par | 300 | 1 | python3 tests/test_json_registry.py | lib/jsonkind.py lib/kinds/* tests/fixtures/json/* tests/test_json_registry.py
 fast | par | 300 | 6 | python3 tests/test_json_registry.py --self-test | lib/jsonkind.py lib/kinds/* tests/fixtures/json/* tests/test_json_registry.py
 fast | par | 300 | 3 | python3 tests/test_help_json.py | lib/help.py lib/jsonkind.py lib/kinds/* lib/commands.py
