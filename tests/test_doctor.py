@@ -1645,6 +1645,22 @@ class Managed(unittest.TestCase):
                     subprocess.run(["git", "-C", self.repo, "config", "--add", k, v], check=True)
         self.assertEqual(self.failing()[0], [])
 
+    def test_a_value_of_git_configuration_that_is_no_utf8_is_read_and_never_a_traceback(self):
+        """N8: git's output is decoded with surrogateescape: a byte that is no UTF-8 in a value or in a remote's name is read (the credential in
+        it found, the name shown as *), never a UnicodeDecodeError; git is asked in the C locale, where the pattern's . matches such a byte too."""
+        secret = b"s" + b"4" * 6 + b"\xff"
+        cfg = os.path.join(self.repo, ".git", "config")
+        with open(cfg, "rb") as f:
+            before = f.read()
+        for name, said in ((b"origin", "a credential in remote.origin.url"), (b"or\xffigin", "a credential in remote.*.url")):
+            with self.subTest(name=name):
+                with open(cfg, "wb") as f:
+                    f.write(before + b'[remote "' + name + b'"]\n\turl = https://user:' + secret + b"@git.example.org/example/demo.git\n")
+                bad, checks, text = self.failing()
+                self.assertEqual(bad, ["push-credentials"])
+                self.assertIn(said, checks["push-credentials"]["detail"])
+                self.assertNotIn("Traceback", text)
+
     def test_a_hosting_login_fails_whatever_it_can_do(self):
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
         os.makedirs(os.path.dirname(hosts))

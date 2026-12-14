@@ -98,9 +98,11 @@ def check(name, status, detail, fix=()):
 
 
 def run(argv, stdin=None, cwd=None, env=None):
-    """(returncode, stdout, stderr) of a program, or (None, '', reason) when it is not there or does not answer. The environment is the caller's, plus env."""
+    """(returncode, stdout, stderr) of a program, or (None, '', reason) when it is not there or does not answer. The environment is the caller's, plus env.
+    The output is decoded as UTF-8 with surrogateescape: a byte that is no UTF-8 (a value of git's configuration, say) is kept as a lone surrogate,
+    never a traceback, and clean() shows it as ?."""
     try:
-        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=PROBE_SECS, cwd=cwd,
+        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", timeout=PROBE_SECS, cwd=cwd,
                            env=dict(os.environ, **env) if env else None, stdin=None if stdin is not None else subprocess.DEVNULL)
     except FileNotFoundError:
         return None, "", "%s not found" % argv[0]
@@ -922,7 +924,9 @@ def git_credentials(ctx):
     """What git's configuration holds that a push could authenticate with, one line each, naming the key and never a value (a key whose name
     holds an address, url.ADDRESS.insteadof, http.ADDRESS.extraheader, credential.ADDRESS.helper, is named with * for it); None when git's
     configuration cannot be asked (git does not run, or exits other than 0 or 1, the exit of no match). The values are read to test them only."""
-    rc, out, _ = run(["git", "config", "--null", "--get-regexp", GIT_CRED_KEYS], cwd=ctx.repo if ctx.repo and os.path.isdir(ctx.repo) else None)
+    # in the C locale: a pattern's . matches any byte, where under UTF-8 it skips a byte that is no UTF-8 (a remote named with one would hide its url)
+    rc, out, _ = run(["git", "config", "--null", "--get-regexp", GIT_CRED_KEYS], cwd=ctx.repo if ctx.repo and os.path.isdir(ctx.repo) else None,
+                     env={"LC_ALL": "C"})
     if rc not in (0, 1):
         return None
     found = set()

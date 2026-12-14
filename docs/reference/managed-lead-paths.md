@@ -85,7 +85,9 @@ Without a project (none named and none inferred from the work tree) `broker-key-
 since the repository's `.check-record/allowed_signers` is a trust set they compare with.
 
 A credential file is never opened: the checks ask whether a path exists or can be read, and of a private key they read only its
-public half (`NAME.pub`). An agent is asked for the list of its keys and nothing else. Each failing line names what was found and
+public half (`NAME.pub`). git's configuration is asked in the C locale, where a pattern matches a byte that is no UTF-8 too (a remote
+whose name holds one would otherwise hide its url), and what git prints is read with such bytes kept: a value that is no UTF-8 is
+tested like any other, never a traceback. An agent is asked for the list of its keys and nothing else. Each failing line names what was found and
 the check of R101 it makes; the last line counts the failing checks and names their ids, and the exit status is 1 when any fails.
 The fix is the supervising layer's: a lead does not remove what it can reach.
 
