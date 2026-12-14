@@ -3367,7 +3367,7 @@ case $verb in
       check_receipt
       signline=$(python3 -I "$RS" check --state "$SIGNREC" --repo "$(sign_root)" --af "$af" --commit "$tc" --tag-oid "${TAG_OID:-$(g rev-parse -q --verify "refs/tags/$VER")}" \
         --upload "$UPSNAP" --receipt "$CHKRCPT") \
-        || die "awaiting signature: $signline. Sign $VER first (qargi release sign $VER in your terminal, or on your signing machine: --request, then --signature FILE); nothing was published"
+        || die "awaiting signature: $signline. Sign $VER first ($(if sign_on_host_off; then echo "on your signing machine: qargi release sign $VER --request, then --signature FILE"; else echo "qargi release sign $VER in your terminal, or on your signing machine: --request, then --signature FILE"; fi)); nothing was published"
       signers_warn "$(cat "$CHKRCPT")"
       stok=$(sha256sum < "$SIGNREC")
     fi

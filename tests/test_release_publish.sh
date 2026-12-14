@@ -191,6 +191,8 @@ out=$("$PYREAL" -I "$ROOT/lib/release_sign.py" problems "$T/noassets.json"); rc=
 mode missing
 out=$($REL publish 0.1.0 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "awaiting signature: no signature is recorded" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(creates)" = 0 ] && ok "publish refuses until the release files are signed" || no "unsigned: rc=$rc $out"
+grep -q "Sign 0.1.0 first (qargi release sign 0.1.0 in your terminal, or on your signing machine: --request, then --signature FILE)" <<<"$out" \
+  && ok "publish, awaiting the signature, names signing here and on the signing machine" || no "unsigned hint: $out"
 out=$($REL status 0.1.0 2>&1)
 grep -q "^awaiting signature: no signature is recorded" <<<"$out" && grep -q "^0.1.0 is ready for signing: qargi release sign 0.1.0\$" <<<"$out" && ok "status says awaiting signature and that the release is ready for signing" || no "status unsigned: $out"
 git -C "$R" checkout -q --detach 0.3.0
@@ -380,6 +382,10 @@ grep -q "^awaiting signature: no signature is recorded" <<<"$out" && grep -q "^ 
   && ok "status, awaiting the signature, says the request is open" || no "status request: $out"
 grep -q "^0.1.0 is ready for signing: qargi release sign 0.1.0 --request, then --signature FILE\$" <<<"$out" && ! grep -q "^0.1.0 is ready for signing: qargi release sign 0.1.0\$" <<<"$out" \
   && ok "owner.signing request: status names --request, then --signature FILE as the way to sign, and not the plain command" || no "status ready, request: $out"
+mv "$rec" "$T/rec.away"; out=$($REL publish 0.1.0 2>&1); rc=$?; mv "$T/rec.away" "$rec"
+[ $rc = 1 ] && grep -q "awaiting signature: no signature is recorded. Sign 0.1.0 first (on your signing machine: qargi release sign 0.1.0 --request, then --signature FILE); nothing was published" <<<"$out" \
+  && ! grep -q "in your terminal" <<<"$out" && [ "$(creates)" = 0 ] \
+  && ok "owner.signing request: publish, awaiting the signature, names only --request, then --signature FILE" || no "publish hint, request: rc=$rc $out"
 # the owner signs the payload alone, on the signing machine: plain ssh-keygen -Y sign over a copy of it in another directory
 LAP=$T/laptop; mkdir -p "$LAP"; cp "$PL" "$LAP/"
 lsign() { rm -f "$1.sig"; env -i PATH=/usr/bin:/bin HOME="$LAP" LANG=C ssh-keygen -q -Y sign -f "${2:-$T/keys/owner.plain}" -n qargi-release-file/1 "$1" >/dev/null 2>&1 && printf '%s\n' "$1.sig"; }
