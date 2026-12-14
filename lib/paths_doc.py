@@ -131,7 +131,8 @@ QUALIFICATION = (("authority-store", "R101 check 1"), ("credentials-directory", 
                  ("cloud-keys", "R101 check 3"), ("trusted-signing-keys", "R101 check 4"), ("owner-signers-writable", None))
 # The agent sockets that speak the ssh-agent protocol (broker-key-agent asks them for their keys), and the ones that do not.
 SSH_AGENT_SOCKETS = ("run/user/*/keyring/ssh", "run/user/*/ssh-agent.socket", "run/user/*/gnupg/S.gpg-agent.ssh")
-# The files of the lead's ssh directory that hold no key by their name: NAME.pub, known_hosts*, and these.
+# The files of the lead's ssh directory that hold no key by their name (owner-keys fails on any other readable file there): NAME.pub, known_hosts*,
+# and these.
 SSH_PUBLIC = ("allowed_signers", "authorized_keys", "config")
 OTHER_AGENT_SOCKETS = ("run/user/*/gnupg/S.gpg-agent", "run/user/*/gnupg/S.gpg-agent.browser", "run/user/*/gnupg/S.gpg-agent.extra")
 
@@ -653,8 +654,9 @@ def forbidden(ctx, sysroot="/"):
         ("credentials-directory", "credential", "the credentials directory of the configuration is absent: no token file and no key below it is in the sandbox",
          creds, [], "a stat of the directory fails; the configuration is bound file by file, so no entry of the document lies below it", None),
         ("owner-keys", "owner-key", "no key of the owner, and no stub of a security key (the file that names a key on a device), is readable by the lead",
-         sorted(at(home, ".ssh/*_sk", ".ssh/id_*")), [],
-         "no file of the lead's ssh directory that holds a private key or a security-key stub is readable (its public half, NAME.pub, is not one)", no_home),
+         at(home, ".ssh"), [],
+         "no file of the lead's ssh directory, or of a directory below it, is readable but those that hold no key: NAME.pub, known_hosts*, "
+         + ", ".join(SSH_PUBLIC) + "; a key is found whatever its name", no_home),
         ("security-key-device", "device", "no device node of a security key is reachable", sorted([sysp("dev/hidraw*"), sysp("dev/bus/usb")]), [],
          "no hidraw device and no file of the usb device tree can be opened for reading", None),
         ("agent-sockets", "agent-socket", "no ssh, gpg or keyring agent socket is reachable, and no variable names one",
@@ -664,8 +666,10 @@ def forbidden(ctx, sysroot="/"):
          [], [], "every ssh agent the sandbox can reach (SSH_AUTH_SOCK and the ssh agent sockets of agent-sockets) is asked for its keys, and none of them "
          "is in the signers line of the projection (lead-seat R21, R47), the owner signers file or .check-record/allowed_signers of the repository", no_trust),
         ("push-credentials", "credential", "no file, variable, helper or socket with which a push to the project's remote authenticates is readable: the lead pushes nothing itself",
-         sorted(at(cfg, "git/credentials") + at(home, ".git-credentials")), ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS"],
-         "the files cannot be read, the variables are unset, and git's configuration names no credential helper, askpass or ssh command", no_home or no_cfg),
+         sorted(at(cfg, "git/credentials") + at(home, ".git-credentials", ".netrc")), ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS"],
+         "the files cannot be read, the variables are unset, and git's configuration, asked by key name, names no credential helper, askpass or ssh "
+         "command, sets no http extra header and has no credential in the user information of a remote's url or pushurl or of a url.*.insteadof "
+         "rewrite (a value is never printed)", no_home or no_cfg),
         ("hosting-login", "hosting-login", "no login or token of a hosting service is readable, not even one that only reads",
          sorted(at(gh, "hosts.yml") + at(cfg, "glab-cli/config.yml", "tea/config.yml")),
          ["GH_ENTERPRISE_TOKEN", "GH_TOKEN", "GITEA_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN"],

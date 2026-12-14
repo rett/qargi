@@ -1481,6 +1481,26 @@ class Managed(unittest.TestCase):
             f.write("ssh-ed25519 AAAA test\n")
         self.assertEqual(self.failing()[0], [], "a public half is no key")
 
+    def test_any_readable_file_of_the_ssh_directory_but_the_public_ones_fails_owner_keys(self):
+        """A key is found whatever its name, in the ssh directory or a directory below it; NAME.pub, known_hosts*, config, authorized_keys and
+        allowed_signers hold no key. Judged by metadata: nothing is opened."""
+        ssh = os.path.join(self.home, ".ssh")
+        os.makedirs(os.path.join(ssh, "keys"))
+        for name in ("known_hosts", "known_hosts.old", "config", "authorized_keys", "allowed_signers", "work.pub"):
+            with open(os.path.join(ssh, name), "w") as f:
+                f.write("public\n")
+        self.assertEqual(self.failing()[0], [], "the files that hold no key")
+        for rel in ("work_ed25519", os.path.join("keys", "deploy"), ".hidden"):
+            with self.subTest(rel=rel):
+                path = os.path.join(ssh, rel)
+                with open(path, "w") as f:
+                    f.write("not a key\n")
+                bad, checks, _ = self.failing()
+                self.assertIn("owner-keys", bad)
+                self.assertIn("%s can be read" % path, checks["owner-keys"]["detail"])
+                os.remove(path)
+        self.assertEqual(self.failing()[0], [])
+
     def test_a_security_key_device_fails(self):
         dev = os.path.join(self.sys, "dev")
         os.makedirs(dev)
@@ -1558,6 +1578,49 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["push-credentials"])
         self.assertIn("git's configuration names credential.helper", checks["push-credentials"]["detail"])
         self.assertNotIn("store", checks["push-credentials"]["detail"].replace("credential.helper", ""), "the helper's value is not printed")
+        subprocess.run(["git", "-C", self.repo, "config", "--unset", "credential.helper"], check=True)
+        netrc = os.path.join(self.home, ".netrc")
+        with open(netrc, "w") as f:
+            f.write("machine git.example.org\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn(netrc + " can be read", checks["push-credentials"]["detail"])
+        os.remove(netrc)
+
+    def test_a_credential_that_git_configuration_carries_fails_push_credentials_and_no_value_is_printed(self):
+        """git is asked by key name: the user information of a remote's url or pushurl or of a url.*.insteadof rewrite, and an http extra header.
+        The value, and an address in a key's name, are never printed. Every secret here is built, so that no literal of one is in the source."""
+        secret = "s" + "3" * 6 + "q"
+        host = "git.example.org"
+        cred_url = "https://" + "user" + ":" + secret + "@" + host + "/example/demo.git"
+        token_url = "https://" + secret + "@" + host + "/example/demo.git"
+        self.assertEqual(self.failing()[0], [])
+        subprocess.run(["git", "-C", self.repo, "remote", "add", "origin", "git@" + host + ":example/demo.git"], check=True)
+        self.assertEqual(self.failing()[0], [], "the user of an ssh address is no credential")
+        cases = (("remote.origin.url", cred_url, "a credential in remote.origin.url"),
+                 ("remote.origin.pushurl", token_url, "a credential in remote.origin.pushurl"),
+                 ("url." + cred_url + ".insteadOf", "https://" + host + "/", "a credential in url.*.insteadof"),
+                 ("url." + token_url + ".pushInsteadOf", "https://" + host + "/", "a credential in url.*.pushinsteadof"),
+                 ("http.extraHeader", "Authorization: " + "Basic " + secret, "git's configuration sets http.extraheader"),
+                 ("http." + cred_url + ".extraHeader", "Authorization: " + "Basic " + secret, "git's configuration sets http.*.extraheader"))
+        before = subprocess.run(["git", "-C", self.repo, "config", "--local", "--list"], capture_output=True, text=True).stdout
+        for key, value, said in cases:
+            with self.subTest(key=key):
+                if key.startswith("remote.origin."):
+                    subprocess.run(["git", "-C", self.repo, "config", key, value], check=True)
+                else:
+                    subprocess.run(["git", "-C", self.repo, "config", "--add", key, value], check=True)
+                bad, checks, text = self.failing()
+                self.assertEqual(bad, ["push-credentials"])
+                self.assertIn(said, checks["push-credentials"]["detail"])
+                self.assertNotIn(secret, text)
+                self.assertNotIn(secret, json.dumps(checks))
+                with open(os.path.join(self.repo, ".git", "config"), "w") as f:
+                    f.write("")
+                for line in before.splitlines():
+                    k, _, v = line.partition("=")
+                    subprocess.run(["git", "-C", self.repo, "config", "--add", k, v], check=True)
+        self.assertEqual(self.failing()[0], [])
 
     def test_a_hosting_login_fails_whatever_it_can_do(self):
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
@@ -1592,7 +1655,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], ["cloud-keys"])
 
     def test_a_readable_private_key_whose_public_half_a_trust_set_lists_fails(self):
-        key = os.path.join(self.home, ".ssh", "gate")
+        key = os.path.join(self.q, "state", "credentials", "gate")
         line = self.keypair(key)
         self.assertEqual(self.failing("--project", "demo")[0], [], "a key that no trust set lists is the lead's own business")
         os.makedirs(os.path.join(self.repo, ".check-record"))

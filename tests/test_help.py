@@ -149,8 +149,8 @@ class Sync(unittest.TestCase):
         # --draft: those flags are described under tool import; medium.py runs an executable check under unshare `--user`, `--map-current-user` (or
         # `--map-root-user`) and `--net`, arguments of unshare and no flags of `qargi medium check`; medium_judge.py asks git `--show-toplevel` and prepares the
         # judge's run with local prepare `--role`, `--slug`, `--task-file` and `--done`, flags described under local prepare and no flags of `qargi medium judge`
-        # doctor.py asks git config `--name-only` and `--get-regexp` for the names of the credential helpers (doctor --managed): arguments of git
-        passed_on = {("doctor.py", "--version"), ("doctor.py", "--name-only"), ("doctor.py", "--get-regexp"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
+        # doctor.py asks git config `--null` and `--get-regexp` for the keys that can carry a push credential (doctor --managed): arguments of git
+        passed_on = {("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
                      ("discover.py", "--draft"), ("medium.py", "--user"), ("medium.py", "--map-current-user"), ("medium.py", "--map-root-user"), ("medium.py", "--net"),
                      ("medium_judge.py", "--show-toplevel"), ("medium_judge.py", "--role"), ("medium_judge.py", "--slug"), ("medium_judge.py", "--task-file"),
                      ("medium_judge.py", "--done")}

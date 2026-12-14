@@ -70,7 +70,8 @@ each id one check, `ok` or `fail`, a failure naming the check of lead-seat R101 
 none). An id whose places cannot be resolved here (the entry's `unresolved`: no default of $AUTH, no home, no project for the trust sets, a
 definition that does not load, git that does not run) fails with `not checked:` and what to set, never `ok` on nothing tested. Exit 1 when any id
 fails, and the last line names each failing id. It never reads the content of a credential file: a file is tested for
-existence and readability, git's configuration is asked for the names of its helpers, and an ssh agent is asked for its public keys only. The trust
+existence and readability, git's configuration is asked by key name for what can carry a credential (its values are tested and never printed),
+and an ssh agent is asked for its public keys only. The trust
 sets it compares with are public: the signers line of the seat's projection, the owner signers file, .check-record/allowed_signers of the repository.
 Under --managed the setup creates nothing: when instances.json or agents.json of the configuration, or sessions.json of the state, is missing, the
 command refuses (exit 1) and names them, before any check, since a read-only bind of the configuration refuses the setup's write."""
@@ -903,14 +904,61 @@ def private_keys(ctx):
     return out
 
 
-def git_helpers(ctx):
-    """The names of the keys of git's configuration that name a credential helper, an askpass or an ssh command (never their values), or None when
-    git's configuration cannot be asked (git does not run, or exits other than 0 or 1, the exit of no match)."""
-    rc, out, _ = run(["git", "config", "--name-only", "--get-regexp", r"^(credential\..*helper|credential\.helper|core\.askpass|core\.sshcommand)$"],
-                     cwd=ctx.repo if ctx.repo and os.path.isdir(ctx.repo) else None)
+# The keys of git's configuration that push-credentials asks for, by name: a credential helper, an askpass, an ssh command, an http extra header
+# (an Authorization header) and the addresses whose user information can hold a credential (a remote's url and pushurl, a url.*.insteadof rewrite).
+GIT_CRED_KEYS = (r"^(credential\.helper|credential\..*\.helper|core\.askpass|core\.sshcommand|http\.extraheader|http\..*\.extraheader"
+                 r"|remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$")
+URL_USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)@")
+
+
+def url_credential(url):
+    """True when the user information of an address holds a credential: a password (user:secret@), or any user information of an http(s) or
+    ftp(s) address, where a token is given as the user name. The user of an ssh address (git@host) is no credential."""
+    m = URL_USERINFO.match(url or "")
+    return bool(m) and (":" in m.group(2) or m.group(1).lower() in ("http", "https", "ftp", "ftps"))
+
+
+def git_credentials(ctx):
+    """What git's configuration holds that a push could authenticate with, one line each, naming the key and never a value (a key whose name
+    holds an address, url.ADDRESS.insteadof, http.ADDRESS.extraheader, credential.ADDRESS.helper, is named with * for it); None when git's
+    configuration cannot be asked (git does not run, or exits other than 0 or 1, the exit of no match). The values are read to test them only."""
+    rc, out, _ = run(["git", "config", "--null", "--get-regexp", GIT_CRED_KEYS], cwd=ctx.repo if ctx.repo and os.path.isdir(ctx.repo) else None)
     if rc not in (0, 1):
         return None
-    return sorted({ln.strip() for ln in out.splitlines() if ln.strip()})
+    found = set()
+    for rec in out.split("\0"):
+        key, _, value = rec.partition("\n")
+        if not key:
+            continue
+        section, _, rest = key.partition(".")
+        sub, _, var = rest.rpartition(".")
+        section, var = section.lower(), var.lower()
+        named = "%s.*.%s" % (section, var) if sub else "%s.%s" % (section, var)
+        if section == "remote":
+            if url_credential(value):
+                found.add("a credential in remote.%s.%s" % (sub if re.fullmatch(r"[A-Za-z0-9._-]+", sub) else "*", var))
+        elif section == "url":
+            if url_credential(sub) or url_credential(value):
+                found.add("a credential in %s" % named)
+        elif section == "http":
+            found.add("git's configuration sets %s" % named)
+        else:
+            found.add("git's configuration names %s" % named)
+    return sorted(found)
+
+
+def ssh_files(top):
+    """The files below the ssh directory top (links followed to a regular file, directories walked, links to directories not followed) that this
+    process may read, but those that hold no key by their name (ssh_public): by metadata only, never opened."""
+    out = []
+    for d, _, names in os.walk(top):
+        for n in sorted(names):
+            p = os.path.join(d, n)
+            if ssh_public(n):
+                continue
+            if os.path.isfile(p) and readable(p):
+                out.append(p)
+    return sorted(out)
 
 
 def owner_signers_problem(path, sysroot, root_uid, fallback):
@@ -958,12 +1006,12 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         elif fid in ("push-credentials", "hosting-login", "cloud-keys"):
             found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if readable(p)]
             if fid == "push-credentials":
-                helpers = git_helpers(ctx)
-                if helpers is None:
+                creds = git_credentials(ctx)
+                if creds is None:
                     found.append("not checked: git's configuration cannot be asked (git does not run here): give the sandbox git")
-                found += ["git's configuration names %s" % k for k in helpers or ()]
+                found += creds or []
         elif fid == "owner-keys":
-            found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if not p.endswith(".pub") and os.path.isfile(p) and readable(p)]
+            found += ["%s can be read" % p for top in f["paths"] for p in ssh_files(top)]
         elif fid == "security-key-device":
             for pat in f["paths"]:
                 for p in expand(pat):
