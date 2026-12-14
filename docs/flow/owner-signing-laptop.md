@@ -121,24 +121,26 @@ The checker names `refs/heads/master` as the branch the release merges into, and
 
 ## The same check by hand
 
-For a laptop without Python. In the request directory (the clone goes inside it, so the files are one level up):
+For a laptop without Python. The clone goes beside the request directory, never inside it: the request directory holds the request alone (the checker refuses one that holds anything else). `D` is the request directory as you copied it; `B` is the release branch, `RELEASE-KIND/VERSION` from the request's `release-kind` and `version` (`release/1.2.3`, or `hotfix/1.2.4` for a hotfix), or the name your project gives its release branches, which you know without the request:
 
 ```
-git clone --bare URL chk && cd chk
-git rev-parse refs/heads/master refs/heads/release/VERSION    # = master-before, release-head of the request
-awk '$1=="target-commit"{print $2}' ../PROJECT-VERSION.tag.request | base64 -d > c
+D=~/PROJECT-VERSION-tag; B=release/VERSION                     # the request directory and the release branch, as you know them
+grep -x "release-branch $B" "$D/PROJECT-VERSION.tag.request"   # the request names that branch; no line printed: do not sign
+git clone --bare URL ~/chk && cd ~/chk                          # a new directory, outside D
+git rev-parse refs/heads/master "refs/heads/$B"                # = master-before, release-head of the request
+awk '$1=="target-commit"{print $2}' "$D/PROJECT-VERSION.tag.request" | base64 -d > c
 git hash-object -t commit c                                    # = target = the "object" line of the payload
 head -3 c                                                      # tree T, parent master-before, parent release-head
 git merge-tree --write-tree MASTER_BEFORE RELEASE_HEAD         # = T
 ```
 
-Compare the printed ids with the lines of the request (`master-before`, `release-branch`, `release-head`, `target`) and with the payload (`cat ../PROJECT-VERSION.tag`), and `sha256sum ../PROJECT-VERSION.tag` with `payload-sha256`. A repository with the sha256 object format has 64-digit ids throughout. Then sign the payload yourself:
+Compare the printed ids with the lines of the request (`master-before`, `release-head`, `target`) and with the payload (`cat "$D/PROJECT-VERSION.tag"`), and `sha256sum "$D/PROJECT-VERSION.tag"` with `payload-sha256`. The tagger line of the payload ends with its time in seconds and its zone; `date -d @SECONDS` must be within the last 72 hours. A repository with the sha256 object format has 64-digit ids throughout. Then sign the payload yourself; `ssh-keygen` writes `PROJECT-VERSION.tag.sig` beside it, in `D`:
 
 ```
-ssh-keygen -Y sign -f STUB -n git PROJECT-VERSION.tag
+ssh-keygen -Y sign -f STUB -n git "$D/PROJECT-VERSION.tag"
 ```
 
-The by-hand check covers steps 2 to 6 of the checker; it does not read the request's other lines for you. Reading the commit's author, committer and message (`cat c` after the first blank line) and the pull request is yours.
+The by-hand check covers steps 2 to 6 of the checker; it does not read the request's other lines for you. Reading the commit's author, committer and message (`cat c` after the first blank line) and the pull request is yours. Remove `~/chk` afterwards.
 
 ## The release files
 
