@@ -1791,6 +1791,10 @@ def qualify_problems(disp, cells, shape=False):
             bad.append("%s.client_version: missing%s" % (where, "; capabilities.%s.qualified_with needs the pin its qualification ran with" % qualified[0] if qualified else ""))
     elif not (isinstance(pin, str) and QUALIFIED_VERSION.match(pin)):
         bad.append("%s.client_version: %s is not a version (a digit, then letters, digits, . + and -)" % (where, _show(pin)))
+    elif "skills" in qualified:
+        version = _dict(cells["skills"]["qualified_with"]).get("client_version")
+        if isinstance(version, str) and version != pin:
+            bad.append("%s.client_version: must match capabilities.skills.qualified_with.client_version (%s)" % (where, _show(version)))
     if disp.get("version_argv") is None:
         bad.append("%s: the pin is compared with what the client prints when asked its version, and the runtime declares no dispatch.version_argv" % where)
     return bad
@@ -3758,18 +3762,22 @@ def _print_extensions(comp, project):
 def codex_version_warning():
     """Probe only the shipped client, never a command from the library or a project."""
     try:
-        disp = definition("codex", "local", root=PROVIDERS).get("dispatch")
+        doc = definition("codex", "local", root=PROVIDERS)
     except ProviderError:
         return None
-    pin = _dict(_dict(disp).get("qualify")).get("client_version")
+    disp = _dict(doc.get("dispatch"))
+    skills = _dict(_dict(doc.get("capabilities")).get("skills"))
+    pin = _dict(skills.get("qualified_with")).get("client_version")
     if not isinstance(pin, str) or not QUALIFIED_VERSION.fullmatch(pin) or not disp.get("version_argv") or version_argv_problems(disp):
         return None
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import codex_version
-    have = codex_version.installed(disp["argv"][0], disp["version_argv"])
-    if have and QUALIFIED_VERSION.fullmatch(have) and have != pin:
-        return "installed codex-cli %s differs from %s qualified for headless member skills" % (have, pin)
+    reading = codex_version.installed(disp["argv"][0], disp["version_argv"])
+    if reading:
+        path, have = reading
+        if QUALIFIED_VERSION.fullmatch(have) and have != pin:
+            return "installed codex-cli %s (%s) differs from %s qualified for headless member skills" % (have, vis(path), pin)
     return None
 
 

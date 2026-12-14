@@ -202,7 +202,7 @@ import paths  # noqa: E402
 import rolecard
 import secret_scan
 import procenv as PE  # noqa: E402
-from procenv import clean_path  # noqa: E402
+from procenv import clean_path, resolve_on_path  # noqa: E402
 from lead_usage import pointer  # noqa: E402  (the JSON pointer the transcript usage rule of a definition is read with)
 
 _print = print
@@ -1488,46 +1488,6 @@ def env_names(disp, runtime):
         if why:
             fail("dispatch.env_pass of %s names %s: it is never handed on (%s)" % (runtime, n, why))
     return ep
-
-
-EXTENSION = re.compile(r"[A-Za-z0-9]+\Z")
-SUFFIX = re.compile(r"[A-Za-z0-9_.-]+\Z")
-
-
-def program_named(real, exe):
-    """Is the file at the real path real the program exe names: its name is exe, exe with an extension (a launcher NAME.js or NAME.py
-    that a package manager links as NAME) or exe with a suffix after a dash (a release binary NAME-x86_64-unknown-linux-musl linked as NAME)?
-    A wrapper or a shim that is a link to a program of another name (a version manager's multi-call program) is not."""
-    b = os.path.basename(real)
-    return b == exe or (b.startswith(exe + ".") and bool(EXTENSION.match(b[len(exe) + 1:]))) \
-        or (b.startswith(exe + "-") and bool(SUFFIX.match(b[len(exe) + 1:])))
-
-
-def resolve_on_path(exe):
-    """(real path or None, passed over): the first entry of the lead's PATH, in order, that holds a regular executable file named exe whose real
-    path is the program exe names (program_named), as that real path; passed over is [(path, why)] for each entry before it that holds
-    something named exe and is not that. The member's own PATH is not changed by this: only what runs as argv[0] is."""
-    passed, seen = [], set()
-    for d in clean_path().split(os.pathsep):
-        if d in seen:
-            continue
-        seen.add(d)
-        cand = os.path.join(d, exe)
-        if not os.path.lexists(cand):
-            continue
-        real = os.path.realpath(cand)
-        if not os.path.exists(real):
-            passed.append((cand, "a link to nothing"))
-        elif not os.path.isfile(real):
-            passed.append((cand, "not a regular file"))
-        elif not os.access(real, os.X_OK):
-            passed.append((cand, "not executable"))
-        elif not program_named(real, exe):
-            passed.append((cand, "it resolves to %s, a program named %s, not %s: a wrapper or a shim, which under the run's home would look for "
-                                 "the tool there" % (real, os.path.basename(real), exe)))
-        else:
-            return real, passed
-    return None, passed
 
 
 def find_command(runtime, exe, run, keep):
@@ -3015,18 +2975,16 @@ def client_record(plan):
     argv = [plan["exe"]] + list(va)
     rec = {"executable": plan["exe"], "sha256": file_sha256(os.path.realpath(plan["exe"])), "argv": list(va), "version": None}
     try:
-        r = subprocess.run(argv, cwd=plan["cwd"], env=plan["env"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           shell=False, start_new_session=True, close_fds=True, timeout=CLIENT_VERSION_TIMEOUT)
+        code, line = PE.query_version(argv[0], argv[1:], CLIENT_VERSION_TIMEOUT, cwd=plan["cwd"], env=plan["env"])
     except subprocess.TimeoutExpired:
         rec["reason"] = "no version after %d seconds" % CLIENT_VERSION_TIMEOUT
         return rec
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         rec["reason"] = "could not start: %s" % (getattr(e, "strerror", None) or e)
         return rec
-    if r.returncode != 0:
-        rec["reason"] = "exited with status %d" % r.returncode
+    if code != 0:
+        rec["reason"] = "exited with status %d" % code
         return rec
-    line = next((l.strip() for l in r.stdout.decode("utf-8", "replace").splitlines() if l.strip()), "")
     line = "".join(c for c in line if c.isprintable())[:CLIENT_VERSION_MAX]
     if line:
         rec["version"] = line

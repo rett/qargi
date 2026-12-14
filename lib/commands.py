@@ -1325,7 +1325,7 @@ COMMANDS = {
                  "refresh it from the member file, or move it aside. Nothing is written or run. "
                  "tools: flock (the locks of the finishing verbs and the ref journal) and timeout (the bound on a question put to a remote) are on PATH; a missing one warns and names what it is for and "
                  "the package that has it (util-linux, coreutils; make bootstrap installs both). "
-                 "The optional codex-version check warns when codex --version reports a different version from the one qualified for headless member skills. It adds no line if the client is absent or the versions match. "
+                 "The optional codex-version check uses the executable local run would start. Its warning names the path and both versions if codex --version differs from the version qualified for headless member skills. It adds no line if the client is absent or the versions match. "
                  "git: git is on PATH and at least 2.36, the first git with git log --diff-merges=remerge, which the secret scan reads a merge commit "
                  "with; ok with its version, fail when it is missing, older or its version cannot be read, since with an older git every scan of commits fails. "
                  "gitleaks: the secret scanner of qargi secret-scan is on PATH, ok with its version (the package manager's when the build prints none, else 'present, "
@@ -1766,7 +1766,7 @@ COMMANDS = {
             "list": verb("List the providers with the surface each serves and whether the descriptor is clean"),
             "show": verb("Print one provider: tiers and models, effort levels and its capability matrix", [("NAME", "none")],
                          [opt("--json", "machine-readable"), opt("--project", "show it as this project sees it, with its verified extensions composed in", "PROJECT", "project")],
-                         desc="For the shipped codex runtime, text output warns if codex --version differs from the client version qualified for headless member skills. The warning leaves the exit status unchanged. With --json the client is never queried."),
+                         desc="For the shipped codex runtime, the text output warns if the executable local run would start reports a version different from the one qualified for headless member skills. The warning names the path and both versions. The warning leaves the exit status unchanged. With --json the client is never queried."),
             "accept": verb("Record that you accept a provider surface that has no read-only barrier, or that members on a runtime whose sandbox does not confine reads can read what the account can read", [("NAME", "none")],
                            [opt("--surface", "the surface the acceptance covers", "SURFACE", ("local", "cloud")),
                             opt("--no-barrier", "accept running the review role without a read-only barrier on that surface"),

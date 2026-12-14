@@ -1311,9 +1311,10 @@ class Command(Base):
         rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.177.4")
         self.assertEqual(rc, 0, err)
         self.assertNotIn("codex-version", self.lines(out))
-        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.178.0")
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.178.0 (fixture)")
         self.assertEqual(rc, 0, err)
         status, line = self.lines(out)["codex-version"]
+        self.assertIn(os.path.realpath(exe), line)
         self.assertEqual(status, "warn")
         self.assertIn("0.178.0", line)
         self.assertIn("0.177.4", line)
