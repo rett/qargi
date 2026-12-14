@@ -32,14 +32,15 @@
 #     the marshal's records (by the store's rules) and the history's lines (the kind qargi-history-entry) checked, what fails left out and
 #     named; a record naming this seat's lead imported without its lead and lease; the gate's ledger whole or not at all (verified against
 #     CHECK_RECORD_TRUST or the trust set of a base commit held before the fetch, never one the bundle brought; each log against its record's
-#     log field; none into a seat with a ledger;
+#     log field; none into a seat with a ledger; an export leaves out and names a log no record names (a run still going or killed, an aborted
+#     one) and the rest of the ledger comes in whole;
 #     the staging directory a killed import left removed);
 #     the audit line written before the bundle is fetched (a fetch made to fail leaves it);
 #     the temporary files a killed import left removed at the start; a file added to a pack this seat holds approved or sealed left out;
 #     a pack name clash and an unreadable pack record refused with a code of the class (lead-state-library-refused);
 #   move-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
 #     cut with steps not done, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a remote that cannot be asked, a
-#     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed;
+#     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed, a log no record names included;
 #   the guard: a member is refused qargi lead state export|import and allowed qargi lead move-check.
 # Run: tests/test_lead_state.sh
 set -u
@@ -560,6 +561,41 @@ fresh_seat l3log2; copy_bundle; add_entry "records/$LDIR/0001.log" checks "state
 CHECK_RECORD_TRUST=$T/trust imp SX "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && [ ! -e "$S_/s/check-records" ] && grep -qF "/0001.log is named by the log field of no record (a record 0002 would)" "$T/plan" \
   && ok "crafted (L3): a log no record names leaves the whole ledger out" || no "L3 stray log: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+# L1: a log no record names (the log of a run still going or killed, or of an aborted one) is no part of the ledger: an export leaves it out and
+# names it, so the honest ledger around it still comes in whole, and move-check lists it as not carried
+LD_REL=state/$LDIR
+stray_seat() { rm -rf "$1"; cp -a "$A/s" "$1"; }      # DIR: a copy of the first seat's state
+stray_seat "$T/s-stray"; echo 'a killed run' > "$T/s-stray/$LDIR/0001.log"
+run SA env QARGI_STATE="$T/s-stray" "$DA" lead state export --out "$X/stray" --project app; rc=$?
+MS=$X/stray/manifest.json
+[ "$rc" = 0 ] && [ ! -e "$X/stray/records/$LDIR/0001.log" ] && [ -f "$X/stray/records/$LDIR/0000.log" ] \
+  && jq -e --arg p "records/$LDIR/0001.log" '[.files[].path] | index($p) == null' "$MS" >/dev/null \
+  && jq -e --arg w "$LD_REL/0001.log" '.left_out | map(select(.what == $w and (.why | test("no record names this log: no record 0002 follows its pending record")))) | length == 1' "$MS" >/dev/null \
+  && jq -e '.left_out | map(.what) | map(select(test("check-record-1/.*[.]log$"))) | length == 0' "$M" >/dev/null \
+  && ok "export (L1): the log of a run no record follows is left out and named, the other log kept; an export of the honest ledger names none" \
+  || no "L1 export: rc=$rc $(jq -c '.left_out' "$MS" | head -c 600) $(find "$X/stray/records" -name '*.log')"
+fresh_seat l1imp; CHECK_RECORD_TRUST=$T/trust imp SX "$X/stray" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && [ -f "$S_/s/$LDIR/0000.log" ] && [ ! -e "$S_/s/$LDIR/0001.log" ] \
+  && cmp -s "$A/s/check-records/check-record-1/HEAD" "$S_/s/check-records/check-record-1/HEAD" \
+  && grep -qF '  ledger: 2 record(s) of 1 key director(ies) verified against CHECK_RECORD_TRUST, its chain and HEAD checked: the whole ledger comes in' "$T/plan" \
+  && ok "import (L1): the ledger of an export that left a stray log out comes in whole" || no "L1 import: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+run SA env QARGI_STATE="$T/s-stray" "$DA" lead move-check --project app --json
+jq -e --arg w "$LD_REL/0001.log" '.left_out | map(select(.what == $w and (.why | test("no record names this log")))) | length == 1' "$T/o" >/dev/null \
+  && jq -e '.lost | map(select(.kind == "ledger")) | length == 0' "$T/o" >/dev/null \
+  && ok "move-check (L1): the log no record names listed as not carried (not as lost)" || no "L1 move-check: $(jq -c .left_out "$T/o" | head -c 600)"
+run SA env QARGI_STATE="$T/s-stray" "$DA" lead move-check --project app
+grep -qF "  - $LD_REL/0001.log: no record names this log: no record 0002 follows its pending record" "$T/o" \
+  && ok "move-check (L1): the same line without --json" || no "L1 move-check text: $(grep -F .log "$T/o")"
+run SA "$DA" lead move-check --project app --json
+jq -e '.left_out | map(.what) | map(select(test("[.]log$"))) | length == 0' "$T/o" >/dev/null && ok "move-check (L1): an honest ledger lists no log" || no "L1 move-check honest: $(jq -c .left_out "$T/o" | head -c 400)"
+stray_seat "$T/s-stray2"; echo 'an aborted run' > "$T/s-stray2/$LDIR/0002.log"; echo '{"log":null}' > "$T/s-stray2/$LDIR/0003.aborted.json"
+echo 'a named log' > "$T/s-stray2/$LDIR/0004.log"; echo '{"log":{"sha256":"x","bytes":1}}' > "$T/s-stray2/$LDIR/0005.pass.json"
+run SA env QARGI_STATE="$T/s-stray2" "$DA" lead state export --out "$X/stray2" --project app; rc=$?
+MS=$X/stray2/manifest.json
+[ "$rc" = 0 ] && [ ! -e "$X/stray2/records/$LDIR/0002.log" ] && [ -f "$X/stray2/records/$LDIR/0004.log" ] \
+  && jq -e --arg w "$LD_REL/0002.log" '.left_out | map(select(.what == $w and (.why | test("the record 0003 of its run has no log field")))) | length == 1' "$MS" >/dev/null \
+  && jq -e --arg w "$LD_REL/0004.log" '.left_out | map(select(.what == $w)) | length == 0' "$MS" >/dev/null \
+  && ok "export (L1): the log of a record with no log field is left out and named, a log a record names is kept" || no "L1 export 2: rc=$rc $(jq -c .left_out "$MS" | head -c 600)"
 # M2: the trust set of a key's base commit counts only when this repository held the commit before the bundle was fetched (a ref the bundle does
 # not name reaches it); a base commit the bundle brought is never trusted, even once the bundle's ref is here
 gate_ledger() { # COMMIT LEDGER: a passing run of qargi gate of COMMIT, signed with the conformance suite's key, into LEDGER

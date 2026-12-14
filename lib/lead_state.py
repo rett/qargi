@@ -19,7 +19,8 @@ file or audit line. The bundle:
                         key and a URL's user information taken out) and the pack and provider libraries (no transaction file, no medium
                         or generator)
   records/              the marshal's local records, signers, switch and accepted marks, the cut, intent and receipt records of the
-                        releases, the history of the whole-suite runs and the ledger of qargi gate (no lock, append.lock or dot file): facts, copied byte for byte
+                        releases, the history of the whole-suite runs and the ledger of qargi gate (no lock, append.lock, dot file or log no record names): facts,
+                        copied byte for byte
   memory/               the directory memory tiers of the answers that lie below QARGI_HOME/memory (no dot file), and the backlog file there
   repo.bundle           a git bundle of every local branch (and pending release ref) that the project's remote does not hold, its
                         prerequisites the tips the remote has now (git ls-remote)
@@ -68,7 +69,8 @@ from it. It ends with the report of what the new session believes and the check 
 move-check exits 1 while something would be lost by a move (an open or unverified run, a merge in conflict, a whole-suite run in
 progress, a release prepared, signed or past an attempted push, a cut approved and not done, a work tree with uncommitted changes, a stash,
 a tag or another ref the remote does not hold, a stale remote-tracking ref, a remote that cannot be asked, a memory tier, backlog or
-gate ledger outside what a bundle carries), 0 otherwise; it lists what a bundle leaves out in either case.
+gate ledger outside what a bundle carries), 0 otherwise; it lists what a bundle leaves out in either case (a log of the gate's ledger that
+no record names included).
 
 Exit status: 0 done, 1 refused or failed (a refusal prints the contract line of lib/refusals.json), 2 usage, 70 a defect.
 Run through lib/lead.sh; python3 -I, standard library only."""
@@ -147,6 +149,7 @@ SECRET_KEY = re.compile(r"token|secret|password|authorization|credential", re.I)
 # git ls-remote of the project's remote: a bound on the question
 ASK_TIMEOUT = 60
 LEDGER_TOP = "state/check-records/check-record-1/"     # the gate's ledger below QARGI_STATE: it comes in whole or not at all (plan_ledger)
+LOG_RE = re.compile(r"[0-9]{4}\.log")                  # the log of a run of the gate, beside its records: NNNN.log
 LEDGER_HELP = "run qargi lead move-check before the move, and move the ledger with its own means (docs/flow/gate.md, The ledger and The signing key and the trust set)"
 
 
@@ -659,6 +662,56 @@ def not_carried(conf, state, project):
     return out
 
 
+def record_names_log(path, CR):
+    """False only when the record at path is readable and has no log field that names a log ({sha256, bytes}); a record that cannot be read or
+    parsed counts as naming one, so an unreadable file never makes a log look stray."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return True
+            data = f.read(CR.MAX_RECORD + 1)
+        obj = json.loads(data)
+    except (OSError, ValueError, RecursionError):
+        return True
+    return len(data) > CR.MAX_RECORD or not isinstance(obj, dict) or isinstance(obj.get("log"), dict)
+
+
+def ledger_strays(state):
+    """[(what, why)] of the logs of the gate's ledger below the state directory that no record names, as a bundle names them (state/check-records/
+    check-record-1/TREE/BASE/DIGEST/ENV/NNNN.log): the log of the run that pending record NNNN started is named by the log field of record NNNN+1,
+    so a log of a run that never got one (still running, or killed) or whose record has no log (an aborted or interrupted run) is no part of the
+    ledger. An export leaves such a log out and an import refuses a bundle that carries one, since a ledger that verifies holds none."""
+    CR = load_lib("check_record")
+    top = os.path.join(state, LEDGER_TOP[len("state/"):].rstrip("/"))
+    out = []
+    if os.path.islink(top) or not os.path.isdir(top):
+        return out
+    for d, dirs, names in os.walk(top, followlinks=False):
+        dirs[:] = sorted(n for n in dirs if not n.startswith(".") and not os.path.islink(os.path.join(d, n)))
+        rel = os.path.relpath(d, top)
+        if rel.count(os.sep) != 3:                          # the key directories only: TREE/BASE/DIGEST/ENV
+            continue
+        recs = {}
+        for n in names:
+            m = CR.REC_NAME_RE.fullmatch(n)
+            if m:
+                recs.setdefault(int(m.group(1)), []).append(os.path.join(d, n))
+        for n in sorted(names):
+            if not LOG_RE.fullmatch(n) or os.path.islink(os.path.join(d, n)):
+                continue
+            after = recs.get(int(n[:4]) + 1, [])
+            if any(record_names_log(p, CR) for p in after):
+                continue
+            what = LEDGER_TOP + os.path.join(rel, n)
+            if after:
+                why = "no record names this log: the record %04d of its run has no log field (an aborted or interrupted run)" % (int(n[:4]) + 1)
+            else:
+                why = "no record names this log: no record %04d follows its pending record (a run still going, or killed)" % (int(n[:4]) + 1)
+            out.append((what, why))
+    return sorted(out)
+
+
 class Export:
     def __init__(self, a):
         self.a = a
@@ -823,8 +876,14 @@ class Export:
         if ledger and os.path.abspath(ledger) != os.path.join(state, "check-records"):
             self.left_out("the ledger of qargi gate named by GATE_LEDGER", "outside the state directory: copy it with the ledger's own means (qargi lead move-check names it)")
         else:
+            strays = dict(ledger_strays(state))
+            by_path = {os.path.join(state, w[len("state/"):]): w for w in strays}
+
             def ledger_skip(p, is_dir):            # the locks of the ledger and of a key directory and a dot file or directory are no state of it
                 n = os.path.basename(p)
+                if p in by_path:                   # a log no record names is no part of the ledger: it would leave a verifying ledger out whole
+                    self.left_out(by_path[p], strays[by_path[p]])
+                    return True
                 return n.startswith(".") or (not is_dir and n in ("lock", "append.lock"))
             self.add_tree("checks", os.path.join(state, "check-records", "check-record-1"), "state/check-records/check-record-1", ledger_skip)
         self.memory()
@@ -2686,6 +2745,8 @@ def move_check(a):
         lost.append({"kind": "ledger", "what": "the ledger of qargi gate lies outside the state directory (GATE_LEDGER %s)" % clean(ledger),
                      "next": "copy it with the ledger's own means after the move"})
     left = [{"what": w, "why": y} for w, y in not_carried(a.conf, a.state, a.project)]
+    if not (ledger and os.path.abspath(ledger) != os.path.join(os.path.abspath(a.state), "check-records")):
+        left += [{"what": w, "why": y} for w, y in ledger_strays(a.state)]
     return {"project": a.project, "ok": not lost, "lost": lost, "left_out": left}
 
 
