@@ -2849,6 +2849,9 @@ def request_open(state, project, version, kind):
     return "unread", "", "; ".join(whys)
 
 
+RELEASE_VERSION = r"([0-9]+\.[0-9]+\.[0-9]+)"   # the versions qargi release takes (lib/release.sh): the project's name is split off exactly
+
+
 def move_check(a):
     """{project, ok, lost: [{kind, what, next}], left_out: [{what, why}]}: what a move of the lead would lose now, and what a bundle leaves out."""
     L = load_lib("lead_usage")
@@ -2866,7 +2869,7 @@ def move_check(a):
         lost.append({"kind": "suite", "what": "the whole suite is running (%s, pid %d)" % (clean(what), pid), "next": "wait for it to end"})
     d = os.path.join(a.state, "finish-intent")
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        m = re.fullmatch(r"%s-(release|hotfix)-(.+)\.json" % re.escape(a.project), n)
+        m = re.fullmatch(r"%s-(release|hotfix)-%s\.json" % (re.escape(a.project), RELEASE_VERSION), n)
         if not m:
             continue
         try:
@@ -2879,7 +2882,7 @@ def move_check(a):
                          "next": "finish it first: qargi release finish %s%s" % (clean(m.group(2)), " --hotfix" if m.group(1) == "hotfix" else "")})
     d = os.path.join(a.state, "sign-requests")
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        m = re.fullmatch(r"%s-(.+)-(tag|files)" % re.escape(a.project), n)
+        m = re.fullmatch(r"%s-%s-(tag|files)" % (re.escape(a.project), RELEASE_VERSION), n)
         if not m or not os.path.isdir(os.path.join(d, n)):
             continue
         ver = clean(m.group(1))
@@ -2901,7 +2904,7 @@ def move_check(a):
                          "next": "take the signature in first: qargi release sign %s --signature FILE" % ver})
     d = os.path.join(a.state, "release")
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        m = re.fullmatch(r"%s-(.+)\.cut\.json" % re.escape(a.project), n)
+        m = re.fullmatch(r"%s-%s\.cut\.json" % (re.escape(a.project), RELEASE_VERSION), n)
         if not m:
             continue
         try:

@@ -1123,6 +1123,16 @@ run SA "$DA" lead move-check --project app --json; rc=$?
 [ "$rc" = 1 ] && jq -e '[.lost[] | select(.kind == "release") | .what | select(startswith("not checked: the record of the request for the owner'"'"'s signature in state/sign-requests/app-1.1.0-files cannot be read (app-1.1.0.sign-request.json is not JSON)"))] | length == 1' "$T/o" >/dev/null \
   && ok "move-check (N1): a request whose record cannot be read is not checked, and that is a loss (exit 1), never nothing" || no "N1 unread: rc=$rc $(jq -c .lost "$T/o")"
 rm -rf "$A/s/sign-requests" "$A/s/finish-intent/app-hotfix-1.0.2.json" "$A/s/finish-intent/app-release-1.1.0.json" "$A/s/finish-intent/other-release-1.1.0.json" "$A/s/release/app-1.1.0.sign-request.json"
+# N8: the project's name is split off exactly (the name, a hyphen, then a version as qargi release takes it): the records of a project app-web
+# are none of app's, though they begin with app-
+mkdir -p "$A/s/sign-requests/app-web-1.1.0-files" "$A/s/sign-requests/app-web-1.1.0-tag"
+echo "{\"schema\":2,\"state\":\"prepared\",\"request\":$TREQ}" > "$A/s/finish-intent/app-web-release-1.1.0.json"
+echo '{"payload_sha256":"00","expires":"2999-01-01T00:00:00Z"}' > "$A/s/release/app-web-1.1.0.sign-request.json"
+echo '{"token":"abcd00000000","approval":{"words":"the owner: cut 1.3.0"},"steps":["sign","tag"],"done":{}}' > "$A/s/release/app-web-1.3.0.cut.json"
+run SA "$DA" lead move-check --project app --json; rc=$?
+[ "$rc" = 0 ] && jq -e '[.lost[] | select(.kind == "release")] | length == 0' "$T/o" >/dev/null \
+  && ok "move-check (N8): a release, a request and a cut of the project app-web are none of the project app's" || no "N8 exact name: rc=$rc $(jq -c .lost "$T/o")"
+rm -rf "$A/s/sign-requests" "$A/s/finish-intent/app-web-release-1.1.0.json" "$A/s/release/app-web-1.1.0.sign-request.json" "$A/s/release/app-web-1.3.0.cut.json"
 # what the repository holds that a bundle does not carry, an approved cut not finished, a tier and the ledger outside
 echo '{"token":"abcd00000000","approval":{"words":"the owner: cut 1.2.0"},"steps":["sign","tag","push"],"done":{"sign":"x"}}' > "$A/s/release/app-1.2.0.cut.json"
 echo dirty > "$R/dirty.txt"

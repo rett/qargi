@@ -34,6 +34,9 @@ member `lead move-check`, which only reads.
 | `memory` | a directory memory tier, or the backlog file, outside `QARGI_HOME/memory` and the repository |
 | `ledger` | the ledger of `qargi gate` outside the state directory (`GATE_LEDGER`) |
 
+A record or request counts for the project when its name is the project's name, a hyphen and a version as `qargi release` takes it
+(`MAJOR.MINOR.PATCH`): those of a project whose name continues after a hyphen (`app-web` for `app`) are not the project's.
+
 It exits 0 when nothing would be lost. Either way it then lists what a bundle never carries although it is the seat's state (`left_out`):
 the ref journal, the suite queue, the capability, research and provider verification records, the approved `verify.environment`
 declaration, the open requests for the owner's signature (`state/sign-requests`), the marshal's fetch stamp, the saved copies of runs, the scrub marks, the roles, methodologies and profiles of the machine,
