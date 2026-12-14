@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """qargi-sign-check: check an owner signature request on the signing machine, sign it there, show what a signature holds.
-  qargi-sign-check check DIR --remote URL [--branch NAME] [--signers FILE] [--compare FILE]  exit 0 pass, 1 fail: do not sign, 2 usage, 3 not
-  qargi-sign-check sign DIR --remote URL --key STUB [the options of check]        checkable; sign: check, show, ask, then ssh-keygen -Y sign
+  qargi-sign-check check DIR --remote URL [--branch NAME] [--signers FILE [--principal P]] [--compare FILE]  exit 0 pass, 1 fail: do not
+  qargi-sign-check sign DIR --remote URL --key STUB [the options of check]  sign, 2 usage, 3 not checkable; sign: check, show, ask, ssh-keygen -Y sign
   qargi-sign-check inspect FILE.sig                      a signature's key, namespace and flags (touch, PIN), shown and not verified
 URL is the public remote, given by you, never read from the request (its push-to is only shown). Standard library only. The release branch
 is RELEASE-KIND/VERSION (release/1.2.3, hotfix/1.2.4), else the NAME of --branch, given by you when the project names it otherwise. The
 request and the time the payload states (the tagger's, the list's created) are at most 72 hours old and not ahead of this machine's clock.
+--signers FILE (`sign` of the release files needs it) verifies the tag's signature for --principal P, else the one principal FILE lists.
 What each step checks, and what it does not establish: the page owner-signing-laptop.md of qargi's documentation.
 """
 import argparse, base64, datetime, hashlib, os, pathlib, re, shutil, stat, subprocess, sys, tempfile
@@ -199,7 +200,13 @@ def check_tag(req, payload, url, branch):
         rows.append("note       the request names push-to %s; you gave --remote %s (shown only)" % (show(req["push-to"]), show(url)))
     print("\n".join(rows + [NOT_PROVEN]))
 
-def check_files(req, payload, url, signers, compare):
+def principal(signers, given):                            # --principal, else the one principal the signers file lists: never the request's
+    names = {given} if given else {n.strip('"') for x in read_file(signers, "the signers file").decode("utf-8", "replace").splitlines()
+                                   if x.strip() and not x.lstrip().startswith("#") for n in x.split()[0].split(",")}
+    if len(names) != 1 or set(min(names)) & set('*?!"'):
+        raise Stop(2, "%s lists the principals %s: give yours with --principal" % (show(signers), show(", ".join(sorted(names)))))
+    return names.pop()
+def check_files(req, payload, url, signers, compare, given):
     fmt = {40: "sha1", 64: "sha256"}[len(req["tag-object"])]
     if len(req["commit"]) != OID_LEN[fmt]:
         fail("the request's tag-object and commit are not of one object format")
@@ -214,6 +221,7 @@ def check_files(req, payload, url, signers, compare):
     names = [e.group(2) for e in entries]
     if names != sorted(set(names)) or len(names) != int(req["files"]):
         fail("the list is not %s names sorted by name, each once" % req["files"])
+    who = principal(signers, given) if signers else None
     with tempfile.TemporaryDirectory(prefix="qargi-sign-check.") as tmp:
         repo = clone(url, tmp, fmt, True)
         tag = ref(repo, "refs/tags/" + req["version"])
@@ -226,13 +234,13 @@ def check_files(req, payload, url, signers, compare):
             fail("the tag %s does not name the commit %s" % (req["version"], req["commit"]))
         at = raw.rfind(b"\n" + BEGIN.encode()) + 1
         body, sig = (raw[:at], raw[at:]) if at else (raw, b"")
-        verified = "not verified (no --signers)"
-        if signers:
+        verified = "NOT VERIFIED (no --signers FILE)"
+        if who:
             pathlib.Path(tmp, "tag.sig").write_bytes(sig)
-            p = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", signers, "-I", req["principal"], "-n", "git", "-s", tmp + "/tag.sig"],
+            p = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", signers, "-I", who, "-n", "git", "-s", tmp + "/tag.sig"],
                                input=body, capture_output=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TZ": "UTC"})
             if p.returncode:
-                fail("the tag's signature does not verify with %s for %s" % (show(signers), req["principal"]))
+                fail("the tag's signature does not verify with %s for %s" % (show(signers), show(who)))
             verified = "verified with your signers file: " + show(p.stdout.strip())
     rows = ["request    release files of %s %s: the tag %s on the commit %s" % (req["project"], req["version"], tag, req["commit"]),
             "tag sig    " + verified] + ["           " + x for x in (inspect_lines(sig)[1:] if sig else ["no signature"])]
@@ -246,6 +254,7 @@ def check_files(req, payload, url, signers, compare):
     if "differs" in verdicts:
         fail("%d files differ from %s" % (verdicts.count("differs"), show(compare)))
     print("The digests are the host's statement about files it built; only a digest compared with one made elsewhere is confirmed.")
+    who or print("WARNING: NOT VERIFIED: the tag's signature was not checked; nothing here ties this list to the tag you signed (--signers FILE)")
 
 def strings(buf, n):                                      # N length-prefixed strings of the SSH wire format from BUF, then the rest of BUF
     out = []
@@ -304,7 +313,7 @@ def main(argv):
     sub = ap.add_subparsers(dest="verb", required=True)
     for verb in ("check", "sign"):
         p = sub.add_parser(verb)
-        for opt in ("dir", "--remote", "--key", "--branch", "--signers", "--compare"):
+        for opt in ("dir", "--remote", "--key", "--branch", "--signers", "--principal", "--compare"):
             if verb == "sign" or opt != "--key":
                 p.add_argument(opt, required=opt in ("--remote", "--key")) if opt[0] == "-" else p.add_argument(opt)
     sub.add_parser("inspect").add_argument("sig")
@@ -316,12 +325,14 @@ def main(argv):
         if a.verb == "sign" and a.key.endswith(".pub"):
             raise Stop(2, "--key names the key file (the stub), not its .pub: with a .pub ssh-keygen asks an agent")
         req, payload = load(a.dir)
+        if a.verb == "sign" and req["kind"] == "release-files" and not a.signers:
+            raise Stop(2, "sign needs --signers FILE for the release files: the tag's signature is verified before its list is signed")
         if a.verb == "sign" and os.path.lexists(os.path.join(a.dir, req["payload-file"] + ".sig")):
             fail("%s.sig is in the request directory already: move it away first" % req["payload-file"])
         if req["kind"] == "release-tag":
             check_tag(req, payload, a.remote, a.branch)
         else:
-            check_files(req, payload, a.remote, a.signers, a.compare)
+            check_files(req, payload, a.remote, a.signers, a.compare, a.principal)
         print("PASS: payload sha256 %s\n  ssh-keygen -Y sign -f %s -n %s %s" % (
             req["payload-sha256"], a.key if a.verb == "sign" else "STUB", req["namespace"], req["payload-file"]))
         return 0 if a.verb == "check" else sign(a, req, payload)

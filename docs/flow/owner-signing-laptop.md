@@ -69,8 +69,8 @@ The names `-K` writes include the application's suffix (`ssh:qargi-owner` gives 
 `qargi-sign-check` is one Python file that uses only the standard library, `git` and `ssh-keygen`. It imports nothing from qargi, never checks out a work tree and never runs anything from the repository: the clone it makes is bare.
 
 ```
-qargi-sign-check check DIR --remote URL [--branch NAME] [--signers FILE] [--compare FILE]
-qargi-sign-check sign DIR --remote URL --key STUB [--branch NAME] [--signers FILE] [--compare FILE]
+qargi-sign-check check DIR --remote URL [--branch NAME] [--signers FILE [--principal P]] [--compare FILE]
+qargi-sign-check sign DIR --remote URL --key STUB [--branch NAME] [--signers FILE [--principal P]] [--compare FILE]
 qargi-sign-check inspect FILE.sig
 ```
 
@@ -145,7 +145,7 @@ The by-hand check covers steps 2 to 6 of the checker; it does not read the reque
 With the checksum list ([Owner keys](owner-keys.md#signing-the-release-files)), the same directory shape holds `PROJECT-VERSION.SHA256SUMS` as the payload (namespace `qargi-release-file/1`) and its request, `kind release-files`. The checker's test is smaller:
 
 1. The request and the list parse, the list has its six header lines (project, version, tag object, commit, created: each the request's, the created time too) and one line per file, sorted by name, and the list's sha256 is the request's.
-2. A fresh clone with tags shows `refs/tags/VERSION` as the tag object the list names, an annotated tag whose commit is the one the list names. With `--signers FILE` (your own public lines on the laptop) the tag's signature is verified with `ssh-keygen -Y verify`, which confirms that the list belongs to the tag you signed.
+2. A fresh clone with tags shows `refs/tags/VERSION` as the tag object the list names, an annotated tag whose commit is the one the list names. With `--signers FILE` (your own public lines on the laptop) the tag's signature is verified with `ssh-keygen -Y verify`, which confirms that the list belongs to the tag you signed. The principal it is verified for is yours, never the request's: `--principal P`, else the one principal FILE lists (a file that lists more than one, or a pattern, is a usage error that asks for `--principal`). Without `--signers` the report says `NOT VERIFIED` and ends with a `WARNING: NOT VERIFIED` line, and `sign` refuses to sign a list (exit 2): give it your signers file.
 3. The entries are printed. With `--compare FILE`, any sha256sum list you got independently (for example the checksum file the release workflow builds from the tag, downloaded on the laptop from the hosting service's release), each name is `same`, `differs` (a failure) or `only here`.
 
 **The honest gap.** The digests are the host's statement about files the host built, and git cannot confirm them. A digest compared with one made elsewhere is confirmed, for the entry it covers; files only the host builds stay the host's claim, and the checker ends with that sentence. Whether the host's archive is byte for byte the workflow's is not assumed. Rebuilding on the laptop would run the project's build on the signing machine, which is not recommended. So the signature of the list means: the owner saw this list, for this tag, at this time. It is weaker than the signature of the tag.

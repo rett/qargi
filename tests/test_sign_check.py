@@ -12,7 +12,8 @@ and runs the checker as a separate process.
                  tagger time over 72 hours old or ahead of the clock, a request created ahead of the clock;
                  not checkable (exit 3) with no remote release branch or master, or a remote that cannot be cloned; sha256 repositories
   files          the release file list against the remote's release tag: pass, the tag's signature verified with a signers file
-                 (--signers) or refused with another one, the list compared with a checksum list made elsewhere (--compare: same, only
+                 (--signers) or refused with another one, NOT VERIFIED and a warning without one, the principal given by --principal or
+                 the one the signers file lists (never the request's; more than one is a usage error), `sign` needing --signers, the list compared with a checksum list made elsewhere (--compare: same, only
                  here, differs fails), tag elsewhere fails, tag missing is not checkable, a header that is not the request's, an unsorted
                  list or a count that is not the request's fail, and so does a list whose created time is not the request's
   inspect        every fixed vector of tests/fixtures/owner-sig/vectors.json shows its key's fingerprint (as lib/owner_sig.py reads it),
@@ -441,12 +442,47 @@ class Files(Base):
     def test_pass_and_the_tag_signature(self):
         payload, fields = self.files()
         d = put(self.dir(), payload, fields)
-        out = self.expect(self.check(d, self.p.remote), 0, "tag sig    not verified (no --signers)", "PASS",
+        out = self.expect(self.check(d, self.p.remote), 0, "tag sig    NOT VERIFIED (no --signers FILE)", "PASS", "\nWARNING: NOT VERIFIED: ",
                           "file       %s  proj-1.0.tar.gz" % ("a" * 64), "flags      none (not a security key",
                           "ssh-keygen -Y sign -f STUB -n qargi-release-file/1 proj-1.0.SHA256SUMS", "the host's statement")
         self.assertIn("the tag %s on the commit %s" % (self.tag, self.p.nm), out)
-        self.expect(self.check(d, self.p.remote, "--signers", self.signers), 0, "tag sig    verified with your signers file", "PASS")
+        out = self.expect(self.check(d, self.p.remote, "--signers", self.signers), 0, "tag sig    verified with your signers file", "PASS")
+        self.assertNotIn("NOT VERIFIED", out)
         self.expect(self.check(d, self.p.remote, "--signers", self.wrong), 1, "the tag's signature does not verify")
+
+    def test_the_principal_is_the_owners_never_the_requests(self):
+        payload, fields = self.files()
+        d = put(self.dir(), payload, setf(fields, principal="someone-else"))
+        self.expect(self.check(d, self.p.remote, "--signers", self.signers), 0, "verified with your signers file", "PASS")
+        self.expect(self.check(d, self.p.remote, "--signers", self.signers, "--principal", PRINCIPAL), 0, "verified with your signers file")
+        self.expect(self.check(d, self.p.remote, "--signers", self.signers, "--principal", "someone-else"), 1,
+                    "does not verify with %s for someone-else" % self.signers)
+        two = os.path.join(self.t, "two")
+        with open(self.signers) as f:
+            line = f.read()
+        for text in (line + line.replace(PRINCIPAL, "another"), line.replace(PRINCIPAL, PRINCIPAL + ",another"), line.replace(PRINCIPAL, "qargi-*"),
+                     "# only a comment\n"):
+            write(two, text)
+            rc, out = self.check(d, self.p.remote, "--signers", two)
+            self.assertEqual(rc, 2, out)
+            self.assertIn("give yours with --principal", out)
+        write(two, line + line.replace(PRINCIPAL, "another"))
+        self.expect(self.check(d, self.p.remote, "--signers", two, "--principal", PRINCIPAL), 0, "verified with your signers file", "PASS")
+        write(two, "# the owner's line\n\n" + line)
+        self.expect(self.check(d, self.p.remote, "--signers", two), 0, "verified with your signers file", "PASS")
+
+    def test_sign_needs_the_signers_file_for_a_list(self):
+        payload, fields = self.files()
+        d = put(self.dir(), payload, fields)
+        rc, out = checker("sign", d, "--remote", self.p.remote, "--key", "/nonexistent/key", input="no\n")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("sign needs --signers FILE for the release files", out)
+        self.assertNotIn("sign? [yes/NO]", out)
+        rc, out = checker("sign", d, "--remote", self.p.remote, "--key", "/nonexistent/key", "--signers", self.signers, input="no\n")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("sign? [yes/NO]", out)
+        self.assertIn("not signed", out)
+        self.assertNotIn("NOT VERIFIED", out)
 
     def test_compare_with_a_list_made_elsewhere(self):
         payload, fields = self.files()
