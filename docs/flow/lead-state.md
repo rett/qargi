@@ -117,7 +117,8 @@ object every gated verb prints, `{verb, plan, token, apply, exit}`). The plan na
 repository it imports into, and for each step what each file does: written (none is there), merged, already there, kept (this seat's file
 differs; it is never written over) or withheld. Text the bundle chose (a name, a path, a link, a signer line, an answer) never starts a line
 of its own or reorders one: every line of the plan and of the report is printed without control characters (a newline, a carriage return,
-a tab, C1), format characters (the bidi controls, zero-width and tag characters) and line or paragraph separators. It shows every item that
+a tab, C1), format characters (the bidi controls, zero-width and tag characters) and line or paragraph separators, and the command a withheld
+signer line or switch gives to paste quotes every value the bundle chose as one word of the shell (`shlex.quote`). It shows every item that
 carries authority:
 
 | Item | In the plan | Taken in |

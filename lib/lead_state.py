@@ -1648,7 +1648,7 @@ class Import:
             lines = []
             for ln in data.decode(errors="replace").splitlines():
                 if ln.strip() and not ln.lstrip().startswith("#"):
-                    lines.append("  signer withheld: %s (trust it here: qargi marshal signers add --project %s --line '%s')" % (clean(ln)[:300], P, clean(ln)[:300]))
+                    lines.append("  signer withheld: %s (trust it here: qargi marshal signers add --project %s --line %s)" % (clean(ln)[:300], shlex.quote(P), shlex.quote(clean(ln))))
             return Item(f, t, want, "withheld", why="the trusted signers are the owner's (qargi marshal signers add)"), lines
         if f["rel"].endswith(".enabled"):
             try:
@@ -1657,9 +1657,10 @@ class Import:
                 sw = {}
             sw = sw if isinstance(sw, dict) else {}
             rem, integ = clean(str(sw.get("remote") or "origin")), clean(str(sw.get("integrity") or "off"))
+            # the command a person pastes: every value the bundle chose is one word of the shell (shlex.quote), never a command of its own
             return (Item(f, t, want, "withheld", why="the switch is the owner's (qargi marshal enable)"),
                     ["  switch withheld: remote %s, integrity %s (make it here: qargi marshal enable --project %s --remote %s%s)"
-                     % (rem, integ, P, rem, "" if integ == "off" else " --integrity " + integ)])
+                     % (rem, integ, shlex.quote(P), shlex.quote(rem), "" if integ == "off" else " --integrity " + shlex.quote(integ))])
         try:
             n = len(json.loads(data))
         except (ValueError, TypeError):

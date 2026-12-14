@@ -635,6 +635,18 @@ unsafe() { python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").re
 run SX "$DA" lead state import "$T/cb" --repo "$R_" --json; rc=$?
 [ "$rc" = 0 ] && jq -r .plan "$T/o" > "$T/n7plan" && ! unsafe "$T/n7plan" && ! grep -q '^step marshal (withhold): forged' "$T/n7plan" \
   && ok "crafted (N7): the --json plan holds none of them either" || no "N7 json: rc=$rc $(head -c 300 "$T/o")"
+# L2: the paste-ready commands of a withheld signer line and switch quote every value the bundle chose as one word of the shell
+fresh_seat l2; copy_bundle
+SIGL="$(cat "$A/s/marshal/app.signers") o'brien; touch $T/l2-pwned"
+printf '%s\n' "$SIGL" > "$T/cb/records/marshal/app.signers"
+jq -n --arg r "origin; touch $T/l2-pwned" '{remote: $r, integrity: "$(touch x)"}' > "$T/cb/records/marshal/app.enabled"
+rehash "$T/cb"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+q() { python3 -I -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$1"; }
+[ "$rc" = 0 ] && grep -qF -- "--project app --line $(q "$SIGL"))" "$T/o" && grep -qF -- "--remote $(q "origin; touch $T/l2-pwned") --integrity '\$(touch x)')" "$T/o" \
+  && sh -n -c "$(sed -n 's/.*(trust it here: \(.*\))$/\1/p' "$T/o")" && [ "$(sed -n 's/.*(trust it here: \(.*\))$/\1/p' "$T/o" | python3 -I -c 'import shlex, sys; print(shlex.split(sys.stdin.read())[-1])')" = "$SIGL" ] \
+  && ok "crafted (L2): a withheld signer line and switch are quoted in the commands to paste, each value one word of the shell" \
+  || no "L2: rc=$rc $(grep -n 'withheld' "$T/o")"
 # N1: the answers of a bundle lose on import what an export takes out (the push grant, a secret-named value, a URL's user information), and the
 # plan shows every answer a lead executes with its value and every other added answer by name, with no cap, on a fresh seat and a used one
 n1_answers() { # the crafted answers of $T/cb: what never travels, executed answers (one with a newline) and 25 other keys
