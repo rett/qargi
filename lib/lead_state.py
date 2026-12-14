@@ -1813,7 +1813,7 @@ class Import:
         """True when a ref of this repository that the bundle does not name (and none of the import's fetch namespace) reaches the commit BASE: a
         commit this repository held before the bundle was fetched, never one the bundle brought (the import moves only the refs it names)."""
         named = {r["ref"] for r in self.doc["refs"]}
-        out = git(self.repo, "for-each-ref", "--contains", base, '--format=%(refname)')
+        out = git(self.repo, "for-each-ref", '--contains', base, '--format=%(refname)')
         return bool(out) and any(r and r not in named and not r.startswith(IMPORT_NS) for r in out.splitlines())
 
     def ledger_problem(self, CR, keyed, files):
