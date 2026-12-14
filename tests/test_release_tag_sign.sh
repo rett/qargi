@@ -444,6 +444,21 @@ out=$(REL sign-tag 0.6.5 --request --renew 2>&1); rc=$?; t2=$(jq -r '.request.ta
 out=$(SIG 0.6.5 "$old" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "refused \\[sig-invalid\\]" <<<"$out" && grep -q "the signature is not of the open request (payload sha256 $p2" <<<"$out" && grep -q "was an older request signed" <<<"$out" && nosign \
   && ok "the signature of the renewed request's predecessor: sig-invalid, with the request it is not of" || no "predecessor: rc=$rc $out"
+# owner.signing request: no key signs here (sign-on-host-off, exit 1, before the key file is looked at, so a key file that does not exist is refused the same way,
+# also in the live owner context); --request and --signature are not affected; the answer absent, --key signs as before (below, for 0.6.5 and every later release)
+ANS=$T/c/projects/app.json; cp "$ANS" "$T/app.kept"; bf=$(snap 0.6.5)
+jq '.owner.signing = "request"' "$T/app.kept" > "$T/a.tmp" && mv "$T/a.tmp" "$ANS"
+out=$(sign 0.6.5 2>&1); rc=$?; o2=$(REL sign-tag 0.6.5 --key "$T/keys/no-such-key" 2>&1); rc2=$?
+: > "$T/live"; o3=$(REL sign-tag 0.6.5 --key "$T/keys/owner" 2>&1); rc3=$?; rm -f "$T/live"
+[ $rc = 1 ] && [ $rc2 = 1 ] && [ $rc3 = 1 ] && [ "$(grep -c "refused \\[sign-on-host-off\\] release sign-tag does not sign with a key on this host: owner.signing is request" <<<"$out$o2$o3")" = 3 ] \
+  && grep -q -- "--request" <<<"$out" && grep -q -- "--signature FILE" <<<"$out" && grep -q '"code":"sign-on-host-off"' <<<"$out" && ! grep -q "refused \\[sig-" <<<"$out$o2$o3" && nosign && [ "$(snap 0.6.5)" = "$bf" ] \
+  && ok "owner.signing request: sign-tag --key is refused (sign-on-host-off, exit 1, naming --request and --signature FILE) before the key is looked at; nothing signed, nothing moved" || no "owner.signing request, --key: rc=$rc $out / rc=$rc2 $o2 / rc=$rc3 $o3"
+out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?; p3=$(jq -r '.request.payload_sha256' "$(rec release-0.6.5)")
+[ $rc = 0 ] && ! grep -q "sign-on-host-off" <<<"$out" && [ "$p3" = "$p2" ] && nosign && [ "$(snap 0.6.5)" = "$bf" ] \
+  && ok "owner.signing request: --request still shows the open request, the same bytes, and moves nothing" || no "owner.signing request, --request: rc=$rc $out"
+out=$(SIG 0.6.5 "$old" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "refused \\[sig-invalid\\]" <<<"$out" && ! grep -q "sign-on-host-off" <<<"$out" && nosign \
+  && ok "owner.signing request: --signature is judged as before (the predecessor's signature is sig-invalid, not sign-on-host-off)" || no "owner.signing request, --signature: rc=$rc $out"
 # the owner signs the payload file alone, elsewhere; --signature makes the signed transition
 new=$(lsign "$PF" signed-on-laptop.tag)
 out=$(SIG 0.6.5 "$new" 2>&1); rc=$?; tg=$(rev "$R" refs/tags/0.6.5)
@@ -452,7 +467,8 @@ out=$(SIG 0.6.5 "$new" 2>&1); rc=$?; tg=$(rev "$R" refs/tags/0.6.5)
   && cmp -s <(git -C "$R" cat-file tag "$tg") <(cat "$PF" "$new") && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$O" refs/tags/0.6.5)" = none ] \
   && [ "$(jq -r '.receipts["sign-tag"] | .origin + " " + .payload_sha256 + " " + .object_id' "$T/s/release/app-0.6.5.owner.json")" = "request $p2 $tg" ] \
   && grep -q '"verb":"release:sign-tag".*by request '"$p2" "$T/s/audit.log" \
-  && ok "--signature: signed, the tag object is the payload and the armour byte for byte, the receipt says request; nothing pushed or moved" || no "signature: rc=$rc $out"
+  && ok "--signature (with owner.signing request): signed, the tag object is the payload and the armour byte for byte, the receipt says request; nothing pushed or moved" || no "signature: rc=$rc $out"
+cp -p "$T/app.kept" "$ANS"     # owner.signing is absent again (the signature above was taken in with it set to request)
 out=$(SIG 0.6.5 "$new" 2>&1); rc=$?; o2=$(SIG 0.6.5 "$old" 2>&1); rc2=$?; o3=$(REL sign-tag 0.6.5 --request 2>&1); rc3=$?
 [ $rc = 0 ] && grep -q "is signed already: the object $tg, verified again" <<<"$out" && [ $rc2 = 1 ] && grep -q "refused \\[sign-request-used\\]" <<<"$o2" && [ $rc3 = 1 ] && grep -q "is signed already" <<<"$o3" \
   && [ "$(rev "$R" refs/tags/0.6.5)" = "$tg" ] && [ "$(state release-0.6.5)" = signed ] \

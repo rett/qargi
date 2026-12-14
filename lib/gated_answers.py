@@ -26,6 +26,8 @@ them, and a whole answers file (project init, new, attach) must hold them as sto
   owner.principal          the principal of the owner's lines in the owner signers file (lib/owner_sig.py reads the file; its place is fixed)
   owner.application        the application of the owner's release credential (ssh:..., made with verify-required: tags, release files, bootstrap)
   owner.grant_application  the application of the owner's grant credential (ssh:..., touch only: root grants); not the same as owner.application
+  owner.signing            request: no key signs on this host for the project (release sign-tag --key and release sign with release.sign.key are refused,
+                           sign-on-host-off; --request and --signature FILE work); the only value; absent: a key signs here too
   release.tag_sign         true: a release tag is signed by the owner's key (needs owner.principal and owner.application); absent is false
   grants.enabled           true: grants are honoured (needs owner.principal and owner.grant_application); absent is false
   grants.epoch             a whole number from 0; a grant of another epoch is dead, so a raise ends every grant of the project; absent is 0
@@ -51,9 +53,10 @@ import answers_lock  # noqa: E402
 SURFACES = ("local", "cloud")
 
 # the owner answers: path -> default (what an absent answer means)
-OWNER_ANSWERS = {"owner.principal": None, "owner.application": None, "owner.grant_application": None,
+OWNER_ANSWERS = {"owner.principal": None, "owner.application": None, "owner.grant_application": None, "owner.signing": None,
                  "release.tag_sign": False, "grants.enabled": False, "grants.epoch": 0}
-OWNER_KEYS = ("principal", "application", "grant_application")
+OWNER_KEYS = ("principal", "application", "grant_application", "signing")
+SIGNING_VALUES = ("request",)
 GRANTS_KEYS = ("enabled", "epoch")
 APP_RE = re.compile(r"ssh:[\x21-\x7e]{1,60}")      # what ssh-keygen -O application= takes, printable ASCII, no blank, at most 64 bytes
 EPOCH_MAX = 2 ** 31 - 1
@@ -101,7 +104,7 @@ def owner_problems(doc):
         return out
     own = doc.get("owner")
     if own is not None and not isinstance(own, dict):
-        out.append("owner: an object like {principal, application, grant_application}")
+        out.append("owner: an object like {principal, application, grant_application, signing}")
         own = None
     own = own or {}
     for k in own:
@@ -118,6 +121,9 @@ def owner_problems(doc):
         if k in own and not (isinstance(v, str) and APP_RE.fullmatch(v)):
             out.append("owner.%s: the application of the owner's %s credential, ssh: and printable characters with no blank, at most 64 bytes "
                        "(for example ssh:example-%s)" % (k, "release" if k == "application" else "grant", "owner" if k == "application" else "grant"))
+    if "signing" in own and own["signing"] not in SIGNING_VALUES:
+        out.append("owner.signing: request, or absent (absent: a key may also sign on this host; request: only --request and --signature FILE sign, "
+                   "and release sign-tag --key and release sign with a key are refused)")
     if isinstance(own.get("application"), str) and own.get("application") == own.get("grant_application"):
         out.append("owner.grant_application: not the same as owner.application: the grant credential (touch) and the release credential "
                    "(touch and PIN) are two credentials, one application each")

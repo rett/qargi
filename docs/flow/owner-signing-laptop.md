@@ -25,6 +25,8 @@ scp -o ForwardAgent=no -r HOST:DIR .
 scp FILE.sig HOST:DIR/
 ```
 
+A project can make this the only way. With the owner answer `owner.signing` set to `request` (a plan token and the owner's words, like the other owner answers), the host refuses signing with a key on the host, for the tag and for the release files, with `sign-on-host-off`, and only `--request` and `--signature FILE` sign; see [Owner keys](owner-keys.md#signing-with-a-key-on-the-host).
+
 Both files of a request are ASCII with LF line ends. The host prints the sha256 of the payload when it writes the request, the checker prints it on the laptop, and `--signature` prints it again; that is a transport check only. A request is open for 72 hours: the checker refuses an expired one, and so does the host.
 
 ## Prerequisites

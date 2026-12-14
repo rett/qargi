@@ -338,6 +338,16 @@ rm -rf "$R/other"
 # --- the list signed on the owner's signing machine: release sign --request, then --signature FILE (no terminal, no key on this host)
 REQD=$T/s/sign-requests/relpub-0.1.0-files; LREQ=$T/s/release/relpub-0.1.0.sign-request.json; PL=$REQD/$LN
 cp -p "$LIST" "$T/list.before"; cp -p "$LIST.sig" "$T/sig.before"; cp -p "$rec" "$T/rec.before"
+# the owner answer owner.signing is request from here to the end of the file: no key signs here, and the request and the signature below are not affected
+# (the signing with release.sign.key above ran with the answer absent). The refusal comes before the terminal, the key file and the signing tool are looked at
+rm -f "$T/standin/standin-record.json"; cp "$T/c/projects/relpub.json" "$T/relpub.nosigning"; setans '.owner.signing = "request"'
+out=$($SIGN 2>&1); rc=$?; o2=$($REL sign 0.1.0 2>&1 </dev/null); rc2=$?
+cp "$T/c/projects/relpub.json" "$T/relpub.request"; setans '.release.sign.key = "/nonexistent/owner-key"'; o3=$($REL sign 0.1.0 2>&1 </dev/null); rc3=$?; cp "$T/relpub.request" "$T/c/projects/relpub.json"
+[ $rc = 1 ] && [ $rc2 = 1 ] && [ $rc3 = 1 ] && [ "$(grep -c "refused \[sign-on-host-off\] release sign does not sign with a key on this host: owner.signing is request" <<<"$out$o2$o3")" = 3 ] \
+  && grep -q -- "--request" <<<"$o2" && grep -q -- "--signature FILE" <<<"$o2" && ! grep -q "needs a terminal\|is not a file\|an owner signature is asked for" <<<"$out$o2$o3" \
+  && cmp -s "$LIST" "$T/list.before" && cmp -s "$LIST.sig" "$T/sig.before" && cmp -s "$rec" "$T/rec.before" && [ ! -e "$T/standin/standin-record.json" ] \
+  && ok "owner.signing request: release sign with release.sign.key is refused (sign-on-host-off, exit 1, naming --request and --signature FILE), with or without a terminal and before the key is looked at; nothing signed or written" \
+  || no "owner.signing request, sign: rc=$rc $out / rc=$rc2 $o2 / rc=$rc3 $o3"
 out=$($REL sign 0.1.0 --request 2>&1 </dev/null); rc=$?
 [ $rc = 0 ] && [ "$(stat -c %a "$REQD")" = 700 ] && [ -f "$PL" ] && [ -f "$PL.request" ] && [ "$(stat -c %a "$LREQ")" = 600 ] && cmp -s "$LIST" "$T/list.before" && cmp -s "$LIST.sig" "$T/sig.before" && cmp -s "$rec" "$T/rec.before" \
   && grep -q "^the signature request of the release files of relpub 0.1.0 is written: $REQD\$" <<<"$out" && grep -q "key         none here: signed elsewhere" <<<"$out" && grep -q "^next: qargi release sign 0.1.0 --signature FILE" <<<"$out" \
