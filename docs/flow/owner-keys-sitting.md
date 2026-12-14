@@ -1,22 +1,27 @@
 # The first sitting with the keys
 
-A checklist for the owner's first enrolment of the physical keys; the background is in [Owner keys](owner-keys.md). Run it at your own terminal, never in an agent session. `OWNER/REPO`, `PROJECT` and the file names are examples. No key material belongs in a repository, a chat or a note: the public lines go into the signers file only.
+A checklist for the owner's first enrolment of the physical keys; the background is in [Owner keys](owner-keys.md). Run it at your own terminal, never in an agent session. Steps 0 to 2 run on your **laptop**, the machine that signs ([Signing on the owner's laptop](owner-signing-laptop.md)): the PIN is typed there and only the public lines travel to the host. Steps 3 to 5 run on the host. `OWNER/REPO`, `PROJECT` and the file names are examples. No key material belongs in a repository, a chat or a note: the public lines go into the signers file only.
 
 Three keys: keys 1 and 2 are yours (daily and backup), key 3 is a test key that is wiped at the end. Grant credentials are not enrolled: grants are not built.
 
 ## 0. Before
 
+On the laptop, with a key plugged in, the checks of [the laptop](owner-signing-laptop.md#checking-the-laptop) that come before enrolment:
+
 ```
-qargi doctor            # the owner-sk line is ok: ssh-keygen verifies sk signatures (OpenSSH 8.2 or newer)
+ssh -V                               # OpenSSH_8.4 or newer: -O verify-required is not in older versions
+ssh -Q key | grep '^sk-'             # sk-ssh-ed25519@openssh.com is listed
 mkdir -m 0700 ~/owner-keys
 cd ~/owner-keys
 ```
+
+On the host, `qargi doctor` shows an `owner-sk` line that is ok: the host's `ssh-keygen` verifies sk signatures. The host only verifies, so it needs no key and no PIN.
 
 Set the PIN of each key with the maker's tool, and read its free resident-credential capacity with that tool. Each of keys 1 and 2 holds one credential here.
 
 ## 1. Enrol the keys
 
-Plug in key 1 only. Give the PIN and touch the key when `ssh-keygen` asks.
+On the laptop, plug in key 1 only. Give the PIN and touch the key when `ssh-keygen` asks.
 
 ```
 ssh-keygen -t ed25519-sk -O resident -O verify-required -O application=ssh:qargi-owner -C "qargi owner key 1" -f qargi-owner-1
@@ -25,7 +30,7 @@ ssh-keygen -l -f qargi-owner-1.pub
 
 Repeat with key 2 only (`-C "qargi owner key 2" -f qargi-owner-2`). If a key does not support `ed25519-sk`, use `-t ecdsa-sk`; qargi accepts both.
 
-Check that a resident credential can be recovered from key 1 alone:
+Check that a resident credential can be recovered from key 1 alone. This is how the laptop gets its handle files again later, with no file from the host:
 
 ```
 mkdir recover && cd recover
@@ -34,9 +39,11 @@ ssh-keygen -l -f FILE.pub      # for the file ssh-keygen wrote; the fingerprint 
 cd .. && rm -r recover
 ```
 
+A key that was enrolled on the host before the request flow existed left handle files there. They are handles, not the secret, but they do not belong on the host: delete them.
+
 ## 2. Key 3, the test key
 
-Plug in key 3 only, with its own application so that it can never stand for the owner:
+On the laptop, plug in key 3 only, with its own application so that it can never stand for the owner:
 
 ```
 ssh-keygen -t ed25519-sk -O resident -O verify-required -O application=ssh:qargi-scratch -C "qargi scratch key" -f scratch-3
@@ -54,6 +61,8 @@ rm scratch-3 scratch-3.pub scratch.txt scratch.txt.sig
 Key 3 is never listed in the signers file.
 
 ## 3. Install the signers file
+
+Copy the two `.pub` files (public lines only) to the host; nothing else leaves the laptop. Then, on the host:
 
 ```
 printf 'qargi-owner namespaces="git,qargi-release-file/1" %s\n' "$(cat qargi-owner-1.pub)" > owner_signers.new
@@ -93,4 +102,4 @@ qargi owner signers status --project PROJECT
 
 Expect `protected (root-owned, under /etc/qargi ...)`, two lines, `accepted for git: yes` and `accepted for qargi-release-file/1: yes` on both, and `accepted for grants: no`. Its `sha256` is the digest the workflow prints on its `signers-check: ok` line.
 
-`status` reads the file; it does not verify a signature. The flags of a real signature are checked by the first `qargi release sign-tag` (or `release sign`): a key that reports no touch or no verification is refused there (`sig-flags`) and nothing is signed or pushed. Record, for each key, what it asked for at that signature.
+`status` reads the file; it does not verify a signature. The flags of a real signature are checked by the first `qargi release sign-tag --signature` (or `release sign --signature`), and on the laptop before that by the scratch signature of [the laptop's checks](owner-signing-laptop.md#checking-the-laptop), whose `qargi-sign-check inspect` shows `touch yes, PIN yes`: a key that reports no touch or no verification is refused on the host (`sig-flags`) and nothing is signed or pushed. Record, for each key, what it asked for at that signature.
