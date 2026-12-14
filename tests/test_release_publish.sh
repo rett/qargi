@@ -378,6 +378,8 @@ out=$($REL sign 0.1.0 --request 2>&1 </dev/null); rc=$?
 mv "$rec" "$T/rec.away"; out=$($REL status 0.1.0 2>&1); mv "$T/rec.away" "$rec"
 grep -q "^awaiting signature: no signature is recorded" <<<"$out" && grep -q "^  a signature request of the list is open (payload sha256 $(digest "$PL"), expires 20.*, in $REQD): qargi release sign 0.1.0 --signature FILE" <<<"$out" \
   && ok "status, awaiting the signature, says the request is open" || no "status request: $out"
+grep -q "^0.1.0 is ready for signing: qargi release sign 0.1.0 --request, then --signature FILE\$" <<<"$out" && ! grep -q "^0.1.0 is ready for signing: qargi release sign 0.1.0\$" <<<"$out" \
+  && ok "owner.signing request: status names --request, then --signature FILE as the way to sign, and not the plain command" || no "status ready, request: $out"
 # the owner signs the payload alone, on the signing machine: plain ssh-keygen -Y sign over a copy of it in another directory
 LAP=$T/laptop; mkdir -p "$LAP"; cp "$PL" "$LAP/"
 lsign() { rm -f "$1.sig"; env -i PATH=/usr/bin:/bin HOME="$LAP" LANG=C ssh-keygen -q -Y sign -f "${2:-$T/keys/owner.plain}" -n qargi-release-file/1 "$1" >/dev/null 2>&1 && printf '%s\n' "$1.sig"; }

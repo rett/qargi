@@ -531,7 +531,9 @@ sign_status() {
     else echo "  the signature request of the list expired at $exp: qargi release sign $VER --request writes a new one"; fi
   fi
   sign_gate
-  if [ -z "$SG_WHY" ]; then echo "$VER is ready for signing: qargi release sign $VER"; else echo "  not ready for signing: $SG_WHY"; fi
+  if [ -z "$SG_WHY" ]; then
+    if sign_on_host_off; then echo "$VER is ready for signing: qargi release sign $VER --request, then --signature FILE"; else echo "$VER is ready for signing: qargi release sign $VER"; fi
+  else echo "  not ready for signing: $SG_WHY"; fi
 }
 # sign_gate: sets SG_WHY to why the repository is not in a state to sign VER (empty when it is). The files are built from the tagged commit, so
 # the repository's HEAD must be that commit, on master or detached (a develop, feature or other branch is refused) with no tracked file modified.
