@@ -7621,6 +7621,11 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if name == "review.sh":                              # qargi review VERB runs lib/review.sh VERB: apply, save and widen are the lead's, check is open
         words = ["review"] + words
     area, verb = (words + ["", ""])[:2]
+    if area == "lead" and not verb and via_xargs:
+        # through xargs with no verb on the line (qargi lead, bash lib/lead.sh) the verb comes from the standard input, so it could be state
+        return OwnReason("qargi lead through xargs takes its verb from the input, which could be state export or import (the lead's: they write the lead's state, "
+                         "its records and its trust); name the verb on the line (qargi lead move-check only reads and is allowed); report in your task output "
+                         "what you need moved")
     if area == "lead" and verb == "state":
         # export writes the lead's state, its records and its handoff note into a bundle, which a member never holds; import takes a bundle into the lead's
         # configuration, state and repository, from a plan, a token and the owner's words
