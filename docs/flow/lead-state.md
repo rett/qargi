@@ -87,8 +87,10 @@ A finding, or a scan that did not run, refuses the export (`lead-state-secret`) 
 rule, the file and the line, never the secret. A plan token (twelve hex digits of a sha256) is no secret, but under a key named `token`
 it can read as one, so the scan reads the release records with the token of each field that holds one masked, by its exact place: a
 cut record's `token`, `start_token` and the `own_plan` of each done step, a finish intent's `ctx.prep_token` (the owner's receipt holds
-none). Every other byte is scanned, the same value in any other field included, and the records travel byte for byte: their own bytes
-are written once the scan has passed.
+none). A record is masked only when one of the layouts qargi writes (jq's, compact or one space) gives back its exact bytes from the
+parsed object; any other record (another layout, a key given twice, whose first value a parse drops) is scanned as it is, unmasked, so a
+masked view never hides a byte. Every other byte is scanned, the same value in any other field included, and the records travel byte for
+byte: their own bytes are written once the scan has passed.
 
 ### Never copied
 

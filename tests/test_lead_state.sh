@@ -267,7 +267,16 @@ jq --arg t "$N3T" '.approval.token = $t' "$N3C" > "$T/n3" && cp "$T/n3" "$N3C"
 run SA "$DA" lead state export --out "$X/tokens2" --project app; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-secret ] && [ ! -e "$X/tokens2" ] \
   && ok "export (N3): the same value in a field that holds no plan token is a finding (lead-state-secret), nothing written" || no "N3 other field: rc=$rc $(out | tail -5)"
-rm -rf "$N3C" "$N3I" "$X/tokens"
+# L1: a record no JSON layout writes back byte for byte is scanned unmasked: a key given twice, whose first value a parse drops, hides nothing
+printf '{"token":"%s","token":"%s"}\n' "$N3T" "$N3T" > "$N3C"
+run SA "$DA" lead state export --out "$X/tokens3" --project app; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-secret ] && [ ! -e "$X/tokens3" ] \
+  && ok "export (L1): a cut record with a key given twice is scanned unmasked (lead-state-secret), nothing written" || no "L1 duplicate key: rc=$rc $(out | tail -5)"
+jq -c . "$N3C" > "$T/n3" && cp "$T/n3" "$N3C"
+run SA "$DA" lead state export --out "$X/tokens3" --project app; rc=$?
+[ "$rc" = 0 ] && cmp -s "$N3C" "$X/tokens3/records/release/app-1.1.5.cut.json" \
+  && ok "export (L1): the same token in jq's compact layout is masked and travels byte for byte" || no "L1 compact: rc=$rc $(out | tail -5)"
+rm -rf "$N3C" "$N3I" "$X/tokens" "$X/tokens3"
 mkdir -p "$T/runlike/sub"; : > "$T/runlike/ability"; : > "$T/runlike/refs.before"
 ( cd "$T/runlike/sub" && SA "$DA" lead state export --out "$X/member" --project app >"$T/o" 2>"$T/e" ); rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-member-run ] && [ ! -e "$X/member" ] && ok "export: refused in a member run (lead-state-member-run)" || no "member run: rc=$rc $(out)"

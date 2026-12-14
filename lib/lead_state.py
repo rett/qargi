@@ -1136,9 +1136,10 @@ JSON_LAYOUTS = (lambda o: json.dumps(o, indent=2, ensure_ascii=False) + "\n",   
 
 def scan_view(rel, data):
     """The bytes the export's secret scan reads for the file rel: for a release record, the plan token of each field of TOKEN_FIELDS (by its exact
-    place, a value of 12 hex digits only) masked, laid out as the record was (jq's layout, compact or one-space) or, when it was laid out
-    otherwise, with every key and value on a line of its own; every other byte, the same value in any other field included, is scanned. Any other
-    file, and a record with no such token, is data itself."""
+    place, a value of 12 hex digits only) masked, laid out as the record was (jq's layout, compact or one-space); every other byte, the same value
+    in any other field included, is scanned. A record that no layout of JSON_LAYOUTS writes back byte for byte from its parsed object (another
+    layout, a key given twice, whose first value the parse drops, any byte the parse does not keep) is scanned as it is, unmasked: a masked view
+    of it would hide bytes. Any other file, and a record with no such token, is data itself."""
     fields = next((f for r, f in TOKEN_FIELDS if r.fullmatch(rel)), None)
     if not fields:
         return data
@@ -1148,7 +1149,9 @@ def scan_view(rel, data):
         return data
     if not isinstance(obj, dict):
         return data
-    layout = next((d for d in JSON_LAYOUTS if d(obj).encode() == data), JSON_LAYOUTS[0])
+    layout = next((d for d in JSON_LAYOUTS if d(obj).encode() == data), None)
+    if layout is None:
+        return data
     hit = []
 
     def mask(node, names):
