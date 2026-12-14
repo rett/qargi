@@ -442,7 +442,7 @@ L.models_values = lambda *a: ["m"]
 L.refresh_argv = lambda home, plan, spec, exe=None: list(spec["argv"])
 L.load_copy = lambda home, to, src: (reads.append(1), (b"copy", 10))[1]
 L.signin_refusal = lambda home, to, left, plan, cause=None: RuntimeError("refused:%s" % cause)
-L.kill_group = lambda proc, grace=0: 1
+L.kill_group = lambda proc, grace=0, kill_watch=0: 1
 try:
     L.refresh_signin(home, "auth.json", src, plan, L.Signals(), b"copy", 10, 1000)
     print("NOEXC")
