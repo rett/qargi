@@ -19,7 +19,7 @@ file or audit line. The bundle:
                         key and a URL's user information taken out) and the pack and provider libraries (no transaction file, no medium
                         or generator)
   records/              the marshal's local records, signers, switch and accepted marks, the cut, intent and receipt records of the
-                        releases, the history of the whole-suite runs and the ledger of qargi gate: facts, copied byte for byte
+                        releases, the history of the whole-suite runs and the ledger of qargi gate (no lock, append.lock or dot file): facts, copied byte for byte
   memory/               the directory memory tiers of the answers that lie below QARGI_HOME/memory (no dot file), and the backlog file there
   repo.bundle           a git bundle of every local branch (and pending release ref) that the project's remote does not hold, its
                         prerequisites the tips the remote has now (git ls-remote)
@@ -823,7 +823,10 @@ class Export:
         if ledger and os.path.abspath(ledger) != os.path.join(state, "check-records"):
             self.left_out("the ledger of qargi gate named by GATE_LEDGER", "outside the state directory: copy it with the ledger's own means (qargi lead move-check names it)")
         else:
-            self.add_tree("checks", os.path.join(state, "check-records", "check-record-1"), "state/check-records/check-record-1")
+            def ledger_skip(p, is_dir):            # the locks of the ledger and of a key directory and a dot file or directory are no state of it
+                n = os.path.basename(p)
+                return n.startswith(".") or (not is_dir and n in ("lock", "append.lock"))
+            self.add_tree("checks", os.path.join(state, "check-records", "check-record-1"), "state/check-records/check-record-1", ledger_skip)
         self.memory()
         for what, why in not_carried(conf, state, P):
             self.left_out(what, why)

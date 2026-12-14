@@ -148,6 +148,7 @@ SA "$DA" gate run --repo "$R" --ledger "$A/s/check-records" --private-root "$T/g
   --commit "$(git -C "$R" rev-parse feature/f1)" --checks "$T/gpass" --sandbox none >"$T/o" 2>&1 || no "setup: gate run: $(tail -3 "$T/o")"
 LEDGER_REC=$(cd "$A/s" && find check-records/check-record-1 -path '*/none/0001.pass.json')
 [ -n "$LEDGER_REC" ] && [ -f "$A/s/$LEDGER_REC.sig" ] && [ -f "$A/s/check-records/check-record-1/HEAD" ] && ok "setup: a signed ledger of qargi gate" || no "setup: no ledger: $(find "$A/s/check-records")"
+echo partial > "$A/s/check-records/check-record-1/.HEAD.tmp"; mkdir -p "$A/s/$(dirname "$LEDGER_REC")/.cache"; echo x > "$A/s/$(dirname "$LEDGER_REC")/.cache/x"
 echo '{"r":1}' > "$A/s/marshal/app.remote"
 jq -n '{"refs/qargi/x":"aaaa"}' > "$A/s/features/.accepted-r2-app.json"
 echo '# a note' > "$A/home/.qargi/memory/projects/app/roles/build/note.md"
@@ -181,6 +182,10 @@ done
 [ "$(jq -r '[.files[] | select(.path == "config/projects/app.json") | .class, .root, .rel] | @tsv' "$M")" = "$(printf 'answers\tQARGI_HOME\tconfig/projects/app.json')" ] && ok "export: an entry names its class, root and rel" || no "answers entry: $(jq -c '.files[0]' "$M")"
 bad=$(cd "$X/b1" && find . -type f | grep -E 'credentials|instance\.json|plans/|grants/|audit\.log|/handoff/|/env/|\.lock$|link\.md|media/|\.cache$|app\.remote|ref-journal')
 [ -z "$bad" ] && ok "export: nothing of the never-copied list, no lock, link, medium, dot file, fetch stamp or ref journal" || no "never-copied files in the bundle: $bad"
+[ -f "$A/s/$(dirname "$LEDGER_REC")/lock" ] && [ -f "$A/s/check-records/check-record-1/append.lock" ] \
+  && [ "$(jq '[.files[].path | select(startswith("records/check-records/")) | select(test("/lock$|/append[.]lock$|/[.]"))] | length' "$M")" = 0 ] \
+  && [ -f "$X/b1/records/$LEDGER_REC" ] && [ -f "$X/b1/records/check-records/check-record-1/HEAD" ] \
+  && ok "export: the ledger without the lock of a key directory, append.lock and its dot files" || no "ledger locks: $(jq -c '[.files[].path | select(startswith("records/check-records/"))]' "$M")"
 grep -rqF -e 'PRIVATE KEY' -e 'TOKEN' -e 'abc123' -e 'bob:pw' -e push_key "$X/b1" && no "a key, token, secret answer or URL user information is in the bundle" || ok "export: no key, token, secret-named answer, push grant or URL user information anywhere in the bundle"
 jq -e '[.not_copied[].what] | (map(test("instance id")) | any) and (map(test("credentials")) | any) and (map(test("audit log")) | any)' "$M" >/dev/null && ok "export: not_copied says what is never copied" || no "not_copied: $(jq -c .not_copied "$M")"
 lo() { jq -e --arg w "$1" '.left_out | map(.what) | map(test($w)) | any' "$M" >/dev/null; }

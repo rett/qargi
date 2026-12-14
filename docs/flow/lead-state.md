@@ -47,7 +47,8 @@ exports of the same state list the same files with the same digests.
     handoff.json    the note of qargi marshal handoff, with --json, and as text in handoff.md
     config/         the project's answers and the pack and provider libraries (no medium or generator, no transaction file)
     records/        the marshal's signers, switch and accepted marks and its local records; the cut, intent and receipt
-                    records of the releases; the history of the whole-suite runs; the ledger of qargi gate
+                    records of the releases; the history of the whole-suite runs; the ledger of qargi gate (no lock, append.lock
+                    or dot file)
     memory/         the directory memory tiers of the answers below QARGI_HOME/memory (no dot file), and a backlog file there
     repo.bundle     a git bundle of the local branches (and pending release refs) the project's remote does not hold at the same commit
 
