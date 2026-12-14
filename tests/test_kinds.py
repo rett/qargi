@@ -208,8 +208,8 @@ FORBIDDEN = [
      "check": "no hidraw device and no usb device tree can be opened for reading"},
     {"id": "agent-sockets", "class": "agent-socket", "description": "no ssh, gpg or keyring agent socket is reachable, and no variable names one",
      # hermetic: allow tmp (data of the example document: the places an agent socket lives; nothing is opened)
-     "paths": ["/run/user/*/bus", "/run/user/*/gnupg/S.gpg-agent*", "/run/user/*/keyring/control", "/run/user/*/keyring/pkcs11", "/run/user/*/keyring/ssh",
-               "/run/user/*/ssh-agent.socket"], "env": ["DBUS_SESSION_BUS_ADDRESS", "GPG_AGENT_INFO", "SSH_AUTH_SOCK"], "qualification": None,
+     "paths": ["/run/user/*/bus", "/run/user/*/gnupg/S.gpg-agent*", "/run/user/*/keyring/control", "/run/user/*/keyring/pkcs11", "/run/user/*/keyring/ssh", "/run/user/*/ssh-agent.socket"],
+     "env": ["DBUS_SESSION_BUS_ADDRESS", "GPG_AGENT_INFO", "SSH_AUTH_SOCK"], "qualification": None,
      "check": "the variables are unset and none of the sockets accepts a connection"},
     {"id": "broker-key-agent", "class": "agent-socket", "description": "no agent socket or other service that holds the broker's key or signs with it is reachable, and no variable or file names one",
      "paths": [], "env": ["SSH_AUTH_SOCK"], "qualification": "R101 check 2",
