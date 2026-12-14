@@ -75,6 +75,7 @@ OWNER_WRITES = {
     "instances budget": _INSTANCES, "instances init": _INSTANCES, "instances normalize": _INSTANCES, "instances refresh-prompt": _INSTANCES,
     "instances remove": _INSTANCES,
     "project profile": ("profiles",),
+    "lead state": _ANSWERS + _PROVIDERS,    # import: the answers of the project, the pack links and the provider library (and the repository and state, which are writable)
     "upgrade": ("install-record", "install-manifests"),
 }
 # The verbs that take --approved (lib/commands.py) and write no entry of the document that a sandbox binds read only: each with the reason.
