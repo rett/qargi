@@ -1802,8 +1802,9 @@ class Import:
         """(why the ledger does not verify, or None, the records, the key directories, the trust it was verified against). Every key directory
         holds only records, their signatures and logs, at least one record, and every record verifies as qargi gate verifies a key directory
         (lib/check_record.py verify_keydir: its form, its chain, its profile and env and its signature) against CHECK_RECORD_TRUST, else the
-        .check-record/ of its base commit, which must be one this repository held before the bundle was fetched (ledger_trusted_base); then the
-        chain of the whole ledger and its HEAD pass the gate's audit (check_record.audit)."""
+        .check-record/ of its base commit, which must be one this repository held before the bundle was fetched (ledger_trusted_base); each log
+        NNNN.log is the one the log field of its key's record NNNN+1 names, by sha256 and length (a log no record names is none of the ledger);
+        then the chain of the whole ledger and its HEAD pass the gate's audit (check_record.audit)."""
         env_trust = os.environ.get("CHECK_RECORD_TRUST")
         against = "CHECK_RECORD_TRUST" if env_trust else "the trust set of each key's base commit"
         trusts, n_rec = {}, 0
@@ -1841,6 +1842,16 @@ class Import:
                         return "the record %s/%s does not verify against %s: %s" % (key, r.name, against, clean((r.problems or ["not valid"])[0])[:200]), 0, 0, against
                 if res.unexpected or res.repeated:
                     return "the key directory %s is not well formed (%s)" % (key, "; ".join(res.lines()[:-1])[:200]), 0, 0, against
+                by_seq = {r.seq: r for r in res.records}
+                for n, _, d in sorted(fl, key=lambda x: x[0]):
+                    if not n.endswith(".log"):
+                        continue
+                    r = by_seq.get(int(n[:4]) + 1)                 # the record after the pending one that started the run names its log
+                    log = r.obj.get("log") if r is not None and isinstance(r.obj, dict) else None
+                    if not isinstance(log, dict):
+                        return "%s/%s is named by the log field of no record (a record %04d would)" % (key, n, int(n[:4]) + 1), 0, 0, against
+                    if log.get("sha256") != sha256_bytes(d) or log.get("bytes") != len(d):
+                        return "%s/%s does not match the log field of its record %s (sha256 and length)" % (key, n, r.name), 0, 0, against
                 n_rec += len(res.records)
         except (CR.UsageError, ValueError, KeyError, TypeError) as e:
             return "the ledger cannot be verified (%s)" % clean(str(e))[:200], 0, 0, against

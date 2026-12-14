@@ -31,7 +31,8 @@
 #     notes only into the tiers this seat's stored answers place (the project tier alone on a fresh seat), others left out and named;
 #     the marshal's records (by the store's rules) and the history's lines (the kind qargi-history-entry) checked, what fails left out and
 #     named; a record naming this seat's lead imported without its lead and lease; the gate's ledger whole or not at all (verified against
-#     CHECK_RECORD_TRUST or the trust set of a base commit held before the fetch, never one the bundle brought; none into a seat with a ledger;
+#     CHECK_RECORD_TRUST or the trust set of a base commit held before the fetch, never one the bundle brought; each log against its record's
+#     log field; none into a seat with a ledger;
 #     the staging directory a killed import left removed);
 #     the audit line written before the bundle is fetched (a fetch made to fail leaves it);
 #     the temporary files a killed import left removed at the start; a file added to a pack this seat holds approved or sealed left out;
@@ -514,6 +515,17 @@ CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && [ "$(cat "$S_/s/check-records/check-record-1/HEAD")" = mine ] && [ ! -e "$S_/s/$LEDGER_REC" ] \
   && grep -qF "  left out: state/check-records/check-record-1/ (the whole ledger of qargi gate, " "$T/plan" && grep -qF "file(s): this seat holds a ledger of its own" "$T/plan" \
   && ok "crafted (M2): a seat with a ledger of its own takes none of the bundle's, in one line of the plan" || no "M2 own ledger: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+# L3: each log of a key directory is the one the log field of its record names (sha256 and length): a changed log, or one no record names,
+# leaves the whole ledger out
+fresh_seat l3log; copy_bundle; echo 'a forged line' >> "$T/cb/records/$LDIR/0000.log"; rehash "$T/cb"
+CHECK_RECORD_TRUST=$T/trust imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$S_/s/check-records" ] && grep -qF "/0000.log does not match the log field of its record 0001.pass.json (sha256 and length)" "$T/plan" \
+  && grep -qF "  left out: state/check-records/check-record-1/ (the whole ledger of qargi gate, " "$T/plan" \
+  && ok "crafted (L3): a log that differs from its record's log field leaves the whole ledger out" || no "L3 changed log: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+fresh_seat l3log2; copy_bundle; add_entry "records/$LDIR/0001.log" checks "state/$LDIR/0001.log" 'no record names this log'; rehash "$T/cb"
+CHECK_RECORD_TRUST=$T/trust imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$S_/s/check-records" ] && grep -qF "/0001.log is named by the log field of no record (a record 0002 would)" "$T/plan" \
+  && ok "crafted (L3): a log no record names leaves the whole ledger out" || no "L3 stray log: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 # M2: the trust set of a key's base commit counts only when this repository held the commit before the bundle was fetched (a ref the bundle does
 # not name reaches it); a base commit the bundle brought is never trusted, even once the bundle's ref is here
 gate_ledger() { # COMMIT LEDGER: a passing run of qargi gate of COMMIT, signed with the conformance suite's key, into LEDGER

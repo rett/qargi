@@ -172,7 +172,8 @@ Before anything is written, the plan checks:
   directory (`lib/check_record.py` `verify_keydir`: its form, its chain, the profile and env it names and its signature) against
   `CHECK_RECORD_TRUST`, else the `.check-record/` of the record key's base commit, which counts only when this repository held it before the
   bundle was fetched: a ref the bundle does not name reaches it (a commit the bundle brought is never trusted, even once the bundle's ref is
-  here); then the chain of the whole ledger and its `HEAD` pass the gate's audit. The plan names each record (`ledger record ...`). Otherwise
+  here); each log `NNNN.log` is the one the `log` field of its key's record `NNNN+1` names, by sha256 and length (a log no record names is
+  no part of the ledger); then the chain of the whole ledger and its `HEAD` pass the gate's audit. The plan names each record (`ledger record ...`). Otherwise
   the whole ledger is left out with one line of the plan that says why and points at `qargi lead move-check` and [the gate](gate.md#the-ledger),
   whose own means move and verify a ledger. A file outside the layout of the ledger, and the lock of a key directory, are left out and named
   on their own;
