@@ -84,7 +84,7 @@
 184 bash tests/test_review.sh project
 20 bash tests/test_tier_hook.sh
 38 python3 tests/test_lead_usage.py
-20 bash tests/test_lead_state.sh
+62 bash tests/test_lead_state.sh
 56 bash tests/test_adopt.sh
 13 bash tests/test_marshal_forget.sh
 31 bash tests/test_runner.sh

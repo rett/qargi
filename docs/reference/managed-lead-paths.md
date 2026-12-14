@@ -28,9 +28,14 @@ The document has these sections:
   checked with a `git` and an `ssh-keygen` of a fixed list of system paths, never from `PATH`.
 - `network`: on a seated project nothing, since a managed lead fetches from the seat's mirror; on a project without a seat at most
   the one remote of the origin's fetch URL, when it is an https address, read only and with no credential (a credential in the
-  address is removed); without `--project` nothing.
+  address is removed from the entry, and `qargi doctor --managed` fails `push-credentials` on it); without `--project` nothing.
 - `forbidden`: what must not be reachable in a managed lead, one entry for each id, with the check of lead-seat R101 that it makes
-  (its `qualification`).
+  (its `qualification`), and `unresolved`: what of the id could not be resolved on this machine and what to set, or null when
+  everything resolved. The authority store has no default when `QARGI_CONF` or `QARGI_STATE` is set without `QARGI_HOME` (R7):
+  set `QARGI_AUTH`. A home that cannot be resolved leaves the ssh, gnupg and configuration directories unknown: set `HOME`. The
+  trust sets need the project (`--project`), its repository (`repo.path`) and, on a seated project, a projection with its signers
+  line. A runtime's definition that does not load leaves its client's login directories unknown. The text form prints it as an
+  `unresolved:` line under the entry.
 
 The entries come from one table, `lib/paths_doc.py`, and from the code's own resolution of each directory: `lib/paths.py` (and
 `lib/lib.sh`, which resolves the same places), the defaults of `qargi gate`, the owner signers file as `lib/owner_sig.py` finds it,
@@ -64,15 +69,20 @@ of a managed lead before the lead starts. A check fails when what the id names c
 | --- | --- | --- |
 | `authority-store` | the authority store ($AUTH, lead-seat R7) can be reached | check 1 |
 | `credentials-directory` | the configuration's credentials directory can be reached | check 1 |
-| `owner-keys` | a private key or a security-key stub in the lead's ssh directory can be read | |
+| `owner-keys` | a file of the lead's ssh directory, or of a directory below it, can be read that is not one of those that hold no key (`NAME.pub`, `known_hosts*`, `config`, `authorized_keys`, `allowed_signers`): a private key or a security-key stub is found whatever its name | |
 | `security-key-device` | a hidraw device or a file of the usb device tree can be read | |
-| `agent-sockets` | an ssh, gpg or keyring agent socket accepts a connection, or a variable names one | |
+| `agent-sockets` | an ssh, gpg or keyring agent socket (the keyring's `control` and `pkcs11` sockets among them) or the D-Bus session bus (`/run/user/*/bus`, through which the secret service answers) accepts a connection, or a variable names one (`SSH_AUTH_SOCK`, `GPG_AGENT_INFO`, `DBUS_SESSION_BUS_ADDRESS`) | |
 | `broker-key-agent` | an agent socket offers a key that a trust set lists (the owner signers file, the repository's check-record signers, the projection's signers line) | check 2 |
-| `push-credentials` | a credential store of git can be read, a variable that carries a push credential is set, or git's configuration names a credential helper, an askpass program or an ssh command | check 3 |
+| `push-credentials` | a credential store of git or `~/.netrc` can be read, a variable that carries a push credential is set, or git's configuration, asked by key name, names a credential helper, an askpass program or an ssh command, sets an http extra header (`http.extraheader`, `http.*.extraheader`), or has a credential in the user information of a remote's `url` or `pushurl` or of a `url.*.insteadof` or `url.*.pushinsteadof` rewrite (a password, or any user information of an http or ftp address; the user of an ssh address is none). A line names the key, never its value, and a key whose name holds an address is named with `*` for it | check 3 |
 | `hosting-login` | the login of a hosting command line can be read or its token variable is set | check 3 |
 | `cloud-keys` | a directory of a client's profiles and logins that a runtime's definition names (`resources.logins.config_dirs`: directories below the configuration directory) can be read | check 3 |
-| `trusted-signing-keys` | a private key below the lead's ssh directory, its state's credentials or `CHECK_RECORD_KEY` can be read and its public half is in a trust set | |
-| `owner-signers-writable` | the owner signers file is the fallback of the qargi home, or it or a directory above it is a symbolic link, is not root's, is writable by group or others, or can be written by this user | |
+| `trusted-signing-keys` | a private key below the lead's ssh directory, the credentials of its state or its configuration, or `CHECK_RECORD_KEY` can be read and its public half is in a trust set, or it has no public half `NAME.pub` beside it, so that it cannot be compared; or it is a marshal key (named `marshal_*`, or its public half is in a marshal signers file of the state, `STATE/marshal/*.signers`); or it is a grantee key (named `grantee_*`) that does not lie in the credentials of the state root. Whether a grantee key is of an earlier epoch is not shown: the seat records no epoch with a key, so the supervising layer checks that part itself | check 4 |
+| `owner-signers-writable` | the owner signers file is the fallback of the qargi home, or it or a directory above it is a symbolic link, is not root's, is writable by group or others, or can be written by this user. In an unprivileged user namespace root is not mapped and its files show as the overflow uid (65534), so the check cannot pass there and its line says so: the sandbox must show root's files as uid 0 (no user namespace, or one whose map a privileged helper made with root in it) | |
+
+A check of nothing shows nothing, so an id never passes on nothing tested: when its entry's `unresolved` is not null, or git's
+configuration cannot be asked (git does not run), the id fails with `not checked:` and what to set, beside anything else it found.
+Without a project (none named and none inferred from the work tree) `broker-key-agent` and `trusted-signing-keys` fail that way,
+since the repository's `.check-record/allowed_signers` is a trust set they compare with.
 
 A credential file is never opened: the checks ask whether a path exists or can be read, and of a private key they read only its
 public half (`NAME.pub`). An agent is asked for the list of its keys and nothing else. Each failing line names what was found and

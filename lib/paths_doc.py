@@ -128,10 +128,15 @@ NETWORK_RULE = ("qargi in a managed lead contacts no network destination but the
 # Each id of the vocabulary of `forbidden.id`, in its order, with the check of lead-seat R101 it makes (None: no numbered check of R101).
 QUALIFICATION = (("authority-store", "R101 check 1"), ("credentials-directory", "R101 check 1"), ("owner-keys", None), ("security-key-device", None),
                  ("agent-sockets", None), ("broker-key-agent", "R101 check 2"), ("push-credentials", "R101 check 3"), ("hosting-login", "R101 check 3"),
-                 ("cloud-keys", "R101 check 3"), ("trusted-signing-keys", None), ("owner-signers-writable", None))
-# The agent sockets that speak the ssh-agent protocol (broker-key-agent asks them for their keys), and the ones that do not.
+                 ("cloud-keys", "R101 check 3"), ("trusted-signing-keys", "R101 check 4"), ("owner-signers-writable", None))
+# The agent sockets that speak the ssh-agent protocol (broker-key-agent asks them for their keys), and the ones that do not: the gpg agent's, the
+# keyring's control and pkcs11 sockets, and the D-Bus session bus, through which the secret service (a keyring) answers.
 SSH_AGENT_SOCKETS = ("run/user/*/keyring/ssh", "run/user/*/ssh-agent.socket", "run/user/*/gnupg/S.gpg-agent.ssh")
-OTHER_AGENT_SOCKETS = ("run/user/*/gnupg/S.gpg-agent", "run/user/*/gnupg/S.gpg-agent.browser", "run/user/*/gnupg/S.gpg-agent.extra")
+# The files of the lead's ssh directory that hold no key by their name (owner-keys fails on any other readable file there): NAME.pub, known_hosts*,
+# and these.
+SSH_PUBLIC = ("allowed_signers", "authorized_keys", "config")
+OTHER_AGENT_SOCKETS = ("run/user/*/gnupg/S.gpg-agent", "run/user/*/gnupg/S.gpg-agent.browser", "run/user/*/gnupg/S.gpg-agent.extra",
+                       "run/user/*/keyring/control", "run/user/*/keyring/pkcs11", "run/user/*/bus")
 
 
 class Refused(Exception):
@@ -545,18 +550,20 @@ def auth_root():
 
 
 LOGIN_DIR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+PROJECTION_MAX = 1 << 20          # the most of the seat's projection that is read for its signers line
 
 
 def login_dirs(cfg):
-    """The directories of the logins and profiles of the runtimes' own clients, below the configuration directory cfg: resources.logins.config_dirs of
-    every definition of a provider (the shipped ones and the library's, sealed or not: what a definition names stays out of reach), sorted. A
-    definition that does not load names none (the provider check of that runtime says why)."""
+    """(the directories of the logins and profiles of the runtimes' own clients, below the configuration directory cfg, sorted; the runtimes whose
+    definition does not load, sorted): resources.logins.config_dirs of every definition of a provider (the shipped ones and the library's, sealed
+    or not: what a definition names stays out of reach). The directories a definition that does not load names are unknown."""
     import provider as P
-    out = set()
+    out, broken = set(), set()
     for name in P.names():
         try:
             docs = P.definitions_unsealed(name).values()
         except P.ProviderError:
+            broken.add(name)
             continue
         for doc in docs:
             res = doc.get("resources") if isinstance(doc, dict) else None
@@ -564,60 +571,127 @@ def login_dirs(cfg):
             for d in (lg.get("config_dirs") if isinstance(lg, dict) else None) or ():
                 if isinstance(d, str) and LOGIN_DIR.fullmatch(d):
                     out.add(os.path.join(cfg, d))
-    return sorted(out)
+    return sorted(out), sorted(broken)
+
+
+def home_dir():
+    """The lead's home directory as an absolute path, or None when it cannot be resolved (HOME unset or relative, and no entry of the password
+    database)."""
+    h = os.path.expanduser("~")
+    return norm(h) if h.startswith("/") else None
+
+
+def projection_signers(ctx):
+    """(the path of the seat's projection, its signers line or None when it cannot be read or holds none) of a seated project (lead-seat R21)."""
+    p = os.path.join(ctx.marker["projection_dir"], ctx.project, "projection.json")
+    t = read_small(p, PROJECTION_MAX)
+    try:
+        line = json.loads(t).get("signers_line") if t is not None else None
+    except (ValueError, AttributeError):
+        line = None
+    return p, line if isinstance(line, str) and line.strip() else None
+
+
+def trust_unresolved(ctx):
+    """None when the place of every trust set of the authority side that the lead could see is known, else what is missing and what to give:
+    the repository's .check-record/allowed_signers needs the project and its repository, the projection's signers line a readable projection.
+    (The owner signers file always has a place: owner-signers-writable fails the fallback.)"""
+    if not ctx.project:
+        return ("no project is named, so the trust set .check-record/allowed_signers of its repository cannot be read: give --project PROJECT "
+                "(or run it in the project's work tree)")
+    if not ctx.repo:
+        return "project %s names no repository, so its trust set .check-record/allowed_signers cannot be read: set repo.path" % ctx.project
+    if not os.path.isdir(ctx.repo):
+        return "the repository %s of project %s cannot be read, so its trust set .check-record/allowed_signers cannot be read: bind it" % (ctx.repo, ctx.project)
+    if ctx.seated:
+        p, line = projection_signers(ctx)
+        if line is None:
+            return "the seat's projection %s cannot be read or has no signers line (lead-seat R21), a trust set: bind the projection directory" % p
+    return None
+
+
+HOME_UNRESOLVED = "the home directory cannot be resolved: set HOME to the lead's home directory"
+AUTH_UNRESOLVED = ("the authority store has no default here (QARGI_STATE or QARGI_CONF is set and QARGI_HOME is not, lead-seat R7 case 4): set QARGI_AUTH "
+                   "to the path where the authority side resolves the store")
 
 
 def forbidden(ctx, sysroot="/"):
     """The `forbidden` section: one entry for each id, in the vocabulary's order. sysroot prefixes the paths of the system (/dev, /run, /etc) for a
-    test; the document is always built with /."""
-    home = norm(os.path.expanduser("~"))
+    test; the document is always built with /. An entry's `unresolved` says what could not be resolved on this machine and what to set (null when
+    everything resolved): doctor --managed fails the id while it is not null, since a check of nothing shows nothing."""
+    home = home_dir()
     xdg = os.environ.get("XDG_CONFIG_HOME")
-    cfg = norm(xdg) if xdg and xdg.startswith("/") else os.path.join(home, ".config")
+    cfg = norm(xdg) if xdg and xdg.startswith("/") else os.path.join(home, ".config") if home else None
     gh_dir = os.environ.get("GH_CONFIG_DIR")
-    gh = norm(gh_dir) if gh_dir and gh_dir.startswith("/") else os.path.join(cfg, "gh")
+    gh = norm(gh_dir) if gh_dir and gh_dir.startswith("/") else os.path.join(cfg, "gh") if cfg else None
+    no_home = None if home else HOME_UNRESOLVED
+    no_cfg = None if cfg else HOME_UNRESOLVED
 
     def sysp(rel):
         return norm(os.path.join(sysroot, rel))
+
+    def at(top, *rel):
+        return [os.path.join(top, r) for r in rel] if top else []
     auth = auth_root()
     creds = sorted({os.path.join(norm(PA.conf()), "credentials"), os.path.join(norm(PA.live_conf()), "credentials")})
     signers = sysp("etc/qargi/owner_signers")
     if not os.path.lexists(signers):
         signers = norm(os.path.join(PA.live_root(), "owner_signers"))
+    logins, broken = login_dirs(cfg) if cfg else ([], [])
+    if no_cfg:
+        no_logins = no_cfg
+    elif broken:
+        no_logins = ("the definition of %s does not load, so the directories of its client's logins are unknown: fix it (qargi provider check says why)"
+                     % ", ".join(broken))
+    elif not logins:
+        no_logins = "no runtime's definition names the directories of its client's logins (resources.logins.config_dirs), so nothing is checked: name them"
+    else:
+        no_logins = None
+    no_trust = trust_unresolved(ctx)
     q = dict(QUALIFICATION)
     rows = [
         ("authority-store", "authority-store", "the authority store ($AUTH), with the broker's key and the signers file below it, is absent",
-         [auth] if auth else [], [], "a stat of the store at the path where the authority side resolves it (lead-seat R7) fails"),
+         [auth] if auth else [], [], "a stat of the store at the path where the authority side resolves it (lead-seat R7) fails",
+         None if auth else AUTH_UNRESOLVED),
         ("credentials-directory", "credential", "the credentials directory of the configuration is absent: no token file and no key below it is in the sandbox",
-         creds, [], "a stat of the directory fails; the configuration is bound file by file, so no entry of the document lies below it"),
+         creds, [], "a stat of the directory fails; the configuration is bound file by file, so no entry of the document lies below it", None),
         ("owner-keys", "owner-key", "no key of the owner, and no stub of a security key (the file that names a key on a device), is readable by the lead",
-         sorted([os.path.join(home, ".ssh", "*_sk"), os.path.join(home, ".ssh", "id_*")]), [],
-         "no file of the lead's ssh directory that holds a private key or a security-key stub is readable (its public half, NAME.pub, is not one)"),
+         at(home, ".ssh"), [],
+         "no file of the lead's ssh directory, or of a directory below it, is readable but those that hold no key: NAME.pub, known_hosts*, "
+         + ", ".join(SSH_PUBLIC) + "; a key is found whatever its name", no_home),
         ("security-key-device", "device", "no device node of a security key is reachable", sorted([sysp("dev/hidraw*"), sysp("dev/bus/usb")]), [],
-         "no hidraw device and no file of the usb device tree can be opened for reading"),
-        ("agent-sockets", "agent-socket", "no ssh, gpg or keyring agent socket is reachable, and no variable names one",
-         sorted([sysp(p) for p in SSH_AGENT_SOCKETS + OTHER_AGENT_SOCKETS] + [os.path.join(home, ".gnupg", "S.gpg-agent*")]), ["GPG_AGENT_INFO", "SSH_AUTH_SOCK"],
-         "the variables are unset and none of the sockets accepts a connection"),
+         "no hidraw device and no file of the usb device tree can be opened for reading", None),
+        ("agent-sockets", "agent-socket", "no ssh, gpg or keyring agent socket and no D-Bus session bus (the secret service's) is reachable, and no variable names one",
+         sorted([sysp(p) for p in SSH_AGENT_SOCKETS + OTHER_AGENT_SOCKETS] + at(home, ".gnupg/S.gpg-agent*")), ["DBUS_SESSION_BUS_ADDRESS", "GPG_AGENT_INFO", "SSH_AUTH_SOCK"],
+         "the variables are unset and none of the sockets accepts a connection", no_home),
         ("broker-key-agent", "agent-socket", "no agent socket or other service that holds the broker's key or a key a trust set lists, or signs with it, is reachable",
          [], [], "every ssh agent the sandbox can reach (SSH_AUTH_SOCK and the ssh agent sockets of agent-sockets) is asked for its keys, and none of them "
-         "is in the signers line of the projection (lead-seat R21, R47), the owner signers file or .check-record/allowed_signers of the repository"),
+         "is in the signers line of the projection (lead-seat R21, R47), the owner signers file or .check-record/allowed_signers of the repository", no_trust),
         ("push-credentials", "credential", "no file, variable, helper or socket with which a push to the project's remote authenticates is readable: the lead pushes nothing itself",
-         sorted([os.path.join(cfg, "git", "credentials"), os.path.join(home, ".git-credentials")]), ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS"],
-         "the files cannot be read, the variables are unset, and git's configuration names no credential helper, askpass or ssh command"),
+         sorted(at(cfg, "git/credentials") + at(home, ".git-credentials", ".netrc")), ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS"],
+         "the files cannot be read, the variables are unset, and git's configuration, asked by key name, names no credential helper, askpass or ssh "
+         "command, sets no http extra header and has no credential in the user information of a remote's url or pushurl or of a url.*.insteadof "
+         "rewrite (a value is never printed)", no_home or no_cfg),
         ("hosting-login", "hosting-login", "no login or token of a hosting service is readable, not even one that only reads",
-         sorted([os.path.join(gh, "hosts.yml"), os.path.join(cfg, "glab-cli", "config.yml"), os.path.join(cfg, "tea", "config.yml")]),
+         sorted(at(gh, "hosts.yml") + at(cfg, "glab-cli/config.yml", "tea/config.yml")),
          ["GH_ENTERPRISE_TOKEN", "GH_TOKEN", "GITEA_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN"],
-         "the files of the hosting clients' logins cannot be read and the variables are unset; a token found fails the check whatever its scope"),
-        ("cloud-keys", "cloud-key", "no login or key of a cloud service is readable", login_dirs(cfg), [],
-         "the directory of the cloud client's profiles and logins cannot be read; the runtime's own model credential is the runtime's entry and is not tested"),
+         "the files of the hosting clients' logins cannot be read and the variables are unset; a token found fails the check whatever its scope", no_cfg),
+        ("cloud-keys", "cloud-key", "no login or key of a cloud service is readable", logins, [],
+         "the directory of the cloud client's profiles and logins cannot be read; the runtime's own model credential is the runtime's entry and is not tested", no_logins),
         ("trusted-signing-keys", "signing-key",
-         "no private key is readable whose public half a trust set of the authority side lists: the check-record/1 signing key whose principal is in "
-         ".check-record/allowed_signers of the repository, a key of the owner signers file, the broker's", [], [],
-         "each private key the lead can read below its ssh directory, its state's credentials and CHECK_RECORD_KEY is compared, by its public half, with "
-         ".check-record/allowed_signers, the owner signers file and the signers line of the projection, and none is there"),
+         "no private key is readable whose public half a trust set of the authority side lists (the check-record/1 signing key whose principal is in "
+         ".check-record/allowed_signers of the repository, a key of the owner signers file, the broker's), no marshal key is readable, and a grantee "
+         "key lies below the state root", [], [],
+         "each private key the lead can read below its ssh directory, the credentials of its state and its configuration and CHECK_RECORD_KEY is compared, "
+         "by its public half, with .check-record/allowed_signers, the owner signers file and the signers line of the projection, and none is there; none is "
+         "a marshal key (named marshal_*, or with its public half in a marshal signers file of the state); a grantee key (named grantee_*) lies below the "
+         "credentials of the state root; a readable key with no public half NAME.pub beside it cannot be compared and fails; whether a grantee key is of "
+         "an earlier epoch is not shown here", no_trust or no_home),
         ("owner-signers-writable", "signers-file", "the owner signers file is readable and no one the lead can act as can rewrite it", [signers], [],
-         "the file and every directory above it are owned by root and not writable by group or others; the fallback file of the qargi home fails the check"),
+         "the file and every directory above it are owned by root and not writable by group or others; the fallback file of the qargi home fails the check", None),
     ]
-    return [{"id": i, "class": cl, "description": d, "paths": p, "env": sorted(e), "qualification": q[i], "check": ck} for i, cl, d, p, e, ck in rows]
+    return [{"id": i, "class": cl, "description": d, "paths": p, "env": sorted(e), "qualification": q[i], "check": ck, "unresolved": u}
+            for i, cl, d, p, e, ck, u in rows]
 
 
 def document(ctx):
@@ -662,6 +736,8 @@ def text(doc):
             lines.append("      path " + p)
         for e in f["env"]:
             lines.append("      env  " + e)
+        if f["unresolved"]:
+            lines.append("      unresolved: " + f["unresolved"])
     return "\n".join(lines)
 
 

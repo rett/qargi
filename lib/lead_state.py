@@ -122,6 +122,8 @@ NOT_CARRIED = (
     ("state", "providers", "the verification records of the provider packs (verified.json): bound to the sealed hash of this machine; qargi provider check records them again"),
     ("state", "verify-env.json", "the approved declaration of verify.environment: the owner approves it again on the new seat"),
     ("state", "definitions", "the cloud definitions read on this machine"),
+    ("state", "sign-requests", "the open requests for the owner's signature made on the signing machine (qargi release sign-tag --request, release sign "
+     "--request): the signature is taken in on this seat (--signature FILE), or the request is made again on the new seat"),
     ("config", "roles", "the role definitions of this machine: the new seat's install provides them"),
     ("config", "methodologies", "the methodologies of this machine: the new seat's install provides them"),
     ("config", "profiles", "the profiles of this machine (qargi export carries them)"),
@@ -1935,17 +1937,38 @@ class Import:
 
     def clear_locks(self, target):
         """Removes the locks (and the directories) of a ledger directory this seat holds with locks only, which ledger_held counts as no ledger and
-        the rename of the staged ledger needs gone; anything else there is a conflict (a ledger that appeared meanwhile)."""
-        for d, dirs, names in os.walk(target, topdown=False, followlinks=False):
-            for n in names:
-                if n not in LEDGER_LOCKS:
-                    self.conflict(target)
-                os.unlink(os.path.join(d, n))
-            for n in dirs:
-                try:
-                    os.rmdir(os.path.join(d, n))
-                except OSError:
-                    self.conflict(target)
+        the rename of the staged ledger needs gone; anything else there is a conflict (a ledger that appeared meanwhile). Each lock is taken first,
+        an exclusive flock that does not wait (the gate holds append.lock and a key directory's lock while it runs, and a reader holds a shared
+        one): a lock held by another is a conflict, and nothing is removed until every lock is held here."""
+        held = []
+        try:
+            for d, _, names in os.walk(target, followlinks=False):
+                for n in names:
+                    p = os.path.join(d, n)
+                    if n not in LEDGER_LOCKS:
+                        self.conflict(target)
+                    try:
+                        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+                    except OSError:
+                        self.conflict(target)
+                    held.append(fd)
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        self.conflict(target)
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except OSError:
+                        self.conflict(p)
+            for d, dirs, names in os.walk(target, topdown=False, followlinks=False):
+                for n in names:
+                    os.unlink(os.path.join(d, n))
+                for n in dirs:
+                    try:
+                        os.rmdir(os.path.join(d, n))
+                    except OSError:
+                        self.conflict(target)
+        finally:
+            for fd in held:
+                os.close(fd)
 
     def ledger_trusted_base(self, base):
         """True when a ref of this repository that the bundle does not name (and none of the import's fetch namespace) reaches the commit BASE: a
@@ -2770,6 +2793,21 @@ def move_check(a):
         if isinstance(rec, dict) and rec.get("schema") == 2 and rec.get("state") in HELD:
             lost.append({"kind": "release", "what": "the %s %s is %s" % (m.group(1), clean(m.group(2)), rec["state"]),
                          "next": "finish it first: qargi release finish %s%s" % (clean(m.group(2)), " --hotfix" if m.group(1) == "hotfix" else "")})
+    d = os.path.join(a.state, "sign-requests")
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        m = re.fullmatch(r"%s-(.+)-(tag|files)" % re.escape(a.project), n)
+        if not m or not os.path.isdir(os.path.join(d, n)):
+            continue
+        ver = clean(m.group(1))
+        hotfix = " --hotfix" if os.path.lexists(os.path.join(a.state, "finish-intent", "%s-hotfix-%s.json" % (a.project, m.group(1)))) else ""
+        if m.group(2) == "tag":
+            lost.append({"kind": "release", "what": "the request for the owner's signature of the tag of %s is open (state/sign-requests/%s): its signature is taken in on "
+                                                    "this seat only" % (ver, clean(n)),
+                         "next": "take the signature in first: qargi release sign-tag %s%s --signature FILE" % (ver, hotfix)})
+        else:
+            lost.append({"kind": "release", "what": "the request for the owner's signature of the release files of %s is open (state/sign-requests/%s): its signature is "
+                                                    "taken in on this seat only" % (ver, clean(n)),
+                         "next": "take the signature in first: qargi release sign %s --signature FILE" % ver})
     d = os.path.join(a.state, "release")
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         m = re.fullmatch(r"%s-(.+)\.cut\.json" % re.escape(a.project), n)

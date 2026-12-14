@@ -3,7 +3,8 @@
 A lead that moves to another seat (another machine, another qargi home, or the sandbox of a managed lead) takes its work with it as one
 bundle, `qargi.lead-state/1`, and the new seat takes it in step by step, under a plan the owner approves. Three verbs do it; all three print
 one JSON object with `--json`. All three are the lead's: the guard refuses `lead state export` and `lead state import` to a member
-(`member-lead-verb`) and leaves it `lead move-check`, which only reads.
+(`member-lead-verb`), and `qargi lead` or `lib/lead.sh` through `xargs` with no verb on the line, whose verb would come from the input;
+it leaves a member `lead move-check`, which only reads.
 
 | Verb | Does | Writes |
 | --- | --- | --- |
@@ -22,7 +23,7 @@ one JSON object with `--json`. All three are the lead's: the guard refuses `lead
 | `run` | a local run that is open or not verified (prepared, verified and not applied, applied and not merged) |
 | `merge` | a merge in conflict |
 | `suite` | a whole-suite run in progress |
-| `release` | a release or hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`, or an approved cut with steps not done: its approval stays on this seat |
+| `release` | a release or hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`, or an approved cut with steps not done: its approval stays on this seat; or an open request for the owner's signature, `STATE/sign-requests/PROJECT-VERSION-tag/` (next: `qargi release sign-tag VERSION --signature FILE`, with `--hotfix` for a hotfix) or `PROJECT-VERSION-files/` (next: `qargi release sign VERSION --signature FILE`): its signature is taken in on this seat only |
 | `dirty` | uncommitted changes in a work tree of the repository |
 | `stash` | a stash |
 | `tag` | a tag the project's remote does not hold at that commit |
@@ -33,7 +34,7 @@ one JSON object with `--json`. All three are the lead's: the guard refuses `lead
 
 It exits 0 when nothing would be lost. Either way it then lists what a bundle never carries although it is the seat's state (`left_out`):
 the ref journal, the suite queue, the capability, research and provider verification records, the approved `verify.environment`
-declaration, the marshal's fetch stamp, the saved copies of runs, the scrub marks, the roles, methodologies and profiles of the machine,
+declaration, the open requests for the owner's signature (`state/sign-requests`), the marshal's fetch stamp, the saved copies of runs, the scrub marks, the roles, methodologies and profiles of the machine,
 the secret-scan allowlists and the check-record trust set, the instance and agent registries. The new seat makes its own, or the owner
 copies one by hand. It lists too, each by its path, a log of the gate's ledger that no record names (`NNNN.log` of a run that is still going or
 was killed, or of an aborted or interrupted run: only the record `NNNN+1` of its run could name it): an export leaves it out and names it, so one
@@ -177,8 +178,9 @@ Before anything is written, the plan checks:
   lead and lease (`lead` null, no `renewed_at`): an import never makes this seat the lead of a feature;
 - the ledger of `qargi gate` comes in whole or not at all, since it is one chain under its `HEAD` and a part of it stops the gate: its
   records, their `.sig`, the logs and `HEAD` are written as one directory (staged beside it and renamed into place, so no partial ledger can
-  result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or one that holds no file but locks (`lock`, `append.lock`), which the import removes before it renames
-  the ledger into place, and no `GATE_LEDGER` elsewhere) and the
+  result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or one that holds no file but locks (`lock`, `append.lock`), which the import takes, each with an exclusive
+  flock that does not wait, and removes before it renames the ledger into place: a lock that another process holds, a gate run say, is a
+  conflict (`lead-state-conflict`) and nothing is removed, and no `GATE_LEDGER` elsewhere) and the
   whole ledger verifies: every key directory holds only records, signatures and logs, and every record verifies as the gate verifies a key
   directory (`lib/check_record.py` `verify_keydir`: its form, its chain, the profile and env it names and its signature) against
   `CHECK_RECORD_TRUST`, else the `.check-record/` of the record key's base commit, which counts only when this repository held it before the

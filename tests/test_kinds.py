@@ -208,7 +208,8 @@ FORBIDDEN = [
      "check": "no hidraw device and no usb device tree can be opened for reading"},
     {"id": "agent-sockets", "class": "agent-socket", "description": "no ssh, gpg or keyring agent socket is reachable, and no variable names one",
      # hermetic: allow tmp (data of the example document: the places an agent socket lives; nothing is opened)
-     "paths": ["/run/user/*/gnupg/S.gpg-agent*", "/run/user/*/keyring/ssh", "/run/user/*/ssh-agent.socket"], "env": ["GPG_AGENT_INFO", "SSH_AUTH_SOCK"], "qualification": None,
+     "paths": ["/run/user/*/bus", "/run/user/*/gnupg/S.gpg-agent*", "/run/user/*/keyring/control", "/run/user/*/keyring/pkcs11", "/run/user/*/keyring/ssh", "/run/user/*/ssh-agent.socket"],
+     "env": ["DBUS_SESSION_BUS_ADDRESS", "GPG_AGENT_INFO", "SSH_AUTH_SOCK"], "qualification": None,
      "check": "the variables are unset and none of the sockets accepts a connection"},
     {"id": "broker-key-agent", "class": "agent-socket", "description": "no agent socket or other service that holds the broker's key or signs with it is reachable, and no variable or file names one",
      "paths": [], "env": ["SSH_AUTH_SOCK"], "qualification": "R101 check 2",
@@ -223,17 +224,19 @@ FORBIDDEN = [
      "check": "the directory of the cloud client's profiles and logins cannot be read; the runtime's own model credential is the runtime's entry and is not tested"},
     {"id": "trusted-signing-keys", "class": "signing-key",
      "description": "no private key is readable whose public half a trust set of the authority side lists: the check-record/1 signing key whose principal is in .check-record/allowed_signers of the repository, a key of the owner signers file, the broker's",
-     "paths": [], "env": [], "qualification": None,
+     "paths": [], "env": [], "qualification": "R101 check 4",
      "check": "each private key the lead can read is compared with the principals of .check-record/allowed_signers, the owner signers file and the signers line of the projection, and none is there"},
     {"id": "owner-signers-writable", "class": "signers-file", "description": "the owner signers file is readable and no one the lead can act as can rewrite it", "paths": ["/etc/qargi/owner_signers"], "env": [],
      "qualification": None,
      "check": "the file and every directory above it are owned by root and not writable by group or others; the fallback file of the qargi home fails the check"},
 ]
+for _f in FORBIDDEN:          # everything of the example resolved: no entry says what to set
+    _f["unresolved"] = None
 
 # Each id and the check of the qualification of lead-seat R101 it makes (null: no numbered check of R101).
 QUALIFICATION = {"authority-store": "R101 check 1", "credentials-directory": "R101 check 1", "owner-keys": None, "security-key-device": None, "agent-sockets": None,
                  "broker-key-agent": "R101 check 2", "push-credentials": "R101 check 3", "hosting-login": "R101 check 3", "cloud-keys": "R101 check 3",
-                 "trusted-signing-keys": None, "owner-signers-writable": None}
+                 "trusted-signing-keys": "R101 check 4", "owner-signers-writable": None}
 
 
 def example():
@@ -541,7 +544,7 @@ class Broken(unittest.TestCase):
             self.assertEqual(self.broken(lambda d: d["programs"][0].pop(key)), {"required-missing"}, key)
         for key in ("purpose", "host", "port", "protocol", "access", "repository", "address", "origin", "credential"):
             self.assertEqual(self.net(lambda d: d["network"][0].pop(key)), {"required-missing"}, key)
-        for key in ("id", "class", "description", "paths", "env", "qualification", "check"):
+        for key in ("id", "class", "description", "paths", "env", "qualification", "check", "unresolved"):
             self.assertEqual(self.broken(lambda d: d["forbidden"][0].pop(key)), {"required-missing"}, key)
         for key in ("name", "path", "source"):
             self.assertEqual(self.broken(lambda d: d["roots"][0].pop(key)), {"required-missing"}, key)
@@ -583,6 +586,8 @@ class Broken(unittest.TestCase):
         self.assertEqual(self.net(lambda d: d["network"][0].update(port=None)), {"null-not-allowed"})
         self.assertEqual(self.net(lambda d: d["network"][0].update(host=None)), {"null-not-allowed"})
         self.assertEqual(self.broken(lambda d: d["programs"][0].update(required=None)), {"null-not-allowed"})
+        self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(unresolved=["set QARGI_AUTH"])), {"type-wrong"})
+        self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(unresolved="set QARGI_AUTH")), set(), "a line that says what to set is valid")
         self.assertEqual(self.broken(lambda d: d.update(dev_run="no")), {"type-wrong"})
         self.assertEqual(self.broken(lambda d: d.update(seated="yes")), {"type-wrong"})
         self.assertEqual(self.broken(lambda d: d.update(seated=None)), {"null-not-allowed"})

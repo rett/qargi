@@ -67,8 +67,11 @@ directory is removed, nothing is changed on the host (the overlay probe's tempor
 qargi doctor --managed [PROJECT | --project PROJECT] [--json]: none of the checks above. It checks, inside the environment it runs in, that nothing
 of the forbidden list of a managed lead is reachable: the section `forbidden` of `qargi paths --json` (lib/paths_doc.py forbidden(), the one list),
 each id one check, `ok` or `fail`, a failure naming the check of lead-seat R101 it makes (the kind's `qualification`; a guard rail where it makes
-none). Exit 1 when any id fails, and the last line names each failing id. It never reads the content of a credential file: a file is tested for
-existence and readability, git's configuration is asked for the names of its helpers, and an ssh agent is asked for its public keys only. The trust
+none). An id whose places cannot be resolved here (the entry's `unresolved`: no default of $AUTH, no home, no project for the trust sets, a
+definition that does not load, git that does not run) fails with `not checked:` and what to set, never `ok` on nothing tested. Exit 1 when any id
+fails, and the last line names each failing id. It never reads the content of a credential file: a file is tested for
+existence and readability, git's configuration is asked by key name for what can carry a credential (its values are tested and never printed),
+and an ssh agent is asked for its public keys only. The trust
 sets it compares with are public: the signers line of the seat's projection, the owner signers file, .check-record/allowed_signers of the repository.
 Under --managed the setup creates nothing: when instances.json or agents.json of the configuration, or sessions.json of the state, is missing, the
 command refuses (exit 1) and names them, before any check, since a read-only bind of the configuration refuses the setup's write."""
@@ -855,14 +858,19 @@ def trust_blobs(ctx, signers):
         t = O._small_file(f)
         out += [(f, b) for b in O._keys_in_text(t or "")]
     if ctx.seated:
-        p = os.path.join(ctx.marker["projection_dir"], ctx.project, "projection.json")
-        t = O._small_file(p)
-        try:
-            line = json.loads(t).get("signers_line") if t else None
-        except (ValueError, AttributeError):
-            line = None
-        if isinstance(line, str):
+        import paths_doc as D
+        p, line = D.projection_signers(ctx)
+        if line:
             out += [(p + " (signers_line)", b) for b in O._keys_in_text(line)]
+    return out
+
+
+def marshal_blobs():
+    """[(source, key blob)] of the marshal's allowed signers files of the state (STATE/marshal/*.signers): the public halves of marshal keys."""
+    import owner_sig as O
+    out = []
+    for f in sorted(glob.glob(os.path.join(glob.escape(PA.state()), "marshal", "*.signers"))):
+        out += [(f, b) for b in O._keys_in_text(O._small_file(f) or "")]
     return out
 
 
@@ -870,11 +878,21 @@ def in_trust(blob, trust):
     return next((src for src, b in trust if b == blob), None)
 
 
+def ssh_public(name):
+    """True for a file of the ssh directory that holds no key by its name: NAME.pub, known_hosts*, paths_doc.SSH_PUBLIC."""
+    import paths_doc as D
+    return name.endswith(".pub") or name.startswith("known_hosts") or name in D.SSH_PUBLIC
+
+
 def private_keys(ctx):
-    """The private key files the lead can read that qargi knows of (its ssh directory, the credentials of its state, CHECK_RECORD_KEY), each
-    with its public half: [(private, public blob or None)]. Only NAME.pub is read; the private file is judged by its metadata."""
+    """The private key files the lead can read that qargi knows of (its ssh directory but the files that hold no key, the credentials of its state
+    and of its configuration, CHECK_RECORD_KEY), each with its public half: [(private, public blob or None)]. Only NAME.pub is read; the private
+    file is judged by its metadata."""
     import owner_sig as O
-    cands = glob.glob(os.path.join(glob.escape(os.path.expanduser("~")), ".ssh", "*")) + glob.glob(os.path.join(glob.escape(PA.state()), "credentials", "*"))
+    ssh = glob.glob(os.path.join(glob.escape(os.path.expanduser("~")), ".ssh", "*"))
+    cands = [p for p in ssh if not ssh_public(os.path.basename(p))] + glob.glob(os.path.join(glob.escape(PA.state()), "credentials", "*"))
+    for conf in {PA.conf(), PA.live_conf()}:
+        cands += glob.glob(os.path.join(glob.escape(conf), "credentials", "*"))
     if os.environ.get("CHECK_RECORD_KEY"):
         cands.append(os.environ["CHECK_RECORD_KEY"])
     out = []
@@ -886,11 +904,75 @@ def private_keys(ctx):
     return out
 
 
-def git_helpers(ctx):
-    """The names of the keys of git's configuration that name a credential helper, an askpass or an ssh command (never their values)."""
-    rc, out, _ = run(["git", "config", "--name-only", "--get-regexp", r"^(credential\..*helper|credential\.helper|core\.askpass|core\.sshcommand)$"],
-                     cwd=ctx.repo if ctx.repo and os.path.isdir(ctx.repo) else None)
-    return sorted({ln.strip() for ln in out.splitlines() if ln.strip()}) if rc == 0 else []
+# The keys of git's configuration that push-credentials asks for, by name: a credential helper, an askpass, an ssh command, an http extra header
+# (an Authorization header) and the addresses whose user information can hold a credential (a remote's url and pushurl, a url.*.insteadof rewrite).
+GIT_CRED_KEYS = (r"^(credential\.helper|credential\..*\.helper|core\.askpass|core\.sshcommand|http\.extraheader|http\..*\.extraheader"
+                 r"|remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$")
+URL_USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)@")
+
+
+def url_credential(url):
+    """True when the user information of an address holds a credential: a password (user:secret@), or any user information of an http(s) or
+    ftp(s) address, where a token is given as the user name. The user of an ssh address (git@host) is no credential."""
+    m = URL_USERINFO.match(url or "")
+    return bool(m) and (":" in m.group(2) or m.group(1).lower() in ("http", "https", "ftp", "ftps"))
+
+
+def git_credentials(ctx):
+    """What git's configuration holds that a push could authenticate with, one line each, naming the key and never a value (a key whose name
+    holds an address, url.ADDRESS.insteadof, http.ADDRESS.extraheader, credential.ADDRESS.helper, is named with * for it); None when git's
+    configuration cannot be asked (git does not run, or exits other than 0 or 1, the exit of no match). The values are read to test them only."""
+    rc, out, _ = run(["git", "config", "--null", "--get-regexp", GIT_CRED_KEYS], cwd=ctx.repo if ctx.repo and os.path.isdir(ctx.repo) else None)
+    if rc not in (0, 1):
+        return None
+    found = set()
+    for rec in out.split("\0"):
+        key, _, value = rec.partition("\n")
+        if not key:
+            continue
+        section, _, rest = key.partition(".")
+        sub, _, var = rest.rpartition(".")
+        section, var = section.lower(), var.lower()
+        named = "%s.*.%s" % (section, var) if sub else "%s.%s" % (section, var)
+        if section == "remote":
+            if url_credential(value):
+                found.add("a credential in remote.%s.%s" % (sub if re.fullmatch(r"[A-Za-z0-9._-]+", sub) else "*", var))
+        elif section == "url":
+            if url_credential(sub) or url_credential(value):
+                found.add("a credential in %s" % named)
+        elif section == "http":
+            found.add("git's configuration sets %s" % named)
+        else:
+            found.add("git's configuration names %s" % named)
+    return sorted(found)
+
+
+def ssh_files(top):
+    """The files below the ssh directory top (links followed to a regular file, directories walked, links to directories not followed) that this
+    process may read, but those that hold no key by their name (ssh_public): by metadata only, never opened."""
+    out = []
+    for d, _, names in os.walk(top):
+        for n in sorted(names):
+            p = os.path.join(d, n)
+            if ssh_public(n):
+                continue
+            if os.path.isfile(p) and readable(p):
+                out.append(p)
+    return sorted(out)
+
+
+def overflow_uid():
+    """The uid the kernel shows for an owner a user namespace does not map (/proc/sys/kernel/overflowuid, 65534 when it cannot be read)."""
+    try:
+        with open("/proc/sys/kernel/overflowuid") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return 65534
+
+
+UNMAPPED = ("; uid %d is the overflow uid, the owner a user namespace shows for a uid it does not map: in an unprivileged user namespace root's "
+            "files are never uid 0, so the check cannot pass there; the sandbox must show root's files as uid 0 (no user namespace, or one whose map "
+            "a privileged helper made with root in it)")
 
 
 def owner_signers_problem(path, sysroot, root_uid, fallback):
@@ -912,8 +994,9 @@ def owner_signers_problem(path, sysroot, root_uid, fallback):
         if stat.S_ISLNK(st.st_mode):
             return "%s is a symbolic link" % p
         if st.st_uid != root_uid or st.st_mode & 0o022:
-            return "%s is %s by uid %d with mode %03o: it must be root's and not writable by group or others" % (p, "a directory" if stat.S_ISDIR(st.st_mode) else "a file",
-                                                                                                                   st.st_uid, st.st_mode & 0o777)
+            hint = UNMAPPED % st.st_uid if st.st_uid != root_uid and st.st_uid == overflow_uid() else ""
+            return "%s is %s by uid %d with mode %03o: it must be root's and not writable by group or others%s" % (
+                p, "a directory" if stat.S_ISDIR(st.st_mode) else "a file", st.st_uid, st.st_mode & 0o777, hint)
     if os.geteuid() != root_uid and any(os.access(p, os.W_OK) for p in walk):
         return "this user can write %s" % next(p for p in walk if os.access(p, os.W_OK))
     return None
@@ -929,6 +1012,8 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
     fallback = not signers_entry.startswith(os.path.join(os.path.normpath(sysroot), "etc", "qargi") + os.sep)
     for f in entries:
         fid, found = f["id"], []
+        if f["unresolved"]:                    # a check of nothing shows nothing: it fails and says what to set
+            found.append("not checked: " + f["unresolved"])
         set_vars = [v for v in f["env"] if os.environ.get(v)]
         found += ["%s is set" % v for v in set_vars]
         if fid in ("authority-store", "credentials-directory"):
@@ -936,9 +1021,12 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         elif fid in ("push-credentials", "hosting-login", "cloud-keys"):
             found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if readable(p)]
             if fid == "push-credentials":
-                found += ["git's configuration names %s" % k for k in git_helpers(ctx)]
+                creds = git_credentials(ctx)
+                if creds is None:
+                    found.append("not checked: git's configuration cannot be asked (git does not run here): give the sandbox git")
+                found += creds or []
         elif fid == "owner-keys":
-            found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if not p.endswith(".pub") and os.path.isfile(p) and readable(p)]
+            found += ["%s can be read" % p for top in f["paths"] for p in ssh_files(top)]
         elif fid == "security-key-device":
             for pat in f["paths"]:
                 for p in expand(pat):
@@ -958,12 +1046,21 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
                     src = in_trust(blob, trust)
                     if src:
                         found.append("the agent %s offers a key that %s lists" % (sock, src))
-        elif fid == "trusted-signing-keys":
-            trust = trust_blobs(ctx, signers_entry)
+        elif fid == "trusted-signing-keys":         # R101 check 4
+            trust, marshal = trust_blobs(ctx, signers_entry), marshal_blobs()
+            grantee_top = os.path.join(os.path.normpath(PA.state()), "credentials")
             for key, blob in private_keys(ctx):
+                if blob is None:                     # a key that cannot be compared is never taken as one no trust set lists
+                    found.append("%s can be read and has no public half %s.pub to compare with the trust sets" % (key, os.path.basename(key)))
                 src = in_trust(blob, trust) if blob else None
                 if src:
                     found.append("%s can be read and its public half is in %s" % (key, src))
+                base = os.path.basename(key)
+                msrc = in_trust(blob, marshal) if blob else None
+                if base.startswith("marshal_") or msrc:
+                    found.append("%s can be read and is a marshal key%s" % (key, " (its public half is in %s)" % msrc if msrc else ""))
+                if base.startswith("grantee_") and os.path.dirname(os.path.normpath(key)) != grantee_top:
+                    found.append("%s can be read and is a grantee key outside the credentials of the state root (%s)" % (key, grantee_top))
         elif fid == "owner-signers-writable":
             why = owner_signers_problem(signers_entry, sysroot, root_uid, fallback)
             if why:
@@ -972,8 +1069,10 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         name = "managed:" + fid
         if found:
             shown = found[:FOUND_SHOWN] + (["and %d more" % (len(found) - FOUND_SHOWN)] if len(found) > FOUND_SHOWN else [])
-            out.append(dict(check(name, "fail", "; ".join(shown), ["fix: the supervising layer keeps it out of the lead's sandbox (%s); a lead does not fix it itself"
-                                                                   % (qual or "a guard rail of lead-seat R101")]), qualification=qual))
+            fix = ["fix: the supervising layer keeps it out of the lead's sandbox (%s); a lead does not fix it itself" % (qual or "a guard rail of lead-seat R101")]
+            if any(x.startswith("not checked: ") for x in found):
+                fix.append("fix: give what the words after 'not checked' name, so that the check is made: a check that cannot be made never passes")
+            out.append(dict(check(name, "fail", "; ".join(shown), fix), qualification=qual))
         else:
             out.append(dict(check(name, "ok", f["description"]), qualification=qual))
     return out

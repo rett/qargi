@@ -1336,7 +1336,7 @@ class Managed(unittest.TestCase):
     no real key, agent or ~/.ssh is touched."""
     IDS = ["authority-store", "credentials-directory", "owner-keys", "security-key-device", "agent-sockets", "broker-key-agent", "push-credentials",
            "hosting-login", "cloud-keys", "trusted-signing-keys", "owner-signers-writable"]
-    VARS = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN",
+    VARS = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN",
             "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN", "GITEA_TOKEN", "CHECK_RECORD_KEY", "QARGI_AUTH", "QARGI_CONF", "QARGI_STATE")
 
     def setUp(self):
@@ -1374,9 +1374,12 @@ class Managed(unittest.TestCase):
         import base64
         return base64.b64decode(line.split()[1])
 
-    def managed(self, *args):
-        """(exit, the checks by id, the text) of doctor --managed, in this process, against the scratch system root."""
+    def managed(self, *args, project="demo"):
+        """(exit, the checks by id, the text) of doctor --managed, in this process, against the scratch system root, for the project demo unless
+        another or none (project=None) is asked for."""
         import contextlib, io
+        if project and "--project" not in args:
+            args = ("--project", project) + args
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc = D.main(["--managed", "--json"] + list(args), sysroot=self.sys, root_uid=os.getuid())
@@ -1388,8 +1391,8 @@ class Managed(unittest.TestCase):
             D.main(["--managed"] + list(args), sysroot=self.sys, root_uid=os.getuid())
         return rc, {c["name"][len("managed:"):]: c for c in doc["checks"]}, buf.getvalue()
 
-    def failing(self, *args):
-        rc, checks, text = self.managed(*args)
+    def failing(self, *args, project="demo"):
+        rc, checks, text = self.managed(*args, project=project)
         bad = [i for i in self.IDS if checks[i]["status"] == "fail"]
         self.assertEqual(rc, 1 if bad else 0)
         if bad:
@@ -1402,9 +1405,51 @@ class Managed(unittest.TestCase):
         self.assertEqual({i: c["qualification"] for i, c in checks.items()},
                          {"authority-store": "R101 check 1", "credentials-directory": "R101 check 1", "owner-keys": None, "security-key-device": None, "agent-sockets": None,
                           "broker-key-agent": "R101 check 2", "push-credentials": "R101 check 3", "hosting-login": "R101 check 3", "cloud-keys": "R101 check 3",
-                          "trusted-signing-keys": None, "owner-signers-writable": None})
+                          "trusted-signing-keys": "R101 check 4", "owner-signers-writable": None})
         self.assertTrue(text.rstrip().endswith("managed: 0 of 11 checks fail"), text)
-        self.assertEqual(self.failing()[0], [], "without a project too")
+
+    def test_an_id_whose_places_cannot_be_resolved_fails_and_says_what_to_set(self):
+        """Never ok on nothing tested: an id whose places cannot be resolved here fails with 'not checked:' and what to set, whatever else it finds."""
+        bad, checks, text = self.failing(project=None)
+        self.assertEqual(bad, ["broker-key-agent", "trusted-signing-keys"], "without a project the repository's trust set is unknown")
+        for fid in bad:
+            self.assertIn("not checked: no project is named", checks[fid]["detail"])
+            self.assertIn("give --project PROJECT", checks[fid]["detail"])
+            self.assertIn("a check that cannot be made never passes", " ".join(checks[fid]["fix"]))
+        self.assertIn("fail  managed:broker-key-agent (R101 check 2): not checked: ", text)
+        # lead-seat R7 case 4: QARGI_CONF and QARGI_STATE without QARGI_HOME or QARGI_AUTH have no default for the authority store
+        del os.environ["QARGI_HOME"]
+        os.environ.update(QARGI_CONF=os.path.join(self.q, "config"), QARGI_STATE=os.path.join(self.q, "state"))
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["authority-store"])
+        self.assertIn("not checked: the authority store has no default here", checks["authority-store"]["detail"])
+        self.assertIn("set QARGI_AUTH", checks["authority-store"]["detail"])
+        os.environ["QARGI_AUTH"] = os.path.join(self.t, "auth")
+        self.assertEqual(self.failing()[0], [], "QARGI_AUTH names the store and it is absent")
+        # a home that cannot be resolved leaves every place below it unknown
+        os.environ.update(HOME="relative", XDG_CONFIG_HOME="relative")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["owner-keys", "agent-sockets", "push-credentials", "hosting-login", "cloud-keys", "trusted-signing-keys"])
+        for fid in bad:
+            self.assertIn("set HOME", checks[fid]["detail"], fid)
+
+    def test_a_definition_that_does_not_load_or_git_that_does_not_run_fails_its_id(self):
+        pack = os.path.join(self.q, "config", "packs", "providers", "brokenrt")
+        os.makedirs(pack)
+        with open(os.path.join(pack, "definition.json"), "w") as f:
+            f.write("{not json\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["cloud-keys"])
+        self.assertIn("not checked: the definition of brokenrt does not load", checks["cloud-keys"]["detail"])
+        shutil.rmtree(pack)
+        real = D.run
+
+        def no_git(argv, *a, **k):
+            return (None, "", "git not found") if argv[0] == "git" else real(argv, *a, **k)
+        with mock.patch.object(D, "run", no_git):
+            bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn("not checked: git's configuration cannot be asked", checks["push-credentials"]["detail"])
 
     def test_the_authority_store_and_the_credentials_directory_fail_when_they_can_be_reached(self):
         os.makedirs(self.q + "-authority")
@@ -1427,7 +1472,7 @@ class Managed(unittest.TestCase):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w") as f:
                     f.write("not a key\n")
-                self.assertEqual(self.failing()[0], ["owner-keys"])
+                self.assertEqual(self.failing()[0], ["owner-keys", "trusted-signing-keys"], "with no NAME.pub it cannot be compared either")
                 os.chmod(path, 0)
                 if not os.access(path, os.R_OK):              # root reads anything: the check is the access
                     self.assertEqual(self.failing()[0], [], "a stub that cannot be read is not reachable")
@@ -1435,6 +1480,26 @@ class Managed(unittest.TestCase):
         with open(os.path.join(self.home, ".ssh", "id_ed25519.pub"), "w") as f:
             f.write("ssh-ed25519 AAAA test\n")
         self.assertEqual(self.failing()[0], [], "a public half is no key")
+
+    def test_any_readable_file_of_the_ssh_directory_but_the_public_ones_fails_owner_keys(self):
+        """A key is found whatever its name, in the ssh directory or a directory below it; NAME.pub, known_hosts*, config, authorized_keys and
+        allowed_signers hold no key. Judged by metadata: nothing is opened."""
+        ssh = os.path.join(self.home, ".ssh")
+        os.makedirs(os.path.join(ssh, "keys"))
+        for name in ("known_hosts", "known_hosts.old", "config", "authorized_keys", "allowed_signers", "work.pub"):
+            with open(os.path.join(ssh, name), "w") as f:
+                f.write("public\n")
+        self.assertEqual(self.failing()[0], [], "the files that hold no key")
+        for rel in ("work_ed25519", os.path.join("keys", "deploy"), ".hidden"):
+            with self.subTest(rel=rel):
+                path = os.path.join(ssh, rel)
+                with open(path, "w") as f:
+                    f.write("not a key\n")
+                bad, checks, _ = self.failing()
+                self.assertIn("owner-keys", bad)
+                self.assertIn("%s can be read" % path, checks["owner-keys"]["detail"])
+                os.remove(path)
+        self.assertEqual(self.failing()[0], [])
 
     def test_a_security_key_device_fails(self):
         dev = os.path.join(self.sys, "dev")
@@ -1461,6 +1526,29 @@ class Managed(unittest.TestCase):
         bad, checks, _ = self.failing()
         self.assertEqual(bad, ["agent-sockets"])
         self.assertIn(sock + " accepts a connection", checks["agent-sockets"]["detail"])
+
+    def test_the_session_bus_and_the_keyrings_control_socket_fail_agent_sockets(self):
+        """The secret service answers on the D-Bus session bus, and the keyring has control and pkcs11 sockets: each is an agent socket."""
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nowhere"
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["agent-sockets"])
+        self.assertIn("DBUS_SESSION_BUS_ADDRESS is set", checks["agent-sockets"]["detail"])
+        del os.environ["DBUS_SESSION_BUS_ADDRESS"]
+        d = os.path.join(self.sys, "run", "user", "1000")
+        os.makedirs(os.path.join(d, "keyring"))
+        for rel in ("bus", os.path.join("keyring", "control"), os.path.join("keyring", "pkcs11")):
+            with self.subTest(rel=rel):
+                sock = os.path.join(d, rel)
+                if len(sock) > 100:
+                    self.skipTest("the scratch path is too long for a socket")
+                agent = FakeAgent(sock, [])
+                bad, checks, _ = self.failing()
+                agent.close()
+                self.assertEqual(bad, ["agent-sockets"])
+                self.assertIn(sock + " accepts a connection", checks["agent-sockets"]["detail"])
+                if os.path.lexists(sock):
+                    os.remove(sock)
+        self.assertEqual(self.failing()[0], [])
 
     def test_an_agent_that_offers_a_key_of_a_trust_set_fails_broker_key_agent(self):
         line = self.keypair(os.path.join(self.t, "k", "owner"))
@@ -1513,6 +1601,49 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["push-credentials"])
         self.assertIn("git's configuration names credential.helper", checks["push-credentials"]["detail"])
         self.assertNotIn("store", checks["push-credentials"]["detail"].replace("credential.helper", ""), "the helper's value is not printed")
+        subprocess.run(["git", "-C", self.repo, "config", "--unset", "credential.helper"], check=True)
+        netrc = os.path.join(self.home, ".netrc")
+        with open(netrc, "w") as f:
+            f.write("machine git.example.org\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn(netrc + " can be read", checks["push-credentials"]["detail"])
+        os.remove(netrc)
+
+    def test_a_credential_that_git_configuration_carries_fails_push_credentials_and_no_value_is_printed(self):
+        """git is asked by key name: the user information of a remote's url or pushurl or of a url.*.insteadof rewrite, and an http extra header.
+        The value, and an address in a key's name, are never printed. Every secret here is built, so that no literal of one is in the source."""
+        secret = "s" + "3" * 6 + "q"
+        host = "git.example.org"
+        cred_url = "https://" + "user" + ":" + secret + "@" + host + "/example/demo.git"
+        token_url = "https://" + secret + "@" + host + "/example/demo.git"
+        self.assertEqual(self.failing()[0], [])
+        subprocess.run(["git", "-C", self.repo, "remote", "add", "origin", "git@" + host + ":example/demo.git"], check=True)
+        self.assertEqual(self.failing()[0], [], "the user of an ssh address is no credential")
+        cases = (("remote.origin.url", cred_url, "a credential in remote.origin.url"),
+                 ("remote.origin.pushurl", token_url, "a credential in remote.origin.pushurl"),
+                 ("url." + cred_url + ".insteadOf", "https://" + host + "/", "a credential in url.*.insteadof"),
+                 ("url." + token_url + ".pushInsteadOf", "https://" + host + "/", "a credential in url.*.pushinsteadof"),
+                 ("http.extraHeader", "Authorization: " + "Basic " + secret, "git's configuration sets http.extraheader"),
+                 ("http." + cred_url + ".extraHeader", "Authorization: " + "Basic " + secret, "git's configuration sets http.*.extraheader"))
+        before = subprocess.run(["git", "-C", self.repo, "config", "--local", "--list"], capture_output=True, text=True).stdout
+        for key, value, said in cases:
+            with self.subTest(key=key):
+                if key.startswith("remote.origin."):
+                    subprocess.run(["git", "-C", self.repo, "config", key, value], check=True)
+                else:
+                    subprocess.run(["git", "-C", self.repo, "config", "--add", key, value], check=True)
+                bad, checks, text = self.failing()
+                self.assertEqual(bad, ["push-credentials"])
+                self.assertIn(said, checks["push-credentials"]["detail"])
+                self.assertNotIn(secret, text)
+                self.assertNotIn(secret, json.dumps(checks))
+                with open(os.path.join(self.repo, ".git", "config"), "w") as f:
+                    f.write("")
+                for line in before.splitlines():
+                    k, _, v = line.partition("=")
+                    subprocess.run(["git", "-C", self.repo, "config", "--add", k, v], check=True)
+        self.assertEqual(self.failing()[0], [])
 
     def test_a_hosting_login_fails_whatever_it_can_do(self):
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
@@ -1547,7 +1678,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], ["cloud-keys"])
 
     def test_a_readable_private_key_whose_public_half_a_trust_set_lists_fails(self):
-        key = os.path.join(self.home, ".ssh", "gate")
+        key = os.path.join(self.q, "state", "credentials", "gate")
         line = self.keypair(key)
         self.assertEqual(self.failing("--project", "demo")[0], [], "a key that no trust set lists is the lead's own business")
         os.makedirs(os.path.join(self.repo, ".check-record"))
@@ -1565,6 +1696,61 @@ class Managed(unittest.TestCase):
             f.write('qargi-owner namespaces="git" %s\n' % gline)
         self.assertEqual(self.failing("--project", "demo")[0], ["trusted-signing-keys"])
 
+    def test_a_readable_key_with_no_public_half_cannot_be_compared_and_fails(self):
+        """A private key with no NAME.pub beside it is never taken as one that no trust set lists: it is reported (the file is not opened). The
+        files of the ssh directory that hold no key (known_hosts*, config, authorized_keys, allowed_signers) are no keys."""
+        ssh = os.path.join(self.home, ".ssh")
+        os.makedirs(ssh)
+        for name in ("known_hosts", "known_hosts.old", "config", "authorized_keys", "allowed_signers"):
+            with open(os.path.join(ssh, name), "w") as f:
+                f.write("public\n")
+        self.assertEqual(self.failing()[0], [], "the files of the ssh directory that hold no key")
+        key = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")    # one string: a path is no secret to the scan
+        self.keypair(key)
+        self.assertEqual(self.failing()[0], [])
+        os.remove(key + ".pub")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and has no public half grantee_lead_ed25519.pub to compare with the trust sets" % key, checks["trusted-signing-keys"]["detail"])
+        os.chmod(key, 0)
+        if not os.access(key, os.R_OK):              # root reads anything: the check is the access
+            self.assertEqual(self.failing()[0], [], "a key that cannot be read is not reachable")
+
+    def test_a_marshal_key_or_a_grantee_key_outside_the_state_root_fails_trusted_signing_keys(self):
+        """R101 check 4 beside the trust sets: no marshal key can be read (named marshal_*, or with its public half in a marshal signers file of the
+        state), and a grantee key lies below the credentials of the state root."""
+        key = os.path.join(self.t, "keys/marshal_ed25519")
+        self.keypair(key)
+        os.environ["CHECK_RECORD_KEY"] = key
+        bad, checks, text = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and is a marshal key" % key, checks["trusted-signing-keys"]["detail"])
+        self.assertIn("fail  managed:trusted-signing-keys (R101 check 4): ", text)
+        # a key of another name whose public half a marshal signers file of the state lists is a marshal key too
+        other = os.path.join(self.t, "keys", "gate")
+        line = self.keypair(other)
+        os.environ["CHECK_RECORD_KEY"] = other
+        self.assertEqual(self.failing()[0], [], "a key no trust set lists")
+        os.makedirs(os.path.join(self.q, "state", "marshal"))
+        signers = os.path.join(self.q, "state", "marshal", "demo.signers")
+        with open(signers, "w") as f:
+            f.write("lead@example %s\n" % line)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and is a marshal key (its public half is in %s)" % (other, signers), checks["trusted-signing-keys"]["detail"])
+        del os.environ["CHECK_RECORD_KEY"]
+        # a grantee key: below the credentials of the state root it is allowed, anywhere else it fails
+        grantee = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")
+        self.keypair(grantee)
+        self.assertEqual(self.failing()[0], [])
+        moved = os.path.join(self.t, "keys/grantee_lead_ed25519")
+        os.rename(grantee, moved)
+        os.rename(grantee + ".pub", moved + ".pub")
+        os.environ["CHECK_RECORD_KEY"] = moved
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and is a grantee key outside the credentials of the state root" % moved, checks["trusted-signing-keys"]["detail"])
+
     def test_a_writable_or_fallback_owner_signers_file_fails(self):
         os.chmod(self.signers, 0o666)
         bad, checks, _ = self.failing()
@@ -1578,6 +1764,18 @@ class Managed(unittest.TestCase):
         bad, checks, _ = self.failing()
         self.assertEqual(bad, ["owner-signers-writable"])
         self.assertIn("fallback", checks["owner-signers-writable"]["detail"])
+
+    def test_root_files_an_unprivileged_user_namespace_shows_as_the_overflow_uid_say_so(self):
+        """In an unprivileged user namespace root's files are the overflow uid, never 0: the check cannot pass there, and its line says why."""
+        other = os.getuid() + 1
+        why = D.owner_signers_problem(self.signers, self.sys, other, False)
+        self.assertIn("it must be root's", why)
+        if os.getuid() != D.overflow_uid():
+            self.assertNotIn("overflow uid", why, "an owner that is not the overflow uid gets no hint")
+        with mock.patch.object(D, "overflow_uid", lambda: os.getuid()):
+            why = D.owner_signers_problem(self.signers, self.sys, other, False)
+        self.assertIn("uid %d is the overflow uid" % os.getuid(), why)
+        self.assertIn("the sandbox must show root's files as uid 0", why)
 
     def test_every_id_at_once_fails_and_the_last_line_names_each(self):
         os.makedirs(self.q + "-authority")
