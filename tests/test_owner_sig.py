@@ -912,7 +912,9 @@ class Keygen(Base):
 
 
 class Catalogue(unittest.TestCase):
-    """The codes of OwnerSigError are refusals of the catalogue: docs/reference/refusals.md lists them, and docs/reference/owner-signers.md points there."""
+    """The codes of OwnerSigError are refusals of the catalogue: docs/reference/refusals.md lists them, and docs/reference/owner-signers.md points there.
+    lib/release_sign.py raises OwnerSigError too, for the requests and the owner answer owner.signing (the first argument of each call): those codes
+    are of the same class, printed the same way."""
     CODE = re.compile(r"(?:sig|sign|signers|object|keygen|git)(?:-[a-z]+)+|owner-key(?:-unprotected)?")
 
     @classmethod
@@ -923,6 +925,10 @@ class Catalogue(unittest.TestCase):
         cls.listed = set(doc.split("Refusal codes (OwnerSigError.code):")[1].split())
         # every string constant of the module that has the shape of one of its codes (a code is passed to OwnerSigError, _object_error, _root_owned and _system_tool)
         cls.raised = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and cls.CODE.fullmatch(n.value)}
+        with open(os.path.join(LIB, "release_sign.py"), encoding="utf-8") as f:
+            calls = [n for n in ast.walk(ast.parse(f.read())) if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "OwnerSigError"]
+        cls.elsewhere = {c.args[0].value for c in calls if c.args and isinstance(c.args[0], ast.Constant)}
+        cls.elsewhere_calls = len(calls)
         with open(os.path.join(LIB, "refusals.json"), encoding="utf-8") as f:
             cls.catalogue = json.load(f)["codes"]
 
@@ -942,8 +948,20 @@ class Catalogue(unittest.TestCase):
                 # verb refuses it, not a member's guard, so it is not of class guard); every other one exits 1
                 self.assertEqual((e["class"], e["exit"]), ("owner-context", 2) if code == "sign-context" else ("owner-signature", 1))
 
+    def test_the_codes_of_release_sign_are_of_the_class_and_list_where_they_print(self):
+        self.assertTrue(self.elsewhere)
+        self.assertEqual(sorted(c for c in self.elsewhere if not self.CODE.fullmatch(c)), [], "a code of release_sign.py has the shape of one")
+        self.assertGreaterEqual(self.elsewhere_calls, len(self.elsewhere))
+        for code in sorted(self.elsewhere):
+            with self.subTest(code=code):
+                e = self.catalogue.get(code)
+                self.assertIsNotNone(e, "add it to lib/refusals.json (class owner-signature) and regenerate docs/reference/refusals.md")
+                self.assertEqual((e["class"], e["exit"], e["status"]), ("owner-signature", 1, "live"))
+                self.assertTrue(e.get("sites") and any("[%s]" % code in s["text"] for s in e["sites"]), "it lists where it prints")
+
     def test_the_class_holds_the_codes_of_the_module_and_no_other(self):
-        self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-signature"), sorted(self.raised - {"sign-context"}))
+        self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-signature"),
+                         sorted((self.raised | self.elsewhere) - {"sign-context"}))
         self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-context"), ["sign-context"])
 
 
