@@ -857,7 +857,22 @@ python3 -I "$ROOT/lib/merged.py" "$W" "$(sha develop)" --state "$T/s" --branch a
 jl "$W" refs/heads/agent/shared "$new" "$(sha develop)" ref:rewrite ''
 python3 -I "$ROOT/lib/merged.py" "$A" "$new" --state "$T/s" \
   && ok "main sees the rewrite from the linked worktree" || no "merged.py ignored the rewrite"
+
+# Without the checkout, Git cannot identify the repository for even a matching deletion.
+run=$(A=$W mkrun missing-worktree)
+jl "$W" refs/heads/agent/shared "$new" '' branch:prune '' '' strict || no "(setup) journal the deletion"
 git -C "$A" worktree remove "$W" || no "remove linked worktree"
+out=$(verify "$run"); rc=$?
+[ "$rc" = 2 ] && grep -qF "branch deleted: refs/heads/agent/shared (was $new) (not in the lead's ref journal)" <<<"$out" \
+  && ok "verify cannot explain a deletion when Git cannot resolve the checkout" || no "missing worktree: rc=$rc $out"
+
+run=$(fresh r-key)
+git -C "$A" branch agent/key develop
+jl "$A" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
+tamper '.repo |= rtrimstr("/.git")'
+refused "$run" "a move journaled under the old checkout path"
+jl "$T/solo" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
+refused "$run" "the same move journaled in an unrelated repository"
 
 ln -s "$T/origin.git" "$T/bare-link"
 jl "$T/bare-link" refs/heads/agent/shared "$old" "$new" feature:finish ''
