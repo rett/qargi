@@ -103,6 +103,33 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual(codes["import-url-form"]["fields"], {"verb": "verb", "part": "enum:scheme,userinfo,query,fragment,host,ref,commit"},
                          "the URL, which may hold a credential, is never a field")
 
+    LEAD_STATE = ("lead-state-member-run", "lead-state-out-invalid", "lead-state-unportable", "lead-state-manifest-invalid", "lead-state-project-mismatch",
+                  "lead-state-digest-mismatch", "lead-state-entry-refused", "lead-state-conflict", "lead-state-bundle-invalid")
+
+    def test_the_codes_of_the_lead_state_bundle_are_live_raised_by_lib_lead_state_and_name_a_path_only_as_a_digest(self):
+        codes = real()["codes"]
+        self.assertEqual(sorted(c for c, e in codes.items() if e["class"] == "lead-state"), sorted(self.LEAD_STATE), "the class holds these codes and no other")
+        with open(os.path.join(LIB, "lead_state.py"), encoding="utf-8") as f:
+            src = f.read()
+        for code in self.LEAD_STATE:
+            with self.subTest(code=code):
+                e = codes[code]
+                self.assertEqual((e["class"], e["exit"], e["status"]), ("lead-state", 1, "live"))
+                self.assertIn('refusal.refuse("%s"' % code, src, "lib/lead_state.py raises it")
+                self.assertEqual(e["fields"].get("verb"), "verb")
+        # the conflict names the path it would not write over; the path is lead-chosen, so detail holds its digest and the message the path
+        text, rc = R.render(real(), "lead-state-conflict", [("verb", "lead state import"), ("path", "/seat/conf/projects/app.json")])
+        self.assertEqual(rc, 1)
+        self.assertIn("qargi: refused [lead-state-conflict] lead state import: /seat/conf/projects/app.json is there and differs", text)
+        line = json.loads(text.splitlines()[0][len("qargi-refusal/1 "):])
+        self.assertEqual(line["detail"], "path=" + R.digest("/seat/conf/projects/app.json"))
+        text, rc = R.render(real(), "lead-state-entry-refused", [("verb", "lead state import"), ("path", "records/x"), ("why", "unlisted")])
+        self.assertIn("records/x is refused (unlisted)", text)
+        self.assertEqual(codes["lead-state-entry-refused"]["fields"]["why"], "enum:path,outside-class,link,not-a-file,unlisted,ref,not-json")
+        self.assertEqual(codes["lead-state-out-invalid"]["fields"]["why"], "enum:link,not-a-directory,not-empty,no-parent,not-writable,inside-qargi,inside-repository")
+        with self.assertRaises(R.Defect):
+            R.render(real(), "lead-state-bundle-invalid", [("why", "overwrite")])
+
     def test_it_holds_the_six_codes_of_the_marshal_federation_as_live_codes_of_the_marshal_class(self):
         codes = real()["codes"]
         six = ("marshal-instance-invalid", "marshal-instance-moved", "marshal-switch-old", "marshal-remote-absent", "marshal-key-old",

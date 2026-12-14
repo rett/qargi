@@ -22,7 +22,7 @@ VERB_KINDS = ("qargi-discover-search", "qargi-discover-entry", "qargi-discover-r
 MEDIA_KINDS = ("qargi-medium-check", "qargi-medium-judge")      # drafts of the media feature: the --json of medium check and the record of medium judge-record
 ARTIFACT_KINDS = ("qargi-artifact-pointer", "qargi-artifact-check")      # drafts of the media feature: the pointer artifact check reads and its --json
 RENDER_KINDS = ("qargi-render-production",)      # a draft of the media feature: the production record render fetch writes beside a pointer
-MANAGED_KINDS = ("qargi-paths",)      # a draft of the managed lead: what qargi reads, writes and executes for one project, as `qargi paths --json` will print it
+MANAGED_KINDS = ("qargi-paths", "qargi-lead-state")      # drafts of the managed lead: what qargi reads, writes and executes for one project (`qargi paths --json`), and the manifest of a bundle of the lead's state (`qargi lead state export|import`)
 MAX_NEST = J.MAX_DEPTH
 RULE_NAMES = list(J.RULES)
 DOC_RULES = RULE_NAMES[:RULE_NAMES.index("registry-not-object")]
@@ -555,7 +555,8 @@ class RegistryFormat(Tmp):
         self.assertEqual(list(r["writes"].values()), ["emitter"])
         self.assertEqual(J.WRITE_TARGETS and list(J.WRITE_TARGETS), ["marshal-record", "refs-cache", "observation-cache", "acceptance-marks", "audit-log", "named-file",
                                                                        "handoff-stamp", "qargi-setup", "temp-file", "capability-record", "noticed-events",
-                                                                       "research-cache", "judge-log", "artifact-store", "render-gate", "render-files"])
+                                                                       "research-cache", "judge-log", "artifact-store", "render-gate", "render-files", "lead-state-bundle",
+                                                                       "lead-state-import"])
 
     def test_every_form_of_every_file_has_an_entry_and_nothing_else_has(self):
         for kind in J.kind_names():

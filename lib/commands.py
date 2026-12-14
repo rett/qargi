@@ -2670,7 +2670,7 @@ COMMANDS = {
                  "compact of the session is safe now and what to re-read after it. Only the lead ever pushes, never a member. With a grant it creates agent/* "
                  "branches and opens pull requests; every merge is asked of you, and it cannot publish releases. grant and revoke are interactive: "
                  "each step prints its plan and asks you at the terminal, and your answer is the recorded approval. Where the session cannot answer a prompt, the person runs them at their own terminal (qargi provider notes commands says how the lead's runtime does it)."),
-        "scripts": ["lead.sh", "lead_usage.py"],
+        "scripts": ["lead.sh", "lead_usage.py", "lead_state.py"],
         "verbs": {
             "usage": verb("How much of this session's context is in use: tokens of the last turn, percent of a known window, transcript size", [],
                           [PROJECT_OPT, opt("--session", "read the transcript of this session id, looked for among the transcripts of the current directory, the top of its work tree and the repository, in that order (default: the session QARGI_LEAD names; only when QARGI_LEAD is unset or empty, the newest transcript of the first of those that has one; a set id with none gives context: unknown)", "ID"),
@@ -2700,6 +2700,31 @@ COMMANDS = {
                                         "\"lead: 50%, 100k tokens of context; compact is safe now: compact the session\", or that a compact is not safe yet, with the first reason; while the window is only assumed that line names the "
                                         "tokens and says the window is unknown, with no word of compacting."),
                                   examples=["qargi lead compact-check --advise"]),
+            "migrate-check": verb("Would a move of the lead lose anything now? Exit 0 no, 1 yes, with each thing and how to clear it", [],
+                                  [PROJECT_OPT, opt("--json", "machine-readable: project, ok and lost (kind, what, next)")],
+                                  desc=("Exit 1 while a move would lose something: a local run that is open or not verified (prepared, verified and not applied, applied and not merged), "
+                                        "a merge in conflict, a whole-suite run in progress, or a release or hotfix whose owner-signed finish is prepared, signed or past an attempted push. "
+                                        "Each line says what to run to clear it. Read only."),
+                                  examples=["qargi lead migrate-check", "qargi lead migrate-check --project acme --json"]),
+            "state": verb("Export the lead's state as a bundle a new seat imports, or import one (export DIR is --out)", [("ACTION", ("export", "import")), ("DIR", "dir", True)],
+                          [opt("--out", "export: the directory the bundle is written into; new or empty, outside every repository and the qargi directories", "DIR", "dir"),
+                           PROJECT_OPT,
+                           opt("--repo", "import: the clone of the project to import into (default: the answer repo.path of the project, else the repository around here)", "DIR", "dir"),
+                           opt("--json", "export: print the manifest (the kind qargi-lead-state); import: print the record of the import, the manifest with its steps marked")],
+                          desc=("export --out DIR writes the bundle qargi.lead-state/1 (docs/flow/lead-state.md): manifest.json (the kind qargi-lead-state, written last), the handoff note "
+                                "of marshal handoff as handoff.json and handoff.md, config/ (the project's answers, their paths stated as ${QARGI_HOME}, ${REPO} and ${WORK}, and the pack "
+                                "and provider libraries), records/ (the marshal's local records, signers and accepted marks, the cut, intent and receipt records, the history of the whole-suite runs "
+                                "and the ledger of qargi gate, byte for byte), memory/ (the directory memory tiers below QARGI_HOME/memory) and repo.bundle (the local branches and pending "
+                                "release refs the remote-tracking refs do not hold). Every path is relative to QARGI_HOME, REPO or WORK: no absolute path, host name or OS user. An answer that "
+                                "names an absolute path outside the three is refused (lead-state-unportable). Never copied: the instance id, keys and tokens (no credential of any kind), plans, "
+                                "grants, the audit log (its sha256 and length only), the handoff stamp, the env state and the runs. Export is read only otherwise and may be repeated. "
+                                "import DIR treats the bundle as data: before it writes anything it checks the manifest against its kind, the root commit in the repository, every file "
+                                "(listed, regular, no link, its length and sha256) and every target (its class's places, no link on the way), then runs the steps repo, answers, library, "
+                                "marshal, records, release, checks, memory and handoff in order, recording each completed step in STATE/lead-state, so an interrupted import continues and "
+                                "never redoes a step. A file is written where none is; a different one is refused, naming it (lead-state-conflict). repo.bundle is verified by git and fetched by "
+                                "exact refs with hooks off, no checkout, no filter and no submodule; a ref is created, or moved forward when no work tree has it checked out. It ends with what "
+                                "the new session believes, for the check of qargi-session. Exit 0 done, 1 refused or failed, 2 usage, 70 a defect."),
+                          examples=["qargi lead state export --out /tmp/acme-lead --project acme", "qargi lead state import /tmp/acme-lead --repo ~/src/acme"]),
             "grant": verb("Guided: create or rotate the grant in three confirmed steps", [("PROJECT", "project:teams")],
                           [opt("--from-file", "read the token from a file instead of asking", "FILE", "file")],
                           desc="Explains how to create the fine-grained token, checks it, then: token and vault; the GitHub tool; the Push rules. Skips what is in place.",

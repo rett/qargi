@@ -10,6 +10,7 @@ How the work is named, who does it, how a project is developed and released, and
 - [Git-flow](git-flow.md): features, tasks, releases, hotfixes, detached branches, feature branches on origin, pruning, following an upstream repository, the worktree root, the parking branch
 - [Feature marshal](marshal.md): who leads which open feature, the lead's context, sharing the records, signing
 - [Owner keys](owner-keys.md): the owner's hardware and software keys, the root-owned signers file, the principal and application, the two-step signing of a release tag, the `OWNER_SIGNERS` variable the workflows need, the drill for losing both keys and the limits; [the first sitting with the keys](owner-keys-sitting.md) is its checklist
+- [Moving the lead's state](lead-state.md): `qargi lead migrate-check`, the bundle `qargi.lead-state/1` that `qargi lead state export` writes (its roots, what is never copied) and how `qargi lead state import` verifies it and takes it in step by step
 - [The exact-tree gate](gate.md): `qargi gate`, the checks of one exact tree run in a sandbox with a signed record that a fail never leaves, the trust set, the sandbox profiles, the ledger and its record refs, `gate merge`, and how a second implementation runs the conformance suite
 
 ## Naming convention
