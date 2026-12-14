@@ -40,7 +40,9 @@ out=$($REL finish 0.2.0 2>&1); grep -q "could not take the lock" <<<"$out" && no
 # the intent record and the ref journal take the same kind of lock: the functions of lib/gitflow.sh, run as they are
 LIBD=${DA%/bin/qargi}/lib
 { sed -n '/^intent_file()/,/^intent_unlock()/p' "$LIBD/gitflow.sh"; sed -n '/^journal_line()/,/^}/p' "$LIBD/gitflow.sh"
+  sed -n '/^git_common()/,/^}/p' "$LIBD/lib.sh"
   sed -n '/^lock_check()/,/^}/p; /^lock_held()/p; /^lock_ok()/,/^}/p; /^lock_open()/,/^}/p; /^lock_open9()/p' "$LIBD/lib.sh"; } > "$T/lockfns.sh"   # the opening of a lock, which those functions call
+export LOCK_REPO=$R
 cat > "$T/lockrun.sh" <<'S'
 set -u
 die() { echo "die: $*"; exit 1; }
@@ -51,8 +53,8 @@ DA_STATE=$1; PROJ=app; . "$2"
 case $3 in
   intent) intent_write k '{"a":1}';;
   pidlock) pid_lock "$1/finish-intent/app-k.json.run" "finish of k"; echo "locked=$INTENT_LOCK";;
-  journal) journal_line "$1" refs/heads/x "" abc123 test:verb "";;
-  journal-rc) journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "plain=$?"; journal_line "$1" refs/heads/x "" abc123 test:verb "" "" strict; echo "strict=$?"; JOURNAL_STRICT=1 journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "env=$?";;
+  journal) journal_line "$LOCK_REPO" refs/heads/x "" abc123 test:verb "";;
+  journal-rc) journal_line "$LOCK_REPO" refs/heads/x "" abc123 test:verb ""; echo "plain=$?"; journal_line "$LOCK_REPO" refs/heads/x "" abc123 test:verb "" "" strict; echo "strict=$?"; JOURNAL_STRICT=1 journal_line "$LOCK_REPO" refs/heads/x "" abc123 test:verb ""; echo "env=$?";;
 esac
 S
 for how in intent journal; do

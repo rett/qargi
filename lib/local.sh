@@ -258,7 +258,7 @@ rewrite_hint() {
   [ -n "${1:-}" ] && [ -n "${2:-}" ] && [ -f "$DA_STATE/ref-journal.jsonl" ] || return 0
   git check-ref-format "refs/heads/$2" 2>/dev/null || return 0
   case $2 in agent/?*) ;; *) return 0;; esac   # the one kind of branch qargi ref record --rewrite moves
-  rp=$(readlink -f -- "$1" 2>/dev/null) || rp=$1
+  rp=$(git_common "$1") || return 0
   jq_exact "$rp" && jq_exact "$2" || return 0
   jt=$(jq -Rr --arg r "$rp" --arg b "refs/heads/$2" 'fromjson? | select(type == "object" and .verb == "review:apply" and .repo == $r and .ref == $b and (has("remote") | not) and (.new | type) == "string") | .new' \
     "$DA_STATE/ref-journal.jsonl" 2>/dev/null | tail -n 1)
@@ -306,7 +306,7 @@ journal_steps() {
   local f=$DA_STATE/ref-journal.jsonl rp='' out
   local git_why='a commit made on the branch with git; the verb took the branch with it'
   [ -f "$f" ] && [ -n "${JSTART:-}" ] || return 1
-  [ -z "${CREPO:-}" ] || { rp=$(readlink -f "$CREPO" 2>/dev/null) || rp=$CREPO; }
+  [ -z "${CREPO:-}" ] || rp=$(git_common "$CREPO") || rp=''
   [ -n "$rp" ] || [ -n "${CURLK:-}" ] || return 1
   jq_exact "$rp" && jq_exact "${CURLK:-}" && jq_exact "$2" || return 1
   out=$(jq -nRre --arg r "$rp" --arg u "${CURLK:-}" --arg side "$1" --arg n "$2" --arg o "$3" --arg w "$4" --arg g "$git_why" --argjson s "$JSTART" '
