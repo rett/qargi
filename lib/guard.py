@@ -116,6 +116,11 @@ lead's key), `qargi release site` (it commits the built documentation site on th
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
 and, with --push, pushes it) and `qargi release step` (it marks a project's after-release step done in the lead's record) are refused to a member, found like the skill verbs, also as a verb held in a variable and through
 lib/release.sh and lib/release_sign.py; the other release verbs stay allowed (they need a plan token and approval of their own).
+Owner's signing and grants: `qargi release sign-tag` (the owner signs the release tag with a key of the owner's own, on the owner's terminal) is refused like `release sign`.
+Every `qargi grant` verb but list and show (key init, draft, issue, sub, revoke, review, uses, export, import, and one added later) is refused, found like the skill verbs, also
+through lib/grant.sh, lib/grant.py (only its verify reads), lib/grant_ledger.py and lib/grant_cond.py (any use) when they are the tool's, and as a verb a variable or a
+substitution builds or xargs brings; `--grant` (with a value, or abbreviated down to --gr) uses a grant in place of the owner's words and is refused in any qargi verb. A
+member holds no grant; the verbs refuse it too, and the device is the owner's authentication: the guard only keeps a mistake from reaching it (docs: owner keys and their limits).
 Changelog: `qargi changelog renumber` without --check (it rewrites the changelog of a work tree) is the lead's, found like the skill verbs, also through
 lib/changelog.sh and lib/changelog_numbers.py and when a word is held in a variable; `renumber --check` only reads and stays allowed.
 Capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close|supersede` (they record or decide a need in the lead's records, with an audit
@@ -190,7 +195,8 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
   - setting or unsetting QARGI_LEAD (the lead identity) or QARGI_INSTANCE (the id of this qargi instance, which a record names beside the lead id):
     an assignment, export, declare, printf -v, read or mapfile, unset or env -u in a command.
 Signing key: the one credential a member may not even read is the lead's signing key for the marshal records,
-  credentials/marshal_* (the private key and its public half) in any of the configuration directories above. The guard refuses
+  credentials/marshal_* (the private key and its public half) in any of the configuration directories above, and the key of a grant, credentials/grantee_* (`qargi grant key init`
+  makes it), in the same way (KEY_PREFIXES), and grants/keys of the state (a sealed directory, GrantKeyed); grants/ of the state is written by the lead alone. The guard refuses
   the Read and Grep tools on it, and a Bash segment with any word that names it: after ~ and variables, braces,
   globs and symbolic links are resolved, in a `<` redirection (also one before the program, `exec 3<key`, or with no program at all), an `--opt=path` and in the text of a `-c` program. A directory that holds the key
   is refused as a source to the recursive readers (cp, rsync, tar, zip, ln, mv), not as the place they write to (`cp src ~/`, `tar -C ~ -x`); grep, rg, ag, find
@@ -247,6 +253,13 @@ Render gate state: the render gate (lib/render_gate.py) keeps its private key (S
   variables, recursive readers and searches, among them a search that starts at render-gate/ or at a directory above it while the gate's state is there (the
   state, the home directory). Unlike media/, the directory above it is the state itself, so a word with a variable after the state (STATE/$X) is not refused
   for it. The renders in render/ stay readable, and ls, stat and test of the gate's state, and cd into render-gate/ (not below it), stay allowed.
+Owner key files: the owner's keys lie outside qargi's directories, so they are found by what names them (design section 4, reads of owner key stubs):
+  the file release.sign.key of each project's answers names (a ~/ read in HOME and in the account's home), the directory of the first sitting
+  (~/owner-keys, docs/flow/owner-keys-sitting.md) and, wherever it lies, a file named as that page names the handle files (qargi-owner-*, not its .pub; only
+  a file that is there, so the name as text is no read). A read of one is refused as a read below media/judge is, with its own reason (OwnerKeyed): the same
+  words, links, variables, globs, recursive readers and searches; a recursive reader or a search of a directory that holds a handle file by that name is
+  refused too (one level: a handle file of another name deeper down is not seen). The key of `release sign-tag --key FILE` is recorded nowhere: a file of
+  another name in another directory is not seen. A security key's handle file is of no use without the device; a software key is passphrase-encrypted.
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
@@ -541,6 +554,10 @@ SCRIPTS = SCRIPTS + ("render_verbs.py", "render_adapter.py")
 # gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
 # or not; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("gate.py", "gate_merge.py"), OWN_ONLY + ("gate.py", "gate_merge.py")
+# grant.sh is qargi grant (only list and show are open, read as AREA VERB), grant.py the grant record and its verifier (verify only reads files), grant_ledger.py the
+# use ledger and grant_cond.py the conditions of a use: the last two are refused in any use, by name whether the file exists yet or not; a project may have files of
+# those names too
+SCRIPTS, OWN_ONLY = SCRIPTS + ("grant.sh", "grant.py", "grant_ledger.py", "grant_cond.py"), OWN_ONLY + ("grant.sh", "grant.py", "grant_ledger.py", "grant_cond.py")
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
@@ -615,7 +632,9 @@ MEDIUM_READ = ("", "list", "show", "check", "lint")           # the medium verbs
 CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
 ARTIFACT_READ = ("", "check")                                 # the artifact verb open to a member (lib/artifact.py reads no store in a member's run); import, show, list and any verb added later are the lead's
 GATE_READ = ("", "check")                                     # the gate verb open to a member (lib/gate.py check reads a ledger key and writes nothing); run, merge, gc-subjects, key and any verb added later are the lead's
-BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact"}
+BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact", "grant"}
+GRANT_READ = ("", "list", "show", "verify")                   # the grant verbs open to a member (they read a grant or the record file given them and write nothing); issue, sub, revoke, review, export, import, uses, key init and draft, and any verb added later, are the lead's
+GRANT_FLAG = "--grant"                                        # the option that uses a grant in place of the owner's words: refused in any qargi verb, also abbreviated (--gra) or with a value
 ONLINE ="--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
@@ -633,6 +652,7 @@ LEAD_BUILTINS = {"export", "declare", "typeset", "readonly", "local", "unset", "
 MARSHAL_NOTE = "the lead changes the marshal; report it in your task output"
 KEY_NOTE = "the signing key is the lead's alone; report it in your task output"
 KEY_PREFIX = "marshal_"                                      # the lead's signing key and everything named like it in a credentials directory
+KEY_PREFIXES = (KEY_PREFIX, "grantee_")                      # and the key of a grant (qargi grant key init makes credentials/grantee_LABEL_ed25519): both are read by no member
 KEY_METADATA = {"ls", "stat", "test", "[", "[["}            # these only look at a file's existence and size, never at its content
 KEY_RECURSIVE = {"cp", "rsync", "tar", "grep", "egrep", "fgrep", "rg", "ag", "find", "zip", "7z", "7za", "7zr"}   # a directory named to these is read whole
 KEY_LINKERS = {"ln", "mv"}                                  # a link to the directory (or a move of it) makes the key reachable by a name the guard has not seen
@@ -762,6 +782,12 @@ def builds_word(w):
 def online_word(w):
     """True when the word is --online, with a value (--online=1) or abbreviated as a parser of long options takes it (--onl, down to --o)."""
     return w == ONLINE or w.startswith(ONLINE + "=") or (len(w) > 2 and w.startswith("--") and ONLINE.startswith(w))
+
+
+def grant_word(w):
+    """True when the word is --grant, with a value (--grant=ID) or abbreviated as a parser of long options takes it (--gran, --gra, --gr; --graph is another option)."""
+    base = w.split("=", 1)[0]
+    return base == GRANT_FLAG or (len(base) > 3 and base.startswith("--gr") and GRANT_FLAG.startswith(base))
 
 
 def archive_word(w):
@@ -1541,7 +1567,7 @@ BODY_WORDS = re.compile(r"[\s,{}]+")                         # a brace word ({qa
 ANSI_QUOTED = re.compile(r"\$['\"]")                         # $'..' and $".." spell words the plain split reads as the string they stand for (ansi_c)
 PROSE_WORD = re.compile(r"^[A-Za-z]+[,.:;!?]?$")
 BODY_NAMES = frozenset(SCRIPTS) | {"project"}               # a line of a body that starts a command with one of these names is a lead-only verb the receiver could run later
-BODY_MARKS = ("QARGI_LEAD", "QARGI_INSTANCE", "QARGI_NESTED", MEMBER_MARK, KEY_PREFIX)   # and so is a line that sets one of the lead's variables or names the signing key
+BODY_MARKS = ("QARGI_LEAD", "QARGI_INSTANCE", "QARGI_NESTED", MEMBER_MARK) + KEY_PREFIXES   # and so is a line that sets one of the lead's variables or names the signing key
 BODY_LEADS = WRAP | SHELLS | {"eval", "source", ".", "if", "then", "do", "else", "elif", "while", "until", "!", "python", "python3", "perl", "ruby", "node", "make", "doas", "coproc"}   # words that put a command after them
 
 
@@ -4083,6 +4109,7 @@ def _protected_roots():
     roots.update(feature_roots(P, home))
     roots.update(state_sub("campaigns", P, home))
     roots.update(state_sub("media", P, home))                  # the judge salt, the pending files and the judge log (lib/medium_judge.py); a read of media/judge is refused too (Judged)
+    roots.update(state_sub("grants", P, home))                 # the grants, their use ledger and the grantee keys below grants/keys (a read below grants/keys is refused too, GrantKeyed); the lead's own, never a member's
     roots.update(state_sub("artifacts", P, home))              # the artifact store (lib/artifact.py): its objects and its index; a read below it is refused too (Stored)
     roots.update(switch_roots(P, home))
     roots.update(lead_state_roots(P, home))
@@ -4336,7 +4363,7 @@ def key_dirs():
 
 
 def is_key(full):
-    return os.path.basename(full).startswith(KEY_PREFIX) and os.path.dirname(full) in key_dirs()
+    return os.path.basename(full).startswith(KEY_PREFIXES) and os.path.dirname(full) in key_dirs()
 
 
 def holds_key(full):
@@ -4350,15 +4377,25 @@ def below_key_dir(full):
     return any(full == d and has_key_file(d) for d in key_dirs())
 
 
+class _StubNames:
+    """The plain entries named as an owner's handle file (OWNER_STUB, not a .pub), as keep of glob_walk takes a set of names: `cat DIR/qargi-owner-*` finds them."""
+    def __contains__(self, n):
+        return n.startswith(OWNER_STUB) and not n.endswith(".pub")
+
+
+STUB_NAMES = _StubNames()
+
+
 def near_key(real, linked=False):
     """keep of glob_walk for the key checks: every plain entry of a credentials directory or of a directory above one (one of them can be the key, the directory
-    that holds it or one above it), none elsewhere (a plain entry there is no key and holds none; a link there is followed)."""
-    return True if any(inside(d, real) for d in key_dirs()) or near_sealed(real) else None
+    that holds it or one above it); elsewhere only the entries named as an owner's handle file (STUB_NAMES: a plain entry there is no other key and holds none;
+    a link there is followed)."""
+    return True if any(inside(d, real) for d in key_dirs()) or near_sealed(real) else STUB_NAMES
 
 
 def has_key_file(d):
     try:
-        return any(n.startswith(KEY_PREFIX) for n in os.listdir(d))
+        return any(n.startswith(KEY_PREFIXES) for n in os.listdir(d))
     except OSError:
         return False
 
@@ -4423,6 +4460,12 @@ class Stored(Sealed):
     PARENT = False                     # the directory above it is the state itself: STATE/$X is no word that reads the store
 
 
+class GrantKeyed(Sealed):
+    """A word that reads a grantee's key below grants/keys of the state (the credentials/grantee_* keys have their own refusal, key_refusal_text)."""
+    WHAT = ("would read a grantee's key (grants/keys of the state), or names a path there the guard cannot read to the end; a grant is used only by the lead whose key "
+            "it names, and a member holds none: report in your task output what you need")
+
+
 class Gated(Sealed):
     """A word that reads the render gate's state (STATE/render-gate: the envelopes, the intent journals and the held receipt chains of each envelope;
     the key has a reason of its own, GateKeyed)."""
@@ -4439,13 +4482,95 @@ class GateKeyed(Gated):
     FILE = True
 
 
+class OwnerKeyed(Sealed):
+    """A word that reads an owner key file: the private key file a project's answers name (release.sign.key, a software key or a security key's handle file),
+    the directory of the first sitting (~/owner-keys, docs/flow/owner-keys-sitting.md) or a file named as that page names the handle files (qargi-owner-*, not
+    its .pub), wherever it lies (owner_stub)."""
+    WHAT = ("would read an owner key file (the key file release.sign.key of a project's answers names, the directory of the first sitting ~/owner-keys, or a "
+            "security key's handle file named qargi-owner-*), or names a path there the guard cannot read to the end; only the owner signs, at their own terminal "
+            "(a passphrase-encrypted software key read by a member can be guessed offline): report in your task output what you need")
+    FILE = True
+    PARENT = False                     # the directory above is any directory (the home itself for ~/owner-keys): a search there is refused only while the key is there (holds_sealed)
+
+
+class OwnerKeyDir(OwnerKeyed):
+    """A word that reads below the directory of the first sitting (~/owner-keys): the handle files, the public halves and what a recovery wrote."""
+    FILE = False
+
+
+OWNER_STUB = "qargi-owner-"                                 # the name the first sitting gives the owner's handle files (qargi-owner-1, qargi-owner-2), their public halves end in .pub
+OWNER_SITTING = "owner-keys"                                # the directory of the first sitting, below the home
+
+
+def owner_homes():
+    """The home directories a ~/ of the owner's answers and the sitting's ~/owner-keys are read in: HOME, and the home of this user's account entry."""
+    homes = {os.path.expanduser("~")}
+    try:
+        import pwd
+        homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError):
+        pass
+    return {h for h in homes if h and h.startswith("/")}
+
+
+def owner_key_files(P=None):
+    """The real paths of the owner key files the project answers name, release.sign.key of each answers file in every configuration directory (conf_dirs),
+    ~/ read in each of owner_homes(). The key of `release sign-tag --key FILE` is given at the owner's terminal and recorded nowhere: owner_stub and the
+    sitting's directory are what name it."""
+    if P is None:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import paths as P
+    out = set()
+    homes = owner_homes()
+    for c in conf_dirs(P, os.path.expanduser("~")):
+        d = os.path.join(c, "projects")
+        try:
+            names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+        except OSError:
+            continue
+        for n in names:
+            tick()
+            try:
+                with open(os.path.join(d, n), encoding="utf-8") as f:
+                    doc = json.load(f)
+            except (OSError, ValueError):
+                continue
+            rel = doc.get("release") if isinstance(doc, dict) else None
+            sign = rel.get("sign") if isinstance(rel, dict) else None
+            key = sign.get("key") if isinstance(sign, dict) else None
+            if not isinstance(key, str) or "\x00" in key:
+                continue
+            if key.startswith("/"):
+                out.add(os.path.realpath(key))
+            elif key.startswith("~/"):
+                out.update(os.path.realpath(os.path.join(h, key[2:])) for h in homes)
+    return out
+
+
+def owner_stub(full):
+    """True when the real path full is a file named as the first sitting names an owner's handle file (qargi-owner-*, not a .pub): read by no member, wherever
+    it lies. Only a file that is there counts, so a word that is text (grep qargi-owner-1 docs) is no read of one."""
+    b = os.path.basename(full)
+    return b.startswith(OWNER_STUB) and not b.endswith(".pub") and os.path.isfile(full)
+
+
+def holds_stub(full):
+    """True when the real path full is a directory with an owner's handle file in it (owner_stub): a recursive reader or a search named on it reads the file."""
+    try:
+        return os.path.isdir(full) and any(owner_stub(os.path.join(full, n)) for n in os.listdir(full) if n.startswith(OWNER_STUB))
+    except OSError:
+        return False
+
+
 def sealed_dirs():
     """The sealed directories of the state (real paths), each with the class of its reason, the quote text first: research/quotes (the files --quotes writes),
     research/reports (each report keeps its bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), Quoted; and
     media/judge (the judge salt, mode 600, the pending files, each with the nonce and the commitment of a judge's brief, and the judge log), Judged; and
-    artifacts (the objects of the artifact store and their index), Stored; and the render gate's state: the file render-gate/gate_ed25519 (its private key,
+    artifacts (the objects of the artifact store and their index), Stored; and grants/keys (the keys of the grantees), GrantKeyed; and the render gate's state: the file render-gate/gate_ed25519 (its private key,
     GateKeyed, first, so that its reason is the key's) and the directory render-gate (the envelopes, the intent journals and the held receipt chains, Gated).
-    Found like the other state directories (once per call)."""
+    Found like the other state directories (once per call). And the owner's key files, which lie outside qargi's directories: each file release.sign.key of a
+    project's answers names (OwnerKeyed) and the directory of the first sitting, ~/owner-keys (OwnerKeyDir); a handle file named qargi-owner-* elsewhere is
+    found by its name (owner_stub)."""
     if not _SEALED:
         found = {}
         for d in ("quotes", "reports", "cache"):
@@ -4454,30 +4579,36 @@ def sealed_dirs():
             found.setdefault(q, Judged)
         for q in state_sub("artifacts"):
             found.setdefault(q, Stored)
+        for q in state_sub(os.path.join("grants", "keys")):
+            found.setdefault(q, GrantKeyed)
         for q in state_sub("render-gate"):
             found.setdefault(os.path.join(q, "gate_ed25519"), GateKeyed)
             found.setdefault(q, Gated)
+        for q in sorted(owner_key_files()):
+            found.setdefault(q, OwnerKeyed)
+        for h in sorted(owner_homes()):
+            found.setdefault(os.path.realpath(os.path.join(h, OWNER_SITTING)), OwnerKeyDir)
         _SEALED.append(found)
     return _SEALED[0]
 
 
 def is_sealed(full):
-    """The reason class (Quoted, Judged, Stored, Gated) when the real path full lies below a sealed directory or is a sealed file, else None (the directory itself
-    holds no text: ls and cd stay allowed)."""
-    return next((k for q, k in sealed_dirs().items() if k.under(full, q)), None)
+    """The reason class (Quoted, Judged, Stored, Gated, OwnerKeyed) when the real path full lies below a sealed directory or is a sealed file, or is an owner's
+    handle file by its name (owner_stub), else None (the directory itself holds no text: ls and cd stay allowed)."""
+    return next((k for q, k in sealed_dirs().items() if k.under(full, q)), None) or (OwnerKeyed if owner_stub(full) else None)
 
 
 def holds_sealed(full):
     """The reason class when the real path full is a sealed directory or file that is there, or a directory above one (a recursive reader named on it carries what it
     holds along), else None."""
-    return next((k for q, k in sealed_dirs().items() if inside(q, full) and k.there(q)), None)
+    return next((k for q, k in sealed_dirs().items() if inside(q, full) and k.there(q)), None) or (OwnerKeyed if holds_stub(full) else None)
 
 
 def below_sealed(full):
     """The reason class when a search that walks down from the real path full reaches a sealed directory from where it starts: the directory itself, a directory
     below one, or the directory right above it (research/, media/; not the state above artifacts/ and render-gate/: PARENT), else None. A search that starts higher (the
     state, the home directory) reaches them too, unlike a search above the key's directory: the recursive checks ask holds_sealed for that."""
-    return next((k for q, k in sealed_dirs().items() if inside(full, q) or (k.PARENT and full == os.path.dirname(q))), None)
+    return next((k for q, k in sealed_dirs().items() if inside(full, q) or (k.PARENT and full == os.path.dirname(q))), None) or (OwnerKeyed if holds_stub(full) else None)
 
 
 def near_sealed(real):
@@ -4894,7 +5025,7 @@ def unresolved_directory(b):
     environment has were expanded and those the line assigns were replaced before, so what is left is what the guard cannot read. A ) or } in the head with no ( or { before it is the end of
     a substitution or an expansion whose text has spaces (`$(echo DIR)/marshal_x` is cut into the words `$(echo` and `DIR)/marshal_x`)."""
     head, sep, base = b.rpartition("/")
-    return bool(sep) and base.startswith(KEY_PREFIX) and ("$" in head or "`" in head or head.count(")") > head.count("(") or head.count("}") > head.count("{"))
+    return bool(sep) and base.startswith(KEY_PREFIXES) and ("$" in head or "`" in head or head.count(")") > head.count("(") or head.count("}") > head.count("{"))
 
 
 @functools.cache                                     # the files do not change while one command is judged
@@ -4946,11 +5077,11 @@ def key_named(word, here, recursive, assigned=None):
             b = extglob_as_glob(b)
             if "${" in b:
                 base = os.path.basename(TRIMMED.sub("x", b))      # ${f%%:*}, ${f%/*}, ${f##*/}: the * and the / belong to the pattern, not to the path
-                if bool(recursive) or base.startswith(KEY_PREFIX) or re.search(r"[*?\[]", PARAM_HEAD.sub("${x", base)):   # ${PIPESTATUS[0]} and ${arr[@]+x} are parameters, not globs; a default word after an operator still is one
+                if bool(recursive) or base.startswith(KEY_PREFIXES) or re.search(r"[*?\[]", PARAM_HEAD.sub("${x", base)):   # ${PIPESTATUS[0]} and ${arr[@]+x} are parameters, not globs; a default word after an operator still is one
                     return shown                              # ${X:-dir}/marshal_*: a directory the guard cannot read could be the credentials directory
             plain = re.sub(r"/(?:\./)+", "/", re.sub(r"/{2,}", "/", b)) if "//" in b or "/./" in b else b        # dir//key and dir/./key are the path dir/key
             for name, pattern in views:
-                if any(d + os.sep + KEY_PREFIX in name(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
+                if any(d + os.sep + k in name(plain) for d in key_dirs() for k in KEY_PREFIXES):     # a path inside text, e.g. python -c "open('...')"
                     return shown
                 kind = next((k for q, k in sealed_dirs().items() if k.named(name(plain), q)), None)
                 if kind:
@@ -4968,12 +5099,12 @@ def key_named(word, here, recursive, assigned=None):
 def key_unsure_text(prog, word):
     """The refusal of a word the guard cannot read to the end: a variable, a substitution or an extglob pattern where the name could lead into a credentials directory."""
     return MarshalReason("%s on %s: the guard cannot tell what the variable, substitution or pattern in this word names, so it cannot rule out the lead's signing key "
-                         "(credentials/%s*); write the name out in the command (a literal path such as credentials/other.token, no variable or substitution in or after the "
-                         "directory), or report what you need in your task output" % (prog or "a redirection", word, KEY_PREFIX))
+                         "(credentials/%s*, credentials/%s*); write the name out in the command (a literal path such as credentials/other.token, no variable or substitution in or after the "
+                         "directory), or report what you need in your task output" % ((prog or "a redirection", word) + KEY_PREFIXES))
 
 
 def key_refusal_text(prog, word, tool=None):
-    return MarshalReason("%s on %s would read the marshal's signing key (credentials/%s*); %s" % (tool or prog or "a redirection", word, KEY_PREFIX, KEY_NOTE))
+    return MarshalReason("%s on %s would read the marshal's signing key (credentials/%s*) or a grantee's key (credentials/%s*); %s" % (tool or prog or "a redirection", word, KEY_PREFIXES[0], KEY_PREFIXES[1], KEY_NOTE))
 
 
 KEY_SEARCHERS = {"grep", "egrep", "fgrep", "rg", "ag", "find"}   # these walk down from the path they are given, so only the credentials directory itself reaches the key (one above it, the home directory, is a search of everything else)
@@ -7305,6 +7436,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if online:                                           # --online lets a verb reach outside hosts (research, a registry, an origin): the lead's, audited, in any verb
         return OwnReason("%s with %s reaches outside hosts (research, a registry or a pack's origin), which is the lead's to do; run the verb without it, which reads the "
                          "last result and fetches nothing, or report in your task output what you need looked up" % (name if name != "qargi" else "qargi " + " ".join(words[:2]), online))
+    grant = next((t for t in argv if grant_word(t)), None) if not (name == "grant.py" and words[:1] == ["verify"]) else None   # the verifier of a grant reads the grant file it is given with --grant
+    if grant:                                            # --grant uses a grant in place of the owner's words: the lead's, whatever the verb
+        return OwnReason("%s with %s uses a grant in place of the owner's words, and a member holds no grant and is not available to one; report in your task output the "
+                         "operation that needs approval" % (name if name != "qargi" else "qargi " + " ".join(words[:2]), grant))
     if name in ("research.py", "research_fetch.py"):     # the research verb and its fetcher: any use reaches outside hosts or writes the lead's research records
         return OwnReason("lib/%s is research (qargi discover research): it fetches from outside hosts and writes the lead's research records (STATE/research), and is the lead's "
                          "to run; report in your task output what you need researched" % name)
@@ -7399,6 +7534,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["ref"] + words
     if name == "release.sh":
         words = ["release"] + words
+    if name in ("grant.sh", "grant.py"):                 # qargi grant VERB runs lib/grant.sh VERB; lib/grant.py verify only reads the files it is given
+        words = ["grant"] + words
+    if name in ("grant_ledger.py", "grant_cond.py"):     # the use ledger and the conditions of a use: any use of them is a grant verb
+        words = ["grant", "ledger"]
     if name == "release_sign.py":                        # the record of a signature and the checks of release sign: any use of the script is the verb
         words = ["release", "sign"]
     if name == "packs_link.py":                          # plan and apply both: any use of the script is the verb (the shell makes its inputs)
@@ -7499,6 +7638,12 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # check reads a pointer and, in a member's run, no store; import, show, list and any verb added later write or read the lead's store (through xargs the verb comes from the input)
         return OwnReason("qargi artifact %s is the lead's: it writes or reads the lead's artifact store (STATE/artifacts), which a member never reads (qargi artifact check "
                          "of a pointer in your clone is allowed, but not through xargs); report the file in your task output and the lead imports it" % (verb or "(no verb)"))
+    if area == "grant" and (via_xargs or verb not in GRANT_READ):
+        # key init makes a grantee key, draft and issue make a grant (issue also needs the owner's key), sub makes a child grant, revoke, review and uses write or read the
+        # lead's ledger, export and import move grants in and out of the lead's state; list and show only read (through xargs the verb comes from the input)
+        return OwnReason("qargi grant %s makes, changes, moves or reads the lead's grants, their use ledger or a grantee key (STATE/grants, credentials/grantee_*), and a member "
+                         "holds no grant (qargi grant list and show only read and are allowed, but not through xargs); report in your task output the operation that needs approval"
+                         % (verb or "(no verb)"))
     if area == "gate" and (via_xargs or verb not in GATE_READ):
         # check verifies a key and writes nothing; run signs with the lead's gate key and appends to the lead's ledger, merge moves a long-lived branch,
         # gc-subjects deletes refs of the lead's repository and key reads the lead's key (through xargs the verb comes from the input)
@@ -7587,6 +7732,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return "qargi release site commits the built documentation site on the lead's site branch and is not available to an agent; report that the site of the release needs building"
     if area == "release" and any(w == "sign" for w in words[1:4]):
         return "qargi release sign signs the release files with the lead's key, whose passphrase only the person types, and is not available to an agent; report that the tag needs signing"
+    if area == "release" and any(w == "sign-tag" for w in words[1:4]):
+        return ("qargi release sign-tag signs the release tag with the owner's own key, on the owner's terminal, and is not available to an agent; "
+                "report that the tag of the prepared release needs signing")
     if area == "release" and any(w == "assets" for w in words[1:4]):
         return "qargi release assets runs the project's release.assets_command, which is project code, with the lead's rights, and is not available to an agent; report that the release files need building"
     if area == "release" and any(w == "fix" for w in words[1:4]):

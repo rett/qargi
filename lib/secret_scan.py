@@ -10,14 +10,15 @@ The repository of --range and --commit is the one around the current directory. 
 With --json the only output is one JSON object (kind qargi-secret-scan): verdict, mode, target, commits, allowlist, allowed, findings
 (the findings that are not allowed), reason and line (the verdict line). Exit 0 pass; 1 fail: any finding that is not allowed, gitleaks
 missing, a gitleaks error, anything gitleaks writes on standard error or a report that cannot be read, a git older than GIT_MIN (2.36) or a
-git log that fails (commits only), an allowlist that cannot be read or is malformed, or a key entry whose blob no
+git log that fails (commits only), a path of a tree that cannot be read or that gitleaks dir passes over unread, an allowlist that cannot be read or is malformed, or a key entry whose blob no
 longer matches it; 2 a wrong call (an unknown option, no mode or two, a range that is not A..B, a revision or directory that does not exist,
 a project name that cannot be a file name). A scan that did not run is a fail, never a pass or a skip.
 
 The scan. gitleaks runs in a private temporary directory (mode 700, removed afterwards) with --redact=100 always, a JSON report in that
 directory, the rules of lib/secret-scan/gitleaks.toml only (RULES: the default rules of the gitleaks release qargi requires, GITLEAKS_VERSION,
 with gitleaks' global allowlist and the per-rule allowlists that allow by path or by an open pattern removed, so no lock file, image, vendored
-directory or value shape is skipped; the file says what was kept and why. It is copied into that directory and given with --config, never
+directory or value shape is skipped; the file says what was kept and why, and the one shape it adds: generic-api-key ignores a line that is
+exactly a Go checksum line, MODULE VERSION[/go.mod] h1:HASH, in a file named go.sum, and nothing else. It is copied into that directory and given with --config, never
 extended, so a .gitleaks.toml of the repository, GITLEAKS_CONFIG and the built-in default are never read; a rules file that cannot be read
 fails the scan), --ignore-gitleaks-allow (an inline gitleaks:allow comment allows nothing), an empty --gitleaks-ignore-path,
 and every GIT_* and GITLEAKS_* variable removed (git reads no global or system configuration); every git the scan runs, gitleaks' own
@@ -28,11 +29,18 @@ configuration of the repository takes part, with the log options --text --no-tex
 commit fails the scan in its own words, since gitleaks only logs a git log that fails, on standard error, and reports nothing found with
 exit 0. For the same reason anything gitleaks writes on standard error (it is run with --log-level=error, and a clean run writes nothing
 there) fails the scan, in every mode. A tree (--tree DIR) is scanned in place, from DIR; gitleaks reads a .gitleaksignore at the top of the scanned
-directory whatever it is told, so a tree that has one fails without a scan (and fails when one appears during the scan). A merge commit
+directory whatever it is told, so a tree that has one fails without a scan (and fails when one appears during the scan); gitleaks passes
+over a file or directory it cannot open with a warning only, so a tree with one (a directory that cannot be listed, a regular file that cannot
+be opened for reading; symbolic links are not followed, as gitleaks does not) fails without a scan, naming it. gitleaks dir also passes
+over a regular file it can read, at debug level and with exit 0, when its name holds one an archive format claims (.tar, .zip, .gz, ... anywhere
+in it, or the extension .lz or .mz) or a chunk it reads before the first newline starts with the bytes of an application/* type (a PDF, a zip, a
+gzip, an executable, whatever the file's name, so a text file that starts as one does too): a tree with such a file fails without a scan,
+naming it and why (the scan of commits passes --text to git log and reads it). A merge commit
 is read as its remerge diff (git 2.36 or later, GIT_MIN; an older git, or one whose version cannot be read, fails the scan of commits): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file
 added while the merge was open, so content that exists only in the merge is scanned; the commits it brings in are scanned in a range that holds
 them, so a pinned finding of one of them is not found again at the merge. git shows no remerge diff for an octopus merge (three parents or
-more): a range or a commit that holds one fails without a scan. gitleaks reads the file of a conflicted path in a remerge diff as b/PATH; a
+more): a range or a commit that holds one fails without a scan, and so does any range or commit of a repository with a graft
+file that is not empty (info/grafts: git reads grafted parents with replace refs off too, so a graft could hide an octopus). gitleaks reads the file of a conflicted path in a remerge diff as b/PATH; a
 finding at a merge whose file is not in the merge's tree while the name without b/ is, is reported with that name (its fingerprint as gitleaks
 gives it).
 A finding is never printed with its secret: only rule, file, commit and line, and its gitleaks fingerprint in the JSON document; a report
@@ -75,6 +83,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -278,6 +287,24 @@ def _resolve(repo, rev):
     return sha
 
 
+def _graft_file(repo):
+    """The repository's graft file (git rev-parse --git-path info/grafts, the common git directory's: no GIT_GRAFT_FILE reaches git) when it
+    is there and is not an empty regular file, else None. GIT_NO_REPLACE_OBJECTS does not turn grafts off: git reads the grafted parents in
+    the repository while gitleaks reads the stored ones in the private clone, so a graft could show a stored octopus merge as a merge of two
+    parents and hide it from the octopus refusal, as a replace ref could. A place that cannot be read is reported as the graft file."""
+    r = _git(repo, *"rev-parse --path-format=absolute --git-path info/grafts".split(), check=False)
+    path = r.stdout.decode("utf-8", "surrogateescape").strip()
+    if r.returncode != 0 or not path:
+        raise _GitError("where the graft file is cannot be read: %s" % (_last_line(r.stderr) or "exit status %d" % r.returncode))
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return path
+    return None if stat.S_ISREG(st.st_mode) and st.st_size == 0 else path
+
+
 def _common_dir(where):
     """The real path of the git common directory of the repository around where (a linked worktree's is its main repository's), or None."""
     r = subprocess.run(["git", "-C", where] + "rev-parse --path-format=absolute --git-common-dir".split(), capture_output=True, env=_git_env(),
@@ -383,6 +410,13 @@ def _scan(repo, mode, target, allow_path, project):
         res.commits = 1
     else:
         revs, octopus = [], []
+    if mode != "tree":
+        graft = _graft_file(repo)
+        if graft:
+            res.reason = ("%s has a graft file that is not empty (%s): a graft changes the parents git reads for a commit, so an octopus merge "
+                          "or a commit of the range could be hidden from the scan; nothing was scanned (remove the graft file: git replace "
+                          "--convert-graft-file turns it into replace refs, which the scan does not follow)" % (repo, graft))
+            return res
     if mode != "tree":   # the octopus merges among the scanned commits: git shows no remerge diff for them
         walk = ("rev-list --min-parents=3 " + (log_opts if mode == "range" else "--no-walk " + c)).split()
         octopus = _git(repo, *walk).stdout.decode().split()
@@ -404,6 +438,22 @@ def _scan(repo, mode, target, allow_path, project):
     if tree and os.path.lexists(os.path.join(tree, ".gitleaksignore")):
         res.reason = "%s has a .gitleaksignore, which gitleaks would honour; remove it (only the allowlist allows a finding)" % tree
         return res
+    if tree:
+        bad = _unreadable(tree)
+        if bad:
+            res.reason = ("%s cannot be read (%s), and gitleaks passes over a file or directory it cannot open with no error, so the tree would "
+                          "not be scanned whole; nothing was scanned" % bad)
+            return res
+        try:
+            bad = _passed_over(tree)
+        except OSError as e:
+            res.reason = ("%s cannot be read (%s), and gitleaks passes over a file or directory it cannot open with no error, so the tree would "
+                          "not be scanned whole; nothing was scanned" % (e.filename, e.strerror or type(e).__name__))
+            return res
+        if bad:
+            res.reason = ("%s is a file gitleaks dir passes over unread with no error (%s), so the tree would not be scanned whole; nothing was "
+                          "scanned (the scan of commits, --range or --commit, reads it as text)" % bad)
+            return res
     if octopus:
         res.reason = ("%d octopus merge(s) (%s), whose own changes git shows no remerge diff of, so what only they add cannot be scanned; "
                       "nothing was scanned" % (len(octopus), ", ".join(o[:12] for o in octopus[:3]) + (" ..." if len(octopus) > 3 else "")))
@@ -496,6 +546,170 @@ def _scan(repo, mode, target, allow_path, project):
         shutil.rmtree(private, ignore_errors=True)
     res.status = "fail" if res.findings else "pass"
     return res
+
+
+def _unreadable(tree):
+    """(path, why) of the first entry under tree that gitleaks dir could not read, or None: a directory that cannot be listed, an entry
+    whose kind cannot be read, or a regular file that cannot be opened for reading. gitleaks skips such an entry with a warning only, which
+    --log-level=error hides, and exits 0. Symbolic links are not followed and other kinds (fifo, socket, device) are not opened, as gitleaks
+    reads neither; .git is walked, as gitleaks walks it."""
+    todo = [tree]
+    while todo:
+        d = todo.pop()
+        try:
+            with os.scandir(d) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as e:
+            return d, e.strerror or type(e).__name__
+        for e in entries:
+            try:
+                st = os.lstat(e.path)
+            except OSError as err:
+                return e.path, err.strerror or type(err).__name__
+            if stat.S_ISDIR(st.st_mode):
+                todo.append(e.path)
+            elif stat.S_ISREG(st.st_mode):
+                try:
+                    os.close(os.open(e.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK))
+                except OSError as err:
+                    return e.path, err.strerror or type(err).__name__
+    return None
+
+
+# What gitleaks dir (8.30.1, GITLEAKS_VERSION) passes over unread in a regular file it can open, at debug or trace level only and with exit 0.
+# sources/file.go asks archives.Identify (mholt/archives 0.1.2) with the file's name and no content: a name an archive or compression format
+# claims is an archive, which --max-archive-depth 0 skips. Otherwise each chunk it reads is given to filetype.Match (h2non/filetype 1.1.3)
+# while no newline has been read, and a chunk whose type is application/* ends the file there.
+ARCHIVE_NAME_PARTS = (".br", ".bz2", ".gz", ".lz4", ".rar", ".s2", ".sz", ".tar", ".xz", ".zip", ".zst", ".zz", ".7z")   # in the base name
+ARCHIVE_NAME_EXTS = (".lz", ".mz")                 # as its extension, from its last dot
+CHUNK, PEEK, BUFIO = 100000, 25000, 4096           # gitleaks' read size and its read ahead to a blank line, and the bufio buffer behind them
+OLE = b"\xd0\xcf\x11\xe0"
+MACHO = (b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xbe\xba\xfe\xca", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+
+
+def _zstd(b):
+    """filetype's zstd: the frame magic, after any number of skippable frames."""
+    i = 0
+    while True:
+        if b[i:i + 4] == b"\x28\xb5\x2f\xfd":
+            return True
+        if len(b) - i < 8 or int.from_bytes(b[i:i + 4], "little") & 0xFFFFFFF0 != 0x184D2A50:
+            return False
+        n = int.from_bytes(b[i + 4:i + 8], "little")
+        if len(b) - i < 8 + n:
+            return False
+        i += 8 + n
+
+
+# Every type of filetype 1.1.3 whose MIME type is application/*: its application, font, document and archive matchers. A document type of
+# the Office XML family (docx, xlsx, pptx, OOXML) and epub start as a zip does, and deb as ar, so zip and ar stand for them. The image, audio
+# and video types are left out: filetype tries them before the font, document and archive types, so a chunk that is both is read by gitleaks,
+# and is named here (fails closed).
+BINARY_TYPES = (
+    ("application/wasm", lambda b: b[:8] == b"\x00asm\x01\x00\x00\x00"),
+    ("application/vnd.android.dex", lambda b: len(b) > 36 and b[:4] == b"dex\n" and b[36] == 0x70),
+    ("application/vnd.android.dey", lambda b: len(b) > 100 and b[:4] == b"dey\n" and b[40:44] == b"dex\n" and b[76] == 0x70),
+    ("application/font-woff", lambda b: b[:8] in (b"wOFF\x00\x01\x00\x00", b"wOF2\x00\x01\x00\x00")),
+    ("application/font-sfnt", lambda b: b[:5] in (b"\x00\x01\x00\x00\x00", b"OTTO\x00")),
+    ("application/msword", lambda b: b[:4] == OLE and (len(b) <= 513 or b[512:514] in (b"\xec\xa5", b"\x09\x08", b"\xa0\x46"))),
+    ("application/zip", lambda b: len(b) > 3 and b[:2] == b"PK" and b[2] in (3, 5, 7) and b[3] in (4, 6, 8)),
+    ("application/x-tar", lambda b: b[257:262] == b"ustar"),
+    ("application/vnd.rar", lambda b: len(b) > 6 and b[:6] == b"Rar!\x1a\x07" and b[6] in (0, 1)),
+    ("application/gzip", lambda b: b[:3] == b"\x1f\x8b\x08"),
+    ("application/x-bzip2", lambda b: b[:3] == b"BZh"),
+    ("application/x-7z-compressed", lambda b: b[:6] == b"7z\xbc\xaf\x27\x1c"),
+    ("application/x-xz", lambda b: b[:6] == b"\xfd7zXZ\x00"),
+    ("application/zstd", _zstd),
+    ("application/pdf", lambda b: b[:4] == b"%PDF"),
+    ("application/vnd.microsoft.portable-executable", lambda b: b[:2] == b"MZ"),
+    ("application/x-shockwave-flash", lambda b: b[:3] in (b"CWS", b"FWS")),
+    ("application/rtf", lambda b: b[:5] == b"{\\rtf"),
+    ("application/octet-stream (eot)", lambda b: b[34:36] == b"LP" and b[8:11] in (b"\x02\x00\x01", b"\x01\x00\x00", b"\x02\x00\x02")),
+    ("application/postscript", lambda b: b[:2] == b"%!"),
+    ("application/vnd.sqlite3", lambda b: b[:4] == b"SQLi"),
+    ("application/x-nintendo-nes-rom", lambda b: b[:4] == b"NES\x1a"),
+    ("application/x-google-chrome-extension", lambda b: b[:4] == b"Cr24"),
+    ("application/vnd.ms-cab-compressed", lambda b: b[:4] in (b"MSCF", b"ISc(")),
+    ("application/x-unix-archive", lambda b: b[:7] == b"!<arch>"),
+    ("application/x-compress", lambda b: b[:2] in (b"\x1f\xa0", b"\x1f\x9d")),
+    ("application/x-lzip", lambda b: b[:4] == b"LZIP"),
+    ("application/x-rpm", lambda b: len(b) > 96 and b[:4] == b"\xed\xab\xee\xdb"),
+    ("application/x-executable", lambda b: len(b) > 52 and b[:4] == b"\x7fELF"),
+    ("application/dicom", lambda b: b[128:132] == b"DICM"),
+    ("application/x-iso9660-image", lambda b: b[32769:32774] == b"CD001"),
+    ("application/x-mach-binary", lambda b: b[:4] in MACHO),
+)
+
+
+def _binary_type(chunk):
+    return next((name for name, match in BINARY_TYPES if match(chunk)), None)
+
+
+def _go_lower(name):
+    """Go's strings.ToLower, one rune for one: Python lowers U+0130 to i and a combining dot, Go to i alone."""
+    return "".join("i" if c == "İ" else c.lower() for c in name)
+
+
+def _passed_over_by_name(name):
+    low = _go_lower(name)
+    part = next((p for p in ARCHIVE_NAME_PARTS if p in low), None)
+    if part:
+        return "its name holds %s" % part
+    dot = low.rfind(".")
+    if dot >= 0 and low[dot:] in ARCHIVE_NAME_EXTS:
+        return "its name ends in %s" % low[dot:]
+    return None
+
+
+def _passed_over_by_content(fd, size):
+    """The chunks gitleaks dir reads from a file, as long as no newline has been read: a read of CHUNK bytes (direct from the file when its
+    bufio buffer is empty, else what that buffer holds), then a read ahead of up to PEEK bytes, a byte at a time, to two newlines in a row
+    (through the buffer, filled BUFIO bytes at a time). The type of each chunk is asked before it is read; one that is application/* ends
+    the file. A newline read ends the asking: gitleaks asks only while it has counted no line."""
+    pos = fetched = 0
+    while pos < size:
+        buffered = fetched - pos
+        n = min(buffered, CHUNK) if buffered else min(CHUNK, size - pos)
+        fetched += 0 if buffered else n
+        chunk = os.pread(fd, n, pos)
+        kind = _binary_type(chunk)
+        if kind:
+            return ("its bytes at %d, where gitleaks reads a chunk before any newline, are those of %s" % (pos, kind) if pos
+                    else "its first bytes are those of %s" % kind)
+        end = min(size, pos + n + PEEK)
+        if b"\n" in chunk or b"\n" in os.pread(fd, end - pos - n, pos + n):
+            return None
+        while fetched < end:
+            fetched += min(BUFIO, size - fetched)
+        pos = end
+    return None
+
+
+def _passed_over(tree):
+    """(path, why) of the first regular file under tree that gitleaks dir passes over unread although it can open it, or None: a file whose
+    name an archive format claims (ARCHIVE_NAME_PARTS, ARCHIVE_NAME_EXTS), or one a chunk of which filetype reads as application/* before
+    the first newline (BINARY_TYPES, _passed_over_by_content), whatever its name: a PDF, a zip, a gzip, an executable, and a text file that
+    starts as one does. An empty file holds nothing to scan. Walked as _unreadable walks it, which has found every entry readable."""
+    todo = [tree]
+    while todo:
+        d = todo.pop()
+        with os.scandir(d) as it:
+            entries = sorted(it, key=lambda e: e.name)
+        for e in entries:
+            st = os.lstat(e.path)
+            if stat.S_ISDIR(st.st_mode):
+                todo.append(e.path)
+            elif stat.S_ISREG(st.st_mode) and st.st_size:
+                why = _passed_over_by_name(e.name)
+                if not why:
+                    fd = os.open(e.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                    try:
+                        why = _passed_over_by_content(fd, os.fstat(fd).st_size)
+                    finally:
+                        os.close(fd)
+                if why:
+                    return e.path, why
+    return None
 
 
 def _finding(x):

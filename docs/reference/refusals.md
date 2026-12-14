@@ -18,8 +18,9 @@ qargi: refused [plan-stale] ...
 `detail` is qargi's own text: the typed fields as `key=value`. A value that a lead chose (a ref, a path or a name) appears in the human
 lines only; in `detail` it is a digest of 12 hex digits. A list prints three items and `+N`. The line stays under 4 KiB. The object names
 its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field
-after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny or a verb that does not
-apply, 3 for a remote of the shared records that could not be asked (the class `marshal-remote`), 77 for a refusal of the lead seat. `notice`
+after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not
+apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that
+could not be asked (the class `marshal-remote`), 77 for a refusal of the lead seat. `notice`
 prints `qargi: note [code] ...` and a `next:` line, with no contract line, and exits 0: the verb did its work and names a rule that
 will apply later.
 
@@ -103,6 +104,44 @@ compares them with that page.
 | [`marshal-remote-unfetched`](#marshal-remote-unfetched) | marshal | 1 | live | A verb that fetches nothing answers only from records this machine has fetched from the switch's remote |
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
+| [`sign-context`](#sign-context) | owner-context | 2 | live | The owner signs at their own terminal, never in a member run, a nested call or a coordinator session |
+| [`signers-missing`](#signers-missing) | owner-signature | 1 | live | The owner signers file exists at one of its two fixed places |
+| [`signers-unsafe`](#signers-unsafe) | owner-signature | 1 | live | The owner signers file and every directory above it are owned by root or this user and cannot be written by group or others |
+| [`signers-grammar`](#signers-grammar) | owner-signature | 1 | live | Every line of the owner signers file follows the grammar of the file |
+| [`signers-not-distinct`](#signers-not-distinct) | owner-signature | 1 | live | An owner key is never also a key of an automated signer |
+| [`sig-armor`](#sig-armor) | owner-signature | 1 | live | A signature is ASCII text with LF line ends, in a fixed size, in the armour of an SSH signature |
+| [`sig-malformed`](#sig-malformed) | owner-signature | 1 | live | A signature is exactly the SSHSIG wire format and uses the whole of its bytes |
+| [`sig-kind`](#sig-kind) | owner-signature | 1 | live | An owner signature is made by a key of an owner type |
+| [`sig-mismatch`](#sig-mismatch) | owner-signature | 1 | live | The algorithm of a signature is the type of its key |
+| [`sig-namespace`](#sig-namespace) | owner-signature | 1 | live | A signature is made in the namespace the check asks for, and the key is listed for it |
+| [`sig-reserved`](#sig-reserved) | owner-signature | 1 | live | The namespace git is used only for signed tag and commit objects |
+| [`sig-type`](#sig-type) | owner-signature | 1 | live | A key type signs only the namespaces whose row admits it |
+| [`sig-principal`](#sig-principal) | owner-signature | 1 | live | The owner signers file lists a key for the project's owner principal |
+| [`sig-key`](#sig-key) | owner-signature | 1 | live | The key of a signature is listed for the principal and the namespace |
+| [`sig-expired`](#sig-expired) | owner-signature | 1 | live | The line of the key in the owner signers file has not passed its valid-before date |
+| [`sig-application`](#sig-application) | owner-signature | 1 | live | A security key's application is the one the project's owner answer names |
+| [`sig-invalid`](#sig-invalid) | owner-signature | 1 | live | ssh-keygen verifies the signature against the same signers at the same time |
+| [`sig-tool-key`](#sig-tool-key) | owner-signature | 1 | live | The key ssh-keygen names as the one it verified with is the key the signature carries |
+| [`sig-flags`](#sig-flags) | owner-signature | 1 | live | A security key's signature reports the touch and the PIN its namespace needs |
+| [`keygen-missing`](#keygen-missing) | owner-signature | 1 | live | A system ssh-keygen exists at one of its fixed paths |
+| [`keygen-unsafe`](#keygen-unsafe) | owner-signature | 1 | live | The system ssh-keygen and every directory to it are owned by root and cannot be written by group or others |
+| [`git-missing`](#git-missing) | owner-signature | 1 | live | A system git exists at one of its fixed paths |
+| [`git-unsafe`](#git-unsafe) | owner-signature | 1 | live | The system git and every directory to it are owned by root and cannot be written by group or others |
+| [`sign-checkout`](#sign-checkout) | owner-signature | 1 | live | Owner signing runs only from the installed tool |
+| [`sign-terminal`](#sign-terminal) | owner-signature | 1 | live | Owner signing has a terminal on standard input |
+| [`sign-payload`](#sign-payload) | owner-signature | 1 | live | Owner signing shows what it signs, from the bytes, and signs only a payload it can describe |
+| [`sign-failed`](#sign-failed) | owner-signature | 1 | live | ssh-keygen signs, in time, and writes one regular file |
+| [`owner-key`](#owner-key) | owner-signature | 1 | live | The key file is an OpenSSH private key of an owner type, listed live for the owner |
+| [`owner-key-unprotected`](#owner-key-unprotected) | owner-signature | 1 | live | A software owner key is passphrase-encrypted, mode 0600 and outside every repository and qargi directory |
+| [`object-read`](#object-read) | owner-signature | 1 | live | Git reads the object, in time and within bounds |
+| [`object-id`](#object-id) | owner-signature | 1 | live | The object id is a full id, and the bytes read hash to it |
+| [`object-grafts`](#object-grafts) | owner-signature | 1 | live | The repository has no grafts file that rewrites its history |
+| [`object-type`](#object-type) | owner-signature | 1 | live | A release tag is an annotated tag object, and the bootstrap is a commit |
+| [`object-shape`](#object-shape) | owner-signature | 1 | live | A tag object has the header qargi expects, in that order |
+| [`object-target`](#object-target) | owner-signature | 1 | live | The tag is of type commit and names the commit it was asked for |
+| [`object-tag-name`](#object-tag-name) | owner-signature | 1 | live | The tag is named as the release |
+| [`object-sig`](#object-sig) | owner-signature | 1 | live | A signed Git object holds exactly one SSH signature, the last bytes of the object |
+| [`object-trust`](#object-trust) | owner-signature | 1 | live | The signers, the principal, the application, the key tool and git lie outside the repository being verified |
 | [`skill-meta-invalid`](#skill-meta-invalid) | packs | 1 | live | The front matter of a skill is the portable subset that the one strict reader reads |
 | [`skill-md-nested`](#skill-md-nested) | packs | 1 | live | A skill pack holds one SKILL.md, the one at its top folder |
 | [`medium-invalid`](#medium-invalid) | packs | 1 | live | A medium pack is the format its one validator reads, and nothing more |
@@ -141,8 +180,12 @@ compares them with that page.
 | [`runtime-profile-model`](#runtime-profile-model) | project-rule | 1 | live | A profile's model belongs to the runtime the profile is resolved in |
 | [`runtime-hidden-path`](#runtime-hidden-path) | project-rule | 1 | planned | A member sees its clone, contract and OUT |
 | [`member-skills-name-collision`](#member-skills-name-collision) | project-rule | 1 | live | A run's managed member skills share no name with a skill its checkout commits |
+| [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
+| [`tag-foreign`](#tag-foreign) | release | 1 | live | An owner-signed release uses only the tag object its finish signed and recorded, here and at the publication repository |
+| [`push-dest-multiple`](#push-dest-multiple) | release | 1 | live | The push of an owner-signed release goes to one receiving repository |
+| [`push-uncertain`](#push-uncertain) | release | 1 | live | A push of an owner-signed release whose outcome is unknown is resolved by looking at the push address, never by guessing |
 | [`research-online-needed`](#research-online-needed) | research | 1 | live | A verb reaches the network only when it is given --online |
 | [`research-host-not-listed`](#research-host-not-listed) | research | 1 | live | Research and discovery reach only the hosts their source lists, at every hop |
 | [`research-address-refused`](#research-address-refused) | research | 1 | live | A request goes only to a public address, the one that was checked |
@@ -497,7 +540,7 @@ compares them with that page.
 ### finish-secret-scan
 
 - Rule: feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes.
-- Why: a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers from the tip origin has, asked live, to the new tip of each branch the finish pushes, or from the branch before the merge to the merge when nothing is pushed, and gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the intent record, a tag, the push or any ref.
+- Why: a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers every commit the push of each branch the finish pushes can send, up to its new tip: from the tip of the branch where the push goes, asked live (at every push address when origin pushes elsewhere than it fetches: a pushurl, a pushInsteadOf or a second url); for a branch the repository pushed to lacks, from the commits it has on any ref; else the whole history of the new tip; and when nothing is pushed, from the branch before the merge to the merge. gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the intent record, a tag, the push or any ref.
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `base` (sha), `tip` (sha), `outcome` (enum:findings,not-run), `not_allowed` (count), `verdict` (name).
 - Message: `{verb}: the secret scan of the commits for {branch} ({base}..{tip}) did not pass: {verdict}; nothing was pushed, tagged or moved`
@@ -506,7 +549,7 @@ compares them with that page.
 ### push-secret-scan
 
 - Rule: a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes.
-- Why: a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: right before the push the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers from the tip origin has for the branch, asked live, else from origin's tip of the branch it was cut from (develop, or master for a release or a hotfix), else the whole history of the head, to the head pushed; gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the push.
+- Why: a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: right before the push the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers every commit the push can send, up to the head pushed: from the tip of the branch where the push goes, asked live (at every push address when origin pushes elsewhere than it fetches: a pushurl, a pushInsteadOf or a second url), else from the tip there of the branch it was cut from (develop, or master for a release or a hotfix), else the whole history of the head; gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the push.
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `base` (sha), `tip` (sha), `outcome` (enum:findings,not-run), `not_allowed` (count), `verdict` (name).
 - Message: `{verb}: the secret scan of the commits a push of {branch} sends ({base}..{tip}) did not pass: {verdict}; nothing was pushed`
@@ -758,6 +801,390 @@ compares them with that page.
 - Fields: `verb` (verb), `methodology` (label).
 - Message: `{verb} is refused: the project follows the {methodology} methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)`
 - Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
+
+## Class owner-context
+
+### sign-context
+
+- Rule: The owner signs at their own terminal, never in a member run, a nested call or a coordinator session.
+- Why: an owner key signs what qargi must not do alone; a run that is not the owner's own session cannot sign; the signing verb refuses it itself (not a member's guard), and it exits 2, as a guard's deny does.
+- Exit 2, live.
+- Fields: none.
+- Message: `a member run, a nested call or a coordinator session cannot sign with an owner key`
+- Next, for a lead: run the verb yourself, at your own terminal, outside qargi's runs
+- Printed at 1 site; the catalogue lists them.
+
+## Class owner-signature
+
+### signers-missing
+
+- Rule: The owner signers file exists at one of its two fixed places.
+- Why: the owner's signatures are verified only against that file; without it there is no key to accept, and no answer or variable names another place.
+- Exit 1, live.
+- Fields: none.
+- Message: `there is no owner signers file`
+- Next, for a lead: install the file at /etc/qargi/owner_signers (with sudo), or at owner_signers in the qargi home on a host without it; docs/reference/owner-signers.md has the format
+- Printed at 2 sites; the catalogue lists them.
+
+### signers-unsafe
+
+- Rule: The owner signers file and every directory above it are owned by root or this user and cannot be written by group or others.
+- Why: a file that others can rewrite would let them list a key as the owner's; the place and its protection are what make the list the owner's.
+- Exit 1, live.
+- Fields: none.
+- Message: `the owner signers file or a directory above it is not safe to read`
+- Next, for a lead: make the file a regular file with one link, owned by root (or by this user for the home file), not writable by group or others, in directories that are the same
+- Printed at 2 sites; the catalogue lists them.
+
+### signers-grammar
+
+- Rule: Every line of the owner signers file follows the grammar of the file.
+- Why: a line read loosely (a pattern, a certificate authority, an option qargi does not know, a key listed twice) could accept more keys than the owner meant, so one broken line refuses the whole file.
+- Exit 1, live.
+- Fields: none.
+- Message: `a line of the owner signers file breaks the grammar`
+- Next, for a lead: fix the line the message names (docs/reference/owner-signers.md has the grammar), then run the verb again
+- Printed at 2 sites; the catalogue lists them.
+
+### signers-not-distinct
+
+- Rule: An owner key is never also a key of an automated signer.
+- Why: the marshal, the gate and the render signers sign without a person; a key they share with the owner would let a machine pass for the owner.
+- Exit 1, live.
+- Fields: none.
+- Message: `an owner key is also the key of an automated signer`
+- Next, for a lead: remove the key from the owner signers file, or give the automated signer another key, then run the verb again
+- Printed at 3 sites; the catalogue lists them.
+
+### sig-armor
+
+- Rule: A signature is ASCII text with LF line ends, in a fixed size, in the armour of an SSH signature.
+- Why: the signature is read before anything is verified; text that is not in the one armour qargi reads is refused rather than interpreted.
+- Exit 1, live.
+- Fields: none.
+- Message: `the signature is not in the armour of an SSH signature`
+- Next, for a lead: sign again with qargi (ssh-keygen -Y sign writes the armour); do not edit the signature
+- Printed at 1 site; the catalogue lists them.
+
+### sig-malformed
+
+- Rule: A signature is exactly the SSHSIG wire format and uses the whole of its bytes.
+- Why: the bytes are parsed by qargi before ssh-keygen sees them; one that has trailing bytes, a wrong length or a part of another shape could be read differently by two parsers.
+- Exit 1, live.
+- Fields: none.
+- Message: `the signature is not well formed`
+- Next, for a lead: sign again with qargi; the reason names the part that is wrong
+- Printed at 1 site; the catalogue lists them.
+
+### sig-kind
+
+- Rule: An owner signature is made by a key of an owner type.
+- Why: a certificate or a WebAuthn signature carries more than a key (a certificate authority, an origin); only sk-ssh-ed25519, sk-ecdsa-sha2-nistp256 and ssh-ed25519 are accepted.
+- Exit 1, live.
+- Fields: none.
+- Message: `the key is not of an owner key type`
+- Next, for a lead: sign with a security key of type sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com, or a software ssh-ed25519 key
+- Printed at 1 site; the catalogue lists them.
+
+### sig-mismatch
+
+- Rule: The algorithm of a signature is the type of its key.
+- Why: a signature whose algorithm is another than its key's would be checked by one tool as one thing and read by qargi as another.
+- Exit 1, live.
+- Fields: none.
+- Message: `the signature algorithm is not the type of its key`
+- Next, for a lead: sign again with the owner key; do not rewrite a signature
+- Printed at 1 site; the catalogue lists them.
+
+### sig-namespace
+
+- Rule: A signature is made in the namespace the check asks for, and the key is listed for it.
+- Why: a signature made for one use (a tag, a file, a grant) must not be accepted for another; the namespace is part of what the key signed.
+- Exit 1, live.
+- Fields: none.
+- Message: `the signature is in another namespace than the one asked for, or the key is not listed for it`
+- Next, for a lead: sign in the right namespace, or list the key for it in the owner signers file (docs/reference/owner-signers.md)
+- Printed at 1 site; the catalogue lists them.
+
+### sig-reserved
+
+- Rule: The namespace git is used only for signed tag and commit objects.
+- Why: a file signature that is valid as a tag would let a signed file pass for a signed release; release files have a namespace of their own.
+- Exit 1, live.
+- Fields: none.
+- Message: `the namespace git is reserved for tag and commit objects`
+- Next, for a lead: sign files in the namespace qargi-release-file/1 (qargi release sign does)
+- Printed at 1 site; the catalogue lists them.
+
+### sig-type
+
+- Rule: A key type signs only the namespaces whose row admits it.
+- Why: a grant needs a security key: a software key, which shows no touch, never signs one.
+- Exit 1, live.
+- Fields: none.
+- Message: `this type of key does not sign in this namespace`
+- Next, for a lead: sign with a security key of type sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com
+- Printed at 1 site; the catalogue lists them.
+
+### sig-principal
+
+- Rule: The owner signers file lists a key for the project's owner principal.
+- Why: a signature counts only for the principal the project's answer owner.principal names; a file that lists nobody by that name accepts nothing.
+- Exit 1, live.
+- Fields: none.
+- Message: `the owner signers file lists no key for the owner principal`
+- Next, for a lead: list the owner's keys under the principal of owner.principal, or set the answer to the principal the file uses (docs/reference/owner-signers.md)
+- Printed at 1 site; the catalogue lists them.
+
+### sig-key
+
+- Rule: The key of a signature is listed for the principal and the namespace.
+- Why: a key that is not in the file now is not the owner's now: removing a line retires the key, whatever it signed before.
+- Exit 1, live.
+- Fields: none.
+- Message: `the key is not listed in the owner signers file (currently unlisted)`
+- Next, for a lead: list the key (with sudo), or sign with a key that is listed; the tag of a retired key stays recognised by release status through the owner receipt of the release
+- Printed at 1 site; the catalogue lists them.
+
+### sig-expired
+
+- Rule: The line of the key in the owner signers file has not passed its valid-before date.
+- Why: valid-before ends a line at 00:00:00 UTC of its day; a signature checked after that is not the owner's.
+- Exit 1, live.
+- Fields: none.
+- Message: `the line of the key is past its valid-before date`
+- Next, for a lead: renew the line (with sudo) or sign with a key whose line is valid
+- Printed at 1 site; the catalogue lists them.
+
+### sig-application
+
+- Rule: A security key's application is the one the project's owner answer names.
+- Why: owner.application and owner.grant_application say which credential of the owner's keys counts; a key made for another application is another credential.
+- Exit 1, live.
+- Fields: none.
+- Message: `the application of the security key is not the one the project names`
+- Next, for a lead: use the key made for the application named by owner.application (or owner.grant_application for grants), or change the answer (a plan token and the owner's words)
+- Printed at 1 site; the catalogue lists them.
+
+### sig-invalid
+
+- Rule: ssh-keygen verifies the signature against the same signers at the same time.
+- Why: qargi checks a signature itself and then has the system key tool authenticate the same bytes: one that fails is not a signature of what was asked for.
+- Exit 1, live.
+- Fields: none.
+- Message: `ssh-keygen does not verify the signature`
+- Next, for a lead: sign again over the exact bytes; the reason is ssh-keygen's own
+- Printed at 1 site; the catalogue lists them.
+
+### sig-tool-key
+
+- Rule: The key ssh-keygen names as the one it verified with is the key the signature carries.
+- Why: the receipt reports the key qargi's own parser read; a key tool that verifies with another key (another listed key of the same principal) would make the receipt name a key that did not sign.
+- Exit 1, live.
+- Fields: none.
+- Message: `ssh-keygen verified the signature with another key than the one the signature carries`
+- Next, for a lead: check the system ssh-keygen (qargi doctor, owner-sk) and the owner signers file; sign again with the listed key
+- Printed at 1 site; the catalogue lists them.
+
+### sig-flags
+
+- Rule: A security key's signature reports the touch and the PIN its namespace needs.
+- Why: OpenSSH does not enforce the flags of an SSHSIG, so qargi reads them from the signed bytes: a tag or a release file needs the touch and the PIN, a grant the touch.
+- Exit 1, live.
+- Fields: none.
+- Message: `the security key did not report the touch or the PIN that the namespace needs`
+- Next, for a lead: sign again and touch the key and give its PIN when asked; a key made without a PIN cannot sign a release
+- Printed at 1 site; the catalogue lists them.
+
+### keygen-missing
+
+- Rule: A system ssh-keygen exists at one of its fixed paths.
+- Why: the key tool is taken from a fixed list of system paths, never from PATH, so that no one can put a substitute in front of it.
+- Exit 1, live.
+- Fields: none.
+- Message: `no ssh-keygen was found at its fixed system paths`
+- Next, for a lead: install OpenSSH so that /usr/bin/ssh-keygen exists
+- Printed at 2 sites; the catalogue lists them.
+
+### keygen-unsafe
+
+- Rule: The system ssh-keygen and every directory to it are owned by root and cannot be written by group or others.
+- Why: a key tool that this user or others can replace could accept any signature; the first path that exists is judged and there is no fallback.
+- Exit 1, live.
+- Fields: none.
+- Message: `the system ssh-keygen is not safe to use`
+- Next, for a lead: make the file and its directories root's and not writable by group or others
+- Printed at 2 sites; the catalogue lists them.
+
+### git-missing
+
+- Rule: A system git exists at one of its fixed paths.
+- Why: the git that reads a tag or a commit to be verified is taken from a fixed list of system paths, never from PATH.
+- Exit 1, live.
+- Fields: none.
+- Message: `no git was found at its fixed system paths`
+- Next, for a lead: install git so that /usr/bin/git exists
+- Printed at 1 site; the catalogue lists them.
+
+### git-unsafe
+
+- Rule: The system git and every directory to it are owned by root and cannot be written by group or others.
+- Why: a git that this user or others can replace could return any bytes for an object id; the first path that exists is judged and there is no fallback.
+- Exit 1, live.
+- Fields: none.
+- Message: `the system git is not safe to use`
+- Next, for a lead: make the file and its directories root's and not writable by group or others
+- Printed at 1 site; the catalogue lists them.
+
+### sign-checkout
+
+- Rule: Owner signing runs only from the installed tool.
+- Why: a checkout can be changed by the work under test; the code that shows what is signed and runs the signing is the installed code.
+- Exit 1, live.
+- Fields: none.
+- Message: `the code runs from a checkout, or no installed tool root is recorded`
+- Next, for a lead: install qargi with install.sh --user and run the verb from the installed tool
+- Printed at 1 site; the catalogue lists them.
+
+### sign-terminal
+
+- Rule: Owner signing has a terminal on standard input.
+- Why: the device's touch and PIN, or the passphrase, are asked by ssh-keygen on the owner's own terminal; there is no other way to ask.
+- Exit 1, live.
+- Fields: none.
+- Message: `standard input is not a terminal`
+- Next, for a lead: run the verb at your own terminal
+- Printed at 1 site; the catalogue lists them.
+
+### sign-payload
+
+- Rule: Owner signing shows what it signs, from the bytes, and signs only a payload it can describe.
+- Why: the owner is asked to sign what the display says; a payload qargi cannot describe would be signed unseen.
+- Exit 1, live.
+- Fields: none.
+- Message: `the payload to sign is not one qargi can describe`
+- Next, for a lead: this is a defect of the caller, not of the owner's input: report it
+- Printed at 1 site; the catalogue lists them.
+
+### sign-failed
+
+- Rule: ssh-keygen signs, in time, and writes one regular file.
+- Why: a signature that was not made, or was made late or elsewhere, is not returned; nothing is recorded.
+- Exit 1, live.
+- Fields: none.
+- Message: `ssh-keygen did not sign`
+- Next, for a lead: run the verb again; the reason is ssh-keygen's (the key, the PIN, the touch, the time)
+- Printed at 1 site; the catalogue lists them.
+
+### owner-key
+
+- Rule: The key file is an OpenSSH private key of an owner type, listed live for the owner.
+- Why: signing with a file that is not the owner's key (another type, another principal, an automated key) would produce a signature that no check accepts, or one that should not exist.
+- Exit 1, live.
+- Fields: none.
+- Message: `the key file is not an owner key that the signers file lists`
+- Next, for a lead: give --key the handle file of a listed owner key; qargi owner signers status shows what is listed
+- Printed at 1 site; the catalogue lists them.
+
+### owner-key-unprotected
+
+- Rule: A software owner key is passphrase-encrypted, mode 0600 and outside every repository and qargi directory.
+- Why: a software key has no device; its passphrase and its place are all that keep another process from signing with it.
+- Exit 1, live.
+- Fields: none.
+- Message: `the software owner key is not protected`
+- Next, for a lead: encrypt it with a passphrase, make it 0600 with one link, and keep it outside the repositories, the run directories and qargi's own directories
+- Printed at 1 site; the catalogue lists them.
+
+### object-read
+
+- Rule: Git reads the object, in time and within bounds.
+- Why: the object to verify is read through a fixed system git from a private directory with replacement objects off; a read that fails or runs over is not a verification.
+- Exit 1, live.
+- Fields: none.
+- Message: `git could not read the object`
+- Next, for a lead: look at the repository and the id, then run the verb again
+- Printed at 1 site; the catalogue lists them.
+
+### object-id
+
+- Rule: The object id is a full id, and the bytes read hash to it.
+- Why: an abbreviation, a ref or a name could mean another object later; the id is recomputed from the bytes, so a replaced, altered or foreign object does not pass.
+- Exit 1, live.
+- Fields: none.
+- Message: `the id is not a full object id of this repository, or the bytes git read are not that object`
+- Next, for a lead: give the full id of the object; a substituted object is not accepted
+- Printed at 1 site; the catalogue lists them.
+
+### object-grafts
+
+- Rule: The repository has no grafts file that rewrites its history.
+- Why: a graft changes the parents git reports, so the history that was verified would not be the history that is there.
+- Exit 1, live.
+- Fields: none.
+- Message: `the repository has a grafts file`
+- Next, for a lead: remove the grafts file (git's info/grafts) or verify another clone
+- Printed at 1 site; the catalogue lists them.
+
+### object-type
+
+- Rule: A release tag is an annotated tag object, and the bootstrap is a commit.
+- Why: a lightweight tag is a name for a commit and carries no signature to verify.
+- Exit 1, live.
+- Fields: none.
+- Message: `the object is not of the type asked for`
+- Next, for a lead: make the annotated tag with qargi release sign-tag
+- Printed at 1 site; the catalogue lists them.
+
+### object-shape
+
+- Rule: A tag object has the header qargi expects, in that order.
+- Why: the payload that is signed is every byte before the signature, so a header with other lines or another order could hide what was signed.
+- Exit 1, live.
+- Fields: none.
+- Message: `the tag object is not of the exact shape of a signed release tag`
+- Next, for a lead: make the tag with qargi release sign-tag
+- Printed at 1 site; the catalogue lists them.
+
+### object-target
+
+- Rule: The tag is of type commit and names the commit it was asked for.
+- Why: a signature on a tag of another commit says nothing of the release's commit.
+- Exit 1, live.
+- Fields: none.
+- Message: `the tag points at another object than the release's commit`
+- Next, for a lead: look at the tag (git show TAG), then make the tag with qargi release sign-tag on the commit the release names
+- Printed at 1 site; the catalogue lists them.
+
+### object-tag-name
+
+- Rule: The tag is named as the release.
+- Why: a signed tag of another name is another release's tag.
+- Exit 1, live.
+- Fields: none.
+- Message: `the tag is named something else than the release`
+- Next, for a lead: look at the tag (git show TAG), then make the tag with qargi release sign-tag
+- Printed at 1 site; the catalogue lists them.
+
+### object-sig
+
+- Rule: A signed Git object holds exactly one SSH signature, the last bytes of the object.
+- Why: the payload is every byte before the signature block; more than one block, or one that is not last or not an SSH signature, leaves bytes that were not signed.
+- Exit 1, live.
+- Fields: none.
+- Message: `the object has no signature, more than one, or one that is not an SSH signature`
+- Next, for a lead: make the tag with qargi release sign-tag
+- Printed at 1 site; the catalogue lists them.
+
+### object-trust
+
+- Rule: The signers, the principal, the application, the key tool and git lie outside the repository being verified.
+- Why: inputs that the repository can change would let the thing under test decide how it is judged.
+- Exit 1, live.
+- Fields: none.
+- Message: `a trust input lies inside the repository being verified`
+- Next, for a lead: keep the signers file, the key tool and git outside the repository and its work tree
+- Printed at 1 site; the catalogue lists them.
 
 ## Class packs
 
@@ -1129,6 +1556,16 @@ compares them with that page.
 - Message: `the clone commits a skill under .agents/skills at the base with the name of a managed member skill selected for this run ({names}): the run was not made, prepare removed what it made, and nothing was registered`
 - Next, for a lead: the skill that the repository commits under .agents/skills at the base takes another name (rename or remove it there, on a commit of the base branch), or the role's selection leaves that pack out (qargi skill effective PROJECT ROLE --runtime RUNTIME shows the selection; a link removed with qargi packs, or the role's packs_off), then run qargi local prepare again
 
+### owner-answer-unapproved
+
+- Rule: A change of an owner answer takes a plan token and the owner's words.
+- Why: owner.principal, owner.application, owner.grant_application, release.tag_sign, grants.enabled and grants.epoch say who the owner is to qargi, which credential of the owner's keys counts, whether release tags are signed by the owner and whether grants are honoured: a change of any of them decides who may approve what.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of an owner answer has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words; a whole answers file (project init, new, attach) must hold the owner answers as stored
+- Printed at 2 sites; the catalogue lists them.
+
 ## Class release
 
 ### release-notes-empty
@@ -1148,6 +1585,33 @@ compares them with that page.
 - Fields: `verb` (verb), `count` (count).
 - Message: `{count} changelog fragments are left unfolded, or the released section of the changelog is empty`
 - Next, for a lead: fold them in the fix worktree, commit, then run qargi release fix VER --record
+
+### tag-foreign
+
+- Rule: An owner-signed release uses only the tag object its finish signed and recorded, here and at the publication repository.
+- Why: a tag of the release's name at another object (made by hand, by another run, or a lightweight one on the same commit), here or at the publication repository where publish creates the release, is not the one the owner signed: the steps after finish (assets, sign, site, publish) would build, sign or publish another tag, and deleting it could lose someone's work.
+- Exit 1, live.
+- Fields: `verb` (verb), `tag` (name).
+- Message: `the tag {tag} is not the object the owner signed and the release recorded: it is neither used nor deleted`
+- Next, for a lead: look at the tag (git show {tag}); when it is not wanted remove it yourself, then run {verb} again; nothing was changed
+
+### push-dest-multiple
+
+- Rule: The push of an owner-signed release goes to one receiving repository.
+- Why: master, the second target and the tag go in one atomic push, and git makes a push all or none at one receiving repository only.
+- Exit 1, live.
+- Fields: `verb` (verb), `count` (count).
+- Message: `origin pushes to {count} addresses, and the push of an owner-signed release goes to one`
+- Next, for a lead: give origin one push address (git remote set-url --push origin ADDRESS), then run {verb} again; nothing was changed
+
+### push-uncertain
+
+- Rule: A push of an owner-signed release whose outcome is unknown is resolved by looking at the push address, never by guessing.
+- Why: a lost answer or a death after the push leaves origin with the new refs, the old ones or a mix of them, and only the first two say what comes next.
+- Exit 1, live.
+- Fields: `verb` (verb), `tag` (name).
+- Message: `the push address holds neither what the finish of {tag} pushes nor what was there before`
+- Next, for a lead: look at origin; once it holds the three new ids or the three old ones, run {verb} again; every ref here and the record are kept
 
 ## Class research
 

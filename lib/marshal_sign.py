@@ -10,8 +10,11 @@ list (never a shell), with a timeout, in a scratch directory of mode 0700. The p
                                no form for raises ValueError
   signed_payload(project, feature, kind, rev, parent, lead, record) -> bytes  the bytes that are signed; a reader rebuilds them
                                from the commit and the record every time, nothing of them is stored
-  sign(payload, keyfile, ns)   armored signature text (SignError when it cannot sign)
-  verify(payload, armored, signers_file, principal, ns) -> (ok, why)  never raises
+  sign(payload, keyfile, ns)   armored signature text (SignError when it cannot sign; a key file that is no OpenSSH ssh-ed25519 private key, a
+                               security key (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256) above all, is refused before the key tool is started)
+  verify(payload, armored, signers_file, principal, ns) -> (ok, why)  never raises; a signature that is not ssh-ed25519 (a security key's,
+                               whatever the signers file lists and OpenSSH says) is never good: an automated signer cannot be asked for a touch
+  signature_kind(armor) / private_key_type(file bytes)   what a signature or a private key file names, read from its own bytes
   max_payload(ns)              the largest payload of a namespace: MAX_MESSAGE, and 1 MiB for check-record/1 (CHECK_RECORD_NS, whose
                                records are files of up to 1 MiB); the signature namespace binds a signature to its record type, so a
                                marshal signature is no check record's signature, and the reverse
@@ -38,7 +41,7 @@ Command line (the shell and the tests; python3 -I, standard library only):
   signers add --file F --line L | remove --file F --principal P | list --file F   each with [--ns NS] (default qargi-marshal)
   payload --project P --feature F --kind features|done --rev N [--parent OID] [--lead ID] --record FILE   the bytes to sign
 Exit status 2: the call itself is wrong (message on stderr)."""
-import argparse, fcntl, getpass, hashlib, json, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile
+import argparse, base64, binascii, fcntl, getpass, hashlib, json, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile
 
 NS = 'qargi-marshal'
 CHECK_RECORD_NS = 'check-record/1'   # the signature namespace of a check record (spec check-record/1, section 10)
@@ -185,6 +188,72 @@ def parse_armor(armored):
     if not all(B64_RE.fullmatch(ln) for ln in lines[1:-1]):
         return '', 'the signature body is not base64'
     return '\n'.join(lines) + '\n', ''
+
+
+ED25519 = 'ssh-ed25519'
+
+
+def _wire_strings(blob, count):
+    """The first `count` SSH strings of `blob` (uint32 length, bytes) -> (list, rest), or None when it is short."""
+    out, o = [], 0
+    for _ in range(count):
+        if o + 4 > len(blob):
+            return None
+        n = int.from_bytes(blob[o:o + 4], 'big')
+        if o + 4 + n > len(blob):
+            return None
+        out.append(blob[o + 4:o + 4 + n])
+        o += 4 + n
+    return out, blob[o:]
+
+
+def _is_ed25519_blob(blob):
+    """Is `blob` exactly one ssh-ed25519 public key: string(type), string(32-byte key), nothing after?"""
+    p = _wire_strings(blob, 2)
+    return bool(p) and p[0][0] == ED25519.encode() and len(p[0][1]) == 32 and p[1] == b''
+
+
+def signature_kind(arm):
+    """(key type, algorithm) a signature block (as parse_armor returns it) names, or None when it is not a well-formed SSHSIG. A
+    security-key signature names sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com; nothing here accepts either."""
+    try:
+        blob = base64.b64decode(''.join(arm.strip().split('\n')[1:-1]), validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    if blob[:6] != b'SSHSIG' or len(blob) < 10 or int.from_bytes(blob[6:10], 'big') != 1:
+        return None
+    p = _wire_strings(blob[10:], 5)
+    if not p:
+        return None
+    key, _ns, _reserved, _hash, sig = p[0]
+    k, s = _wire_strings(key, 1), _wire_strings(sig, 1)
+    if not k or not s:
+        return None
+    ktype, alg = k[0][0].decode('ascii', 'replace'), s[0][0].decode('ascii', 'replace')
+    if ktype == ED25519 and not _is_ed25519_blob(key):
+        return None
+    return ktype, alg
+
+
+def private_key_type(data):
+    """The key type an OpenSSH private key file (`data`, bytes) names in its public part, or None when it is not one. The public part
+    is plain text even when the private part is encrypted, so a key of a security key (a stub that asks a device) is told apart."""
+    lines = data.decode('ascii', 'replace').strip().split('\n')
+    if len(lines) < 3 or lines[0] != '-----BEGIN OPENSSH PRIVATE KEY-----' or lines[-1] != '-----END OPENSSH PRIVATE KEY-----':
+        return None
+    try:
+        blob = base64.b64decode(''.join(lines[1:-1]), validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    magic = b'openssh-key-v1\0'
+    if not blob.startswith(magic):
+        return None
+    head = _wire_strings(blob[len(magic):], 3)       # cipher name, kdf name, kdf options
+    if not head or len(head[1]) < 4 or int.from_bytes(head[1][:4], 'big') != 1:
+        return None
+    pub = _wire_strings(head[1][4:], 1)              # the one public key
+    k = _wire_strings(pub[0][0], 1) if pub else None
+    return k[0][0].decode('ascii', 'replace') if k else None
 
 
 def armor_from_message(message):
@@ -342,12 +411,19 @@ def sign(payload, keyfile, ns=NS):
         raise SignError('the key %s is not a regular file (a symlink is refused)' % keyfile)
     if st.st_mode & 0o077:
         raise SignError('the key %s is accessible to others (mode %o): chmod 600' % (keyfile, stat.S_IMODE(st.st_mode)))
+    ktype = private_key_type(_read_regular(keyfile, 16384))
+    if ktype != ED25519:
+        raise SignError('the key %s is %s: only an ssh-ed25519 software key signs here (a security key never does)'
+                        % (keyfile, 'not an OpenSSH private key' if ktype is None else 'of type %s' % ktype))
     rc, out, err, to = _run(['-Y', 'sign', '-f', keyfile, '-n', ns], bytes(payload))
     if rc != 0:
         raise SignError('signing failed: ' + _why(rc, err, to))
     arm, why = parse_armor(out)
     if not arm:
         raise SignError('the key tool returned no usable signature: ' + why)
+    kind = signature_kind(arm)
+    if kind != (ED25519, ED25519):
+        raise SignError('the key tool returned a signature that is not ssh-ed25519')
     return arm
 
 
@@ -373,6 +449,10 @@ def _verify(payload, armored, signers_file, principal, ns):
     arm, why = parse_armor(armored)
     if not arm:
         return False, why
+    kind = signature_kind(arm)
+    if kind != (ED25519, ED25519):
+        return False, ('the signature is not an ssh-ed25519 one%s: only a software key signs automated records, never a security key'
+                       % ('' if kind is None else ' (%s)' % kind[0]))
     signers = _read_regular(signers_file)  # a copy is verified against: the file cannot change between the two calls
     d = tempfile.mkdtemp(prefix='marshal-sign.')
     try:

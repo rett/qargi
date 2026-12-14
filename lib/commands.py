@@ -124,7 +124,16 @@ VERIFY_ENV_ANSWER = ("verify.environment (an object, or null for off) is the env
                      "the same command with --plan TOKEN --approved WORDS (the owner's words) applies it and writes the audit line project:verify-environment-loosened. "
                      "A member's guard refuses it, and a member run refuses it with exit 2: the token is printed to whoever asks, so the owner's words are the only approval.")
 VERIFY_ENV_UNSET = ("Removing verify.environment (or verify) turns the environment off, which loosens it: it refuses with verify-env-change-unapproved and a plan token unless --plan TOKEN --approved WORDS is given "
-                    "(the owner's words), and then writes the audit line project:verify-environment-loosened; the two options apply to verify and the keys below it only.")
+                    "(the owner's words), and then writes the audit line project:verify-environment-loosened; the two options apply to verify and the keys below it, and to the owner answers below.")
+OWNER_ANSWERS_NOTE = ("The owner answers say who the owner is to qargi and what the owner's keys sign: owner.principal (the literal principal of the owner's lines in the owner signers file, "
+                      "whose place is fixed: /etc/qargi/owner_signers, else owner_signers in the qargi home; owner.signers is not an answer), owner.application and owner.grant_application "
+                      "(ssh: and printable characters, at most 64 bytes: the application of the owner's release credential, touch and PIN, and of the grant credential, touch only; "
+                      "never the same), release.tag_sign (true: the owner signs each release tag; it needs owner.principal and owner.application; false when absent), grants.enabled "
+                      "(true: grants are honoured; it needs owner.principal and owner.grant_application; false when absent) and grants.epoch (a whole number, 0 when absent; a grant of "
+                      "another epoch is dead, so raising it ends every grant of the project). Every set or unset that changes what one of them means, at the leaf or at the object that "
+                      "holds it (owner, grants, release), also a first value and turning release.tag_sign off, is refused with a plan token (owner-answer-unapproved, exit 1, nothing "
+                      "changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2); one that changes nothing of what they mean (an absent "
+                      "answer counts as its default, so release.tag_sign false where it is absent) is plain.")
 ENV_NOTE = ("With the project answer verify.environment set, the suite, or each declared gate, starts through the launcher lib/suite_env.py, from a known state like a hosted runner's: "
             "default signal dispositions and an empty mask, only the descriptors the declaration allows, a session of its own with no terminal (the output goes to the log), "
             "a transient cgroup below qargi-verify.slice with the cpu controller on, and an environment built from an allowlist; each is read back. The verb makes the launcher's attempt before it makes the worktree. "
@@ -146,6 +155,7 @@ GATES_NOTE = ("Declared gates: the project answer gates is an ordered list of {n
               "(its result is 'covered by NAME' when NAME passed, 'not run' when NAME failed or was not reached); feature verify still runs it. The name must be a release gate.")
 OTHER_RUNS_NOTE = ("Before it starts it warns on standard error, and goes on, when another suite may be running: a whole-suite run of the project in progress, a local run "
                    "of the repository with a file changed in the last QARGI_ACTIVE_MINUTES minutes (default 10), or a tests/run.sh process in the repository (Linux); a run of this user that holds or waits in the queue of the whole-suite runs is named by the queue (below), not warned about.")
+RELEASE_TAG_OWNER_NOTE = "With release.tag_sign the tag is taken by its object id: refs/tags/VERSION, read with replace objects off, must be an annotated tag that verifies by its id now as the owner's signed tag of VERSION on its commit (against the owner signers file as it is now) and be the object the owner receipt records when there is one (tag-foreign otherwise); while an owner-signed finish of VERSION is prepared, signed and not pushed, or past an attempted push, the tag is refused. "
 TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no GitHub release (asked with a read-only gh release view, through QARGI_GH, default gh; "
             "a gh that is missing or not logged in is a note) and about a tagged commit that lacks .github/workflows/release.yml while the branch has it, because "
             "a pushed tag starts that workflow only when its own commit contains it. Warnings and notes never fail the verb.")
@@ -156,7 +166,7 @@ GROUPS = [
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
-    ("Lead and credentials", ["lead", "credential", "hook"]),
+    ("Lead and credentials", ["lead", "credential", "owner", "hook"]),
     ("Export and import", ["export", "import"]),
     ("Other", ["upgrade", "help", "version"]),
 ]
@@ -180,6 +190,8 @@ COMMANDS = {
                                "With --force the stored id stays: a file without id takes it, a file with another is refused (project-id-change); answers stored without an id stay without until qargi project id NAME makes it. "
                                "render.owner and render.broker (the key the render envelopes are signed by, and the broker's key and the command the lead's render gate runs) must be in the file as they are stored (out of it when none is stored): "
                                "a file that changes either is refused (render-answer-unapproved, exit 1, nothing stored); change them with qargi project set NAME render.owner|render.broker VALUE, which takes a plan token and the owner's words. "
+                               "The owner answers (owner.*, release.tag_sign, grants.*; see project set) must mean in the file what they mean as stored (an absent answer counts as its default; none stored: "
+                               "every one at its default): a file that changes one is refused (owner-answer-unapproved, exit 1, nothing stored); change them with qargi project set|unset, which takes a plan token and the owner's words. "
                                "The stored answers are read and written back under a lock (a file .NAME.lock beside them)."),
                          examples=["qargi project template acme > acme.json", "qargi project init acme --answers acme.json"]),
             "new": verb("Start a new project: its directory, a git repository on the methodology's branches and generic files", [("NAME", "none")],
@@ -267,7 +279,7 @@ COMMANDS = {
                               "The path id is refused (project-id-change, exit 1, nothing changed): the project's id is made once by qargi (qargi project id NAME) and no verb changes it. "
                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them), so a set and a project id made at the same moment both stand. "
                               "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the set waits for the lock. "
-                              + VERIFY_ENV_ANSWER + " --plan and --approved apply to this answer (verify, verify.environment or a key below it) and to render.owner and render.broker only; any other path refuses them (exit 2)."),
+                              + VERIFY_ENV_ANSWER + " " + OWNER_ANSWERS_NOTE + " --plan and --approved apply to this answer (verify, verify.environment or a key below it), to the owner answers (owner, grants, release or a key below them) and to render.owner and render.broker only; any other path refuses them (exit 2)."),
                         examples=["qargi project set acme roles.write.effort high", "qargi project set acme packs.none true", "qargi project set acme git.author 'Example Author <author@example.com>'",
                                   "qargi project set acme roles.test.tools '[{\"kind\":\"go\",\"name\":\"acme.test/ci\",\"version\":\"v1.2.0\"}]'"]),
             "unset": verb("Remove one answer", [("NAME", "project"), ("PATH", "key")], [PLAN, APPROVED],
@@ -278,7 +290,8 @@ COMMANDS = {
                                 "or with the member mark in the environment (exit 2); propose the removal in the report. "
                                 "The path id is refused (project-id-change, exit 1): the project's id is made once by qargi and no verb changes it. "
                                 "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the unset waits for the lock. "
-                                + VERIFY_ENV_UNSET),
+                                + VERIFY_ENV_UNSET + " The owner answers (owner.*, release.tag_sign, grants.*) are removed as project set changes them: a removal of one, or of the object that holds it, "
+                                "that changes what it means takes a plan token and the owner's words (owner-answer-unapproved, exit 1)."),
                           examples=["qargi project unset acme backlog.file", "qargi project unset acme review.scrub"]),
             "show": verb("Print the stored answers and what they mean", [("NAME", "project")],
                          desc=("The answers go to standard output as JSON (so they can be piped). When the project declares gates, which replace the test command in feature verify and release verify, "
@@ -484,7 +497,8 @@ COMMANDS = {
                                  "it and its token covers origin's tip. The answer branches.push_features (never, when-shared, always; default never) decides whether feature start, "
                                  "merge and sync push the feature branch: when-shared only when origin already has it. A plain push, never forced, of the commit the secret scan "
                                  "passed: right before it qargi secret-scan runs over what the push sends (from origin's tip of the branch, asked live, else of develop, else the "
-                                 "whole history of the head; asked at origin's push addresses when they are not its fetch addresses, remote.origin.pushurl, and the whole history when one cannot be asked), and anything but a pass (a finding, gitleaks missing, a scan error) refuses the push (exit 1, code push-secret-scan, "
+                                 "whole history of the head; asked at every push address when origin pushes elsewhere than it fetches, that is when its push addresses differ from its fetch address "
+                                 "(remote.origin.pushurl, url.X.pushInsteadOf or a second url), and the whole history when the tip cannot be found at every one of them), and anything but a pass (a finding, gitleaks missing, a scan error) refuses the push (exit 1, code push-secret-scan, "
                                  "with the verdict line) after the verb's own work: the branch has moved here, nothing is pushed. With the answer branches.push_develop false (default true) finish does not push develop either; the first line of its plan says 'push: yes, to origin/develop' or 'push: no, develop stays local' with the reason (no origin, or the answer), and the next line 'merge into: develop'. A clean worktree of the feature under the "
                                  "worktree root is detached and removed after the merge, when the branch is deleted. " + REMOTE_NOTE + " A merge that conflicts changes "
                                  "nothing: the merge is left in progress in a worktree under the state directory (exit 3), you or the lead resolve and commit it there, "
@@ -501,8 +515,11 @@ COMMANDS = {
                                  "verify.environment, or the finish is refused (exit 1, code finish-suite-unproven), and that very record is the one carried to develop, so a run that failed "
                                  "again at the same head is never carried. A feature head with a replace ref is refused (exit 1, code finish-head-replaced), and whether the feature holds develop "
                                  "is read with replace objects off. "
-                                 "Before the intent record, the push or any ref it runs qargi secret-scan over exactly the commits it puts on develop: from the tip origin has, asked live, "
-                                 "to the merge (the whole history of the merge when origin's push address is not its fetch address, remote.origin.pushurl), or from develop before the merge when it does not push. A finding the project's allowlist does not allow, gitleaks missing from PATH or a "
+                                 "Before the intent record, the push or any ref it runs qargi secret-scan over exactly the commits it puts on develop: from the tip origin has of develop, asked live, "
+                                 "to the merge. When origin has no develop, the push creates it with every commit of the merge that origin has on no ref, so the scan starts at the commit of the merge's history that origin has "
+                                 "on any ref (asked live, git ls-remote origin) and leaves the fewest commits to scan, else it is the whole history of the merge, which it is also when origin cannot be asked. "
+                                 "When origin pushes elsewhere than it fetches (remote.origin.pushurl, url.X.pushInsteadOf or a second url), develop is asked at every push address and the scan starts at the tip they all have, "
+                                 "else it is the whole history of the merge (a push address lacks develop or cannot be asked). With no push it is from develop before the merge. A finding the project's allowlist does not allow, gitleaks missing from PATH or a "
                                  "scan that errs refuses (exit 1, code finish-secret-scan, with the verdict line; nothing pushed or moved): a missing or skipped secret scan is a failed check. "
                                  "--dry-run does not scan. "
                                  "Whatever the options, the merge into develop must have the tree the whole suite passed on: the tree of the feature head merged and the tree the record holds "
@@ -1068,7 +1085,10 @@ COMMANDS = {
                           examples=["qargi release start 0.2.4 --dry-run", "qargi release start 0.2.4 --dry-run --plan TOKEN"]),
             "status": verb("Show the branch, its commits and whether the whole suite passed at its head", [("VERSION", "none")], [PROJECT_OPT, HOTFIX_OPT],
                          desc=("The full-suite verdict names the command that produced it, when it ran, how long it took and the mode the command names (-j N, shard I/K), from the suite record (a record made before the duration was kept shows the command and the time only). When release.test_command is set and is not that command, "
-                               "a line of its own says so: the pass is then not the release gate (release verify runs release.test_command). With declared gates a 'gates:' line lists each with its result at the last run. " + REMOTE_NOTE + " " + TAG_NOTE + " Only when the optional answer release.sign is set (the default is not) and the tag has no GitHub release, it also says 'awaiting signature' "
+                               "a line of its own says so: the pass is then not the release gate (release verify runs release.test_command). With declared gates a 'gates:' line lists each with its result at the last run. " + REMOTE_NOTE + " " + TAG_NOTE + " "
+                               "With release.tag_sign a 'tag_sign:' line says where the owner-signed finish is: 'prepared' (awaiting the owner's signature), 'signed, not pushed', 'push attempted' (the outcome is not known here) "
+                               "or 'pushed' with the local steps of finish left, each with the command to run next; while the tag is not released the checks of the GitHub release, the signature and the after-steps are left out. "
+                               "Once the finish is done it says whether the tag verifies by its id as the owner's signed tag, or warns that it is not; for a tag whose key was retired (or whose key line expired) and whose owner receipt records the same tag object it reads 'verified at T by KEY, currently unlisted' instead of the warning (assets, sign, site and publish refuse the tag in both cases). Only when the optional answer release.sign is set (the default is not) and the tag has no GitHub release, it also says 'awaiting signature' "
                                "until qargi release sign recorded a signature that still holds (no signed file or signature changed), and then 'VERSION is ready for signing: "
                                "qargi release sign VERSION' when the repository is at the tag with the files built, or what stands in the way. "
                                "When site.enabled is true a site line says 'site: not built for VERSION', 'site: built at SHA, not pushed (WHY)' or 'site: pushed' "
@@ -1129,7 +1149,7 @@ COMMANDS = {
                               "A head that adds or changes a path under .qargi-drafts/ since it parted from master (every path of the head when the two share no history, or when there is no master), "
                               "a release fix commit that carries a draft for one, is refused the same way (exit 1, code draft-not-mergeable) before any plan, and the head that is pushed, the join included, "
                               "is checked again right before the push: nothing is pushed. Right before the push qargi secret-scan runs over what it sends: from the tip origin has for "
-                              "the branch (asked live, at origin's push addresses when they are not its fetch addresses), else from origin's master, else the whole history of the head; a finding the project's allowlist does not allow, gitleaks "
+                              "the branch (asked live, at every push address when origin pushes elsewhere than it fetches: remote.origin.pushurl, url.X.pushInsteadOf or a second url), else from origin's master, else the whole history of the head; a finding the project's allowlist does not allow, gitleaks "
                               "missing from PATH or a scan that errs refuses (exit 1, code push-secret-scan, with the verdict line) and nothing is pushed: a missing or skipped "
                               "secret scan is a failed check. qargi release fix VERSION --push is this verb and is held to the same scan. "
                               "When the project's answer release.changelog.fragments is set and the directory at the head of the branch still holds a fragment, or the section of VERSION in CHANGELOG.md has no notes, is missing, "
@@ -1156,8 +1176,11 @@ COMMANDS = {
                                  "(a non-zero exit refuses with the tail of its output; nothing was merged, tagged or pushed). It also refuses, with the fix, a branch that shares no history with master (no merge base): "
                                  "run release push first, whose plan joins the history of master. " + REMOTE_NOTE + " "
                                  "Before the intent record, the tag, the push or any ref it runs qargi secret-scan over exactly the commits it puts on master (the tag is on the master merge, "
-                                 "so its commits are master's) and on the second target: from the tip origin has, asked live, to the new tip (the whole history of the new tip when origin's push address is not its "
-                                 "fetch address, remote.origin.pushurl), or from the branch before the merge when there is no origin. A finding the project's allowlist does not allow, gitleaks missing from PATH or a scan that errs refuses (exit 1, code "
+                                 "so its commits are master's) and on the second target: from the tip origin has of the branch, asked live, to the new tip. When origin lacks the branch, the push creates it with every commit "
+                                 "of the new tip that origin has on no ref, so the scan starts at the commit of the new tip's history that origin has on any ref (asked live, git ls-remote origin) and leaves the fewest commits to scan, "
+                                 "else it is the whole history of the new tip, which it is also when origin cannot be asked. When origin pushes elsewhere than it fetches (remote.origin.pushurl, url.X.pushInsteadOf or a second url), "
+                                 "the branch is asked at every push address and the scan starts at the tip they all have, else it is the whole history of the new tip (a push address lacks the branch or cannot be asked). "
+                                 "With no push it is from the branch before the merge. A finding the project's allowlist does not allow, gitleaks missing from PATH or a scan that errs refuses (exit 1, code "
                                  "finish-secret-scan, with the verdict line; master and the second target not moved, nothing tagged or pushed): a missing or skipped secret scan is a failed check. "
                                  "When the answer release.after_steps lists steps (a string, or an object {name, command, who, evidence}; {version} replaced), it prints each as an 'after the release: [pending] NAME (WHO): COMMAND' line, never runs them, and "
                                  "records them as pending under the state's release directory (PROJECT-VERSION.after.json) for release status and release step. "
@@ -1166,7 +1189,33 @@ COMMANDS = {
                                  "it builds the site of the new tag, commits it on the site branch and pushes the site branch to origin as it stands then, with any local commits on it that origin does not have, under the cut's one approval, "
                                  "and prints no next line for it. Without site_push true (a cut planned with no origin, a record that lacks the field, or one whose steps have no push) it does not run the site step and ends with the next line as before, and release site --plan CUT is refused with cut-not-covering. When a later release is on the site branch (its site.json, or origin's as the last fetch or push left it, records a later version) finish does not run the site step: the cut does not cover a site that would replace that release, so finish says that the site of VERSION takes its own plan and approval, and the next line names release site VERSION with its own plan (the plan of the cut says so before the approval). If the build or the push of the site fails, the release stands as pushed, finish prints what failed, exits 1 and names the retry, "
                                  "qargi release site VERSION --plan TOKEN (the cut's token). A finish that was cut off after its push resumes under the cut's token and does the site step once. "
-                                 "With site.enabled not true nothing of this applies.")),
+                                 "With site.enabled not true nothing of this applies. "
+                                 "When the answer release.tag_sign is true the owner signs the tag, and finish runs in two parts under one lock per release, with the state recorded under the state's "
+                                 "intent directory (prepared, signed, push-attempted, completed). The first part (its plan says so; the cut's approval covers it) builds the two merges and holds them under "
+                                 "refs/qargi/pending/VERSION/, moves no branch, makes no tag, pushes nothing and exits 4: the finish awaits the owner's signature "
+                                 "(qargi release sign-tag VERSION --key FILE). Run again then, finish prints the plan of the push with its own token, which binds the project, the version, "
+                                 "the old and new ids of master, the second target and the tag ref, the exact signed tag object (verified again by its id against the owner's signers), the push "
+                                 "addresses, the key's fingerprint, the signers file, --keep and --ignore-checks; the token of the first part and the cut's token are refused (plan-stale, "
+                                 "cut-not-covering), so the push of a signed tag always takes the owner's words. Before the push it checks again the branch head, the pull request's checks, "
+                                 "the inputs of the preparation, the owner's trust, the remote's heads (they must be where the plan saw them) and that the tag is absent at the push address; then it "
+                                 "pushes master, the second target and the tag in one atomic push, each by its exact old id. A push whose answer was lost (state push-attempted) is resolved by "
+                                 "asking the remote before anything is pushed again: the new heads there complete the finish, the old ones push again, anything else refuses (push-uncertain). "
+                                 "When what the preparation was built from moved, the plan gives the preparation up: it deletes the pending refs and the tag ref it made, each by its id, and never a tag "
+                                 "it did not make (a tag of that name that is not the signed one refuses, tag-foreign). Origin with more than one push address is refused (push-dest-multiple). "
+                                 "With no origin the second part moves master and the second target here, under its own plan. With release.tag_sign false or unset, finish works as above in one step.")),
+            "sign-tag": verb("Sign the release tag of a prepared finish with your own key, on your own terminal", [("VERSION", "none")],
+                             [PROJECT_OPT, HOTFIX_OPT, opt("--key", "your signing key: an ssh private key file, or the handle of a security key (sk); a full path", "FILE")],
+                             desc=("For a project whose answer release.tag_sign is true (otherwise this exits 2 and nothing changes), after release finish VERSION prepared the finish "
+                                   "(the merges held under refs/qargi/pending/VERSION/). Before it signs it shows the project, the version, the full id of the commit the tag names "
+                                   "(the master merge), the two merges and where the push goes; then it signs the annotated tag object VERSION in the git namespace with your key, "
+                                   "attached to your terminal (a security key asks for its touch and PIN there; the passphrase of a file key never passes through qargi), "
+                                   "verifies the object by its id against the owner's signers, records it (state signed, and a receipt under the state's release directory) and makes "
+                                   "the tag ref create-only. It moves no branch and pushes nothing: release finish VERSION then shows the plan of the push, with its own token. "
+                                   "Run again on a signed finish it verifies the tag again and makes a tag ref a cut-off run had not made. Refused: a tag of that name that is not "
+                                   "the signed one (tag-foreign; it is left as it is), a preparation whose inputs moved, a finish that is not prepared, a key that is not the owner's "
+                                   "or not allowed by the signers, stdin that is no terminal and a qargi run from a checkout rather than the installed tool (code sign-checkout); "
+                                   "refused (exit 2) in a member run and when QARGI_NESTED or QARGI_ACTOR is set. Nothing is signed or recorded when it is refused."),
+                             examples=["qargi release sign-tag 0.4.0 --key ~/.ssh/id_ed25519_sk", "qargi release sign-tag 0.4.1 --hotfix --key /path/to/key"]),
             "step": verb("Mark an after-release step of VERSION done, with the evidence", [("VERSION", "none"), ("NAME", "none")],
                          [PROJECT_OPT, opt("--evidence", "what shows the step was done, one line (a line to quote); required when the step's answer has an evidence", "TEXT"),
                           opt("--again", "record a step that is marked done already once more")],
@@ -1182,7 +1231,7 @@ COMMANDS = {
                                  "(a command line, run by bash -c, or a list of words with {version} replaced and no shell; QARGI_RELEASE_VERSION is set) and records the worktree, so the "
                                  "repository's own checkout is never touched. It prints where the files are and the next command: qargi release sign VERSION when release.sign is set, "
                                  "else qargi release publish VERSION. release sign and release publish then take the files from the worktree: release.sign.files, release.assets "
-                                 "and relative --asset or --asset-dir names are looked up there. Refused when release.assets_command is not set, when the tag is missing, when the "
+                                 "and relative --asset or --asset-dir names are looked up there. " + RELEASE_TAG_OWNER_NOTE + "Refused when release.assets_command is not set, when the tag is missing, when the "
                                  "worktree exists already (--recreate removes it and builds again; its files may be signed) and in a member run or when QARGI_NESTED is set (exit 2). "
                                  "A command that fails leaves the worktree for you to look at and records nothing. It changes no branch and needs no plan token: it runs the command "
                                  "the lead put in the answers."),
@@ -1191,13 +1240,21 @@ COMMANDS = {
                          desc=("Signing is optional and off by default: it applies only to a project whose answers hold release.sign (otherwise this exits 2 and nothing else changes). "
                                "Run it in your terminal, in the project's repository checked out at the tag (git checkout --detach VERSION, with the release files built from it), or after qargi release assets VERSION, "
                                "which builds them in a worktree of the tag that sign then uses in place of the repository (the files are signed, verified and recorded there): "
-                               "after finish, before publish. For each file of the answer release.sign.files it runs ssh-keygen -Y sign -f KEY -n NAMESPACE FILE attached to "
-                               "your terminal (stdin, stdout and stderr are yours; nothing is captured and no input is logged), so you type the key's passphrase there and it "
-                               "never passes through qargi, a log or an agent; no ssh agent is asked. Then it runs release.sign.verify_command (a list of words, no shell) in the "
-                               "repository and records the result, the tag's commit and the hash of every signed file and signature under the state's release directory. "
+                               "after finish, before publish. " + RELEASE_TAG_OWNER_NOTE + "Each file of the answer release.sign.files is signed with the owner's key by the owner signing helper (lib/owner_sig.py), as release sign-tag signs the tag: "
+                               "only from the installed copy of qargi, with ssh-keygen from a fixed system path (never PATH), in an environment built from nothing (no ssh agent, askpass program or security key provider), "
+                               "in the fixed namespace qargi-release-file/1 (no answer names it, so a file signature is never valid as a tag, a grant or a check record), by owner.principal: "
+                               "release.sign.key must be a key the owner signers file lists for that principal and namespace (a security key, which asks for its touch and PIN, or a passphrase-encrypted "
+                               "software key kept outside every repository, run and qargi directory; owner.application names the security key's application). Each file is read once: "
+                               "what is signed is shown first (the file, its size and sha256, the project, the version and the tag's commit), the bytes shown are the bytes signed and verified, "
+                               "and FILE.sig is written whole; ssh-keygen asks on your terminal, so the passphrase or PIN never passes through qargi, a log or an agent. A key that is not listed, a "
+                               "member run, a checkout or no terminal is refused ('the owner signature is refused [CODE]') and nothing is recorded as signed. Then release.sign.verify_command (a list of words, no shell) "
+                               "runs after the signing has ended, confined: an environment built from nothing and a private HOME, stdin /dev/null, no terminal (its output is shown through a pipe), "
+                               "and where the host has bwrap also a new /dev with only the standard nodes (no security key), no network, an empty home directory, /tmp and /run, the key file hidden and "
+                               "the signed files read-only; without bwrap it says that the command can still reach this user's files and the device nodes. The result, the tag's commit, the hash of every signed file and signature "
+                               "(those that were signed: a file that changed between signing and recording is sign-failed) and the owner key's fingerprint are recorded under the state's release directory. "
                                "Refused (exit 1) when stdin is no terminal, HEAD is not exactly the tag VERSION, on a branch other than master, or a tracked file is modified; "
-                               "refused (exit 2) in a member run, when QARGI_NESTED is set or when release.sign is not set. A member run cannot sign. The answers: release.sign.key (an ssh private key), "
-                               "release.sign.namespace, release.sign.files (relative to the repository) and optionally release.sign.verify_command.")),
+                               "refused (exit 2) in a member run, when QARGI_NESTED is set or when release.sign is not set. A member run cannot sign. The answers: release.sign.key (the owner's private key file), "
+                               "release.sign.files (relative to the repository), optionally release.sign.verify_command, and owner.principal and owner.application.")),
             "publish": verb("Create the GitHub release of an existing tag, with its changelog section (or a notes file) as the notes and the assets attached", [("VERSION", "none")],
                             [PROJECT_OPT, PLAN, APPROVED,
                              opt("--asset", "attach this file to the release; repeat for several, on top of the answer release.assets. A relative name is taken in the release asset worktree (qargi release assets) when there is one, else in the repository; a full path must lie in a worktree of the repository", "FILE"),
@@ -1208,19 +1265,24 @@ COMMANDS = {
                                   "--verify-tag --title \"PROJECT VERSION\" --notes-file FILE ASSET... (gh is run through QARGI_GH, default gh, and must be logged in); the token covers "
                                   "the notes and the assets. The assets are --asset, the files of --asset-dir and release.assets (names or globs, {version} replaced; a glob that matches nothing refuses), regular files inside the asset worktree "
                                   "of qargi release assets, the repository or another worktree of it (a symbolic link that leaves them, a path with a .git component and two files of one base name are refused), attached by the same call that creates the release. "
+                                  "Each asset is read once into a private snapshot (a directory of mode 0700 under the state directory, removed when the verb ends): the sha256 the plan shows, the checks and the files gh uploads are those copies, so a file that changes after it was read is not what is uploaded. "
                                   "It refuses when GitHub has the release already, when the tag is missing, when the notes are empty, and, when the answer release.sign is set, until "
                                   "qargi release sign recorded an ok for VERSION and none of the signed files or signatures changed since (without release.sign, which is the default, there is no such wait); --verify-tag makes gh refuse a tag that is not on origin. "
+                                  "With release.sign, an asset named as a signed file or its .sig must be that file or signature as signed, and when a signed file is a checksum manifest (sha256sum lines) every other asset must be listed in it with its name and sha256, or the plan refuses. "
+                                  + RELEASE_TAG_OWNER_NOTE + "Publish then also asks the publication repository (repo.url, gh api repos/OWNER/REPO/git/ref/tags/VERSION) which object its tag is: another object refuses the plan (tag-foreign), no tag refuses it, "
+                                  "and a question not answered is said in the plan and refuses the apply. The plan shows the tag object and the token covers its id; after the release is created the apply asks again, "
+                                  "says so when the tag there changed meanwhile (the release may be of another tag), and else adds its verification to the owner receipt (receipts.publish). "
                                   "Needs the plan token and an approval; a member run cannot publish. The token of a release plan (the cut) is refused for it: publish has its own plan.")),
             "site": verb("Build the documentation site of the tag VERSION, commit it on the detached site branch and push the branch to origin", [("VERSION", "none")],
                          [PROJECT_OPT, PLAN, APPROVED],
-                         desc=("Only when the answer site.enabled is true. The source is the tree of the tag VERSION (its CHANGELOG.md, VERSION, README.md and "
+                         desc=("Only when the answer site.enabled is true. " + RELEASE_TAG_OWNER_NOTE + "The plan then shows the tag object and its token covers the id. The source is the tree of the tag VERSION (its CHANGELOG.md, VERSION, README.md and "
                                "lib/commands.py, from which the reference is generated); the hand pages and site.json are those of the site branch (site.branch, "
                                "default gh-pages when repo.detached lists it; site.config, default site/site.json, with the hand pages in pages/ beside it). "
                                "lib/site.py builds it in a temporary worktree of the site branch: the site.json records release VERSION. The build checks the site, "
                                "but its output (_site/) is not committed, because a Pages build of the branch needs _site/ empty; a _site/ that an earlier build "
                                "committed is removed by the commit. The plan shows the build's warnings and the size of the change, and the token covers the tag, the branch's tip, the tree to commit, whether the branch is pushed (an origin remote) and the addresses a push to origin goes to (push URLs, pushInsteadOf included), exactly as git gives them, through a sha256 of them (so /x/site and /x/site.git are two, and so are two addresses that differ only in a query string or after a #); the plan shows them with their credentials left out, a query string as ?REDACTED and what follows a # dropped; a plan made with no origin cannot be applied once origin exists, nor the reverse; "
                                "the apply commits it as 'Site: built from release VERSION' and moves the branch, touching no working tree, and then pushes the site branch to origin (a plain push, no force) once qargi secret-scan passes over what the push sends (from origin's tip of the "
-                               "site branch, asked live at the push addresses when they are not origin's fetch addresses, else the whole history of the site commit; anything but a pass refuses, exit 1, code push-secret-scan, nothing pushed, the "
+                               "site branch, asked live at every push address when origin pushes elsewhere than it fetches (remote.origin.pushurl, url.X.pushInsteadOf or a second url), else the whole history of the site commit; anything but a pass refuses, exit 1, code push-secret-scan, nothing pushed, the "
                                "commit stays on the local site branch); origin is read again right before the push, and push addresses that are not the approved ones by then get nothing (exit 1, the commit stays on the local site branch). "
                                "The plan says so before the approval. With an origin it first asks origin live for the branch (git ls-remote, at most QARGI_REMOTE_TIMEOUT seconds). "
                                "Once the push has succeeded it writes a release:site line to the ref journal, from the values the push reported, only when origin has one push address and it is the fetch address, which the line names: "
@@ -1268,6 +1330,10 @@ COMMANDS = {
                  "with; ok with its version, fail when it is missing, older or its version cannot be read, since with an older git every scan of commits fails. "
                  "gitleaks: the secret scanner of qargi secret-scan is on PATH, ok with its version (the package manager's when the build prints none, else 'present, "
                  "version unknown'); a missing one is fail, never a warning or expected, since a scan that cannot run is a failed check. "
+                 "owner-sk: whether the ssh-keygen that verifies the owner's signatures (the first of /usr/bin/ssh-keygen and /bin/ssh-keygen, never one from PATH) verifies a security-key signature: ok with its OpenSSH version "
+                 "(read from the ssh next to it) when it verifies a fixed signature of each sk type (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256; tests/fixtures/owner-sig/vectors.json, copied into lib/owner_sig.py) through the verifier "
+                 "qargi uses; expected when it verifies neither or one of them (OpenSSH 8.2 or newer verifies sk signatures; an owner key of that type is refused there, a known limit of the host and no warning), "
+                 "a warning when the ssh-keygen found is not root's, unknown when there is none. "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "
                  "it warns on a recorded link or copy that is missing, dangling or now points elsewhere, on a recorded version other than the tool's VERSION, on a record that cannot be read, on a record that lacks the tool "
                  "(install.json without a tool_root, or runtimes recorded with no install.json) or its runtimes (install.json names the tool but no user runtime is in install.d), and on a leftover "
@@ -2192,12 +2258,22 @@ COMMANDS = {
         "desc": ("Runs gitleaks over the commits of a range (--range A..B), one commit (--commit C) or a directory (--tree DIR), and passes only when every finding "
                  "is allowed. The repository of --range and --commit is the one around the current directory. gitleaks always runs with --redact=100, the "
                  "rules of lib/secret-scan/gitleaks.toml alone (the default rules of gitleaks 8.30.1 without gitleaks' global allowlist, which skips lock files, "
-                 "images, go.sum, node_modules and vendored directories, and without the per-rule allowlists by path or by an open pattern; the file says what "
-                 "was kept and why; a .gitleaks.toml of the repository and the built-in default are not read), --ignore-gitleaks-allow (an inline gitleaks:allow allows nothing) "
+                 "images, node_modules and vendored directories, and without the per-rule allowlists by path or by an open pattern; the file says what "
+                 "was kept and why; a .gitleaks.toml of the repository and the built-in default are not read), with one exception added: the rule generic-api-key "
+                 "ignores a line only when it is exactly a Go module checksum line (module version[/go.mod] h1:<43 base64 characters>=, the base64 of a sha256) in a file named go.sum, in any directory. "
+                 "Anything else in a go.sum is still scanned, a checksum line in a file of another name is too, and every other rule reads a go.sum whole. "
+                 "--ignore-gitleaks-allow (an inline gitleaks:allow allows nothing) "
                  "and its JSON report in a private temporary directory (mode 700, removed afterwards). Every git the scan runs reads with replace refs off "
                  "(GIT_NO_REPLACE_OBJECTS=1), so a replace ref cannot change the commits, parents or blobs it reads. Commits are scanned in a bare clone made with --shared in that "
                  "directory, so no file of a work tree and no configuration of the repository takes part; a tree is scanned in place, and a tree with a "
-                 ".gitleaksignore at its top fails without a scan, since gitleaks would honour it. A merge commit is read as its remerge diff (git log "
+                 ".gitleaksignore at its top fails without a scan, since gitleaks would honour it. In tree mode a path under DIR that cannot be read (a directory that cannot be listed, a file "
+                 "that cannot be opened) fails the scan and is named, since gitleaks passes over it with no error; symbolic links are not followed and other kinds of file are not opened, as gitleaks reads none of them. "
+                 "A file under DIR that gitleaks dir passes over unread although it can read it, again with no error, fails the scan too, named with the reason: "
+                 "a file whose name holds an extension an archive format claims (.tar, .zip, .gz, .bz2, .xz, .zst, .7z, .rar, .br, .lz4, .sz, .s2 or .zz anywhere "
+                 "in it, or the extension .lz or .mz), and a file whose first bytes, or the first bytes of a chunk gitleaks reads before the first newline, are "
+                 "those of an application type (a PDF, a zip, a gzip, an executable, a font, an office document, ...), whatever its name, a text file that starts "
+                 "as one does included. The scan of the commits that hold such a file (--range, --commit) reads it as text. A repository with a graft file that is not empty "
+                 "(.git/info/grafts, or the one in the common git directory) fails the scan of commits, --range and --commit, without a scan, since a graft changes the parents git reads and could hide an octopus merge. A merge commit is read as its remerge diff (git log "
                  "--diff-merges=remerge, git 2.36 or later; an older git, or one whose version cannot be read, fails the scan of commits): what it holds beyond the automatic merge of its two parents, a conflict resolution or a file added "
                  "while the merge was open, so content that exists only in a merge is scanned; the commits it brings in are scanned in a range that holds them, "
                  "and a pinned finding of one of them is not found again at the merge. A range or a commit that holds an octopus merge fails without a scan "
@@ -2219,7 +2295,7 @@ COMMANDS = {
                  "'secret-scan fail N commits, K allowed, U not allowed: RULE FILE COMMIT LINE; ...', or 'secret-scan fail: REASON' when the scan did not run "
                  "or its result cannot be trusted. A finding is never shown with its secret. Exit 0 pass; 1 fail: a finding that is not allowed, gitleaks missing "
                  "from PATH (a scan that did not run is a fail, never a skip), a gitleaks error, anything on its standard error or a report that cannot be read, "
-                 "a git older than 2.36 or a git log that fails, an allowlist that cannot be read "
+                 "a git older than 2.36 or a git log that fails, a graft file, a path of a tree that cannot be read or that gitleaks dir passes over unread, an allowlist that cannot be read "
                  "or is malformed, or a key entry whose file no longer matches its fingerprint or sha256; 2 a wrong call (no mode or two, a revision or a "
                  "directory that does not exist). It only reads: a member may run it; a member's guard refuses a write in CONF/secret-scan, so a member cannot allow its own finding."),
         "scripts": ["secret_scan.py"],
@@ -2536,7 +2612,10 @@ COMMANDS = {
                  "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too), nor render (render.owner, the key "
                  "that signs the envelopes that authorize spend, and render.broker, the program the lead's render gate runs: project set takes a plan token and the owner's words for them); "
                  "an archive may keep or drop entries of such a list but not add or change one: the stored value stays, "
-                 "or the key is left out, and a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
+                 "or the key is left out, and a note says so. The owner answers (every key under owner and grants, and release.tag_sign) are held to the stored value in both directions: "
+                 "an archive may neither add nor change nor drop one (dropping release.tag_sign or grants.epoch weakens the project as adding one does), so they keep the stored value "
+                 "whatever the archive holds, also where it lacks the key, and none is added; only qargi project set and unset change them (a plan token and the owner's words, "
+                 "as docs/flow/owner-keys.md says), and a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
                  "(project-id-change, exit 1, nothing imported), a file without one takes the stored id, and where no id is stored the archive's id is kept unless another stored project holds it (project-id-taken, exit 1). "
                  "The last check of the ids and the writes run under one lock of the machine's imports, so two imports at once cannot store one id under two names. "
                  "The answers an archive may not add or change are decided again under the lock of each project's answers, just before the write, against the answers stored then: when the result "
@@ -3034,6 +3113,28 @@ COMMANDS["generator"] = {
 }
 
 RENDER_PROJECT = opt("--project", "the stored project whose render answers (render.owner, render.broker) the verb reads; without it QARGI_PROJECT, else the project whose repository holds the current directory", "NAME", "project")
+COMMANDS["owner"] = {
+    "global_opts": False,   # the command takes its own --json (the verb says so): help and completion do not offer the global one
+    "summary": "Show the owner signers file and what each line is accepted for",
+    "desc": ("The owner's hardware security keys (sk-ssh-ed25519 and sk-ecdsa-sha2-nistp256) and software ssh-ed25519 keys sign release tags, release files and grants; "
+             "lib/owner_sig.py is the one place that accepts them. Which keys are accepted is the owner signers file: /etc/qargi/owner_signers when it exists "
+             "(root-owned, which this user cannot rewrite), else owner_signers in the qargi home (unprotected: this user can rewrite it). It is read once per verb "
+             "without following a link, and refused when a directory or the file is unsafe. This command only reads: it changes no file, writes no audit line and never asks for a key."),
+    "verbs": {
+        "signers": verb("Show the owner signers file (status)", [("SUBCOMMAND", "none")],
+                        [opt("--project", "check each line against this stored project's owner answers: its principal must be owner.principal and an sk key's application the one its row asks for (owner.application for git and qargi-release-file/1, owner.grant_application for grants)", "PROJECT", "project"),
+                         opt("--json", "print one JSON object (kind qargi-owner-signers-status): path, protected, sha256, checked_at, project, answers_checked and, for each line, line, principal, key_type, key_fingerprint, application, software_key, namespaces, valid_before and accepted (for git, qargi-release-file/1 and grants: namespace, accepted, why)")],
+                        desc=("`status` prints the location used and whether it is protected (the file under /etc/qargi) or unprotected (the file of the qargi home), the sha256 of the bytes read (the digest every "
+                              "owner receipt carries, to compare with the repository's OWNER_SIGNERS variable), and for each line its principal, key type, fingerprint (and application for an sk key), namespaces and valid-before "
+                              "(UTC), and whether the line would be accepted now for git (tags and the bootstrap commit), qargi-release-file/1 (release files) and grants (qargi-grant/1), each with the reason when it is not: "
+                              "the namespace is not listed, the key type does not sign it (a software key never signs a grant), valid-before has passed, and with --project the principal or the application is not the project's. "
+                              "Without --project neither is checked, and the output says so. "
+                              "Exit 0 when the file was read; 1 when it is refused (nothing on standard output; the refusal code and the reason on standard error: signers-missing, signers-unsafe, signers-grammar or signers-not-distinct, "
+                              "the last when a line holds the key of an automated signer); 2 for a wrong call or a project that is not stored."),
+                        examples=["qargi owner signers status", "qargi owner signers status --project acme", "qargi owner signers status --json"]),
+    },
+}
+
 COMMANDS["render"] = {
     "global_opts": False,   # the command refuses --json: help and completion do not offer the global options
     "summary": "The lead's render gate: send a medium's item to the broker, verify what returns",
@@ -3148,6 +3249,7 @@ for _area, _names, _words in (
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
     ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"), ("medium", "", "list show check lint"),
     ("capability", "", "list show"),
+    ("owner", "", "signers"),    # only with the subcommands of ACTOR_SUBVERBS (status reads the signers file, writes nothing and asks for no key)
     ("artifact", "", "check"),
     ("generator", "", "list show lint"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
@@ -3160,6 +3262,18 @@ for _area, _names, _words in (
 ):
     for _verb in (_words.split() or [""]):
         ACTOR_VERBS[(_area, _verb)] = _names
+# ACTOR_SUBVERBS  (area, verb) of ACTOR_VERBS whose script dispatches on the word after the verb -> the subcommands a coordinator may run. The first word
+#                 after the verb must be one of them, else the command line is refused as an unlisted verb is: a subcommand added to such a verb later is
+#                 the lead's until it is listed here (tests/test_gates.py, ActorSubverbTable, reads each one from the verb's dispatch, and checks that every
+#                 allowed verb whose first argument is a subcommand or a fixed word is a key here). No word after the verb is let through: the script prints its usage.
+#                 Every other row of ACTOR_VERBS takes no subcommand: its first word is a name or a value (a project, role, run, feature, version, id, file,
+#                 topic, query), not a word its script dispatches on, or it takes no word at all.
+ACTOR_SUBVERBS = {
+    ("owner", "signers"): ("status",),                  # lib/owner_sig.py main: status only reads the signers file
+    ("project", "profile"): ("check",),                 # lib/project.sh profile: check only reads the profile
+    ("backlog", "graph"): ("check", "show", "why"),     # lib/backlog_graph.py main: all three read the graph and the backlog and write nothing
+    ("flow", "plan"): ("check",),                       # lib/run_plan.py main: check only reads the plan file
+}
 ACTOR_OPTS = {
     ("local", "clean"): ("--discard", "--applied", "--legacy", "--stale", "--orphans", "--yes"),   # only clean RUN: the other forms reach runs of other features
     ("marshal", "handoff"): ("--write",),                                                # a coordinator does not change who leads
@@ -3184,7 +3298,9 @@ TOPICS = {
         "cloud and env that change stored configuration; local close, report, clean --discard, --applied, --stale and --orphans; review save and apply; discover search and show and packs outdated with --online, which reach outside hosts; packs check with --archive-unmanaged, which plans and makes a move of files out of a checkout; "
         "packs load, which writes the verified copies of the packs in the state.",
         "Allowed: the verbs that only read, local prepare, run, verify and clean RUN, local list, review check, feature status and verify, marshal check and status, role card, backlog list and graph, flow plan, history, suite status, plan show, "
-        "lead usage, provider notes and doctor. It is narrowed by feature: local prepare needs --base feature/<the label's feature>; a local or review verb that names a run is "
+        "lead usage, provider notes, owner signers status and doctor. Of a verb that takes a subcommand only the listed subcommands are allowed: owner signers status, "
+        "project profile check, backlog graph check, show and why, and flow plan check; any other subcommand is refused as an unlisted verb is, and so is one added later "
+        "until it is listed. It is narrowed by feature: local prepare needs --base feature/<the label's feature>; a local or review verb that names a run is "
         "refused when the run's base is another feature; a feature verb that names a feature is refused for another one. A coordinator may clean any run of its own feature, "
         "also one a stopped predecessor prepared (the narrowing is by feature, not by label). Where a verb that is narrowed by feature or run is given an option it does not declare, "
         "it is refused (exit 2): the verb may read the words after such an option differently than the narrowing does, so what it names could not be told. "
@@ -3249,16 +3365,16 @@ TOPICS = {
         "It refuses verbs that change shared state: skill and tool new, import, seal, remove, unlink, link, enable, disable, accept and unaccept; "
         "discover install; import; packs apply, seed, link, unlink, member-skills, render and load; project set (models, release, test_command, gates, env, site, backlog, packs, runs, upstream, git, review, roles), init, new, remove, link and unlink; "
         "provider new, import, seal, remove, enable, disable, attest, accept, check and adapter-run (the rest "
-        "read); release publish, sign, site, assets and fix; marshal claim, set, renew, release, take, "
+        "read); release publish, sign, sign-tag, site, assets and fix; grant verbs but list, show; marshal claim, set, renew, release, take, "
         "takeover, finish, enable, disable, key, signers and resign (handoff only with --write); feature start, finish, verify and park; branch prune; changelog renumber without --check; "
         "upstream status, sync; backlog done; ref record; memory init, "
-        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task.",
+        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task; --grant (any verb).",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
-        "the state's render, providers, marshal, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
+        "the state's render, providers, marshal, grants, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
         "lead's git configuration, session and shell setup files. "
         "It refuses the tool's own install.sh and lib/install_record.py (its engine) in any use. "
         "The install record is install.json, install.d and install.lock. "
-        "Reading stays allowed except the lead's signing key. It refuses git push, send-email, imap-send, p4 submit, daemon, remote changes, -c or config of keys that run programs (alias.*, core.worktree), exporting GIT_DIR, rsync to a host. A git write is judged where -C, --work-tree or --git-dir name it.",
+        "Reading stays allowed except the lead's signing key and credentials/grantee_*. It refuses git push, send-email, imap-send, p4 submit, daemon, remote changes, -c or config of keys that run programs (alias.*, core.worktree), exporting GIT_DIR, rsync to a host.",
         "A command is cut at every ; && || | and newline, inside quotes and heredocs, and a substitution is a command. A piece that starts with git push, git tag NAME, ssh, scp, sftp or gh "
         "is refused even in text (not mid-sentence); any other refused verb is text when every command is echo, cat, tee, grep, egrep, fgrep or git commit|log|status|diff|show|add (head, tail, wc, true and false may stand beside them; "
         "with a lead verb so may cd, pushd, popd, printf without -v, unless git does) "

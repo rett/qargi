@@ -30,6 +30,34 @@ def token():
     return "AKIA" + "".join(random.SystemRandom().choice(string.ascii_uppercase + "234567") for _ in range(16))
 
 
+def _stopwords():
+    import tomllib
+    with open(S.RULES, "rb") as f:
+        rule = [r for r in tomllib.load(f)["rules"] if r["id"] == "generic-api-key"][0]
+    return [w for a in rule["allowlists"] for w in a.get("stopwords", [])]
+
+
+def generic(make):
+    """A value made now by make() that starts with a letter or a digit (the value of generic-api-key does) and holds none of the rule's
+    stopwords, so the rule reports it wherever it stands."""
+    words = _stopwords()
+    while True:
+        v = make()
+        if v[:1].isalnum() and not any(w in v.lower() for w in words):
+            return v
+
+
+def h1():
+    """The h1: field of a Go checksum line made now: the base64 of 32 random bytes (44 characters, its last the one = of padding)."""
+    import base64
+    return "h1:" + generic(lambda: base64.b64encode(os.urandom(32)).decode())
+
+
+def api_value():
+    """A generic secret value made now: 32 random letters and digits."""
+    return generic(lambda: "".join(random.SystemRandom().choice(string.ascii_letters + string.digits) for _ in range(32)))
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())
@@ -363,6 +391,75 @@ class Scan(Base):
         self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail tree, 0 allowed, 1 not allowed: private-key keys/k - 1")
         self.assertTrue(S.scan(self.repo, tree=tree, allow_path=al).findings)
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads a file of mode 000")
+    def test_a_tree_with_a_path_that_cannot_be_read_fails(self):
+        """The case of the third sign-off review (R2): gitleaks dir passes over a file or a directory it cannot open with a warning, which
+        --log-level=error hides, and exits 0, so a key in a mode-000 file and one in a mode-000 directory gave a pass. The scan now fails
+        without one and names the path; with the modes back the two keys are found. A broken symbolic link and a fifo are not read by gitleaks
+        and do not fail the scan."""
+        key, _ = self.keypair()
+        tree = os.path.join(self.t, "tree")
+        self.put("plain.txt", b"plain\n", where=tree)
+        locked_file = self.put("locked", key, where=tree)
+        locked_dir = os.path.join(tree, "closed")
+        self.put("closed/id_key", key, where=tree)
+        os.symlink(os.path.join(self.t, "no-such-file"), os.path.join(tree, "dangling"))
+        os.mkfifo(os.path.join(tree, "fifo"))
+        r = self.run_cli("--tree", tree)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(" 2 not allowed: ", r.stdout.splitlines()[-1])
+        try:
+            for path, mode in ((locked_file, 0o000), (locked_dir, 0o000), (locked_dir, 0o300)):
+                os.chmod(path, mode)
+                r = self.run_cli("--tree", tree)
+                self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (1, "secret-scan fail: %s cannot be read (Permission denied), and gitleaks "
+                                 "passes over a file or directory it cannot open with no error, so the tree would not be scanned whole; nothing was "
+                                 "scanned" % path), (oct(mode), r.stdout))
+                res = S.scan(self.repo, tree=tree)
+                self.assertEqual((res.status, res.findings), ("fail", []))
+                os.chmod(path, 0o755 if path == locked_dir else 0o644)
+        finally:
+            os.chmod(locked_file, 0o644)
+            os.chmod(locked_dir, 0o755)
+
+    def test_a_file_gitleaks_dir_passes_over_unread_fails_the_tree(self):
+        """The case of review M1: gitleaks dir passes over a file it can read, at debug level and with exit 0, when the first bytes of a
+        chunk it reads before any newline are those of an application type (a PDF, a zip, a gzip, ...), whatever the file's name, and when
+        its name holds one an archive format claims (.tar, .zip, .gz, ... anywhere in it), so a key in a text file that starts like a PDF
+        gave a pass. The tree now fails without a scan and names the file; the scan of the commit that holds the same files reads them as
+        text and finds every key. A clean tree passes, and so does one whose magic bytes come after a newline (gitleaks reads that file)."""
+        tree = os.path.join(self.t, "tree")
+        self.put("plain.txt", b"plain\n", where=tree)
+        self.put("later.txt", b"plain\n%PDF-1.4\nPK\x03\x04\n\x1f\x8b\x08\n", where=tree)
+        r = self.run_cli("--tree", tree)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "secret-scan pass tree, 0 allowed"), r.stderr)
+        cases = (("pdf.txt", b"%PDF-1.4\n", "its first bytes are those of application/pdf"),
+                 ("zip.txt", b"PK\x03\x04\n", "its first bytes are those of application/zip"),
+                 ("gzip.txt", b"\x1f\x8b\x08\n", "its first bytes are those of application/gzip"),
+                 ("notes.target.txt", b"notes\n", "its name holds .tar"),
+                 ("long.txt", b"a" * (S.CHUNK + S.PEEK) + b"%PDF-1.4\n",
+                  "its bytes at %d, where gitleaks reads a chunk before any newline, are those of application/pdf" % (S.CHUNK + S.PEEK)))
+        for name, head, why in cases:
+            path = self.put(name, head + ('api_key = "%s"\n' % api_value()).encode(), where=tree)
+            r = self.run_cli("--tree", tree)
+            self.assertEqual((r.returncode, r.stdout.splitlines()[-1]),
+                             (1, "secret-scan fail: %s is a file gitleaks dir passes over unread with no error (%s), so the tree would not be "
+                                 "scanned whole; nothing was scanned (the scan of commits, --range or --commit, reads it as text)" % (path, why)), name)
+            res = S.scan(self.repo, tree=tree)
+            self.assertEqual((res.status, res.findings), ("fail", []), name)
+            os.remove(path)
+            self.put(name, head + ('api_key = "%s"\n' % api_value()).encode())
+        head = self.commit("keys in files gitleaks dir passes over")
+        r = self.run_cli("--commit", head)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        last = r.stdout.splitlines()[-1]
+        self.assertIn(" %d not allowed: " % len(cases), last)
+        for name, _, _ in cases:
+            self.assertIn("generic-api-key %s %s " % (name, head), last)
+        self.assertEqual(S._passed_over(tree), None)
+        self.put("empty.tar", b"", where=tree)
+        self.assertEqual(S._passed_over(tree), None, "an empty file holds nothing to scan")
+
     def test_what_only_a_merge_commit_adds_is_scanned(self):
         """The case of the sign-off review: base, a feat and a task branch, a --no-ff --no-commit merge of task into feat with a key added before
         the merge commit is made. git log -p shows no diff for a merge, so the range and the commit passed; the remerge diff shows the key. So
@@ -447,6 +544,41 @@ class Scan(Base):
                              "what only they add cannot be scanned; nothing was scanned" % octo[:12], args)
         self.assertEqual(S._git_env().get("GIT_NO_REPLACE_OBJECTS"), "1")
 
+    def test_a_graft_file_does_not_hide_an_octopus_merge(self):
+        """The case of the third sign-off review (R1): an octopus merge that adds a key, with a line of .git/info/grafts giving it two parents.
+        GIT_NO_REPLACE_OBJECTS does not turn grafts off, so the octopus check read two parents, gitleaks read the stored octopus in the private
+        clone (no graft there, no remerge diff of an octopus) and the scan passed. A repository with a graft file that is not empty now fails
+        the scan of commits without one, in range and commit mode, naming the file; an empty graft file is no graft, and a tree is not read
+        through git."""
+        key, _ = self.keypair()
+        for b in ("o1", "o2", "o3"):
+            self.git("checkout", "-q", "-b", b, self.base)
+            self.put(b + ".txt", b"o\n")
+            self.commit(b)
+        self.git("merge", "-q", "--no-ff", "--no-commit", "o1", "o2")
+        self.put("id_key", key)
+        self.git("add", "id_key")
+        octo = self.commit("octopus with a key")
+        grafts = os.path.join(self.repo, ".git", "info", "grafts")
+        os.makedirs(os.path.dirname(grafts), exist_ok=True)
+        self.put(grafts, ("%s %s %s\n" % (octo, self.git("rev-parse", octo + "^1"), self.git("rev-parse", octo + "^2"))).encode())
+        self.assertEqual(len(self.git("rev-list", "--parents", "-n", "1", octo).split()), 3, "git reads the grafted parents")
+        for args in (["--range", "%s..o3" % self.base], ["--commit", "o3"]):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout))
+            last = r.stdout.splitlines()[-1]
+            self.assertTrue(last.startswith("secret-scan fail: %s has a graft file that is not empty (%s): " % (self.repo, grafts)), (args, last))
+            self.assertTrue(last.endswith("which the scan does not follow)"), last)
+            self.assertNotIn("pass", last)
+        r = self.run_cli("--tree", os.path.join(self.repo))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("private-key id_key - 1", r.stdout.splitlines()[-1])
+        self.put(grafts, b"")
+        for args in (["--range", "%s..o3" % self.base], ["--commit", "o3"]):
+            r = self.run_cli(*args)
+            self.assertEqual(r.stdout.splitlines()[-1], "secret-scan fail: 1 octopus merge(s) (%s), whose own changes git shows no remerge diff of, so "
+                             "what only they add cannot be scanned; nothing was scanned" % octo[:12], args)
+
     def test_no_file_name_or_directory_is_skipped(self):
         """gitleaks' default configuration skips lock files, images, go.sum and node_modules without reading them (its global allowlist): the
         pinned rules have none, so a key in each of them fails, in a tree and in a commit, as it does in a plain file."""
@@ -464,9 +596,58 @@ class Scan(Base):
                 self.assertIn("private-key %s %s 1" % (n, commit), last, (args, n))
             self.assertNotIn(key.decode().splitlines()[1], r.stdout + r.stderr)
 
+    def test_a_go_checksum_line_passes_only_in_a_go_sum(self):
+        """The owner's exact-shape exception (2026-12-12): generic-api-key reads a Go checksum line whose module path ends in a key-like word as
+        a key with a value, and the rules ignore a line that is exactly MODULE VERSION[/go.mod] h1:HASH in a file named go.sum, in any directory,
+        and nothing else. Such lines pass in tree, commit and range mode, a line added in the middle of a go.sum included; a private key, a
+        generic key=value secret and a checksum line with anything after it in a go.sum still fail; the same checksum lines in a file of any
+        other name are still reported by the rule."""
+        mods = ("github.com/example/credentials", "example.com/x/apikey", "golang.org/x/oauth2token")
+        sums = lambda: "".join("%s v1.4.2 %s\n%s v1.4.2/go.mod %s\n%s v0.0.0-20200101000000-abcdef123456+incompatible %s\n"
+                               % (m, h1(), m, h1(), m, h1()) for m in mods).encode()
+        self.put("go.sum", sums())
+        self.put("tools/sub/go.sum", sums())
+        first = self.commit("go.sum")
+        with open(os.path.join(self.repo, "go.sum"), "rb") as f:
+            old = f.read().splitlines(keepends=True)
+        self.put("go.sum", b"".join(old[:2]) + b"github.com/example/token v2.0.1 " + h1().encode() + b"\n" + b"".join(old[2:]))
+        head = self.commit("a line in the middle")
+        for args in (["--tree", self.repo], ["--commit", first], ["--commit", head], ["--range", "%s..%s" % (self.base, head)]):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 0, (args, r.stdout, r.stderr))
+            self.assertTrue(r.stdout.splitlines()[-1].startswith("secret-scan pass "), (args, r.stdout))
+        # a private key, a generic secret and a checksum line with more on it, in a go.sum: still found
+        key, _ = self.keypair()
+        tail = "github.com/example/credentials v1.4.3 %s // indirect\n" % h1()
+        self.put("go.sum", b"".join(old) + ("api_key = \"%s\"\n" % api_value()).encode() + tail.encode() + key)
+        leak = self.commit("secrets in go.sum")
+        n = len(old)
+        want = ["generic-api-key go.sum %%s %d" % (n + 1), "generic-api-key go.sum %%s %d" % (n + 2), "private-key go.sum %%s %d" % (n + 3)]
+        for args, commit in ((["--tree", self.repo], "-"), (["--commit", leak], leak), (["--range", "%s..%s" % (head, leak)], leak)):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
+            last = r.stdout.splitlines()[-1]
+            self.assertIn(" 3 not allowed: ", last, args)
+            for w in want:
+                self.assertIn(w % commit, last, args)
+            self.assertNotIn(key.decode().splitlines()[1], r.stdout + r.stderr)
+        # the same checksum lines in a file of another name: the exception does not hold there
+        self.put("go.sum", b"".join(old))
+        for name in ("deps.txt", "notgo.sum", "go.sum.orig", "vendor/go.sums"):
+            self.put(name, b"github.com/example/credentials v1.4.2 " + h1().encode() + b"\n")
+        other = self.commit("checksum lines elsewhere")
+        for args, commit in ((["--tree", self.repo], "-"), (["--commit", other], other), (["--range", "%s..%s" % (leak, other)], other)):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
+            last = r.stdout.splitlines()[-1]
+            self.assertIn(" 4 not allowed: ", last, args)
+            for name in ("deps.txt", "notgo.sum", "go.sum.orig", "vendor/go.sums"):
+                self.assertIn("generic-api-key %s %s 1" % (name, commit), last, (args, name))
+
     def test_the_rules_are_the_pinned_default_without_its_allowlists(self):
-        """RULES is the default configuration of GITLEAKS_VERSION with no global allowlist, no per-rule allowlist by path and only the per-rule
-        allowlists the file names as kept; it holds no match of its own rules; one that cannot be read fails the scan."""
+        """RULES is the default configuration of GITLEAKS_VERSION with no global allowlist, no per-rule allowlist by path but the one go.sum
+        exception of generic-api-key (an anchored line shape in a file named go.sum, both required) and only the per-rule allowlists the file
+        names as kept; it holds no match of its own rules; one that cannot be read fails the scan."""
         import tomllib
         with open(S.RULES, "rb") as f:
             text = f.read()
@@ -480,9 +661,14 @@ class Scan(Base):
         self.assertTrue({"private-key", "aws-access-token", "github-pat", "generic-api-key"} <= set(ids))
         kept = {r["id"] for r in conf["rules"] if r.get("allowlists")}
         self.assertEqual(kept, {"aws-access-token", "gcp-api-key", "generic-api-key", "kubernetes-secret-yaml", "nuget-config-password"})
-        for r in conf["rules"]:
-            for a in r.get("allowlists", []):
-                self.assertNotIn("paths", a, r["id"])
+        by_path = [(r["id"], a) for r in conf["rules"] for a in r.get("allowlists", []) if "paths" in a]
+        self.assertEqual(len(by_path), 1, "only the go.sum exception names a path")   # the owner's exact-shape exception, nothing broader
+        rid, a = by_path[0]
+        self.assertEqual((rid, a.get("condition"), a["paths"], a.get("regexTarget")),
+                         ("generic-api-key", "AND", [r"(?:^|/)go\.sum$"], "line"))
+        self.assertEqual(len(a["regexes"]), 1)
+        self.assertNotIn("stopwords", a)
+        self.assertTrue(a["regexes"][0].startswith("^") and a["regexes"][0].endswith("$"), "the checksum shape is anchored at both ends")
         tree = os.path.join(self.t, "rules")
         self.put("gitleaks.toml", text, where=tree)
         r = self.run_cli("--tree", tree)

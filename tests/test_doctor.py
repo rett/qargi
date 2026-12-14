@@ -951,6 +951,78 @@ class VerifyEnvironment(Base):
 SKILLS = ("qargi-task", "qargi-verify")
 
 
+class OwnerSk(Base):
+    """owner-sk: whether the ssh-keygen that verifies the owner's signatures verifies a security-key signature, with its version, by probe against the two fixed
+    vectors (lib/owner_sig.py sk_probe). The key tool is the fixed one of the module (never from PATH), so a case that needs another is driven in process."""
+
+    def check(self, probes, keygen="/usr/bin/ssh-keygen", version="9.9p1"):
+        import owner_sig as OS
+        with mock.patch.object(OS, "keygen_version", return_value=version), mock.patch.object(OS, "sk_probe", return_value=probes), \
+                mock.patch.object(OS, "system_keygen", return_value=keygen):
+            return D.check_owner_sk()
+
+    def test_the_line_of_the_command_is_ok_or_expected_by_what_the_probe_finds(self):
+        import owner_sig as OS
+        rc, out, err = self.doctor()
+        self.assertEqual(rc, 0, err)
+        status, text = self.lines(out)["owner-sk"]
+        works = all(why is None for _, why in OS.sk_probe())
+        self.assertEqual(status, "ok" if works else "expected", text)
+        if works:
+            self.assertRegex(text, r"^ok  owner-sk: ssh-keygen \S+ \(/\S*ssh-keygen\) verifies an sk-ssh-ed25519 and an sk-ecdsa-sha2-nistp256 signature \(the fixed vectors of tests/fixtures/owner-sig\)$")
+
+    def test_both_verify_is_ok_with_the_version(self):
+        import owner_sig as OS
+        c = self.check([(OS.SK_ED, None), (OS.SK_EC, None)])
+        self.assertEqual((c["name"], c["status"], c["fix"]), ("owner-sk", "ok", []))
+        self.assertEqual(c["detail"], "ssh-keygen 9.9p1 (/usr/bin/ssh-keygen) verifies an sk-ssh-ed25519 and an sk-ecdsa-sha2-nistp256 signature (the fixed vectors of tests/fixtures/owner-sig)")
+
+    def test_a_type_that_does_not_verify_is_expected_not_a_warning(self):
+        import owner_sig as OS
+        for probes, named in (([(OS.SK_ED, "sig-invalid: no"), (OS.SK_EC, None)], OS.SK_ED), ([(OS.SK_ED, None), (OS.SK_EC, "sig-invalid: no")], OS.SK_EC),
+                              ([(OS.SK_ED, "sig-invalid: no"), (OS.SK_EC, "sig-invalid: no")], OS.SK_ED + " or " + OS.SK_EC)):
+            c = self.check(probes, version="7.9p1")
+            self.assertEqual(c["status"], "expected", c)
+            self.assertIn("ssh-keygen 7.9p1 (/usr/bin/ssh-keygen) does not verify the fixed %s signature" % named, c["detail"])
+            self.assertIn("an owner key of %s is refused here" % named, c["detail"])
+            self.assertTrue(c["fix"] and "OpenSSH 8.2" in c["fix"][0], c)
+        text = D.render([c])
+        self.assertTrue(text.startswith("expected  owner-sk: ssh-keygen 7.9p1"), text)
+        self.assertIn("\n    fix: install OpenSSH 8.2 or newer", text)
+
+    def test_a_version_that_cannot_be_read_is_still_found(self):
+        import owner_sig as OS
+        c = self.check([(OS.SK_ED, None), (OS.SK_EC, None)], version=None)
+        self.assertEqual(c["status"], "ok")
+        self.assertIn("ssh-keygen of an unknown version (/usr/bin/ssh-keygen)", c["detail"])
+
+    def test_no_key_tool_is_unknown_and_an_unsafe_one_warns(self):
+        import owner_sig as OS
+        with mock.patch.object(OS, "system_keygen", side_effect=OS.OwnerSigError("keygen-missing", "no ssh-keygen at /usr/bin/ssh-keygen or /bin/ssh-keygen")):
+            c = D.check_owner_sk()
+        self.assertEqual((c["status"], c["name"]), ("unknown", "owner-sk"))
+        self.assertIn("no usable ssh-keygen for the owner's signatures", c["detail"])
+        self.assertIn("keygen-missing", c["detail"])
+        with mock.patch.object(OS, "system_keygen", side_effect=OS.OwnerSigError("keygen-unsafe", "the key tool /usr/bin/ssh-keygen is owned by uid 1000, not 0")):
+            c = D.check_owner_sk()
+        self.assertEqual(c["status"], "warn")
+        self.assertIn("keygen-unsafe", c["detail"])
+        self.assertTrue(c["fix"])
+
+    def test_a_probe_that_fails_is_unknown_never_an_error(self):
+        import owner_sig as OS
+        with mock.patch.object(OS, "sk_probe", side_effect=RuntimeError("boom")), mock.patch.object(OS, "keygen_version", return_value="9.9p1"):
+            c = D.check_owner_sk()
+        self.assertEqual(c["status"], "unknown")
+        self.assertIn("the probe failed: RuntimeError", c["detail"])
+
+    def test_the_json_has_it_between_gitleaks_and_bwrap(self):
+        rc, out, _ = self.doctor("--json")
+        names = [c["name"] for c in json.loads(out)["checks"]]
+        self.assertEqual(names.index("owner-sk"), names.index("gitleaks") + 1)
+        self.assertEqual(names[names.index("owner-sk") + 1], "bwrap")
+
+
 class Install(Base):
     """The install check reads the records install.sh keeps in the live configuration directory (install.d, install.json). The records here are made
     by lib/install_record.py itself (its apply, as install.sh runs it) from a small tool of the test, in a home of the test."""
@@ -1149,6 +1221,23 @@ class Checkout(unittest.TestCase):
             self.assertRegex(r.stdout, r"(?m)^(ok|missing): %s\b" % t)
 
     @unittest.skipUnless(shutil.which("make"), "make is not installed")
+    def test_make_doctor_says_whether_ssh_keygen_verifies_a_security_key_signature(self):
+        import owner_sig as OS
+        r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        works = all(why is None for _, why in OS.sk_probe())
+        want = (r"(?m)^ok: ssh-keygen \S+ verifies an sk-ssh-ed25519 and an sk-ecdsa signature \(the fixed vectors of tests/fixtures/owner-sig\)$" if works
+                else r"(?m)^expected: ssh-keygen \S+ does not verify ")
+        self.assertRegex(r.stdout, want)
+        if not works:
+            self.assertNotRegex(r.stdout, r"(?m)^(missing|fail): .*sk")
+        with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
+            self.assertIn("lib/owner_sig.py sk-probe", f.read())
+        with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
+            prereq = next(l for l in f if l.startswith("- Prerequisites:"))
+        self.assertIn("OpenSSH 8.2 or newer", prereq)
+        self.assertIn("an `expected` line when it does not", prereq)
+
+    @unittest.skipUnless(shutil.which("make"), "make is not installed")
     def test_make_doctor_finds_gitleaks_whose_build_has_no_version_and_fails_without_it(self):
         t = tempfile.mkdtemp(prefix="doctor-make.")
         self.addCleanup(shutil.rmtree, t, True)
@@ -1236,7 +1325,7 @@ class Command(Base):
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
         rc, out, err = self.doctor()
         self.assertEqual(rc, 0, err)
-        for name in ("remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source", "project-env"):
+        for name in ("remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "owner-sk", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source", "project-env"):
             self.assertIn(name, self.lines(out))
         for line in out.splitlines():
             if not line.startswith("    "):
@@ -1251,7 +1340,7 @@ class Command(Base):
         rc, out, _ = self.doctor("--json", "--strict", FAKE_IPC="true")
         doc = json.loads(out)
         self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1, True))
-        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source",
+        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "owner-sk", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source",
                                                              "verify-environment", "project-env"])
         ipc = doc["checks"][0]
         self.assertEqual(ipc["status"], "warn")

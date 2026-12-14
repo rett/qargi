@@ -2,8 +2,9 @@
 # feature finish and release finish refuse, before the intent record, a tag, the push or any ref, unless the secret scan of exactly the commits they put on a
 # branch passes (lib/gitflow.sh secret_scan_gate, finish-secret-scan): with a push from the tip origin has, asked live, to the new tip; without one from the
 # branch before the merge to the merge. A planted key refuses with the verdict line and never its bytes; a PATH without gitleaks refuses (a scan that did not
-# run is a failed check); a key that origin holds already is not in the range; with a push address that is not the fetch address (remote.origin.pushurl)
-# the range is the whole history of the new tip. Every key is made at test time (ssh-keygen): this file holds no secret.
+# run is a failed check); a key that origin holds already is not in the range; with a push address that is not the fetch address (remote.origin.pushurl,
+# a second url) the range starts at the tip every push address has, else it is the whole history of the new tip; for a branch origin lacks it starts
+# at what origin has on a ref. Every key is made at test time (ssh-keygen): this file holds no secret.
 # Hermetic: a scratch HOME and configuration (an empty allowlist), a bare origin. Needs gitleaks on PATH. Run: tests/test_finish_secret_scan.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -116,7 +117,8 @@ out=$(fin last); rc=$?
   && [ "$(refs)" = "$before" ] && ok "and a key on develop here that origin lacks is in the range (it starts at origin's tip, not at develop here): refused" || no "local develop key: rc=$rc $out"
 
 # 6. a push address that is not the fetch address (remote.origin.pushurl): origin's develop (the fetch address) is not where the push goes, so the
-# finish scans the whole history of the new develop; a key the fetch repository has and the push repository lacks would be sent, and is refused
+# finish scans from the develop the push address has (asked there: the finish names the branch), else the whole history of the new develop; a key the
+# fetch repository has and the push repository lacks would be sent, and is refused
 R=$T/pu; O=$T/pu-fetch.git; P=$T/pu-push.git; git init -q -b master "$R"; git init -q --bare "$O"; git init -q --bare "$P"
 echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n' > "$R/CHANGELOG.md"
 git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop && git -C "$R" remote add origin "$O" && git -C "$R" push -q origin master develop
@@ -128,10 +130,17 @@ git -C "$R" config remote.origin.pushurl "$P"
 feat pu1
 root=$(rev "$R" master); p0=$(rev "$P" develop); before=$(refs)
 out=$(fin pu1); rc=$?
-[ $rc = 1 ] && refused finish-secret-scan "feature finish" "$out" && grep -q "the secret scan of the commits for develop (${root:0:12}\.\.[0-9a-f]\{12\}) did not pass: secret-scan fail .*private-key id_pub " <<<"$out" \
+[ $rc = 1 ] && refused finish-secret-scan "feature finish" "$out" && grep -q "the secret scan of the commits for develop (${p0:0:12}\.\.[0-9a-f]\{12\}) did not pass: secret-scan fail .*private-key id_pub " <<<"$out" \
   && [ "$(refs)" = "$before" ] && [ "$(rev "$P" develop)" = "$p0" ] && nokey "$out" \
-  && ok "with a push address that is not the fetch address feature finish scans the whole history of develop: a key only the fetch repository has is refused, nothing pushed" \
+  && ok "with a push address that is not the fetch address feature finish scans from the develop the push address has: a key only the fetch repository has is refused, nothing pushed" \
   || no "pushurl finish: rc=$rc $out"
+# a push address that cannot be asked: the whole history of the new develop
+git -C "$R" config remote.origin.pushurl "$T/no-such.git"
+out=$(fin pu1); rc=$?
+[ $rc = 1 ] && refused finish-secret-scan "feature finish" "$out" && grep -q "the secret scan of the commits for develop (${root:0:12}\.\.[0-9a-f]\{12\}) did not pass: secret-scan fail .*private-key id_pub " <<<"$out" \
+  && [ "$(refs)" = "$before" ] && nokey "$out" \
+  && ok "and with a push address that cannot be asked it scans the whole history of develop" || no "pushurl unreachable finish: rc=$rc $out"
+git -C "$R" config remote.origin.pushurl "$P"
 # secret_scan_base itself: with the branch named it asks the push address (its develop, which this repository has); without it, nothing (the whole
 # history); with origin pushing where it fetches, the fetch address's tip as before
 sb() { bash -c '. "$1/lib/lib.sh"; . "$1/lib/gitflow.sh"; REPO=$2; shift 2; secret_scan_base "$@"' sb "${DA%/bin/qargi}" "$R" "$@"; }
@@ -139,8 +148,41 @@ o1=$(rev "$O" develop); d1=$(rev "$R" develop)
 [ "$(sb found "$o1" "$d1" develop)" = "$p0" ] && [ -z "$(sb found "$o1" "$d1")" ] \
   && ok "secret_scan_base asks the push address for the branch it is given, and gives the whole history without one" || no "secret_scan_base with pushurl: '$(sb found "$o1" "$d1" develop)' '$(sb found "$o1" "$d1")' want $p0"
 git -C "$R" config --unset remote.origin.pushurl
-[ "$(sb found "$o1" "$d1" develop)" = "$o1" ] && [ "$(sb found "$o1" "$d1")" = "$o1" ] && [ "$(sb absent '' "$d1")" = "$d1" ] \
-  && ok "and without a push address of its own it is the tip origin has, else the branch before the merge, as before" || no "secret_scan_base without pushurl"
+# a second url and no pushurl (git remote set-url --add): the push goes to both and the fetch address is the first only, so both are asked and
+# the range starts where both have develop (the second's tip, which the first's descends from), not at the first's tip
+git -C "$R" remote set-url --add origin "$P"
+[ "$(sb found "$o1" "$d1" develop)" = "$p0" ] && [ -z "$(sb found "$o1" "$d1")" ] \
+  && ok "secret_scan_base with a second url asks both urls for the branch (the start both have), and gives the whole history without one" \
+  || no "secret_scan_base with a second url: '$(sb found "$o1" "$d1" develop)' want $p0"
+git -C "$R" remote set-url --delete origin "$P"
+[ "$(sb found "$o1" "$d1" develop)" = "$o1" ] && [ "$(sb found "$o1" "$d1")" = "$o1" ] && [ "$(sb none '' "$d1")" = "$d1" ] \
+  && [ "$(sb found "$(printf '%040d' 0)" "$d1" develop "$d1")" = "$d1" ] && [ -z "$(sb unchecked '' "$d1" develop "$d1")" ] && [ -z "$(sb absent '' "$d1")" ] \
+  && ok "and without a push address of its own it is the tip origin has, else the branch before the merge (a tip not here, no origin), else the whole history (origin not asked, or no new tip)" \
+  || no "secret_scan_base without pushurl"
+
+# 7. origin without the branch (the third sign-off review, R4): the push creates develop on origin with every commit of the new develop that origin has on
+# no ref, so the finish scans from what origin has (asked live: here its master), not from develop before the merge; a key on develop here, older than
+# the feature, is in that range and refused. With an origin that has no ref at all the range is the whole history.
+R=$T/fresh; O=$T/fresh.git; git init -q -b master "$R"; git init -q --bare "$O"
+echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n' > "$R/CHANGELOG.md"
+git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop && git -C "$R" remote add origin "$O" && git -C "$R" push -q origin master
+git -C "$R" checkout -q -b parked
+jq -n --arg p "$R" '{schema:1, project:"fresh", methodology:"gitflow", repo:{url:"https://github.com/acme/fresh", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/fresh.json"
+export QARGI_PROJECT=fresh
+plant "$R" develop id_fresh
+feat f1
+m=$(rev "$O" master); d0=$(rev "$R" develop); before=$(refs)
+out=$(fin f1); rc=$?
+[ $rc = 1 ] && refused finish-secret-scan "feature finish" "$out" && grep -q "the secret scan of the commits for develop (${m:0:12}\.\.[0-9a-f]\{12\}) did not pass: secret-scan fail .*private-key id_fresh " <<<"$out" \
+  && [ "$(refs)" = "$before" ] && [ "$(rev "$O" develop)" = none ] && nokey "$out" \
+  && ok "feature finish to an origin without develop scans from what origin has (its master), not from develop before the merge: a key on develop here is refused" \
+  || no "origin without develop: rc=$rc $out"
+new=$(rev "$R" feature/f1)
+[ "$(sb absent '' "$d0" develop "$new")" = "$m" ] && [ -z "$(sb absent '' "$d0" develop)" ] \
+  && ok "secret_scan_base for a branch origin lacks starts at the best commit origin has on a ref, and gives the whole history without the new tip" \
+  || no "secret_scan_base absent: '$(sb absent '' "$d0" develop "$new")' want $m"
+git -C "$O" update-ref -d refs/heads/master
+[ -z "$(sb absent '' "$d0" develop "$new")" ] && ok "and with an origin that has no ref it gives the whole history" || no "secret_scan_base empty origin: '$(sb absent '' "$d0" develop "$new")'"
 
 # --- the release: no origin, so the ranges are master and develop before the merges to the merges
 unset O

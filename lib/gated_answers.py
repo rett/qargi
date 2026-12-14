@@ -18,7 +18,23 @@ caller can set (no environment variable, no option) opens them there.
 A module for lib/conformance/library.py (store()) and the script lib/provider.sh calls. The script has no gate of its own, as lib/project_link.py
 has none: the verb that calls it has passed its plan token first. The guard therefore refuses any use of the script to a member (lib/guard.py),
 like the other helpers behind a refused verb, and store() itself also refuses packs.member_skills and models.reads_ack (the owner's own answers,
-and any path under them) in a member run, whatever calls it. It stores nothing the answers' own validation (project.sh validate) would not accept."""
+and any path under them) in a member run, whatever calls it. It stores nothing the answers' own validation (project.sh validate) would not accept.
+
+The owner answers are gated too, but not stored here: they say who the owner is to qargi and what the owner's keys sign, so every change of what
+they mean takes a plan token and the owner's words in qargi project set and unset (lib/project.sh owner_answer_gate), a member run never changes
+them, and a whole answers file (project init, new, attach) must hold them as stored (owner_refuse). The one list of them, OWNER_ANSWERS:
+  owner.principal          the principal of the owner's lines in the owner signers file (lib/owner_sig.py reads the file; its place is fixed)
+  owner.application        the application of the owner's release credential (ssh:..., made with verify-required: tags, release files, bootstrap)
+  owner.grant_application  the application of the owner's grant credential (ssh:..., touch only: root grants); not the same as owner.application
+  release.tag_sign         true: a release tag is signed by the owner's key (needs owner.principal and owner.application); absent is false
+  grants.enabled           true: grants are honoured (needs owner.principal and owner.grant_application); absent is false
+  grants.epoch             a whole number from 0; a grant of another epoch is dead, so a raise ends every grant of the project; absent is 0
+What is compared is the effective value (owner_policy): an absent answer counts as its default, so setting release.tag_sign false where it is
+absent changes nothing, and turning it off, removing it or removing the object that holds it (owner, release, grants) is a change. A set of a
+leaf, of its parent object and a whole file are compared the same way.
+
+  gated_answers.py owner-policy FILE              the effective owner answers of the answers FILE as one line of JSON (the basis of a plan token)
+  gated_answers.py owner-changed NEWFILE [STORED]  the owner answers NEWFILE changes against STORED (absent or empty: none stored), one per line"""
 import json
 import os
 import re
@@ -34,9 +50,100 @@ import answers_lock  # noqa: E402
 
 SURFACES = ("local", "cloud")
 
+# the owner answers: path -> default (what an absent answer means)
+OWNER_ANSWERS = {"owner.principal": None, "owner.application": None, "owner.grant_application": None,
+                 "release.tag_sign": False, "grants.enabled": False, "grants.epoch": 0}
+OWNER_KEYS = ("principal", "application", "grant_application")
+GRANTS_KEYS = ("enabled", "epoch")
+APP_RE = re.compile(r"ssh:[\x21-\x7e]{1,60}")      # what ssh-keygen -O application= takes, printable ASCII, no blank, at most 64 bytes
+EPOCH_MAX = 2 ** 31 - 1
+
 
 class Refused(Exception):
     """The value is not stored; the message says why."""
+
+
+def _get(doc, path):
+    """(present, value) of the dotted PATH in DOC; not present when a step is missing or not an object."""
+    node = doc
+    for k in path.split("."):
+        if not isinstance(node, dict) or k not in node:
+            return False, None
+        node = node[k]
+    return True, node
+
+
+def owner_policy(doc):
+    """The effective owner answers of the answers DOC: {path: value}, an absent answer as its default. A holder that is not an object (owner,
+    grants or release given as a string, say) is kept as it is under its own name, so it never compares equal to a valid one."""
+    out = {}
+    doc = doc if isinstance(doc, dict) else {}
+    for root in ("owner", "grants", "release"):
+        if root in doc and not isinstance(doc[root], dict):
+            out[root] = doc[root]
+    for path, default in OWNER_ANSWERS.items():
+        held, value = _get(doc, path)
+        out[path] = value if held else default
+    return out
+
+
+def owner_changed(new, old):
+    """The owner answers whose effective value differs between the answers NEW and OLD (OLD None: nothing stored), in a fixed order."""
+    a, b = owner_policy(new), owner_policy(old or {})
+    return [p for p in sorted(set(a) | set(b)) if a.get(p, OWNER_ANSWERS.get(p)) != b.get(p, OWNER_ANSWERS.get(p))]
+
+
+def owner_problems(doc):
+    """The problems of the owner answers of the answers DOC (owner.*, grants.*; release.tag_sign's type is release_sign.problems'), as lines."""
+    import owner_sig      # lib/owner_sig.py: the one place owner keys are read; its principal grammar is the answer's
+    out = []
+    if not isinstance(doc, dict):
+        return out
+    own = doc.get("owner")
+    if own is not None and not isinstance(own, dict):
+        out.append("owner: an object like {principal, application, grant_application}")
+        own = None
+    own = own or {}
+    for k in own:
+        if k == "signers":
+            out.append("owner.signers: not an answer: the owner signers file has a fixed place, /etc/qargi/owner_signers (root's), else owner_signers in the qargi home")
+        elif k not in OWNER_KEYS:
+            out.append("owner.%s: unknown key (%s)" % (k, ", ".join(OWNER_KEYS)))
+    p = own.get("principal")
+    if "principal" in own and not (isinstance(p, str) and owner_sig._PRINCIPAL.match(p) and not set(p) & owner_sig._PATTERN_CHARS):
+        out.append("owner.principal: the literal principal of the owner's lines in the owner signers file (letters, digits and ._@+-, "
+                   "starting with a letter or digit, at most 128 characters; no pattern), for example owner@example.org")
+    for k in ("application", "grant_application"):
+        v = own.get(k)
+        if k in own and not (isinstance(v, str) and APP_RE.fullmatch(v)):
+            out.append("owner.%s: the application of the owner's %s credential, ssh: and printable characters with no blank, at most 64 bytes "
+                       "(for example ssh:example-%s)" % (k, "release" if k == "application" else "grant", "owner" if k == "application" else "grant"))
+    if isinstance(own.get("application"), str) and own.get("application") == own.get("grant_application"):
+        out.append("owner.grant_application: not the same as owner.application: the grant credential (touch) and the release credential "
+                   "(touch and PIN) are two credentials, one application each")
+    gr = doc.get("grants")
+    if gr is not None and not isinstance(gr, dict):
+        out.append("grants: an object like {enabled, epoch}")
+        gr = None
+    gr = gr or {}
+    for k in gr:
+        if k not in GRANTS_KEYS:
+            out.append("grants.%s: unknown key (%s)" % (k, ", ".join(GRANTS_KEYS)))
+    if "enabled" in gr and not isinstance(gr["enabled"], bool):
+        out.append("grants.enabled: true or false (false when absent)")
+    e = gr.get("epoch")
+    if "epoch" in gr and not (isinstance(e, int) and not isinstance(e, bool) and 0 <= e <= EPOCH_MAX):
+        out.append("grants.epoch: a whole number from 0 to %d (0 when absent); raising it ends every grant of the project" % EPOCH_MAX)
+    if gr.get("enabled") is True:
+        for k in ("principal", "grant_application"):
+            if k not in own:
+                out.append("grants.enabled: true needs owner.%s (the root of every grant is signed by the owner's grant credential)" % k)
+    rel = doc.get("release")
+    if isinstance(rel, dict) and rel.get("tag_sign") is True:
+        for k in ("principal", "application"):
+            if k not in own:
+                out.append("release.tag_sign: true needs owner.%s (the tag is signed by the owner's release credential)" % k)
+    return out
 
 
 def check_path(path):
@@ -120,7 +227,45 @@ def _store(project, path, value, conf, pdir, target):
                 pass
 
 
+def _read_answers(path, empty_ok):
+    """The answers in the file PATH; {} for an empty or missing file when EMPTY_OK (nothing stored). ValueError when they cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except FileNotFoundError:
+        if empty_ok:
+            return {}
+        raise ValueError("%s: no such file" % path)
+    except OSError as e:
+        raise ValueError("%s: %s" % (path, e.strerror or e))
+    if not data.strip() and empty_ok:
+        return {}
+    try:
+        return json.loads(data)
+    except ValueError:
+        raise ValueError("%s: not JSON" % path)
+
+
+def owner_main(argv):
+    """The verbs owner-policy and owner-changed (the module's header)."""
+    try:
+        if argv[0] == "owner-policy" and len(argv) == 2:
+            print(json.dumps(owner_policy(_read_answers(argv[1], False)), sort_keys=True, separators=(",", ":")))
+            return 0
+        if argv[0] == "owner-changed" and len(argv) in (2, 3):
+            for p in owner_changed(_read_answers(argv[1], False), _read_answers(argv[2], True) if len(argv) == 3 else {}):
+                print(p)
+            return 0
+    except ValueError as e:
+        print("qargi: the owner answers cannot be read: %s" % e, file=sys.stderr)
+        return 2
+    print("usage: gated_answers.py owner-policy FILE | owner-changed NEWFILE [STOREDFILE]", file=sys.stderr)
+    return 2
+
+
 def main(argv):
+    if argv and argv[0] in ("owner-policy", "owner-changed"):
+        return owner_main(argv)
     conf = None
     if "--conf" in argv:
         k = argv.index("--conf")

@@ -1,6 +1,7 @@
 # The rules of qargi secret-scan (lib/secret_scan.py passes this file to gitleaks with --config; it is never extended).
-# It is the default configuration of gitleaks 8.30.1 (config/gitleaks.toml of that release, as the binary embeds it), with three
-# kinds of change and no other, so that only the project's allowlist (exact test keys, pinned findings) ever allows a finding:
+# It is the default configuration of gitleaks 8.30.1 (config/gitleaks.toml of that release, as the binary embeds it), with four
+# kinds of change and no other, so that only the project's allowlist (exact test keys, pinned findings) and the one exact shape
+# below ever allow a finding:
 #  - the global [allowlist] is removed whole: its paths skipped lock files, images, fonts, go.sum, node_modules, vendor and
 #    virtualenv directories and more without reading them, and its regexes and stopwords allowed values by their shape
 #  - the per-rule allowlists that allow by path are removed: github-app-token and github-pat (a README path), and the one of
@@ -12,6 +13,14 @@
 # kubernetes-secret-yaml (template and empty values, a match across documents) and generic-api-key (its value shapes, the line
 # shapes of an import and a Docker secret mount, and its stopwords: the rule is the heuristic of last resort, which flags every
 # identifier assigned to a key-like name without them; the specific rules decide every known token format on their own).
+# Added, one allowlist of generic-api-key and of no other rule (the owner's exact-shape exception of 2026-12-12): a line that is
+# exactly a Go checksum line, MODULE VERSION[/go.mod] h1:HASH (a module path, a canonical semantic version, HASH the 44 base64
+# characters of a sha256 with its one = of padding), in a file named go.sum in any directory; both must hold (condition AND).
+# Why: a go.sum holds nothing but such lines, and generic-api-key reads each one whose module path ends in a key-like word
+# (.../credentials, .../apikey) as a key assigned a value, while HASH is the published checksum of the module's content, never a
+# secret. Any other line of a go.sum is still read by this rule, a checksum line in a file of any other name is too, and every
+# other rule reads go.sum whole. gitleaks gives a line after the first with the newline that ends the line before it, hence the
+# optional \n at the start of the shape; the shape is anchored at both ends, so nothing may stand before or after it.
 # One rule's text is written another way with the same meaning: the regex of aws-amazon-bedrock-api-key-short-lived is a literal
 # that would match itself, so its last letter is a one-letter class ([t]); the file then holds no match of its own rules.
 # A new gitleaks release is taken in by regenerating this file from its default configuration with the same changes.
@@ -2072,6 +2081,16 @@ regexTarget = "line"
 regexes = [
     '''--mount=type=secret,''',
     '''import[ \t]+{[ \t\w,]+}[ \t]+from[ \t]+['"][^'"]+['"]''',
+]
+[[rules.allowlists]]
+description = "qargi: a Go checksum line in a file named go.sum, and nothing else (see the header)"
+condition = "AND"
+paths = [
+    '''(?:^|/)go\.sum$''',
+]
+regexTarget = "line"
+regexes = [
+    '''^\n?[A-Za-z0-9._~/-]+ v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?:/go\.mod)? h1:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$''',
 ]
 
 [[rules]]
