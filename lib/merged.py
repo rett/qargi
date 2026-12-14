@@ -126,10 +126,14 @@ def on_branch(repo, tip, skip=None):
     return r.returncode == 0 and any(x and not skip(x) for x in r.stdout.split())
 
 
-def merged_tip(repo, tip, state, branch=None, answers=None, recs=None, skip=None):
+def merged_tip(repo, tip, state, branch=None, answers=None, recs=None, skip=None, repo_keys=None):
     """0 merged, 1 not merged, 2 there is no tip that is a full hex object name. The journaled tip of BRANCH's review:apply, when there is one, replaces TIP.
-    RECS (the journal's records) and SKIP (the excluder of the answers) are what merged_batch has read once for many calls; a single call leaves them out."""
-    common = git_common(repo) if state else None
+    merged_batch shares the journal records, the excluder for each set of answers and the repository keys across calls."""
+    if repo_keys is None:
+        repo_keys = {}
+    if state and repo not in repo_keys:
+        repo_keys[repo] = git_common(repo)
+    common = repo_keys.get(repo)
     if state and not common:  # Without the key we cannot tell whether the lead's tip overrides the member's.
         return 1 if valid_tip(tip) else 2
     jt = journal_tip(state, common, branch, recs) if state else ""
@@ -148,15 +152,15 @@ def merged_tip(repo, tip, state, branch=None, answers=None, recs=None, skip=None
 
 def merged_batch(state, items):
     """The exit statuses of merged_tip for many runs at once, in the order of ITEMS (each a dict with repo, tip, branch and answers; branch and answers may be null): the journal
-    is read once, and so is the excluder of each distinct set of answers, where a call of merged_tip each reads them again. The same answers, the same git questions, one process."""
+    is read once, the excluder built once per set of answers and the journal key resolved once per repository, even when Git cannot answer."""
     recs = list(journal_records(state)) if state else []
-    skips, out = {}, []
+    skips, repo_keys, out = {}, {}, []
     for it in items:
         ans = it.get("answers")
         key = json.dumps(ans, sort_keys=True) if ans is not None else ""
         if key not in skips:
             skips[key] = excluder(ans)
-        out.append(merged_tip(it["repo"], it["tip"], state, it.get("branch"), ans, recs, skips[key]))
+        out.append(merged_tip(it["repo"], it["tip"], state, it.get("branch"), ans, recs, skips[key], repo_keys))
     return out
 
 

@@ -284,6 +284,17 @@ journal_warn_bad() {
   echo "qargi: warning: $n line$([ "$n" = 1 ] || echo s) of the ref journal $1 $([ "$n" = 1 ] && echo is || echo are) not JSON (a write that was cut off, or an edit by hand) and $([ "$n" = 1 ] && echo is || echo are) skipped: a change that line explained is not found, and qargi local verify may refuse a run for it" >&2
 }
 
+# Resolve once per repository, including a failed lookup (empty key). A bulk comparison can see many runs of one repository.
+declare -gA JOURNAL_KEYS=()
+journal_repo() {
+  CREPO=$1 CREPO_KEY='' CURLK=''
+  [ -n "$CREPO" ] || return 0
+  if [ -z "${JOURNAL_KEYS[$CREPO]+x}" ]; then
+    JOURNAL_KEYS[$CREPO]=$(git_common "$CREPO") || JOURNAL_KEYS[$CREPO]=''
+  fi
+  CREPO_KEY=${JOURNAL_KEYS[$CREPO]}
+}
+
 # journal_steps SIDE NAME OLD NEW -> 0 and the verbs, in order, of the lead's ref journal ($DA_STATE/ref-journal.jsonl) that explain the change
 # of the ref NAME from OLD to NEW (a sha, or 40 zeros for absent) since the run began (JSTART, an epoch); SIDE is local (a branch or tag of
 # the repository CREPO) or remote (a ref of its origin; for the run of a repository URL, the lines of that URL, CURLK). NEW must be reachable
@@ -303,10 +314,11 @@ journal_warn_bad() {
 # A repository path, URL key or ref name that jq does not give back byte for byte (jq_exact) is explained by no line: the change is named, as one no verb made.
 # Trusted only as far as the state directory is (the guard keeps an agent from writing it; same-user code could).
 journal_steps() {
-  local f=$DA_STATE/ref-journal.jsonl rp='' out
+  local f=$DA_STATE/ref-journal.jsonl rp out
   local git_why='a commit made on the branch with git; the verb took the branch with it'
   [ -f "$f" ] && [ -n "${JSTART:-}" ] || return 1
-  [ -z "${CREPO:-}" ] || rp=$(git_common "$CREPO") || rp=''
+  # A standalone call can supply just CREPO. An empty CREPO_KEY is already resolved.
+  rp=${CREPO_KEY-$(git_common "${CREPO:-}")} || rp=''
   [ -n "$rp" ] || [ -n "${CURLK:-}" ] || return 1
   jq_exact "$rp" && jq_exact "${CURLK:-}" && jq_exact "$2" || return 1
   out=$(jq -nRre --arg r "$rp" --arg u "${CURLK:-}" --arg side "$1" --arg n "$2" --arg o "$3" --arg w "$4" --arg g "$git_why" --argjson s "$JSTART" '
@@ -1134,7 +1146,7 @@ check_run() {
     [ ! -f "$dir/verified" ] || { ref=$dir/verified; strict=''; }
   fi
   CHECK_PHASE=strict; [ -n "$strict" ] || CHECK_PHASE=after-verify
-  CREPO=$RUN_REPO CURLK=''
+  journal_repo "$RUN_REPO"
   tm_lap registry
   if [ -n "$RUN_URL" ]; then
     CURLK=$(url_key "$RUN_URL")
@@ -1184,7 +1196,8 @@ legacy_refs_verdict() {
   ref=$run/refs.before; [ ! -f "$run/verified" ] || { ref=$run/verified; strict=''; }
   [ -f "$ref" ] || return 1
   st=$(cat "$run/started" 2>/dev/null || true); [[ $st =~ ^[0-9]{1,12}$ ]] || st=''
-  JSTART=$st CREPO=$RUN_REPO CURLK=''
+  JSTART=$st
+  journal_repo "$RUN_REPO"
   if [ -z "${BSNAP[$RUN_REPO]+x}" ]; then BSNAP[$RUN_REPO]=$(snapshot "$RUN_REPO"); fi   # the refs of the repository, asked once for all its runs
   printf '%s\n' "${BSNAP[$RUN_REPO]}" > "$BULK_DIR/refs.after"
   : > "$BULK_DIR/refs.accepted"
