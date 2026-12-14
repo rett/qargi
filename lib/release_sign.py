@@ -81,7 +81,8 @@ this file or any argument of it. The open request of the list is $STATE/release/
                                                  the namespace git, by owner.principal with the key file KEY, under the owner signers file (fixed place); the
                                                  lines of FILE are shown with what is signed before the key is asked. Writes the signed tag object (for git
                                                  mktag) to the new file --out and prints the receipt as one JSON line; a refusal is `qargi: the owner
-                                                 signature is refused [CODE]: ...`, exit 1 (2 for a member run or a nested call)
+                                                 signature is refused [CODE]: ...`, exit 1 (2 for a member run or a nested call). With the owner answer
+                                                 owner.signing request no key signs on this host: sign-on-host-off, before the key or the terminal is looked at
   release_sign.py verify-tag --af AF --repo R --git-dir D --oid OID --tag V --target C
                                                  the owner's signature on the tag object OID by its id (lib/owner_sig.py verify_object): an annotated tag
                                                  of exactly V on exactly C, by owner.principal with a key listed now; prints the receipt as one JSON line
@@ -105,7 +106,8 @@ this file or any argument of it. The open request of the list is $STATE/release/
                                                  the owner's signature of the list of the release files under R (release sign): the list built now (each
                                                  file of release.assets read once), shown with the lines of FILE, then lib/owner_sig.py sign() in the
                                                  namespace qargi-release-file/1, by owner.principal with the key file KEY; the list and its .sig written
-                                                 whole in R, the digests of what was signed to the new file --out. A refusal is as for sign-tag
+                                                 whole in R, the digests of what was signed to the new file --out. A refusal is as for sign-tag,
+                                                 sign-on-host-off among them
   release_sign.py list-request --af AF --repo REPO --root R --project P --version V --kind release|hotfix --tag-oid OID --commit C --state F
                                --dir DIR --lines FILE
                                                  the request for the owner's signature of the list, made elsewhere (release sign --request): in the new
@@ -740,6 +742,27 @@ def owner_of(af, tag_sign=True):
     return p, a
 
 
+def sign_on_host_off(af):
+    """True when the owner answer owner.signing of the answers file AF is request: no key signs on this host for the project (lib/gated_answers.py
+    owner_policy reads the effective value, as the gate of its changes compares it; lib/release.sh sign_on_host_off reads the same answer for the hints)."""
+    import gated_answers
+    try:
+        with open(af, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        raise ValueError("the answers file %s cannot be read" % af)
+    return gated_answers.owner_policy(doc).get("owner.signing") == "request"
+
+
+def sign_on_host_gate(af, verb):
+    """OwnerSigError sign-on-host-off when owner.signing is request: called first by the verbs that sign with a key on this host (sign-tag, sign-list),
+    before the key file, the terminal or the key tool are looked at. lib/release.sh refuses the same before it calls them; this holds when it does not."""
+    import owner_sig as O
+    if sign_on_host_off(af):
+        raise O.OwnerSigError("sign-on-host-off", "release %s does not sign with a key on this host: owner.signing is request for this project. Write the "
+                              "request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE)" % verb)
+
+
 def tag_payload(target, name, tagger):
     """The bytes the owner signs for the release tag NAME on the commit TARGET (a full object id): an annotated tag object without its signature,
     `object TARGET`, `type commit`, `tag NAME`, `tagger TAGGER` (git var GIT_COMMITTER_IDENT), a blank line and the message NAME, as git tag -a NAME
@@ -775,6 +798,7 @@ def cmd_sign_tag(argv, trust=None, context=None):
         if k not in a:
             raise ValueError("sign-tag needs %s" % k)
     import owner_sig as O
+    sign_on_host_gate(a["--af"], "sign-tag")
     principal, app = owner_of(a["--af"])
     payload = tag_payload(a["--target"], a["--tag"], a["--tagger"])
     signers, automated = _owner_signers(O, a["--repo"], trust)
@@ -1161,6 +1185,7 @@ def cmd_sign_list(argv, trust=None, context=None):
     a = args_of(argv, ("--af", "--repo", "--root", "--key", "--lines", "--out", "--project", "--version", "--tag-oid", "--commit"))
     _need(a, "sign-list", ("--af", "--repo", "--root", "--key", "--lines", "--out", "--project", "--version", "--tag-oid", "--commit"))
     import owner_sig as O
+    sign_on_host_gate(a["--af"], "sign")
     principal, app = owner_of(a["--af"], tag_sign=False)
     name, payload, entries = build_list(a["--af"], a["--project"], a["--version"], a["--tag-oid"], a["--commit"], now(), a["--root"], a["--repo"])
     signers, automated = _owner_signers(O, a["--repo"], trust)
