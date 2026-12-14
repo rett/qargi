@@ -135,11 +135,12 @@ out=$($REL publish 0.1.0 --asset dist/b.zip 2>&1); t=$(tok <<<"$out")
 [ -n "$t" ] && ! grep -qi "signature\|awaiting" <<<"$out" && ok "without release.sign, the publish plan has no signature line and no gate" || no "plan without sign: $out"
 $REL publish 0.1.0 --asset dist/b.zip --plan "$t" --approved go >/dev/null 2>&1 && [ "$(creates)" = 1 ] && ok "without release.sign, publish applies with no signature" || no "apply without sign: $(cat "$T/gh.log")"
 mode missing
-# the signature gate. release sign signs through lib/owner_sig.py sign() with the owner's key: here a software ed25519 test key (passphrase-encrypted;
-# the stand-in key tool of tests/owner_sig_harness.py signs with an unencrypted copy), listed for qargi-release-file/1 in an owner signers file below a
-# scratch root. A python3 first on PATH runs release_sign.py sign-files and check (the owner's signature of each file verified again by status and
-# publish) through a driver that calls its main() with the harness's sign context (a terminal, this checkout as the installed code) and the scratch
-# trust root, by function argument: no variable of qargi relocates anything.
+# the signature gate. release sign signs the list of the release files (relpub-0.1.0.SHA256SUMS: the tag object, its commit and every file of release.assets by
+# name and sha256) through lib/owner_sig.py sign() with the owner's key: here a software ed25519 test key (passphrase-encrypted; the stand-in key tool of
+# tests/owner_sig_harness.py signs with an unencrypted copy), listed for qargi-release-file/1 in an owner signers file below a scratch root. A python3 first on
+# PATH runs release_sign.py sign-list and check (the owner's signature of the list verified again by status and publish) through a driver that
+# calls its main() with the harness's sign context (a terminal, this checkout as the installed code) and the scratch trust root, by function argument: no
+# variable of qargi relocates anything.
 PYREAL=$(command -v python3); mkdir -p "$T/standin"
 "$PYREAL" -I - "$ROOT" "$T" <<'PY' || no "(setup) the owner's test key and signers file"
 import os, sys
@@ -168,14 +169,28 @@ sys.exit(release_sign.main(sys.argv[3:], trust=trust, sign_context=ctx))
 PY
 cat > "$T/fakebin/python3" <<P
 #!/bin/sh
-if [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ] && { [ "\${3:-}" = sign-files ] || [ "\${3:-}" = check ]; }; then exec "$PYREAL" -I "$T/driver.py" "\$@"; fi
+if [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ]; then case "\${3:-}" in sign-list|check) exec "$PYREAL" -I "$T/driver.py" "\$@";; esac; fi
 exec "$PYREAL" "\$@"
 P
 chmod +x "$T/fakebin/python3"; PATH=$T/fakebin:$PATH
-setans ".owner={principal:\"owner@test.invalid\", application:\"ssh:relpub-owner\"} | .release.sign={key:\"$T/keys/owner\", files:[\"dist/SHA256SUMS\"], verify_command:[\"test\",\"-s\",\"dist/SHA256SUMS.sig\"]}"
+LIST=$R/relpub-0.1.0.SHA256SUMS; LN=relpub-0.1.0.SHA256SUMS
+TOID=$(git -C "$R" rev-parse refs/tags/0.1.0); TCID=$(git -C "$R" rev-parse "0.1.0^{commit}")
+digest() { sha256sum < "$1" | cut -d' ' -f1; }
+# expect_list CREATED OUT: the list relpub 0.1.0 must be, byte for byte: the six header lines, then a.tar.gz and b.zip sorted by name (release.assets names them
+# in the other order), LF line ends and a final newline
+expect_list() { printf '# qargi-release-files/1\n# project relpub\n# version 0.1.0\n# tag %s\n# commit %s\n# created %s\n%s  a.tar.gz\n%s  b.zip\n' \
+  "$TOID" "$TCID" "$1" "$(digest "$R/dist/a.tar.gz")" "$(digest "$R/dist/b.zip")" > "$2"; }
+setans ".owner={principal:\"owner@test.invalid\", application:\"ssh:relpub-owner\"} | .release.assets=[\"dist/b.zip\",\"dist/a.tar.gz\"] | .release.sign={key:\"$T/keys/owner\", verify_command:[\"test\",\"-s\",\"$LN.sig\"]}"
+"$PYREAL" -I "$ROOT/lib/release_sign.py" problems "$T/c/projects/relpub.json" >/dev/null && ok "release.sign without files, with release.assets, is a valid answer" || no "answers: $("$PYREAL" -I "$ROOT/lib/release_sign.py" problems "$T/c/projects/relpub.json")"
+jq '.release.sign.files=["dist/SHA256SUMS"]' "$T/c/projects/relpub.json" > "$T/retired.json"
+out=$("$PYREAL" -I "$ROOT/lib/release_sign.py" problems "$T/retired.json"); rc=$?
+[ $rc = 1 ] && grep -q "^release.sign.files: retired: the release files are signed as one checksum list, PROJECT-VERSION.SHA256SUMS" <<<"$out" && ok "release.sign.files is refused: it is retired" || no "retired: rc=$rc $out"
+jq 'del(.release.assets)' "$T/c/projects/relpub.json" > "$T/noassets.json"
+out=$("$PYREAL" -I "$ROOT/lib/release_sign.py" problems "$T/noassets.json"); rc=$?
+[ $rc = 1 ] && grep -q "^release.sign needs release.assets" <<<"$out" && ok "release.sign without release.assets is refused: the list would sign nothing" || no "no assets: rc=$rc $out"
 mode missing
-out=$($REL publish 0.1.0 --asset dist/b.zip 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "awaiting signature: no signature is recorded" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(creates)" = 0 ] && ok "publish refuses until the tag is signed" || no "unsigned: rc=$rc $out"
+out=$($REL publish 0.1.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "awaiting signature: no signature is recorded" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(creates)" = 0 ] && ok "publish refuses until the release files are signed" || no "unsigned: rc=$rc $out"
 out=$($REL status 0.1.0 2>&1)
 grep -q "^awaiting signature: no signature is recorded" <<<"$out" && grep -q "^0.1.0 is ready for signing: qargi release sign 0.1.0\$" <<<"$out" && ok "status says awaiting signature and that the release is ready for signing" || no "status unsigned: $out"
 git -C "$R" checkout -q --detach 0.3.0
@@ -186,21 +201,28 @@ mode found; out=$($REL status 0.1.0 2>&1); ! grep -q "awaiting signature" <<<"$o
 mode missing
 SIGN="python3 $ROOT/tests/pty_run.py $ROOT/bin/qargi release sign 0.1.0"
 out=$($SIGN 2>&1); rc=$?; rec=$T/s/release/relpub-0.1.0.sign.json
-[ $rc = 0 ] && grep -q "an owner signature is asked for" <<<"$out" && grep -q "namespace   qargi-release-file/1" <<<"$out" && grep -q "file        dist/SHA256SUMS" <<<"$out" \
+[ $rc = 0 ] && grep -q "an owner signature is asked for" <<<"$out" && grep -q "namespace   qargi-release-file/1" <<<"$out" && grep -q "file        $LN" <<<"$out" \
+  && grep -q "the list names 2 file(s), each by its name and sha256:" <<<"$out" && grep -q "^      $(digest "$R/dist/b.zip")  b.zip\$" <<<"$out" \
   && [ "$(jq -c '.argv | index("-n") as $i | .[$i + 1]' "$T/standin/standin-record.json")" = '"qargi-release-file/1"' ] \
   && "$PYREAL" -c 'import json, sys; e = json.load(open(sys.argv[1]))["env"]; sys.exit(any(k.startswith(("SSH_", "GIT_", "LD_")) for k in e))' "$T/standin/standin-record.json" \
-  && ssh-keygen -Y verify -f "$T/root/qargi-home/owner_signers" -I owner@test.invalid -n qargi-release-file/1 -s "$R/dist/SHA256SUMS.sig" < "$R/dist/SHA256SUMS" >/dev/null 2>&1 \
+  && ssh-keygen -Y verify -f "$T/root/qargi-home/owner_signers" -I owner@test.invalid -n qargi-release-file/1 -s "$LIST.sig" < "$LIST" >/dev/null 2>&1 \
   && [ "$(jq -r '.owner.principal' "$rec")" = owner@test.invalid ] && [ "$(jq -r '.owner.software_key' "$rec")" = true ] && [ "$(jq -r '.result' "$rec")" = ok ] \
-  && ok "release sign signs the file through the owner signing helper (namespace qargi-release-file/1, shown first, a clean environment); the signature verifies and the record names the owner key" || no "sign: rc=$rc $out | $(cat "$rec" 2>&1)"
+  && ok "release sign signs the list through the owner signing helper (namespace qargi-release-file/1, the list shown first, a clean environment); the signature verifies and the record names the owner key" || no "sign: rc=$rc $out | $(cat "$rec" 2>&1)"
+created=$(sed -n 's/^# created //p' "$LIST"); expect_list "$created" "$T/list.expect"
+grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' <<<"$created" && cmp -s "$LIST" "$T/list.expect" && [ "$(jq -r '.tag_oid' "$rec")" = "$TOID" ] \
+  && ok "the list's bytes: the six header lines exactly (project, version, the tag object, its commit, the time), then each file by sha256 and name, sorted" || no "list bytes: $(diff "$LIST" "$T/list.expect")"
+(cd "$R/dist" && sha256sum -c --quiet "$LIST" >/dev/null 2>&1) && ok "sha256sum -c passes on the list (it skips the # lines)" || no "sha256sum -c: $(cd "$R/dist" && sha256sum -c "$LIST" 2>&1)"
 out=$($REL status 0.1.0 2>&1)
-grep -q "^signature: signed and verified at" <<<"$out" && ! grep -q "awaiting signature" <<<"$out" && ok "status shows the recorded signature" || no "status signed: $out"
-out=$($REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS 2>&1); t=$(tok <<<"$out")
-grep -q "^signature: signed and verified at .*dist/SHA256SUMS" <<<"$out" && grep -q "note: dist/SHA256SUMS.sig is not among the assets" <<<"$out" && ok "the plan shows the signature and warns about an unattached .sig" || no "signed plan: $out"
-$REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig --plan "$(tok <<<"$($REL publish 0.1.0 --asset dist/b.zip --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig)")" --approved go > "$T/o" 2>&1; rc=$?
-[ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -q "[^ ]*/\.release-upload\.[^/ ]*/b.zip [^ ]*/\.release-upload\.[^/ ]*/SHA256SUMS [^ ]*/\.release-upload\.[^/ ]*/SHA256SUMS.sig\$" "$T/gh.log" && ok "signed: publish attaches the files and the signature" || no "signed apply: rc=$rc $(cat "$T/o") $(cat "$T/gh.log")"
-# publish (and status) verify the owner's signature of every signed file again, now, from what is uploaded (lib/owner_sig.py verify(), namespace
-# qargi-release-file/1, the owner signers file read at that moment): the record and matching digests are not enough. forge FILE SIG|none puts FILE and
-# SIG in place of the signed file and its signature and rewrites the record to their digests, as anything that runs as this user could
+grep -q "^signature: signed and verified at .* (the list $LN of 2 file(s), signed on this host)" <<<"$out" && ! grep -q "awaiting signature" <<<"$out" && ok "status shows the recorded signature" || no "status signed: $out"
+out=$($REL publish 0.1.0 2>&1); t=$(tok <<<"$out")
+grep -q "^signature: signed and verified at .*; 2 asset(s) covered by the signed list $LN, name and sha256" <<<"$out" && grep -q "^assets (4)," <<<"$out" && grep -q "  $LN\$" <<<"$out" && grep -q "  $LN.sig\$" <<<"$out" \
+  && ok "the plan shows the signature, attaches the list and its .sig, and every other asset is in the list" || no "signed plan: $out"
+$REL publish 0.1.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -q "[^ ]*/\.release-upload\.[^/ ]*/b.zip [^ ]*/\.release-upload\.[^/ ]*/a.tar.gz [^ ]*/\.release-upload\.[^/ ]*/$LN [^ ]*/\.release-upload\.[^/ ]*/$LN.sig\$" "$T/gh.log" \
+  && ok "signed: publish attaches the files, the list and its signature" || no "signed apply: rc=$rc $(cat "$T/o") $(cat "$T/gh.log")"
+# publish (and status) verify the owner's signature of the list again, now, from what is uploaded (lib/owner_sig.py verify(), namespace
+# qargi-release-file/1, the owner signers file read at that moment): the record and matching digests are not enough. forge SIG|none puts SIG in place of the
+# list's signature and rewrites the record to its digest, as anything that runs as this user could
 SG=$T/root/qargi-home/owner_signers; keep=$T/keep; mkdir -p "$keep" "$T/forge"
 # the owner signers file here is the fallback of the qargi home (the harness's scratch root has no etc/qargi/owner_signers): sign, status and publish say,
 # once each, that it is unprotected
@@ -209,18 +231,17 @@ out=$($SIGN 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "release sign says once that the owner signers file is unprotected" || no "sign unprotected: rc=$rc $out"
 out=$($REL status 0.1.0 2>&1)
 grep -q "^signature: signed and verified at" <<<"$out" && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "release status says once that the owner signers file is unprotected" || no "status unprotected: $out"
-mode missing; out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); rc=$?
+mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "the publish plan says once that the owner signers file is unprotected" || no "publish unprotected: rc=$rc $out"
-t=$(tok <<<"$out"); out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig --plan "$t" --approved go 2>&1); rc=$?
+t=$(tok <<<"$out"); out=$($REL publish 0.1.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -q "$UNPROT" <<<"$out" && ok "the publish apply says it too, and publishes" || no "publish apply unprotected: rc=$rc $out"
-cp -p "$R/dist/SHA256SUMS" "$R/dist/SHA256SUMS.sig" "$rec" "$SG" "$keep/"
+cp -p "$LIST" "$LIST.sig" "$rec" "$SG" "$keep/"
 forge() {
   local s=null
-  cp "$1" "$R/dist/SHA256SUMS"
-  if [ "$2" = none ]; then rm -f "$R/dist/SHA256SUMS.sig"; else cp "$2" "$R/dist/SHA256SUMS.sig"; s="\"$(sha256sum < "$2" | cut -d' ' -f1)\""; fi
-  jq --arg h "$(sha256sum < "$1" | cut -d' ' -f1)" --argjson s "$s" '.files["dist/SHA256SUMS"] = {sha256: $h, sig_sha256: $s}' "$keep/${rec##*/}" > "$rec"
+  if [ "$1" = none ]; then rm -f "$LIST.sig"; else cp "$1" "$LIST.sig"; s="\"$(digest "$1")\""; fi
+  jq --argjson s "$s" --arg n "$LN" '.files[$n].sig_sha256 = $s' "$keep/${rec##*/}" > "$rec"
 }
-unforge() { cp "$keep/SHA256SUMS" "$keep/SHA256SUMS.sig" "$R/dist/"; cp "$keep/${rec##*/}" "$rec"; cat "$keep/owner_signers" > "$SG"; setans '.owner.application="ssh:relpub-owner"'; }
+unforge() { cp "$keep/$LN" "$keep/$LN.sig" "$R/"; cp "$keep/${rec##*/}" "$rec"; cat "$keep/owner_signers" > "$SG"; setans '.owner.application="ssh:relpub-owner"'; }
 keysign() { # KEY NAMESPACE FILE: a signature by the plain test key KEY over FILE in NAMESPACE, made with the real ssh-keygen (no agent); prints FILE.sig
   rm -f "$3.sig"; ssh-keygen -q -Y sign -f "$1" -n "$2" "$3" >/dev/null 2>&1 && echo "$3.sig"
 }
@@ -230,61 +251,61 @@ refused_publish() { # WHAT PATTERN [ASSET...]: publish refuses with PATTERN in i
   [ $rc = 1 ] && grep -q "awaiting signature: .*$pat" <<<"$out" && grep -q "nothing was published" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(creates)" = 0 ] \
     && ok "publish refuses $what: nothing is uploaded" || no "$what: rc=$rc $out"
 }
-mode missing; out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); rc=$?
+mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
 fp=$(ssh-keygen -l -f "$T/keys/owner.pub" | cut -d' ' -f2)
-[ $rc = 0 ] && grep -qF "the owner signature of each verified now: ssh-ed25519 $fp (software key: no touch or PIN), against $SG (sha256 $(sha256sum < "$SG" | cut -d' ' -f1))" <<<"$out" \
-  && ok "the publish plan says the owner signature of the file was verified now, by which key, against which signers file" || no "verified now: rc=$rc $out"
-cp "$keep/SHA256SUMS" "$T/forge/sums"
-forge "$T/forge/sums" none
-refused_publish "a signed file whose signature is missing (the record says there is none)" "dist/SHA256SUMS.sig is missing" --asset dist/b.zip
-out=$($REL status 0.1.0 2>&1); grep -q "^awaiting signature: the owner signature is not verified: dist/SHA256SUMS.sig is missing" <<<"$out" && ok "status says awaiting signature when the signature is missing" || no "status missing sig: $out"
-echo "other bytes" > "$T/forge/other"; forge "$T/forge/sums" "$(keysign "$T/keys/owner.plain" qargi-release-file/1 "$T/forge/other")"
-refused_publish "a forged signature (the owner key's signature over other bytes)" "dist/SHA256SUMS: the owner signature is refused \[sig-invalid\]" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
-printf 'not a signature\n' > "$T/forge/junk.sig"; forge "$T/forge/sums" "$T/forge/junk.sig"
-refused_publish "a signature file that is no SSH signature" "dist/SHA256SUMS: the owner signature is refused \[sig-armor\]" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
-forge "$T/forge/sums" "$(keysign "$T/keys/owner.plain" git "$T/forge/sums")"
-refused_publish "a signature of the owner key in another namespace (git)" "dist/SHA256SUMS: the owner signature is refused \[sig-namespace\]" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
-forge "$T/forge/sums" "$(keysign "$T/keys/stranger.plain" qargi-release-file/1 "$T/forge/sums")"
-refused_publish "a signature by a key the owner signers file does not list" "dist/SHA256SUMS: the owner signature is refused \[sig-key\]" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
+[ $rc = 0 ] && grep -qF "the owner signature of the list verified now: ssh-ed25519 $fp (software key: no touch or PIN), against $SG (sha256 $(digest "$SG"))" <<<"$out" \
+  && ok "the publish plan says the owner signature of the list was verified now, by which key, against which signers file" || no "verified now: rc=$rc $out"
+cp "$keep/$LN" "$T/forge/list"
+forge none
+refused_publish "a list whose signature is missing (the record says there is none)" "$LN.sig is missing"
+out=$($REL status 0.1.0 2>&1); grep -q "^awaiting signature: the owner signature is not verified: $LN.sig is missing" <<<"$out" && ok "status says awaiting signature when the signature is missing" || no "status missing sig: $out"
+echo "other bytes" > "$T/forge/other"; forge "$(keysign "$T/keys/owner.plain" qargi-release-file/1 "$T/forge/other")"
+refused_publish "a forged signature (the owner key's signature over other bytes)" "$LN: the owner signature is refused \[sig-invalid\]"
+printf 'not a signature\n' > "$T/forge/junk.sig"; forge "$T/forge/junk.sig"
+refused_publish "a signature file that is no SSH signature" "$LN: the owner signature is refused \[sig-armor\]"
+forge "$(keysign "$T/keys/owner.plain" git "$T/forge/list")"
+refused_publish "a signature of the owner key in another namespace (git)" "$LN: the owner signature is refused \[sig-namespace\]"
+forge "$(keysign "$T/keys/stranger.plain" qargi-release-file/1 "$T/forge/list")"
+refused_publish "a signature by a key the owner signers file does not list" "$LN: the owner signature is refused \[sig-key\]"
 unforge
 printf 'owner@test.invalid namespaces="qargi-release-file/1" %s\n' "$(cut -d' ' -f1,2 "$T/keys/stranger.pub")" > "$SG"
-refused_publish "the owner's own signature once its key's line is removed from the signers file (the file is read at publish)" "\[sig-key\]: the key $fp is not listed" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
-out=$($REL status 0.1.0 2>&1); grep -q "^awaiting signature: dist/SHA256SUMS: the owner signature is refused \[sig-key\]" <<<"$out" && ok "status says awaiting signature when the key is no longer listed" || no "status unlisted: $out"
+refused_publish "the owner's own signature once its key's line is removed from the signers file (the file is read at publish)" "\[sig-key\]: the key $fp is not listed"
+out=$($REL status 0.1.0 2>&1); grep -q "^awaiting signature: $LN: the owner signature is refused \[sig-key\]" <<<"$out" && ok "status says awaiting signature when the key is no longer listed" || no "status unlisted: $out"
 unforge
-# a security key's signature of a release file must report the touch and the PIN: the fixed vectors of tests/fixtures/owner-sig (the file is their message)
-"$PYREAL" -I - "$ROOT/tests/fixtures/owner-sig/vectors.json" "$T/forge" <<'PY' || no "(setup) the security key vectors"
-import json, os, sys
-v = json.load(open(sys.argv[1]))
-d = sys.argv[2]
-open(os.path.join(d, "message"), "w").write(v["message"])
-open(os.path.join(d, "ske.line"), "w").write('%s namespaces="qargi-release-file/1" %s\n' % (v["principal"], v["keys"]["ske-owner"]["public"]))
-open(os.path.join(d, "application"), "w").write(v["applications"]["owner"])
-for x in v["vectors"]:
-    if x["name"] in ("ske-owner-file-00", "ske-owner-file-05"):
-        open(os.path.join(d, x["name"] + ".sig"), "w").write(x["armored"])
-PY
-cat "$T/forge/ske.line" > "$SG"; setans ".owner.application=\"$(cat "$T/forge/application")\""
-forge "$T/forge/message" "$T/forge/ske-owner-file-05.sig"
-mode missing; out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); rc=$?
-[ $rc = 0 ] && grep -q "the owner signature of each verified now: sk-ssh-ed25519@openssh.com SHA256:[^ ]* (touch and PIN)" <<<"$out" && ok "a security key's signature with the touch and the PIN verifies" || no "sk 05: rc=$rc $out"
-forge "$T/forge/message" "$T/forge/ske-owner-file-00.sig"
-refused_publish "a security key's signature without the touch and the PIN (no flag)" "dist/SHA256SUMS: the owner signature is refused \[sig-flags\]" --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig
+# a security key's signature of the list must report the touch and the PIN: the test-only sk credential of tests/conformance/check-record/skforge.py signs
+# the very list, with the flags it is told (OpenSSH decides that the signature is good)
+FORGE=$ROOT/tests/conformance/check-record/skforge.py
+printf 'owner@test.invalid namespaces="qargi-release-file/1" %s\n' "$("$PYREAL" -I "$FORGE" pub sk-ed25519 ssh:relpub-owner)" > "$SG"
+"$PYREAL" -I "$FORGE" sign sk-ed25519 ssh:relpub-owner qargi-release-file/1 0x05 7 < "$T/forge/list" > "$T/forge/sk-05.sig"
+"$PYREAL" -I "$FORGE" sign sk-ed25519 ssh:relpub-owner qargi-release-file/1 0x01 8 < "$T/forge/list" > "$T/forge/sk-01.sig"
+forge "$T/forge/sk-05.sig"
+mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "the owner signature of the list verified now: sk-ssh-ed25519@openssh.com SHA256:[^ ]* (touch and PIN)" <<<"$out" && ok "a security key's signature of the list with the touch and the PIN verifies" || no "sk 05: rc=$rc $out"
+forge "$T/forge/sk-01.sig"
+refused_publish "a security key's signature without the PIN (touch only)" "$LN: the owner signature is refused \[sig-flags\]"
 unforge
-mode missing; out=$($REL publish 0.1.0 --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); rc=$?
+mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "plan token" <<<"$out" && ok "with the signature as it was made, publish plans again" || no "restored: rc=$rc $out"
 mode missing
-echo "tampered" >> "$R/dist/SHA256SUMS"
-out=$($REL publish 0.1.0 --asset dist/b.zip 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "dist/SHA256SUMS changed since it was signed" <<<"$out" && [ "$(creates)" = 0 ] && ok "publish refuses when a signed file changed after the signature" || no "tampered: rc=$rc $out"
-out=$($REL status 0.1.0 2>&1); grep -q "^awaiting signature: dist/SHA256SUMS changed since it was signed" <<<"$out" && ok "status says awaiting signature again after a signed file changed" || no "status tampered: $out"
-sed -i '$d' "$R/dist/SHA256SUMS"; echo "forged" > "$R/dist/SHA256SUMS.sig"
+echo "tampered" >> "$LIST"
 out=$($REL publish 0.1.0 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "dist/SHA256SUMS.sig changed since it was recorded" <<<"$out" && ok "publish refuses when a signature file changed" || no "forged sig: rc=$rc $out"
+[ $rc = 1 ] && grep -q "$LN changed since it was signed" <<<"$out" && [ "$(creates)" = 0 ] && ok "publish refuses when the list changed after the signature" || no "tampered: rc=$rc $out"
+out=$($REL status 0.1.0 2>&1); grep -q "^awaiting signature: $LN changed since it was signed" <<<"$out" && ok "status says awaiting signature again after the list changed" || no "status tampered: $out"
+unforge; echo "forged" > "$LIST.sig"
+out=$($REL publish 0.1.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "$LN.sig changed since it was recorded" <<<"$out" && ok "publish refuses when the signature file changed" || no "forged sig: rc=$rc $out"
+unforge
+# a list made for another tag object is not this release's: the tag made again (another object on the same commit) refuses the recorded list
+git -C "$R" tag -f -a 0.1.0 -m "0.1.0 again" "$TCID" >/dev/null 2>&1; NEWOID=$(git -C "$R" rev-parse refs/tags/0.1.0)
+out=$($REL publish 0.1.0 2>&1); rc=$?
+[ $rc = 1 ] && [ "$NEWOID" != "$TOID" ] && grep -q "awaiting signature: the list $LN was signed for the tag object $TOID, and the tag 0.1.0 is now the object $NEWOID" <<<"$out" && [ "$(creates)" = 0 ] \
+  && ok "a list signed for another tag object is refused by publish" || no "other tag object: rc=$rc $out"
+git -C "$R" update-ref refs/tags/0.1.0 "$TOID"
 # a key the owner signers file does not list for qargi-release-file/1 signs nothing: refused before the key tool is asked, nothing recorded as signed
 setans ".release.sign.key=\"$T/keys/stranger\""; rm -f "$T/standin/standin-record.json"
 out=$($SIGN 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "the owner signature is refused \[" <<<"$out" && grep -q "signing failed: nothing is recorded as signed" <<<"$out" && [ ! -e "$T/standin/standin-record.json" ] \
-  && [ ! -e "$R/dist/SHA256SUMS.sig" ] && [ "$(jq -r '.result' "$rec")" = sign-failed ] && ok "a key that is not the owner's listed key is refused: no signature, nothing recorded as signed" || no "stranger key: rc=$rc $out"
+  && [ ! -e "$LIST.sig" ] && [ "$(jq -r '.result' "$rec")" = sign-failed ] && ok "a key that is not the owner's listed key is refused: no signature, nothing recorded as signed" || no "stranger key: rc=$rc $out"
 setans ".release.sign.key=\"$T/keys/owner\""
 # release.sign.verify_command runs after the signing, confined: a minimal environment (no agent socket, no HOME of this user), stdin not a terminal, its output
 # shown through a pipe; with bwrap on the host also no device but the standard ones and the signed files read-only
@@ -298,25 +319,22 @@ else
   grep -q "without a sandbox" <<<"$out" && grep -q "reach the device nodes" <<<"$out" && ok "without bwrap the output says that verify_command can still reach this user's files and the device nodes" || no "unsandboxed verify: $out"
   rm -f "$R/dist/written"
 fi
-# with a signed checksum manifest (sha256sum's lines) every other asset must be listed in it by its name and sha256, and nothing else is uploaded
-(cd "$R/dist" && sha256sum a.tar.gz) > "$R/dist/SHA256SUMS"
-setans '.release.sign.verify_command=["test","-s","dist/SHA256SUMS.sig"]'
-$SIGN >/dev/null 2>&1 || no "(setup) sign the checksum manifest"
+# every asset but the list and its .sig must be in the signed list by its name and sha256, and nothing else is uploaded
+setans ".release.sign.verify_command=[\"test\",\"-s\",\"$LN.sig\"]"
+$SIGN >/dev/null 2>&1 || no "(setup) sign the list"
 mode missing
-out=$($REL publish 0.1.0 --asset dist/a.tar.gz --asset dist/SHA256SUMS --asset dist/SHA256SUMS.sig 2>&1); t=$(tok <<<"$out")
-[ -n "$t" ] && grep -q "^signature: signed and verified at .*; 1 asset(s) covered by the signed checksum manifest dist/SHA256SUMS, name and sha256" <<<"$out" \
-  && ok "an asset the signed manifest lists with its sha256 is covered, and the plan says so" || no "covered: $out"
-out=$($REL publish 0.1.0 --asset dist/a.tar.gz --asset dist/b.zip 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "the asset b.zip is in no signed checksum manifest (dist/SHA256SUMS)" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(creates)" = 0 ] \
-  && ok "an asset the signed manifest does not list is refused: nothing else is uploaded" || no "not listed: rc=$rc $out"
+out=$($REL publish 0.1.0 --asset dist/SHA256SUMS 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the asset SHA256SUMS is not in the signed list $LN: with a signed list, only what it lists is uploaded" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(creates)" = 0 ] \
+  && ok "publish refuses an asset that is not in the signed list: nothing is uploaded" || no "not listed: rc=$rc $out"
 cp "$R/dist/a.tar.gz" "$T/a.keep"; echo "other bytes" >> "$R/dist/a.tar.gz"
-out=$($REL publish 0.1.0 --asset dist/a.tar.gz 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "the asset a.tar.gz has sha256 [0-9a-f]*, and the signed manifest dist/SHA256SUMS lists" <<<"$out" && ! grep -q "plan token" <<<"$out" \
-  && ok "an asset whose bytes are not the ones the signed manifest lists is refused, though the manifest and its signature are unchanged" || no "digest differs: rc=$rc $out"
-cp "$T/a.keep" "$R/dist/a.tar.gz"; echo "not the signed one" > "$T/SHA256SUMS"; mkdir -p "$R/other"; cp "$T/SHA256SUMS" "$R/other/SHA256SUMS"
-out=$($REL publish 0.1.0 --asset dist/a.tar.gz --asset other/SHA256SUMS 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "the asset SHA256SUMS (sha256 [0-9a-f]*) is not the file that was signed" <<<"$out" && ok "an asset named as the signed file must be that file" || no "same name: rc=$rc $out"
+out=$($REL publish 0.1.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the asset a.tar.gz has sha256 [0-9a-f]*, and the signed list $LN lists $(digest "$T/a.keep")" <<<"$out" && ! grep -q "plan token" <<<"$out" \
+  && ok "an asset whose bytes are not the ones the signed list names is refused, though the list and its signature are unchanged" || no "digest differs: rc=$rc $out"
+cp "$T/a.keep" "$R/dist/a.tar.gz"; mkdir -p "$R/other"; echo "not the signed one" > "$R/other/$LN"
+out=$($REL publish 0.1.0 --asset "other/$LN" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "have the same base name $LN" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "an asset named like the list cannot be uploaded beside it" || no "same name: rc=$rc $out"
 rm -rf "$R/other"
+
 cd "$ROOT" || exit 1
 shellcheck -x -S warning tests/test_release_publish.sh >/dev/null 2>&1 && ok "shellcheck clean" || no "shellcheck"
 rm -rf "$T"; exit $fail
