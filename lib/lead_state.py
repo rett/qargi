@@ -48,7 +48,10 @@ signers, the switch and the accepted marks of the marshal are written only where
 receipt records of the releases are archived as facts below $STATE/lead-state/imported/, where no release verb reads them. On a seat
 in use the answers are merged (this seat's value wins, the bundle adds what is missing), the links are merged, and a file of another
 class that differs is kept and named in the record. A note of a memory tier goes only into a tier this seat's stored answers place (memory_tops: the
-project tier alone on a fresh seat), never where the bundle's answers point one; any other is left out (named in the plan and the record). The steps run in order and each completed step is recorded in
+project tier alone on a fresh seat), never where the bundle's answers point one; any other is left out (named in the plan and the record). The marshal's
+local records are checked by the store's rules (plan_record; one naming this seat's lead comes in without its lead and lease), the ledger's
+records verified against this seat's trust set (plan_ledger) and the history's lines against the kind qargi-history-entry (plan_history):
+what fails is left out and named. The steps run in order and each completed step is recorded in
 $STATE/lead-state/import-<digest>.json, so an interrupted import, planned and approved again, continues where it stopped and never
 redoes a step. repo.bundle is verified (git bundle verify), its heads compared with the manifest and fetched by exact refs into a
 namespace of its own (cleaned at the start and the end) with hooks off, no checkout, no filter, no submodule and only the file
@@ -1163,9 +1166,11 @@ def source_of(state):
 
 class Item:
     """What an import does with one file entry: the target, the bytes and mode it writes, the action (write, same, merge, extend, kept,
-    withheld, left: not written, named in the plan and the record) and, for a history, the lines it adds."""
-    def __init__(self, f, target, want=b"", action="write", mode=0o600, lines=None, why=""):
+    withheld, left: not written, named in the plan and the record), for a history the lines it adds, and the parts of the file it leaves out
+    [(what, why)] (the lines of a history that are no entry of its kind)."""
+    def __init__(self, f, target, want=b"", action="write", mode=0o600, lines=None, why="", left=()):
         self.f, self.target, self.want, self.action, self.mode, self.lines, self.why = f, target, want, action, mode, lines, why
+        self.left = list(left)
 
 
 class Import:
@@ -1544,12 +1549,132 @@ class Import:
                 ["  accepted marks withheld: %d (this seat accepts the shared records again on first sight, under its own signers)" % n])
 
     def plan_history(self, f, data):
+        """The history's lines this seat lacks, each a valid entry of the kind qargi-history-entry of this project; any other line is left out
+        and named by its number."""
         t = self.target(f)
         have = self.have(t) or b""
         mine = set(have.splitlines())
-        add = [ln for ln in data.splitlines() if ln.strip() and ln not in mine]
+        good, left = [], []
+        for n, ln in enumerate(data.splitlines(), 1):
+            if not ln.strip():
+                continue
+            why = history_problem(ln, self.project)
+            if why:
+                left.append(("%s line %d" % (f["rel"], n), why))
+            else:
+                good.append(ln)
+        add = [ln for ln in good if ln not in mine]
         act = "same" if not add else ("write" if not os.path.lexists(t) else "extend")
-        return Item(f, t, data, act, lines=add)
+        return Item(f, t, b"".join(ln + b"\n" for ln in good), act, lines=add, left=left)
+
+    def plan_record(self, f, data, me):
+        """A local record of the marshal (state/features/P-NAME.json): imported only when it is one by the store's own rules (marshal_store
+        local_r2 and sane, the feature name); a record whose lead is this seat's lead (me: its lead id and instance id) comes in without its
+        lead and lease, so the import never makes this seat the lead of a feature. -> (Item, the lines of the plan)."""
+        MS = load_lib("marshal_store")
+        name = f["rel"][len("state/features/%s-" % self.project):-len(".json")]
+        try:
+            rec = json.loads(data.decode("utf-8"))
+        except (UnicodeError, ValueError):
+            rec = None
+        why = None
+        if not MS.NAME_RE.match(name) or len(name) > 40:
+            why = "its name is not a feature name"
+        elif not isinstance(rec, dict) or not MS.local_r2(rec):
+            why = "not a local record of the marshal of this release (record 2, a lead with an instance and no user or host)"
+        else:
+            why = MS.sane(rec)
+        if why:
+            return Item(f, self.target(f), data, "left", why=why), []
+        ld = MS.lead_of(rec)
+        note = ""
+        if ld and ((me["lead"] and ld.get("id") == me["lead"]) or (me["instance"] and ld.get("instance") == me["instance"])):
+            rec["lead"] = None
+            rec.pop("renewed_at", None)
+            data = (json.dumps(rec, indent=1) + "\n").encode("utf-8")      # the form of marshal_store write_local
+            note = " (it names this seat's lead %s: imported without its lead and lease, so the feature has none here)" % clean(str(ld.get("id")))[:128]
+        it = self.create_item(f, self.target(f), data)
+        return it, ["  record %s: %s%s" % (name, it.action, note)]
+
+    def plan_ledger(self, entries):
+        """The files of the gate's ledger (state/check-records/check-record-1/...): every record verified as qargi gate verifies a key directory
+        (lib/check_record.py verify_keydir: its form, its chain and its signature) against the trust set of this seat (CHECK_RECORD_TRUST, else the
+        .check-record/ of the record key's base commit in this repository). A record and its .sig that verify, and the logs of a key directory with
+        one, are written (create); every other file is left out and named, and so is the ledger's HEAD unless every record of the bundle verified
+        (it names the last record of the whole ledger). -> ([Item], the lines of the plan)."""
+        CR = load_lib("check_record")
+        top = "state/check-records/check-record-1/"
+        keyed, other = {}, []
+        for f, data in entries:
+            parts = f["rel"][len(top):].split("/")
+            if len(parts) == 5 and CR.OID_RE.fullmatch(parts[0]) and (parts[1] == "root" or CR.OID_RE.fullmatch(parts[1])) \
+                    and CR.HEX64_RE.fullmatch(parts[2]) and CR.ENV_RE.fullmatch(parts[3]):
+                keyed.setdefault(tuple(parts[:4]), []).append((parts[4], f, data))
+            else:
+                other.append((f, data))
+        env_trust = os.environ.get("CHECK_RECORD_TRUST")
+        trusts, items, lines, named, verified, refused = {}, [], [], [], 0, 0
+
+        def trust_of(base):
+            if base not in trusts:
+                try:
+                    if env_trust:
+                        trusts[base] = (CR.Trust.from_dir(env_trust), None)
+                    elif base is None:
+                        trusts[base] = (None, "its key has no base commit, so no trust set (set CHECK_RECORD_TRUST)")
+                    else:
+                        trusts[base] = (CR.GitRepo(self.repo).trust(base), None)
+                except (CR.UsageError, OSError, ValueError) as e:
+                    trusts[base] = (None, "no trust set to verify it against (%s)" % clean(str(e))[:200])
+            return trusts[base]
+        try:
+            for (tree, base, digest, env), files in sorted(keyed.items()):
+                trust, no_trust = trust_of(None if base == "root" else base)
+                good = set()
+                problems = {}
+                if trust is not None:
+                    ent = {n: CR.Entry(n, True, (lambda d=d: d)) for n, _, d in files}
+                    try:
+                        res = CR.verify_keydir(ent, CR.Ctx(trust, CR.Key(tree, None if base == "root" else base, digest, env), lock="free"))
+                        for r in res.records:
+                            if r.valid:
+                                good.update((r.name, r.name + ".sig"))
+                            else:
+                                problems[r.name] = (r.problems or ["not valid"])[0]
+                    except (CR.UsageError, ValueError, KeyError, TypeError) as e:
+                        no_trust = "the key directory cannot be verified (%s)" % clean(str(e))[:200]
+                        good = set()
+                for n, f, d in sorted(files, key=lambda x: x[0]):
+                    if n in good or (good and CR.REC_NAME_RE.fullmatch(n) is None and re.fullmatch(r"[0-9]{4}\.log", n)):
+                        it = self.create_item(f, self.target(f), d)
+                        items.append(it)
+                        if CR.REC_NAME_RE.fullmatch(n):
+                            verified += 1
+                            named.append("  ledger record %s: %s" % (f["rel"][len(top):], it.action))
+                        continue
+                    if CR.REC_NAME_RE.fullmatch(n):
+                        refused += 1
+                    if n == "lock":
+                        items.append(Item(f, self.target(f), d, "left", why="the lock of a key directory: no state"))
+                        continue
+                    why = no_trust or problems.get(n) or problems.get(n[:-len(".sig")] if n.endswith(".sig") else n) \
+                        or "not a verified record of the ledger, its signature or the log of a key with one"
+                    items.append(Item(f, self.target(f), d, "left", why="does not verify against this seat's trust set: %s" % why))
+        finally:
+            for tr, _ in trusts.values():
+                if tr is not None:
+                    tr.close()
+        for f, d in other:
+            name = f["rel"][len(top):]
+            if name == "HEAD" and not refused:
+                items.append(self.create_item(f, self.target(f), d))
+            elif name == "HEAD":
+                items.append(Item(f, self.target(f), d, "left", why="it names the last record of the whole ledger, and a record of the bundle was left out"))
+            else:
+                items.append(Item(f, self.target(f), d, "left", why="outside the layout of the ledger (check-record-1/TREE/BASE/DIGEST/ENV/)"))
+        if entries:
+            lines.append("  ledger: %d record(s) verified against %s, %d left out" % (verified, "CHECK_RECORD_TRUST" if env_trust else "the trust set of each key's base commit", refused))
+        return items, lines + named
 
     def plan_memory(self, f, data, tops):
         """A note of a memory tier: written (create) only inside one of tops, the places this seat's stored answers give; one of another project's
@@ -1657,12 +1782,21 @@ class Import:
             items["library"] += its
             lines["library"] += ll
         tops = self.memory_tops()
+        me = source_of(self.a.state)                     # this seat's lead id and instance id: a record that names them comes in without its lead
+        ledger = [(f, data[f["path"]]) for f in self.doc["files"] if f["class"] == "checks" and not f["rel"].endswith(".jsonl") and not done["checks"]["done"]]
+        if ledger:
+            its, ll = self.plan_ledger(ledger)
+            items["checks"] += its
+            lines["checks"] += ll
         for f in self.doc["files"]:
             c = f["class"]
-            if c in ("repo", "handoff", "answers", "library") or done[c]["done"]:
+            if c in ("repo", "handoff", "answers", "library") or done[c]["done"] or (c == "checks" and not f["rel"].endswith(".jsonl")):
                 continue
             d = data[f["path"]]
-            if c == "marshal":
+            if c == "records":
+                it, ll = self.plan_record(f, d, me)
+                lines[c] += ll
+            elif c == "marshal":
                 it, ll = self.plan_marshal(f, d)
                 lines[c] += ll
             elif c == "release":
@@ -1717,6 +1851,8 @@ class Import:
                     out.append("  left out: %s (%s)" % (rel_shown(it.f), it.why))
                 elif it.action == "extend":
                     out.append("  extend: %s by %d line(s)" % (rel_shown(it.f), len(it.lines or [])))
+                for what, why in it.left:
+                    out.append("  left out: %s (%s)" % (what, why))
             out += lines[name]
         return "\n".join(clean_line(x) for x in out) + "\n"
 
@@ -1819,6 +1955,8 @@ class Import:
                 rec["import"]["withheld"].append({"what": rel_shown(it.f), "why": it.why})
             elif act == "left":
                 rec["import"]["left_out"].append({"what": rel_shown(it.f), "why": it.why})
+            for what, why in it.left:
+                rec["import"]["left_out"].append({"what": what, "why": why})
             n[act] = n.get(act, 0) + 1
         say("step %s: %s" % (name, ", ".join("%d %s" % (n[k], WORD.get(k, k)) for k in sorted(n)) or "nothing to do"))
 
@@ -2011,6 +2149,22 @@ def json_equal(a, b):
         return json.loads(a) == json.loads(b)
     except ValueError:
         return False
+
+
+def history_problem(line, project):
+    """Why a line of a bundle's history is no entry of this project's history (the kind qargi-history-entry, its project), or None."""
+    try:
+        text = line.decode("utf-8")
+        found = J.validate(J.registry_path("qargi-history-entry"), text)
+    except UnicodeError:
+        return "not UTF-8"
+    except J.RegistryError as e:
+        raise Defect("the kind qargi-history-entry cannot be checked: %s" % e)
+    if found:
+        return "not an entry of the kind qargi-history-entry (%s %s)" % (found[0][0], clean(found[0].message)[:120])
+    if json.loads(text).get("project") != project:
+        return "an entry of another project"
+    return None
 
 
 def executed_answers():

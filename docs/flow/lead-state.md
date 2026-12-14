@@ -154,6 +154,18 @@ Before anything is written, the plan checks:
   backlog file they name there; a fresh seat, or one whose answers place no tier, takes notes into its project tier alone. A note no tier of
   this seat holds is left out, named in the plan (`left out`) and in the record (`import.left_out`); a target outside the project tier is
   named in the plan by its path;
+- the marshal's local records (`state/features/P-NAME.json`): each one must be a record by the store's own rules (`lib/marshal_store.py`
+  `local_r2` and `sane`: record 2, a lead with an instance and no user or host, a known status; a feature name), since the marshal's record
+  has no kind of `lib/kinds`; the plan names each record with what it does (`record NAME: write`), and one that is not a record is left out
+  and named. A record whose lead is this seat's lead (the lead id, `QARGI_LEAD` or the instance id, or the instance id) comes in without its
+  lead and lease (`lead` null, no `renewed_at`): an import never makes this seat the lead of a feature;
+- the ledger of `qargi gate`: every record is verified as the gate verifies a key directory (`lib/check_record.py` `verify_keydir`: its form,
+  its chain, the profile and env it names and its signature) against this seat's trust set, `CHECK_RECORD_TRUST`, else the `.check-record/`
+  of the record key's base commit in this repository. A record that verifies, its `.sig` and the logs of its key directory are written and
+  the record is named (`ledger record ...`); every other file of the ledger is left out and named, and so is its `HEAD` unless every record of
+  the bundle verified (it names the last record of the whole ledger);
+- the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
+  number;
 - the path answers (`memory.tiers.*.path`, `backlog.file`, `backlog.archive`): one with a `..` component anywhere, a repo tier path that is
   absolute, and an absolute one that is not below `QARGI_HOME/memory` or the repository imported into, by its written form and by its real
   path (a link out of them does not count), are refused (`lead-state-entry-refused`, `answer-path`); a relative one names a place in the
