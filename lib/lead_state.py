@@ -47,7 +47,8 @@ and owner answers and the seat marker keep this seat's value (gate_answers, _hel
 signers, the switch and the accepted marks of the marshal are written only where this seat holds the same file; the cut, intent and
 receipt records of the releases are archived as facts below $STATE/lead-state/imported/, where no release verb reads them. On a seat
 in use the answers are merged (this seat's value wins, the bundle adds what is missing), the links are merged, and a file of another
-class that differs is kept and named in the record. The steps run in order and each completed step is recorded in
+class that differs is kept and named in the record. A note of a memory tier goes only into a tier this seat's stored answers place (memory_tops: the
+project tier alone on a fresh seat), never where the bundle's answers point one; any other is left out (named in the plan and the record). The steps run in order and each completed step is recorded in
 $STATE/lead-state/import-<digest>.json, so an interrupted import, planned and approved again, continues where it stopped and never
 redoes a step. repo.bundle is verified (git bundle verify), its heads compared with the manifest and fetched by exact refs into a
 namespace of its own (cleaned at the start and the end) with hooks off, no checkout, no filter, no submodule and only the file
@@ -1162,7 +1163,7 @@ def source_of(state):
 
 class Item:
     """What an import does with one file entry: the target, the bytes and mode it writes, the action (write, same, merge, extend, kept,
-    withheld) and, for a history, the lines it adds."""
+    withheld, left: not written, named in the plan and the record) and, for a history, the lines it adds."""
     def __init__(self, f, target, want=b"", action="write", mode=0o600, lines=None, why=""):
         self.f, self.target, self.want, self.action, self.mode, self.lines, self.why = f, target, want, action, mode, lines, why
 
@@ -1551,33 +1552,48 @@ class Import:
         return Item(f, t, data, act, lines=add)
 
     def plan_memory(self, f, data, tops):
+        """A note of a memory tier: written (create) only inside one of tops, the places this seat's stored answers give; one of another project's
+        tier is refused; any other is left out and named. A target outside the project tier is named in the plan by its path."""
         t = self.target(f)
-        if not any(below(os.path.normpath(t), d) for d in tops):
-            self.entry_refused(f["path"], "outside-class")       # only the tiers (and the backlog file) the answers of this seat name
-        return self.create_item(f, t, data)
+        nt = os.path.normpath(t)
+        top = next(((d, tier) for d, tier in tops if below(nt, d)), None)
+        if top is None:
+            projects = os.path.join(self.roots.home, "memory", "projects")
+            if below(nt, projects) and not below(nt, os.path.join(projects, self.project)):
+                self.entry_refused(f["path"], "outside-class")   # another project's tier
+            return Item(f, t, data, "left", why="no memory tier of this seat's answers holds it: copy it by hand if it is wanted"), []
+        it = self.create_item(f, t, data)
+        if top[1] == "project":
+            return it, []
+        return it, ["  outside the project tier (%s): %s: %s" % (top[1], t, it.action)]
 
     def memory_tops(self):
-        """The directories (and the backlog file) below QARGI_HOME/memory where an import may write a note: the directory tiers the answers in
-        effect name for this project."""
+        """[(directory or file, tier)] below QARGI_HOME/memory where an import may write a note, from this seat's stored answers alone (never the
+        bundle's): the project tier (where they place it, else its default place) and the shared and system tiers only where they place them, and
+        the backlog file they name there. A fresh seat, or one whose answers place no tier, takes notes into its project tier only."""
         import tiers
         base = os.path.join(self.roots.home, "memory")
-        ans = getattr(self, "effective", None) or answers_of(self.a.conf, self.project) or {}
+        stored = answers_of(self.a.conf, self.project)
+        ans = stored if isinstance(stored, dict) else {}
+        mem = ans.get("memory") if isinstance(ans.get("memory"), dict) else {}
+        placed = mem.get("tiers") if isinstance(mem.get("tiers"), dict) else {}
         out = []
         try:
             rows = tiers.resolve(ans, self.project)
         except Exception:                      # noqa: BLE001  (answers the tiers module refuses name no tier)
             rows = []
         for t in rows:
-            loc = t.get("location")
-            if t.get("kind") == "dir" and t.get("tier") != "repo" and isinstance(loc, str) and loc:
-                loc = os.path.normpath(os.path.abspath(os.path.expanduser(loc)))
-                if below(loc, base):
-                    out.append(loc)
+            loc, tier = t.get("location"), t.get("tier")
+            if t.get("kind") != "dir" or tier == "repo" or not isinstance(loc, str) or not loc or (tier != "project" and tier not in placed):
+                continue
+            loc = os.path.normpath(os.path.abspath(os.path.expanduser(loc)))
+            if below(loc, base):
+                out.append((loc, tier))
         bl = (ans.get("backlog") or {}).get("file") if isinstance(ans.get("backlog"), dict) else None
         if isinstance(bl, str) and bl:
             p = os.path.normpath(os.path.abspath(os.path.expanduser(bl)))
             if below(p, base):
-                out.append(p)
+                out.append((p, "backlog file"))
         return out
 
     def plan_refs(self, remote, fetched=False):
@@ -1656,7 +1672,8 @@ class Import:
             elif c == "checks" and f["rel"].endswith(".jsonl"):
                 it = self.plan_history(f, d)
             elif c == "memory":
-                it = self.plan_memory(f, d, tops)
+                it, ll = self.plan_memory(f, d, tops)
+                lines[c] += ll
             else:
                 it = self.create_item(f, self.target(f), d)
             items[c].append(it)
@@ -1696,6 +1713,8 @@ class Import:
             for it in its:
                 if it.action in ("kept", "withheld") and name not in ("marshal",):
                     out.append("  %s: %s (%s)" % (it.action, rel_shown(it.f), it.why))
+                elif it.action == "left":
+                    out.append("  left out: %s (%s)" % (rel_shown(it.f), it.why))
                 elif it.action == "extend":
                     out.append("  extend: %s by %d line(s)" % (rel_shown(it.f), len(it.lines or [])))
             out += lines[name]
@@ -1709,7 +1728,7 @@ class Import:
         p = self.record_path()
         if not os.path.lexists(p):
             rec = json.loads(self.raw)
-            rec["import"] = {"bundle": self.digest, "started": iso(), "finished": None, "plans": [], "kept": [], "withheld": []}
+            rec["import"] = {"bundle": self.digest, "started": iso(), "finished": None, "plans": [], "kept": [], "withheld": [], "left_out": []}
             return rec, False
         try:
             fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
@@ -1722,7 +1741,7 @@ class Import:
                 raise ValueError
         except (OSError, ValueError, UnicodeError):
             raise Fail("the record of this import, %s, cannot be read or is not the record of this bundle: nothing was changed; the owner removes it before the import is run again" % p)
-        for k in ("plans", "kept", "withheld"):
+        for k in ("plans", "kept", "withheld", "left_out"):
             rec["import"].setdefault(k, [])
         return rec, True
 
@@ -1798,6 +1817,8 @@ class Import:
                 rec["import"]["kept"].append(clean(it.target)[:300])
             elif act == "withheld":
                 rec["import"]["withheld"].append({"what": rel_shown(it.f), "why": it.why})
+            elif act == "left":
+                rec["import"]["left_out"].append({"what": rel_shown(it.f), "why": it.why})
             n[act] = n.get(act, 0) + 1
         say("step %s: %s" % (name, ", ".join("%d %s" % (n[k], WORD.get(k, k)) for k in sorted(n)) or "nothing to do"))
 
@@ -1880,6 +1901,8 @@ class Import:
             say("  withheld: %s (%s)" % (w["what"], w["why"]))
         for k in imp.get("kept") or []:
             say("  kept (this seat's file differs, the bundle's was not written): %s" % k)
+        for w in imp.get("left_out") or []:
+            say("  left out: %s (%s)" % (w["what"], w["why"]))
         say("next: read %s; report what you believe (host, repository, branch and HEAD, the feature tips, who leads, the skills you see) and have it checked against the note before you act;"
             % os.path.join(self.dir, "handoff.md"))
         say("      who leads after a move is the owner's takeover (qargi marshal takeover, a plan token and the owner's words); run qargi marshal status --all")
@@ -1979,7 +2002,8 @@ class Import:
             os.close(lock)
 
 
-WORD = {"write": "written", "merge": "merged", "same": "already there", "kept": "kept (this seat's differ)", "withheld": "withheld", "extend": "extended"}
+WORD = {"write": "written", "merge": "merged", "same": "already there", "kept": "kept (this seat's differ)", "withheld": "withheld", "extend": "extended",
+        "left": "left out"}
 
 
 def json_equal(a, b):

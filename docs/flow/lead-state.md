@@ -147,9 +147,13 @@ Before anything is written, the plan checks:
 - every file of DIR: listed in the manifest, a regular file and no link, with its length and sha256 (`lead-state-entry-refused`,
   `lead-state-digest-mismatch`); the bytes are checked again right before they are written;
 - every target: one of the places its class may write (the answers of the project, the pack library, the project's marshal and release
-  records, its history and the gate's ledger, the memory tiers this seat's answers name below `QARGI_HOME/memory`; never a credentials
-  directory, another project's memory or a dot directory), with no link on the way; an executable mode only in the library
-  (`lead-state-entry-refused`);
+  records, its history and the gate's ledger, a memory tier below `QARGI_HOME/memory`; never a credentials directory, another project's
+  memory or a dot directory), with no link on the way; an executable mode only in the library (`lead-state-entry-refused`);
+- the notes of the memory tiers: they go only where this seat's stored answers place a tier, never where the bundle's answers point one: the
+  project tier (where the answers place it, else its default place), the shared and system tiers only where the answers place them, and the
+  backlog file they name there; a fresh seat, or one whose answers place no tier, takes notes into its project tier alone. A note no tier of
+  this seat holds is left out, named in the plan (`left out`) and in the record (`import.left_out`); a target outside the project tier is
+  named in the plan by its path;
 - the path answers (`memory.tiers.*.path`, `backlog.file`, `backlog.archive`): one with a `..` component anywhere, a repo tier path that is
   absolute, and an absolute one that is not below `QARGI_HOME/memory` or the repository imported into, by its written form and by its real
   path (a link out of them does not count), are refused (`lead-state-entry-refused`, `answer-path`); a relative one names a place in the
@@ -170,7 +174,7 @@ it is run again. Each step's rule:
 | fast-forward | repo | a ref is created; one at the same commit is left; one at an ancestor is moved forward unless a work tree has it checked out; anything else is refused |
 | merge | answers, library | the answers: this seat's values stay, the ones it lacks are added, the held keys keep this seat's value; `links.json`: the links it lacks are added; any other file of the library as create, with the approvals, seals and acceptances withheld |
 | withhold | marshal | nothing is written unless this seat holds the same file; the plan shows each item with the owner verb that makes it here |
-| create | records, memory | a file is written where none is; an identical one is left; a different one is kept and named in the record |
+| create | records, memory | a file is written where none is; an identical one is left; a different one is kept and named in the record; a note outside this seat's tiers is left out and named |
 | archive | release | the cut, intent and receipt records go below `STATE/lead-state/imported/DIGEST/`, where no release verb reads them: no cut, approval or finish carries over |
 | extend | checks | the history gets the lines this seat lacks, appended in the bundle's order under the history's lock; the gate's ledger as create |
 | report | handoff | nothing is written |

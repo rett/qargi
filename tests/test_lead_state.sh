@@ -26,6 +26,7 @@
 #     the push grant, a secret-named answer and a URL's user information dropped on import too, and every executed answer the import
 #     adds shown with its value, every other added key by name, with no cap (a fresh seat and a used one);
 #     a path answer with a `..` component, or absolute outside QARGI_HOME/memory and the clone (a link out of the memory too), refused;
+#     notes only into the tiers this seat's stored answers place (the project tier alone on a fresh seat), others left out and named;
 #   move-check: exit 0 with nothing to lose, exit 1 naming an open run, a merge in conflict, a whole-suite run, a release prepared, an approved
 #     cut with steps not done, uncommitted changes, a stash, a local tag, another ref, a stale remote-tracking ref, a remote that cannot be asked, a
 #     memory tier and a ledger outside the qargi directories; what a bundle does not carry listed;
@@ -386,6 +387,27 @@ imp SX "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && jq -e --arg s "$S_" --arg r "$R_" '.memory.tiers.project.path == ($s + "/home/.qargi/memory/projects/app") and .backlog.file == ($r + "/BACKLOG.md")' \
   "$S_/c/projects/app.json" >/dev/null && grep -qF "  path answer to add: backlog.file = \"$R_/BACKLOG.md\"" "$T/plan" \
   && ok "crafted (N4): a tier path below the memory and a backlog file in the repository are taken, each path shown with its value in the plan" || no "N4 allowed: rc=$rc $(grep "answer to" "$T/plan") $(cat "$S_/c/projects/app.json")"
+# N2: the notes of a bundle go only into the memory tiers this seat's stored answers place (on a fresh seat the project tier alone), never where
+# the bundle's answers point a tier; a note no tier of this seat holds is left out and named, and a target outside the project tier is named by path
+fresh_seat n2; copy_bundle
+add_entry memory/system/planted.md memory memory/system/planted.md 'planted'
+add_entry memory/shared/team.md memory memory/shared/team.md 'a shared note'
+rehash "$T/cb"; rm -rf "$T/cb-n2"; cp -a "$T/cb" "$T/cb-n2"
+jq --arg s "$S_" '.memory = {tiers: {project: {path: ($s + "/home/.qargi/memory/system")}}}' "$X/b1/config/projects/app.json" > "$T/cb/config/projects/app.json"
+rehash "$T/cb"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$S_/home/.qargi/memory/system/planted.md" ] && [ ! -e "$S_/home/.qargi/memory/shared/team.md" ] && [ -f "$S_/home/.qargi/memory/projects/app/roles/build/note.md" ] \
+  && grep -qF '  left out: memory/system/planted.md (no memory tier of this seat' "$T/plan" && grep -qF '  left out: memory/shared/team.md (no memory tier of this seat' "$T/plan" \
+  && jq -e '[.import.left_out[].what] | sort == ["memory/shared/team.md", "memory/system/planted.md"]' "$S_/s/lead-state/"import-*.json >/dev/null && grep -q '^  left out: memory/system/planted.md' "$T/o" \
+  && ok "crafted (N2), fresh seat: notes only into the project tier; a tier the bundle's answers point elsewhere, and the shared tier, left out and named" \
+  || no "N2 fresh: rc=$rc $(sed -n '/step memory/,/step handoff/p' "$T/plan") $(find "$S_/home" -type f)"
+fresh_seat n2u; mkdir -p "$S_/c/projects"
+jq -n --arg r "$R_" --arg id "$PID" --arg sh "$S_/home/.qargi/memory/shared" '{schema:1, project:"app", id:$id, repo:{path:$r}, memory:{tiers:{shared:{path:$sh}}}}' > "$S_/c/projects/app.json"
+imp SX "$T/cb-n2" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$S_/home/.qargi/memory/shared/team.md" 2>/dev/null)" = 'a shared note' ] && [ ! -e "$S_/home/.qargi/memory/system/planted.md" ] \
+  && grep -qxF "  outside the project tier (shared): $S_/home/.qargi/memory/shared/team.md: write" "$T/plan" && grep -qF '  left out: memory/system/planted.md' "$T/plan" \
+  && ok "crafted (N2), used seat: a note of the shared tier its answers place written and named by path, the system tier they do not place left out" \
+  || no "N2 used: rc=$rc $(sed -n '/step memory/,/step handoff/p' "$T/plan")"
 # N7: text a bundle chose can neither start a line of the plan nor reorder one: a newline, a carriage return, a C1 control, a bidi control and a
 # line separator in a link's pack name are taken out of the line that shows it
 fresh_seat n7; copy_bundle
