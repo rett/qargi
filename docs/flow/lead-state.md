@@ -162,7 +162,8 @@ Before anything is written, the plan checks:
   project tier (where the answers place it, else its default place), the shared and system tiers only where the answers place them, and the
   backlog file they name there; a fresh seat, or one whose answers place no tier, takes notes into its project tier alone. A note no tier of
   this seat holds is left out, named in the plan (`left out`) and in the record (`import.left_out`); a target outside the project tier is
-  named in the plan by its path;
+  named in the plan by its path. On a fresh seat whose bundle places the project tier elsewhere than its default place, one more line of
+  the plan says how many of its notes are left out, why, and where in the bundle to copy them from by hand once the answers are stored;
 - the marshal's local records (`state/features/P-NAME.json`): each one must be a record by the store's own rules (`lib/marshal_store.py`
   `local_r2` and `sane`: record 2, a lead with an instance and no user or host, a known status; a feature name), since the marshal's record
   has no kind of `lib/kinds`; the plan names each record with its lead id and status as the bundle has them and what it does (`record NAME (lead ID, status

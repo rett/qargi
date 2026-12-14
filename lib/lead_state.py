@@ -1899,6 +1899,31 @@ class Import:
             return it, []
         return it, ["  outside the project tier (%s): %s: %s" % (top[1], t, it.action)]
 
+    def memory_elsewhere(self, items, tops):
+        """On a fresh seat (no stored answers) whose bundle places the project tier elsewhere than this seat's default place: the one line of the
+        plan that says how many of its notes are left out and why (each is named too), or []."""
+        import tiers
+        if answers_of(self.a.conf, self.project) is not None or not isinstance(self.effective, dict):
+            return []
+        try:
+            rows = tiers.resolve(self.effective, self.project)
+        except Exception:                      # noqa: BLE001  (answers the tiers module refuses place no tier)
+            return []
+        loc = next((t.get("location") for t in rows if t.get("tier") == "project" and t.get("kind") == "dir"), None)
+        mine = next((d for d, tier in tops if tier == "project"), None)
+        if not isinstance(loc, str) or not loc or not mine:
+            return []
+        loc = os.path.normpath(os.path.abspath(os.path.expanduser(loc)))
+        if loc == mine or not below(loc, os.path.join(self.roots.home, "memory")):
+            return []
+        rel = os.path.relpath(loc, self.roots.home)
+        n = sum(1 for it in items if it.action == "left" and below(it.f["rel"], rel))
+        if not n:
+            return []
+        return ["  left out: %d note(s) of the project tier, which the bundle's answers place at %s: a fresh seat takes notes only into its default "
+                "project tier (%s), never where a bundle's answers point one; once these answers are stored, copy the notes by hand from %s"
+                % (n, rel, mine, os.path.join(self.dir, rel))]
+
     def memory_tops(self):
         """[(directory or file, tier)] below QARGI_HOME/memory where an import may write a note, from this seat's stored answers alone (never the
         bundle's): the project tier (where they place it, else its default place) and the shared and system tiers only where they place them, and
@@ -2018,6 +2043,8 @@ class Import:
             else:
                 it = self.create_item(f, self.target(f), d)
             items[c].append(it)
+        if not done["memory"]["done"]:
+            lines["memory"] += self.memory_elsewhere(items["memory"], tops)
         refs = []
         self.remote = project_remote(self.repo, url_of(self.effective or answers_of(self.a.conf, self.project) or {}))
         if not done["repo"]["done"]:

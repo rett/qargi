@@ -470,6 +470,10 @@ imp SX "$T/cb" --repo "$R_"; rc=$?
   && grep -q '^  left out: memory/system/planted.md' "$T/o" \
   && ok "crafted (N2), fresh seat: notes only into the project tier; a tier the bundle's answers point elsewhere, and the shared tier, left out and named" \
   || no "N2 fresh: rc=$rc $(sed -n '/step memory/,/step handoff/p' "$T/plan") $(find "$S_/home" -type f)"
+grep -qxF "  left out: 1 note(s) of the project tier, which the bundle's answers place at memory/system: a fresh seat takes notes only into its default project tier ($S_/home/.qargi/memory/projects/app), never where a bundle's answers point one; once these answers are stored, copy the notes by hand from $T/cb/memory/system" "$T/plan" \
+  && [ "$(grep -c 'note(s) of the project tier' "$T/plan")" = 1 ] \
+  && ok "crafted (L6), fresh seat: one summary line says the notes of a project tier the bundle places elsewhere are left out, and why" \
+  || no "L6: $(sed -n '/step memory/,/step handoff/p' "$T/plan")"
 fresh_seat n2u; mkdir -p "$S_/c/projects"
 jq -n --arg r "$R_" --arg id "$PID" --arg sh "$S_/home/.qargi/memory/shared" '{schema:1, project:"app", id:$id, repo:{path:$r}, memory:{tiers:{shared:{path:$sh}}}}' > "$S_/c/projects/app.json"
 imp SX "$T/cb-n2" --repo "$R_"; rc=$?
