@@ -3,8 +3,10 @@
 A lead that moves to another seat (another machine, another qargi home, or the sandbox of a managed lead) takes its work with it as one
 bundle, `qargi.lead-state/1`, and the new seat takes it in step by step, under a plan the owner approves. Three verbs do it; all three print
 one JSON object with `--json`. All three are the lead's: the guard refuses `lead state export` and `lead state import` to a member
-(`member-lead-verb`), and `qargi lead` or `lib/lead.sh` through `xargs` with no verb on the line, whose verb would come from the input;
-it leaves a member `lead move-check`, which only reads.
+(`member-lead-verb`), and `qargi lead` or `lib/lead.sh` through `xargs` with no verb on the line, or with a replacement string (`-I`,
+`-i`, `--replace`, or an option the guard cannot read as one) that may stand in the verb, whose verb would come from the input; `qargi`
+through `xargs` with no area on the line, or a replacement string that may stand in it, is refused for the same reason. It leaves a
+member `lead move-check`, which only reads.
 
 | Verb | Does | Writes |
 | --- | --- | --- |
