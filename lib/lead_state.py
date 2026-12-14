@@ -1937,17 +1937,38 @@ class Import:
 
     def clear_locks(self, target):
         """Removes the locks (and the directories) of a ledger directory this seat holds with locks only, which ledger_held counts as no ledger and
-        the rename of the staged ledger needs gone; anything else there is a conflict (a ledger that appeared meanwhile)."""
-        for d, dirs, names in os.walk(target, topdown=False, followlinks=False):
-            for n in names:
-                if n not in LEDGER_LOCKS:
-                    self.conflict(target)
-                os.unlink(os.path.join(d, n))
-            for n in dirs:
-                try:
-                    os.rmdir(os.path.join(d, n))
-                except OSError:
-                    self.conflict(target)
+        the rename of the staged ledger needs gone; anything else there is a conflict (a ledger that appeared meanwhile). Each lock is taken first,
+        an exclusive flock that does not wait (the gate holds append.lock and a key directory's lock while it runs, and a reader holds a shared
+        one): a lock held by another is a conflict, and nothing is removed until every lock is held here."""
+        held = []
+        try:
+            for d, _, names in os.walk(target, followlinks=False):
+                for n in names:
+                    p = os.path.join(d, n)
+                    if n not in LEDGER_LOCKS:
+                        self.conflict(target)
+                    try:
+                        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+                    except OSError:
+                        self.conflict(target)
+                    held.append(fd)
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        self.conflict(target)
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except OSError:
+                        self.conflict(p)
+            for d, dirs, names in os.walk(target, topdown=False, followlinks=False):
+                for n in names:
+                    os.unlink(os.path.join(d, n))
+                for n in dirs:
+                    try:
+                        os.rmdir(os.path.join(d, n))
+                    except OSError:
+                        self.conflict(target)
+        finally:
+            for fd in held:
+                os.close(fd)
 
     def ledger_trusted_base(self, base):
         """True when a ref of this repository that the bundle does not name (and none of the import's fetch namespace) reaches the commit BASE: a

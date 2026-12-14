@@ -678,6 +678,20 @@ fresh_seat l4head; mkdir -p "$S_/s/check-records/check-record-1"; echo 'mine' > 
 CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && grep -qF "this seat holds a ledger of its own ($S_/s/check-records/check-record-1: no record, HEAD)" "$T/plan" \
   && ok "import (L4): a seat that holds a HEAD and no record says so" || no "L4 HEAD only: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+# L7: the locks are taken before they are removed: a lock another process holds (a gate run) is a conflict, nothing of the ledger is removed and
+# none of the bundle's comes in
+fresh_seat l7held; mkdir -p "$S_/s/$LDIR"; L7LOCK=$S_/s/check-records/check-record-1/append.lock; : > "$L7LOCK"; : > "$S_/s/$LDIR/lock"
+( exec 9<"$L7LOCK"; flock -x 9; : > "$T/l7held"; exec sleep 120 ) & l7pid=$!
+until [ -e "$T/l7held" ]; do sleep 0.1; done
+CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
+kill "$l7pid" 2>/dev/null; wait "$l7pid" 2>/dev/null; rm -f "$T/l7held"
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-conflict ] && grep -qF "$L7LOCK" "$T/e" && [ -f "$L7LOCK" ] && [ -f "$S_/s/$LDIR/lock" ] && [ ! -e "$S_/s/$LEDGER_REC" ] \
+  && ok "import (L7): a lock of the ledger another process holds is a conflict (lead-state-conflict): the locks stay and no ledger comes in" \
+  || no "L7 held lock: rc=$rc code=$(code_of) $(out | tail -5) $(find "$S_/s/check-records" 2>&1 | head)"
+CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && [ ! -e "$L7LOCK" ] \
+  && ok "import (L7): once the lock is free, the import planned and approved again takes the locks, removes them and the ledger comes in" \
+  || no "L7 after the lock: rc=$rc $(out | tail -5)"
 # M2: the trust set of a key's base commit counts only when this repository held the commit before the bundle was fetched (a ref the bundle does
 # not name reaches it); a base commit the bundle brought is never trusted, even once the bundle's ref is here
 gate_ledger() { # COMMIT LEDGER: a passing run of qargi gate of COMMIT, signed with the conformance suite's key, into LEDGER

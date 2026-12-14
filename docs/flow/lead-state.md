@@ -178,8 +178,9 @@ Before anything is written, the plan checks:
   lead and lease (`lead` null, no `renewed_at`): an import never makes this seat the lead of a feature;
 - the ledger of `qargi gate` comes in whole or not at all, since it is one chain under its `HEAD` and a part of it stops the gate: its
   records, their `.sig`, the logs and `HEAD` are written as one directory (staged beside it and renamed into place, so no partial ledger can
-  result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or one that holds no file but locks (`lock`, `append.lock`), which the import removes before it renames
-  the ledger into place, and no `GATE_LEDGER` elsewhere) and the
+  result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or one that holds no file but locks (`lock`, `append.lock`), which the import takes, each with an exclusive
+  flock that does not wait, and removes before it renames the ledger into place: a lock that another process holds, a gate run say, is a
+  conflict (`lead-state-conflict`) and nothing is removed, and no `GATE_LEDGER` elsewhere) and the
   whole ledger verifies: every key directory holds only records, signatures and logs, and every record verifies as the gate verifies a key
   directory (`lib/check_record.py` `verify_keydir`: its form, its chain, the profile and env it names and its signature) against
   `CHECK_RECORD_TRUST`, else the `.check-record/` of the record key's base commit, which counts only when this repository held it before the
