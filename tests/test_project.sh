@@ -148,7 +148,7 @@ chk "bad skill"                     1 '.roles.write.skills=["bash"]'
 chk "zero budget"                   1 '.budget_cents=0'
 chk "bad store id"                  1 '.memory.memory_store="x"'
 chk "empty store ids allowed"       0 '.memory={memory_store:"",reference_store:""}'
-SIGN='{key:"~/.ssh/relkey",files:["dist/release/SHA256SUMS"],verify_command:["make","release-verify"]}'
+SIGN='{key:"~/.ssh/relkey",verify_command:["make","release-verify"]}'
 chk "release signing answers"       0 ".release={sign:$SIGN, assets:[\"dist/release/a.tar.gz\"], notes_file:\"dist/NOTES-{version}.md\"}"
 chk "release: unknown key"          1 '.release={sing:{}}'
 chk "release.sign: a public key"    1 ".release={sign:($SIGN|.key=\"~/.ssh/relkey.pub\")}"

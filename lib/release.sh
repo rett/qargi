@@ -3189,7 +3189,7 @@ case $verb in
     case $SIGFILE in ''|/*) ;; *) SIGFILE=$PWD/$SIGFILE;; esac
     tc=$(g rev-parse "refs/tags/$VER^{commit}")
     toid=${TAG_OID:-$(g rev-parse "refs/tags/$VER")}
-    [ "$(g cat-file -t "$toid")" = tag ] || die "the tag $VER is not an annotated tag: the list of the release files names the tag object, which a lightweight tag does not have (git tag -a makes one)"
+    [ "$(g cat-file -t "$toid")" = tag ] || fail "the tag $VER is not an annotated tag: the list of the release files names the tag object, which a lightweight tag does not have (git tag -a makes one)"
     sroot=$(sign_root)
     ns=$(python3 -I "$RS" namespace)   # fixed (qargi-release-file/1): no answer names it, so a file signature is never valid as a tag or a grant
     key=$(jq -r '.release.sign.key // empty' "$af"); key=${key/#\~/$HOME}
@@ -3239,7 +3239,7 @@ case $verb in
     else
       # the passphrase, or the security key's PIN, is typed on the person's terminal, so a stdin that is no terminal (a pipe, a file, an agent's tool) is refused
       [ -t 0 ] || die "release sign needs a terminal on stdin: ssh-keygen asks for the key's passphrase (or the security key's PIN) there, and it must be you who types it. Run it in your own terminal, or sign on your signing machine: qargi release sign $VER --request"
-      [ -n "$key" ] || die "release.sign.key is not set for $PROJ, so the list cannot be signed here: the owner signs it on their signing machine (qargi release sign $VER --request, then --signature FILE)"
+      [ -n "$key" ] || fail "release.sign.key is not set for $PROJ, so the list cannot be signed here: the owner signs it on their signing machine (qargi release sign $VER --request, then --signature FILE)"
       [ -f "$key" ] || fail "release.sign.key: $key is not a file"
       origin=key
       rm -f "$SIGNREC"

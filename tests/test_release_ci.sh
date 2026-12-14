@@ -139,17 +139,17 @@ out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approve
 [ ! -e "$WTP" ] && ! git -C "$R" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && ok "finish removed the fix worktree and the branch" || no "worktree left: $(git -C "$R" worktree list)"
 
 # --- status after the release: the checklist
-setans '.release.assets=["dist/app.tar.gz"] | .release.sign={key:"/nowhere", files:["dist/app.tar.gz"]} | .release.after_steps=["update the website for {version}","announce it"]'
+setans '.release.assets=["dist/app.tar.gz"] | .release.sign={key:"/nowhere"} | .release.after_steps=["update the website for {version}","announce it"]'
 echo missing > "$T/release.state"; : > "$T/assets.out"
 out=$($REL status 0.2.0 2>&1)
 grep -q "after the release 0.2.0" <<<"$out" && grep -q "tag 0.2.0: pushed to origin" <<<"$out" && grep -q "GitHub release: MISSING (qargi release publish 0.2.0)" <<<"$out" && grep -q "after-steps (release.after_steps" <<<"$out" \
   && grep -qF -- "[pending] update the website for 0.2.0 (lead)" <<<"$out" && grep -qF -- "[pending] announce it (lead)" <<<"$out" && ok "status after the release: tag pushed, release missing, the after-steps" || no "checklist missing: $out"
 echo found > "$T/release.state"; echo "app.tar.gz" > "$T/assets.out"
 out=$($REL status 0.2.0 2>&1)
-grep -q "GitHub release: published" <<<"$out" && grep -q "asset app.tar.gz: present" <<<"$out" && grep -q "signature app.tar.gz.sig: UNSIGNED" <<<"$out" && ok "a published release: the asset is present, its signature is not" || no "checklist found: $out"
-printf 'app.tar.gz\napp.tar.gz.sig\n' > "$T/assets.out"
+grep -q "GitHub release: published" <<<"$out" && grep -q "asset app.tar.gz: present" <<<"$out" && grep -q "list relci-0.2.0.SHA256SUMS: NOT attached to the release" <<<"$out" && grep -q "signature relci-0.2.0.SHA256SUMS.sig: UNSIGNED" <<<"$out" && ok "a published release: the asset is present, the list and its signature are not" || no "checklist found: $out"
+printf 'app.tar.gz\nrelci-0.2.0.SHA256SUMS\nrelci-0.2.0.SHA256SUMS.sig\n' > "$T/assets.out"
 out=$($REL status 0.2.0 2>&1)
-grep -q "signature app.tar.gz.sig: attached" <<<"$out" && ok "an attached signature is said so" || no "checklist signed: $out"
+grep -q "list relci-0.2.0.SHA256SUMS: attached" <<<"$out" && grep -q "signature relci-0.2.0.SHA256SUMS.sig: attached" <<<"$out" && ok "an attached list and signature are said so" || no "checklist signed: $out"
 : > "$T/assets.out"
 out=$($REL status 0.2.0 2>&1)
 grep -q "asset app.tar.gz: MISSING from the release" <<<"$out" && ok "an asset that is not on the release is missing" || no "checklist asset missing: $out"
