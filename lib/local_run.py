@@ -1779,7 +1779,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     chosen, declared, ibudget = [], {}, None                 # the options of the profile the run was prepared with and its instruction budget, from the prepare that PR.current compares with the request
     if request is not None:
         chosen, declared, ibudget = PR.current(request, project, runtime, cls)
-    skills = MS.current(store, prepared, project, runtime) if prepared and request else None
+    skills, notice = MS.current(store, prepared, project, runtime) if prepared and request else (None, None)
     if prepared and request is None and project:
         MS.need(not MS.enabled(project), 'enabled request has no snapshot; re-prepare')
     if skills:
@@ -1925,7 +1925,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     watched = git_watch(argv_t, class_extra(disp, cls, runtime), cls, argv, clone)
     return {"runtime": runtime, "class": cls, "project": project, "argv": argv, "exe": exe, "exe_from": how, "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
             "timeout_s": to, "timeout_from": "timeout-option" if timeout is not None else "definition" if "timeout_s" in disp else "default", "env_pass": passed, "env": child_env(run, tmp, passed, home), "exit": ex, "model": mname, "effort_native": native,
-            "home": home, "skills": skills, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
+            "home": home, "skills": skills, "member_skills": notice, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
             "output_format": (disp.get("output") or {}).get("format", "text"), "usage": (disp.get("output") or {}).get("usage"), "run_config": rcfg,
             "options_line": options_line, "final": final, "package": package, "git_watch": watched, "version_argv": disp.get("version_argv")}
 
@@ -3326,6 +3326,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     begun = dict(head, started=PE.now(started), outcome="running", runner=os.getpid(), runner_start=LN.token(os.getpid()) or "", member=None, lock_wait_s=round(waited0, 2))
     if pk:
         begun["secret_scan"] = verdict
+    if plan.get("member_skills"):
+        begun["member_skills"] = plan["member_skills"]
     checkout = (plan.get("prepared") or {}).get("checkout_skills")
     if checkout:                                         # beside skills: the names the clone commits under .agents/skills at the base (prepare's CHECKOUT_SKILLS=), which a client loads on its own
         begun["checkout_skills"] = list(checkout)
@@ -3677,6 +3679,8 @@ def main(argv):
         if not o["dry"]:
             earlier_start(run, o["again"])
         plan = build(run, o["project"], o["runtime"], o["class"], o["task"], o["model"], o["effort"], o["timeout"], keep, dry=o["dry"])
+        if plan.get("member_skills"):
+            print("MEMBER_SKILLS=" + plan["member_skills"])
         if plan["home"]:
             plan["home"]["wait"] = o["wait"]             # --wait SECONDS: how long a run waits for the lane (None: no bound)
         for n in plan["notes"]:

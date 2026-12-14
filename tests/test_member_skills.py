@@ -241,6 +241,7 @@ class MemberSkills(unittest.TestCase):
         self.answers['budget_cents'] = 100
         self.save_answers()
         for name, doc in self.definitions.items():
+            doc['capabilities']['skills'] = dict(value='yes' if name == 'cmdone' else 'partial', source='fixture')
             doc['dispatch']['home'] = {'env': 'FAKE_HOME', 'dir': '.fake', 'skills_dir': 'skills', 'link': []}
             self.install(name, doc)
             exe = doc['dispatch']['argv'][0]
@@ -299,6 +300,28 @@ class MemberSkills(unittest.TestCase):
             self.cmd('local', 'run', self.run)
             self.assertEqual(self.transcript(), {})
             self.assertFalse((self.run / 'home/.fake/skills').exists())
+
+    def test_verification_loss_after_freeze_requires_reprepare(self):
+        self.configure()
+        self.pack('fixture')
+        self.prepare_task()
+        self.assertIsNotNone(self.ref())
+        verified = P.verification('cmdone')
+        P.record_verification('cmdone', {k: v for k, v in verified.items() if k != 'skills'})
+        self.assertFalse(MS.delivered('demo', 'cmdone'))
+        self.assertIn('verification changed', self.cmd('local', 'run', self.run, code=2))
+        notice = 'none (cmdone: skills claim unverified)'
+        self.assertIn(notice, self.effective('--runtime', 'cmdone')[2])
+        self.assertIn('MEMBER_SKILLS=' + notice, self.prepare_task())
+        self.assertIsNone(self.ref())
+        self.assertEqual(self.skills_lines(), [])
+        self.assertIn('MEMBER_SKILLS=' + notice, self.cmd('local', 'run', self.run, '--dry-run'))
+        self.assertIn('MEMBER_SKILLS=' + notice, self.cmd('local', 'run', self.run))
+        self.assertEqual(self.transcript(), {})
+        self.assertEqual(self.dispatch_record()['member_skills'], notice)
+        self.assertNotIn('skills', self.dispatch_record())
+        P.record_verification('cmdone', verified)
+        self.assertIn('verification changed', self.cmd('local', 'run', self.run, '--again', code=2))
 
     def test_four_scopes_roles_classes_lead_exclusion_and_support(self):
         self.configure()

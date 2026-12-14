@@ -1790,6 +1790,7 @@ WRAP
     SKSEL=$(python3 -I "$(dirname "$0")/member_skills.py" prepare "$RUN/clone" "$BSHA" <<<"$REQUEST") \
       && SKLINE=$(jq -r 'if .selected == null then "" elif (.selected.names | length) == 0 then "none" else .selected.names | join(", ") end' <<<"$SKSEL") \
       && SKDIG=$(jq -c '.selected.digest // null' <<<"$SKSEL") && CKS=$(jq -c '.checkout' <<<"$SKSEL") \
+      && SKNOTICE=$(jq -r '.member_skills // empty' <<<"$SKSEL") \
       && CKLINE=$(jq -r '.checkout | join(",")' <<<"$SKSEL") && SKCOLL=$(jq -r '.collisions | join(",")' <<<"$SKSEL") \
       || { prep_undo; fail "the managed member skills of the run could not be selected (the line above says why); the run directory was removed and nothing was registered"; }
     if [ -n "$SKCOLL" ]; then
@@ -1852,6 +1853,7 @@ WRAP
     echo "CONTRACT=$RUN/contract"
     [ -z "$SUBS" ] || echo "$SUBS"
     [ -z "$CKLINE" ] || echo "CHECKOUT_SKILLS=$CKLINE"   # only a clone that commits skills under .agents/skills at the base
+    [ -z "$SKNOTICE" ] || echo "MEMBER_SKILLS=$SKNOTICE"
     [ -z "$MEDIUM" ] || echo "MEDIUM=$MEDIUM $MEDIUM_VER $MEDIUM_HASH"   # only a task prepared with --medium
     [ -z "$TASKF" ] || echo "TASK_FILE=$RUN/task.md"
     echo
