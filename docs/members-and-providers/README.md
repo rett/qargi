@@ -62,9 +62,13 @@ The guard judges every call of an MCP tool by the policy the packs of the role g
 
 The role is the one of the run, as the lead's registry of local runs records it. An MCP call names no path, so the
 guard finds the run from the directory the call is made in; a member that a session starts works in the session's
-directory, outside its run, and for that case the hook command of a member with MCP tools names its project and roles
+directory, outside its run, and for that case the hook command of every member names its project and roles
 (`qargi __guard --project P --roles build,review`): the call must then be allowed for every one of those roles, each held
-to its class. A member that serves a read-only role beside write roles therefore calls only declared reads unless the
+to its class. The guard also reads from that project whether the member sandbox holds the member, and then refuses a
+shell or file-tool call that finds no run of the project. A member file rendered before the hook command named the
+project shows `STALE` in `qargi agent list`; refresh it (`qargi agent refresh NAME --project P`). Until then its guard
+refuses every call made with the member mark (`QARGI_MEMBER_RUN`, which `qargi local run` sets), and holds a call to the
+sandbox only when the call is made in a run. A member that serves a read-only role beside write roles therefore calls only declared reads unless the
 guard finds its run; give a member that needs a write tool the write roles alone.
 
 ## What the guard refuses

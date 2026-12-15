@@ -99,9 +99,11 @@ def render_runtime(prov, project=None):
 
 
 def guard_command(rt, cls, project=None, abilities=()):
-    """The hook command of a member: it names the runtime only when that runtime's hook protocol is not the one the guard assumes, and the project
-    and the roles of the member only when the member has MCP tools (an MCP call names no path the guard could find the run by, so the hook command
-    says whose member it is and the guard holds the call to the tool packs of those roles)."""
+    """The hook command of a member: it names the runtime only when that runtime's hook protocol is not the one the guard assumes, and always the
+    project and the roles of the member (a member file is rendered for one project, so it carries that one). The guard reads from them whether the
+    member sandbox holds the member, with no run to fall back on (a call that finds no run is refused), and holds an MCP call, which names no path
+    the guard could find the run by, to the tool packs of those roles. A hook command that names no project is an older member file: in a member's
+    run the guard refuses every call of it until the member is refreshed."""
     cmd = "qargi __guard"
     try:
         import guard
@@ -172,7 +174,7 @@ def render_member(prov, name, abilities, cls, model, effort, project=None):
                 f["tool_map"].update({"mcp:" + n: n for n in mcp})
     inst = {"name": name, "description": meta["description"].replace("{abilities}", ", ".join(abilities)), "abilities": list(abilities),
             "class": cls, "tier": tier, "model": model, "effort": effort or None, "tools": tools,
-            "barrier": {"class": cls, "guard_command": guard_command(rt, cls, project if mcp else None, abilities)},
+            "barrier": {"class": cls, "guard_command": guard_command(rt, cls, project, abilities)},
             "body": body.replace("{skills_dir}", (res.get("skills") or {}).get("project_dir") or "skills")}
     try:
         extra = {"runtime": rt, "definition": P.definition_hash(rt)}
