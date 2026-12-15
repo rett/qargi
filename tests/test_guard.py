@@ -256,6 +256,43 @@ class Guard(HookCase):
                   "echo origin | xargs git remote show", "echo origin | xargs -I{} git remote get-url {}", "echo f | xargs git svn log"):
             self.assertEqual(self.guard(c).returncode, 0, c)
 
+    def test_a_quoted_or_escaped_separator_in_a_word_hides_no_program(self):
+        """The plain cut splits a word at a ; | & that a quote or a backslash holds, so a word in front of the program hid it (`env 'X=a;b' git push`): the
+        line is also cut as the shell cuts it (shell_cut), and each command is judged with the words bash gives it, in a substitution, a string handed to a
+        shell and a command after find -exec too."""
+        for c in ("env 'X=a;b' git push origin HEAD", "git -c 'x.y=a;b' push origin HEAD", "git -c x.y=a\\;b push origin HEAD", 'git -c "x.y=a|b" push origin HEAD',
+                  "git -c 'x.y=a&b' push origin HEAD", "git -c 'x.y=a&&b' push origin HEAD", "git -c 'x.y=a||b' push origin HEAD", 'X="a;b" git push origin HEAD',
+                  "env 'X=a;b' git push origin HEAD # it's", "env X=${Y:-a;b} git push origin HEAD", 'env "X=a;b" sudo git push',
+                  "echo $(env 'X=a;b' git push origin HEAD)", "echo \"$(env 'X=a;b)' git push origin HEAD)\"", "echo `env 'X=a;b' git push origin HEAD`",
+                  "su -c \"env 'X=a;b' git push origin HEAD\"", "bash -c \"env 'X=a;b' git push origin HEAD\"", "echo \"env 'X=a;b' git push origin HEAD\" | sh",
+                  "find . -exec env 'X=a;b' git push origin HEAD \\;"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("Agents never push", r.stderr, c)
+        for c in ("env 'X=a;b' ls", "git status", "echo 'a;b'", "grep -E 'x|y' file", "git commit -m 'fix; tidy'", "ls # don't; x", "echo \"$(date); ok\"",
+                  "grep -E 'a|b;c' file && echo ok", "cat <<'EOF'\nit's; fine\nEOF\nls"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        m = self.J.m
+        self.assertEqual(m.shell_cut("env 'X=a;b' git push; ls"), (("env 'X=a;b' git push", ";", " ls"), ()))
+        self.assertEqual(m.shell_cut("a \\; b | c &&d")[0], ("a \\; b ", "|", " c ", "&&", "d"))
+        self.assertEqual(m.shell_cut("x # it's; y\nz")[0], ("x # it's; y", "\n", "z"))
+        self.assertEqual(m.shell_cut("cat <<'E' >f\na; b\nE\nls")[0], ("cat <<'E' >f", "\n", "ls"))
+        self.assertEqual(m.shell_cut("echo \"$(a ')' ; b)\" `c; d` 2>&1 >| f")[1], ("a ')' ; b", "c; d"))
+
+    def test_a_brace_word_in_the_program_or_subcommand_place_is_unreadable(self):
+        """bash expands a brace expression into several words before the program runs: one in the program's place or in front of it, or in git's subcommand
+        or global options, stands for words the guard cannot read (`git {push,origin,HEAD}` is git push origin HEAD)."""
+        for c in ("git {push,origin,HEAD}", "git {push,} origin HEAD", "git {pu,}sh origin HEAD", "git {p..q}ush", "git -C {.,push} origin HEAD", "git {-C,.} push",
+                  "{git,push,origin,HEAD}", "{git,push}", "env {git,push} origin HEAD", "sudo -u {root,git} push origin HEAD"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("brace expression", r.stderr, c)
+        for c in ("git status", "git log --format='{a,b}'", "echo {a,b}", "ls {a,b}.txt", "git show stash@{0}", "git {fd}>f status", "git commit -m '{x,y}'",
+                  "X={a,b} git status"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_input_that_is_empty_or_no_json_is_refused_and_names_the_cause(self):
         """The hook is run on a tool call and every protocol it supports sends JSON: empty or cut-off input is a call the guard cannot read, so it refuses
         (exit status 2 and one line on standard error for the Claude Code protocol), whatever the call would have been."""
@@ -934,6 +971,144 @@ class Skills(HookCase):
     def bash(self, command, **kw):
         return self.call("Bash", {"command": command}, **kw)
 
+    def test_a_quoted_separator_in_a_word_hides_no_lead_verb(self):
+        """A word with a quoted or escaped separator in front of a qargi verb (shell_cut): the verb is judged as bash runs it."""
+        for command in ("env 'X=a;b' qargi lead state export --project app", "env 'X=a;b' qargi skill accept p x", "env X=a\\;b qargi lead state export",
+                        "sh -c \"env 'X=a;b' qargi lead state export\""):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("[member-lead-verb]", r.stderr)
+        for command in ("env 'X=a;b' qargi skill list", "env 'X=a;b' ls"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_the_xargs_replacement_is_read_from_the_options_of_every_xargs(self):
+        """M1: the replacement string is read from the options of each xargs in front of the program and nowhere else: a wrapper's option after it (env -i,
+        stdbuf -i0) sets none, a second xargs keeps the first one's, and two strings, one set in a cluster (-tI@) or by an abbreviation (--repl=@) is
+        one the guard cannot read, whatever else is set."""
+        for command in ("echo push | xargs -I@ env -i git @ origin HEAD", "echo push | xargs -I@ stdbuf -i0 git @ origin HEAD",
+                        "echo state | xargs -I@ env -i qargi lead @ export --project app", "echo accept | xargs -I@ stdbuf -i0 qargi skill @ NAME",
+                        "echo push | xargs -I@ xargs git @ origin HEAD", "echo push | xargs -I{} -tI@ git @ origin HEAD",
+                        "echo push | xargs -I{} --repl=@ git @ origin HEAD"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        m = self.J.m
+        for words, want in ((["xargs", "-I@", "env", "-i", "git"], "@"), (["xargs", "-I@", "stdbuf", "-i0", "git"], "@"), (["xargs", "-I@", "xargs", "git"], "@"),
+                            (["xargs", "-I{}", "-tI@", "git"], ""), (["xargs", "-I{}", "--repl=@", "git"], ""), (["xargs", "-I{}", "-I@", "git"], ""),
+                            (["xargs", "-I@", "xargs", "-I{}", "git"], ""), (["xargs", "-tI{}", "git"], ""), (["xargs", "-i", "git"], "{}"),
+                            (["xargs", "-0", "-I", "@", "git"], "@"), (["xargs", "env", "-i", "git"], None), (["env", "-i", "git"], None)):
+            self.assertEqual(m.xargs_replace_of(words, len(words) - 1), want, words)
+        for command in ("echo p | xargs -I{} qargi skill list --project {}", "echo p | xargs -J {} qargi lead move-check --project {}",
+                        "echo p | xargs -I{} qargi doctor --project {}", "xargs -I{} qargi help {}", "echo p | xargs -I{} sh -c 'echo {}; ls'",
+                        "echo 'a;b' | xargs -d ';' echo", "echo f | xargs git add", "echo f | xargs -I{} git add {}", "ls | xargs -I{} git log -- {}",
+                        "echo f | xargs -I@ env -i ls @"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_xargs_takes_no_program_from_its_input(self):
+        """M2: xargs with a wrapper after it and no program written out runs the program its input names, and a replacement string in the program word (or
+        a word in front of it) takes the program from the input: both are refused; xargs alone runs echo."""
+        for command in ("echo git push origin HEAD | xargs env", "echo git push origin HEAD | xargs nice", "echo git push origin HEAD | xargs timeout 60",
+                        "echo git | xargs -I@ @ push origin HEAD", "echo qargi lead state export | xargs env", "echo qargi | xargs -I@ @ lead state export",
+                        "echo git push | xargs xargs", "echo git push | xargs -0 sudo", "echo git | xargs -I@ env @ push origin HEAD",
+                        "echo git | xargs -I{} -t{}I@ @ push", "echo git push | xargs -I '<f' env"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("xargs with", r.stderr)
+        for command in ("echo f | xargs", "echo f | xargs -0", "echo f | xargs -n1", "echo f | xargs -0 rm", "echo p | xargs -tI{} echo {}",
+                        "echo p | xargs -I'v;' echo 'v;'", "echo f | xargs -I{} env ls {}", "echo f | xargs -I '<f' echo '<f'"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_git_through_xargs_takes_no_command_running_option_from_the_input(self):
+        """M3: git rebase, difftool, filter-branch, submodule and bisect have an option or a verb that runs a command (--exec, --extcmd, --*-filter, foreach,
+        run): through xargs with the input appended, or with a replacement string in their words, the input could be one of them."""
+        for command in ("echo '--exec=git push origin HEAD' | xargs -I@ git rebase @ HEAD~1", "echo foreach git push origin HEAD | xargs git submodule",
+                        "echo run git push | xargs git bisect", "echo '--exec=git push' | xargs git rebase -i", "echo x | xargs -I@ git difftool @",
+                        "echo x | xargs -I@ git filter-branch @", "echo x | xargs -I@ git submodule update @"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("takes from the input an option or a verb that runs a command", r.stderr)
+        for command in ("echo f | xargs git add", "echo f | xargs -I{} git log -- {}", "echo f | xargs git rm"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_xargs_cut_by_a_quoted_or_escaped_separator_is_read_whole(self):
+        """L4: the plain cut splits xargs from its replacement or program at a quoted or escaped separator; such a command is refused (the shell's cut reads
+        it whole), and xargs_joined joins it on an escaped separator too, refuses past MAX_XARGS pieces and refuses a joined text it cannot cut into words."""
+        cap = "v" + ";a" * 210
+        for command in ("echo push | xargs -Iv\\; git v\\; origin HEAD", "sh -c \"echo push | xargs -I'v;w' git 'v;w' origin HEAD\"",
+                        "echo push | xargs -I'%s' git '%s' origin HEAD" % (cap, cap), "echo push | xargs -d\\; git",
+                        "echo push origin HEAD | xargs -d\\; -I@ sh -c 'git @'"):
+            with self.subTest(command=command[:80]):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        m = self.J.m
+
+        def joined(command):
+            ps = m.pieces(command)
+            n = next(k for k, p in enumerate(ps) if p.text.startswith("xargs"))
+            toks, i = m.parsed(ps[n].text)
+            return m.xargs_joined(ps, n, toks, i)
+        self.assertEqual(joined("echo push | xargs -Iv\\; git v\\; origin HEAD"), "xargs -Iv\x01 git v\x01 origin HEAD")
+        self.assertEqual(joined("echo push | xargs -d\\; git"), "xargs -d\x01 git")
+        self.assertEqual(joined("echo push | xargs -I'v;w' git 'v;w' origin HEAD"), "xargs -I'v w' git 'v w' origin HEAD")
+        self.assertIsNone(joined("ls | xargs rm # don't\necho done"))              # a quote in a comment opens nothing
+        with self.assertRaises(m.XargsUnjoined):
+            joined("echo push | xargs -I'%s' git x" % cap)
+        with self.assertRaises(m.XargsUnjoined):
+            joined("echo x | xargs -I'v;w git")
+        r = self.bash("ls | xargs rm # don't\necho done")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_shell_behind_xargs_reading_a_file_is_refused(self):
+        """L5: xargs -a FILE (--arg-file) takes its items from a file the guard does not read, so a shell whose program they make is refused (fed_refusal)."""
+        f = os.path.join(self.t, "items")
+        with open(f, "w") as fh:
+            fh.write("push\n")
+        for command in ("xargs -a %s -I@ sh -c 'git @ origin HEAD'", "xargs --arg-file=%s -I@ sh -c 'git @ origin HEAD'",
+                        "xargs --arg-file %s -I@ bash -c 'git @ origin HEAD'", "xargs -0a %s -I@ sh -c 'git @ origin HEAD'", "xargs -a%s sh"):
+            with self.subTest(command=command):
+                r = self.bash(command % f)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("xargs -a reads", r.stderr)
+        m = self.J.m
+        for words, want in ((["xargs", "-a", "F", "sh"], "F"), (["xargs", "-aF", "sh"], "F"), (["xargs", "-0a", "F", "sh"], "F"), (["xargs", "--arg-file=F", "sh"], "F"),
+                            (["xargs", "--arg", "F", "sh"], "F"), (["xargs", "-d", "a", "sh"], None), (["xargs", "-I", "a", "sh"], None), (["xargs", "sh"], None)):
+            self.assertEqual(m.xargs_arg_file(words, len(words) - 1), want, words)
+        for command in ("xargs -a %s echo" % f, "xargs -a %s sh -c 'echo hi'" % f, "echo p | xargs -I{} sh -c 'echo {}; ls'"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_an_xargs_replacement_bash_expands_is_unreadable(self):
+        """L6: bash expands a brace expression (-I{a,b}, -I{1..2}) and a ~ that starts a word (-I ~) before xargs sees them, so the string xargs replaces is
+        another than the one written: such a replacement is one the guard cannot read."""
+        for command in ("echo push | xargs -I{a,b} git b origin HEAD", "echo push | xargs -I{1..2} git 2 origin HEAD",
+                        "echo push | xargs -I ~ sh -c 'git %s origin HEAD'" % self.home, "echo push | xargs -I ~ git ~ origin HEAD",
+                        "echo state | xargs -I ~ qargi lead ~ export"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        for command in ("echo p | xargs -I{} qargi skill list --project {}", "echo p | xargs -I{} sh -c 'echo {}; ls'"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_a_brace_word_in_the_area_or_verb_is_unreadable(self):
+        """A brace expression in the area or the verb of qargi (or of a script behind it) stands for several words: `qargi {lead,state,export}` is qargi lead
+        state export."""
+        for command in ("qargi {lead,state,export} --project app", "qargi lead {state,export} --project app", "qargi {skill,accept} p x",
+                        "bash lib/packs.sh {skill,accept} NAME", "{qargi,lead,state,export}"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("brace expression", r.stderr)
+        r = self.bash("qargi skill list")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_xargs_cannot_supply_a_verb_in_any_area(self):
         spec = importlib.util.spec_from_file_location("commands_for_xargs", os.path.join(LIBDIR, "commands.py"))
         commands = importlib.util.module_from_spec(spec)
@@ -1019,12 +1194,12 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_an_xargs_replacement_outside_plain_word_characters_is_unreadable(self):
-        """The guard matches a replacement string in the area and verb only when it is made of letters, digits and _ @ % { } + . , : = ^ ~ (and - not
+        """The guard matches a replacement string in the area and verb only when it is made of letters, digits, _ @ % + . , : = ^ and the pair {} (and - not
         first): any other character may be read otherwise than xargs reads it (a quote, a blank, a separator, a redirection, a $, a parenthesis, a glob)."""
         m = self.J.m
-        for rep in ("{}", "@", "%", "V", "a.b", "x=y", "^~", "a-b", "{1}", "a,b:c+d", "_"):
+        for rep in ("{}", "@", "%", "V", "a.b", "x=y", "^", "a-b", "a{}b", "a,b:c+d", "_"):
             self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), rep, rep)
-        for rep in ("v;", "v|", "v&", "v<", "v>", "v$", "v)", "v(", "-x", "< ", "a b", "v'", 'v"', "v\\", "v*", "v?", "v[", "v`", "v#", "v!", "v\n", "v\x01"):
+        for rep in ("v;", "v|", "v&", "v<", "v>", "v$", "v)", "v(", "-x", "< ", "a b", "v'", 'v"', "v\\", "v*", "v?", "v[", "v`", "v#", "v!", "v\n", "v\x01", "{1}", "^~", "~", "~/x", "{a,b}", "{1..2}", "{", "}{"):
             self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), "", rep)
             self.assertEqual(m.xargs_replace_of(["xargs", "--replace=" + rep, "qargi"], 2), "", rep)
         self.assertIsNone(m.xargs_replace_of(["xargs", "qargi"], 1))
@@ -5620,8 +5795,9 @@ class Segments(unittest.TestCase):
     def test_the_line_is_cut_at_every_separator_whatever_the_quotes(self):
         G = self.G
         texts = [t.strip() for t in G.segments('git commit -m "a; qargi upgrade" && ls | wc & sleep 1\nls')]
-        self.assertEqual(texts, ['git commit -m "a', 'qargi upgrade"', "ls", "wc", "sleep 1", "ls"])
-        self.assertEqual([t.strip() for t in G.segments("cat <<'E'\nqargi upgrade\nE")], ["cat <<'E'", "qargi upgrade", "E"])
+        # the plain cut, then the cut as the shell makes it (shell_cut), which keeps the quoted ; in its word
+        self.assertEqual(texts, ['git commit -m "a', 'qargi upgrade"', "ls", "wc", "sleep 1", "ls", 'git commit -m "a; qargi upgrade"', "ls", "wc", "sleep 1", "ls"])
+        self.assertEqual([t.strip() for t in G.segments("cat <<'E'\nqargi upgrade\nE")], ["cat <<'E'", "qargi upgrade", "E", "cat <<'E'"])   # the shell's cut leaves the body out
         self.assertEqual([t.strip() for t in G.segments("echo a >&2 &> f 2>&1 &&ls")], ["echo a >&2 &> f 2>&1", "ls"])      # & is a separator only alone
 
     def test_a_substitution_is_a_command_of_its_own_also_inside_quotes(self):
