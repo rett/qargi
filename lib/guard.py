@@ -4479,14 +4479,17 @@ def review_refusal(call, depth=0):
 
 def handed_texts(command, seg, toks, i):
     """The command lines a segment hands a shell, as texts to read again: the string of sh -c and eval (shell_string), and each readable string handed_strings
-    finds, with the values the line gives its variables put in. A string a substitution builds is not here: bash_skill_refusal refuses it."""
+    finds, with the values the line gives its variables put in. A string a substitution builds is not here: bash_skill_refusal refuses it. Each is read as
+    the other paths read it (as_programs): with its quotes dropped, and with them kept, as the inner shell cuts it (`sh -c "env 'X=a;b' touch F"` writes F
+    in the directory, which the reading without quotes cut off as `b touch F`)."""
     out = []
-    inner = shell_string(os.path.basename(toks[i]), toks[i + 1:]) if i < len(toks) else None
-    if inner is not None:
-        out += with_assigned(inner, line_assignments(command))
+    raw = shell_string(os.path.basename(toks[i]), toks[i + 1:], raw=True) if i < len(toks) else None
+    if raw is not None:
+        out += with_assigned(as_program(raw), line_assignments(command))
+        out += [p for t in with_assigned(raw, line_assignments(command)) for p in as_programs(t)[1:]]
     for text, readable, _ in handed_strings(seg) + program_strings(command, seg):
         if readable:
-            out += [as_program(t) for t in with_assigned(text, line_assignments(command))]
+            out += [p for t in with_assigned(text, line_assignments(command)) for p in as_programs(t)]
     return list(dict.fromkeys(out))
 
 

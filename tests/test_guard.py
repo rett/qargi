@@ -438,6 +438,19 @@ class Review(HookCase):
                 ("Bash", {"command": "git tag"}), ("Bash", {"command": "git tag -l 'v*'"}), ("Bash", {"command": "git tag --list"}), ("Bash", {"command": "git tag -n --list"}),
                 ("Bash", {"command": "git -C %s tag -l" % c}), ("Bash", {"command": "git for-each-ref --format='%(refname)' refs/tags"})]
 
+    def test_review_reads_a_shell_string_with_its_quotes_kept(self):
+        """The read-only check reads a command line handed to a shell (handed_texts) as the other checks do: with its quotes dropped and with them kept. The
+        reading without quotes cut `sh -c "env 'X=a;b' touch F"` at the ; and saw `b touch F`, a program b, so the write into the clone passed."""
+        self.ability("review")
+        for c in ("sh -c \"env 'X=a;b' touch F\"", "bash -c \"env 'X=a|b' rm -f src/a.go\"", "eval \"env 'X=a;b' touch F\"",
+                  "sh -c \"env 'X=a;b' sh -c 'touch src/x'\""):
+            r = self.call("Bash", {"command": c})
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("read-only", r.stderr, c)
+        for c in ("sh -c \"env 'X=a;b' ls\"", "sh -c 'ls; git log --oneline -3'", "sh -c \"env 'X=a;b' cat src/a.go > %s/x\"" % self.out):
+            r = self.call("Bash", {"command": c})
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_review_refuses_every_change_to_the_clone(self):
         self.ability("review")
         for tool, inp in self.writes():
