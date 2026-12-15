@@ -14,6 +14,31 @@
 #       the catalog NAME and two runtimes of family NAME that use it, NAME-local and NAME-cloud; a project names them as
 #       {"local": "NAME-local", "cloud": "NAME-cloud"}, or by the family name NAME alone (resolved with a notice).
 
+# Stand-in for the process-box launcher. Record the public prefix and command
+# name only. A marker beside it can suppress the probe or launch report.
+fake_process_bwrap() {
+  cat > "$1" <<'PY'
+#!/usr/bin/python3 -I
+import json, os, subprocess, sys
+from pathlib import Path
+
+root = Path(__file__).parent
+report, fd = map(int, sys.argv[-2:])
+with os.fdopen(fd) as f:
+    spec = json.load(f)
+cmd = spec["argv"]
+with (root / "calls").open("a") as f:
+    print(json.dumps({"prefix": sys.argv[1:sys.argv.index("--")], "command": cmd and cmd[0],
+                      "cwd": spec["cwd"], "stdin": spec["expect"].get("stdin")}), file=f)
+if (root / ("drop-launch" if cmd else "drop-probe")).exists():
+    sys.exit(0)
+os.write(report, b'{"phase":"contained"}\n')
+code = subprocess.call(cmd, cwd=spec["cwd"], env=spec["env"]) if cmd else 0
+os.write(report, (json.dumps(dict(phase="done", exit=code, left=False)) + "\n").encode())
+PY
+  chmod 755 "$1"
+}
+
 fake_runtime() {
   local src=$1 tool=$2 name=$3 surface=$4 filter=${5:-.} base
   case $surface in local) base=claude-code;; cloud) base=claude-platform;; *) echo "fake_runtime: surface local or cloud" >&2; return 2;; esac
