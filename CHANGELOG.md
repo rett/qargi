@@ -124,6 +124,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   After upgrading, `local verify` and `local clean` refuse open runs whose only explanation for a local ref move is a pre-upgrade journal entry (prepare them again or discard them), previously journaled apply tips no longer match (clean applied runs before upgrading or reapply or discard them afterward), and the next `qargi ref note` starts from absent because it cannot find the previous note for that branch.
 - `qargi lead state export` and `import` assign feature, release and finish-intent records to the longest matching project name stored on the seat, so `app` cannot carry records of a known `app-web` project.
 - `qargi doctor --managed` fails `security-key-device` and `agent-sockets` when it cannot list a directory during the check. A `not checked:` line names the directory.
+- `qargi doctor --managed` skips directories it cannot search and checks literal socket names without listing their directory. Both agent checks report incomplete wildcard searches.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

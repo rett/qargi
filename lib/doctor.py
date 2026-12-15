@@ -782,13 +782,26 @@ def expand(pattern):
 
 def checked_paths(patterns, onerror):
     """Expand device and socket patterns without glob's silent loss of unreadable directories.
-    List each directory once, including those matching a wildcard before a literal socket name."""
+    Only a wildcard needs a listing. Without search permission no child is reachable."""
     listings = {}
 
     def matches(pattern):
         parent, part = os.path.split(pattern)
         dirs = matches(parent) if any(ch in parent for ch in "*?[") else [parent]
         for d in dirs:
+            if not os.access(d, os.X_OK):
+                continue
+            if not any(ch in part for ch in "*?["):
+                path = os.path.join(d, part)
+                try:
+                    os.lstat(path)
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                except OSError as e:
+                    onerror(e)
+                    continue
+                yield path
+                continue
             if d not in listings:
                 try:
                     listings[d] = sorted(os.listdir(d))
@@ -1106,17 +1119,19 @@ def git_credentials(ctx):
 def ssh_files(top):
     """(the files below the ssh directory top that this process may read, but those that hold no key by their name (ssh_public), by metadata only
     and never opened; problems). Links are followed to a regular file and directories walked; a link to a directory is not followed and a
-    directory that cannot be listed is not read, and each is a problem ("not checked: ..."): a key below it would be missed."""
+    searchable directory that cannot be listed is a problem ("not checked: ..."): a key below it would be missed."""
     out, problems = [], []
     if not os.path.isdir(top):
         return ([top] if os.path.isfile(top) and readable(top) else []), []
 
     def unlisted(e):
+        if not os.access(e.filename, os.X_OK):
+            return
         problems.append("not checked: %s cannot be listed (%s), so a key in it would be missed: make it listable or keep it out of the sandbox"
                         % (e.filename, e.strerror))
     for d, dirs, names in os.walk(top, onerror=unlisted):
         for n in sorted(dirs):
-            if os.path.islink(os.path.join(d, n)):
+            if os.path.islink(os.path.join(d, n)) and os.access(os.path.join(d, n), os.X_OK):
                 problems.append("not checked: %s is a link to a directory, which this check does not follow, so a key below it would be missed: "
                                 "replace the link by the directory, or keep it out of the sandbox" % os.path.join(d, n))
         for n in sorted(names):
@@ -1222,7 +1237,8 @@ def ssh_identity_files(top, home):
                         read(f, depth + 1)
                 elif path and not path.endswith(".pub") and path != top and not path.startswith(top.rstrip("/") + "/") and os.path.isfile(path) and readable(path):
                     out.append(path)
-    read(os.path.join(top, "config"), 0)
+    if os.access(top, os.X_OK):
+        read(os.path.join(top, "config"), 0)
     return sorted(set(out)), problems
 
 
@@ -1287,7 +1303,8 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         unlisted = []
 
         def cannot_list(e):
-            unlisted.append("not checked: %s cannot be listed (%s)" % (e.filename, e.strerror))
+            if not isinstance(e, PermissionError) or os.access(e.filename, os.X_OK):
+                unlisted.append("not checked: %s cannot be listed (%s)" % (e.filename, e.strerror))
 
         if f["unresolved"]:                    # a check of nothing shows nothing: it fails and says what to set
             found.append("not checked: " + f["unresolved"])
@@ -1320,7 +1337,7 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
             trust, problems = trust_blobs(ctx, signers_entry)
             found += problems
             socks = [os.environ["SSH_AUTH_SOCK"]] if os.environ.get("SSH_AUTH_SOCK") else []
-            socks += [p for rel in D.SSH_AGENT_SOCKETS for p in expand(os.path.join(sysroot, rel))]
+            socks += checked_paths((os.path.join(sysroot, rel) for rel in D.SSH_AGENT_SOCKETS), cannot_list)
             for sock in dict.fromkeys(socks):
                 for blob in agent_keys(sock):
                     src = in_trust(blob, trust)

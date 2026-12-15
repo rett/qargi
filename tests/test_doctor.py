@@ -1585,27 +1585,47 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], ["security-key-device"])
 
     @unittest.skipIf(os.geteuid() == 0, "root can list mode 000 directories")
-    def test_unlistable_device_and_agent_directories_are_not_checked(self):
-        for fid, root, path in (("security-key-device", self.sys, "dev/bus/usb/001"),
-                                ("security-key-device", self.sys, "dev"),
-                                ("agent-sockets", self.sys, "run/user"),
-                                ("agent-sockets", self.sys, "run/user/1000"),
-                                ("agent-sockets", self.sys, "run/user/1000/gnupg/d.test"),
-                                ("agent-sockets", self.sys, "run/user/1000/keyring"),
-                                ("agent-sockets", self.home, ".gnupg")):
+    def test_only_searchable_directories_that_need_listing_can_be_not_checked(self):
+        agents = ["agent-sockets", "broker-key-agent"]
+        for expected, root, path in ((["security-key-device"], self.sys, "dev/bus/usb/001"),
+                                     (["security-key-device"], self.sys, "dev"),
+                                     (agents, self.sys, "run/user"),
+                                     ([], self.sys, "run/user/1000"),
+                                     (agents, self.sys, "run/user/1000/gnupg"),
+                                     ([], self.sys, "run/user/1000/gnupg/d.test"),
+                                     ([], self.sys, "run/user/1000/keyring"),
+                                     (["agent-sockets"], self.home, ".gnupg"),
+                                     (["owner-keys", "trusted-signing-keys"], self.home, ".ssh"),
+                                     (["owner-keys", "trusted-signing-keys"], self.home, ".ssh/sub")):
             with self.subTest(path=path):
                 d = os.path.join(root, path)
                 os.makedirs(d, exist_ok=True)
                 os.chmod(d, 0)
                 try:
+                    self.assertEqual(self.failing()[0], [])
+                    # Model a different user's 0711 directory. We own the fixture, so remove owner read too.
+                    os.chmod(d, 0o311)
                     bad, checks, text = self.failing()
                 finally:
                     os.chmod(d, 0o700)
-                self.assertEqual(bad, [fid])
+                self.assertEqual(bad, expected)
                 why = "not checked: %s cannot be listed" % d
-                self.assertIn(why, checks[fid]["detail"])
-                self.assertEqual(sum(line.startswith(why) for line in text.splitlines()), 1)
+                for fid in expected:
+                    self.assertEqual(checks[fid]["detail"].count(why), 1)
+                self.assertEqual(text.count(why), len(expected))
         self.assertEqual(self.failing()[0], [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can list search-only directories")
+    def test_literal_socket_name_needs_only_search_permission(self):
+        d = os.path.join(self.sys, "run/user/1000")
+        os.makedirs(d)
+        path = os.path.join(d, "ssh-agent.socket")
+        open(path, "w").close()
+        os.chmod(d, 0o311)
+        try:
+            self.assertEqual(list(D.checked_paths([os.path.join(self.sys, "run/user/*/ssh-agent.socket")], self.fail)), [path])
+        finally:
+            os.chmod(d, 0o700)
 
     def test_an_agent_socket_or_a_variable_that_names_one_fails(self):
         os.environ["GPG_AGENT_INFO"] = "/nowhere"
