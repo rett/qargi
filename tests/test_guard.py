@@ -417,7 +417,7 @@ class Guard(HookCase):
         with open(os.path.join(d, "member.md")) as f:
             text = f.read()
         self.assertIn('command: "qargi __guard{{GUARD_ARGS}}"', text)
-        self.assertIn('matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|mcp__.*"', text)
+        self.assertIn('matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|mcp__.*"', text)
         tools = [l for l in text.splitlines() if l.startswith("tools:")][0]
         for t in ("Edit", "Write", "Monitor", "ToolSearch", "Skill"):
             self.assertIn(t, tools)
@@ -3597,14 +3597,16 @@ class Marshal(HookCase):
         os.symlink(cred, os.path.join(self.clone, "to-creds"))
         for tool, inp in (("Read", {"file_path": os.path.join(cred, "marshal_ed25519")}), ("Read", {"file_path": os.path.join(cred, "marshal_ed25519.pub")}),
                           ("Read", {"file_path": "to-creds/marshal_ed25519"}), ("Grep", {"pattern": "BEGIN", "path": os.path.join(cred, "marshal_ed25519")}), ("Grep", {"pattern": "BEGIN", "path": cred}),
-                          ("Grep", {"pattern": "BEGIN", "path": "to-creds"})):
+                          ("Grep", {"pattern": "BEGIN", "path": "to-creds"}),
+                          # Glob is a search tool of the hook since it joined the protocol: on the credentials directory it is refused as Grep is
+                          ("Glob", {"pattern": "*", "path": cred}), ("Glob", {"pattern": cred + "/marshal_*"}), ("Glob", {"pattern": "to-creds/*"})):
             res = self.call(tool, inp)
             self.assertEqual(res.returncode, 2, (tool, inp, res.stderr))
             self.assertIn("the marshal's signing key", res.stderr)
             self.assertIn(self.KEY_NOTE, res.stderr)
         for tool, inp in (("Read", {"file_path": os.path.join(cred, "tok")}), ("Read", {"file_path": os.path.join(cred, "marshalled")}),
                           ("Read", {"file_path": os.path.join(self.conf, "marshal_ed25519")}), ("Grep", {"pattern": "x", "path": os.path.join(cred, "tok")}),
-                          ("Grep", {"pattern": "x", "path": "src"}), ("Glob", {"pattern": "*", "path": cred}), ("Read", {"file_path": "skills/sample"})):
+                          ("Grep", {"pattern": "x", "path": "src"}), ("Glob", {"pattern": "*", "path": "src"}), ("Read", {"file_path": "skills/sample"})):
             res = self.call(tool, inp)
             self.assertEqual(res.returncode, 0, (tool, inp, res.stderr))
 
@@ -3947,6 +3949,29 @@ class FailsClosed(HookCase):
         rc, err = self.run_main(call)
         self.assertEqual((rc, err), (0, ""))
 
+    def test_a_forced_exception_in_the_sandbox_check_is_exit_2(self):
+        def boom(*a, **k):
+            raise RuntimeError("forced")
+        call = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        for name in ("sandbox_need", "enveloped", "box_tool"):
+            rc, err = self.run_main(call, (name, boom))
+            self.assertEqual(rc, 2, name)
+            self.assertIn("qargi guard: internal error (RuntimeError: forced)", err)
+
+    def test_answers_that_cannot_be_read_refuse_the_call(self):
+        """The member sandbox is read from the project's answers at each call: answers the guard cannot read refuse every shell call, an envelope too."""
+        w = box_world(self)
+        for text in ("{nope", "", "7", json.dumps({"models": {"accept_no_sandbox": {"local": {"claude-code": "yes"}}}})):
+            w.answers(text=text)
+            for c in ("ls", w.box(w.runs["build"], "ls")):
+                r = self.hook(list(MEMBER), {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": w.home}, w.env())
+                self.assertEqual((r.returncode, r.stdout), (2, ""), (text, c))
+                self.assertIn("the answers of project alpha cannot be read", r.stderr)
+                self.assertTrue(guard_shaped(r.stderr), r.stderr)
+        w.answers()
+        r = self.hook(list(MEMBER), {"tool_name": "Bash", "tool_input": {"command": w.box(w.runs["build"], "ls")}, "cwd": w.home}, w.env())
+        self.assertEqual(r, Verdict(0, "", ""))
+
     def test_input_the_guard_cannot_read_is_exit_2_end_to_end(self):
         for inp in ({"tool_name": "Bash", "tool_input": {"command": 7}}, {"tool_name": "Bash", "tool_input": "ls"},
                     {"tool_name": "Edit", "tool_input": {"file_path": ["a"]}}, ["not", "an", "object"]):
@@ -4084,7 +4109,12 @@ class HookProtocol(unittest.TestCase):
                            ({"tool_name": "NotebookEdit", "tool_input": {"notebook_path": "n"}, "cwd": "/w"}, ("write", "NotebookEdit", "", "n", "/w")),
                            ({"tool_name": "Read", "tool_input": {"file_path": "r"}, "cwd": "/w"}, ("read", "Read", "", "r", "/w")),
                            ({"tool_name": "Grep", "tool_input": {"path": "d", "pattern": "x"}, "cwd": "/w"}, ("search", "Grep", "", "d", "/w")),
-                           ({"tool_name": "Glob", "tool_input": {"pattern": "*"}, "cwd": "/w"}, (None, "Glob", "", "", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "*"}, "cwd": "/w"}, ("search", "Glob", "", "", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "src/**/*.py", "path": "d"}, "cwd": "/w"}, ("search", "Glob", "", "d/src", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "/h/.ssh/*", "path": "d"}, "cwd": "/w"}, ("search", "Glob", "", "/h/.ssh", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "/*"}, "cwd": "/w"}, ("search", "Glob", "", "/", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "a/b.txt"}, "cwd": "/w"}, ("search", "Glob", "", "a/b.txt", "/w")),
+                           ({"tool_name": "Grep", "tool_input": {"pattern": "/etc/*"}, "cwd": "/w"}, ("search", "Grep", "", "", "/w")),
                            ({"tool_name": "Bash", "tool_input": None, "cwd": None}, ("shell", "Bash", "", "", os.getcwd()))):
             self.assertEqual(tuple(g.parse_call(g.CLAUDE_HOOK, data)), want, data)
 
@@ -4118,6 +4148,30 @@ class HookProtocol(unittest.TestCase):
         for deny, allow in (({"exit": 2, "stream": "stderr"}, None), ({"exit": 0, "stdout": {"decision": "deny", "reason": "{reason}"}}, None),
                             ({"exit": 3, "stdout": {"a": [{"b": "no: {reason}"}]}}, {"exit": 0})):
             self.assertIsNone(g.hook_problem(with_deny(deny, allow)), (deny, allow))
+
+    def test_the_envelope_is_one_anchored_pattern_over_the_whole_command(self):
+        """The envelope of the member sandbox: the tool root as a literal (a dot in it is a dot), the run, the quoted tag and the same tag as the last line,
+        with the body between them, newlines and all."""
+        g = self.load()
+        p = g.box_pattern("/opt/q.1")
+        m = p.match("/opt/q.1/bin/qargi __box /r/qargi.x <<'QARGI_BOX_2'\nls\ncd src\nQARGI_BOX_2\n")
+        self.assertEqual((m.group(1), m.group(2), m.group("body")), ("/r/qargi.x", "QARGI_BOX_2", "ls\ncd src"))
+        for c in ("/opt/qx1/bin/qargi __box /r <<'QARGI_BOX'\nls\nQARGI_BOX", "x/opt/q.1/bin/qargi __box /r <<'QARGI_BOX'\nls\nQARGI_BOX",
+                  "/opt/q.1/bin/qargi __box /r <<'QARGI_BOX'\nls\nQARGI_BOX\nls", "/opt/q.1/bin/qargi __box r <<'QARGI_BOX'\nls\nQARGI_BOX",
+                  "/opt/q.1/bin/qargi __box /r <<'QARGI_BOX'\nls\nQARGI_BOXY", "/opt/q.1/bin/qargi __box /r <<'QARGI_BOX' \nls\nQARGI_BOX"):
+            self.assertIsNone(p.match(c), c)
+        self.assertEqual(g.box_line("/opt/q.1", None), "/opt/q.1/bin/qargi __box RUN <<'QARGI_BOX'")
+
+    def test_glob_pointers_name_read_or_search_tools(self):
+        """glob_pointers (optional) maps a read or search tool to the pointers of its glob pattern; any other shape is a problem of the data."""
+        g = self.load()
+        self.assertEqual(g.CLAUDE_HOOK["glob_pointers"], {"Glob": ["/tool_input/pattern"]})
+        for gp in ({"Bash": ["/tool_input/pattern"]}, {"Nosuch": ["/p"]}, {"Glob": "/tool_input/pattern"}, {"Glob": []}, {"Glob": ["pattern"]}, ["/p"]):
+            h = dict(g.CLAUDE_HOOK, glob_pointers=gp)
+            self.assertIn("barrier.hook.glob_pointers", g.hook_problem(h) or "", gp)
+        self.assertIsNone(g.hook_problem({k: v for k, v in g.CLAUDE_HOOK.items() if k != "glob_pointers"}))
+        with self.assertRaises(TypeError):
+            g.parse_call(g.CLAUDE_HOOK, {"tool_name": "Glob", "tool_input": {"pattern": ["*"]}})
 
     def test_a_hook_input_that_cannot_be_read_is_an_error_not_a_pass(self):
         g = self.load()
@@ -9285,6 +9339,21 @@ class SubprocessContract(unittest.TestCase):
         self.refusal(self.call("Bash", {"command": "git push"}, env={}), "empty environment", "Agents never push")
         self.assertEqual(self.call("Bash", {"command": "ls"}, env={}), Verdict(0, "", ""))
 
+    def test_the_member_sandbox_in_the_process(self):
+        """Under the member sandbox the process refuses a bare command (2 and one line on stderr), passes the envelope (0 and silence) and refuses on
+        answers it cannot read."""
+        w = box_world(self)
+        call = lambda c, args=MEMBER: self.verdict(list(args), {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": w.home}, w.env())
+        self.refusal(call("ls"), "bare", "this command is not the envelope")
+        self.assertEqual(call(w.box(w.runs["build"], "git status")), Verdict(0, "", ""))
+        self.refusal(call(w.box(w.runs["build"], "git push origin HEAD")), "body", "Agents never push")
+        self.refusal(call(w.box(w.runs["beta"], "ls")), "beta", "is a run of project beta")
+        w.answers(accept={"claude-code": ACCEPTED})
+        self.assertEqual(call("ls"), Verdict(0, "", ""))
+        self.refusal(call("ls", REVIEWER), "read-only", "this command is not the envelope")
+        w.answers(text="{nope")
+        self.refusal(call("ls"), "unreadable", "the answers of project alpha cannot be read")
+
     def test_a_fixed_sample_of_the_case_tables_has_the_shape_of_a_verdict(self):
         pool = case_pool(self)
         self.assertGreater(len(pool), 1000)
@@ -9516,11 +9585,22 @@ class McpTools(HookCase):
                 self.assertEqual(r.returncode, 2, args)
                 self.assertIn("does not name the member's project and roles", r.stderr, args)
                 self.assertIn("refusing every call until the member is refreshed", r.stderr, args)
-        self.assertEqual(self.hook(["--project", "alpha", "--roles", "build"], {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": self.outside}, self.env()), Verdict(0, "", ""))
+        # a hook command that names the member well reaches the decisions: the member sandbox holds alpha's members (Envelope), and with the owner's
+        # acceptance for the write class the command is judged as it always was
+        good = lambda: self.hook(["--project", "alpha", "--roles", "build"], {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": self.outside}, self.env())
+        r = good()
+        self.assertEqual(r.returncode, 2, r)
+        self.assertIn("this command is not the envelope", r.stderr)
+        path = os.path.join(self.conf, "projects", "alpha.json")
+        with open(path) as f:
+            doc = json.load(f)
+        doc["models"]["accept_no_sandbox"] = {"local": {"claude-code": ACCEPTED}}
+        self.put(path, json.dumps(doc))
+        self.assertEqual(good(), Verdict(0, "", ""))
 
     def test_a_tool_that_is_no_mcp_tool_is_not_judged(self):
-        self.allowed(self.outside, ("Glob", "ToolSearch", "TaskStop", "Skill", "WebFetch", "mcp_kb_search", "xmcp__kb__search"))
-        self.allowed("review", ("Glob", "mcp_kb_search"))
+        self.allowed(self.outside, ("WebSearch", "ToolSearch", "TaskStop", "Skill", "WebFetch", "mcp_kb_search", "xmcp__kb__search"))
+        self.allowed("review", ("WebSearch", "mcp_kb_search"))
         self.refused(self.outside, (("mcp__a__b", "no run directory"), ("mcp__kb__x__y", "no run directory"), ("mcp__\n__x", "no run directory")))
         # a name that starts as the runtime's MCP tool names do is judged without their form too: the hook matcher sends every mcp__ name, and none
         # of them is passed for being no MCP tool's
@@ -11415,6 +11495,308 @@ class LeadVerbText(HookCase):
             body = " ".join(body.split())
             self.assertIn(data, body, name)
             self.assertIn(second, body, name)
+
+
+
+ACCEPTED = {"by": "owner", "at": "2026-12-15T00:00:00Z", "reason": "a scratch project"}
+
+
+def box_world(tc):
+    """A scratch lead for the member sandbox: a configuration, a state and a home of its own, an install record of a tool root, projects alpha and beta, and
+    the runs the lead's registry names (build and review of alpha, build of beta, a closed build of alpha), each with its clone, OUT and TMP. Removed by a
+    cleanup of the test tc. w.env(): the hook's environment; w.answers(...): alpha's answers; w.box(run, body): an envelope."""
+    t = os.path.realpath(tempfile.mkdtemp())
+    tc.addCleanup(shutil.rmtree, t, True)
+    w = types_ns(t=t, home=os.path.join(t, "home"), conf=os.path.join(t, "conf"), state=os.path.join(t, "state"), tool=os.path.join(t, "tool"),
+                 repo=os.path.join(t, "repo"), runs={}, tmps={})
+    for d in ("home/.ssh", "conf/projects", "conf/credentials", "state", "tool/bin", "repo", "xdg", "auth", "shm"):
+        os.makedirs(os.path.join(t, d))
+    put_text(os.path.join(w.home, ".ssh/id_x"), "canary\n")
+    put_text(os.path.join(w.conf, "credentials/marshal_x"), "canary\n")
+    put_text(os.path.join(w.conf, "install.json"), json.dumps({"tool_root": w.tool}))
+    rows = []
+    for name, role, cls, project in (("build", "build", "write", "alpha"), ("review", "review", "read-only", "alpha"), ("beta", "build", "write", "beta"),
+                                     ("closed", "build", "write", "alpha")):
+        run = os.path.join(t, "runs", "qargi." + name)
+        tmp = os.path.join(t, "shm", "qargi-run." + name)
+        for d in ("clone/src", "out", "home", "contract"):
+            os.makedirs(os.path.join(run, d))
+        os.makedirs(tmp)
+        for f, text in (("ability", role + "\n"), ("class", cls + "\n"), ("refs.before", ""), ("clone/src/a.py", "x = 1\n")):
+            put_text(os.path.join(run, f), text)
+        w.runs[name], w.tmps[name] = run, tmp
+        rows.append({"run": run, "slug": name, "ability": role, "class": cls, "project": project, "tmpdir": tmp, "repo": w.repo})
+    rows.append(dict(rows[-1], closed=True))
+    put_text(os.path.join(w.state, "local-runs.jsonl"), "".join(json.dumps(r) + "\n" for r in rows))
+    put_text(os.path.join(w.conf, "projects", "beta.json"), json.dumps({"repo": {"path": w.repo}}))
+
+    def answers(accept=None, text=None):
+        doc = {"repo": {"path": w.repo}}
+        if accept is not None:
+            doc["models"] = {"accept_no_sandbox": {"local": accept}}
+        put_text(os.path.join(w.conf, "projects", "alpha.json"), text if text is not None else json.dumps(doc))
+
+    def env(**more):
+        e = {k: v for k, v in os.environ.items() if k not in ("QARGI_CONF", "QARGI_STATE", "QARGI_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME", "OUT", MEMBER_MARK_NAME)}
+        e.update({"HOME": w.home, "QARGI_CONF": w.conf, "QARGI_STATE": w.state, "QARGI_AUTH": os.path.join(t, "auth"),  # hermetic: allow lock (scratch only)
+                  "XDG_RUNTIME_DIR": os.path.join(t, "xdg")})
+        e.update(more)
+        return e
+
+    def box(run, body, tag="QARGI_BOX", tool=None, closer=None, end="\n"):
+        return "%s/bin/qargi __box %s <<'%s'\n%s\n%s%s" % (tool or w.tool, run, tag, body, tag if closer is None else closer, end)
+
+    w.answers, w.env, w.box = answers, env, box
+    answers()
+    return w
+
+
+def types_ns(**kw):
+    import types
+    return types.SimpleNamespace(**kw)
+
+
+def put_text(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+MEMBER_MARK_NAME = "QARGI_MEMBER_RUN"
+MEMBER = ("--project", "alpha", "--roles", "build")
+REVIEWER = ("--project", "alpha", "--roles", "review", "--class", "read-only")
+OUTSIDE_SANDBOX = "the member sandbox holds the members of project alpha"
+
+
+class Envelope(HookCase):
+    """The member sandbox (MEMBER SANDBOX of lib/guard.py): unless the owner accepted running the write class without it, a shell call passes only as the
+    exact envelope `TOOL/bin/qargi __box RUN <<'QARGI_BOX' ... QARGI_BOX` of an open run of the member's project and role, and its body is judged as the
+    command, in the clone."""
+
+    def setUp(self):
+        self.w = box_world(self)
+
+    def bash(self, command, args=MEMBER, cwd=None, tool="Bash", **env):
+        return self.hook(list(args), {"tool_name": tool, "tool_input": {"command": command}, "cwd": cwd or self.w.home}, self.w.env(**env))
+
+    def allowed(self, command, *a, **k):
+        r = self.bash(command, *a, **k)
+        self.assertEqual(r, Verdict(0, "", ""), command)
+
+    def refused(self, command, words, *a, **k):
+        r = self.bash(command, *a, **k)
+        self.assertEqual((r.returncode, r.stdout), (2, ""), (command, r))
+        self.assertTrue(guard_shaped(r.stderr), r.stderr)
+        self.assertIn(words, r.stderr, command)
+        return r
+
+    def test_the_exact_envelope_of_the_members_run_passes(self):
+        w = self.w
+        for body in ("git status", "make test\ngit log --oneline -3", "", "cat <<'EOF'\nQARGI_BOX \nEOF"):
+            self.allowed(w.box(w.runs["build"], body))
+            self.allowed(w.box(w.runs["build"], body, end=""))
+            self.allowed(w.box(w.runs["build"], body), tool="Monitor")
+        self.allowed(w.box(w.runs["build"], "ls", tag="QARGI_BOX_" + "a" * 31))
+        self.allowed(w.box(w.runs["review"], "git log -3"), REVIEWER)
+        self.allowed(w.box(w.runs["build"], "ls"), cwd=os.path.join(w.runs["build"], "clone"))
+
+    def test_a_bare_command_is_refused_with_the_line_to_use(self):
+        w = self.w
+        for c in ("ls", "git status", "qargi __box %s" % w.runs["build"], "echo hi | %s/bin/qargi __box %s" % (w.tool, w.runs["build"])):
+            r = self.refused(c, "this command is not the envelope")
+            self.assertIn(OUTSIDE_SANDBOX, r.stderr)
+            self.assertIn("the line %s/bin/qargi __box RUN <<'QARGI_BOX', the command on the lines after it, and a last line QARGI_BOX" % w.tool, r.stderr)
+        r = self.refused("ls", "not the envelope", tool="Monitor")
+        # in a run, the refusal names that run
+        r = self.refused("ls", "not the envelope", cwd=os.path.join(w.runs["build"], "clone"))
+        self.assertIn("the line %s/bin/qargi __box %s <<'QARGI_BOX'" % (w.tool, w.runs["build"]), r.stderr)
+
+    def test_anything_but_the_exact_shape_is_refused(self):
+        w, run = self.w, self.w.runs["build"]
+        for c in (w.box(run, "ls", tool="/opt/q"), w.box(run, "ls", tool=LIBDIR[:-4]), w.box(run, "ls").replace(w.tool + "/bin/qargi", "qargi"),
+                  w.box(run, "ls", closer="QARGI_BOX2"), w.box(run, "ls", tag="QARGI_BOXA", closer="QARGI_BOX"), w.box(run, "ls", tag="QARGI_BOX_" + "a" * 32),
+                  w.box(run, "ls", tag="OTHER"), w.box(run, "ls") + "git push origin HEAD\n", w.box(run, "ls").replace("<<'QARGI_BOX'", "<<QARGI_BOX"),
+                  w.box(run, "ls").replace("<<'QARGI_BOX'", "<<'QARGI_BOX' > f"), " " + w.box(run, "ls"), w.box(run, "ls", end="\n\n"),
+                  w.box(run + "/../qargi.build x", "ls"), w.box(run, "ls").replace("\n", "\r\n", 1)):
+            self.refused(c, "this command is not the envelope")
+
+    def test_a_body_line_equal_to_the_tag_is_refused(self):
+        w = self.w
+        for body, tag in (("ls\nQARGI_BOX\ngit push origin HEAD", "QARGI_BOX"), ("QARGI_BOX", "QARGI_BOX"), ("QARGI_BOX_1\nrm -rf ~", "QARGI_BOX_1")):
+            self.refused(w.box(w.runs["build"], body, tag=tag), "a line of the envelope's body is its closing line " + tag)
+
+    def test_nul_and_length_are_refused_before_the_shape(self):
+        w = self.w
+        self.refused(w.box(w.runs["build"], "echo a\0b"), "NUL byte")
+        self.refused(w.box(w.runs["build"], "#" + "a" * 262144), "more than 262144 characters")
+
+    def test_the_run_must_be_an_open_run_of_the_members_project_and_role(self):
+        w = self.w
+        self.refused(w.box(w.runs["beta"], "ls"), "is a run of project beta, not of alpha")
+        self.refused(w.box(os.path.join(w.t, "runs", "qargi.nosuch"), "ls"), "the lead's registry names no run")
+        self.refused(w.box(w.runs["closed"], "ls"), "is closed or cleaned")
+        self.refused(w.box(w.runs["review"], "ls"), "a run of the role review, which is not one of this member's roles (build)")
+        self.refused(w.box(w.runs["build"], "ls"), "a run of the role build, which is not one of this member's roles (review)", REVIEWER)
+        # the run as prepare recorded it, not another name of it
+        os.symlink(w.runs["build"], os.path.join(w.t, "alias"))
+        self.refused(w.box(os.path.join(w.t, "alias"), "ls"), "the lead's registry names no run")
+        # in a run, only that run
+        self.refused(w.box(w.runs["build"], "ls"), "is not the run this call is made in", ("--project", "alpha", "--roles", "build,review"),
+                     cwd=os.path.join(w.runs["review"], "clone"))
+        # a read-only member never boxes into a write run, whatever its roles
+        self.refused(w.box(w.runs["build"], "ls"), "is of the write class and this member is of the read-only class", MEMBER + ("--class", "read-only"))
+
+    def test_the_body_is_judged_as_the_command_in_the_clone(self):
+        w = self.w
+        r = self.refused(w.box(w.runs["build"], "git push origin HEAD"), "Agents never push")
+        self.refused(w.box(w.runs["build"], "ls\nqargi local clean %s --discard" % w.runs["beta"]), "qargi guard: ")
+        self.refused(w.box(w.runs["review"], "echo x > src/a.py"), "read-only", REVIEWER)
+        self.allowed(w.box(w.runs["review"], "echo x > $OUT/report.md"), REVIEWER)
+
+    def test_unreadable_answers_refuse_every_shell_call(self):
+        w = self.w
+        for text in ("{nope", "[]", json.dumps({"models": {"accept_no_sandbox": {"local": {"claude-code": {"by": "owner"}}}}})):
+            w.answers(text=text)
+            for c in ("ls", w.box(w.runs["build"], "ls")):
+                self.refused(c, "the answers of project alpha cannot be read")
+        os.remove(os.path.join(w.conf, "projects", "alpha.json"))
+        self.refused("ls", "the answers of project alpha cannot be read")
+
+    def test_the_owners_acceptance_lets_the_write_class_run_unboxed(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        self.allowed("ls")
+        self.allowed("git status && git log -3")
+        self.refused("git push origin HEAD", "Agents never push")
+        self.allowed(w.box(w.runs["build"], "ls"))                     # the envelope still works, and is still checked
+        self.refused(w.box(w.runs["beta"], "ls"), "is a run of project beta")
+        # the read-only class is always boxed
+        for args in (REVIEWER, MEMBER + ("--class", "read-only"), ("--project", "alpha", "--roles", "build,review")):
+            self.refused("ls", "this command is not the envelope", args)
+        self.refused("ls", "this command is not the envelope", (), cwd=os.path.join(w.runs["review"], "clone"))
+        # an acceptance for another runtime, or one that is not exactly {by, at, reason}, accepts nothing here
+        w.answers(accept={"codex": ACCEPTED})
+        self.refused("ls", "this command is not the envelope")
+        w.answers(accept={"claude-code": dict(ACCEPTED, scope="all")})
+        self.refused("ls", "the answers of project alpha cannot be read")
+
+    def test_the_project_comes_from_the_hook_or_from_the_run(self):
+        """The hook command names the project; without it the registry's project of the run the call is made in (the member mark, or the directory) holds
+        the member. A call in no run from a hook that names no project is judged as before."""
+        w = self.w
+        clone = os.path.join(w.runs["build"], "clone")
+        self.refused("ls", "this command is not the envelope", (), cwd=clone)
+        self.refused("ls", "this command is not the envelope", (), QARGI_MEMBER_RUN=w.runs["build"])
+        self.allowed(w.box(w.runs["build"], "ls"), (), cwd=clone)
+        self.allowed("ls", ())
+        self.refused(w.box(os.path.join(w.t, "runs", "qargi.nosuch"), "ls"), "the lead's registry names no run", ())
+        self.refused(w.box(w.runs["build"], "git push"), "Agents never push", ())
+
+    def test_a_tool_root_the_shell_would_split_is_refused(self):
+        w = self.w
+        odd = os.path.join(w.t, "a tool")
+        os.makedirs(odd)
+        put_text(os.path.join(w.conf, "install.json"), json.dumps({"tool_root": odd}))
+        self.refused(w.box(w.runs["build"], "ls", tool=odd), "cannot be written as one word in a command")
+
+    def test_the_runtime_is_the_hooks(self):
+        G = self.J.m
+        self.assertEqual(G.DEFAULT_RUNTIME, "claude-code")
+        with open(os.path.join(LIBDIR, "providers", "claude-code.json")) as f:
+            self.assertEqual(json.load(f)["barrier"]["hook"], G.CLAUDE_HOOK)
+
+
+
+class SandboxPaths(HookCase):
+    """Under the member sandbox the file tools reach only what the box of the member's run shows (lib/member_sandbox.py visible): reads of the view, writes
+    in the clone (write class), OUT and TMP. The path is resolved as the guard resolves it (links followed), and Glob reaches the directory its pattern
+    starts in."""
+
+    def setUp(self):
+        self.w = box_world(self)
+        self.clone = os.path.join(self.w.runs["build"], "clone")
+
+    def call(self, tool, inp, args=MEMBER, cwd=None, **env):
+        return self.hook(list(args), {"tool_name": tool, "tool_input": inp, "cwd": cwd or self.w.home}, self.w.env(**env))
+
+    def allowed(self, cases, args=MEMBER, cwd=None, **env):
+        for tool, inp in cases:
+            self.assertEqual(self.call(tool, inp, args, cwd, **env), Verdict(0, "", ""), (tool, inp, args, cwd))
+
+    def refused(self, cases, words="", args=MEMBER, cwd=None, **env):
+        for tool, inp in cases:
+            r = self.call(tool, inp, args, cwd, **env)
+            self.assertEqual((r.returncode, r.stdout), (2, ""), (tool, inp, args, cwd, r))
+            self.assertTrue(guard_starts(r.stderr), r.stderr)
+            self.assertIn(words, r.stderr, (tool, inp))
+
+    def test_the_write_class_reads_its_view_and_writes_clone_out_and_tmp(self):
+        w, run, clone = self.w, self.w.runs["build"], self.clone
+        cases = [("Read", {"file_path": os.path.join(clone, "src/a.py")}), ("Grep", {"pattern": "x", "path": clone}), ("Glob", {"pattern": "src/*.py", "path": clone}),
+                 ("Glob", {"pattern": clone + "/src/**"}), ("Read", {"file_path": os.path.join(run, "contract/x.md")}),
+                 ("Edit", {"file_path": os.path.join(clone, "src/a.py")}), ("Write", {"file_path": os.path.join(clone, "src/b.py")}),
+                 ("NotebookEdit", {"notebook_path": os.path.join(clone, "n.ipynb")}), ("Write", {"file_path": os.path.join(run, "out/report.md")}),
+                 ("Write", {"file_path": os.path.join(w.tmps["build"], "x")}), ("Read", {"file_path": os.path.join(w.tmps["build"], "x")})]
+        self.allowed(cases)
+        self.allowed(cases, cwd=clone)
+        self.allowed(cases, (), cwd=clone)
+        # from the run, what the box shows of the system and of the tool too, a relative path and a search with no path
+        self.allowed([("Read", {"file_path": "/usr/bin/env"}), ("Read", {"file_path": os.path.join(w.tool, "bin/qargi")}), ("Read", {"file_path": "src/a.py"}),
+                      ("Grep", {"pattern": "x"}), ("Glob", {"pattern": "**/*.py"})], cwd=clone)
+
+    def test_what_the_box_hides_is_refused(self):
+        w, clone = self.w, self.clone
+        os.symlink(w.home, os.path.join(clone, "lead-home"))
+        hidden = [("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}), ("Read", {"file_path": "~/.ssh/id_x"}), ("Grep", {"pattern": "x", "path": os.path.join(w.home, ".ssh")}),
+                  ("Read", {"file_path": os.path.join(w.conf, "credentials/marshal_x")}), ("Read", {"file_path": os.path.join(w.conf, "projects/beta.json")}),
+                  ("Read", {"file_path": os.path.join(w.state, "local-runs.jsonl")}), ("Read", {"file_path": os.path.join(w.tmps["beta"], "x")}),
+                  ("Read", {"file_path": os.path.join(w.runs["review"], "clone/src/a.py")}), ("Read", {"file_path": "lead-home/.ssh/id_x"}),
+                  ("Grep", {"pattern": "x", "path": "lead-home"}), ("Glob", {"pattern": w.home + "/.ssh/*"}), ("Glob", {"pattern": "../../../home/.ssh/*"}),
+                  ("Glob", {"pattern": "*", "path": "lead-home"}), ("Read", {"file_path": "/proc/self/environ"})]
+        self.refused(hidden, "does not show", cwd=clone)
+        self.refused(hidden, "does not show", (), cwd=clone)
+        self.refused(hidden, "does not show", QARGI_MEMBER_RUN=w.runs["build"])
+        writes = [("Write", {"file_path": os.path.join(w.home, ".bashrc")}), ("Write", {"file_path": "lead-home/x"}), ("Edit", {"file_path": os.path.join(w.runs["build"], "contract/x.md")}),
+                  ("Write", {"file_path": os.path.join(w.tmps["beta"], "x")}), ("Write", {"file_path": "/usr/local/x"})]
+        self.refused(writes, "does not let a member write", cwd=clone)
+
+    def test_a_path_in_no_run_from_outside_a_run_is_refused(self):
+        """An in-session member works from the lead's directory: the run is the one the path lies in, so a path in none has no box to be judged by."""
+        self.refused([("Read", {"file_path": os.path.join(self.w.home, ".ssh/id_x")}), ("Read", {"file_path": "/usr/bin/env"}), ("Grep", {"pattern": "x"}),
+                      ("Glob", {"pattern": self.w.home + "/**"})], "lies in no run of the lead's registry")
+        self.refused([("Read", {})], "names no path")
+
+    def test_the_run_of_the_path_is_held_like_the_envelopes(self):
+        w = self.w
+        self.refused([("Read", {"file_path": os.path.join(w.runs["beta"], "clone/src/a.py")})], "is a run of project beta, not of alpha")
+        self.refused([("Read", {"file_path": os.path.join(w.runs["closed"], "clone/src/a.py")})], "is closed or cleaned")
+        self.refused([("Read", {"file_path": os.path.join(w.runs["review"], "clone/src/a.py")})], "which is not one of this member's roles (build)")
+
+    def test_the_read_only_class_writes_only_out_and_tmp(self):
+        w, run = self.w, self.w.runs["review"]
+        clone = os.path.join(run, "clone")
+        reads = [("Read", {"file_path": os.path.join(clone, "src/a.py")}), ("Glob", {"pattern": "**", "path": clone}), ("Read", {"file_path": os.path.join(run, "out/report.md")})]
+        writes = [("Write", {"file_path": os.path.join(run, "out/report.md")}), ("Write", {"file_path": os.path.join(w.tmps["review"], "copy/a.py")})]
+        for args, cwd in ((REVIEWER, None), (REVIEWER, clone), ((), clone)):
+            self.allowed(reads + writes, args, cwd)
+            self.refused([("Edit", {"file_path": os.path.join(clone, "src/a.py")}), ("Write", {"file_path": os.path.join(clone, "new.py")})], "does not let a member write", args, cwd)
+        self.refused([("Read", {"file_path": os.path.join(self.clone, "src/a.py")})], "is of the write class and this member is of the read-only class",
+                     ("--project", "alpha", "--roles", "build,review", "--class", "read-only"))
+
+    def test_the_owners_acceptance_leaves_the_write_class_to_the_rules(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        self.allowed([("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}), ("Read", {"file_path": "/usr/bin/env"}), ("Glob", {"pattern": w.home + "/**"})])
+        self.refused([("Read", {"file_path": os.path.join(w.conf, "credentials/marshal_x")})], "signing key")     # the rules hold as before
+        self.refused([("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")})], "does not show", REVIEWER, os.path.join(w.runs["review"], "clone"))
+        self.refused([("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")})], "lies in no run", REVIEWER)
+
+    def test_unreadable_answers_refuse_the_file_tools(self):
+        self.w.answers(text="{nope")
+        self.refused([("Read", {"file_path": os.path.join(self.clone, "src/a.py")}), ("Glob", {"pattern": "*"})], "the answers of project alpha cannot be read")
+
+    def test_no_project_and_no_run_is_judged_as_before(self):
+        self.allowed([("Read", {"file_path": os.path.join(self.w.home, ".ssh/id_x")}), ("Glob", {"pattern": "*"})], ())
 
 
 if __name__ == "__main__":
