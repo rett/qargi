@@ -782,6 +782,7 @@ GIT_RUNS_CODE = re.compile(r"^(?:alias\..*|include(?:if\..*)?\.path|core\.(?:pag
                            r"remote\..*\.(?:receivepack|uploadpack|vcs|url|pushurl)|protocol\.(?:ext\.)?allow)$", re.I)
 GIT_ENV_RUNS_CODE = re.compile(r"^(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_EXEC_PATH|GIT_SSH(?:_COMMAND)?|GIT_PROXY_COMMAND|GIT_ASKPASS|GIT_EXTERNAL_DIFF|"
                                r"GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR)$")
+GIT_RUNS_ARGS = ("submodule", "bisect")                     # git subcommands with a verb that runs the command after it (submodule foreach, bisect run)
 REMOTE_CHANGES = ("add", "set-url", "remove", "rm", "rename", "set-branches", "set-head")
 def remote_operand(w):
     """True when the word names a place on another host (host:path, user@host:path, [::1]:path, rsync://host/m), not a local path or an option's text. Not a
@@ -898,7 +899,9 @@ def git_xargs_refusal(pre, global_words, sub, args):
     --replace) puts it in every word that holds the string: with no subcommand written out (only global options, or none), or with the replacement in the
     subcommand or in a global option or its value (global_words: the words between git and its subcommand; -c @ can set an alias or a program), or one the
     guard cannot read (xargs_replace_of gives ""), which may stand in any word, the subcommand comes from the input and could be push. git remote with no verb
-    written out could be given add or set-url, and git svn or git p4 with no verb, or a replacement in their words, dcommit or submit (refused in any word)."""
+    written out could be given add or set-url, and git svn or git p4 with no verb, or a replacement in their words, dcommit or submit (refused in any word).
+    A subcommand with an option or a verb that runs a command (GIT_STRING_OPTIONS: rebase --exec, difftool --extcmd, filter-branch --*-filter; GIT_RUNS_ARGS:
+    submodule foreach, bisect run) is refused with the input appended (no replacement string) or a replacement in any of its words."""
     rep = xargs_replace_of(pre + ["git"], len(pre))
     if not sub or rep == "" or (rep and any(rep in w for w in global_words + [sub])):
         return ("git through xargs with no subcommand written out, or with a replacement string (-I, -J, -i, --replace) that may stand in the subcommand or in "
@@ -908,6 +911,12 @@ def git_xargs_refusal(pre, global_words, sub, args):
     if sub == "remote" and (not nonopt or (rep and rep in nonopt[0])):
         return ("git remote through xargs with no verb written out, or with a replacement string in it, takes its verb from the input, which could be add or "
                 "set-url (changing a remote), and is not available to an agent; write the verb out on the line (show and get-url only read)")
+    if (sub in GIT_STRING_OPTIONS or sub in GIT_RUNS_ARGS) and (rep is None or rep == "" or any(rep in a for a in args)):
+        # xargs appends its input after the words (no replacement string), or puts it where the string is: an option or a verb of these runs a command it
+        # names (rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach, bisect run)
+        return ("git %s through xargs with the input appended, or with a replacement string in its words, takes from the input an option or a verb that runs a "
+                "command (rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach, bisect run), which could be git push, and is not "
+                "available to an agent; write the command out on the line" % sub)
     if sub in ("svn", "p4") and (not nonopt or (rep and any(rep in a for a in args))):
         return ("git %s through xargs with no verb written out, or with a replacement string in its words, takes its verb from the input, which could be %s, "
                 "and is not available to an agent; write the verb out on the line" % (sub, "dcommit" if sub == "svn" else "submit"))

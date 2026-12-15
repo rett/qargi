@@ -1023,6 +1023,20 @@ class Skills(HookCase):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
+    def test_git_through_xargs_takes_no_command_running_option_from_the_input(self):
+        """M3: git rebase, difftool, filter-branch, submodule and bisect have an option or a verb that runs a command (--exec, --extcmd, --*-filter, foreach,
+        run): through xargs with the input appended, or with a replacement string in their words, the input could be one of them."""
+        for command in ("echo '--exec=git push origin HEAD' | xargs -I@ git rebase @ HEAD~1", "echo foreach git push origin HEAD | xargs git submodule",
+                        "echo run git push | xargs git bisect", "echo '--exec=git push' | xargs git rebase -i", "echo x | xargs -I@ git difftool @",
+                        "echo x | xargs -I@ git filter-branch @", "echo x | xargs -I@ git submodule update @"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("takes from the input an option or a verb that runs a command", r.stderr)
+        for command in ("echo f | xargs git add", "echo f | xargs -I{} git log -- {}", "echo f | xargs git rm"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
     def test_a_brace_word_in_the_area_or_verb_is_unreadable(self):
         """A brace expression in the area or the verb of qargi (or of a script behind it) stands for several words: `qargi {lead,state,export}` is qargi lead
         state export."""
