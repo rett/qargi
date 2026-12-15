@@ -1,5 +1,6 @@
 {
   "enforcer": "bwrap",
+  "native": {"linux": ["7f454c46"]},
   "unshare": ["cgroup", "ipc", "net", "pid", "uts"],
   "per_call": {"net": "private", "userns": "disabled", "dev": "minimal", "stdin": "null"},
   "process": {
