@@ -45,13 +45,12 @@ cmp -s "$T/forge.golden" "$A/forge.md" && ok "the member file is the golden text
 C=$T/c/agents/pbase
 cmp -s "$T/forge.golden" "$C/forge.md" && ok "the copy in config is the same text" || no "copy: $(ls -R "$T/c/agents" 2>&1)"
 ! grep -qi 'claude' agents/member.json agents/member.body.md && ok "the neutral definition names no runtime" || no "the neutral definition names a runtime"
-# the same member as the adapter's template renders it (the form before renderers): equal once the optional quotes of a value are set aside, and once
-# the project and roles that the hook command of the render names are taken out of it (the adapter's request names no project)
+# the same member as the adapter's template renders it (the form before renderers) for the same project: equal once the optional quotes of a value
+# are set aside, the hook command with its project and roles included
 norm() { sed -E 's/^( *(- )?[A-Za-z]+: )"(.*)"$/\1\3/'; }
-noproj() { sed -E 's/^( *command: qargi __guard) --project pbase --roles build,test$/\1/'; }
-old=$(jq -nc '{member:"forge",abilities:["build","test"],class:"write",model:"claude-sonnet-5-5",effort:"high"}' | "$PWD/lib/providers/claude-code/adapter" dispatch-local | jq -j .definition.text)
-cmp -s <(norm <<<"$old") <(norm < "$A/forge.md" | noproj) && ok "and it says what the file of the earlier form said (only the quoting of values and the hook's project and roles differ)" \
-  || no "old vs new: $(diff <(norm <<<"$old") <(norm < "$A/forge.md" | noproj) | head -5)"
+old=$(jq -nc '{member:"forge",abilities:["build","test"],class:"write",model:"claude-sonnet-5-5",effort:"high",project:"pbase"}' | "$PWD/lib/providers/claude-code/adapter" dispatch-local | jq -j .definition.text)
+cmp -s <(norm <<<"$old") <(norm < "$A/forge.md") && ok "and it says what the file of the earlier form said (only the quoting of values differs)" \
+  || no "old vs new: $(diff <(norm <<<"$old") <(norm < "$A/forge.md") | head -5)"
 h=$(sha256sum < "$A/forge.md" | cut -d' ' -f1)
 jq -e --arg h "$h" --arg f "$A/forge.md" '.projects.pbase.forge | .provider == "claude-code" and .surface == "local" and .file == $f and .render.path == "forge.md" and .render.hash == $h and (.render.inputs_hash | test("^[0-9a-f]{64}$"))' "$T/c/agents.json" >/dev/null \
   && ok "the record keeps the runtime, the surface, the path, the hash of the file and the hash of what it was made from" || no "record: $(jq -c .projects.pbase.forge "$T/c/agents.json")"
