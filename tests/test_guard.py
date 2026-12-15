@@ -1037,6 +1037,34 @@ class Skills(HookCase):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
+    def test_xargs_cut_by_a_quoted_or_escaped_separator_is_read_whole(self):
+        """L4: the plain cut splits xargs from its replacement or program at a quoted or escaped separator; such a command is refused (the shell's cut reads
+        it whole), and xargs_joined joins it on an escaped separator too, refuses past MAX_XARGS pieces and refuses a joined text it cannot cut into words."""
+        cap = "v" + ";a" * 210
+        for command in ("echo push | xargs -Iv\\; git v\\; origin HEAD", "sh -c \"echo push | xargs -I'v;w' git 'v;w' origin HEAD\"",
+                        "echo push | xargs -I'%s' git '%s' origin HEAD" % (cap, cap), "echo push | xargs -d\\; git",
+                        "echo push origin HEAD | xargs -d\\; -I@ sh -c 'git @'"):
+            with self.subTest(command=command[:80]):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        m = self.J.m
+
+        def joined(command):
+            ps = m.pieces(command)
+            n = next(k for k, p in enumerate(ps) if p.text.startswith("xargs"))
+            toks, i = m.parsed(ps[n].text)
+            return m.xargs_joined(ps, n, toks, i)
+        self.assertEqual(joined("echo push | xargs -Iv\\; git v\\; origin HEAD"), "xargs -Iv\x01 git v\x01 origin HEAD")
+        self.assertEqual(joined("echo push | xargs -d\\; git"), "xargs -d\x01 git")
+        self.assertEqual(joined("echo push | xargs -I'v;w' git 'v;w' origin HEAD"), "xargs -I'v w' git 'v w' origin HEAD")
+        self.assertIsNone(joined("ls | xargs rm # don't\necho done"))              # a quote in a comment opens nothing
+        with self.assertRaises(m.XargsUnjoined):
+            joined("echo push | xargs -I'%s' git x" % cap)
+        with self.assertRaises(m.XargsUnjoined):
+            joined("echo x | xargs -I'v;w git")
+        r = self.bash("ls | xargs rm # don't\necho done")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_a_brace_word_in_the_area_or_verb_is_unreadable(self):
         """A brace expression in the area or the verb of qargi (or of a script behind it) stands for several words: `qargi {lead,state,export}` is qargi lead
         state export."""

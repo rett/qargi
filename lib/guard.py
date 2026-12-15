@@ -708,6 +708,11 @@ class TooManyValues(TooSlow):
     it holds (a chain that doubles the values at every step): the call is refused, as the words past a cut would be unchecked. (A name given more than MAX_VALUES values is no refusal: it is unknown.)"""
 
 
+class XargsUnjoined(TooSlow):
+    """An xargs command that quoted or escaped separators cut into pieces could not be read whole (xargs_joined): past MAX_XARGS pieces, or with quotes the
+    guard cannot pair. The call is refused; the text says which."""
+
+
 class TooNested(TooSlow):
     """Substitutions nested more than MAX_NESTED deep: the texts inside them, each holding the next, cost more than the time a hook has."""
 
@@ -7722,25 +7727,55 @@ def quoted_operator(seg):
     return "$'" in seg or '$"' in seg or any(("<" in c or ">" in c) and re.search(r"['\"\\]", c) for c in seg.split())
 
 
+def piece_end(text, quote):
+    """(the quote open at the end of a piece of the plain cut, given the one open at its start, as quote_after says it; True when the piece ends in a
+    backslash that escapes the separator after it). A # that starts a word outside a quote starts a comment, whose quotes and backslashes are text."""
+    k, n = 0, len(text)
+    while k < n:
+        c = text[k]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            if k + 1 >= n:
+                return quote, not quote
+            k += 1
+        elif c == "#" and not quote and (k == 0 or text[k - 1] in " \t"):
+            return "", False
+        elif c == "'" and not quote:
+            quote = "'"
+        elif c == '"':
+            quote = "" if quote else '"'
+        k += 1
+    return quote, False
+
+
 def xargs_joined(ps, n, toks, i):
-    """The command of piece n of a cut (its words toks, the program at i) read on past the separators the plain split cut inside a quote, when xargs
-    stands in it before the program (or there is no program) and the piece ends inside a quote: `xargs -I'v;' qargi lead 'v;' export` is cut into
-    `xargs -I'v` and `' qargi lead 'v` and so on, which puts the replacement string and the program in different pieces, so the program is judged with
-    no xargs in front and the replacement seen as v. The pieces up to the one that closes the quote (at most MAX_XARGS) are joined with a blank in place
-    of each separator, which the guard reads as the character it cannot match (XARGS_PLAIN): every reading of the command then carries the
-    replacement as unreadable, and xargs in front of its program. None when the piece is no such one."""
+    """The command of piece n of a cut (its words toks, the program at i) read on past the separators the plain split cut inside a quote or after a backslash,
+    when xargs stands in it before the program (or there is no program) and the piece ends inside a quote or in a backslash: `xargs -I'v;' qargi lead 'v;'
+    export` is cut into `xargs -I'v` and `' qargi lead 'v` and so on, and `xargs -Iv\\; git v\\; origin HEAD` into `xargs -Iv\\` and `git v\\`, which puts the
+    replacement string and the program in different pieces, so the program is judged with no xargs in front and the replacement seen as v. The pieces up to
+    the one that closes the quote and ends in no backslash are joined: with a blank in place of a separator inside a quote, and with \\x01 and a blank in place
+    of an escaped one (the backslash and the separator), each a character the guard cannot match (XARGS_PLAIN): every reading of the command then carries
+    the replacement as unreadable, and xargs in front of its program. None when the piece is no such one. A command that runs past MAX_XARGS more pieces,
+    or whose joined text the guard cannot cut into words (a quote it cannot pair), is refused (XargsUnjoined)."""
     if n + 1 >= len(ps) or not any(os.path.basename(t) == "xargs" for t in toks[:i]):
         return None
     text = ps[n].text
-    quote = quote_after(text, "")
-    if not quote:
+    quote, escaped = piece_end(text, "")
+    if not quote and not escaped:
         return None
-    for p in ps[n + 1:n + 1 + MAX_XARGS]:
+    for count, p in enumerate(ps[n + 1:], 1):
         tick()
-        text += " " + p.text
-        quote = quote_after(p.text, quote)
-        if not quote:
+        if count > MAX_XARGS:
+            raise XargsUnjoined("more than %d pieces" % MAX_XARGS)
+        text = (text[:-1] + "\x01" if escaped else text) + " " + p.text
+        quote, escaped = piece_end(p.text, quote)
+        if not quote and not escaped:
             break
+    try:
+        split_words(text)
+    except ValueError:
+        raise XargsUnjoined("quotes the guard cannot pair")
     return text
 
 
@@ -8879,6 +8914,9 @@ def judge(call):
     except TooManyItems as e:
         return ("qargi guard: %s hands its command more than %d values (or lines) to read one by one, which cannot be checked in the time the hook has, so it is "
                 "not available to an agent. Run it in parts." % (e, MAX_XARGS if str(e) == "xargs" else MAX_PARALLEL))
+    except XargsUnjoined as e:
+        return ("qargi guard: an xargs command that a quoted or escaped ; | & or newline cuts into pieces could not be read whole (%s), so it is not available "
+                "to an agent. Write the replacement string and the words around it without such separators." % e)
     except TooManyDirs:
         return ("qargi guard: this command changes directory in more than %d ways the guard cannot tell apart (a cd inside ( ), a substitution, a condition or a pipe may "
                 "or may not change where the next command runs), so it is not available to an agent. Write it in parts." % MAX_DIRS)
