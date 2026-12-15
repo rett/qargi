@@ -159,6 +159,11 @@
   },
   "dispatch": {
     "mode": "command",
+    "sandbox": {
+      "net": "private",
+      "userns": "disabled",
+      "dev": "minimal"
+    },
     "argv": [
       "fakecli-bin",
       "run",

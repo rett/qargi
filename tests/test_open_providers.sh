@@ -148,7 +148,7 @@ flow() {   # (the 6th argument is the name of the member made: member names are 
       ;;
     .md)
       d=$(mdfm "$f")
-      jq -e '.name == "'"$mem"'" and .model == "md-large" and (has("effort") | not) and .tools == "run_shell, open_file, patch_file, create_file, grep_tree" and (.description | startswith("A qargi member")) and (.body | startswith("You are a qargi member")) and .hooks.before_tool == "qargi __guard --provider fakemd"' <<<"$d" >/dev/null \
+      jq -e '.name == "'"$mem"'" and .model == "md-large" and (has("effort") | not) and .tools == "run_shell, open_file, patch_file, create_file, grep_tree" and (.description | startswith("A qargi member")) and (.body | startswith("You are a qargi member")) and .hooks.before_tool == "qargi __guard --provider fakemd --project '"$p"' --roles build,test"' <<<"$d" >/dev/null \
         && ok "$rt: the file parses as markdown with front matter; the balanced tier is the model, effort is dropped (no control), tools are renamed, the hook is the guard" || no "$rt md fields: $d"
       ;;
   esac
@@ -268,7 +268,7 @@ out=$("$DA" local run "$RUN" --dry-run 2>&1); rc=$?
 "$DA" agent for build --project "$P" --json | jq -e '.member == "worker" and .model_id == "md-large" and .model == "large"' >/dev/null && ok "fakemd: agent for names the member and its model for the session to dispatch" || no "fakemd agent for: $("$DA" agent for build --project "$P" --json 2>&1)"
 out=$("$DA" agent add judge-md --roles review --project "$P" 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$("$DA" provider effective fakemd local read_only_barrier)" = yes ]; } && ok "fakemd: its hook barrier was verified by check, so a read-only member needs no acceptance" || no "fakemd review: rc=$rc $out"
-jq -e '.hooks.before_tool == "qargi __guard --provider fakemd --class read-only"' <<<"$(mdfm "$T/s/render/$P/fakemd.agents/judge-md.md")" >/dev/null && ok "fakemd: and its hook line carries the class" || no "fakemd hook line: $(cat "$T/s/render/$P/fakemd.agents/judge-md.md")"
+jq -e '.hooks.before_tool == "qargi __guard --provider fakemd --project '"$P"' --roles review --class read-only"' <<<"$(mdfm "$T/s/render/$P/fakemd.agents/judge-md.md")" >/dev/null && ok "fakemd: and its hook line carries the class" || no "fakemd hook line: $(cat "$T/s/render/$P/fakemd.agents/judge-md.md")"
 out=$("$DA" provider check fakemd 2>&1)
 grep -q "^ok   barrier-hook: [0-9]* corpus calls" <<<"$out" && ok "fakemd: check ran the shipped barrier corpus through __guard --provider fakemd" || no "fakemd barrier-hook: $out"
 
