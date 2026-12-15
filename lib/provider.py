@@ -2154,6 +2154,8 @@ def validate2(d, name=None):
         if disp.get("mode") != "command":
             out.append(("fail", "dispatch.home: only a runtime that qargi local run starts (dispatch.mode command) has a run home"))
     if isinstance(disp, dict):
+        if "sandbox" in disp and disp.get("mode") != "command":
+            out.append(("fail", "dispatch.sandbox: only a command runtime (dispatch.mode command) can declare a process sandbox"))
         out += [("fail", m) for m in output_usage_problems(disp.get("output"))]
         out += [("fail", m) for m in output_commands_problems(disp.get("output"))]
         out += [("fail", m) for m in version_argv_problems(disp)]

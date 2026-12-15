@@ -150,6 +150,7 @@ class Shipped(Tree):
         self.assertEqual((P.cap("codex", "local", "headless_dispatch"), P.cap("codex", "local", "cost_report")), ("yes", "partial"))
         self.assertEqual(P.cap("codex", "local", "per_dispatch_model_override"), "unverified")
         d = cx["dispatch"]
+        self.assertEqual(d["sandbox"], {"net": "host", "userns": "nested", "dev": "full"})
         self.assertEqual((d["mode"], d["prompt"], d["output"]["format"], d["timeout_s"], d["cwd"]), ("command", {"via": "stdin"}, "jsonl", 3600, "{clone}"))
         self.assertEqual(d["output"]["usage"], {"select": {"/type": "turn.completed"}, "tokens": "/usage",                  # tokens only: cost_report partial
                                                 "fields": ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"]})
@@ -898,6 +899,21 @@ class Schema2(unittest.TestCase):
 
     def test_the_smallest_runtime_is_valid_and_clean(self):
         self.assertEqual(P.validate2(runtime(), "mylocal"), [])
+
+    def test_process_sandbox_is_optional_closed_and_command_only(self):
+        box = {"net": "private", "userns": "disabled", "dev": "minimal"}
+        command = {"mode": "command"}
+        self.assertEqual(fails(runtime(dispatch=command)), [])
+        self.assertEqual(fails(runtime(dispatch=dict(command, sandbox=box))), [])
+        for key in box:
+            missing = box.copy()
+            del missing[key]
+            self.one(runtime(dispatch=dict(command, sandbox=missing)), "dispatch.sandbox: missing required property '%s'" % key)
+            self.one(runtime(dispatch=dict(command, sandbox={**box, key: "other"})), "dispatch.sandbox." + key)
+        for bad in (None, [], "yes", dict(box, extra=True)):
+            self.one(runtime(dispatch=dict(command, sandbox=bad)), "dispatch.sandbox")
+        for mode in ("in-session", "adapter", None):
+            self.one(runtime(dispatch={"mode": mode, "sandbox": box}), "dispatch.sandbox: only a command runtime")
 
     def test_a_catalog_is_valid_and_a_runtime_may_reference_it(self):
         self.assertEqual(P.validate2(catalog(), "fam"), [])
