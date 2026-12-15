@@ -170,6 +170,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi doctor --managed` reports an incomplete check for an unsearchable key, socket or device directory owned by the lead, who can restore search permission.
 - `qargi doctor --managed` checks `GIT_PROXY_SSL_KEY` and reads system SSH snippets only when selected by `Include`. `qargi paths` describes both checks.
 - A quoted redirection and `--project` can no longer hide an `xargs` replacement in a qargi verb from the member guard.
+- The member guard refuses `qargi` through `xargs` when the replacement starts with `-` and could be mistaken for an option while reading the area or verb.
 
 ## [0.3.23] - 2026-12-10
 

@@ -7423,12 +7423,15 @@ def quoted_operator(seg):
 
 def xargs_replace_of(toks, i):
     """The replacement string of the last xargs before the program at i (xargs_replacement of its options), "" when an option may set one the guard cannot read
-    (a cluster of short options with I, J or i in it, an abbreviation of --replace), None with no xargs or no replacement."""
+    (a cluster of short options with I, J or i in it, an abbreviation of --replace, or a replacement that looks like an option),
+    None with no xargs or no replacement."""
     xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs"]
     if not xs:
         return None
     opts = toks[xs[-1] + 1:i]
     rep = xargs_replacement(opts)
+    if rep and rep.startswith("-"):  # area and verb selection skips option-like words before xargs substitutes
+        return ""
     if rep is None and any(re.match(r"^-[^-]*[IJi]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
         return ""
     return rep

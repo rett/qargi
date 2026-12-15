@@ -913,6 +913,8 @@ class Skills(HookCase):
         for command in ("echo accept | xargs -I{} qargi skill {} NAME",
                         "echo state | xargs -I@ qargi lead >'/dev/null' @ export --out /tmp/b --project app",
                         "echo accept | xargs -I{} qargi skill 2>'/dev/null' {} NAME --project p",
+                        "echo state | xargs -I-x qargi lead -x export --out /tmp/b",
+                        "echo lead | xargs -I-x qargi -x state export --out /tmp/b",
                         "echo move | xargs -I @ qargi tool re@ NAME",
                         "echo apply | xargs -J {} qargi review {} RUN",
                         "echo install | xargs -J@ python3 lib/jsonplan.py discover @ NAME",
