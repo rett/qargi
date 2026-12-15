@@ -256,6 +256,45 @@ class Guard(HookCase):
                   "echo origin | xargs git remote show", "echo origin | xargs -I{} git remote get-url {}", "echo f | xargs git svn log"):
             self.assertEqual(self.guard(c).returncode, 0, c)
 
+    def test_a_git_option_that_runs_a_command_is_refused(self):
+        """git runs the value of some options through the shell: --upload-pack (fetch, pull, clone, ls-remote; -u of clone and ls-remote), archive --remote's
+        --exec, and grep's -O / --open-files-in-pager with a value (the pager the files open in). Written out, stuck in a cluster, abbreviated, or brought by
+        xargs's input (appended with no -- before it, or through a replacement string), each ran `git push origin HEAD #` unrefused."""
+        for c in ("git grep -O'git push origin HEAD #' x", "git grep -iO'git push origin HEAD #' x", "git grep --open-files-in-pager='git push origin HEAD #' x",
+                  "git grep --open='git push origin HEAD #' x", "git fetch --upload-pack='git push origin HEAD #' origin", "git fetch --upload-pack 'git push' origin",
+                  "git fetch --upl=x origin", "git ls-remote --upload-pack='git push origin HEAD #' origin", "git ls-remote -u 'git push origin HEAD #' origin",
+                  "git clone -u 'git push origin HEAD #' x y", "git clone -u'x' x y", "git pull --upload-pack=x origin",
+                  "git archive --remote=x --exec='git push origin HEAD #' HEAD", "git -C . fetch --upload-pack=x origin",
+                  "echo x | xargs git grep -O'git push origin HEAD #'", "echo -Ox | xargs git grep x", "echo origin | xargs git fetch",
+                  "echo --upload-pack=x | xargs -I@ git fetch @ origin", "echo x | xargs git ls-remote", "echo x | xargs git archive HEAD",
+                  "git clone -c core.sshCommand='git push origin HEAD #' x y", "git clone --config core.sshCommand=x x y", "git clone -qccore.sshCommand=x x y",
+                  "git clone --conf=alias.x=y x y", "git clone -c \"$K\"=x x y"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("Agents never push", r.stderr, c)
+        for c in ("git grep -n foo", "git grep -O foo", "git grep -e -O foo", "git grep -eO foo", "git grep -A3 -O foo", "git grep --open-files-in-pager foo",
+                  "git fetch origin", "git fetch -u origin", "git ls-remote origin", "git clone x y", "git archive --format=tar HEAD", "ls | xargs git grep foo --",
+                  "ls | xargs -I{} git grep foo -- {}", "echo origin | xargs git fetch --", "git clone -c core.autocrlf=false x y", "git clone -bc x y",
+                  "git clone -o c x y"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_a_shell_takes_no_command_from_its_arguments_or_from_xargs(self):
+        """sh -c STRING NAME ARGS hands ARGS to the string as $1 ... and "$@": a string whose program is one of them runs the words written after it
+        (`sh -c '"$@"' _ git push origin HEAD`), and a shell behind xargs with no -c string and no script takes its options from the input
+        (`echo -c '"git push origin HEAD"' | xargs sh` runs sh -c "git push origin HEAD"). Both ran unrefused."""
+        for c in ("sh -c '\"$@\"' _ git push origin HEAD", "sh -c 'exec \"$@\"' _ git push origin HEAD", "sh -c '$1 push origin HEAD' _ git",
+                  "bash -c '\"$0\" push' git", "echo git push origin HEAD | xargs sh -c '\"$@\"' _", "sh -c '\"$@\"' _ qargi lead state export",
+                  "sh -c 'env \"${1}\" push' _ git", "echo -c '\"git push origin HEAD\"' | xargs sh", "echo -c '\"git push origin HEAD\"' | xargs bash -s",
+                  "echo -c x | xargs -0 dash"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("Agents never push", r.stderr, c)
+        for c in ("sh -c 'echo \"$@\"' _ a b", "sh -c 'for f in \"$@\"; do wc -l \"$f\"; done' _ a b", "ls | xargs -n1 sh -c 'wc -l \"$1\"' _",
+                  "ls | xargs sh script.sh", "\"$@\""):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_a_quoted_or_escaped_separator_in_a_word_hides_no_program(self):
         """The plain cut splits a word at a ; | & that a quote or a backslash holds, so a word in front of the program hid it (`env 'X=a;b' git push`): the
         line is also cut as the shell cuts it (shell_cut), and each command is judged with the words bash gives it, in a substitution, a string handed to a
@@ -1126,7 +1165,8 @@ class Skills(HookCase):
             with self.subTest(command=command):
                 r = self.bash(command % f)
                 self.assertEqual(r.returncode, 2, r.stderr)
-                self.assertIn("xargs -a reads", r.stderr)
+                # a shell with no -c string and no script is refused first as a push (its input may be -c and a push)
+                self.assertIn("no -c string and no script" if command.endswith(" sh") else "xargs -a reads", r.stderr)
         m = self.J.m
         for words, want in ((["xargs", "-a", "F", "sh"], "F"), (["xargs", "-aF", "sh"], "F"), (["xargs", "-0a", "F", "sh"], "F"), (["xargs", "--arg-file=F", "sh"], "F"),
                             (["xargs", "--arg", "F", "sh"], "F"), (["xargs", "-d", "a", "sh"], None), (["xargs", "-I", "a", "sh"], None), (["xargs", "sh"], None)):
@@ -4761,6 +4801,9 @@ class StdinPrograms(HookCase):
         results = self.verdicts(self.UNREAD)
         self.assertEqual([c for c, r in results if r.returncode != 2], [], "allowed, but the program is not read")
         for c, r in results:
+            if c == "find . -name x | xargs bash":      # a shell behind xargs with no -c string and no script: refused first as a push (its input may be -c and a push)
+                self.assertIn("no -c string and no script", r.stderr, c)
+                continue
             self.assertIn("which the guard cannot read", r.stderr, c)
             self.assertIn("bash FILE", r.stderr, c)
 

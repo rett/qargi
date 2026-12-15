@@ -791,6 +791,12 @@ GIT_RUNS_CODE = re.compile(r"^(?:alias\..*|include(?:if\..*)?\.path|core\.(?:pag
 GIT_ENV_RUNS_CODE = re.compile(r"^(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_EXEC_PATH|GIT_SSH(?:_COMMAND)?|GIT_PROXY_COMMAND|GIT_ASKPASS|GIT_EXTERNAL_DIFF|"
                                r"GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR)$")
 GIT_RUNS_ARGS = ("submodule", "bisect")                     # git subcommands with a verb that runs the command after it (submodule foreach, bisect run)
+# git subcommands with an option whose value is a command git runs through the shell (git_command_option): the program on the other side of a fetch
+# (--upload-pack, -u of clone and ls-remote), of git archive --remote (--exec), and the pager git grep opens the files in (-O, --open-files-in-pager)
+GIT_COMMAND_OPTIONS = {"fetch": ("", ("--upload-pack",)), "pull": ("", ("--upload-pack",)), "clone": ("u", ("--upload-pack",)),
+                       "ls-remote": ("u", ("--upload-pack",)), "archive": ("", ("--exec",)), "grep": ("O", ("--open-files-in-pager",))}
+GIT_GREP_VALUES = "ABCefm"                                   # git grep's short options that take a value (the rest of the cluster or the next word)
+POSITIONAL = re.compile(r"\$(?:[@*0-9]|\{[@*0-9]+\})")       # a shell's positional parameters: what sh -c STRING NAME ARGS... is handed after the string
 REMOTE_CHANGES = ("add", "set-url", "remove", "rm", "rename", "set-branches", "set-head")
 def remote_operand(w):
     """True when the word names a place on another host (host:path, user@host:path, [::1]:path, rsync://host/m), not a local path or an option's text. Not a
@@ -890,6 +896,14 @@ def git_words_refusal(pre, rest, redirs, braces=True):
         why = config_refusal(args, any(os.path.basename(t) == "xargs" for t in pre))
         if why:
             return why
+    why = git_command_option(sub, args)
+    if why:
+        return why
+    if sub == "clone":
+        key = next((k for k in clone_config_keys(args) if GIT_RUNS_CODE.match(k) or builds_word(k)), None)
+        if key is not None:
+            return ("git clone setting %s sets a git configuration that runs a program or gives a git command another name (an alias can be a push), used by "
+                    "the clone itself, and is not available to an agent" % key)
     for name, val in opts:
         key = (val or "").partition("=")[0]
         if (name in ("-c", "--config-env") and GIT_RUNS_CODE.match(key)) or (name == "--exec-path" and val):
@@ -900,6 +914,58 @@ def git_words_refusal(pre, rest, redirs, braces=True):
         if m and GIT_ENV_RUNS_CODE.match(m.group(1)):
             return "git with %s set reads a configuration that runs a program or gives a git command another name (an alias can be a push) and is not available to an agent" % m.group(1)
     return None
+
+
+def git_command_option(sub, args):
+    """The reason the words of git SUB set an option whose value is a command git runs through the shell (GIT_COMMAND_OPTIONS: --upload-pack, the -u of
+    clone and ls-remote, --exec of archive, -O and --open-files-in-pager of grep with a value), written out, stuck in a cluster or abbreviated as git's
+    option parser takes a long option (a unique start of it), or None. --receive-pack (send-pack, push) publishes anyway. grep's -O takes its value only
+    stuck to it (-Oless): -O alone opens the files in the configured pager."""
+    shorts, longs = GIT_COMMAND_OPTIONS.get(sub, ("", ()))
+    for k, t in enumerate(args):
+        if t == "--":
+            break
+        hit = None
+        if t.startswith("--") and len(t) > 2:
+            name, eq, _ = t.partition("=")
+            long = next((o for o in longs + ("--receive-pack",) if name == o or (len(name) > 4 and o.startswith(name))), None)
+            if long and (eq or sub != "grep"):
+                hit = t
+        elif t.startswith("-") and len(t) > 1 and shorts:
+            for j, c in enumerate(t[1:], 1):
+                if c in shorts and (t[j + 1:] or sub != "grep"):
+                    hit = t
+                    break
+                if sub == "grep" and c in GIT_GREP_VALUES:
+                    break
+        if hit:
+            return ("git %s %s runs a command it names through the shell (the program on the other side of a fetch, of git archive --remote, or the pager "
+                    "git grep opens the files in), which could be git push, and is not available to an agent; leave the option out" % (sub, hit))
+    return None
+
+
+def clone_config_keys(args):
+    """The keys git clone ARGS sets with -c / --config KEY=VALUE (the value the next word, after = or glued to -c, also at the end of a cluster of short
+    options; the long option abbreviated as git's option parser takes it): git sets them in the new repository before the fetch, so the clone uses them."""
+    keys, k = [], 0
+    while k < len(args) and args[k] != "--":
+        t, val = args[k], None
+        if t.startswith("--") and len(t) > 3:
+            name, eq, v = t.partition("=")
+            if "--config".startswith(name):
+                val = v if eq else (args[k + 1] if k + 1 < len(args) else "")
+                k += 0 if eq else 1
+        elif t.startswith("-") and not t.startswith("--"):
+            for j, c in enumerate(t[1:], 1):
+                if c in "objuc":
+                    if c == "c":
+                        val = t[j + 1:] or (args[k + 1] if k + 1 < len(args) else "")
+                    k += 0 if t[j + 1:] else 1
+                    break
+        if val is not None:
+            keys.append(val.partition("=")[0])
+        k += 1
+    return keys
 
 
 def git_xargs_refusal(pre, global_words, sub, args):
@@ -926,6 +992,11 @@ def git_xargs_refusal(pre, global_words, sub, args):
         return ("git %s through xargs with the input appended, or with a replacement string in its words, takes from the input an option or a verb that runs a "
                 "command (rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach, bisect run), which could be git push, and is not "
                 "available to an agent; write the command out on the line" % sub)
+    head = args[:args.index("--")] if "--" in args else args     # the words before --: xargs's input put after a -- is no option
+    if sub in GIT_COMMAND_OPTIONS and (rep is None and "--" not in args or rep == "" or rep and any(rep in a for a in head)):
+        return ("git %s through xargs with the input appended (and no -- before it), or with a replacement string in its options, takes from the input an "
+                "option that runs a command (--upload-pack, -u, --exec, -O), which could be git push, and is not available to an agent; put -- before the "
+                "input, or write the words out" % sub)
     if sub in ("svn", "p4") and (not nonopt or (rep and any(rep in a for a in args))):
         return ("git %s through xargs with no verb written out, or with a replacement string in its words, takes its verb from the input, which could be %s, "
                 "and is not available to an agent; write the verb out on the line" % (sub, "dcommit" if sub == "svn" else "submit"))
@@ -981,6 +1052,9 @@ def program_blocked(toks, i, depth, braces=True):
     not read as an expansion; the cut as the shell cuts it reads the real words."""
     prog = os.path.basename(toks[i])
     rest = toks[i + 1:]
+    if depth and POSITIONAL.search(toks[i]):                    # sh -c '"$@"' _ git push: the words handed after the string are the command
+        return ("a program word that a shell's positional parameters build (%s) in a command line handed to a shell runs the words handed after the string, "
+                "which could be git push or a lead's verb, and is not available to an agent; write the command out in the string" % toks[i])
     braced = brace_words(toks[:i + 1]) if braces else []
     if braced:                                                   # {git,push}, env {git,push}, sudo -u {root,git} push: the program and its words are the expansion's
         return ("a program word, or a word in front of it, that a brace expression builds (%s) stands for several words, which could be git push, ssh, gh or a "
@@ -7873,6 +7947,12 @@ def xargs_program_refusal(toks, i):
     reps, _ = xargs_replacements(toks, i)
     if reps is None:
         return None
+    if i < len(toks) and os.path.basename(toks[i]) in SHELLS and not any(SHELL_C.match(t) for t in toks[i + 1:]) and \
+            not isinstance(shell_source(os.path.basename(toks[i]), toks[i + 1:], toks[:i]), tuple):
+        # no -c string and no script written: xargs hands the shell the input as its words, so the input may be -c and a command line
+        return ("a shell behind xargs with no -c string and no script written out (%s) takes its options and its command line from the input "
+                "(`echo -c 'git push' | xargs sh`), which could be git push or a lead's verb, and is not available to an agent; write the command out"
+                % " ".join(toks[i:i + 2]))
     xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs" and not assignment(toks[k])]
     own = {k for x in xs for o in xargs_options(toks, x, min(i, len(toks)))[0] for k in o if k is not None}
     if i >= len(toks):
