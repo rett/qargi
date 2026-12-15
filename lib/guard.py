@@ -847,19 +847,20 @@ def archive_word(w):
     return base.startswith("--archive") or (len(base) > 2 and base.startswith("--") and ARCHIVE.startswith(base))
 
 
-def git_refusal(pre, rest):
+def git_refusal(pre, rest, braces=True):
     """The reason a git command line (pre: the words before git, with the assignments in front of it; rest: the words after) publishes, reaches out under another
     name or runs a program a member names, or None. Only the subcommand counts: the first word after the global options (`git commit -m push` is no push).
     A redirection between git and its subcommand is no word of the command (`git 2>/dev/null push` is a push): the words are read without them, and as
-    written too, where a quoted word that looks like a redirection is the value of an option (`git -C '>x' push`): both readings are judged."""
+    written too, where a quoted word that looks like a redirection is the value of an option (`git -C '>x' push`): both readings are judged. braces: as
+    program_blocked takes it."""
     for words, redirs in ((without_redirections(rest), False), (rest, True)):
-        why = git_words_refusal(pre, words, redirs)
+        why = git_words_refusal(pre, words, redirs, braces)
         if why:
             return why
     return None
 
 
-def git_words_refusal(pre, rest, redirs):
+def git_words_refusal(pre, rest, redirs, braces=True):
     """git_refusal on one reading of the words after git (redirs: see git_global)."""
     opts, k = git_global(rest, redirs)
     sub, args = (rest[k], rest[k + 1:]) if k < len(rest) else ("", [])
@@ -876,7 +877,7 @@ def git_words_refusal(pre, rest, redirs):
         why = git_xargs_refusal(pre, rest[:k], sub, args)
         if why:
             return why
-    braced = brace_words(rest[:k + 1])
+    braced = brace_words(rest[:k + 1]) if braces else []
     if braced:
         return ("a git subcommand or global option that a brace expression builds (%s) stands for several words, which could make push the subcommand, and is "
                 "not available to an agent; write the words out" % braced[0])
@@ -971,11 +972,13 @@ def config_refusal(args, via_xargs):
     return None
 
 
-def program_blocked(toks, i, depth):
-    """The reason the program toks[i] of a segment's words publishes or reaches out (gh, ssh, git push, rsync to a host, a shell string that does), or None."""
+def program_blocked(toks, i, depth, braces=True):
+    """The reason the program toks[i] of a segment's words publishes or reaches out (gh, ssh, git push, rsync to a host, a shell string that does), or None.
+    braces False: the words are those of a fragment of the plain cut (fragments), which the shell never runs as a command of its own, so a brace in them is
+    not read as an expansion; the cut as the shell cuts it reads the real words."""
     prog = os.path.basename(toks[i])
     rest = toks[i + 1:]
-    braced = brace_words(toks[:i + 1])
+    braced = brace_words(toks[:i + 1]) if braces else []
     if braced:                                                   # {git,push}, env {git,push}, sudo -u {root,git} push: the program and its words are the expansion's
         return ("a program word, or a word in front of it, that a brace expression builds (%s) stands for several words, which could be git push, ssh, gh or a "
                 "lead's verb, and is not available to an agent; write the words out" % braced[0])
@@ -986,7 +989,7 @@ def program_blocked(toks, i, depth):
     if prog == "rsync" and any(remote_operand(t) for t in rest if not t.startswith("-")):
         return "rsync to or from another host is not available to an agent"
     if prog == "git":
-        why = git_refusal(toks[:i], rest)
+        why = git_refusal(toks[:i], rest, braces)
         if why:
             return why
     if prog in ASSIGN_BUILTINS and PLACES_EXPORTED[0]:           # export GIT_DIR=...: every later git command of the shell would change that repository, which the guard reads per command only
@@ -996,27 +999,30 @@ def program_blocked(toks, i, depth):
                         "give the place to the command (-C, --git-dir, --work-tree)" % (name, prog))
     inner = shell_string(prog, rest, raw=True) if depth < 3 else None
     for text in as_programs(inner) if inner is not None else ():
-        why = blocked(text, depth + 1)
+        why = blocked(text, depth + 1, braces)
         if why:
             return why
     return None
 
 
-def blocked(command, depth=0):
-    seen = set()
+def blocked(command, depth=0, braces=True):
+    """The reason the command line publishes or reaches out (program_blocked of every command of every cut, and of what each hands a shell), or None. braces
+    False: the line is one that a fragment of a word handed on (fragments), whose braces are not read as expansions (program_blocked)."""
+    seen, frags = set(), fragments(command)
     for seg in segments(command):
         tick()
         if seg in seen:
             continue
         seen.add(seg)
         toks, i = parsed(seg)
-        why = (program_blocked(toks, i, depth) if i < len(toks) else None) or xargs_program_refusal(toks, i)
+        whole = braces and seg not in frags
+        why = (program_blocked(toks, i, depth, whole) if i < len(toks) else None) or xargs_program_refusal(toks, i)
         if why:
             return why
         for text, readable, _ in handed_strings(seg) + program_strings(command, seg) if depth < 3 else ():    # a command line an option, a wrapper or a variable hands a shell (split --filter, watch ...), and what a program text runs
             for t in with_assigned(text, line_assignments(command)) if readable else ():   # with the values the line gives its variables
                 for p in as_programs(t):
-                    why = blocked(p, depth + 1)
+                    why = blocked(p, depth + 1, whole)
                     if why:
                         return why
         readings = wrapper_readings(seg) if depth < 3 else []
@@ -1025,7 +1031,7 @@ def blocked(command, depth=0):
                     "could run git push, ssh or gh in a reading the guard does not follow and is not available to an agent; write the command with fewer "
                     "of them or in parts" % MAX_READINGS)
         for alt in readings:                                    # a wrapper's option the guard cannot read may take the next word: that reading
-            why = blocked(alt, depth + 1)                           # too, also when this one has no program (timeout -s '<' 5 git push: '<' read as a redirection takes 5)
+            why = blocked(alt, depth + 1, whole)                    # too, also when this one has no program (timeout -s '<' 5 git push: '<' read as a redirection takes 5)
             if why:
                 return why
     for _, ps in passes(command):
@@ -1393,7 +1399,7 @@ def substitutions(text, depth=0):
     return out
 
 
-Piece = collections.namedtuple("Piece", "text top chained piped")   # top: a plain cd here, if it is one, changes the directory of what follows if the command before it in its && chain ran (see pieces()); chained: it follows an &&; piped: it follows a | (its standard input is the output of the piece before it)
+Piece = collections.namedtuple("Piece", "text top chained piped frag", defaults=(False,))   # top: a plain cd here, if it is one, changes the directory of what follows if the command before it in its && chain ran (see pieces()); chained: it follows an &&; piped: it follows a | (its standard input is the output of the piece before it); frag: a fragment of a word (see pieces())
 SEQUENCE = ("", ";")                                         # separators after which a command runs whatever came before (a newline strips to "")
 KEYWORDS_OPEN, KEYWORDS_CLOSE = ("if", "while", "until", "for", "select", "case"), ("fi", "done", "esac")
 
@@ -1559,7 +1565,8 @@ def pieces(text, whole=False, top=True, cut=False):
     (whole). top is False for a piece a cd in which may not change the directory of what follows: one that comes after || | or & (not after &&: see
     walk), or before a | or & (a pipeline and a background job run in a subshell), one inside ( ), a substitution, if/while/for/case, braces or a function, one after a quote that
     is still open, a here-document or a comment, or one cut off from the rest of its command by a substitution (`cd $(x)/y`). cut: the line is cut as the shell
-    cuts it (shell_cut) instead, with the substitutions whole."""
+    cuts it (shell_cut) instead, with the substitutions whole. frag is True for a piece that starts or ends inside a quote or next to an escaped separator
+    (piece_end): the plain cut made it out of a word, and the shell never runs it as a command of its own (fragments)."""
     body, marks = (text, []) if whole or cut else subst_cut(text)
     parts = shell_cut(text)[0] if cut else (NOCLOBBER_SEPARATOR if ">|" in text else SEPARATOR).split(body)
     ends, pos = [], 0                                        # where each part ends, to find the separator a substitution's `;` is in
@@ -1572,6 +1579,7 @@ def pieces(text, whole=False, top=True, cut=False):
             j += 2
         counted.setdefault(j, [0, 0])[0 if kind > 0 else 1] += 1
     out, depth, quote, heredoc, comment, piped = [], 0, "", False, False, False
+    held = ("", False)                                       # what piece_end says of the piece before: the quote open after it, whether it ends in an escaped separator
     for k in range(0, len(parts), 2):
         tick()
         piece = parts[k]
@@ -1584,9 +1592,11 @@ def pieces(text, whole=False, top=True, cut=False):
         depth = max(0, depth + opens - closes)
         top_level = (top and depth == 0 and not quote and not heredoc and not comment and before.strip() in SEQUENCE + ("&&",) and after.strip() not in ("|", "&")
                      and not ahead and not opens and not closes)
+        ends = piece_end(piece, held[0])
         if piece.strip():
-            out.append(Piece(piece.strip(), top_level, before.strip() == "&&", piped))
+            out.append(Piece(piece.strip(), top_level, before.strip() == "&&", piped, bool(held[0] or held[1] or ends[0] or ends[1])))
             piped = False
+        held = ends
         words = piece.split()
         first = words[0] if words else ""
         depth = max(0, depth + piece.count("(") - piece.count(")") + (first in KEYWORDS_OPEN) - (first in KEYWORDS_CLOSE) + words.count("{") - words.count("}"))
@@ -1597,6 +1607,18 @@ def pieces(text, whole=False, top=True, cut=False):
 
 
 FIND_EXEC = re.compile(r"-(?:exec|execdir|ok|okdir)\s")
+
+
+@functools.lru_cache(maxsize=64)
+def fragments(command):
+    """The texts that every cut of the command (passes) has only as fragments of a word (Piece.frag): `jq '.[] | {name,id}' f` is cut into `jq '.[]` and
+    `{name,id}' f`, pieces the shell never runs as commands. A check that reads a word as the shell would expand it (brace_words) skips them: the cut as
+    the shell cuts it has the whole command (shell_cut). A text that any cut has whole is no fragment."""
+    frag, whole = set(), set()
+    for _, ps in passes(command):
+        for p in ps:
+            (frag if p.frag else whole).add(p.text)
+    return frozenset(frag - whole)
 
 
 def find_commands(text):
@@ -5593,7 +5615,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
         return "qargi project set with a command substitution in its arguments takes a path the guard cannot read, which could be a models answer, and is not available to an agent"
     if word_then_subst(AUDIT_SUBST, joined):
         return "qargi skill accept (packs_audit.py with a command substitution in its arguments could be `store`) changes a skill and is not available to an agent"
-    seen, unread_text = set(), None                      # the (text, directory) pairs judged; the refusal of a program text the guard cannot read (program_strings),
+    seen, unread_text, frags = set(), None, fragments(command)     # the (text, directory) pairs judged; the refusal of a program text the guard cannot read (program_strings),
                                                          # given when nothing else in the line is refused (a lead verb the line holds is the better reason)
     assigned = join_assignments(outer, line_assignments(command))     # the variables the line sets (and the line that handed it this text)
     for n, ps, seg, dirs in walk(command, here, assigned):
@@ -5622,7 +5644,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     return why
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
                 why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
-                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i)) if verbs else None
+                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i), braces=seg not in frags) if verbs else None
                 if why:
                     return why
                 inner = shell_string(prog, rest) if depth < 3 else None
@@ -7830,19 +7852,19 @@ def xargs_replace_of(toks, i):
     return reps[0]
 
 
-def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None):
+def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None, braces=True):
     """The reason a qargi command (or the script behind it, run directly) is a verb that changes a skill, or None. via_xargs: xargs
     stands before the program, so its arguments come from standard input, where --write could be. here: the directory the command runs
     in, and exe: the word that names the program, for the scripts that are only the tool's own (OWN_ONLY). The words are read twice: as they are
     (a quoted '>' that reads as a redirection is an argument) and without the redirections (the shell takes them out, so a redirection written after
-    the program or the area word hides no verb); the command is refused when either reading is a refused one."""
-    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops, xargs_rep)
+    the program or the area word hides no verb); the command is refused when either reading is a refused one. braces: as program_blocked takes it."""
+    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops, xargs_rep, braces)
     if not why and any(is_redirection(t) and not quoted_string(t) for t in rest):
-        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops, xargs_rep)
+        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops, xargs_rep, braces)
     return coded(why, "member-lead-verb") if why else None
 
 
-def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=True, xargs_rep=None):
+def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=True, xargs_rep=None, braces=True):
     """skill_verb for one reading of the words: strip True reads the words that name the area and the verb without the redirections and their targets. quoted_ops
     False says no operator of the segment is quoted or escaped (quoted_operator), so the options that open a verb to outside hosts or to the archive (--online,
     --archive-unmanaged, a word the guard cannot read) are looked for in the words the script receives, without the redirections and their files. xargs_rep: the
@@ -7858,7 +7880,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if prog not in SCRIPTS and at is None:               # also a script a shell runs, or sources into itself (`. install.sh` runs it as `sh install.sh` does)
         for k in scripts_of(prog, cut):                  # past the interpreter's options and their values (python3 -X dev, bash -o errexit); each word that may be it
             tick()
-            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip, quoted_ops, xargs_rep)
+            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip, quoted_ops, xargs_rep, braces)
             if why:
                 return why
         return None
@@ -8093,7 +8115,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
                          "report in your task output that the upstream line needs looking at"
                          % (verb or "(no verb)", "fetches into the lead's repository, which changes the remote-tracking refs that qargi local verify compares" if verb == "status"
                             else "fast-forwards the branch that carries the upstream line (and journals the move), from a plan and a token,"))
-    if brace_words(words[:2]):
+    if braces and brace_words(words[:2]):
         return ("qargi %s %s: an area or a verb that a brace expression builds stands for several words (it could be any of the lead's verbs) and is not available "
                 "to an agent; write the words out" % (area, verb))
     if (name == "qargi" and builds_word(area)) or (area in BUILT_VERB_AREAS and builds_word(verb)):

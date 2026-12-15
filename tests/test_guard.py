@@ -293,6 +293,25 @@ class Guard(HookCase):
             r = self.guard(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
+    def test_a_brace_in_a_fragment_of_a_quoted_string_is_no_brace_word(self):
+        """The plain cut splits a quoted string at a ; or | in it, and the piece after it (`{name,id}' f.json`) read with its quotes off put a brace of the
+        string in the program's place: everyday commands were refused as a brace expression. Such a piece is a fragment of a word (fragments), which the shell
+        never runs as a command; the brace check reads the words of the shell's cut, which has the whole command."""
+        for c in ("python3 -c 'import json; print(json.dumps({\"a\":1,\"b\":2}))'", "python3 -c 'n=1000; print(f\"{n:,}\")'",
+                  "node -e 'const a=1,b=2; console.log({a,b})'", "jq '.[] | {name,id}' f.json", "grep -E '(foo|bar){1,2}' f",
+                  "sed -e 's/a/b/; s/x\\{1,3\\}/y/' f", "node -e 'let x=1; console.log({a,b}); x++'", "awk '{print $1; print {a,b}}' f"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for c in ("env 'X=a;b' {git,push} origin HEAD", "echo 'a;b'; {git,push} origin HEAD", "echo 'a;b' | git {push,origin,HEAD}",
+                  "sh -c 'x; git {push,origin,HEAD}; y'", "env 'X=a;b' git {push,origin,HEAD}"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("brace expression", r.stderr, c)
+        m = self.J.m
+        self.assertEqual(m.fragments("jq '.[] | {name,id}' f.json"), frozenset({"jq '.[]", "{name,id}' f.json"}))
+        self.assertEqual(m.fragments("echo a\\; {b,c}; ls"), frozenset({"echo a\\", "{b,c}"}))
+        self.assertEqual(m.fragments("echo 'a'; {git,push}"), frozenset())
+
     def test_input_that_is_empty_or_no_json_is_refused_and_names_the_cause(self):
         """The hook is run on a tool call and every protocol it supports sends JSON: empty or cut-off input is a call the guard cannot read, so it refuses
         (exit status 2 and one line on standard error for the Claude Code protocol), whatever the call would have been."""
