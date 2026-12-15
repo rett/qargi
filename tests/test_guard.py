@@ -280,6 +280,19 @@ class Guard(HookCase):
         self.assertEqual(m.shell_cut("cat <<'E' >f\na; b\nE\nls")[0], ("cat <<'E' >f", "\n", "ls"))
         self.assertEqual(m.shell_cut("echo \"$(a ')' ; b)\" `c; d` 2>&1 >| f")[1], ("a ')' ; b", "c; d"))
 
+    def test_a_brace_word_in_the_program_or_subcommand_place_is_unreadable(self):
+        """bash expands a brace expression into several words before the program runs: one in the program's place or in front of it, or in git's subcommand
+        or global options, stands for words the guard cannot read (`git {push,origin,HEAD}` is git push origin HEAD)."""
+        for c in ("git {push,origin,HEAD}", "git {push,} origin HEAD", "git {pu,}sh origin HEAD", "git {p..q}ush", "git -C {.,push} origin HEAD", "git {-C,.} push",
+                  "{git,push,origin,HEAD}", "{git,push}", "env {git,push} origin HEAD", "sudo -u {root,git} push origin HEAD"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("brace expression", r.stderr, c)
+        for c in ("git status", "git log --format='{a,b}'", "echo {a,b}", "ls {a,b}.txt", "git show stash@{0}", "git {fd}>f status", "git commit -m '{x,y}'",
+                  "X={a,b} git status"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_input_that_is_empty_or_no_json_is_refused_and_names_the_cause(self):
         """The hook is run on a tool call and every protocol it supports sends JSON: empty or cut-off input is a call the guard cannot read, so it refuses
         (exit status 2 and one line on standard error for the Claude Code protocol), whatever the call would have been."""
@@ -969,6 +982,18 @@ class Skills(HookCase):
         for command in ("env 'X=a;b' qargi skill list", "env 'X=a;b' ls"):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_a_brace_word_in_the_area_or_verb_is_unreadable(self):
+        """A brace expression in the area or the verb of qargi (or of a script behind it) stands for several words: `qargi {lead,state,export}` is qargi lead
+        state export."""
+        for command in ("qargi {lead,state,export} --project app", "qargi lead {state,export} --project app", "qargi {skill,accept} p x",
+                        "bash lib/packs.sh {skill,accept} NAME", "{qargi,lead,state,export}"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("brace expression", r.stderr)
+        r = self.bash("qargi skill list")
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_xargs_cannot_supply_a_verb_in_any_area(self):
         spec = importlib.util.spec_from_file_location("commands_for_xargs", os.path.join(LIBDIR, "commands.py"))

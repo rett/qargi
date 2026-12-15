@@ -810,6 +810,15 @@ def git_global(rest, redirs=False):
     return opts, k
 
 
+BRACE_WORD = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")    # a brace expression bash expands into several words ({push,x}, {a..c}); {} and {x} stay one word
+
+
+def brace_words(words):
+    """The words that bash may expand into several by a brace expression (BRACE_WORD), past the assignments (bash expands none in an assignment in front of
+    a command). The words carry no quotes, so a quoted brace counts too (fail closed)."""
+    return [w for w in words if BRACE_WORD.search(w) and not assignment(w)]
+
+
 def builds_word(w):
     """True when a variable or a substitution takes part in the word, so the guard cannot read what it stands for."""
     return "$" in w or "`" in w
@@ -861,6 +870,10 @@ def git_words_refusal(pre, rest, redirs):
         why = git_xargs_refusal(pre, rest[:k], sub, args)
         if why:
             return why
+    braced = brace_words(rest[:k + 1])
+    if braced:
+        return ("a git subcommand or global option that a brace expression builds (%s) stands for several words, which could make push the subcommand, and is "
+                "not available to an agent; write the words out" % braced[0])
     if builds_word(sub):
         return "a git subcommand that a variable or a substitution builds (%s) could be a push or any other verb and is not available to an agent" % sub
     if sub == "config":
@@ -948,6 +961,10 @@ def program_blocked(toks, i, depth):
     """The reason the program toks[i] of a segment's words publishes or reaches out (gh, ssh, git push, rsync to a host, a shell string that does), or None."""
     prog = os.path.basename(toks[i])
     rest = toks[i + 1:]
+    braced = brace_words(toks[:i + 1])
+    if braced:                                                   # {git,push}, env {git,push}, sudo -u {root,git} push: the program and its words are the expansion's
+        return ("a program word, or a word in front of it, that a brace expression builds (%s) stands for several words, which could be git push, ssh, gh or a "
+                "lead's verb, and is not available to an agent; write the words out" % braced[0])
     if prog in ("gh", "ssh", "scp", "sftp"):
         return "%s is not available to an agent" % prog
     if prog in GIT_PUSH_PROGRAMS or prog in ("svn", "git-svn") and "dcommit" in rest or prog in ("git-p4", "git-p4.py") and "submit" in rest:
@@ -1303,7 +1320,7 @@ def _cmd_tokens(seg):
         toks = toks[1:]
     if toks:
         toks[0] = toks[0].lstrip("(")
-        if not FD_REDIR_WORD.match(toks[0]):                 # {fd}>f is a redirection: a { opens a group only as a word of its own
+        if not FD_REDIR_WORD.match(toks[0]) and not BRACE_WORD.match(toks[0]):   # {fd}>f is a redirection and {git,push} a brace expression: a { opens a group only as a word of its own
             toks[0] = toks[0].lstrip("{")
         if not toks[0]:
             toks.pop(0)
@@ -7944,6 +7961,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
                          "report in your task output that the upstream line needs looking at"
                          % (verb or "(no verb)", "fetches into the lead's repository, which changes the remote-tracking refs that qargi local verify compares" if verb == "status"
                             else "fast-forwards the branch that carries the upstream line (and journals the move), from a plan and a token,"))
+    if brace_words(words[:2]):
+        return ("qargi %s %s: an area or a verb that a brace expression builds stands for several words (it could be any of the lead's verbs) and is not available "
+                "to an agent; write the words out" % (area, verb))
     if (name == "qargi" and builds_word(area)) or (area in BUILT_VERB_AREAS and builds_word(verb)):
         return "qargi %s %s: a verb that a variable or a substitution builds (it could be any of the verbs that change a skill or the marshal) is not available to an agent" % (area, verb)
     if area == "research" or (area == "discover" and verb == "research"):
