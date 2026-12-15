@@ -7621,11 +7621,17 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if name == "review.sh":                              # qargi review VERB runs lib/review.sh VERB: apply, save and widen are the lead's, check is open
         words = ["review"] + words
     area, verb = (words + ["", ""])[:2]
-    if area == "lead" and not verb and via_xargs:
-        # through xargs with no verb on the line (qargi lead, bash lib/lead.sh) the verb comes from the standard input, so it could be state
-        return OwnReason("qargi lead through xargs takes its verb from the input, which could be state export or import (the lead's: they write the lead's state, "
-                         "its records and its trust); name the verb on the line (qargi lead move-check only reads and is allowed); report in your task output "
-                         "what you need moved")
+    if via_xargs and name in ("qargi", "jsonplan.py") and (not area or xargs_rep == "" or (xargs_rep and xargs_rep in area)):
+        # through xargs with no area on the line (`echo lead state import x | xargs qargi`), or with a replacement string that may stand in it, the area
+        # and its verb come from the standard input, where any verb of the lead could be
+        return OwnReason("qargi through xargs with no area written out, or with a replacement string (-I, -i, --replace) that may stand in it, takes its area "
+                         "and verb from the input, where any of the lead's verbs could be; write the area and the verb out on the line")
+    if area == "lead" and via_xargs and (not verb or xargs_rep == "" or (xargs_rep and xargs_rep in verb)):
+        # through xargs with no verb on the line (qargi lead, bash lib/lead.sh), or with a replacement string that may stand in it (-I, -i, --replace;
+        # one the guard cannot read too), the verb comes from the standard input, so it could be state
+        return OwnReason("qargi lead through xargs with no verb written out, or with a replacement string (-I, -i, --replace) that may stand in it, takes its "
+                         "verb from the input, which could be state export or import (the lead's: they write the lead's state, its records and its trust); "
+                         "name the verb on the line (qargi lead move-check only reads and is allowed); report in your task output what you need moved")
     if area == "lead" and verb == "state":
         # export writes the lead's state, its records and its handoff note into a bundle, which a member never holds; import takes a bundle into the lead's
         # configuration, state and repository, from a plan, a token and the owner's words

@@ -1939,35 +1939,62 @@ class Import:
         """Removes the locks (and the directories) of a ledger directory this seat holds with locks only, which ledger_held counts as no ledger and
         the rename of the staged ledger needs gone; anything else there is a conflict (a ledger that appeared meanwhile). Each lock is taken first,
         an exclusive flock that does not wait (the gate holds append.lock and a key directory's lock while it runs, and a reader holds a shared
-        one): a lock held by another is a conflict, and nothing is removed until every lock is held here."""
-        held = []
+        one): a lock held by another is a conflict, and nothing is removed until every lock is held here. Only a path whose descriptor is held
+        here, and that is still the file held (its device and inode), is unlinked, and only a directory seen while the locks were taken is
+        removed: a file or a directory that appeared after (a gate run that made its key directory's lock meanwhile, say) is a conflict and is
+        left as it is. A gate run that opened a lock before it was unlinked sees, after its flock, that the path is no longer its file and opens
+        it again (lib/check_record.py)."""
+        held, seen = {}, set()
         try:
-            for d, _, names in os.walk(target, followlinks=False):
+            for d, dirs, names in os.walk(target, followlinks=False):
+                seen.update(os.path.normpath(os.path.join(d, n)) for n in dirs)
                 for n in names:
-                    p = os.path.join(d, n)
+                    p = os.path.normpath(os.path.join(d, n))
                     if n not in LEDGER_LOCKS:
                         self.conflict(target)
                     try:
                         fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
                     except OSError:
                         self.conflict(target)
-                    held.append(fd)
+                    held[p] = fd
                     if not stat.S_ISREG(os.fstat(fd).st_mode):
                         self.conflict(target)
                     try:
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except OSError:
                         self.conflict(p)
-            for d, dirs, names in os.walk(target, topdown=False, followlinks=False):
+
+            def same(p):
+                fd = held.get(p)
+                try:
+                    st, have = os.lstat(p), os.fstat(fd) if fd is not None else None
+                except OSError:
+                    return False
+                return have is not None and (st.st_dev, st.st_ino) == (have.st_dev, have.st_ino)
+            plan = []
+            for d, dirs, names in os.walk(target, topdown=False, followlinks=False):     # nothing is removed before all of it is what was locked
                 for n in names:
-                    os.unlink(os.path.join(d, n))
+                    p = os.path.normpath(os.path.join(d, n))
+                    if not same(p):
+                        self.conflict(p)
+                    plan.append((p, False))
                 for n in dirs:
+                    p = os.path.normpath(os.path.join(d, n))
+                    if p not in seen:
+                        self.conflict(p)
+                    plan.append((p, True))
+            for p, is_dir in plan:
+                if is_dir:
                     try:
-                        os.rmdir(os.path.join(d, n))
+                        os.rmdir(p)
                     except OSError:
-                        self.conflict(target)
+                        self.conflict(p)
+                elif not same(p):
+                    self.conflict(p)
+                else:
+                    os.unlink(p)
         finally:
-            for fd in held:
+            for fd in held.values():
                 os.close(fd)
 
     def ledger_trusted_base(self, base):
@@ -2765,6 +2792,66 @@ def repo_losses(repo, url, lost):
                          "next": "push it, or delete it: a bundle carries only branches and pending release refs"})
 
 
+REQUEST_RECORD_MAX = 1 << 20
+
+
+def request_record(path):
+    """(the JSON object of a record, None when it is absent; why it cannot be read): a link, a special file, one too large or not JSON is unread."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None, None
+    except OSError as e:
+        return None, "%s: %s" % (os.path.basename(path), e.strerror or "cannot be opened")
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, "%s is not a regular file" % os.path.basename(path)
+        data = os.read(fd, REQUEST_RECORD_MAX + 1)
+    finally:
+        os.close(fd)
+    if len(data) > REQUEST_RECORD_MAX:
+        return None, "%s is larger than %d bytes" % (os.path.basename(path), REQUEST_RECORD_MAX)
+    try:
+        rec = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None, "%s is not JSON" % os.path.basename(path)
+    return (rec, None) if isinstance(rec, dict) else (None, "%s is not a JSON object" % os.path.basename(path))
+
+
+def request_open(state, project, version, kind):
+    """(open, closed or unread; " --hotfix" for the tag request of a hotfix's finish, else ""; why unread) of the request for the owner's signature
+    in STATE/sign-requests/PROJECT-VERSION-KIND. Open only while the record that the verb taking the signature in reads holds it unused and
+    unexpired: for the tag, .request of the finish's record (release or hotfix), state prepared, kind release-tag; for the release files,
+    STATE/release/PROJECT-VERSION.sign-request.json. A request with no record, used (used_at) or expired is one no verb takes in: closed."""
+    now = iso()
+    if kind == "files":
+        rec, why = request_record(os.path.join(state, "release", "%s-%s.sign-request.json" % (project, version)))
+        if why:
+            return "unread", "", why
+        if rec is None or rec.get("used_at"):
+            return "closed", "", None
+        exp = rec.get("expires")
+        return ("open" if not isinstance(exp, str) or exp > now else "closed"), "", None
+    out, whys = ("closed", ""), []
+    for k in ("release", "hotfix"):
+        rec, why = request_record(os.path.join(state, "finish-intent", "%s-%s-%s.json" % (project, k, version)))
+        if why:
+            whys.append(why)
+            continue
+        req = rec.get("request") if rec else None
+        if not isinstance(req, dict) or req.get("kind") != "release-tag" or rec.get("state") != "prepared" or req.get("used_at"):
+            continue
+        exp = req.get("expires")
+        if not isinstance(exp, str) or exp > now:
+            out = ("open", " --hotfix" if k == "hotfix" else "")
+    if out[0] == "open" or not whys:
+        return out[0], out[1], None
+    return "unread", "", "; ".join(whys)
+
+
+RELEASE_VERSION = r"([0-9]+\.[0-9]+\.[0-9]+)"   # the versions qargi release takes (lib/release.sh): the project's name is split off exactly
+
+
 def move_check(a):
     """{project, ok, lost: [{kind, what, next}], left_out: [{what, why}]}: what a move of the lead would lose now, and what a bundle leaves out."""
     L = load_lib("lead_usage")
@@ -2782,7 +2869,7 @@ def move_check(a):
         lost.append({"kind": "suite", "what": "the whole suite is running (%s, pid %d)" % (clean(what), pid), "next": "wait for it to end"})
     d = os.path.join(a.state, "finish-intent")
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        m = re.fullmatch(r"%s-(release|hotfix)-(.+)\.json" % re.escape(a.project), n)
+        m = re.fullmatch(r"%s-(release|hotfix)-%s\.json" % (re.escape(a.project), RELEASE_VERSION), n)
         if not m:
             continue
         try:
@@ -2795,11 +2882,18 @@ def move_check(a):
                          "next": "finish it first: qargi release finish %s%s" % (clean(m.group(2)), " --hotfix" if m.group(1) == "hotfix" else "")})
     d = os.path.join(a.state, "sign-requests")
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        m = re.fullmatch(r"%s-(.+)-(tag|files)" % re.escape(a.project), n)
+        m = re.fullmatch(r"%s-%s-(tag|files)" % (re.escape(a.project), RELEASE_VERSION), n)
         if not m or not os.path.isdir(os.path.join(d, n)):
             continue
         ver = clean(m.group(1))
-        hotfix = " --hotfix" if os.path.lexists(os.path.join(a.state, "finish-intent", "%s-hotfix-%s.json" % (a.project, m.group(1)))) else ""
+        state, hotfix, why = request_open(a.state, a.project, m.group(1), m.group(2))
+        if state == "closed":
+            continue
+        if state == "unread":
+            lost.append({"kind": "release", "what": "not checked: the record of the request for the owner's signature in state/sign-requests/%s cannot be read (%s), "
+                                                    "so whether it is open is unknown" % (clean(n), why),
+                         "next": "read the record (qargi release status %s%s says what it holds), or remove the request's directory when it is used" % (ver, hotfix)})
+            continue
         if m.group(2) == "tag":
             lost.append({"kind": "release", "what": "the request for the owner's signature of the tag of %s is open (state/sign-requests/%s): its signature is taken in on "
                                                     "this seat only" % (ver, clean(n)),
@@ -2810,7 +2904,7 @@ def move_check(a):
                          "next": "take the signature in first: qargi release sign %s --signature FILE" % ver})
     d = os.path.join(a.state, "release")
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        m = re.fullmatch(r"%s-(.+)\.cut\.json" % re.escape(a.project), n)
+        m = re.fullmatch(r"%s-%s\.cut\.json" % (re.escape(a.project), RELEASE_VERSION), n)
         if not m:
             continue
         try:

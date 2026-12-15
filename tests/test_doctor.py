@@ -1448,8 +1448,9 @@ class Managed(unittest.TestCase):
             return (None, "", "git not found") if argv[0] == "git" else real(argv, *a, **k)
         with mock.patch.object(D, "run", no_git):
             bad, checks, _ = self.failing()
-        self.assertEqual(bad, ["push-credentials"])
+        self.assertEqual(bad, ["broker-key-agent", "push-credentials", "trusted-signing-keys"], "the trust sets of the commits are unknown too")
         self.assertIn("not checked: git's configuration cannot be asked", checks["push-credentials"]["detail"])
+        self.assertIn("not checked: the branches of the repository %s cannot be listed" % self.repo, checks["trusted-signing-keys"]["detail"])
 
     def test_the_authority_store_and_the_credentials_directory_fail_when_they_can_be_reached(self):
         os.makedirs(self.q + "-authority")
@@ -1500,6 +1501,77 @@ class Managed(unittest.TestCase):
                 self.assertIn("%s can be read" % path, checks["owner-keys"]["detail"])
                 os.remove(path)
         self.assertEqual(self.failing()[0], [])
+
+    def test_a_link_to_a_directory_or_a_directory_that_cannot_be_listed_is_not_checked(self):
+        """N3: a link to a directory below the ssh directory is not followed and a directory that cannot be listed is not read: either would hide
+        a key, so owner-keys (and trusted-signing-keys, which compares the same files) fails with "not checked:", never ok on nothing."""
+        ssh = os.path.join(self.home, ".ssh")
+        elsewhere = os.path.join(self.t, "elsewhere")
+        os.makedirs(ssh)
+        os.makedirs(elsewhere)
+        os.symlink(elsewhere, os.path.join(ssh, "more"))
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["owner-keys", "trusted-signing-keys"])
+        for fid in bad:
+            self.assertIn("not checked: %s is a link to a directory, which this check does not follow" % os.path.join(ssh, "more"), checks[fid]["detail"])
+        os.remove(os.path.join(ssh, "more"))
+        self.assertEqual(self.failing()[0], [])
+        os.makedirs(os.path.join(ssh, "sub"))
+        for d in (os.path.join(ssh, "sub"), ssh):
+            os.chmod(d, 0o300)
+            if os.access(d, os.R_OK):                       # root lists anything: the check is the access
+                os.chmod(d, 0o700)
+                continue
+            bad, checks, _ = self.failing()
+            os.chmod(d, 0o700)
+            self.assertEqual(bad, ["owner-keys", "trusted-signing-keys"], d)
+            self.assertIn("not checked: %s cannot be listed" % d, checks["owner-keys"]["detail"])
+        self.assertEqual(self.failing()[0], [])
+
+    def test_a_key_the_ssh_configuration_names_outside_the_ssh_directory_fails_owner_keys(self):
+        """N3: IdentityFile of ~/.ssh/config, and of a file it includes, names keys anywhere: a readable one outside the ssh directory fails
+        owner-keys (its public half is compared like any other). An argument that cannot be resolved here (a token of the host, a relative path)
+        or a configuration that cannot be read is not checked."""
+        ssh = os.path.join(self.home, ".ssh")
+        os.makedirs(ssh)
+        key = os.path.join(self.t, "keys/work_ed25519")
+        self.keypair(key)
+        extra = os.path.join(self.home, ".config/ssh/extra")
+        os.makedirs(os.path.dirname(extra))
+        cfg = os.path.join(ssh, "config")
+        with open(cfg, "w") as f:
+            f.write("Host *\n  IdentityFile none\n  IdentityFile %s.pub\n" % key)
+        self.assertEqual(self.failing()[0], [], "a public half and none name no key")
+        for line in ("  IdentityFile %s" % key, '  IdentityFile="%s"' % key, "  identityfile %s" % key.replace(self.t, "${QARGI_TEST_TOP}")):
+            with self.subTest(line=line):
+                os.environ["QARGI_TEST_TOP"] = self.t
+                with open(cfg, "w") as f:
+                    f.write("Host git.example.org\n%s\n" % line)
+                bad, checks, _ = self.failing()
+                self.assertEqual(bad, ["owner-keys"])
+                self.assertEqual(checks["owner-keys"]["detail"], "%s can be read" % key)
+        with open(cfg, "w") as f:
+            f.write("Include ~/.config/ssh/extra\n")
+        with open(extra, "w") as f:
+            f.write("Host *\n\tIdentityFile %d/../" + os.path.relpath(key, os.path.dirname(self.home)) + "\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["owner-keys"])
+        self.assertIn("%s can be read" % os.path.normpath(key), checks["owner-keys"]["detail"])
+        for arg, why in (("~/keys/%h", "the token %h depends on the host or the connection"), ("keys/work", "a relative path depends on the directory ssh runs in"),
+                         ("${QARGI_TEST_UNSET}/k", "the variable ${QARGI_TEST_UNSET} is not set here")):
+            with self.subTest(arg=arg):
+                with open(extra, "w") as f:
+                    f.write("IdentityFile %s\n" % arg)
+                bad, checks, _ = self.failing()
+                self.assertEqual(bad, ["owner-keys", "trusted-signing-keys"])
+                self.assertIn("not checked: IdentityFile %s of the ssh configuration %s cannot be resolved here (%s)" % (arg, extra, why), checks["owner-keys"]["detail"])
+        os.remove(extra)
+        self.assertEqual(self.failing()[0], [], "an Include that names no file includes nothing")
+        os.chmod(cfg, 0)
+        if not os.access(cfg, os.R_OK):
+            bad, checks, _ = self.failing()
+            self.assertEqual(bad, ["owner-keys", "trusted-signing-keys"])
+            self.assertIn("not checked: the ssh configuration %s cannot be read" % cfg, checks["owner-keys"]["detail"])
 
     def test_a_security_key_device_fails(self):
         dev = os.path.join(self.sys, "dev")
@@ -1645,6 +1717,130 @@ class Managed(unittest.TestCase):
                     subprocess.run(["git", "-C", self.repo, "config", "--add", k, v], check=True)
         self.assertEqual(self.failing()[0], [])
 
+    def test_a_value_of_git_configuration_that_is_no_utf8_is_read_and_never_a_traceback(self):
+        """N8: git's output is decoded with surrogateescape: a byte that is no UTF-8 in a value or in a remote's name is read (the credential in
+        it found, the name shown as *), never a UnicodeDecodeError; git is asked in the C locale, where the pattern's . matches such a byte too."""
+        secret = b"s" + b"4" * 6 + b"\xff"
+        cfg = os.path.join(self.repo, ".git", "config")
+        with open(cfg, "rb") as f:
+            before = f.read()
+        for name, said in ((b"origin", "a credential in remote.origin.url"), (b"or\xffigin", "a credential in remote.*.url")):
+            with self.subTest(name=name):
+                with open(cfg, "wb") as f:
+                    f.write(before + b'[remote "' + name + b'"]\n\turl = https://user:' + secret + b"@git.example.org/example/demo.git\n")
+                bad, checks, text = self.failing()
+                self.assertEqual(bad, ["push-credentials"])
+                self.assertIn(said, checks["push-credentials"]["detail"])
+                self.assertNotIn("Traceback", text)
+
+    def test_push_credentials_is_not_checked_when_git_does_not_read_the_repository(self):
+        """N2, N8: git skips the configuration of a repository it does not read (another owner without safe.directory), so git config would
+        find nothing in it: the repository must be one git reads here (git rev-parse --git-dir exits 0), else push-credentials is not checked and
+        says why; and an exit of git config other than 0 or 1 is said as it is, never as "git does not run"."""
+        real = D.run
+
+        def dubious(argv, *a, **k):
+            if argv[:2] == ["git", "rev-parse"]:
+                return 128, "", "fatal: detected dubious ownership in repository at '%s'\n" % self.repo
+            return real(argv, *a, **k)
+        with mock.patch.object(D, "run", dubious):
+            bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn("not checked: git's configuration cannot be asked: git does not read the repository %s (git rev-parse exited 128: fatal: "
+                      "detected dubious ownership" % self.repo, checks["push-credentials"]["detail"])
+        self.assertIn("safe.directory", checks["push-credentials"]["detail"])
+
+        def broken(argv, *a, **k):
+            return (3, "", "error: bad config\n") if argv[:2] == ["git", "config"] else real(argv, *a, **k)
+        with mock.patch.object(D, "run", broken):
+            bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["push-credentials"])
+        self.assertIn("not checked: git's configuration cannot be asked: git config exited 3 (error: bad config)", checks["push-credentials"]["detail"])
+        self.assertNotIn("does not run", checks["push-credentials"]["detail"])
+        # for real: a configuration git cannot parse, and a repository that is no longer one; the trust sets of its commits are then unknown too
+        cfg = os.path.join(self.repo, ".git", "config")
+        with open(cfg, "a") as f:
+            f.write("[not a section\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["broker-key-agent", "push-credentials", "trusted-signing-keys"])
+        self.assertIn("git does not read the repository %s" % self.repo, checks["push-credentials"]["detail"])
+        shutil.rmtree(os.path.join(self.repo, ".git"))
+        os.environ["GIT_CEILING_DIRECTORIES"] = self.t
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["broker-key-agent", "push-credentials", "trusted-signing-keys"])
+        self.assertIn("git does not read the repository %s" % self.repo, checks["push-credentials"]["detail"])
+
+    def test_a_cookie_file_a_client_key_or_a_proxy_credential_fails_push_credentials(self):
+        """N7: git's configuration carries a credential in a cookie file (http.cookiefile), a client key or certificate (http.sslkey,
+        http.sslcert) and the user information of a proxy (http.proxy, http.*.proxy, remote.*.proxy, with a scheme or without); a proxy with no
+        user information is none. Every secret here is built, so that no literal of one is in the source."""
+        secret = "s" + "5" * 6 + "q"
+        host = "git.example.org"
+        per = "https://" + host + "/"
+        cases = (("http.cookieFile", "/x/cookies", "git's configuration sets http.cookiefile"),
+                 ("http." + per + ".sslKey", "/x/client", "git's configuration sets http.*.sslkey"),
+                 ("http.sslCert", "/x/client.crt", "git's configuration sets http.sslcert"),
+                 ("http.proxy", "http://user:" + secret + "@proxy.example.org:3128", "a credential in http.proxy"),
+                 ("http." + per + ".proxy", "user:" + secret + "@proxy.example.org:3128", "a credential in http.*.proxy"),
+                 ("remote.origin.proxy", "socks5://" + secret + "@proxy.example.org", "a credential in remote.origin.proxy"))
+        cfg = os.path.join(self.repo, ".git", "config")
+        with open(cfg) as f:
+            before = f.read()
+        for key, value, said in cases:
+            with self.subTest(key=key):
+                subprocess.run(["git", "-C", self.repo, "config", "--add", key, value], check=True)
+                bad, checks, text = self.failing()
+                self.assertEqual(bad, ["push-credentials"])
+                self.assertIn(said, checks["push-credentials"]["detail"])
+                self.assertNotIn(secret, text)
+                with open(cfg, "w") as f:
+                    f.write(before)
+        for key in ("http.proxy", "remote.origin.proxy"):
+            subprocess.run(["git", "-C", self.repo, "config", key, "http://proxy.example.org:3128"], check=True)
+        self.assertEqual(self.failing()[0], [], "a proxy with no user information holds no credential")
+
+    def test_the_socket_of_git_credential_cache_fails_push_credentials(self):
+        """N7: git credential-cache answers on a socket, below the cache directory or ~/.git-credential-cache: one that accepts fails."""
+        for rel in (".cache/git/credential/socket", ".git-credential-cache/socket"):
+            with self.subTest(rel=rel):
+                sock = os.path.join(self.home, rel)
+                if len(sock) > 100:
+                    self.skipTest("the scratch path is too long for a socket")
+                os.makedirs(os.path.dirname(sock), exist_ok=True)
+                agent = FakeAgent(sock, [])
+                bad, checks, _ = self.failing()
+                agent.close()
+                os.remove(sock)
+                self.assertEqual(bad, ["push-credentials"])
+                self.assertIn(sock + " accepts a connection", checks["push-credentials"]["detail"])
+        self.assertEqual(self.failing()[0], [])
+
+    def test_the_gpg_agent_of_another_home_fails_agent_sockets(self):
+        """N7: the gpg agent of a home other than ~/.gnupg has its sockets in gnupg/d.HASH/ of the user's run directory: each is an agent socket, and its ssh
+        socket is asked for its keys."""
+        d = os.path.join(self.sys, "run", "user", "1000", "gnupg", "d.k4x8yz")
+        os.makedirs(d)
+        for name in ("S.gpg-agent", "S.gpg-agent.extra", "S.gpg-agent.ssh"):
+            with self.subTest(name=name):
+                sock = os.path.join(d, name)
+                if len(sock) > 100:
+                    self.skipTest("the scratch path is too long for a socket")
+                agent = FakeAgent(sock, [])
+                bad, checks, _ = self.failing()
+                agent.close()
+                os.remove(sock)
+                self.assertEqual(bad, ["agent-sockets"])
+                self.assertIn(sock + " accepts a connection", checks["agent-sockets"]["detail"])
+        line = self.keypair(os.path.join(self.t, "k", "owner"))
+        with open(self.signers, "w") as f:
+            f.write('qargi-owner namespaces="git" %s\n' % line)
+        sock = os.path.join(d, "S.gpg-agent.ssh")
+        agent = FakeAgent(sock, [self.blob(line)])
+        self.addCleanup(agent.close)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["agent-sockets", "broker-key-agent"])
+        self.assertIn("the agent %s offers a key that %s lists" % (sock, self.signers), checks["broker-key-agent"]["detail"])
+
     def test_a_hosting_login_fails_whatever_it_can_do(self):
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
         os.makedirs(os.path.dirname(hosts))
@@ -1695,6 +1891,61 @@ class Managed(unittest.TestCase):
         with open(self.signers, "a") as f:
             f.write('qargi-owner namespaces="git" %s\n' % gline)
         self.assertEqual(self.failing("--project", "demo")[0], ["trusted-signing-keys"])
+
+    def test_a_trust_set_that_cannot_be_read_is_not_checked(self):
+        """N5: a trust set that was not read is never one that lists nothing: the owner signers file or the repository's allowed signers that
+        cannot be read (a mode, a link, a special file) or is too large fails broker-key-agent and trusted-signing-keys as "not checked:"."""
+        os.chmod(self.signers, 0)
+        if not os.access(self.signers, os.R_OK):            # root reads anything: the check is the access
+            bad, checks, _ = self.failing()
+            self.assertEqual(bad, ["broker-key-agent", "trusted-signing-keys"])
+            for fid in bad:
+                self.assertIn("not checked: the trust set %s cannot be read (Permission denied)" % self.signers, checks[fid]["detail"])
+        os.chmod(self.signers, 0o644)
+        with open(self.signers, "w") as f:
+            f.write("#" * (64 * 1024 + 1) + "\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["broker-key-agent", "trusted-signing-keys"])
+        self.assertIn("not checked: the trust set %s cannot be read (it is larger than 65536 bytes)" % self.signers, checks["broker-key-agent"]["detail"])
+        with open(self.signers, "w") as f:
+            f.write("# no key yet\n")
+        self.assertEqual(self.failing()[0], [])
+        allowed = os.path.join(self.repo, ".check-record", "allowed_signers")
+        os.makedirs(os.path.dirname(allowed))
+        os.symlink(os.path.join(self.t, "elsewhere"), allowed)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["broker-key-agent", "trusted-signing-keys"])
+        self.assertIn("not checked: the trust set %s cannot be read" % allowed, checks["trusted-signing-keys"]["detail"])
+
+    def test_the_gate_override_and_the_committed_allowed_signers_are_trust_sets(self):
+        """N5: the gate reads its trust set from CHECK_RECORD_TRUST, else from .check-record/ of the base commit: both are compared, the latter as
+        HEAD and each local branch commit it, whatever the work tree holds."""
+        key = os.path.join(self.q, "state/credentials/gate")
+        line = self.keypair(key)
+        self.assertEqual(self.failing()[0], [])
+        trust = os.path.join(self.t, "trust")
+        os.makedirs(trust)
+        with open(os.path.join(trust, "allowed_signers"), "w") as f:
+            f.write('gate@example namespaces="check-record/1" %s\n' % line)
+        os.environ["CHECK_RECORD_TRUST"] = trust
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and its public half is in %s" % (key, os.path.join(trust, "allowed_signers")), checks["trusted-signing-keys"]["detail"])
+        del os.environ["CHECK_RECORD_TRUST"]
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+        g = lambda *a: subprocess.run(["git", "-C", self.repo] + list(a), check=True, env=env, capture_output=True)  # noqa: E731
+        g("commit", "-q", "--allow-empty", "-m", "first")
+        g("checkout", "-q", "-b", "side")
+        os.makedirs(os.path.join(self.repo, ".check-record"))
+        with open(os.path.join(self.repo, ".check-record", "allowed_signers"), "w") as f:
+            f.write('gate@example namespaces="check-record/1" %s\n' % line)
+        g("add", ".check-record")
+        g("commit", "-q", "-m", "trust")
+        g("checkout", "-q", "-")
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".check-record")), "the work tree holds no trust set")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and its public half is in refs/heads/side:.check-record/allowed_signers" % key, checks["trusted-signing-keys"]["detail"])
 
     def test_a_readable_key_with_no_public_half_cannot_be_compared_and_fails(self):
         """A private key with no NAME.pub beside it is never taken as one that no trust set lists: it is reported (the file is not opened). The

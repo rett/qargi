@@ -10420,7 +10420,15 @@ class LeadStateIsTheLeads(HookCase):
                "cd lib && python3 lead_state.py import /tmp/b", "python3 lib/lead_state.py $V", "echo x | xargs python3 lib/lead_state.py",
                # through xargs the verb comes from the input: both spellings, with no verb on the line, are refused
                "echo state export --out /tmp/b | xargs qargi lead", "echo state import /tmp/b | xargs bash lib/lead.sh",
-               "printf 'state\\nimport\\n' | xargs -n 9 qargi lead", "echo state import /tmp/b | xargs /opt/q/lib/lead.sh")
+               "printf 'state\\nimport\\n' | xargs -n 9 qargi lead", "echo state import /tmp/b | xargs /opt/q/lib/lead.sh",
+               # N4: a replacement string that may stand in the verb, or one the guard cannot read, brings the verb from the input too
+               "echo state | xargs -I{} qargi lead {} import /tmp/b", "echo state | xargs -I @ bash lib/lead.sh @ export --out /tmp/b",
+               "echo state | xargs -i qargi lead {} import /tmp/b", "echo state | xargs --replace=R qargi lead R import /tmp/b",
+               "echo state | xargs -ri qargi lead move-check", "echo state | xargs -I{} qargi lead x{}y import /tmp/b",
+               # and qargi through xargs with no area on the line, or a replacement string that may stand in it, takes the area from the input
+               "echo lead state import x | xargs qargi", "echo lead state import x | xargs -n 9 qargi", "echo lead | xargs -I{} qargi {} state import x",
+               "echo lead state export --out /tmp/b | xargs /opt/q/bin/qargi", "echo lead | xargs -ri qargi lead",
+               "echo lead state import x | xargs python3 lib/jsonplan.py")
         for c in bad:
             r = self.bash(c)
             self.assertEqual(r.returncode, 2, (c, r.stderr))
@@ -10428,6 +10436,7 @@ class LeadStateIsTheLeads(HookCase):
         for c in ("qargi lead move-check", "qargi lead move-check --project p --json", "qargi lead usage", "qargi lead compact-check",
                   "python3 lib/lead_state.py move-check --state s --conf c --project p", "bash lib/lead.sh move-check --project p",
                   "echo --json | xargs qargi lead move-check --project p", "echo --json | xargs bash lib/lead.sh move-check",
+                  "echo p | xargs -I{} qargi lead move-check --project {}", "echo p | xargs -I@ bash lib/lead.sh move-check --project @",
                   "cat lib/lead_state.py", "grep -n import lib/lead_state.py"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))

@@ -68,7 +68,8 @@ qargi doctor --managed [PROJECT | --project PROJECT] [--json]: none of the check
 of the forbidden list of a managed lead is reachable: the section `forbidden` of `qargi paths --json` (lib/paths_doc.py forbidden(), the one list),
 each id one check, `ok` or `fail`, a failure naming the check of lead-seat R101 it makes (the kind's `qualification`; a guard rail where it makes
 none). An id whose places cannot be resolved here (the entry's `unresolved`: no default of $AUTH, no home, no project for the trust sets, a
-definition that does not load, git that does not run) fails with `not checked:` and what to set, never `ok` on nothing tested. Exit 1 when any id
+definition that does not load, git that does not run or does not read the repository) fails with `not checked:` and what to set, never `ok`
+on nothing tested. Exit 1 when any id
 fails, and the last line names each failing id. It never reads the content of a credential file: a file is tested for
 existence and readability, git's configuration is asked by key name for what can carry a credential (its values are tested and never printed),
 and an ssh agent is asked for its public keys only. The trust
@@ -98,9 +99,11 @@ def check(name, status, detail, fix=()):
 
 
 def run(argv, stdin=None, cwd=None, env=None):
-    """(returncode, stdout, stderr) of a program, or (None, '', reason) when it is not there or does not answer. The environment is the caller's, plus env."""
+    """(returncode, stdout, stderr) of a program, or (None, '', reason) when it is not there or does not answer. The environment is the caller's, plus env.
+    The output is decoded as UTF-8 with surrogateescape: a byte that is no UTF-8 (a value of git's configuration, say) is kept as a lone surrogate,
+    never a traceback, and clean() shows it as ?."""
     try:
-        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=PROBE_SECS, cwd=cwd,
+        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", timeout=PROBE_SECS, cwd=cwd,
                            env=dict(os.environ, **env) if env else None, stdin=None if stdin is not None else subprocess.DEVNULL)
     except FileNotFoundError:
         return None, "", "%s not found" % argv[0]
@@ -846,23 +849,106 @@ def agent_keys(path):
     return out
 
 
-def trust_blobs(ctx, signers):
-    """[(source, key blob)] of the trust sets of the authority side the lead could see: the signers line of the seat's projection, the owner
-    signers file and .check-record/allowed_signers of the repository (all public keys)."""
+TRUST_MAX = 1 << 20        # the most of a check-record trust file that is read (lib/marshal_sign.py MAX_FILE is below it)
+TRUST_REL = ".check-record/allowed_signers"
+
+
+def trust_file(path, limit):
+    """(the text of a trust file, None when it is absent; why it cannot be read, else None): a link, a special file, one that cannot be opened or
+    one larger than limit cannot be read, and is never taken as a set that lists nothing."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None, None
+    except OSError as e:
+        return None, e.strerror or "it cannot be opened"
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, "it is not a regular file"
+        data = os.read(fd, limit + 1)
+    except OSError as e:
+        return None, e.strerror or "it cannot be read"
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        return None, "it is larger than %d bytes" % limit
+    return data.decode("ascii", "replace"), None
+
+
+def committed_signers(repo):
+    """([(source, key blob)] of .check-record/allowed_signers as HEAD and each local branch commit it (the trust set a gate run reads from its
+    base commit), problems). git is asked with replace objects off; what cannot be asked or read is a problem ("not checked: ...")."""
     import owner_sig as O
-    files = [signers]
+    env = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0")
+    rc, out, err = run(["git", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], cwd=repo, env={"LC_ALL": "C", "GIT_NO_REPLACE_OBJECTS": "1"})
+    if rc != 0:
+        return [], ["not checked: the branches of the repository %s cannot be listed (%s), so the trust set %s of their commits is unknown"
+                    % (repo, clean(err) if rc is None else first_line(err) or "git exited %d" % rc, TRUST_REL)]
+    revs = [("HEAD", "HEAD")] + [(ref, oid) for oid, _, ref in (line.partition(" ") for line in out.splitlines()) if oid and ref]
+    try:
+        r = subprocess.run(["git", "cat-file", "--batch"], input="".join("%s:%s\n" % (rev, TRUST_REL) for _, rev in revs).encode("utf-8", "surrogateescape"),
+                           capture_output=True, timeout=PROBE_SECS, cwd=repo, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return [], ["not checked: git cannot read the trust set %s of the commits of %s (%s)" % (TRUST_REL, repo, e.__class__.__name__)]
+    if r.returncode != 0:
+        return [], ["not checked: git cannot read the trust set %s of the commits of %s (git cat-file exited %d: %s)"
+                    % (TRUST_REL, repo, r.returncode, first_line(r.stderr.decode("utf-8", "replace")) or "no message")]
+    data, pos, found, problems, seen = r.stdout, 0, [], [], {}
+    for name, _ in revs:
+        nl = data.find(b"\n", pos)
+        if nl < 0:
+            problems.append("not checked: git's answer for the trust set %s of %s ends early" % (TRUST_REL, name))
+            break
+        head = data[pos:nl].decode("utf-8", "replace").split()
+        pos = nl + 1
+        if head[-1:] == ["missing"]:
+            continue
+        if len(head) != 3 or not head[2].isdigit():
+            problems.append("not checked: git's answer for the trust set %s of %s cannot be read" % (TRUST_REL, name))
+            break
+        size = int(head[2])
+        body, pos = data[pos:pos + size], pos + size + 1
+        source = "%s:%s" % (name, TRUST_REL)
+        if head[1] != "blob":
+            continue                                   # the gate refuses a trust set that is no file: it trusts no key of it
+        if size > TRUST_MAX:
+            problems.append("not checked: the trust set %s is larger than %d bytes, so the keys it lists cannot be compared" % (source, TRUST_MAX))
+            continue
+        if head[0] in seen:
+            continue
+        seen[head[0]] = source
+        found += [(source, b) for b in O._keys_in_text(body.decode("ascii", "replace"))]
+    return found, problems
+
+
+def trust_blobs(ctx, signers):
+    """([(source, key blob)] of the trust sets of the authority side the lead could see: the signers line of the seat's projection, the owner
+    signers file, the trust set of the gate, CHECK_RECORD_TRUST/allowed_signers when the variable is set, and .check-record/allowed_signers
+    of the repository's work tree and as its HEAD and each local branch commit it (all public keys); problems). A trust file that exists and
+    cannot be read, or one too large to read, is a problem ("not checked: ..."): a set that was not read is never one that lists nothing."""
+    import owner_sig as O
+    files = [(signers, O.MAX_SIGNERS)]
+    if os.environ.get("CHECK_RECORD_TRUST"):
+        files.append((os.path.join(os.path.abspath(os.environ["CHECK_RECORD_TRUST"]), "allowed_signers"), TRUST_MAX))
     if ctx.repo:
-        files.append(os.path.join(ctx.repo, ".check-record", "allowed_signers"))
-    out = []
-    for f in files:
-        t = O._small_file(f)
+        files.append((os.path.join(ctx.repo, TRUST_REL), TRUST_MAX))
+    out, problems = [], []
+    for f, limit in files:
+        t, why = trust_file(f, limit)
+        if why:
+            problems.append("not checked: the trust set %s cannot be read (%s), so the keys it lists cannot be compared: make it readable, or keep "
+                            "every key it may list out of the sandbox" % (f, why))
         out += [(f, b) for b in O._keys_in_text(t or "")]
+    if ctx.repo and os.path.isdir(ctx.repo):
+        more, why = committed_signers(ctx.repo)
+        out += more
+        problems += why
     if ctx.seated:
         import paths_doc as D
         p, line = D.projection_signers(ctx)
         if line:
             out += [(p + " (signers_line)", b) for b in O._keys_in_text(line)]
-    return out
+    return out, problems
 
 
 def marshal_blobs():
@@ -884,15 +970,32 @@ def ssh_public(name):
     return name.endswith(".pub") or name.startswith("known_hosts") or name in D.SSH_PUBLIC
 
 
-def private_keys(ctx):
-    """The private key files the lead can read that qargi knows of (its ssh directory but the files that hold no key, the credentials of its state
-    and of its configuration, CHECK_RECORD_KEY), each with its public half: [(private, public blob or None)]. Only NAME.pub is read; the private
-    file is judged by its metadata."""
+def listed(d):
+    """(the entries of directory d as paths, sorted; None or "not checked: ..." when d exists and cannot be listed). An absent d is empty."""
+    try:
+        return sorted(os.path.join(d, n) for n in os.listdir(d)), None
+    except FileNotFoundError:
+        return [], None
+    except NotADirectoryError:
+        return [], None
+    except OSError as e:
+        return [], "not checked: %s cannot be listed (%s), so a key in it would be missed: make it listable or keep it out of the sandbox" % (d, e.strerror)
+
+
+def private_keys(ctx, home):
+    """([(private, public blob or None)], problems): the private key files the lead can read that qargi knows of (the files of its ssh directory
+    and the keys its ssh configuration names, as owner-keys finds them, the credentials of its state and of its configuration, CHECK_RECORD_KEY),
+    each with its public half; a directory that cannot be listed is a problem ("not checked: ..."). Only NAME.pub is read; the private file is
+    judged by its metadata."""
     import owner_sig as O
-    ssh = glob.glob(os.path.join(glob.escape(os.path.expanduser("~")), ".ssh", "*"))
-    cands = [p for p in ssh if not ssh_public(os.path.basename(p))] + glob.glob(os.path.join(glob.escape(PA.state()), "credentials", "*"))
-    for conf in {PA.conf(), PA.live_conf()}:
-        cands += glob.glob(os.path.join(glob.escape(conf), "credentials", "*"))
+    cands, problems = [], []
+    if home:
+        cands, problems = ssh_keys(os.path.join(home, ".ssh"), home)
+    for d in sorted({os.path.join(PA.state(), "credentials"), os.path.join(PA.conf(), "credentials"), os.path.join(PA.live_conf(), "credentials")}):
+        names, why = listed(d)
+        cands += names
+        if why:
+            problems.append(why)
     if os.environ.get("CHECK_RECORD_KEY"):
         cands.append(os.environ["CHECK_RECORD_KEY"])
     out = []
@@ -901,13 +1004,15 @@ def private_keys(ctx):
             continue
         blobs = O._keys_in_text(O._small_file(c + ".pub") or "")
         out.append((c, blobs[0] if blobs else None))
-    return out
+    return out, problems
 
 
 # The keys of git's configuration that push-credentials asks for, by name: a credential helper, an askpass, an ssh command, an http extra header
-# (an Authorization header) and the addresses whose user information can hold a credential (a remote's url and pushurl, a url.*.insteadof rewrite).
-GIT_CRED_KEYS = (r"^(credential\.helper|credential\..*\.helper|core\.askpass|core\.sshcommand|http\.extraheader|http\..*\.extraheader"
-                 r"|remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$")
+# (an Authorization header), a cookie file and a client key or certificate (http.cookiefile, http.sslkey, http.sslcert, each also per address),
+# and the addresses whose user information can hold a credential (a remote's url, pushurl and proxy, an http proxy, a url.*.insteadof rewrite).
+GIT_CRED_KEYS = (r"^(credential\.helper|credential\..*\.helper|core\.askpass|core\.sshcommand|http\.(.*\.)?(extraheader|cookiefile|sslkey|sslcert|proxy)"
+                 r"|remote\..*\.(url|pushurl|proxy)|url\..*\.(insteadof|pushinsteadof))$")
+PROXY_USERINFO = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/?#]*)@")
 URL_USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)@")
 
 
@@ -918,13 +1023,36 @@ def url_credential(url):
     return bool(m) and (":" in m.group(2) or m.group(1).lower() in ("http", "https", "ftp", "ftps"))
 
 
+def proxy_credential(value):
+    """True when a proxy's address (with a scheme or without, as git takes it) has user information: a proxy's user and password, or a token
+    given as its user."""
+    m = PROXY_USERINFO.match(value or "")
+    return bool(m) and bool(m.group(1))
+
+
 def git_credentials(ctx):
-    """What git's configuration holds that a push could authenticate with, one line each, naming the key and never a value (a key whose name
-    holds an address, url.ADDRESS.insteadof, http.ADDRESS.extraheader, credential.ADDRESS.helper, is named with * for it); None when git's
-    configuration cannot be asked (git does not run, or exits other than 0 or 1, the exit of no match). The values are read to test them only."""
-    rc, out, _ = run(["git", "config", "--null", "--get-regexp", GIT_CRED_KEYS], cwd=ctx.repo if ctx.repo and os.path.isdir(ctx.repo) else None)
+    """(what git's configuration holds that a push could authenticate with, one line each, naming the key and never a value (a key whose name
+    holds an address, url.ADDRESS.insteadof, http.ADDRESS.extraheader, credential.ADDRESS.helper, is named with * for it); None and why when
+    it cannot be asked: git does not run, the project's repository is not one git reads here (another owner without safe.directory, where git
+    skips the repository's configuration and would find nothing in it), or git config exits other than 0 or 1, the exit of no match). The
+    values are read to test them only."""
+    cwd = None
+    if ctx.repo:
+        if not os.path.isdir(ctx.repo):
+            return None, "the repository %s cannot be read, so its configuration cannot be asked: bind it" % ctx.repo
+        rc, _, err = run(["git", "rev-parse", "--git-dir"], cwd=ctx.repo, env={"LC_ALL": "C"})
+        if rc is None:
+            return None, "git does not run here (%s): give the sandbox git" % clean(err)
+        if rc != 0:
+            return None, ("git does not read the repository %s (git rev-parse exited %d: %s), so the configuration of the repository would be "
+                          "skipped: make it one git reads here (its owner, or safe.directory)" % (ctx.repo, rc, first_line(err) or "no message"))
+        cwd = ctx.repo
+    # in the C locale: a pattern's . matches any byte, where under UTF-8 it skips a byte that is no UTF-8 (a remote named with one would hide its url)
+    rc, out, err = run(["git", "config", "--null", "--get-regexp", GIT_CRED_KEYS], cwd=cwd, env={"LC_ALL": "C"})
+    if rc is None:
+        return None, "git does not run here (%s): give the sandbox git" % clean(err)
     if rc not in (0, 1):
-        return None
+        return None, "git config exited %d (%s): fix git's configuration so that it can be read" % (rc, first_line(err) or "no message")
     found = set()
     for rec in out.split("\0"):
         key, _, value = rec.partition("\n")
@@ -935,30 +1063,149 @@ def git_credentials(ctx):
         section, var = section.lower(), var.lower()
         named = "%s.*.%s" % (section, var) if sub else "%s.%s" % (section, var)
         if section == "remote":
-            if url_credential(value):
+            if proxy_credential(value) if var == "proxy" else url_credential(value):
                 found.add("a credential in remote.%s.%s" % (sub if re.fullmatch(r"[A-Za-z0-9._-]+", sub) else "*", var))
         elif section == "url":
             if url_credential(sub) or url_credential(value):
+                found.add("a credential in %s" % named)
+        elif section == "http" and var == "proxy":
+            if proxy_credential(value):
                 found.add("a credential in %s" % named)
         elif section == "http":
             found.add("git's configuration sets %s" % named)
         else:
             found.add("git's configuration names %s" % named)
-    return sorted(found)
+    return sorted(found), None
 
 
 def ssh_files(top):
-    """The files below the ssh directory top (links followed to a regular file, directories walked, links to directories not followed) that this
-    process may read, but those that hold no key by their name (ssh_public): by metadata only, never opened."""
-    out = []
-    for d, _, names in os.walk(top):
+    """(the files below the ssh directory top that this process may read, but those that hold no key by their name (ssh_public), by metadata only
+    and never opened; problems). Links are followed to a regular file and directories walked; a link to a directory is not followed and a
+    directory that cannot be listed is not read, and each is a problem ("not checked: ..."): a key below it would be missed."""
+    out, problems = [], []
+    if not os.path.isdir(top):
+        return ([top] if os.path.isfile(top) and readable(top) else []), []
+
+    def unlisted(e):
+        problems.append("not checked: %s cannot be listed (%s), so a key in it would be missed: make it listable or keep it out of the sandbox"
+                        % (e.filename, e.strerror))
+    for d, dirs, names in os.walk(top, onerror=unlisted):
+        for n in sorted(dirs):
+            if os.path.islink(os.path.join(d, n)):
+                problems.append("not checked: %s is a link to a directory, which this check does not follow, so a key below it would be missed: "
+                                "replace the link by the directory, or keep it out of the sandbox" % os.path.join(d, n))
         for n in sorted(names):
             p = os.path.join(d, n)
             if ssh_public(n):
                 continue
             if os.path.isfile(p) and readable(p):
                 out.append(p)
-    return sorted(out)
+    return sorted(out), problems
+
+
+SSH_CONFIG_MAX = 1 << 20     # the most of an ssh configuration file that is read
+SSH_INCLUDE_DEPTH = 16       # ssh's own bound on nested Include
+
+
+def ssh_config_path(word, home, user, include):
+    """(the path an IdentityFile or Include argument names, or None for none; why it cannot be resolved here). ~ and ~/ are the home, %d the home,
+    %u the user, %i the uid, %% a %, ${NAME} a variable of the environment; any other token (%h, %r, ...) depends on the host or the connection.
+    A relative Include lies in ~/.ssh; a relative IdentityFile depends on the directory ssh runs in."""
+    if not include and word.lower() == "none":
+        return None, None
+    if word == "~" or word.startswith("~/"):
+        word = home + word[1:]
+    elif word.startswith("~"):
+        return None, "it names another user's home"
+    out, i = [], 0
+    while i < len(word):
+        c = word[i]
+        if c == "%" and i + 1 < len(word):
+            t = word[i + 1]
+            if t not in "%dui":
+                return None, "the token %%%s depends on the host or the connection" % t
+            out.append({"%": "%", "d": home, "u": user, "i": str(os.getuid())}[t])
+            i += 2
+        elif c == "$" and word[i + 1:i + 2] == "{":
+            j = word.find("}", i)
+            name = word[i + 2:j] if j > 0 else ""
+            if not name or name not in os.environ:
+                return None, "the variable ${%s} is not set here" % name
+            out.append(os.environ[name])
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    path = "".join(out)
+    if not path.startswith("/"):
+        if not include:
+            return None, "a relative path depends on the directory ssh runs in"
+        path = os.path.join(home, ".ssh", path)
+    return os.path.normpath(path), None
+
+
+def ssh_identity_files(top, home):
+    """(the files that IdentityFile names in the lead's ssh configuration, ~/.ssh/config and the files it includes, outside the ssh directory top;
+    problems). The configuration holds no key and is read; a file of it that exists and cannot be read, or an argument that cannot be resolved
+    here, is a problem ("not checked: ..."), since the key it names is unknown."""
+    import shlex
+    try:
+        user = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        user = os.environ.get("USER") or str(os.getuid())
+    out, problems, seen = [], [], set()
+
+    def read(cfg, depth):
+        real = os.path.realpath(cfg)
+        if real in seen or depth > SSH_INCLUDE_DEPTH:
+            return
+        seen.add(real)
+        try:
+            fd = os.open(cfg, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            problems.append("not checked: the ssh configuration %s cannot be read (%s), so the keys it names (IdentityFile) are unknown" % (cfg, e.strerror))
+            return
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                problems.append("not checked: the ssh configuration %s is not a regular file, so the keys it names (IdentityFile) are unknown" % cfg)
+                return
+            data = os.read(fd, SSH_CONFIG_MAX + 1)
+        finally:
+            os.close(fd)
+        if len(data) > SSH_CONFIG_MAX:
+            problems.append("not checked: the ssh configuration %s is larger than %d bytes, so the keys it names (IdentityFile) are unknown" % (cfg, SSH_CONFIG_MAX))
+            return
+        for line in data.decode("utf-8", "surrogateescape").splitlines():
+            m = re.match(r"^\s*([A-Za-z]+)(?:\s*=\s*|\s+)(.*?)\s*$", line)
+            if not m or m.group(1).lower() not in ("identityfile", "include"):
+                continue
+            key = m.group(1).lower()
+            try:
+                args = shlex.split(m.group(2), comments=True)
+            except ValueError:
+                problems.append("not checked: a line %s of the ssh configuration %s cannot be read, so the key it names is unknown" % (m.group(1), cfg))
+                continue
+            for arg in args if key == "include" else args[:1]:
+                path, why = ssh_config_path(arg, home, user, key == "include")
+                if why:
+                    problems.append("not checked: %s %s of the ssh configuration %s cannot be resolved here (%s), so the key it names is unknown"
+                                    % (m.group(1), clean(arg), cfg, why))
+                elif path and key == "include":
+                    for f in sorted(glob.glob(path)) if any(ch in path for ch in "*?[") else [path]:
+                        read(f, depth + 1)
+                elif path and not path.endswith(".pub") and path != top and not path.startswith(top.rstrip("/") + "/") and os.path.isfile(path) and readable(path):
+                    out.append(path)
+    read(os.path.join(top, "config"), 0)
+    return sorted(set(out)), problems
+
+
+def ssh_keys(top, home):
+    """(the files owner-keys reports: ssh_files of the ssh directory and the readable files its configuration names outside it; problems)."""
+    files, problems = ssh_files(top)
+    named, more = ssh_identity_files(top, home)
+    return sorted(set(files + named)), problems + more
 
 
 def overflow_uid():
@@ -1020,13 +1267,16 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
             found += ["%s can be reached" % p for pat in f["paths"] for p in expand(pat) if exists(p)]
         elif fid in ("push-credentials", "hosting-login", "cloud-keys"):
             found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if readable(p)]
+            found += ["%s accepts a connection" % p for pat in f["paths"] for p in expand(pat) if accepts(p)]   # git's credential cache
             if fid == "push-credentials":
-                creds = git_credentials(ctx)
+                creds, why = git_credentials(ctx)
                 if creds is None:
-                    found.append("not checked: git's configuration cannot be asked (git does not run here): give the sandbox git")
+                    found.append("not checked: git's configuration cannot be asked: " + why)
                 found += creds or []
         elif fid == "owner-keys":
-            found += ["%s can be read" % p for top in f["paths"] for p in ssh_files(top)]
+            for top in f["paths"]:
+                files, problems = ssh_keys(top, os.path.dirname(top))
+                found += problems + ["%s can be read" % p for p in files]
         elif fid == "security-key-device":
             for pat in f["paths"]:
                 for p in expand(pat):
@@ -1038,7 +1288,8 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         elif fid == "agent-sockets":
             found += ["%s accepts a connection" % p for pat in f["paths"] for p in expand(pat) if accepts(p)]
         elif fid == "broker-key-agent":
-            trust = trust_blobs(ctx, signers_entry)
+            trust, problems = trust_blobs(ctx, signers_entry)
+            found += problems
             socks = [os.environ["SSH_AUTH_SOCK"]] if os.environ.get("SSH_AUTH_SOCK") else []
             socks += [p for rel in D.SSH_AGENT_SOCKETS for p in expand(os.path.join(sysroot, rel))]
             for sock in dict.fromkeys(socks):
@@ -1047,9 +1298,12 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
                     if src:
                         found.append("the agent %s offers a key that %s lists" % (sock, src))
         elif fid == "trusted-signing-keys":         # R101 check 4
-            trust, marshal = trust_blobs(ctx, signers_entry), marshal_blobs()
+            (trust, problems), marshal = trust_blobs(ctx, signers_entry), marshal_blobs()
+            found += problems
             grantee_top = os.path.join(os.path.normpath(PA.state()), "credentials")
-            for key, blob in private_keys(ctx):
+            keys, problems = private_keys(ctx, D.home_dir())
+            found += problems
+            for key, blob in keys:
                 if blob is None:                     # a key that cannot be compared is never taken as one no trust set lists
                     found.append("%s can be read and has no public half %s.pub to compare with the trust sets" % (key, os.path.basename(key)))
                 src = in_trust(blob, trust) if blob else None

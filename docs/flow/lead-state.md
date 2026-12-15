@@ -3,8 +3,10 @@
 A lead that moves to another seat (another machine, another qargi home, or the sandbox of a managed lead) takes its work with it as one
 bundle, `qargi.lead-state/1`, and the new seat takes it in step by step, under a plan the owner approves. Three verbs do it; all three print
 one JSON object with `--json`. All three are the lead's: the guard refuses `lead state export` and `lead state import` to a member
-(`member-lead-verb`), and `qargi lead` or `lib/lead.sh` through `xargs` with no verb on the line, whose verb would come from the input;
-it leaves a member `lead move-check`, which only reads.
+(`member-lead-verb`), and `qargi lead` or `lib/lead.sh` through `xargs` with no verb on the line, or with a replacement string (`-I`,
+`-i`, `--replace`, or an option the guard cannot read as one) that may stand in the verb, whose verb would come from the input; `qargi`
+through `xargs` with no area on the line, or a replacement string that may stand in it, is refused for the same reason. It leaves a
+member `lead move-check`, which only reads.
 
 | Verb | Does | Writes |
 | --- | --- | --- |
@@ -23,7 +25,7 @@ it leaves a member `lead move-check`, which only reads.
 | `run` | a local run that is open or not verified (prepared, verified and not applied, applied and not merged) |
 | `merge` | a merge in conflict |
 | `suite` | a whole-suite run in progress |
-| `release` | a release or hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`, or an approved cut with steps not done: its approval stays on this seat; or an open request for the owner's signature, `STATE/sign-requests/PROJECT-VERSION-tag/` (next: `qargi release sign-tag VERSION --signature FILE`, with `--hotfix` for a hotfix) or `PROJECT-VERSION-files/` (next: `qargi release sign VERSION --signature FILE`): its signature is taken in on this seat only |
+| `release` | a release or hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`, or an approved cut with steps not done: its approval stays on this seat; or an open request for the owner's signature, `STATE/sign-requests/PROJECT-VERSION-tag/` (next: `qargi release sign-tag VERSION --signature FILE`, with `--hotfix` for a hotfix) or `PROJECT-VERSION-files/` (next: `qargi release sign VERSION --signature FILE`): its signature is taken in on this seat only. A request is open only while the record that verb reads holds it unused (no `used_at`) and unexpired: for the tag, `.request` of the finish's record in `STATE/finish-intent/`, whose state is `prepared`; for the release files, `STATE/release/PROJECT-VERSION.sign-request.json`. A directory with no such record is none; a record that cannot be read is listed as `not checked:`, never passed over |
 | `dirty` | uncommitted changes in a work tree of the repository |
 | `stash` | a stash |
 | `tag` | a tag the project's remote does not hold at that commit |
@@ -31,6 +33,9 @@ it leaves a member `lead move-check`, which only reads.
 | `remote` | a remote-tracking ref the remote has moved since the last fetch, or a remote that cannot be asked (the remote is asked with `git ls-remote`) |
 | `memory` | a directory memory tier, or the backlog file, outside `QARGI_HOME/memory` and the repository |
 | `ledger` | the ledger of `qargi gate` outside the state directory (`GATE_LEDGER`) |
+
+A record or request counts for the project when its name is the project's name, a hyphen and a version as `qargi release` takes it
+(`MAJOR.MINOR.PATCH`): those of a project whose name continues after a hyphen (`app-web` for `app`) are not the project's.
 
 It exits 0 when nothing would be lost. Either way it then lists what a bundle never carries although it is the seat's state (`left_out`):
 the ref journal, the suite queue, the capability, research and provider verification records, the approved `verify.environment`
@@ -180,7 +185,10 @@ Before anything is written, the plan checks:
   records, their `.sig`, the logs and `HEAD` are written as one directory (staged beside it and renamed into place, so no partial ledger can
   result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or one that holds no file but locks (`lock`, `append.lock`), which the import takes, each with an exclusive
   flock that does not wait, and removes before it renames the ledger into place: a lock that another process holds, a gate run say, is a
-  conflict (`lead-state-conflict`) and nothing is removed, and no `GATE_LEDGER` elsewhere) and the
+  conflict (`lead-state-conflict`) and nothing is removed; only a lock whose descriptor the import holds, still the file it holds (its
+  device and inode), is unlinked, and a lock, file or directory that appears or is replaced after the locks were taken is a conflict too,
+  left as it is; a gate run that opened a lock before the import unlinked it sees after its flock that the path no longer names its file,
+  and opens it again; and no `GATE_LEDGER` elsewhere) and the
   whole ledger verifies: every key directory holds only records, signatures and logs, and every record verifies as the gate verifies a key
   directory (`lib/check_record.py` `verify_keydir`: its form, its chain, the profile and env it names and its signature) against
   `CHECK_RECORD_TRUST`, else the `.check-record/` of the record key's base commit, which counts only when this repository held it before the

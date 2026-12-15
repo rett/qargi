@@ -692,6 +692,62 @@ CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && [ ! -e "$L7LOCK" ] \
   && ok "import (L7): once the lock is free, the import planned and approved again takes the locks, removes them and the ledger comes in" \
   || no "L7 after the lock: rc=$rc $(out | tail -5)"
+# N6: the import unlinks only the locks whose descriptors it holds, each still the file it holds; a lock, a file or a directory that appears
+# after the locks were taken (a gate run making its key directory's lock), or a lock replaced meanwhile, is a conflict, and nothing is removed
+n6=$(python3 -I - "$TOOL/lib" "$T" 2>&1 <<'EOF'
+import os, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import lead_state as L
+class Conflict(Exception):
+    pass
+def conflict(what):
+    raise Conflict(what)
+imp = L.Import.__new__(L.Import)
+imp.conflict = conflict
+real, bad = L.fcntl.flock, []
+def scenario(name, during):
+    top = tempfile.mkdtemp(dir=sys.argv[2])
+    kd = os.path.join(top, "a", "b")
+    os.makedirs(kd)
+    for p in (os.path.join(top, "append.lock"), os.path.join(kd, "lock")):
+        open(p, "w").close()
+    calls = []
+    def flock(fd, op):
+        calls.append(fd)
+        r = real(fd, op)
+        if len(calls) == 2:
+            during(top, kd)
+        return r
+    L.fcntl.flock = flock
+    try:
+        imp.clear_locks(top)
+        got = "cleared"
+    except Conflict as e:
+        got = "conflict " + os.path.relpath(str(e), top)
+    finally:
+        L.fcntl.flock = real
+    left = sorted(os.path.relpath(os.path.join(d, n), top) for d, ds, ns in os.walk(top) for n in ds + ns)
+    return got, left
+def new_dir(top, kd):
+    os.makedirs(os.path.join(top, "c", "d"))
+    open(os.path.join(top, "c", "d", "lock"), "w").close()
+def replaced(top, kd):
+    os.unlink(os.path.join(kd, "lock"))
+    open(os.path.join(kd, "lock"), "w").close()
+def nothing(top, kd):
+    pass
+want = {"nothing": ("cleared", []),
+        "a key directory made meanwhile": ("conflict c/d/lock", ["a", "a/b", "a/b/lock", "append.lock", "c", "c/d", "c/d/lock"]),
+        "a lock replaced meanwhile": ("conflict a/b/lock", ["a", "a/b", "a/b/lock", "append.lock"])}
+for name, during in (("nothing", nothing), ("a key directory made meanwhile", new_dir), ("a lock replaced meanwhile", replaced)):
+    got = scenario(name, during)
+    if got != want[name]:
+        bad.append("%s: %r" % (name, got))
+print("; ".join(bad) or "ok")
+EOF
+)
+[ "$n6" = ok ] && ok "import (N6): only the locks held, each still the file held, are unlinked; a lock or directory made or replaced after they were taken is a conflict and nothing is removed" \
+  || no "N6 clear_locks: $n6"
 # M2: the trust set of a key's base commit counts only when this repository held the commit before the bundle was fetched (a ref the bundle does
 # not name reaches it); a base commit the bundle brought is never trusted, even once the bundle's ref is here
 gate_ledger() { # COMMIT LEDGER: a passing run of qargi gate of COMMIT, signed with the conformance suite's key, into LEDGER
@@ -1032,11 +1088,18 @@ for st in signed push-attempted; do
 done
 rm -f "$A/s/finish-intent/app-hotfix-1.0.1.json"
 # L6: an open request for the owner's signature (release sign-tag --request, release sign --request) is lost by a move: the step that takes the
-# signature in is named (with --hotfix for a hotfix's finish), and a bundle does not carry the requests
-mkdir -p "$A/s/sign-requests/app-1.1.0-tag" "$A/s/sign-requests/app-1.1.0-files" "$A/s/sign-requests/app-1.0.2-tag" "$A/s/sign-requests/other-1.1.0-tag"
-echo '{"schema":2,"state":"completed"}' > "$A/s/finish-intent/app-hotfix-1.0.2.json"
+# signature in is named (with --hotfix for a hotfix's finish), and a bundle does not carry the requests. N1: a request is open only while the record
+# the verb taking its signature in reads holds it unused and unexpired (the tag's: .request of the finish's record, state prepared; the release
+# files': STATE/release/PROJECT-VERSION.sign-request.json); a directory with no such record is no open request
+mkdir -p "$A/s/sign-requests/app-1.1.0-tag" "$A/s/sign-requests/app-1.1.0-files" "$A/s/sign-requests/app-1.0.2-tag" "$A/s/sign-requests/other-1.1.0-tag" "$A/s/release"
+TREQ='{"kind":"release-tag","payload_sha256":"00","expires":"2999-01-01T00:00:00Z"}'
+echo "{\"schema\":2,\"state\":\"prepared\",\"request\":$TREQ}" > "$A/s/finish-intent/app-release-1.1.0.json"
+echo "{\"schema\":2,\"state\":\"prepared\",\"request\":$TREQ}" > "$A/s/finish-intent/app-hotfix-1.0.2.json"
+echo "{\"schema\":2,\"state\":\"prepared\",\"request\":$TREQ}" > "$A/s/finish-intent/other-release-1.1.0.json"
+echo '{"payload_sha256":"00","expires":"2999-01-01T00:00:00Z"}' > "$A/s/release/app-1.1.0.sign-request.json"
+takes() { jq -r '[.lost[] | select(.kind == "release") | .next | select(startswith("take the signature in"))] | sort | join(";")' "$T/o"; }
 run SA "$DA" lead move-check --project app --json; rc=$?
-[ "$rc" = 1 ] && [ "$(jq -r '[.lost[] | select(.kind == "release") | .next] | sort | join(";")' "$T/o")" \
+[ "$rc" = 1 ] && [ "$(takes)" \
   = "take the signature in first: qargi release sign 1.1.0 --signature FILE;take the signature in first: qargi release sign-tag 1.0.2 --hotfix --signature FILE;take the signature in first: qargi release sign-tag 1.1.0 --signature FILE" ] \
   && jq -e '[.lost[].what] | map(test("state/sign-requests/app-1.1.0-tag")) | any' "$T/o" >/dev/null \
   && jq -e '[.left_out[].what] | index("state/sign-requests") != null' "$T/o" >/dev/null \
@@ -1044,7 +1107,32 @@ run SA "$DA" lead move-check --project app --json; rc=$?
   || no "L6 move-check: rc=$rc $(out)"
 run SA "$DA" lead move-check --project app; rc=$?
 [ "$rc" = 1 ] && grep -qF 'qargi release sign-tag 1.1.0 --signature FILE' "$T/o" && ok "move-check (L6): the text names the step too" || no "L6 move-check text: rc=$rc $(out)"
-rm -rf "$A/s/sign-requests" "$A/s/finish-intent/app-hotfix-1.0.2.json"
+# N1: used (used_at), expired, past prepared, of another kind, or with no record: no request is open, though its directory is there
+jq '.used_at = "2026-01-01T00:00:00Z"' "$A/s/release/app-1.1.0.sign-request.json" > "$T/r" && mv "$T/r" "$A/s/release/app-1.1.0.sign-request.json"
+jq '.request.expires = "2001-01-01T00:00:00Z"' "$A/s/finish-intent/app-release-1.1.0.json" > "$T/r" && mv "$T/r" "$A/s/finish-intent/app-release-1.1.0.json"
+jq '.state = "signed"' "$A/s/finish-intent/app-hotfix-1.0.2.json" > "$T/r" && mv "$T/r" "$A/s/finish-intent/app-hotfix-1.0.2.json"
+run SA "$DA" lead move-check --project app --json; rc=$?
+[ "$(takes)" = "" ] && ok "move-check (N1): a used request of the release files, an expired tag request and one of a finish past prepared are not open" || no "N1 closed: $(jq -c .lost "$T/o")"
+jq '.request.expires = "2999-01-01T00:00:00Z" | .request.used_at = "2026-01-01T00:00:00Z"' "$A/s/finish-intent/app-release-1.1.0.json" > "$T/r" && mv "$T/r" "$A/s/finish-intent/app-release-1.1.0.json"
+jq '.state = "prepared" | .request.kind = "release-files"' "$A/s/finish-intent/app-hotfix-1.0.2.json" > "$T/r" && mv "$T/r" "$A/s/finish-intent/app-hotfix-1.0.2.json"
+rm -f "$A/s/release/app-1.1.0.sign-request.json"
+run SA "$DA" lead move-check --project app --json; rc=$?
+[ "$(takes)" = "" ] && ok "move-check (N1): a tag request taken in (used_at), a request of another kind and a directory with no record are not open" || no "N1 closed 2: $(jq -c .lost "$T/o")"
+echo '{"payload_sha256":' > "$A/s/release/app-1.1.0.sign-request.json"
+run SA "$DA" lead move-check --project app --json; rc=$?
+[ "$rc" = 1 ] && jq -e '[.lost[] | select(.kind == "release") | .what | select(startswith("not checked: the record of the request for the owner'"'"'s signature in state/sign-requests/app-1.1.0-files cannot be read (app-1.1.0.sign-request.json is not JSON)"))] | length == 1' "$T/o" >/dev/null \
+  && ok "move-check (N1): a request whose record cannot be read is not checked, and that is a loss (exit 1), never nothing" || no "N1 unread: rc=$rc $(jq -c .lost "$T/o")"
+rm -rf "$A/s/sign-requests" "$A/s/finish-intent/app-hotfix-1.0.2.json" "$A/s/finish-intent/app-release-1.1.0.json" "$A/s/finish-intent/other-release-1.1.0.json" "$A/s/release/app-1.1.0.sign-request.json"
+# N8: the project's name is split off exactly (the name, a hyphen, then a version as qargi release takes it): the records of a project app-web
+# are none of app's, though they begin with app-
+mkdir -p "$A/s/sign-requests/app-web-1.1.0-files" "$A/s/sign-requests/app-web-1.1.0-tag"
+echo "{\"schema\":2,\"state\":\"prepared\",\"request\":$TREQ}" > "$A/s/finish-intent/app-web-release-1.1.0.json"
+echo '{"payload_sha256":"00","expires":"2999-01-01T00:00:00Z"}' > "$A/s/release/app-web-1.1.0.sign-request.json"
+echo '{"token":"abcd00000000","approval":{"words":"the owner: cut 1.3.0"},"steps":["sign","tag"],"done":{}}' > "$A/s/release/app-web-1.3.0.cut.json"
+run SA "$DA" lead move-check --project app --json; rc=$?
+[ "$rc" = 0 ] && jq -e '[.lost[] | select(.kind == "release")] | length == 0' "$T/o" >/dev/null \
+  && ok "move-check (N8): a release, a request and a cut of the project app-web are none of the project app's" || no "N8 exact name: rc=$rc $(jq -c .lost "$T/o")"
+rm -rf "$A/s/sign-requests" "$A/s/finish-intent/app-web-release-1.1.0.json" "$A/s/release/app-web-1.1.0.sign-request.json" "$A/s/release/app-web-1.3.0.cut.json"
 # what the repository holds that a bundle does not carry, an approved cut not finished, a tier and the ledger outside
 echo '{"token":"abcd00000000","approval":{"words":"the owner: cut 1.2.0"},"steps":["sign","tag","push"],"done":{"sign":"x"}}' > "$A/s/release/app-1.2.0.cut.json"
 echo dirty > "$R/dirty.txt"
