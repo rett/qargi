@@ -1,0 +1,34 @@
+{
+  "enforcer": "bwrap",
+  "unshare": ["cgroup", "ipc", "net", "pid", "uts"],
+  "per_call": {"net": "private", "userns": "disabled", "dev": "minimal", "stdin": "null"},
+  "process": {
+    "stdin": "inherit",
+    "runtime": {"net": ["private", "host"], "userns": ["disabled", "nested"], "dev": ["minimal", "full"]},
+    "probe": {"net": "host", "userns": "nested", "dev": "full"}
+  },
+  "hide": ["{HOME}", "{PASSWD_HOME}", "/tmp", "/var/tmp", "/dev/shm"],
+  "protect": ["{CONF}", "{STATE}", "{STATE}/worktrees", "{AUTH}", "{SCR}", "{XDG_RUNTIME_DIR}", "/run", "/var/run", "/run/user"],
+  "checkouts": ["repo.path", "worktrees.root"],
+  "runtime_homes": [".claude", ".claude.json", ".codex", ".codex-members"],
+  "runtime_home_env": ["CODEX_HOME", "CLAUDE_CONFIG_DIR"],
+  "private": [".ssh", ".gnupg", ".config/gh", ".config/git", ".config/anthropic", ".gitconfig", ".netrc", ".git-credentials"],
+  "bind": {
+    "{RUN}": "ro",
+    "{RUN}/clone": {"write": "rw", "read-only": "ro"},
+    "{RUN}/out": "rw",
+    "{TMP}": "rw",
+    "{RUN}/home": "rw"
+  },
+  "readonly": ["{CONF}/projects/{project}.json", "{CONF}/secret-scan/{project}.allow", "{CONF}/install.json"],
+  "empty": ["{CONF}/instances.json", "{CONF}/agents.json", "{STATE}/sessions.json"],
+  "registry": "{STATE}/local-runs.jsonl",
+  "tool": "ro",
+  "resolver": "/etc/resolv.conf",
+  "member": {"binds": [], "env_pass": []},
+  "env": {
+    "QARGI_CONF": "{CONF}", "QARGI_STATE": "{STATE}", "CLONE": "{RUN}/clone",
+    "OUT": "{RUN}/out", "TMP": "{TMP}", "RUN_DIR": "{RUN}"
+  },
+  "never": ["SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "QARGI_LEAD", "QARGI_INSTANCE", "QARGI_NESTED"]
+}
