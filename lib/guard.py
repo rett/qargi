@@ -7524,7 +7524,10 @@ def xargs_program_refusal(toks, i):
     xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs" and not assignment(toks[k])]
     own = {k for x in xs for o in xargs_options(toks, x, min(i, len(toks)))[0] for k in o if k is not None}
     if i >= len(toks):
-        if xargs_options(toks, xs[0], len(toks))[1] < len(toks):
+        # the first word past the options of the first xargs, as xargs reads them: a wrapper there runs what the input names. Any other word is the
+        # program in another reading of the options (xargs -I '<f' echo: this reading takes '<f' for a redirection and echo for the value), judged there
+        j = xargs_options(toks, xs[0], len(toks))[1]
+        if j < len(toks) and os.path.basename(toks[j]) in WRAP and not assignment(toks[j]):
             return ("xargs with a wrapper after it and no program written out (%s) runs the program its input names, which could be git push or a lead's verb, "
                     "and is not available to an agent; write the program out on the line" % " ".join(toks[xs[0]:]))
         return None

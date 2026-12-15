@@ -1013,13 +1013,13 @@ class Skills(HookCase):
         for command in ("echo git push origin HEAD | xargs env", "echo git push origin HEAD | xargs nice", "echo git push origin HEAD | xargs timeout 60",
                         "echo git | xargs -I@ @ push origin HEAD", "echo qargi lead state export | xargs env", "echo qargi | xargs -I@ @ lead state export",
                         "echo git push | xargs xargs", "echo git push | xargs -0 sudo", "echo git | xargs -I@ env @ push origin HEAD",
-                        "echo git | xargs -I{} -t{}I@ @ push"):
+                        "echo git | xargs -I{} -t{}I@ @ push", "echo git push | xargs -I '<f' env"):
             with self.subTest(command=command):
                 r = self.bash(command)
                 self.assertEqual(r.returncode, 2, r.stderr)
                 self.assertIn("xargs with", r.stderr)
         for command in ("echo f | xargs", "echo f | xargs -0", "echo f | xargs -n1", "echo f | xargs -0 rm", "echo p | xargs -tI{} echo {}",
-                        "echo p | xargs -I'v;' echo 'v;'", "echo f | xargs -I{} env ls {}"):
+                        "echo p | xargs -I'v;' echo 'v;'", "echo f | xargs -I{} env ls {}", "echo f | xargs -I '<f' echo '<f'"):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
