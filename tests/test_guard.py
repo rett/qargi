@@ -6204,7 +6204,7 @@ class UnreadConstructs(HookCase):
         m = self.J.m
         for text, why in (("case a in (a) ls;; esac", "case"), ("coproc C { ls; }", "coproc"), ("coproc ls", "coproc"), ("if (true) then ls; fi", "then right after a closing )"),
                           ("while (true) do ls; done", "do right after a closing )"), ("if [[ x ]] then ls; fi", "closing ]]"), ("if { true; } then ls; fi", "closing }"),
-                          ("if ((1)) then ls; fi", "closing ))"), ("if (true) \\\nthen ls; fi", "then right after"), ("!(ls)", "! glued"), ("!{ ls; }", "! glued"),
+                          ("if ((1)) then ls; fi", "closing ))"), ("if (true) \\\nthen ls; fi", "a line continuation"), ("!(ls)", "! glued"), ("!{ ls; }", "! glued"),
                           ("![[ x ]]", "! glued"), ("echo `case a in a) ls;; esac`", "case")):
             self.assertIn(why, m.shell_unread(text) or "", text)
             r = self.guard(text)
@@ -6258,6 +6258,30 @@ class UnreadConstructs(HookCase):
         ok = [(c, r.stderr[:160]) for c in self.FAMILIES_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
         self.assertEqual(ok, [])
         for text in self.FAMILIES_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # Round 5, the last: the broadest simple rules, fail closed. A line continuation (a backslash right before a newline) outside quotes is refused
+    # wherever it stands: bash joins the lines, so a reserved word split by one (ca\<NL>se, ti\<NL>me, fo\<NL>r, the\<NL>n, cop\<NL>roc, ]\<NL>]) was
+    # read as two words by the scan and as one by bash, and ran the command inside it.
+    CONTINUATION = (
+        "ca\\\nse a in (a) %s;; esac", "ti\\\nme -- (%s)", "set -- a; fo\\\nr x do %s; done", "if true; the\\\nn(%s); fi", "cop\\\nroc C { %s; }",
+        "if [[ a ]\\\n] then %s; fi", "echo a \\\n; %s", "%s \\\n--force", "ls @(a\\\n|b); %s", "echo $(%s \\\n)",
+    )
+    CONTINUATION_ALLOWED = ("echo 'a\\\nb'", "echo \"a\\\nb\"", "cat <<'EOF' > notes.txt\na \\\nb\nEOF", "git commit -m \"$(cat <<'EOF'\nSubject \\\nEOF\n)\"")
+
+    def test_a_line_continuation_is_refused(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.CONTINUATION for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for text in ("ca\\\nse a in (a) ls;; esac", "make \\\ntest", "if (true) \\\nthen ls; fi", "ls @(a\\\n|b)", "echo `ls \\\n`", "sh -c 'make \\\ntest'"):
+            if not text.startswith("sh -c"):                     # the string a shell is handed is read on its own (handed_unread)
+                self.assertIn("a line continuation", m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.CONTINUATION_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.CONTINUATION_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
 
     # A ( after the keywords a command follows opens a subshell as one at the start does; the guard stripped only the one stuck to the first word, so
