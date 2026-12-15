@@ -1,7 +1,7 @@
 {
  "purpose": "CI installs gitleaks 8.30.1 from the pinned release tarball; develop CI green again",
  "started": "2026-12-15T17:34:58Z",
- "goal": "CI installs gitleaks 8.30.1 from the pinned release tarball; develop CI green again",
+ "goal": "pin gitleaks 8.30.1 in CI; green develop for 0.3.24",
  "plan": "",
  "note": "",
  "status": "active",
@@ -11,12 +11,12 @@
   "since": "2026-12-15T17:34:58Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-15T17:34:58Z",
+ "renewed_at": "2026-12-15T17:35:02Z",
  "finished_at": null,
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 1,
- "updated_at": "2026-12-15T17:34:58Z",
+ "rev": 2,
+ "updated_at": "2026-12-15T17:35:02Z",
  "feature": "ci-gitleaks",
  "project": "qargi"
 }
