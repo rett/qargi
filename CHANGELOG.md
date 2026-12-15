@@ -166,9 +166,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An owner signature is refused (`sig-tool-key`) when the key ssh-keygen names on its Good line is not the key the signature carries; the CI reference verifier does the same.
 - `qargi doctor --managed` checks signing keys against the first parents of HEAD and local branch tips, so removing a key at the tip cannot hide the trust set the gate uses.
 - `qargi doctor --managed` checks Git TLS environment variables, proxy credentials and `http.proxySSLKey`. It also checks keys and agent sockets named by the user and system SSH configurations.
-- The member guard refuses an `xargs` replacement string in the verb of any qargi area, including `-I` and `-J`. A project name may still come from the input.
+- The member guard checks for `xargs` replacements such as `-I` and `-J` in qargi verbs. A project name may still come from the input.
 - `qargi doctor --managed` reports an incomplete check for an unsearchable key, socket or device directory owned by the lead, who can restore search permission.
 - `qargi doctor --managed` checks `GIT_PROXY_SSL_KEY` and reads system SSH snippets only when selected by `Include`. `qargi paths` describes both checks.
+- A quoted redirection and `--project` can no longer hide an `xargs` replacement in a qargi verb from the member guard.
 
 ## [0.3.23] - 2026-12-10
 

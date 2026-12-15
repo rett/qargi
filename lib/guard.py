@@ -7626,15 +7626,17 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # and its verb come from the standard input, where any verb of the lead could be
         return OwnReason("qargi through xargs with no area written out, or with a replacement string (-I, -J, -i, --replace) that may stand in it, takes its area "
                          "and verb from the input, where any of the lead's verbs could be; write the area and the verb out on the line")
-    if area == "lead" and via_xargs and (not verb or xargs_rep == ""):
-        return OwnReason("qargi lead through xargs with no verb written out, or with a replacement string the guard cannot read, takes its "
+    if area == "lead" and via_xargs and (not verb or xargs_rep == "" or (xargs_rep and xargs_rep in verb)):
+        return OwnReason("qargi lead through xargs with no verb written out, or with a replacement string that may supply it, takes its "
                          "verb from the input, which could be state export or import (the lead's: they write the lead's state, its records and its trust); "
                          "name the verb on the line (qargi lead move-check only reads and is allowed); report in your task output what you need moved")
     if via_xargs and xargs_rep:
         candidate = verb
         if name in ("qargi", "jsonplan.py") and "--project" in argv:
             # The value of --project is an operand, even when the command takes no verb (doctor --project {}).
-            positional = [w for i, w in enumerate(argv) if not w.startswith("-") and (not i or argv[i - 1] != "--project")]
+            # Use the same reading of quoted redirects as the area and verb above.
+            args = without_redirections(argv) if strip else argv
+            positional = [w for i, w in enumerate(args) if not w.startswith("-") and (not i or args[i - 1] != "--project")]
             candidate = (positional + ["", ""])[1]
         if xargs_rep in candidate:
             return OwnReason("qargi through xargs with a replacement string in the verb takes its verb from the input, which could select a lead's verb; "
