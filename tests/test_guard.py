@@ -256,6 +256,30 @@ class Guard(HookCase):
                   "echo origin | xargs git remote show", "echo origin | xargs -I{} git remote get-url {}", "echo f | xargs git svn log"):
             self.assertEqual(self.guard(c).returncode, 0, c)
 
+    def test_a_quoted_or_escaped_separator_in_a_word_hides_no_program(self):
+        """The plain cut splits a word at a ; | & that a quote or a backslash holds, so a word in front of the program hid it (`env 'X=a;b' git push`): the
+        line is also cut as the shell cuts it (shell_cut), and each command is judged with the words bash gives it, in a substitution, a string handed to a
+        shell and a command after find -exec too."""
+        for c in ("env 'X=a;b' git push origin HEAD", "git -c 'x.y=a;b' push origin HEAD", "git -c x.y=a\\;b push origin HEAD", 'git -c "x.y=a|b" push origin HEAD',
+                  "git -c 'x.y=a&b' push origin HEAD", "git -c 'x.y=a&&b' push origin HEAD", "git -c 'x.y=a||b' push origin HEAD", 'X="a;b" git push origin HEAD',
+                  "env 'X=a;b' git push origin HEAD # it's", "env X=${Y:-a;b} git push origin HEAD", 'env "X=a;b" sudo git push',
+                  "echo $(env 'X=a;b' git push origin HEAD)", "echo \"$(env 'X=a;b)' git push origin HEAD)\"", "echo `env 'X=a;b' git push origin HEAD`",
+                  "su -c \"env 'X=a;b' git push origin HEAD\"", "bash -c \"env 'X=a;b' git push origin HEAD\"", "echo \"env 'X=a;b' git push origin HEAD\" | sh",
+                  "find . -exec env 'X=a;b' git push origin HEAD \\;"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("Agents never push", r.stderr, c)
+        for c in ("env 'X=a;b' ls", "git status", "echo 'a;b'", "grep -E 'x|y' file", "git commit -m 'fix; tidy'", "ls # don't; x", "echo \"$(date); ok\"",
+                  "grep -E 'a|b;c' file && echo ok", "cat <<'EOF'\nit's; fine\nEOF\nls"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        m = self.J.m
+        self.assertEqual(m.shell_cut("env 'X=a;b' git push; ls"), (("env 'X=a;b' git push", ";", " ls"), ()))
+        self.assertEqual(m.shell_cut("a \\; b | c &&d")[0], ("a \\; b ", "|", " c ", "&&", "d"))
+        self.assertEqual(m.shell_cut("x # it's; y\nz")[0], ("x # it's; y", "\n", "z"))
+        self.assertEqual(m.shell_cut("cat <<'E' >f\na; b\nE\nls")[0], ("cat <<'E' >f", "\n", "ls"))
+        self.assertEqual(m.shell_cut("echo \"$(a ')' ; b)\" `c; d` 2>&1 >| f")[1], ("a ')' ; b", "c; d"))
+
     def test_input_that_is_empty_or_no_json_is_refused_and_names_the_cause(self):
         """The hook is run on a tool call and every protocol it supports sends JSON: empty or cut-off input is a call the guard cannot read, so it refuses
         (exit status 2 and one line on standard error for the Claude Code protocol), whatever the call would have been."""
@@ -933,6 +957,18 @@ class Skills(HookCase):
 
     def bash(self, command, **kw):
         return self.call("Bash", {"command": command}, **kw)
+
+    def test_a_quoted_separator_in_a_word_hides_no_lead_verb(self):
+        """A word with a quoted or escaped separator in front of a qargi verb (shell_cut): the verb is judged as bash runs it."""
+        for command in ("env 'X=a;b' qargi lead state export --project app", "env 'X=a;b' qargi skill accept p x", "env X=a\\;b qargi lead state export",
+                        "sh -c \"env 'X=a;b' qargi lead state export\""):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("[member-lead-verb]", r.stderr)
+        for command in ("env 'X=a;b' qargi skill list", "env 'X=a;b' ls"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_xargs_cannot_supply_a_verb_in_any_area(self):
         spec = importlib.util.spec_from_file_location("commands_for_xargs", os.path.join(LIBDIR, "commands.py"))
@@ -5620,8 +5656,9 @@ class Segments(unittest.TestCase):
     def test_the_line_is_cut_at_every_separator_whatever_the_quotes(self):
         G = self.G
         texts = [t.strip() for t in G.segments('git commit -m "a; qargi upgrade" && ls | wc & sleep 1\nls')]
-        self.assertEqual(texts, ['git commit -m "a', 'qargi upgrade"', "ls", "wc", "sleep 1", "ls"])
-        self.assertEqual([t.strip() for t in G.segments("cat <<'E'\nqargi upgrade\nE")], ["cat <<'E'", "qargi upgrade", "E"])
+        # the plain cut, then the cut as the shell makes it (shell_cut), which keeps the quoted ; in its word
+        self.assertEqual(texts, ['git commit -m "a', 'qargi upgrade"', "ls", "wc", "sleep 1", "ls", 'git commit -m "a; qargi upgrade"', "ls", "wc", "sleep 1", "ls"])
+        self.assertEqual([t.strip() for t in G.segments("cat <<'E'\nqargi upgrade\nE")], ["cat <<'E'", "qargi upgrade", "E", "cat <<'E'"])   # the shell's cut leaves the body out
         self.assertEqual([t.strip() for t in G.segments("echo a >&2 &> f 2>&1 &&ls")], ["echo a >&2 &> f 2>&1", "ls"])      # & is a separator only alone
 
     def test_a_substitution_is_a_command_of_its_own_also_inside_quotes(self):
