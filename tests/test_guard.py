@@ -983,6 +983,30 @@ class Skills(HookCase):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
+    def test_the_xargs_replacement_is_read_from_the_options_of_every_xargs(self):
+        """M1: the replacement string is read from the options of each xargs in front of the program and nowhere else: a wrapper's option after it (env -i,
+        stdbuf -i0) sets none, a second xargs keeps the first one's, and two strings, one set in a cluster (-tI@) or by an abbreviation (--repl=@) is
+        one the guard cannot read, whatever else is set."""
+        for command in ("echo push | xargs -I@ env -i git @ origin HEAD", "echo push | xargs -I@ stdbuf -i0 git @ origin HEAD",
+                        "echo state | xargs -I@ env -i qargi lead @ export --project app", "echo accept | xargs -I@ stdbuf -i0 qargi skill @ NAME",
+                        "echo push | xargs -I@ xargs git @ origin HEAD", "echo push | xargs -I{} -tI@ git @ origin HEAD",
+                        "echo push | xargs -I{} --repl=@ git @ origin HEAD"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        m = self.J.m
+        for words, want in ((["xargs", "-I@", "env", "-i", "git"], "@"), (["xargs", "-I@", "stdbuf", "-i0", "git"], "@"), (["xargs", "-I@", "xargs", "git"], "@"),
+                            (["xargs", "-I{}", "-tI@", "git"], ""), (["xargs", "-I{}", "--repl=@", "git"], ""), (["xargs", "-I{}", "-I@", "git"], ""),
+                            (["xargs", "-I@", "xargs", "-I{}", "git"], ""), (["xargs", "-tI{}", "git"], ""), (["xargs", "-i", "git"], "{}"),
+                            (["xargs", "-0", "-I", "@", "git"], "@"), (["xargs", "env", "-i", "git"], None), (["env", "-i", "git"], None)):
+            self.assertEqual(m.xargs_replace_of(words, len(words) - 1), want, words)
+        for command in ("echo p | xargs -I{} qargi skill list --project {}", "echo p | xargs -J {} qargi lead move-check --project {}",
+                        "echo p | xargs -I{} qargi doctor --project {}", "xargs -I{} qargi help {}", "echo p | xargs -I{} sh -c 'echo {}; ls'",
+                        "echo 'a;b' | xargs -d ';' echo", "echo f | xargs git add", "echo f | xargs -I{} git add {}", "ls | xargs -I{} git log -- {}",
+                        "echo f | xargs -I@ env -i ls @"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
     def test_a_brace_word_in_the_area_or_verb_is_unreadable(self):
         """A brace expression in the area or the verb of qargi (or of a script behind it) stands for several words: `qargi {lead,state,export}` is qargi lead
         state export."""

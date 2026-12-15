@@ -7393,35 +7393,72 @@ def file_fed(ps, name, here):
     return [], "%s, which writes %s in the same command" % (what, name)
 
 
-def xargs_replacement(words):
-    """The replacement string of xargs given its words (those after it, up to its program): -I R, -IR, -J R, -JR, -i and --replace ({}), -iR, --replace=R; the last one
-    given, or None."""
-    out, k = None, 0
-    while k < len(words):
-        t = words[k]
-        if t in ("-I", "-J") and k + 1 < len(words):
-            out, k = words[k + 1], k + 1
-        elif t.startswith(("-I", "-J")):
-            out = t[2:]
-        elif t in ("-i", "--replace"):
-            out = "{}"
-        elif t.startswith(("-i", "--replace=")):
-            out = t.split("=", 1)[1] if t.startswith("--replace=") else t[2:]
-        elif t in XARGS_VALUE_OPTS:
+def xargs_options(toks, x, end):
+    """The option words of the xargs at toks[x], read as xargs reads them up to its first word that is no option (or end): [(index, index of its value
+    word or None)] and the index past them. A value is the next word for an option that takes one (WRAP_OPTS, a cluster such as -tI too); a redirection
+    between them is the shell's, not a word of xargs."""
+    out, k = [], x + 1
+    while k < end:
+        t = toks[k]
+        if is_redirection(t):
+            k = past_redirections(toks, k)
+            continue
+        if t == "--":
+            out.append((k, None))
             k += 1
-        k += 1
-    return out or None
+            break
+        if len(t) < 2 or not t.startswith("-"):
+            break
+        if wrapper_option("xargs", t) == 1 and k + 1 < end:
+            out.append((k, k + 1))
+            k += 2
+        else:
+            out.append((k, None))
+            k += 1
+    return out, k
+
+
+def xargs_replacements(toks, i):
+    """(reps, unread): every replacement string set by an xargs before the program at toks[i], as written (-I R, -IR, -J R, -JR, -iR, --replace=R; -i and
+    --replace alone set {}), from the options of each xargs only (a wrapper after it, env -i or stdbuf -i0, sets none), and unread True when one is set
+    where the guard does not read it exactly: in a cluster of short options with I, J or i after another letter (-tI@: its rest is taken as the string),
+    or by an abbreviation of --replace (--repl=@). reps is None when no xargs stands before the program."""
+    xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs" and not assignment(toks[k])]
+    if not xs:
+        return None, False
+    reps, unread = [], False
+    for x in xs:
+        for k, v in xargs_options(toks, x, min(i, len(toks)))[0]:
+            t = toks[k]
+            value = toks[v] if v is not None else ""
+            name = t.split("=", 1)[0]
+            if t in ("-I", "-J"):
+                reps.append(value)
+            elif re.match(r"^-[IJi]", t):
+                reps.append(t[2:] or ("{}" if t == "-i" else value))
+            elif t == "--replace":
+                reps.append("{}")
+            elif t.startswith("--replace="):
+                reps.append(t[len("--replace="):])
+            elif re.match(r"^-[^-]", t) and re.search(r"[IJi]", t[2:]):
+                j = 2 + re.search(r"[IJi]", t[2:]).start()
+                unread = True
+                reps.append(t[j + 1:] or ("{}" if t[j] == "i" else value))
+            elif len(name) > 3 and name.startswith("--r") and "--replace".startswith(name):
+                unread = True
+                reps.append(t.split("=", 1)[1] if "=" in t else "{}")
+    return reps, unread
 
 
 def xargs_replaced(ps, n):
     """The -c strings a shell behind xargs -I REPL runs, one per item of its input: the string (shell_string) with REPL replaced by the item, for each
-    line of each text the line shows on xargs's input (input_of; with -I an item is a line). Empty when the input cannot be read (program_fed refuses
-    such a shell for it) or the string holds no REPL; more than MAX_XARGS lines are refused (TooManyItems)."""
+    line of each text the line shows on xargs's input (input_of; with -I an item is a line). REPL is the one xargs_replace_of reads. Empty when the input
+    cannot be read (program_fed refuses such a shell for it), the replacement cannot be read (bash_skill_refusal refuses such a shell) or the string holds
+    no REPL; more than MAX_XARGS lines are refused (TooManyItems)."""
     toks, i = parsed(ps[n].text)
     if i >= len(toks) or os.path.basename(toks[i]) not in SHELLS:
         return []
-    x = next((k for k, t in enumerate(toks[:i]) if os.path.basename(t) == "xargs"), None)
-    repl = xargs_replacement(toks[x + 1:i]) if x is not None else None
+    repl = xargs_replace_of(toks, i)
     inner = shell_string(os.path.basename(toks[i]), toks[i + 1:], raw=True) if repl else None
     if inner is None or repl not in inner:
         return []
@@ -7680,22 +7717,18 @@ XARGS_PLAIN = re.compile(r"[A-Za-z0-9_@%{}+.,:=^~][A-Za-z0-9_@%{}+.,:=^~-]*\Z") 
 
 
 def xargs_replace_of(toks, i):
-    """The replacement string of the last xargs before the program at i (xargs_replacement of its options), "" when an option may set one the guard cannot read
-    (a cluster of short options with I, J or i in it, an abbreviation of --replace, or a replacement with any character but the plain ones of XARGS_PLAIN, or
-    with - first), None with no xargs or no replacement."""
-    xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs"]
-    if not xs:
+    """The replacement string the xargs before the program at i set (xargs_replacements, every xargs in front of it), "" when the guard cannot read it: more
+    than one string set (-I{} -I@, or by two xargs), one set in an option cluster with I, J or i in it or by an abbreviation of --replace, an empty one, or
+    one with any character but the plain ones of XARGS_PLAIN, or with - first; None with no xargs or no replacement."""
+    reps, unread = xargs_replacements(toks, i)
+    if not reps:
         return None
-    opts = toks[xs[-1] + 1:i]
-    rep = xargs_replacement(opts)
     # Any other character may be read differently than xargs reads it: area and verb selection skips options (a leading -), cuts words at a closing
     # parenthesis, takes out what reads as a redirection, and the plain split cuts a word at a quoted ; | & or newline; a quote, a blank, a $, a
     # backslash or a glob character may stand for something else in the words xargs is given. Such a replacement could stand in any word.
-    if rep and not XARGS_PLAIN.match(rep):
+    if unread or len(set(reps)) > 1 or not reps[0] or not XARGS_PLAIN.match(reps[0]):
         return ""
-    if rep is None and any(re.match(r"^-[^-]*[IJi]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
-        return ""
-    return rep
+    return reps[0]
 
 
 def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None):
