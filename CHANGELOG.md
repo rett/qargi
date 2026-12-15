@@ -161,6 +161,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A member's guard refuses reads of the owner's key files, as it refuses reads of the marshal's and a grantee's keys (the same words, links, variables, globs, recursive readers, searches and the Read and Grep tools): the file `release.sign.key` of a project's answers names (absolute or under `~/`), the directory of the first sitting (`~/owner-keys`) and a file named as that page names the handle files (`qargi-owner-*`, not its `.pub`) wherever it lies. Nothing named them before, so a member could read a passphrase-encrypted software owner key and guess the passphrase offline. The key given to `release sign-tag --key FILE` under another name in another directory is recorded nowhere and is not seen.
 - `release publish` and `release status` verify the owner's signature of every signed release file again, against the owner signers file read at that moment. The state record and matching digests are no longer enough; a missing, forged, flagless, wrong-namespace or unlisted-key signature refuses publish, and nothing is uploaded.
 - An owner signature is refused (`sig-tool-key`) when the key ssh-keygen names on its Good line is not the key the signature carries; the CI reference verifier does the same.
+- `qargi doctor --managed` checks signing keys against the first parents of HEAD and local branch tips, so removing a key at the tip cannot hide the trust set the gate uses.
 
 ## [0.3.23] - 2026-12-10
 

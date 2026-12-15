@@ -1990,6 +1990,18 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["trusted-signing-keys"])
         self.assertIn("%s can be read and its public half is in refs/heads/side:.check-record/allowed_signers" % key, checks["trusted-signing-keys"]["detail"])
 
+        # Only the first parent trusts the key now. The gate still uses it to judge the removal.
+        g("checkout", "-q", "side")
+        g("rm", ".check-record/allowed_signers")
+        g("commit", "-q", "-m", "remove trust")
+        for source in ("HEAD^", "refs/heads/side^"):
+            if source != "HEAD^":
+                g("checkout", "-q", "-")
+            bad, checks, _ = self.failing()
+            self.assertEqual(bad, ["trusted-signing-keys"])
+            self.assertIn("%s can be read and its public half is in %s:.check-record/allowed_signers" % (key, source),
+                          checks["trusted-signing-keys"]["detail"])
+
     def test_a_readable_key_with_no_public_half_cannot_be_compared_and_fails(self):
         """A private key with no NAME.pub beside it is never taken as one that no trust set lists: it is reported (the file is not opened). The
         files of the ssh directory that hold no key (known_hosts*, config, authorized_keys, allowed_signers) are no keys."""

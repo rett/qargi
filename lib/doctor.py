@@ -914,8 +914,8 @@ def trust_file(path, limit):
 
 
 def committed_signers(repo):
-    """([(source, key blob)] of .check-record/allowed_signers as HEAD and each local branch commit it (the trust set a gate run reads from its
-    base commit), problems). git is asked with replace objects off; what cannot be asked or read is a problem ("not checked: ...")."""
+    """([(source, key blob)] of .check-record/allowed_signers at HEAD, local branch tips and their first parents, problems).
+    git is asked with replace objects off; what cannot be asked or read is a problem ("not checked: ...")."""
     import owner_sig as O
     env = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0")
     rc, out, err = run(["git", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], cwd=repo, env={"LC_ALL": "C", "GIT_NO_REPLACE_OBJECTS": "1"})
@@ -923,6 +923,8 @@ def committed_signers(repo):
         return [], ["not checked: the branches of the repository %s cannot be listed (%s), so the trust set %s of their commits is unknown"
                     % (repo, clean(err) if rc is None else first_line(err) or "git exited %d" % rc, TRUST_REL)]
     revs = [("HEAD", "HEAD")] + [(ref, oid) for oid, _, ref in (line.partition(" ") for line in out.splitlines()) if oid and ref]
+    # The gate trusts the subject's first parent. For a root, cat-file reports "missing" just as for an absent file.
+    revs += [(name + "^", rev + "^") for name, rev in revs]
     try:
         r = subprocess.run(["git", "cat-file", "--batch"], input="".join("%s:%s\n" % (rev, TRUST_REL) for _, rev in revs).encode("utf-8", "surrogateescape"),
                            capture_output=True, timeout=PROBE_SECS, cwd=repo, env=env)
@@ -962,7 +964,7 @@ def committed_signers(repo):
 def trust_blobs(ctx, signers):
     """([(source, key blob)] of the trust sets of the authority side the lead could see: the signers line of the seat's projection, the owner
     signers file, the trust set of the gate, CHECK_RECORD_TRUST/allowed_signers when the variable is set, and .check-record/allowed_signers
-    of the repository's work tree and as its HEAD and each local branch commit it (all public keys); problems). A trust file that exists and
+    of the repository's work tree, HEAD, local branch tips and their first parents (all public keys); problems). A trust file that exists and
     cannot be read, or one too large to read, is a problem ("not checked: ..."): a set that was not read is never one that lists nothing."""
     import owner_sig as O
     files = [(signers, O.MAX_SIGNERS)]
