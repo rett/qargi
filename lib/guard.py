@@ -322,7 +322,8 @@ NAME do`), a reserved word or time glued to ( or { (`then(`, `if(`, `time(`, `fo
 (!( !{ ![), a comment inside a substitution, a quote or substitution left
 open, a quote in ${..} under double quotes, an escaped < or > before | or &, a heredoc or here-string an interpreter, or a shell when it holds a quote or a substitution, reads as its program): a line that holds one, at its
 top, in a substitution or in a command line it hands a shell (handed_unread), is refused when nothing else refuses it (UNREAD_MESSAGE). These refusals
-are a best-effort second layer that fails closed on the constructs listed and claims nothing beyond them; the member sandbox is the boundary.
+are a best-effort second layer that fails closed on the constructs listed and claims nothing beyond them; the member sandbox, where the runtime has one, is
+the boundary.
 A string handed to a shell (sh -c STRING, eval STRING) is read again, with the segments that follow it, and so is every other command line a segment hands
 a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec= (and I and F of tar's old-style first
 word, tar xIf PROG FILE), script, su, runuser and flock -c, nc -c|-e,
@@ -1611,7 +1612,8 @@ def shell_scan(text, depth=0, subst=False):
     model, or None. The guard does not model every construct of bash: it reads the ones its cut needs (quotes, $'..' and $"..", backslashes, $( ), <( ),
     >( ), backticks, ${..}, $[..], $(( )), (( )), comments, heredocs and here-strings, an extended glob @( ) !( ) +( ) *( ) ?( ) as one part of its word, a
     | in it too) and names the others, so that a line that holds one is refused instead of being read otherwise than bash reads it. This is a best-effort
-    second layer that fails closed on the constructs below and claims nothing beyond them; the member sandbox is the boundary. why names: a line
+    second layer that fails closed on the constructs below and claims nothing beyond them; the member sandbox, where the runtime has one, is the
+    boundary. why names: a line
     continuation (a backslash right before a newline) outside quotes, ${..} and arithmetic, wherever it stands (bash joins the lines, so a word or a
     reserved word runs on across it: `ca\\<NL>se`); arithmetic, (( )) $(( )) or $[..], that holds << or >>; a case, a coproc, a select or the function keyword in command position, anywhere (its patterns and its
     NAME { } are no words the plain cut can place): after the start, a separator, a ( or a RESERVED_LEADS word or an assignment
