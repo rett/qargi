@@ -76,7 +76,7 @@ and an ssh agent is asked for its public keys only. The trust
 sets it compares with are public: the signers line of the seat's projection, the owner signers file, .check-record/allowed_signers of the repository.
 Under --managed the setup creates nothing: when instances.json or agents.json of the configuration, or sessions.json of the state, is missing, the
 command refuses (exit 1) and names them, before any check, since a read-only bind of the configuration refuses the setup's write."""
-import contextlib, glob, io, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile  # noqa: E401
+import contextlib, fnmatch, glob, io, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -780,6 +780,31 @@ def expand(pattern):
     return sorted(glob.glob(pattern))
 
 
+def checked_paths(patterns, onerror):
+    """Expand device and socket patterns without glob's silent loss of unreadable directories.
+    List each directory once, including those matching a wildcard before a literal socket name."""
+    listings = {}
+
+    def matches(pattern):
+        parent, part = os.path.split(pattern)
+        dirs = matches(parent) if any(ch in parent for ch in "*?[") else [parent]
+        for d in dirs:
+            if d not in listings:
+                try:
+                    listings[d] = sorted(os.listdir(d))
+                except (FileNotFoundError, NotADirectoryError):
+                    listings[d] = []
+                except OSError as e:
+                    onerror(e)
+                    listings[d] = []
+            for name in fnmatch.filter(listings[d], part):
+                if part.startswith(".") or not name.startswith("."):
+                    yield os.path.join(d, name)
+
+    for pattern in patterns:
+        yield from matches(pattern)
+
+
 def exists(path):
     try:
         os.lstat(path)
@@ -1259,6 +1284,11 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
     fallback = not signers_entry.startswith(os.path.join(os.path.normpath(sysroot), "etc", "qargi") + os.sep)
     for f in entries:
         fid, found = f["id"], []
+        unlisted = []
+
+        def cannot_list(e):
+            unlisted.append("not checked: %s cannot be listed (%s)" % (e.filename, e.strerror))
+
         if f["unresolved"]:                    # a check of nothing shows nothing: it fails and says what to set
             found.append("not checked: " + f["unresolved"])
         set_vars = [v for v in f["env"] if os.environ.get(v)]
@@ -1278,15 +1308,14 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
                 files, problems = ssh_keys(top, os.path.dirname(top))
                 found += problems + ["%s can be read" % p for p in files]
         elif fid == "security-key-device":
-            for pat in f["paths"]:
-                for p in expand(pat):
-                    if os.path.isdir(p):
-                        for d, _, files in os.walk(p):
-                            found += ["%s can be read" % os.path.join(d, n) for n in sorted(files) if readable(os.path.join(d, n))]
-                    elif readable(p):
-                        found.append("%s can be read" % p)
+            for p in checked_paths(f["paths"], cannot_list):
+                if os.path.isdir(p):
+                    for d, _, files in os.walk(p, onerror=cannot_list):
+                        found += ["%s can be read" % os.path.join(d, n) for n in sorted(files) if readable(os.path.join(d, n))]
+                elif readable(p):
+                    found.append("%s can be read" % p)
         elif fid == "agent-sockets":
-            found += ["%s accepts a connection" % p for pat in f["paths"] for p in expand(pat) if accepts(p)]
+            found += ["%s accepts a connection" % p for p in checked_paths(f["paths"], cannot_list) if accepts(p)]
         elif fid == "broker-key-agent":
             trust, problems = trust_blobs(ctx, signers_entry)
             found += problems
@@ -1321,12 +1350,13 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
                 found.append(why)
         qual = f["qualification"]
         name = "managed:" + fid
-        if found:
+        if found or unlisted:
             shown = found[:FOUND_SHOWN] + (["and %d more" % (len(found) - FOUND_SHOWN)] if len(found) > FOUND_SHOWN else [])
             fix = ["fix: the supervising layer keeps it out of the lead's sandbox (%s); a lead does not fix it itself" % (qual or "a guard rail of lead-seat R101")]
-            if any(x.startswith("not checked: ") for x in found):
+            if unlisted or any(x.startswith("not checked: ") for x in found):
                 fix.append("fix: give what the words after 'not checked' name, so that the check is made: a check that cannot be made never passes")
-            out.append(dict(check(name, "fail", "; ".join(shown), fix), qualification=qual))
+            detail = "\n".join(unlisted + (["; ".join(shown)] if shown else []))
+            out.append(dict(check(name, "fail", detail, fix), qualification=qual))
         else:
             out.append(dict(check(name, "ok", f["description"]), qualification=qual))
     return out
@@ -1354,7 +1384,8 @@ def managed(project, as_json, strict, sysroot="/", root_uid=0):
     else:
         lines = []
         for c in checks:
-            lines.append("%s  %s%s: %s" % (c["status"], c["name"], " (%s)" % c["qualification"] if c["status"] == "fail" and c["qualification"] else "", c["detail"]))
+            sep = "\n" if c["name"] in ("managed:security-key-device", "managed:agent-sockets") and c["detail"].startswith("not checked: ") else " "
+            lines.append("%s  %s%s:%s%s" % (c["status"], c["name"], " (%s)" % c["qualification"] if c["status"] == "fail" and c["qualification"] else "", sep, c["detail"]))
             lines += ["    " + x for x in c["fix"]]
         lines.append("managed: %d of %d checks fail%s" % (len(failing), len(checks), ": " + ", ".join(failing) if failing else ""))
         print("\n".join(lines))

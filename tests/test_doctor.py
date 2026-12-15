@@ -1478,7 +1478,7 @@ class Managed(unittest.TestCase):
                 if not os.access(path, os.R_OK):              # root reads anything: the check is the access
                     self.assertEqual(self.failing()[0], [], "a stub that cannot be read is not reachable")
                 os.remove(path)
-        with open(os.path.join(self.home, ".ssh", "id_ed25519.pub"), "w") as f:
+        with open(os.path.join(self.home, ".ssh/id_ed25519.pub"), "w") as f:
             f.write("ssh-ed25519 AAAA test\n")
         self.assertEqual(self.failing()[0], [], "a public half is no key")
 
@@ -1583,6 +1583,29 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], [], "an empty usb tree holds no device")
         open(os.path.join(dev, "bus", "usb", "001", "002"), "w").close()
         self.assertEqual(self.failing()[0], ["security-key-device"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can list mode 000 directories")
+    def test_unlistable_device_and_agent_directories_are_not_checked(self):
+        for fid, root, path in (("security-key-device", self.sys, "dev/bus/usb/001"),
+                                ("security-key-device", self.sys, "dev"),
+                                ("agent-sockets", self.sys, "run/user"),
+                                ("agent-sockets", self.sys, "run/user/1000"),
+                                ("agent-sockets", self.sys, "run/user/1000/gnupg/d.test"),
+                                ("agent-sockets", self.sys, "run/user/1000/keyring"),
+                                ("agent-sockets", self.home, ".gnupg")):
+            with self.subTest(path=path):
+                d = os.path.join(root, path)
+                os.makedirs(d, exist_ok=True)
+                os.chmod(d, 0)
+                try:
+                    bad, checks, text = self.failing()
+                finally:
+                    os.chmod(d, 0o700)
+                self.assertEqual(bad, [fid])
+                why = "not checked: %s cannot be listed" % d
+                self.assertIn(why, checks[fid]["detail"])
+                self.assertEqual(sum(line.startswith(why) for line in text.splitlines()), 1)
+        self.assertEqual(self.failing()[0], [])
 
     def test_an_agent_socket_or_a_variable_that_names_one_fails(self):
         os.environ["GPG_AGENT_INFO"] = "/nowhere"
@@ -1885,7 +1908,7 @@ class Managed(unittest.TestCase):
         self.assertIn("%s can be read and its public half is in %s" % (key, os.path.join(self.repo, ".check-record", "allowed_signers")), checks["trusted-signing-keys"]["detail"])
         # the grantee key below the state root is allowed, unless a trust set lists it too
         os.remove(key)
-        grantee = os.path.join(self.q, "state", "credentials", "grantee_lead_ed25519")
+        grantee = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")
         gline = self.keypair(grantee)
         self.assertEqual(self.failing("--project", "demo")[0], [])
         with open(self.signers, "a") as f:
@@ -2042,7 +2065,7 @@ class Managed(unittest.TestCase):
         """Existence and readability only: the content of a credential file is never opened (an agent is asked for public keys, NAME.pub is read)."""
         cred = os.path.join(self.home, ".git-credentials")
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
-        key = os.path.join(self.home, ".ssh", "id_ed25519")
+        key = os.path.join(self.home, ".ssh/id_ed25519")
         os.makedirs(os.path.dirname(hosts))
         for p in (cred, hosts):
             with open(p, "w") as f:
