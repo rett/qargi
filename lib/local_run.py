@@ -146,6 +146,8 @@ exists, passes through no link, or the run is refused: a sandbox may be told to 
                        check still reads the verdict in the report. The manifest of an earlier run is set aside as OUT/manifest.json.previous like
                        the report, and the MANIFEST= and PREVIOUS_MANIFEST= lines and dispatch.json (manifest) say what became of both.
 
+The process sandbox wraps the client, including the version and sign-in refresh commands. Its probe precedes the attempt. Only a write
+run with the owner's acceptance of a missing sandbox can proceed without it. The helper reports containment before starting the client.
 The process gets the environment of the run's git wrapper (RUN/git: HOME is RUN/home, no global git configuration, no ssh, no prompts,
 the author qargi) and TMPDIR of the run, plus QARGI_MEMBER_RUN (the run directory: the mark that tells the marshal a member is running, wherever the
 member changes to), PATH, the env_pass names and the variable of dispatch.home. It runs in its own session without a shell, its standard output goes
@@ -173,6 +175,7 @@ qargi local list reads the record and the process of the runner (its start token
 run this way, 4 transport, 128+N interrupted by signal N.
 """
 import base64
+from contextlib import ExitStack
 import errno
 import fcntl
 import io
@@ -197,6 +200,7 @@ import prepared_request as PR
 import refusal
 import refusal as RF
 import member_skills as MS
+import member_sandbox as sandbox
 import provider as P  # noqa: E402
 import paths  # noqa: E402
 import rolecard
@@ -974,7 +978,7 @@ def refresh_signin(home, to, src, plan, sig, data, left, need):
     home["refresh_tried"].add(to)
     lock = os.path.join(os.path.dirname(os.path.realpath(src)), LOCK_NAME)
     fd = None if lock in home["locked"] else lock_one(lock, home, home["runtime"], sig, "refresh")
-    scratch, named, survivors = None, False, 0
+    scratch, named, survivors, reader = None, False, 0, None
     try:
         data2, left2 = load_copy(home, to, src)          # another run may have refreshed it while this one waited
         if left2 >= need:
@@ -997,8 +1001,8 @@ def refresh_signin(home, to, src, plan, sig, data, left, need):
         keep = [x for x in (fd if fd is not None else (home.get("lockfds") or {}).get(lock),) if x is not None]   # the lock this run holds: the refresh keeps it too
         try:
             with open(os.path.join(scratch, "prompt"), "rb") as sin:
-                proc = subprocess.Popen(argv, cwd=work, env=env, stdin=sin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=False,
-                                        start_new_session=True, close_fds=True, pass_fds=tuple(keep))   # so a runner killed with SIGKILL leaves the lane held until it ends
+                proc, reader = start_runtime(plan, argv, stdin=sin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                             locks=keep, refresh=(work, env, src))
         except OSError as e:
             proc, why = None, "the command could not be started: %s" % (e.strerror or e)
         if proc is not None:
@@ -1007,7 +1011,8 @@ def refresh_signin(home, to, src, plan, sig, data, left, need):
             try:
                 sig.armed = True
                 sig.check()
-                code = proc.wait(timeout=spec["timeout_seconds"])
+                proc.wait(timeout=spec["timeout_seconds"])
+                code = runtime_exit(proc, reader)
                 sig.armed = False
                 if group_left(proc.pid):
                     survivors = kill_group(proc)
@@ -1039,6 +1044,8 @@ def refresh_signin(home, to, src, plan, sig, data, left, need):
         home["refreshed"][to] = True
         return data3, left3
     finally:
+        if reader is not None:
+            os.close(reader)
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)
         if fd is not None:
@@ -1515,7 +1522,7 @@ def find_command(runtime, exe, run, keep):
     path = os.path.join(P.PROVIDERS, runtime, exe)
     if not os.path.isfile(path) or not os.access(path, os.X_OK) or not os.path.realpath(path).startswith(os.path.realpath(os.path.join(P.PROVIDERS, runtime)) + os.sep):
         fail("dispatch.argv[0] '%s' of %s is not an executable inside lib/providers/%s/" % (exe, runtime, runtime), 3)
-    return path, "shipped with %s" % runtime, []
+    return os.path.realpath(path), "shipped with %s" % runtime, []
 
 
 def registry_line(run):
@@ -1887,7 +1894,8 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
             "timeout_s": to, "timeout_from": "timeout-option" if timeout is not None else "definition" if "timeout_s" in disp else "default", "env_pass": passed, "env": child_env(run, tmp, passed, home), "exit": ex, "model": mname, "effort_native": native,
             "home": home, "skills": skills, "member_skills": notice, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
             "output_format": (disp.get("output") or {}).get("format", "text"), "usage": (disp.get("output") or {}).get("usage"), "run_config": rcfg,
-            "options_line": options_line, "final": final, "package": package, "git_watch": watched, "version_argv": disp.get("version_argv")}
+            "options_line": options_line, "final": final, "package": package, "git_watch": watched, "version_argv": disp.get("version_argv"),
+            "sandbox": disp.get("sandbox")}
 
 
 def home_notes(home):
@@ -2882,6 +2890,115 @@ def manifest_lines(rec, out):
     return lines
 
 
+def sandbox_off(reason):
+    entry = RF.load()["codes"]["member-sandbox-off"]
+    fail("refused [member-sandbox-off] %s (%s)" % (entry["message"].format(verb="local run"), reason), entry["exit"])
+
+
+def process_view(plan, row):
+    """Use only the resolved program. The executable option of view() would expose its entire directory."""
+    box = sandbox.view(row, "process", plan["sandbox"], env_pass=plan["env_pass"], home=plan["home"])
+    exe = plan["exe"]
+    if not os.path.isfile(exe) or os.path.realpath(exe) != exe:
+        sandbox_off("the resolved runtime program changed")
+    with open(exe, "rb") as f:
+        if f.read(4) != b"\x7fELF":
+            sandbox_off("cannot resolve a script or wrapper's exec chain safely. Put the real runtime binary first on PATH")
+    if any(sandbox.gate.inside(exe, d) for d in sandbox.gate.hidden_areas(box)):
+        roots = sandbox._roots(row["run"])
+        protected = box.no_bind + [row["tmpdir"], "/proc"]
+        for h in (roots["HOME"], roots["PASSWD_HOME"]):
+            protected.extend(os.path.join(h, p) for p in sandbox.POLICY["runtime_homes"] + sandbox.POLICY["private"])
+        sandbox.gate.check_bind_paths({"binds": [{"path": exe}]}, box.home, protected)
+        box.binds[exe] = "ro"
+    return box
+
+
+def prepare_sandbox(plan, run):
+    """Probe before a refresh or an attempt. A refused bind never selects the weak path."""
+    row = A.Store(run).authority(active=True)
+    if (row.get("run"), row.get("project"), row.get("class"), row.get("tmpdir")) != (
+            run, plan["project"], plan["class"], plan["env"]["TMPDIR"]):
+        sandbox_off("the run does not match the registry")
+    modes = plan["sandbox"]
+    ok, why = sandbox.probe("process", modes) if modes else (False, "no dispatch.sandbox")
+    if not ok:
+        accepted = P.sandbox_acceptance(plan["project"], plan["runtime"]) if row["class"] in P.SANDBOX_EXCEPTION_CLASSES else None
+        if not accepted:
+            sandbox_off(why)
+        print("SANDBOX=weak (accepted by %(by)s at %(at)s)" % accepted, flush=True)
+        return None
+    try:
+        process_view(plan, row)
+    except sandbox.ERRORS as e:
+        sandbox_off(e)
+    print("SANDBOX=strong", flush=True)
+    return row
+
+
+def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, final=None):
+    """Keep the actual bwrap child as the session leader for the lane, attempt and timeout.
+
+    Like member_sandbox._launch, pass the command only in the helper spec. The
+    helper checks containment and reports it before starting the runtime.
+    """
+    cwd, env, source = refresh or (plan["cwd"], plan["env"], None)
+    options = dict(stdin=stdin, stdout=stdout, stderr=stderr, start_new_session=True, close_fds=True)
+    row = plan["box_row"]
+    if row is None:
+        return subprocess.Popen(argv, cwd=cwd, env=env, pass_fds=tuple(locks), **options), None
+    try:
+        box = process_view(plan, row)
+        if refresh:
+            # The refresh alone needs the locked sign-in. Give it just that file
+            # and its fresh scratch directory, with no access to member output.
+            box.binds = {p: mode for p, mode in box.binds.items() if mode == "ro" and
+                         p != row["run"] and not sandbox.gate.inside(p, row["run"])}
+            box.binds[os.path.dirname(cwd)] = "rw"
+            box.binds[source] = "rw"
+            box.env = env
+        elif final:
+            box.binds[os.path.dirname(final["path"])] = "rw"
+        box.clone = cwd
+        expect = sandbox._expect(box)
+        spec = dict(expect=expect, cwd=cwd, env=box.env, argv=argv)
+        with ExitStack() as files:
+            def descriptor(data):
+                f = files.enter_context(os.fdopen(os.memfd_create("member"), "w+b"))
+                f.write(data.encode())
+                f.seek(0)
+                return f.fileno()
+
+            spec_fd = descriptor(json.dumps(spec))
+            data = [descriptor(value) for value in box.data.values()]
+            reader, writer = os.pipe()
+            files.callback(os.close, writer)
+            try:
+                args = sandbox.argv(box, writer, spec_fd, data, expect=expect)
+                proc = subprocess.Popen(args, env={"QARGI_MEMBER_RUN": row["run"]},
+                                        pass_fds=(*locks, writer, spec_fd, *data), **options)
+            except BaseException:
+                os.close(reader)
+                raise
+            return proc, reader
+    except sandbox.ERRORS as e:
+        sandbox_off(e)
+
+
+def runtime_exit(proc, reader):
+    if reader is None:
+        return proc.returncode
+    try:
+        os.set_blocking(reader, False)
+        report = os.read(reader, sandbox.gate.REPORT_MAX + 1)
+    except OSError:
+        sandbox_off("cannot read the containment report")
+    contained, why, done, problem = sandbox.gate.parse(report.decode("ascii", "replace").splitlines())
+    if proc.returncode or not contained or problem or len(report) > sandbox.gate.REPORT_MAX:
+        sandbox_off(why or problem or "no successful containment report")
+    return done["exit"]
+
+
 def run_it(plan, run, pending):
     sig = Signals()
     sig.install()
@@ -2904,6 +3021,7 @@ def check_signin_early(plan, sig):
 
 
 def run_owned(plan, run, pending, sig):
+    plan["box_row"] = prepare_sandbox(plan, run)
     check_signin_early(plan, sig)
     home, pre = plan.get("home"), None
     if home and home.get("wait") is not None:            # --wait: the lane is taken, or refused as lane-busy, before the attempt is recorded and before anything is made
@@ -2995,7 +3113,20 @@ def client_record(plan):
     argv = [plan["exe"]] + list(va)
     rec = {"executable": plan["exe"], "sha256": file_sha256(os.path.realpath(plan["exe"])), "argv": list(va), "version": None}
     try:
-        code, line = PE.query_version(argv[0], argv[1:], CLIENT_VERSION_TIMEOUT, cwd=plan["cwd"], env=plan["env"])
+        if plan.get("box_row"):
+            proc, reader = start_runtime(plan, argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            try:
+                try:
+                    output, _ = proc.communicate(timeout=CLIENT_VERSION_TIMEOUT)
+                except BaseException:
+                    kill_group(proc)
+                    raise
+                code = runtime_exit(proc, reader)
+                line = next((s.strip() for s in output.decode("utf-8", "replace").splitlines() if s.strip()), "")
+            finally:
+                os.close(reader)
+        else:
+            code, line = PE.query_version(argv[0], argv[1:], CLIENT_VERSION_TIMEOUT, cwd=plan["cwd"], env=plan["env"])
     except subprocess.TimeoutExpired:
         rec["reason"] = "no version after %d seconds" % CLIENT_VERSION_TIMEOUT
         return rec
@@ -3322,7 +3453,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     write_private(dispatch, json.dumps(begun, indent=2, sort_keys=True) + "\n")
     made, home_left, staged, locks = [], [], False, pre if pre is not None else []   # pre: the lane was taken before the attempt began (--wait)
     git0 = git_state(os.path.join(run, "clone")) if plan["git_watch"] else None   # before the member starts: what git in the clone would run
-    proc = code = error = outcome = left = drifted = None
+    proc = code = error = outcome = left = drifted = reader = None
     timed_out, stop_code = False, 2
     opened = False                                       # the transcript of this run was made (an earlier run's file is not this run's)
     copy = None                                          # the member's output, written into the transcript and hashed by the runner (TranscriptCopy)
@@ -3376,8 +3507,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
                     try:
                         pw = copy.pipe()                 # the member writes into a pipe the runner copies into the transcript, never into the file itself
                         try:
-                            proc = subprocess.Popen(argv, cwd=plan["cwd"], env=plan["env"], stdin=sin, stdout=pw, stderr=se, shell=False, start_new_session=True,
-                                                    close_fds=True, pass_fds=tuple(locks))   # the member keeps the lane: the lock descriptors go to it, so a runner killed with SIGKILL leaves them held until the member's group ends
+                            proc, reader = start_runtime(plan, argv, stdin=sin, stdout=pw, stderr=se, locks=locks, final=fin)
                         finally:
                             os.close(pw)
                     except OSError as e:
@@ -3394,7 +3524,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
                         try:
                             sig.armed = True             # from here a signal stops the member where the lead waits for it
                             sig.check()
-                            code = proc.wait(timeout=plan["timeout_s"])
+                            proc.wait(timeout=plan["timeout_s"])
+                            code = runtime_exit(proc, reader)
                             sig.armed = False
                             if group_left(proc.pid):
                                 left = kill_group(proc)
@@ -3442,6 +3573,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             code = proc.returncode
     finally:
         sig.armed = False
+        if reader is not None:
+            os.close(reader)
         transcript_sha = None
         if copy is not None:                             # after the member's group was stopped: what is left in the pipe is written, then the copy ends
             try:

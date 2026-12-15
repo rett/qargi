@@ -12,8 +12,11 @@ PART=${1:-all}
 [[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_local_run.sh [all|${PARTS// /|}]" >&2; exit 2; }
 part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
 cd "$(dirname "$0")/.." || exit 1
+require_sandbox=${QARGI_TEST_REQUIRE_SANDBOX:-0}
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
 # Lead-state fixtures use private modes and their own configured Git identities.
 umask 077
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_AUTHOR_DATE GIT_COMMITTER_DATE
@@ -72,6 +75,7 @@ ROCELL='{"value":"yes","verified_on":"2026-11-02","source":"test","note":"sandbo
 mk fakecmd "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"provider",provider:"fakecmd",family:null,surface:"local",models:$m,
   capabilities:{read_only_barrier:$c,per_dispatch_model_override:$c,per_dispatch_effort_override:$c},agents:null,resources:{},barrier:{kind:"sandbox-args"},
   dispatch:{mode:"command",argv:["fakellm","run","--model","{model}",{"if":"effort","then":["--effort","{effort}"]},"--clone","{clone}","--out","{out}"],
+    sandbox:{net:"host",userns:"nested",dev:"full"},
     class_argv:{"read-only":["--sandbox","read-only"]},prompt:{via:"stdin"},cwd:"{clone}",env_pass:["FAKE_KEY","FAKE_MODE"],timeout_s:60,
     output:{format:"text"},exit:{"0":"ok","3":"refused","*":"failed"}}}')"
 mk fakever "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"provider",provider:"fakever",family:null,surface:"local",models:$m,
@@ -137,6 +141,139 @@ task() { printf 'TASK: change the thing\nDONE: it is changed\n' > "$RUN/task.md"
 arg0() { sed -n 's/^ARGV=//p'; }
 finarg() { # the argv on stdin with the value of -o, when it is the run's own new {final_message} file (RUN/final.XXXXXXXXXXXX/message.md), as FINAL
   jq -c --arg r "$RUN/final." '(index(["-o"])) as $i | if $i != null and (.[$i+1] | startswith($r) and endswith("/message.md") and (ltrimstr($r) | test("^[0-9a-f]{12}/message[.]md$"))) then .[$i+1] = "FINAL" else . end'; }
+
+# The shell fixtures below exercise the unboxed lifecycle, including processes that survive
+# the runner. Give their write runs an explicit, per-runtime owner record in this scratch project.
+accept_writes() {
+  jq --args 'reduce $ARGS.positional[] as $n (.;
+      .models.accept_no_sandbox.local[$n] = {by:"fixture",at:"2026-12-15T00:00:00Z",reason:"offline test"})' \
+    "$@" < "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
+}
+mkdir -p "$T/box" "$HOME/native"
+fake_process_bwrap "$T/box/bwrap"
+
+if part fake; then
+# A native runtime under the hidden home. Its neighbour must stay hidden even though the runtime is executable.
+cp /bin/bash "$HOME/native/boxcli"
+canary=$HOME/native/canary
+printf '%s\n' "$RANDOM-$RANDOM" > "$canary"
+script='grep -q "^TASK: change the thing" || exit 6
+echo "started $FAKE_MODE"
+case "$FAKE_MODE" in
+  exit3) exit 3;;
+  live|hold)
+    [ -n "$FAKE_KEY" ] || exit 9
+    if cat "$FAKE_KEY" 2>/dev/null; then exit 7; fi
+    touch "$CLONE/inside" "$OUT/inside" || exit 8
+    (exec 9>"$OUT/lock"; flock 9 && touch "$OUT/ready" && exec sleep 60) &
+    while [ ! -e "$OUT/ready" ]; do sleep 0.05; done
+    if [ "$FAKE_MODE" = hold ]; then wait; fi;;
+esac'
+mk fakebox "$(jq --arg script "$script" '.provider="fakebox" | .dispatch.argv=["boxcli","-c",$script] |
+  .dispatch.sandbox={net:"host",userns:"nested",dev:"full"}' "$LIB/fakecmd/definition.json")"
+verify_controls fakebox
+setprov fakebox; prep "$T/r" boxed; task
+export PATH=$HOME/native:$PATH QARGI_BWRAP=$T/box/bwrap
+touch "$T/box/drop-probe"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF '[member-sandbox-off]' <<<"$out" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ]; } \
+  && ok "a probe without a containment report refuses before the attempt" || no "missing probe: rc=$rc $out"
+rm "$T/box/drop-probe"
+accept_writes fakebox  # even with acceptance, a good probe requires a box and a failed launch never falls back
+mkdir "$T/wrapper"
+printf '#!/bin/sh\nexec /bin/false\n' > "$T/wrapper/boxcli"; chmod 755 "$T/wrapper/boxcli"
+out=$(PATH=$T/wrapper:$PATH $DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF "script or wrapper" <<<"$out" && [ ! -e "$RUN/dispatch.json" ]; } \
+  && ok "a script wrapper is refused before launch" || no "wrapper: rc=$rc $out"
+touch "$T/box/drop-launch"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF '[member-sandbox-off]' <<<"$out" && [ ! -s "$OUT/transcript" ]; } \
+  && ok "a successful probe alone cannot stand in for the launch report" || no "missing launch report: rc=$rc $out"
+rm "$T/box/drop-launch"
+out=$(FAKE_MODE=record $DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && grep -qx 'started record' "$OUT/transcript" &&
+  jq -se --arg p "$HOME/native" --arg c "$CLONE" 'last | .command == ($p+"/boxcli") and .cwd == $c and .stdin == "inherit" and
+    (.prefix | index("--die-with-parent") and index("--unshare-pid") and index(["--dev","/dev"]) and
+     (index("--unshare-net") == null) and (index("--disable-userns") == null) and (index($p) == null) and
+     index(["--ro-bind",($p+"/boxcli"),($p+"/boxcli")]))' "$T/box/calls" >/dev/null; } \
+  && ok "the process prefix uses the runtime modes, the resolved file alone and the prompt on stdin" || no "process prefix: rc=$rc $out"
+out=$(FAKE_MODE=exit3 $DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -qx 'EXIT=3' <<<"$out"; } && ok "the helper returns the runtime's exit status" || no "runtime exit: rc=$rc $out"
+unset QARGI_BWRAP
+if why=$(python3 -I -c 'import sys; sys.path.insert(0,"lib"); import member_sandbox as m
+ok, why = m.probe("process")
+print(why)
+sys.exit(not ok)'); then
+  out=$(FAKE_MODE=live FAKE_KEY=$canary $DA local run "$RUN" --again 2>&1); rc=$?
+  { [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && [ -e "$CLONE/inside" ] && [ -e "$OUT/inside" ] &&
+    [ -e "$OUT/ready" ] && flock -n "$OUT/lock" true && ! grep -qFf "$canary" "$OUT/transcript"; } \
+    && ok "real process box hides the home canary, allows clone and OUT writes and reaps the background child" \
+    || no "real process box: rc=$rc $out $(cat "$OUT/transcript.err")"
+  rm -f "$OUT/ready"
+  spawn_bg env FAKE_MODE=hold FAKE_KEY="$canary" "$DA" local run "$RUN" --again > "$T/hold.log" 2>&1
+  if wait_until '[ -e "$OUT/ready" ]' 30 && ! flock -n "$OUT/lock" true &&
+      kill -KILL "$(jq -er .runner "$RUN/dispatch.json")" && wait_until 'flock -n "$OUT/lock" true' 10; then
+    ok "killing the runner also stops a locked child in the pid namespace"
+  else no "runner death: $(cat "$T/hold.log")"; fi
+  wait "$SPAWNED_PID" 2>/dev/null || :
+else
+  if [ "$require_sandbox" = 1 ]; then no "skip member sandbox: $why"; else echo "skip member sandbox: $why"; fi
+fi
+export QARGI_BWRAP=$T/box/bwrap
+# The version request and the refresh use the same native runtime. Only the refresh sees
+# the source, which it updates in place. The member receives the private copy.
+mkdir -p "$HOME/.fixture-members"
+source_file=$HOME/.fixture-members/auth.json
+expiry_json() {
+  python3 -I -c 'import base64,json,sys,time
+body = json.dumps(dict(exp=int(time.time()) + int(sys.argv[1]))).encode()
+print(json.dumps(dict(access=".".join(["fixture", base64.urlsafe_b64encode(body).decode(), "test"]))))' "$1"
+}
+expiry_json 1 > "$source_file"
+refresh='read -r prompt && test "$prompt" = renew && test -f "$FIXTURE_HOME/auth.json" && echo "$FRESH" > "$FIXTURE_HOME/auth.json"'
+mk freshbox "$(jq --arg refresh "$refresh" '.provider="freshbox" |
+  .dispatch.sandbox={net:"private",userns:"disabled",dev:"minimal"} |
+  .dispatch.env_pass += ["FRESH"] | .dispatch.version_argv=["-c","echo fixture-version"] |
+  .dispatch.home={env:"FIXTURE_HOME",dir:".fixture",link:[{from:"~/.fixture-members/auth.json",to:"auth.json",
+    private:{set:{refresh:"removed"},expiry:{path:"access",encoding:"jwt-exp"},
+      refresh:{argv:["boxcli","-c",$refresh],prompt:"renew",timeout_seconds:20}}}]}' "$LIB/fakebox/definition.json")"
+verify_controls freshbox
+setprov freshbox; prep "$T/r" fresh; task
+: > "$T/box/calls"
+fresh=$(expiry_json 9000)
+out=$(FRESH=$fresh FAKE_MODE=fresh $DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && jq -e '.client.version == "fixture-version" and .home.private[0].refreshed' "$RUN/dispatch.json" >/dev/null &&
+  jq -se --arg src "$source_file" 'all(.[]; .prefix | index("--unshare-net") and index("--disable-userns") and (index("--dev") == null)) and
+    (map(select(.command)) | length == 3 and (.[0].prefix | index(["--bind",$src,$src])) and
+    all(.[1:][]; .prefix | index($src) == null))' "$T/box/calls" >/dev/null; } \
+  && ok "refresh, version and member all use the box and only refresh binds the source" || no "boxed refresh: rc=$rc $out"
+
+setprov fakebox
+export QARGI_BWRAP=$T/box/absent
+prep "$T/r" weak; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "SANDBOX=weak (accepted by fixture at 2026-12-15T00:00:00Z)" <<<"$out" && grep -q '^started ' "$OUT/transcript"; } \
+  && ok "the owner can accept writes after a failed probe" || no "weak: rc=$rc $out"
+prep "$T/r" weakreview review; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF '[member-sandbox-off]' <<<"$out" && [ ! -e "$RUN/dispatch.json" ]; } \
+  && ok "the same acceptance never permits an unboxed review" || no "weak review: rc=$rc $out"
+setprov fakever; prep "$T/r" nomodes; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF 'no dispatch.sandbox' <<<"$out" && [ ! -e "$RUN/dispatch.json" ]; } \
+  && ok "a missing sandbox declaration refuses even with another runtime's acceptance" || no "no declaration: rc=$rc $out"
+setprov fakecmd
+fi
+accept_writes fakecmd fakever fakearg fakeobj fakectl fakepack codex fakecfg fakecfgb fakecfgf fakecfgt fakecfga fakecfgu
+export QARGI_BWRAP=$T/box/absent
+
+# Review fixtures use native bash with the recording launcher. Bash loads the
+# script named by argv[1] from PATH and passes the remaining arguments through.
+mkdir "$HOME/review"
+cp /bin/bash "$HOME/review/codex"
+printf 'exec "%s" exec "$@"\n' "$T/bin/codex" > "$HOME/review/exec"
+cp /bin/bash "$HOME/review/fakellm"
+printf 'exec "%s" run "$@"\n' "$T/bin/fakellm" > "$HOME/review/run"
 
 if part fake; then
 # --- dry run: the exact argv and the prompt, nothing written -----------------------------------------------------------------------
@@ -1084,7 +1221,7 @@ prep "$T/r" mc2 review; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^RUN_CONFIG_TOOLS=mcp__cx__getStatus,mcp__cx__platform_list_items$' <<<"$out"; } \
   && ok "codex, read-only: the run's MCP file lists only the declared reads (no auto tool, no write-like one)" || no "mcp ro dry: rc=$rc $(grep '^RUN_CONFIG' <<<"$out")"
-out=$($DA local run "$RUN" 2>&1); rc=$?
+out=$(PATH=$HOME/review:$PATH QARGI_BWRAP=$T/box/bwrap $DA local run "$RUN" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(tomljson "$RUN/home/.codex/config.toml" | jq -c '.mcp_servers.cx.enabled_tools')" = '["getStatus","platform.list_items"]' ] \
   && [ "$(settings "$RUN/home/.codex/config.toml")" = "$NOMCP" ] \
   && ok "and the file the read-only run gets holds just those, with the same settings as a write run" || no "mcp ro run: rc=$rc $out"
@@ -1317,6 +1454,8 @@ export QARGI_STUB_LOG="$T/review-prompts"
 exec "$STUBX" "\${a[@]}"
 SH
 chmod 755 "$T/bin/codex"
+save_path=$PATH
+export PATH=$HOME/review:$PATH QARGI_BWRAP=$T/box/bwrap
 setprov codexro; prep "$T/r" pk1 review; task
 BSHA=$(git -C "$T/r" rev-parse main)
 out=$($DA local run "$RUN" --effort low 2>&1); rc=$?
@@ -1420,6 +1559,7 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "the manifest of an earlier run ($OUT/manifest.json) is not a plain file of its own" <<<"$out" && [ "$(cat "$T/victim4")" = precious ] && [ ! -e "$RUN/dispatch.json" ]; } \
   && ok "a link as the manifest of a read-only run refuses the run; what it points to is untouched" || no "pk4 link: rc=$rc $out"
 rm -f "$OUT/manifest.json" "$T/victim4" "$T/bin/codex"
+export PATH=$save_path QARGI_BWRAP=$T/box/absent
 
 # --- a write run of codex returns the normal series: the member commits in its clone (its .git is a writable root of the sandbox) and collects ---
 # End to end with the conformance stub in place of the command: before the stub writes the last message, the fake does what a build member does with
@@ -1562,7 +1702,7 @@ out=$(FAKE_MODE=gitcfg FAKE_KEY="$T/gitdir-ran" $DA local run "$RUN" --again 2>&
   && ok "a member that sets core.fsmonitor and adds a hook: GITDIR= names the key and the hook (never a value), dispatch.json records them, and nothing of them ran" \
   || no "git config change: rc=$rc $out $(jq -c .git_dir "$RUN/dispatch.json")"
 prep "$T/r" gd2 review; task
-out=$(FAKE_MODE=gitcfg FAKE_KEY="$T/gitdir-ran" $DA local run "$RUN" 2>&1); rc=$?
+out=$(PATH=$HOME/review:$PATH QARGI_BWRAP=$T/box/bwrap FAKE_MODE=gitcfg FAKE_KEY="$T/gitdir-ran" $DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -r 'has("git_dir")' "$RUN/dispatch.json")" = false ] && ! grep -q '^GITDIR=' <<<"$out"; } \
   && ok "a class whose own sandbox arguments do not grant the .git is not compared (its sandbox holds it)" || no "read-only not watched: rc=$rc $out"
 rm -f "$T/gitdir-ran"
