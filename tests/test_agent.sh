@@ -7,7 +7,16 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s
+# `agent for` answers only where a member sandbox holds the member (lib/rolecard.py dispatch_sandbox): it probes the box of the runtime's
+# dispatch shape. A stand-in bwrap (tests/fakeprov.sh) answers the probe, so the answers do not depend on the host's namespaces and every answer
+# below ends in its line SANDBOX=strong; the box that fails, the owner's acceptance and a command runtime with no box of its own are checked on their own
+mkdir -p "$T/box/pass" "$T/box/fail"
+fake_process_bwrap "$T/box/pass/bwrap"; fake_process_bwrap "$T/box/fail/bwrap"; touch "$T/box/fail/drop-probe"
+export QARGI_BWRAP=$T/box/pass/bwrap
+STRONG=$'\nSANDBOX=strong'
 mkdir -p "$HOME" "$T/c/projects"
 # there is no default provider: the provider is a project's models.provider, and a member belongs to a project (no user-level members).
 # pbase is the project most members below belong to and the one in effect (QARGI_PROJECT)
@@ -371,7 +380,7 @@ $DA agent add builder --project pbase --roles build,test >/dev/null 2>&1
 out=$($DA agent for build 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'qargi agent add worker --project pbase' <<<"$out"; } && ok "for: a member of another name serves nobody, and the hint names the base to add" || no "builder served: rc=$rc $out"
 $DA agent add worker --project pbase --roles build,write,test >/dev/null 2>&1
-[ "$($DA agent for build)" = "worker sonnet high build" ] && [ "$($DA agent for test)" = "worker sonnet low test" ] && [ "$($DA agent for write)" = "worker sonnet medium write" ] && ok "for: one line, MEMBER MODEL EFFORT PROFILE, from the base member" || no "worker: $($DA agent for build)"
+[ "$($DA agent for build)" = "worker sonnet high build$STRONG" ] && [ "$($DA agent for test)" = "worker sonnet low test$STRONG" ] && [ "$($DA agent for write)" = "worker sonnet medium write$STRONG" ] && ok "for: one line, MEMBER MODEL EFFORT PROFILE, from the base member" || no "worker: $($DA agent for build)"
 jq -e . <<<"$($DA agent for build --json)" >/dev/null && $DA agent for build --json | jq -e '.member == "worker" and (has("legacy") | not) and (has("member_scope") | not) and .role == "build" and .class == "write" and .profile == "build" and .profile_source == "shipped" and .base == "worker"
   and .tier == "balanced" and .model == "sonnet" and .model_id == "claude-sonnet-5-5" and .effort == "high" and .opt_in == false and (.purpose | length > 0)' >/dev/null && ok "for --json: the whole answer" || no "json: $($DA agent for build --json)"
 $DA agent for tw --json | jq -e '.member == "worker" and .profile == "build" and .profile_source == "class-fallback" and .class == "write"' >/dev/null && ok "a custom write role with no profile uses the build row" || no "custom write: $($DA agent for tw --json 2>&1)"
@@ -384,9 +393,9 @@ $DA agent remove judge >/dev/null 2>&1
 $DA agent for review >/dev/null 2>&1 && no "mixed member returned for review: $($DA agent for review)" || ok "a mixed member is write class and never serves review"
 $DA agent for build --json | jq -e '.member == "worker"' >/dev/null && ok "a mixed member still serves its write abilities" || no "mix build"
 $DA agent add reviewer --project pbase --roles review >/dev/null 2>&1
-[ "$($DA agent for ro)" = "reviewer opus high review" ] && $DA agent for ro --json | jq -e '.profile_source == "class-fallback" and .profile == "review"' >/dev/null && ok "a custom read-only role uses the review row" || no "custom ro"
-[ "$($DA agent for review)" = "reviewer opus high review" ] && [ "$($DA agent for review --profile auditor)" = "reviewer haiku low auditor" ] && ok "for --profile auditor: the reviewer at haiku low" || no "auditor: $($DA agent for review --profile auditor)"
-[ "$($DA agent for review --profile advisor)" = "reviewer opus high advisor" ] && $DA agent for review --profile researcher --json | jq -e '.model == "fable" and .opt_in == true and .effort == "high"' >/dev/null && ok "advisor and researcher" || no "advisor/researcher"
+[ "$($DA agent for ro)" = "reviewer opus high review$STRONG" ] && $DA agent for ro --json | jq -e '.profile_source == "class-fallback" and .profile == "review"' >/dev/null && ok "a custom read-only role uses the review row" || no "custom ro"
+[ "$($DA agent for review)" = "reviewer opus high review$STRONG" ] && [ "$($DA agent for review --profile auditor)" = "reviewer haiku low auditor$STRONG" ] && ok "for --profile auditor: the reviewer at haiku low" || no "auditor: $($DA agent for review --profile auditor)"
+[ "$($DA agent for review --profile advisor)" = "reviewer opus high advisor$STRONG" ] && $DA agent for review --profile researcher --json | jq -e '.model == "fable" and .opt_in == true and .effort == "high"' >/dev/null && ok "advisor and researcher" || no "advisor/researcher"
 $DA agent for ro --profile auditor | grep -q '^reviewer haiku low auditor$' && ok "a custom read-only role can take a read-only profile" || no "ro auditor"
 for args in "review --profile build" "build --profile review" "build --profile auditor" "tw --profile review" "ro --profile build" "build --profile lead"; do
   e=$($DA agent for $args 2>&1 >/dev/null); rc=$?
@@ -412,16 +421,16 @@ e=$($DA agent for build --profile wrong --project alpha 2>&1); rc=$?
 $DA agent for review --profile wrong --project alpha >/dev/null 2>&1; [ $? = 2 ] && ok "whatever the role" || no "wrong, review"
 e=$($DA agent for build --profile nobase --project alpha 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'nosuch' <<<"$e"; } && ok "a project profile with an unknown base is refused" || no "nobase: rc=$rc $e"
-[ "$($DA agent for build --profile pm --project alpha)" = "worker opus medium pm" ] && $DA agent for build --profile pm --project alpha --json | jq -e '.model == "opus" and .model_id == "claude-opus-5-5" and .profile_source == "project"' >/dev/null && ok "a full model id in a project profile maps to its alias" || no "pm: $($DA agent for build --profile pm --project alpha 2>&1)"
-out=$($DA agent for build --profile odd --project alpha 2>$T/err); [ "$out" = "worker - medium odd" ] && grep -q "claude-odd-9" "$T/err" && grep -qi 'definition' "$T/err" && ok "a model id with no alias prints - and warns that the member's definition applies" || no "odd: $out / $(cat "$T/err")"
+[ "$($DA agent for build --profile pm --project alpha)" = "worker opus medium pm$STRONG" ] && $DA agent for build --profile pm --project alpha --json | jq -e '.model == "opus" and .model_id == "claude-opus-5-5" and .profile_source == "project"' >/dev/null && ok "a full model id in a project profile maps to its alias" || no "pm: $($DA agent for build --profile pm --project alpha 2>&1)"
+out=$($DA agent for build --profile odd --project alpha 2>$T/err); [ "$out" = "worker - medium odd$STRONG" ] && grep -q "claude-odd-9" "$T/err" && grep -qi 'definition' "$T/err" && ok "a model id with no alias prints - and warns that the member's definition applies" || no "odd: $out / $(cat "$T/err")"
 $DA agent for build --profile odd --project alpha --json 2>/dev/null | jq -e '.model == null and .model_id == "claude-odd-9"' >/dev/null && ok "--json: model null, the id kept" || no "odd json"
-[ "$($DA agent for review --profile scout --project alpha)" = "reviewer haiku medium scout" ] && ok "a project-only profile" || no "scout"
-[ "$($DA agent for review --profile auditor --project alpha)" = "reviewer haiku high auditor" ] && ok "a project entry merges over the shipped profile of its name" || no "auditor merge: $($DA agent for review --profile auditor --project alpha)"
-[ "$($DA agent for build --project alpha)" = "worker haiku low build" ] && ok "a role answer still sets the profile named after the role" || no "legacy roles: $($DA agent for build --project alpha)"
-[ "$($DA agent for test --project alpha)" = "worker sonnet low test" ] && ok "and only that one" || no "test unaffected"
+[ "$($DA agent for review --profile scout --project alpha)" = "reviewer haiku medium scout$STRONG" ] && ok "a project-only profile" || no "scout"
+[ "$($DA agent for review --profile auditor --project alpha)" = "reviewer haiku high auditor$STRONG" ] && ok "a project entry merges over the shipped profile of its name" || no "auditor merge: $($DA agent for review --profile auditor --project alpha)"
+[ "$($DA agent for build --project alpha)" = "worker haiku low build$STRONG" ] && ok "a role answer still sets the profile named after the role" || no "legacy roles: $($DA agent for build --project alpha)"
+[ "$($DA agent for test --project alpha)" = "worker sonnet low test$STRONG" ] && ok "and only that one" || no "test unaffected"
 $DA agent for build --profile junk --project alpha >/dev/null 2>&1 && no "a malformed entry was usable" || ok "a malformed entry is ignored, not a crash"
 jq '.profiles = 5' "$T/c/projects/alpha.json" > "$T/a.json" && mv "$T/a.json" "$T/c/projects/alpha.json"
-[ "$($DA agent for build --project alpha)" = "worker haiku low build" ] && ok "profiles of the wrong type are ignored" || no "profiles=5"
+[ "$($DA agent for build --project alpha)" = "worker haiku low build$STRONG" ] && ok "profiles of the wrong type are ignored" || no "profiles=5"
 
 # --- extensions the project enabled: the decisions about the members and the member renderer read the runtime as composed with them
 while read -r p m; do $DA agent remove "$m" --project "$p" >/dev/null 2>&1; done < <($DA agent list | awk '{print $1, $2}')
@@ -546,11 +555,14 @@ $DA agent refresh mcp0 >/dev/null 2>&1
 # in agents.json, and no influence from the legacy answers (roles, lead, members with a stale Claude model); none of them is written
 session_models_before=$($DA agent models --json)
 session_models_text_before=$($DA agent models)
-mkcmd() { # name pattern fast-id other-id effort-json -> a library runtime that dispatches by command line and has no member renderer
+BOX='{"net":"private","userns":"disabled","dev":"minimal"}'
+mkcmd() { # name pattern fast-id other-id effort-json [sandbox-json] -> a library runtime that dispatches by command line and has no member renderer;
+  # it declares the process box a command runtime runs its member in (dispatch.sandbox, BOX by default; null: none, so dispatch refuses it)
   local d=$T/c/packs/providers/$1; mkdir -p "$d"
-  jq --arg n "$1" --arg pat "$2" --arg s "$3" --arg m "$4" --argjson e "$5" '.provider = $n | del(.renderers, .resources.agents, .agents)
+  jq --arg n "$1" --arg pat "$2" --arg s "$3" --arg m "$4" --argjson e "$5" --argjson box "${6:-$BOX}" '.provider = $n | del(.renderers, .resources.agents, .agents)
     | .models = {pattern: $pat, tiers: {fast: {model: $s, alias: null, verified_on: null, source: "test"}, "*": {model: $m, alias: null, verified_on: null, source: "test"}}, effort: $e}
-    | .dispatch = {mode: "command", argv: ["fakecmd", "--model", "{model}", {"if": "effort_native", "then": ["--effort", "{effort_native}"]}], prompt: {via: "stdin"}}' "$LIB/definition.json" > "$d/definition.json"
+    | .dispatch = {mode: "command", argv: ["fakecmd", "--model", "{model}", {"if": "effort_native", "then": ["--effort", "{effort_native}"]}], prompt: {via: "stdin"}}
+    | if $box == null then . else .dispatch.sandbox = $box end' "$LIB/definition.json" > "$d/definition.json"
   python3 -I tests/handseal.py "$d"
 }
 mkcmd cmda '^cmda-[a-z0-9.-]+$' cmda-s cmda-m '{"low":"l","medium":"m","high":"h","xhigh":null,"max":null}'
@@ -644,10 +656,10 @@ PY
 s0=$(snap)
 fcj() { $DA agent for "$@" --json 2>&1; }
 fcj build --project cmdap | jq -e '.mode == "command" and .member == "worker" and .base == "worker" and .class == "write" and .profile == "build" and .profile_source == "shipped" and .model == null and .model_id == "cmda-m" and .effort == "high"' >/dev/null && ok "command runtime cmda: build is the logical worker from its catalog, not the legacy haiku/low answers or the legacy member" || no "cmda build: $(fcj build --project cmdap)"
-[ "$($DA agent for test --project cmdap)" = "worker cmda-m low test" ] && ok "cmda: the text answer is MEMBER MODEL EFFORT PROFILE, with the catalog id when there is no alias" || no "cmda test: $($DA agent for test --project cmdap 2>&1)"
+[ "$($DA agent for test --project cmdap)" = "worker cmda-m low test$STRONG" ] && ok "cmda: the text answer is MEMBER MODEL EFFORT PROFILE, with the catalog id when there is no alias" || no "cmda test: $($DA agent for test --project cmdap 2>&1)"
 fcj review --project cmdap | jq -e '.mode == "command" and .member == "reviewer" and .class == "read-only" and .profile == "review" and .effort == "high" and (.model_id | startswith("cmda-"))' >/dev/null && ok "cmda: review is the logical reviewer (the legacy opus/max answers decide nothing)" || no "cmda review: $(fcj review --project cmdap)"
-[ "$($DA agent for review --profile auditor --project cmdap)" = "reviewer cmda-s low auditor" ] && ok "cmda: the fast tier is its own id" || no "cmda auditor: $($DA agent for review --profile auditor --project cmdap 2>&1)"
-[ "$($DA agent for build --project cmdbp)" = "worker cmdb-x high build" ] && [ "$($DA agent for review --profile auditor --project cmdbp)" = "reviewer cmdb-y low auditor" ] && fcj review --project cmdbp | jq -e '.member == "reviewer" and (.model_id | startswith("cmdb-"))' >/dev/null && ok "cmdb: another catalog, no renderer, no member at all: build and review resolve" || no "cmdb: $($DA agent for build --project cmdbp 2>&1)"
+[ "$($DA agent for review --profile auditor --project cmdap)" = "reviewer cmda-s low auditor$STRONG" ] && ok "cmda: the fast tier is its own id" || no "cmda auditor: $($DA agent for review --profile auditor --project cmdap 2>&1)"
+[ "$($DA agent for build --project cmdbp)" = "worker cmdb-x high build$STRONG" ] && [ "$($DA agent for review --profile auditor --project cmdbp)" = "reviewer cmdb-y low auditor$STRONG" ] && fcj review --project cmdbp | jq -e '.member == "reviewer" and (.model_id | startswith("cmdb-"))' >/dev/null && ok "cmdb: another catalog, no renderer, no member at all: build and review resolve" || no "cmdb: $($DA agent for build --project cmdbp 2>&1)"
 [ "$(fcj build --project cmdap | jq -r .model_id)" != "$(fcj build --project cmdbp | jq -r .model_id)" ] && ok "the two catalogs give different ids for the same profile" || no "same ids for two catalogs"
 fcj build --profile okmodel --project cmdap | jq -e '.profile_source == "project" and .model == null and .model_id == "cmda-custom-1" and .effort == "medium"' >/dev/null && ok "cmda: a project model that matches the runtime's pattern is kept as it is" || no "okmodel: $(fcj build --profile okmodel --project cmdap)"
 fcj build --profile deep --project cmdap | jq -e '.effort == "xhigh" and .model_id == "cmda-m"' >/dev/null && ok "cmda: a level the runtime lists with no native value is kept (local run drops it with a note)" || no "deep: $(fcj build --profile deep --project cmdap)"
@@ -660,7 +672,7 @@ fcj build --profile catalogtier --project cmdcp | jq -e '.model_id == "cmdc-s" a
 fcj review --profile researcher --project cmdbp | jq -e '.profile_source == "project" and .base == "reviewer" and .class == "read-only" and .tier == "frontier" and .model_id == "cmdb-x" and .effort == "medium" and .opt_in == true' >/dev/null \
   && ok "a project effort override keeps the shipped profile's base, frontier tier and opt-in marker" || no "merged researcher: $(fcj review --profile researcher --project cmdbp)"
 out=$($DA agent for build --profile okmodel --project cmdap 2>"$T/cmd.err"); rc=$?
-{ [ "$rc" = 0 ] && [ "$out" = "worker cmda-custom-1 medium okmodel" ] && [ ! -s "$T/cmd.err" ]; } \
+{ [ "$rc" = 0 ] && [ "$out" = "worker cmda-custom-1 medium okmodel$STRONG" ] && [ ! -s "$T/cmd.err" ]; } \
   && ok "an unaliased command model prints its ID without a member-definition warning" || no "unaliased text: rc=$rc $out / $(cat "$T/cmd.err")"
 fcj tw --project cmdbp | jq -e '.profile == "build" and .profile_source == "class-fallback" and .class == "write" and .model_id == "cmdb-x"' >/dev/null && fcj ro --project cmdbp | jq -e '.profile == "review" and .profile_source == "class-fallback" and .class == "read-only" and .member == "reviewer"' >/dev/null && ok "command profiles retain custom-role class fallbacks" || no "command class fallback"
 fcj build --profile deep --project cmdcp | jq -e '.effort == "xhigh" and .model_id == "cmdc-m"' >/dev/null && ok "a runtime without native effort control retains the requested effort level" || no "no native effort: $(fcj build --profile deep --project cmdcp)"
@@ -680,7 +692,7 @@ for use in inline alias id; do
     want=$(mf "$rt" "$tier")
     out=$($DA agent for "$role" --profile "$profile" --project "$p" 2>&1); rc=$?
     answer=$(fcj "$role" --profile "$profile" --project "$p"); json_rc=$?
-    { [ "$rc" = 0 ] && [ "$json_rc" = 0 ] && [ "$out" = "$member $want $effort $profile" ] &&
+    { [ "$rc" = 0 ] && [ "$json_rc" = 0 ] && [ "$out" = "$member $want $effort $profile$STRONG" ] &&
       jq -e --arg want "$want" --arg use "$use" '(.model // .model_id) == $want and (if $use == "alias" and (.tier == "balanced" or .tier == "fast") then .model == $want else .model == null end)' <<<"$answer" >/dev/null; } \
       && ok "$rt/$profile: text and JSON select the model command dispatch receives" || no "$rt/$profile: rc=$rc $out / $answer (want $want)"
   done
@@ -748,7 +760,7 @@ build --project cmdstringp|profiles is not an object|2
 build --project cmdboolp|profiles is not an object|2
 EOS
 fcj build --project cmdnullp | jq -e '.mode == "command" and .profile == "build" and .profile_source == "shipped" and .base == "worker" and .model_id == "cmdb-x" and .effort == "high"' >/dev/null \
-  && [ "$($DA agent for build --project cmdnullp)" = "worker cmdb-x high build" ] \
+  && [ "$($DA agent for build --project cmdnullp)" = "worker cmdb-x high build$STRONG" ] \
   && ok "command: a valid profiles:null project resolves the shipped default in text and JSON" || no "null default resolution: $(fcj build --project cmdnullp)"
 # Compare every displayed request/refusal to agent for and the text table. No member files are created for these runtimes.
 python3 -I - "$DA" <<'PY'
@@ -896,5 +908,39 @@ out=$(lerr)
   && ! grep -q "&& cp $TA $U/twinmember.md" <<<"$out" && ! grep -q "&& cp $TB $U/twinmember.md" <<<"$out" && grep -q "or move it aside (mv $U/twinmember.md $U/twinmember.md.bak)" <<<"$out"; } \
   && ok "twin copies: a listing of every project names the choices and prints no copy command" || no "twin unscoped: $out"
 rm -f "$U/twinmember.md"; $DA agent remove twinmember --project alpha >/dev/null 2>&1; $DA agent remove twinmember --project beta >/dev/null 2>&1
+
+# --- the member sandbox: `agent for` answers only for a member a box holds, or, for a write role, under the owner's recorded acceptance
+git init -q "$T/repo-box"
+jq -n --arg p "$T/repo-box" '{schema:1,project:"boxp",repo:{url:"https://github.com/example/boxp",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/boxp.json"
+$DA agent add worker --project boxp --roles build >/dev/null 2>&1 && $DA agent add reviewer --project boxp >/dev/null 2>&1 || no "sandbox: add the boxp members"
+mkcmd cmdn '^cmdn-[a-z0-9.-]+$' cmdn-s cmdn-m 'null' null
+mkproj cmdnp cmdn
+refused_box() { # ARGS...: agent for is refused [member-sandbox-off] (exit 1), says how to accept, and prints nothing on standard output
+  local out rc=0
+  out=$($DA agent for "$@" 2>"$T/box.err") || rc=$?
+  [ "$rc" = 1 ] && [ -z "$out" ] && grep -Fq 'refused [member-sandbox-off]' "$T/box.err" && grep -Fq 'qargi provider accept NAME --surface local --no-sandbox' "$T/box.err"
+}
+box_accept() { # PROJECT RUNTIME: the owner's acceptance of members with no sandbox on that runtime, recorded in the project's answers
+  jq --arg r "$2" '.models.accept_no_sandbox.local[$r] = {by:"fixture",at:"2026-12-15T00:00:00Z",reason:"offline test"}' "$T/c/projects/$1.json" > "$T/a.json" && mv "$T/a.json" "$T/c/projects/$1.json"
+}
+WEAK=$'\nSANDBOX=weak (accepted by fixture at 2026-12-15T00:00:00Z)'
+[ "$($DA agent for build --project boxp)" = "worker sonnet high build$STRONG" ] && [ "$($DA agent for review --project boxp)" = "reviewer opus high review$STRONG" ] \
+  && $DA agent for review --project boxp --json | jq -e '.member == "reviewer" and .sandbox == "strong"' >/dev/null \
+  && ok "sandbox: a box that holds the member gives SANDBOX=strong, and --json says so in sandbox" || no "sandbox strong: $($DA agent for build --project boxp 2>&1)"
+export QARGI_BWRAP=$T/box/fail/bwrap
+refused_box build --project boxp && refused_box review --project boxp --json \
+  && ok "sandbox: with no box and no acceptance agent for refuses [member-sandbox-off] for either class, text or JSON" || no "sandbox off: $(cat "$T/box.err")"
+box_accept boxp claude-code
+[ "$($DA agent for build --project boxp)" = "worker sonnet high build$WEAK" ] \
+  && $DA agent for build --project boxp --json | jq -e '.member == "worker" and .sandbox == "weak (accepted by fixture at 2026-12-15T00:00:00Z)"' >/dev/null \
+  && ok "sandbox: the owner's acceptance gives a write role SANDBOX=weak, naming who accepted it and when" || no "sandbox weak: $($DA agent for build --project boxp 2>&1)"
+refused_box review --project boxp && ok "sandbox: and a read-only role is still refused under the acceptance" || no "sandbox review under the acceptance: $(cat "$T/box.err")"
+export QARGI_BWRAP=$T/box/pass/bwrap
+[ "$($DA agent for build --project boxp)" = "worker sonnet high build$STRONG" ] && ok "sandbox: a box that holds the member wins over an acceptance on file" || no "sandbox strong over weak: $($DA agent for build --project boxp 2>&1)"
+refused_box build --project cmdnp && refused_box review --project cmdnp \
+  && ok "sandbox: a command runtime whose definition declares no dispatch.sandbox is refused although the host has a box" || no "sandbox cmdn: $(cat "$T/box.err")"
+box_accept cmdnp cmdn
+[ "$($DA agent for build --project cmdnp)" = "worker cmdn-m high build$WEAK" ] && refused_box review --project cmdnp \
+  && ok "sandbox: its acceptance serves the write role (SANDBOX=weak) and still refuses the read-only one" || no "sandbox cmdn accepted: $($DA agent for build --project cmdnp 2>&1)"
 rm -rf "$T"
 exit $fail
