@@ -231,6 +231,31 @@ class Guard(HookCase):
                   "git 2>$TMPDIR/e log", "git -C '>x' log", "git -C '>x' status 2>&1"):
             self.assertEqual(self.guard(c).returncode, 0, c)
 
+    def test_git_through_xargs_takes_no_subcommand_from_the_input(self):
+        """xargs appends its input after the words it is given, and with a replacement string puts it in every word that holds the string: git through xargs
+        with no subcommand written out, or with a replacement (one the guard cannot read too) in the subcommand or in git's options before it, runs whatever
+        subcommand the input brings, push among them. The verb of git remote, svn and p4 follows the same rule."""
+        for c in ("echo push | xargs git", "echo push | xargs -I@ git @ origin HEAD", "echo push | xargs -I'v;' git 'v;' origin HEAD",
+                  "echo push | xargs -tI{} git {} origin HEAD", "echo push | xargs -I {} git {}", "echo push | xargs -i git {}", "echo push | xargs --replace=R git R",
+                  "echo push | xargs -0 git", "echo push | xargs -n1 git", "xargs git < f", "xargs -a f git", "echo push | xargs git -C .", "echo push | xargs git --no-pager",
+                  "echo push | xargs sudo git", "echo push | xargs env git", "echo x | xargs -I@ git -C @ log", "echo x | xargs -I@ git -c @ status",
+                  "echo x | xargs -I@ git --git-dir=@ status", "echo push | xargs -I'v w' git 'v w' origin", "echo pu | xargs -I@ git @sh",
+                  "echo push | xargs -I@ git pu@", "echo push | xargs -I@ timeout 5 git @", "bash -c 'echo push | xargs git'"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertTrue(r.stderr.startswith("[member-push] "), (c, r.stderr))
+            self.assertIn("takes its subcommand from the input, which could be push", r.stderr, c)
+        for c, verb in (("echo add | xargs git remote", "add"), ("echo add | xargs -I{} git remote {} o u", "add"), ("echo x | xargs git remote -v", "add"),
+                        ("echo dcommit | xargs git svn", "dcommit"), ("echo x | xargs -I@ git svn log @", "dcommit"), ("echo submit | xargs git p4", "submit")):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertTrue(r.stderr.startswith("[member-push] "), (c, r.stderr))
+            self.assertIn("takes its verb from the input, which could be " + verb, r.stderr, c)
+        for c in ("echo f | xargs git add", "echo f | xargs -I{} git add {}", "echo f | xargs git log --", "git status", "ls | xargs -I{} git log -- {}",
+                  "echo x | xargs -I@ git log @", "echo x | xargs -I@ git status @", "echo push | xargs git -C . status", "echo x | xargs git rm",
+                  "echo origin | xargs git remote show", "echo origin | xargs -I{} git remote get-url {}", "echo f | xargs git svn log"):
+            self.assertEqual(self.guard(c).returncode, 0, c)
+
     def test_input_that_is_empty_or_no_json_is_refused_and_names_the_cause(self):
         """The hook is run on a tool call and every protocol it supports sends JSON: empty or cut-off input is a call the guard cannot read, so it refuses
         (exit status 2 and one line on standard error for the Claude Code protocol), whatever the call would have been."""
