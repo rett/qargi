@@ -1,0 +1,482 @@
+"""Member views on the gate's bwrap engine.
+
+view() takes a trusted registry row (local_run.registry_line), never a run
+directory to read policy from. argv() describes the actual bwrap invocation.
+run(row, script) runs a per-call shell. For a process pass an argv list,
+shape="process", the runtime's dispatch.sandbox and optionally its env_pass
+and planned home. probe() and leak_check() return (ok, reason).
+"""
+import json
+import os
+import pwd
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import gate_sandbox as gate
+import local_run
+import paths
+import paths_doc
+import provider
+from conformance.review import SECRET_NAME
+
+POLICY = json.loads((HERE / "member-sandbox.json").read_text())
+Refused = gate.Refused
+PROFILE = {"unshare": POLICY["unshare"]}
+ERRORS = (Refused, OSError, ValueError, TypeError, RuntimeError)
+
+
+@dataclass
+class View:
+    home: str
+    xdg_runtime_dir: str
+    hidden: list
+    no_bind: list
+    modes: dict
+    clone: str = "/"
+    binds: dict = field(default_factory=dict)
+    data: dict = field(default_factory=dict)
+    env: dict = field(default_factory=dict)
+
+    @property
+    def protected(self):
+        """The gate hides both sets. Only the first admits tool directories below it."""
+        return self.hidden + self.no_bind
+
+
+def _modes(shape, runtime):
+    if shape == "per_call" and runtime is None:
+        return POLICY["per_call"].copy()
+    allowed = POLICY["process"]["runtime"]
+    if (shape != "process" or not isinstance(runtime, dict) or runtime.keys() != allowed.keys()
+            or any(runtime[k] not in values for k, values in allowed.items())):
+        raise Refused("invalid member sandbox shape or runtime declaration")
+    return dict(runtime, stdin=POLICY["process"]["stdin"])
+
+
+def _directory(path):
+    if not paths_doc.is_abs_normal(path) or path == "/" or os.path.realpath(path) != path or not os.path.isdir(path):
+        raise Refused("expected an absolute, unlinked sandbox directory")
+    return path
+
+
+def _projects(conf):
+    """An unreadable answer could name a checkout outside any hidden area."""
+    directory = Path(conf, "projects")
+    answers, checkouts = {}, []
+    if directory.exists():
+        for file in sorted(directory.iterdir()):
+            if file.suffix != ".json":
+                continue
+            if not file.is_file() or file.resolve() != file:
+                raise Refused("invalid project answers file")
+            doc = json.loads(file.read_text())
+            if not isinstance(doc, dict):
+                raise Refused("invalid project answers")
+            answers[file.stem] = doc
+            for name in POLICY["checkouts"]:
+                group, key = name.split(".")
+                section = doc.get(group, {})
+                if not isinstance(section, dict):
+                    raise Refused("invalid checkout settings")
+                value = section.get(key)
+                if value is None or value == "":
+                    continue
+                if not isinstance(value, str) or not os.path.isabs(os.path.expanduser(value)):
+                    raise Refused("invalid checkout directory")
+                checkouts.append(os.path.expanduser(value))
+    return answers, checkouts
+
+
+def _roots(run):
+    home = paths_doc.home_dir()
+    if not home:
+        raise Refused("cannot resolve HOME")
+    try:
+        passwd = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        passwd = home
+    return dict(HOME=home, PASSWD_HOME=passwd, CONF=os.path.realpath(paths.conf()), STATE=os.path.realpath(paths.state()),
+                AUTH=paths_doc.auth_root() or "", SCR=os.path.dirname(run), XDG_RUNTIME_DIR=os.environ.get("XDG_RUNTIME_DIR", ""))
+
+
+def _base(roots, modes, checkouts, repo=None):
+    hidden = [p.format(**roots) for p in POLICY["hide"]]
+    private = [p.format(**roots) for p in POLICY["protect"]]
+    private += [os.environ.get(n) for n in POLICY["runtime_home_env"]]
+    protected = gate.protected_paths(key_file=os.environ.get("CHECK_RECORD_KEY"), ledger=os.environ.get("GATE_LEDGER"),
+                                     repo_worktree=repo, state_dirs=private + checkouts + paths_doc.registered_run_parents())
+    if any(os.path.realpath(p) == "/" for p in hidden + protected):
+        raise Refused("cannot hide the filesystem root")
+    box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden, protected, modes)
+    for p in POLICY["empty"]:
+        box.data[p.format(**roots)] = "{}"
+    if modes["net"] == "host":
+        resolver = os.path.realpath(POLICY["resolver"])
+        if gate.inside(resolver, "/run"):
+            box.binds[resolver] = "ro"
+    return box
+
+
+def _environment(roots, member, passed, home):
+    run, tmp = roots["RUN"], roots["TMP"]
+    fixed = {k: v.format(**roots) for k, v in POLICY["env"].items()}
+    names = member["env_pass"]
+    if not isinstance(names, list) or len(names) > gate.MAX_PASS or not isinstance(passed, (list, tuple)):
+        raise Refused("invalid sandbox.member.env_pass or dispatch.env_pass")
+    extra = []
+    if home is not None:
+        if (not isinstance(home, dict) or not paths_doc.is_abs_normal(home.get("path"))
+                or not gate.inside(home["path"], run + "/home")):
+            raise Refused("invalid runtime home")
+        extra.append(home.get("env"))
+    seen = set(fixed).union(provider.HOME_ENV_SET)
+    for n in names + list(passed) + extra:
+        if (not isinstance(n, str) or not gate.ENV_NAME_RE.fullmatch(n) or provider.env_pass_problem(n)
+                or n in gate.FORBIDDEN_NAMES or n.startswith(gate.FORBIDDEN_PREFIXES) or n in POLICY["never"]
+                or n in seen or (n in names and SECRET_NAME.search(n.upper()))):
+            raise Refused("forbidden member environment name")
+        seen.add(n)
+    return local_run.child_env(run, tmp, names + list(passed), home) | fixed
+
+
+def _tools(box, roots, tools):
+    """Protect both homes, including credentials even below an otherwise permitted tool directory."""
+    homes = {roots["HOME"], roots["PASSWD_HOME"]}
+    protected = box.no_bind + [roots["TMP"], "/proc"]
+    private = [os.path.join(os.path.realpath(h), d) for h in homes for d in POLICY["runtime_homes"] + POLICY["private"]]
+    for tool in tools:
+        if not isinstance(tool, str):
+            raise Refused("invalid member bind")
+        tool = os.path.expanduser(tool)
+        if tool in gate.SHARED_TMP or (paths_doc.below(tool, "/dev") and not gate.inside(tool, "/dev/shm")):
+            raise Refused("invalid member tool directory")
+        profile = {"binds": [{"path": tool, "mode": POLICY["tool"]}]}
+        for h in homes:
+            gate.check_bind_paths(profile, h, protected)
+        if any(paths_doc.below(tool, p) or gate.inside(p, tool) for p in private):
+            raise Refused("a member bind overlaps a private directory")
+        box.binds[_directory(tool)] = POLICY["tool"]
+
+
+def view(run_record, shape, runtime_sandbox=None, *, env_pass=(), home=None, executable=None):
+    """Resolve mounts and the child environment. No fallback to the run's own files."""
+    if not isinstance(run_record, dict) or run_record.get("closed"):
+        raise Refused("expected an open registry row")
+    run = _directory(run_record.get("run"))
+    tmp = _directory(run_record.get("tmpdir"))
+    role, project = run_record.get("class"), run_record.get("project")
+    if role not in ("write", "read-only") or not isinstance(project, str) or not paths_doc.PROJECT_RE.fullmatch(project):
+        raise Refused("invalid registry class or project")
+    modes = _modes(shape, runtime_sandbox)
+    if shape != "process" and (env_pass or home is not None or executable):
+        raise Refused("runtime options require a process sandbox")
+    roots = dict(_roots(run), RUN=run, TMP=tmp, project=project)
+    answers, checkouts = _projects(roots["CONF"])
+    if project not in answers:
+        raise Refused("no project answers for this run")
+    sandbox = answers[project].get("sandbox", {})
+    member = sandbox.get("member", {}) if isinstance(sandbox, dict) else None
+    if not isinstance(member, dict) or member.keys() - POLICY["member"].keys():
+        raise Refused("invalid sandbox.member settings")
+    member = POLICY["member"] | member
+    repo = run_record.get("repo")
+    if repo and not paths_doc.is_abs_normal(repo):
+        raise Refused("invalid registered repository")
+    box = _base(roots, modes, checkouts, repo)
+    box.env = _environment(roots, member, env_pass, home)
+    box.clone = box.env["CLONE"]
+    box.data[POLICY["registry"].format(**roots)] = json.dumps(run_record, separators=(",", ":")) + "\n"
+    if tmp == run or gate.inside(run, tmp) or (gate.inside(tmp, run) and tmp != run + "/tmp"):
+        raise Refused("invalid registry TMP")
+    for p in box.no_bind:
+        # A run can itself live under a hidden scratch or temporary root.
+        real = os.path.realpath(p)
+        if any(paths_doc.below(real, d) for d in (run, tmp)):
+            raise Refused("run or TMP contains a protected path")
+        if real != roots["SCR"] and any(gate.inside(d, real) for d in (run, tmp)):
+            raise Refused("run or TMP inside a protected path")
+    for template, mode in POLICY["bind"].items():
+        path = _directory(template.format(**roots))
+        box.binds[path] = mode[role] if isinstance(mode, dict) else mode
+    for template in POLICY["readonly"]:
+        path = template.format(**roots)
+        # An uninstalled checkout has no install record. No default allowlist means no exceptions.
+        if os.path.lexists(path):
+            if os.path.realpath(path) != path or not os.path.isfile(path):
+                raise Refused("invalid configuration file bind")
+            box.binds[path] = "ro"
+    tools = member["binds"]
+    if not isinstance(tools, list):
+        raise Refused("invalid sandbox.member.binds")
+    tools = tools.copy()
+    if roots["CONF"] + "/install.json" in box.binds:
+        installed = paths.installed_tool_root()
+        if not installed:
+            raise Refused("invalid tool install record")
+        if any(paths_doc.below(installed, p) for p in gate.hidden_areas(box)):
+            tools.append(installed)
+    if executable:
+        directory = os.path.dirname(os.path.realpath(executable))
+        if any(gate.inside(directory, roots[h]) or directory == roots[h] for h in ("HOME", "PASSWD_HOME")):
+            tools.append(directory)
+    _tools(box, roots, tools)
+    return box
+
+
+def visible(path, run_record, write=False):
+    """Can a host file tool access this resolved path? Synthetic files, private tmpfs and the lead's procfs have no host equivalent."""
+    try:
+        box = view(run_record, "per_call")
+        target = os.path.realpath(os.path.join(box.clone, path))
+        if target in box.data or paths_doc.below(target, "/proc"):
+            return False
+        for root in sorted(box.binds, key=len, reverse=True):
+            if paths_doc.below(target, root):
+                return not write or box.binds[root] == "rw"
+        if write:
+            return False
+        if paths_doc.below(target, "/dev"):
+            return target in ("/dev/" + n for n in gate.DEV_NODES)
+        return not any(paths_doc.below(target, p) for p in gate.hidden_areas(box))
+    except ERRORS:
+        return False
+
+
+def _expect(box):
+    modes = box.modes
+    exp = gate.expect(PROFILE, box, step=False, net=modes["net"], stdin=modes["stdin"],
+                      userns="nested-allowed" if modes["userns"] == "nested" else "disabled")
+    exp["expose"] = sorted([p for p, mode in box.binds.items() if mode == "ro"] + list(box.data))
+    exp["writable"] += [p for p, mode in box.binds.items() if mode == "rw"]
+    if modes["dev"] == "full":
+        exp["writable"] += ["/dev", "/dev/pts", "/dev/tty"]
+    return exp
+
+
+def _helper(box, exp):
+    cmd = gate.helper_command(gate.find_python(), expect=exp)
+    # The gate uses shell conventions for a failed exec. A member must
+    # distinguish that case from a script that itself returned 126 or 127.
+    failure = "code = 127 if isinstance(e, FileNotFoundError) else 126"
+    if cmd[-1].count(failure) != 1:
+        raise Refused("unknown gate helper exec handling")
+    cmd[-1] = cmd[-1].replace(failure, "code = 125").replace("gate: the step's shell", "qargi box: the command")
+    if box.modes["dev"] == "full":
+        # For devpts bwrap maps the caller through id zero in an intermediate
+        # namespace. /proc/self/{uid,gid}_map shows only the last hop. Require
+        # a single mapping and verify its end-to-end identity on the pipe
+        # created by the caller, which crosses both hops. Fail on engine drift.
+        check = "if rows != [[str(want), str(want), \"1\"]]:"
+        if cmd[-1].count(check) != 1:
+            raise Refused("unknown gate helper id check")
+        cmd[-1] = cmd[-1].replace(check, '''owner = os.fstat(REPORT)
+    if ((owner.st_uid, owner.st_gid) != (exp["uid"], exp["gid"]) or
+            rows not in ([[str(want), str(want), "1"]], [[str(want), "0", "1"]])):''')
+    return cmd
+
+
+def argv(box, report_fd, spec_fd, data_fds, *, expect=None):
+    """bwrap argv. data_fds is a descriptor per destination, in box.data order."""
+    binary = gate.find_bwrap()
+    if not binary:
+        raise Refused("bwrap is not installed")
+    exp = expect or _expect(box)
+    args = gate.bwrap_prefix(binary, PROFILE, cwd=box.clone, expect=exp)
+    if box.modes["dev"] == "minimal":
+        args += gate.view_base(box, PROFILE)
+    else:
+        args += ["--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev"]
+        for path in exp["tmpfs"]:
+            args += ["--tmpfs", path]
+    for path, mode in box.binds.items():
+        args += ["--bind" if mode == "rw" else "--ro-bind", path, path]
+    for dest, fd in zip(box.data, data_fds, strict=True):
+        args += ["--ro-bind-data", str(fd), dest]
+    return args + ["--"] + _helper(box, exp) + [str(report_fd), str(spec_fd)]
+
+
+# gate.launch passes exactly the report and spec descriptors. Split data out
+# of the latter just before exec. Neither the registry nor the environment
+# travels on the command line, and there is no named temporary file to race.
+_BIND_DATA = r'''
+import json, os, sys
+args = sys.argv[1:]
+spec = int(args[-1])
+data = json.loads(os.pread(spec, os.fstat(spec).st_size, 0))["data"]
+for i, arg in enumerate(args):
+    if arg == "--":
+        break
+    if arg == "--ro-bind-data":
+        fd = os.memfd_create("member-data", 0)
+        with os.fdopen(fd, "wb", closefd=False) as f:
+            f.write(data[int(args[i + 1])].encode("utf-8"))
+        os.lseek(fd, 0, os.SEEK_SET)
+        args[i + 1] = str(fd)
+os.execv(args[0], args)
+'''
+
+
+def _launch(box, command, stdout, stderr, timeout=None):
+    exp = _expect(box)
+    spec = dict(expect=exp, cwd=box.clone, env=box.env, argv=command, data=list(box.data.values()))
+
+    def start(w, m):
+        return [gate.find_python(), "-I", "-S", "-c", _BIND_DATA] + argv(box, w, m, range(len(box.data)), expect=exp)
+
+    lines, rc, err, error = gate.launch(start, spec, stdout, stderr, timeout=timeout)
+    contained, why, done, problem = gate.parse(lines)
+    if error or not contained or problem or rc != 0:
+        detail = err.strip().splitlines()[0][:300] if err.strip() else "no successful helper report"
+        raise Refused(error or why or problem or detail)
+    return done["exit"]
+
+
+def run(run_record, script, shape="per_call", runtime_sandbox=None, *, env_pass=(), home=None, stdout=None, stderr=None, timeout=None):
+    """Start only through the helper. Inherit output by default. Return the member's status or 125 on a setup failure."""
+    try:
+        if shape == "per_call":
+            if not isinstance(script, str) or "\0" in script or len(script.encode()) > 1 << 20:
+                raise Refused("invalid script or script larger than 1 MiB")
+            command = ["/bin/bash", "-c", script]
+            exe = None
+        else:
+            if not isinstance(script, (list, tuple)) or not script or not all(isinstance(s, str) for s in script):
+                raise Refused("invalid runtime argv")
+            command = list(script)
+            exe = command[0]
+        box = view(run_record, shape, runtime_sandbox, env_pass=env_pass, home=home, executable=exe)
+        if shape == "per_call" and len(script.encode()) >= 32 * os.sysconf("SC_PAGESIZE"):
+            # Linux limits a single exec argument to 32 pages including NUL.
+            # Keep stdin null even for a large envelope. /tmp is private.
+            box.data["/tmp/.qargi-script"] = script
+            command = ["/bin/bash", "-c", "source /tmp/.qargi-script"]
+        return _launch(box, command, stdout, stderr, timeout)
+    except ERRORS as e:
+        print("qargi box:", e, file=sys.stderr)
+        return 125
+
+
+def _probe_view(shape, runtime):
+    roots = _roots("")
+    if shape == "process" and runtime is None:
+        runtime = POLICY["process"]["probe"]
+    box = _base(roots, _modes(shape, runtime), _projects(roots["CONF"])[1])
+    box.data[POLICY["registry"].format(**roots)] = ""
+    # Exercise the actual allowlist even when doctor has no prepared run.
+    # These private paths name no host binds and the probe writes nothing.
+    roots.update(RUN="/tmp/member-probe", TMP="/tmp/member-probe/tmp")
+    box.env = _environment(roots, POLICY["member"], (), None)
+    return box
+
+
+def probe(shape=None, runtime_sandbox=None, *, nested=False):
+    """Probe both shapes by default. nested=True also exercises a second bwrap inside the process shape."""
+    try:
+        if shape in (None, "per_call"):
+            ok, why = gate.probe_namespaces(PROFILE)
+            if not ok:
+                hints = gate.restriction_hints()
+                if (any(" = 0)" in h for h in hints) or "user namespace" in why.lower()
+                        or "no space left on device" in why.lower() or "creating new namespace" in why.lower()):
+                    why = "user namespaces disabled: " + why
+                return False, "; ".join([why] + hints)
+        for kind in (shape,) if shape else ("per_call", "process"):
+            box = _probe_view(kind, runtime_sandbox if kind == "process" else None)
+            command = None
+            if kind == "process" and nested:
+                command = [gate.find_bwrap(), "--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--", "/bin/true"]
+            status = _launch(box, command, subprocess.DEVNULL, subprocess.PIPE, gate.PROBE_SECS)
+            if status:
+                return False, "inner bwrap exited %d" % status
+        return True, ""
+    except ERRORS as e:
+        return False, str(e)
+
+
+# A tmpfs mount point still exists. Compare identities for directories that
+# might be mount points. Globs and environment tests run only in the box.
+_LEAK_TEST = r'''
+import glob, json, os, sys
+found = set()
+state = os.environ["QARGI_STATE"]
+if set(os.listdir(state)) - {"local-runs.jsonl", "sessions.json"}:
+    found.add("state")
+for name, paths, env, roots in json.loads(sys.argv[1]):
+    if any(glob.glob(p) for p in paths):
+        found.add(name)
+    for n in env:
+        if n in os.environ and not (n in ("GIT_SSH_COMMAND", "GIT_ASKPASS") and os.environ[n] == "false"):
+            found.add(name)
+    for p, dev, ino in roots:
+        try:
+            st = os.stat(p)
+        except FileNotFoundError:
+            continue
+        if (st.st_dev, st.st_ino) == (dev, ino):
+            found.add(name)
+print(json.dumps(sorted(found)))
+'''
+
+
+def _identities(dirs):
+    result = []
+    for p in dirs:
+        if p:
+            try:
+                st = os.stat(p)
+            except FileNotFoundError:
+                continue
+            result.append((p, st.st_dev, st.st_ino))
+    return result
+
+
+def _leaks(roots, checkouts):
+    checks = []
+    for row in paths_doc.forbidden(paths_doc.context(None)):
+        name = row["id"]
+        if name in ("broker-key-agent", "owner-signers-writable"):
+            continue
+        patterns, dirs = row["paths"], []
+        if name == "authority-store":
+            patterns, dirs = [], patterns
+        if name == "trusted-signing-keys":
+            dirs = [roots["STATE"] + "/credentials", roots["CONF"] + "/credentials", os.environ.get("CHECK_RECORD_KEY")]
+        checks.append((name, patterns, row["env"], _identities(dirs)))
+    runtime = [os.path.join(roots[h], d) for h in ("HOME", "PASSWD_HOME") for d in POLICY["runtime_homes"]]
+    configured = [os.environ.get(n) for n in POLICY["runtime_home_env"]]
+    checks += [
+        ("runtime-homes", runtime, POLICY["never"], _identities(configured)),
+        ("pack-library", [roots["CONF"] + "/packs"], [], []),
+        ("state", [], [], _identities([roots["STATE"]])),
+        ("registered-checkout", [], [], _identities(checkouts + [roots["STATE"] + "/worktrees"])),
+    ]
+    others = paths_doc.registered_run_parents()
+    for parent in list(others):
+        others.extend(str(p) for p in Path(parent).glob("qargi.*") if str(p) != roots.get("RUN"))
+    checks.append(("another-run", [], [], _identities(others)))
+    return checks
+
+
+def leak_check(run_record=None, shape="per_call", runtime_sandbox=None):
+    """Report only known ids. No paths, environment values or child diagnostics leave this probe."""
+    try:
+        box = _probe_view(shape, runtime_sandbox) if run_record is None else view(run_record, shape, runtime_sandbox)
+        roots = _roots(box.env.get("RUN_DIR", ""))
+        checks = _leaks(roots | {"RUN": box.env.get("RUN_DIR")}, _projects(roots["CONF"])[1])
+        command = [gate.find_python(), "-I", "-S", "-c", _LEAK_TEST, json.dumps(checks)]
+        with os.fdopen(os.memfd_create("member-leaks"), "w+b") as result:
+            status = _launch(box, command, result, subprocess.DEVNULL, gate.PROBE_SECS)
+            if status:
+                return False, "leak probe failed"
+            result.seek(0)
+            ids = json.load(result)
+        known = {row[0] for row in checks}
+        if not isinstance(ids, list) or not all(isinstance(n, str) and n in known for n in ids):
+            return False, "invalid leak report"
+        return not ids, ", ".join(ids)
+    except ERRORS:
+        return False, "leak probe failed"

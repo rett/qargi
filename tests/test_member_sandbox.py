@@ -1,0 +1,414 @@
+"""Member sandbox policy, bwrap invocation and live containment."""
+import os
+
+# hermetic removes QARGI_* including this test-only switch.
+REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
+import hermetic
+import contextlib
+import fcntl
+import io
+import json
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "lib"))
+import member_sandbox as M
+
+PROCESS = {"net": "host", "userns": "nested", "dev": "full"}
+PRIVATE = {"net": "private", "userns": "disabled", "dev": "minimal"}
+GOLDEN = HERE / "fixtures" / "member-sandbox.golden"
+
+
+def put(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+class Scratch(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.home, self.conf, self.state = [self.root / p for p in ("lead", "conf", "state")]
+        self.run_dir = self.root / "scratch" / "qargi.abcdef"
+        self.clone = self.run_dir / "clone"
+        self.tmp = self.root / "temporary"
+        self.out = self.run_dir / "out"
+        self.tools = self.home / "tools"
+        self.tool = self.home / "installed"
+        self.repo = self.root / "repo"
+        self.other = self.root / "other"
+        for p in (self.clone / ".git", self.run_dir / "home", self.tmp, self.out, self.tools, self.tool, self.repo, self.other):
+            p.mkdir(parents=True)
+        self.row = {"run": str(self.run_dir), "tmpdir": str(self.tmp), "project": "p", "class": "write", "repo": str(self.repo)}
+        self.sibling = self.run_dir.parent / "qargi.ghijkl"
+        self.sibling.mkdir()
+        self.registry = put(self.state / "local-runs.jsonl", json.dumps(self.row) + "\n" +
+                            json.dumps(dict(self.row, run=str(self.sibling))) + "\n")
+        self.install = put(self.conf / "install.json", json.dumps({"tool_root": str(self.tool)}))
+        self.allow = put(self.conf / "secret-scan/p.allow", "")
+        self.project = self.conf / "projects/p.json"
+        put(self.conf / "projects/q.json", json.dumps({"repo": {"path": str(self.other)}}))
+        self.answers()
+        self.enterContext(mock.patch.dict(os.environ, {
+            "HOME": str(self.home), "QARGI_CONF": str(self.conf), "QARGI_STATE": str(self.state),
+            "QARGI_AUTH": str(self.root / "authority"), "XDG_RUNTIME_DIR": str(self.root / "runtime"),  # hermetic: allow lock (scratch only)
+            "XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_CACHE_HOME": str(self.home / ".cache"),
+            "GATE_LEDGER": str(self.root / "ledger"), "CHECK_RECORD_KEY": str(self.root / "signing/key"),
+            "CODEX_HOME": str(self.root / "runtime-home"),
+            "PATH": "/usr/bin:/bin",
+        }))
+        for key in ("QARGI_AUTH", "XDG_RUNTIME_DIR", "GATE_LEDGER", "CODEX_HOME"):  # hermetic: allow lock (scratch only)
+            Path(os.environ[key]).mkdir()
+
+    def answers(self, **settings):
+        put(self.project, json.dumps({"repo": {"path": str(self.repo)}, "sandbox": {"member": settings}}))
+
+
+class Policy(Scratch):
+    def test_hidden_areas_and_empty_defaults(self):
+        passwd = self.root / "passwd"
+        passwd.mkdir()
+        with mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(passwd))):
+            box = M.view(self.row, "per_call")
+            for p in (passwd, self.home, self.conf, self.state, self.root / "authority", self.root / "runtime", self.other,
+                      self.repo, self.run_dir.parent, self.root / "ledger", self.root / "signing", *M.gate.SHARED_TMP):
+                self.assertIn(str(p), box.protected)
+            self.assertNotIn(str(self.tools), box.binds)
+            self.assertFalse(M.visible(passwd / "private", self.row))
+            self.answers(binds=[str(passwd)])
+            with self.assertRaises(M.Refused):
+                M.view(self.row, "per_call")
+
+    def test_registry_only(self):
+        for name, value in (("class", "write"), ("project", "q"), ("tmpdir", str(self.other))):
+            put(self.run_dir / name, value)
+        self.row["class"] = "read-only"
+        box = M.view(self.row, "per_call")
+        self.assertEqual(box.binds[str(self.clone)], "ro")
+        self.assertEqual(box.env["TMP"], str(self.tmp))
+        self.assertIn(str(self.project), box.binds)
+        self.assertEqual(json.loads(box.data[str(self.registry)]), self.row)
+        for key in ("run", "tmpdir", "class", "project"):
+            with self.subTest(key=key), self.assertRaises(M.Refused):
+                M.view({k: v for k, v in self.row.items() if k != key}, "per_call")
+        for bad in [{"closed": True}, {"class": "build"}, {"project": "../p"}, {"tmpdir": str(self.clone)},
+                    {"tmpdir": str(self.conf)}, {"tmpdir": str(self.other)}]:
+            with self.assertRaises(M.Refused):
+                M.view(self.row | bad, "per_call")
+        self.out.rmdir()
+        self.out.symlink_to(self.home)
+        with self.assertRaises(M.Refused):
+            M.view(self.row, "per_call")
+
+    def test_bind_refusals(self):
+        link = self.root / "alias"
+        link.symlink_to(self.conf)
+        for bad in (self.home, self.home.parent, self.conf, self.state / "worktrees", self.run_dir, self.other,
+                    self.repo, self.tmp, self.home / ".ssh", self.home / ".codex", self.root / "missing",
+                    self.root / "authority", self.root / "ledger", self.root / "runtime", self.root / "signing", self.root / "runtime-home",
+                    self.project, link, "relative", "/"):
+            with self.subTest(bad=bad), self.assertRaises(M.Refused):
+                self.answers(binds=[str(bad)])
+                M.view(self.row, "per_call")
+        self.answers(binds=[{"path": str(self.tools), "mode": "rw"}])
+        with self.assertRaises(M.Refused):
+            M.view(self.row, "per_call")
+        self.answers(binds=[str(self.tools)])
+        self.assertEqual(M.view(self.row, "per_call").binds[str(self.tools)], "ro")
+        self.allow.unlink()
+        self.allow.symlink_to(self.registry)
+        with self.assertRaises(M.Refused):
+            M.view(self.row, "per_call")
+
+    def test_environment(self):
+        denied = list(M.POLICY["never"]) + ["LD_PRELOAD", "GH_TOKEN", "GATE_SECRET", "CHECK_RECORD_KEY",
+                                            "GIT_DIR", "PATH", "LANG", "OUT", "OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
+        with mock.patch.dict(os.environ, dict.fromkeys(denied, "noise") | {"EXAMPLE": "ok", "PATH": ".:/usr/bin"}):
+            self.answers(env_pass=["EXAMPLE", "ABSENT_EXAMPLE"])
+            env = M.view(self.row, "per_call").env
+            self.assertEqual(env, M.local_run.child_env(str(self.run_dir), str(self.tmp), []) | {
+                "QARGI_CONF": str(self.conf), "QARGI_STATE": str(self.state), "RUN_DIR": str(self.run_dir), "TMP": str(self.tmp),
+                "CLONE": str(self.clone), "OUT": str(self.out), "EXAMPLE": "ok"})
+            self.assertEqual(env["PATH"], "/usr/bin")
+        for names in [[n] for n in denied] + [["BAD.NAME"], ["A", "A"], [None], "VAR", ["V%d" % i for i in range(17)]]:
+            with self.subTest(names=names), self.assertRaises(M.Refused):
+                self.answers(env_pass=names)
+                M.view(self.row, "per_call")
+        self.answers(env_pass=["V%d" % i for i in range(16)])
+        M.view(self.row, "per_call")
+
+    def test_process_choices(self):
+        for shape, decl in [("bad", None), ("per_call", PROCESS), ("process", {}), ("process", dict(PROCESS, net="other")),
+                            ("process", dict(PROCESS, more=True))]:
+            with self.assertRaises(M.Refused):
+                M.view(self.row, shape, decl)
+        home = {"env": "RUNTIME_HOME", "path": str(self.run_dir / "home/client")}
+        with mock.patch.dict(os.environ, EXAMPLE="passed"):
+            box = M.view(self.row, "process", PRIVATE, env_pass=["EXAMPLE"], home=home, executable=str(self.tools / "client"))
+        self.assertEqual(box.env["RUNTIME_HOME"], home["path"])
+        self.assertEqual(box.env["EXAMPLE"], "passed")
+        self.assertEqual(box.binds[str(self.tools)], "ro")
+        args = M.argv(box, 5, 6, range(7, 11))
+        self.assertIn("--disable-userns", args)
+        self.assertIn("--unshare-net", args)
+        self.assertNotIn("--dev", args)
+        self.assertEqual(M._expect(box)["stdin"], "inherit")
+        with self.assertRaises(M.Refused):
+            M.view(self.row, "process", PROCESS, env_pass=["SSH_AUTH_SOCK"])
+
+    def test_visible(self):
+        self.answers(binds=[str(self.tools)])
+        public_link = self.clone / "public"
+        public_link.symlink_to(self.tools)
+        hidden_link = self.clone / "hidden"
+        hidden_link.symlink_to(self.home)
+        for p in (self.home, self.home / ".ssh/id_x", self.home / ".codex/auth.json", self.sibling, self.repo, self.other,
+                  self.state, self.registry, self.conf / "instances.json", self.conf / "packs", self.conf / "projects/q.json",
+                  hidden_link, hidden_link / "new", "/proc/self/environ", "/dev/tty", self.run_dir.parent):
+            with self.subTest(path=p):
+                self.assertFalse(M.visible(p, self.row))
+                self.assertFalse(M.visible(p, self.row, write=True))
+        for p in (self.run_dir, self.run_dir / "contract", self.tool, self.tools, self.project, self.install,
+                  self.allow, "/usr/bin/bash", public_link / "new"):
+            self.assertTrue(M.visible(p, self.row), p)
+            self.assertFalse(M.visible(p, self.row, write=True), p)
+        for role in ("write", "read-only"):
+            self.row["class"] = role
+            for p in (self.clone / ".git/config", "file", self.out, self.tmp, self.run_dir / "home"):
+                self.assertTrue(M.visible(p, self.row), p)
+                self.assertEqual(M.visible(p, self.row, write=True), role == "write" or p in (self.out, self.tmp, self.run_dir / "home"))
+
+    def test_probe_diagnostics(self):
+        with (mock.patch.object(M.gate, "probe_namespaces", return_value=(False, "operation not permitted")),
+              mock.patch.object(M.gate, "restriction_hints", return_value=["user namespaces are off (user.max_user_namespaces = 0)"])):
+            ok, why = M.probe()
+            self.assertFalse(ok)
+            self.assertIn("user namespaces disabled", why)
+            self.assertIn("user.max_user_namespaces", why)
+
+    def test_leak_ids_only(self):
+        canary = secrets.token_hex()
+        put(self.home / ".ssh/id_x", canary)
+        put(self.conf / "packs/example", canary)
+        put(self.state / "render-gate/example", canary)
+
+        def simulate_leak(box, command, stdout, stderr, timeout):
+            # Run the detector against the test directories with no mounts.
+            return subprocess.run(command, env=box.env, stdout=stdout, stderr=stderr, timeout=timeout).returncode
+
+        with mock.patch.object(M, "_launch", side_effect=simulate_leak):
+            ok, ids = M.leak_check(self.row)
+        self.assertFalse(ok)
+        for name in ("owner-keys", "pack-library", "state", "another-run", "registered-checkout", "authority-store"):
+            self.assertIn(name, ids.split(", "))
+        self.assertNotIn(canary, ids)
+        self.assertNotIn(str(self.root), ids)
+
+
+FAKE = r'''#!/usr/bin/python3 -I
+import json, os, pathlib, sys
+args = sys.argv[1:]
+base = pathlib.Path(sys.argv[0]).parent
+spec = json.loads(os.read(int(args[-1]), 1 << 20))
+data = {}
+for i, flag in enumerate(args):
+    if flag == "--ro-bind-data":
+        data[args[i + 2]] = os.read(int(args[i + 1]), 1 << 20).decode()
+        args[i + 1] = "FD"
+(base / "captured").write_text(json.dumps([args, spec, data]))
+if (base / "report").exists():
+    os.write(int(args[-2]), (base / "report").read_bytes())
+'''
+
+
+class Invocation(Scratch):
+    def setUp(self):
+        super().setUp()
+        fake = put(self.root / "record", FAKE)
+        fake.chmod(0o700)
+        os.environ["QARGI_BWRAP"] = str(fake)
+
+    def test_fail_closed(self):
+        for report in ("", "bad", '{"phase":"contained"}', '{"phase":"refused","why":"failed"}',
+                       '{"phase":"done","exit":0,"left":false}'):
+            put(self.root / "report", report)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(M.run(self.row, "exit 0"), 125)
+                self.assertIn("qargi box:", err.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()):
+            for script in ("\0", "x" * (1 + (1 << 20))):
+                self.assertEqual(M.run(self.row, script), 125)
+            os.environ["QARGI_BWRAP"] = str(self.root / "absent")
+            self.assertEqual(M.run(self.row, "exit 0"), 125)
+
+    def test_long_script_uses_data_descriptor(self):
+        put(self.root / "report", '{"phase":"contained"}\n{"phase":"done","exit":0,"left":false}\n')
+        script = "#" + "é" * 100000 + "\nexit 0"
+        with mock.patch.object(os, "sysconf", return_value=4096):
+            self.assertEqual(M.run(self.row, script), 0)
+        args, spec, data = json.loads((self.root / "captured").read_text())
+        self.assertNotIn(script, args + spec["argv"])
+        self.assertIn(script, data.values())
+
+    def capture(self, role, kind):
+        put(self.root / "report", '{"phase":"contained"}\n{"phase":"done","exit":23,"left":true}\n')
+        self.row["class"] = role
+        self.answers(binds=[str(self.tools)])
+        process = kind == "process"
+        command = ["/usr/bin/true"] if process else "exit 23"
+        resolver = "/run/resolver"  # hermetic: allow tmp (mock resolver path only)
+        with (mock.patch.object(M.gate, "hidden_areas", return_value=[str(self.root)]),
+              mock.patch.dict(M.POLICY, resolver=resolver)):
+            self.assertEqual(M.run(self.row, command, kind, PROCESS if process else None), 23)
+        args, spec, data = json.loads((self.root / "captured").read_text())
+        self.assertEqual(data.pop(str(self.registry)), json.dumps(self.row, separators=(",", ":")) + "\n")
+        self.assertEqual(data, {str(p): "{}" for p in (self.conf / "instances.json", self.conf / "agents.json", self.state / "sessions.json")})
+        self.assertEqual(spec["argv"], command if process else ["/bin/bash", "-c", command])
+        self.assertEqual(spec["cwd"], str(self.clone))
+        self.assertEqual(spec["env"]["QARGI_MEMBER_RUN"], str(self.run_dir))
+        exp = spec["expect"]
+        self.assertEqual(args[-7:-3], [M.gate.find_python(), "-I", "-S", "-c"])
+        compile(args[-3], "<helper>", "exec")
+        self.assertNotIn(json.dumps(self.row), " ".join(args))
+        self.assertEqual(set(exp["ns"]), {"user", "mnt", "pid", "net", "ipc", "uts", "cgroup"})
+        self.assertEqual(exp.get("stdin", "null"), "inherit" if process else "null")
+        self.assertEqual(exp.get("userns", "disabled"), "nested-allowed" if process else "disabled")
+        self.assertEqual(exp.get("net", "private"), "host" if process else "private")
+        args[args.index("--uid") + 1] = "UID"
+        args[args.index("--gid") + 1] = "GID"
+        def normalize(items):
+            return [item.replace(str(self.root), "$ROOT") for item in items]
+
+        return dict(argv=normalize(args[:-7]), writable=sorted(normalize(exp["writable"])), exposed=sorted(normalize(exp["expose"])))
+
+    def test_goldens(self):
+        golden = json.loads(GOLDEN.read_text())
+        for kind in ("per_call", "process"):
+            for role in ("write", "read-only"):
+                with self.subTest(shape=kind, role=role):
+                    self.assertEqual(self.capture(role, kind), golden[kind][role])
+
+
+class Live(Scratch):
+    def require_box(self, shape):
+        ok, why = M.probe(shape)
+        if not ok:
+            reason = "skip member sandbox: " + why
+            if REQUIRE or M.gate.probe_namespaces()[0]:
+                self.fail(reason)
+            self.skipTest(reason)
+
+    def canaries(self):
+        targets = [self.home / ".ssh/id_x", self.conf / "credentials/marshal_x", self.home / ".claude/.credentials.json",
+                   self.home / ".codex/auth.json", self.home / ".config/gh/hosts.yml", self.conf / "packs/example",
+                   self.state / "render-gate/example", self.other / "outside", self.sibling / "tmp/other",
+                   self.root / "authority/example", self.root / "ledger/example", self.root / "signing/key", self.root / "runtime-home/auth.json"]
+        shared = Path("/dev/shm")  # hermetic: allow tmp (private random file, removed at cleanup)
+        if shared.is_dir() and os.access(shared, os.W_OK):
+            canary = self.enterContext(tempfile.NamedTemporaryFile(dir=shared))
+            targets.append(Path(canary.name))
+        for path in targets:
+            put(path, secrets.token_hex())
+        os.environ["PRIVATE_CANARY"] = secrets.token_hex()
+        return targets
+
+    def test_process(self):
+        self.require_box("process")
+        targets = self.canaries()
+        self.assertEqual(M.leak_check(shape="process"), (True, ""))
+        self.assertEqual(M.leak_check(self.row, "process", PROCESS), (True, ""))
+        code = """
+import json, os, sys
+assert os.path.exists("/dev/tty")
+assert not any(os.path.exists(p) for p in json.loads(sys.argv[1]))
+assert "PRIVATE_CANARY" not in os.environ
+assert sys.stdin.read() == "prompt"
+"""
+        with tempfile.TemporaryFile() as prompt:
+            prompt.write(b"prompt")
+            prompt.seek(0)
+            saved = os.dup(0)
+            try:
+                os.dup2(prompt.fileno(), 0)
+                status = M.run(self.row, [M.gate.find_python(), "-I", "-c", code, json.dumps(list(map(str, targets)))], "process", PROCESS)
+            finally:
+                os.dup2(saved, 0)
+                os.close(saved)
+        self.assertEqual(status, 0)
+        self.assertEqual(M.run(self.row, ["/bin/bash", "-c", "exit 127"], "process", PROCESS), 127)
+        self.assertEqual(M.run(self.row, ["/no-such-command"], "process", PROCESS, stderr=subprocess.DEVNULL), 125)
+        self.assertEqual(M.run(self.row, ["/bin/bash", "-c", 'exec 9>"$OUT/lock"; flock 9 || exit 1; sleep 120 &'],
+                               "process", PROCESS), 0)
+        with (self.out / "lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for role in ("write", "read-only"):
+            self.row["class"] = role
+            self.row["tmpdir"] = str(self.run_dir / "tmp")
+            Path(self.row["tmpdir"]).mkdir(exist_ok=True)
+            command = ["/bin/bash", "-c", 'touch "$OUT/test" "$TMP/test" "$HOME/test" && test ! -w "$RUN_DIR" || exit 2; '
+                       'test -w "$CLONE" && test -w "$CLONE/.git"']
+            self.assertEqual(M.run(self.row, command, "process", PROCESS), int(role == "read-only"))
+
+    def test_per_call(self):
+        self.require_box("per_call")
+        targets = self.canaries()
+        s = self.enterContext(socket.socket(socket.AF_UNIX))
+        name = secrets.token_hex()
+        s.bind("\0" + name)
+        s.listen()
+        self.assertEqual(M.leak_check(self.row), (True, ""))
+        self.assertEqual(M.run(self.row, "exit 42"), 42)
+        self.assertEqual(M.run(self.row, "read -r line && exit 1; exit 0"), 0)
+        for role in ("write", "read-only"):
+            self.row["class"] = role
+            probe = put(self.out / "probe.py", LIVE_TEST)
+            params = {"paths": list(map(str, targets)), "pid": os.getpid(), "socket": name, "record": self.row}
+            put(self.out / "inputs", json.dumps(params))
+            self.assertEqual(M.run(self.row, 'python3 -I "$OUT/probe.py"'), 0)
+            self.assertTrue(probe.exists())
+            for root in (self.out, self.tmp, self.run_dir / "home", self.clone, self.clone / ".git"):
+                self.assertEqual((root / role).exists(), role == "write" or root not in (self.clone, self.clone / ".git"))
+        # The child inherits the lock. It must have died before run returned.
+        self.assertEqual(M.run(self.row, 'exec 9>"$OUT/lock"; flock 9 || exit 1; sleep 120 &'), 0)
+        with (self.out / "lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+LIVE_TEST = r'''
+import json, os, socket
+from pathlib import Path
+env = os.environ
+out, tmp, clone, home, run, conf, state = [Path(env[k]) for k in ("OUT", "TMP", "CLONE", "HOME", "RUN_DIR", "QARGI_CONF", "QARGI_STATE")]
+params = json.loads((out / "inputs").read_text())
+assert not any(os.path.exists(p) for p in params["paths"])
+assert "PRIVATE_CANARY" not in env
+assert Path.cwd() == clone and not Path("/dev/tty").exists()
+assert [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]] == ["lo"]
+assert not Path("/proc", str(params["pid"])).exists()
+with socket.socket(socket.AF_UNIX) as s:
+    assert s.connect_ex("\0" + params["socket"]) != 0
+assert json.loads((state / "local-runs.jsonl").read_text()) == params["record"]
+for p in (conf / "instances.json", conf / "agents.json", state / "sessions.json"):
+    assert p.read_text() == "{}"
+role = params["record"]["class"]
+for root in (out, tmp, home, clone, clone / ".git", run):
+    try:
+        (root / role).touch()
+    except OSError:
+        assert root == run or (role == "read-only" and root in (clone, clone / ".git"))
+    else:
+        assert root != run and (role == "write" or root not in (clone, clone / ".git"))
+for p in (conf / "projects/p.json", conf / "install.json", conf / "secret-scan/p.allow", state / "local-runs.jsonl"):
+    assert p.is_file() and not os.access(p, os.W_OK)
+'''
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
