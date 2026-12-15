@@ -165,6 +165,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi doctor --managed` checks signing keys against the first parents of HEAD and local branch tips, so removing a key at the tip cannot hide the trust set the gate uses.
 - `qargi doctor --managed` checks Git TLS environment variables, proxy credentials and `http.proxySSLKey`. It also checks keys and agent sockets named by the user and system SSH configurations.
 - The member guard refuses an `xargs` replacement string in the verb of any qargi area, including `-I` and `-J`. A project name may still come from the input.
+- `qargi doctor --managed` reports an incomplete check for an unsearchable key, socket or device directory owned by the lead, who can restore search permission.
 
 ## [0.3.23] - 2026-12-10
 

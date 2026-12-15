@@ -1619,7 +1619,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], ["security-key-device"])
 
     @unittest.skipIf(os.geteuid() == 0, "root can list mode 000 directories")
-    def test_only_searchable_directories_that_need_listing_can_be_not_checked(self):
+    def test_unsearchable_directories_of_the_lead_and_searchable_directories_that_need_listing(self):
         agents = ["agent-sockets", "broker-key-agent"]
         for expected, root, path in ((["security-key-device"], self.sys, "dev/bus/usb/001"),
                                      (["security-key-device"], self.sys, "dev"),
@@ -1636,7 +1636,20 @@ class Managed(unittest.TestCase):
                 os.makedirs(d, exist_ok=True)
                 os.chmod(d, 0)
                 try:
-                    self.assertEqual(self.failing()[0], [])
+                    # The lead can restore search on its own directories, even for a literal socket name.
+                    bad, checks, _ = self.failing()
+                    self.assertEqual(bad, expected or agents)
+                    for fid in bad:
+                        self.assertIn("not checked: " + d, checks[fid]["detail"])
+                    # With a different owner, mode 000 keeps even a known child out of reach.
+                    owned = D.owned_directory
+
+                    def other_owner(path):
+                        with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1):
+                            return owned(path)
+
+                    with mock.patch.object(D, "owned_directory", side_effect=other_owner):
+                        self.assertEqual(self.failing()[0], [])
                     # Model a different user's 0711 directory. We own the fixture, so remove owner read too.
                     os.chmod(d, 0o311)
                     bad, checks, text = self.failing()

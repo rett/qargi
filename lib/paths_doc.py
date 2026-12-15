@@ -665,7 +665,7 @@ def forbidden(ctx, sysroot="/"):
          "no file of the lead's ssh directory, or of a directory below it, is readable but those that hold no key: NAME.pub, known_hosts*, "
          + ", ".join(SSH_PUBLIC) + "; a key is found whatever its name; no file that IdentityFile of the ssh configuration (and the files it includes) "
          "names outside it is readable (user config, /etc/ssh/ssh_config and /etc/ssh/ssh_config.d/*); a link to a searchable directory below it, "
-         "a searchable directory that cannot be listed, a configuration that cannot be read and an "
+         "a searchable or lead-owned directory that cannot be checked, a configuration that cannot be read and an "
          "IdentityFile that cannot be resolved here are not checked", no_home),
         ("security-key-device", "device", "no device node of a security key is reachable", sorted([sysp("dev/hidraw*"), sysp("dev/bus/usb")]), [],
          "no hidraw device and no file of the usb device tree can be opened for reading", None),
