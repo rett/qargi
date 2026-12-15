@@ -11,12 +11,12 @@
   "since": "2026-12-15T17:34:58Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-15T20:42:53Z",
+ "renewed_at": "2026-12-15T21:13:06Z",
  "finished_at": null,
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 8,
- "updated_at": "2026-12-15T20:42:53Z",
+ "rev": 9,
+ "updated_at": "2026-12-15T21:13:06Z",
  "feature": "ci-gitleaks",
  "project": "qargi"
 }
