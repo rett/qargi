@@ -71,6 +71,8 @@ Command line: `gate_sandbox.py doctor` prints the `expected:` lines of `make doc
 cannot be made), found by probe, and one for a bwrap on PATH that the gate does not use; nothing when both work or bwrap is missing (the tool
 loop says so). Exit 0."""
 import hashlib, json, os, pwd, re, shutil, signal, stat, subprocess, sys, tempfile, time  # noqa: E401
+from string import Template
+from textwrap import indent
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -512,7 +514,7 @@ def remove_tree(path):
     return not os.path.lexists(path)
 
 
-def _hidden_areas(view):
+def hidden_areas(view):
     """Item 3 of the view: an empty tmpfs over each of $HOME, /tmp, /var/tmp, /dev/shm, /run, /var/run, /run/user and $XDG_RUNTIME_DIR that
     exists (rev 3 D1 adds /run and /var/run), and every protected path that is not already under one of them. The caller's home of the password
     database is hidden as well when it differs from $HOME. Real paths (/var/run, a link to /run on most hosts, is /run once); /dev/shm is
@@ -545,23 +547,41 @@ def _bind_dests(p):
     return [p] if r == p else [p, r]
 
 
-def bwrap_prefix(bwrap, profile, cwd="/"):
-    """The namespace and privilege options of every sandboxed bwrap call: a new user namespace mapping the caller's own uid and gid (and no
-    other), mount, pid and network namespaces and the profile's unshare names, no nested user namespace, a new session (no controlling
-    terminal), death with the parent, every capability dropped, an empty environment. The network namespace is new whatever the profile says
-    (rev 3 D1: loopback only; a profile asking for the host network is refused by parse_profile), so neither a host listener nor an
-    abstract-namespace unix socket of the host is reachable."""
-    argv = [bwrap, "--unshare-user", "--uid", str(os.getuid()), "--gid", str(os.getgid()), "--disable-userns"]
-    for n in profile["unshare"]:
-        argv.append("--unshare-" + n)
+_MODES = {"userns": ("disabled", "nested-allowed"), "net": ("private", "host"), "stdin": ("null", "inherit")}
+
+
+def _overrides(exp):
+    """Validate the helper modes and omit defaults so the gate's spec keeps its bytes."""
+    out = {}
+    for key, (default, other) in _MODES.items():
+        value = exp.get(key, default)
+        if value == other:
+            out[key] = value
+        elif value != default:
+            raise ValueError("unknown %s expectation" % key)
+    return out
+
+
+def bwrap_prefix(bwrap, profile, cwd="/", *, expect=None):
+    """Namespace and privilege options. The gate always gets a private network and disables nested user namespaces.
+    Other callers can pass the same expect dict to bwrap_prefix, helper_command and launch (in spec)."""
+    modes = _overrides(expect or {})
+    argv = [bwrap, "--unshare-user", "--uid", str(os.getuid()), "--gid", str(os.getgid())]
+    if modes.get("userns") != "nested-allowed":
+        argv.append("--disable-userns")
+    names = list(profile["unshare"])
     for n in ("pid", "net"):
-        if n not in profile["unshare"]:
-            argv.append("--unshare-" + n)
+        if n not in names:
+            names.append(n)
+    for name in names:
+        if name == "net" and modes.get("net") == "host":
+            continue
+        argv.append("--unshare-" + name)
     argv += ["--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv", "--chdir", cwd]
     return argv
 
 
-def _view_base(view, profile):
+def view_base(view, profile):
     """Items 1 to 3: / read-only, a new /proc and a minimal /dev, the hidden areas, and over them the profile's expose paths read-only."""
     argv = ["--ro-bind", "/", "/", "--proc", "/proc", "--tmpfs", "/dev"]
     for n in DEV_NODES:
@@ -579,7 +599,7 @@ def _view_base(view, profile):
 
 def _tmpfs_targets(view):
     """The mount points of item 3, /dev/shm first (it lives in the minimal /dev)."""
-    return ["/dev/shm"] + [p for p in _hidden_areas(view) if not (p == "/dev/shm" or inside(p, "/dev") or inside(p, "/proc"))]
+    return ["/dev/shm"] + [p for p in hidden_areas(view) if not (p == "/dev/shm" or inside(p, "/dev") or inside(p, "/proc"))]
 
 
 def _writable_mounts(view, profile, step=True):
@@ -594,15 +614,15 @@ def _writable_mounts(view, profile, step=True):
     return sorted(set(w))
 
 
-def bwrap_argv(bwrap, profile, view, command):
+def bwrap_argv(bwrap, profile, view, command, *, expect=None):
     """The bwrap command line for one step: the options of bwrap_prefix, then the view of spec 6.4, each item over the ones before:
     1 / read-only; 2 a new /proc and a minimal /dev (null, zero, full, random, urandom, the fd links; no tty, no pts); 3 the hidden areas, and
     the profile's expose paths read-only over them (rev 3 D1); 4 the object directories read-only at their own paths; 5 the clone's working
     tree read-write and its .git read-only; 6 the private HOME and TMPDIR read-write; 7 the pins read-only; 8 the profile's binds (ro read-only
     at their own path, overlay with this run's upper directory).
     command is the argv run inside."""
-    argv = bwrap_prefix(bwrap, profile, cwd=view.clone)
-    argv += _view_base(view, profile)
+    argv = bwrap_prefix(bwrap, profile, cwd=view.clone, expect=expect)
+    argv += view_base(view, profile)
     for d in view.objects:
         src = os.path.realpath(d)
         for dest in _bind_dests(d):
@@ -631,7 +651,8 @@ def bwrap_argv(bwrap, profile, view, command):
 
 # ------------------------------------------------------------------------------------------------------------------------------- the helper
 
-HELPER = r'''
+# The helper source is itself an argv element. Share the checks, keeping the gate's literal command unchanged.
+_HELPER_START = r'''
 import ctypes, fcntl, json, os, re, signal, socket, struct, sys
 REPORT, SPEC = int(sys.argv[1]), int(sys.argv[2])
 def say(obj):
@@ -679,10 +700,14 @@ for name, want in (("uid_map", exp["uid"]), ("gid_map", exp["gid"])):
 with open("/proc/self/setgroups") as f:
     if f.read().strip() != "deny":
         refuse("setgroups is not denied")
-for name, host in sorted(exp["ns"].items()):
+'''
+
+_CHECK_NAMESPACES = r'''for name, host in sorted(exp["ns"].items()):
     if os.readlink("/proc/self/ns/" + name) == host:
         refuse("the %s namespace is the gate's" % name)
-pid = os.fork()
+'''
+
+_CHECK_USERNS = r'''pid = os.fork()
 if pid == 0:
     try:
         os._exit(0 if libc.unshare(0x10000000) != 0 else 1)
@@ -691,9 +716,13 @@ if pid == 0:
 _, st = os.waitpid(pid, 0)
 if not os.WIFEXITED(st) or os.WEXITSTATUS(st) != 0:
     refuse("a nested user namespace can be made")
-if not os.statvfs("/").f_flag & os.ST_RDONLY:
+'''
+
+_CHECK_ROOT = r'''if not os.statvfs("/").f_flag & os.ST_RDONLY:
     refuse("/ is not read-only")
-with open("/proc/net/dev") as f:
+'''
+
+_CHECK_LOOPBACK = r'''with open("/proc/net/dev") as f:
     names = sorted(l.split(":")[0].strip() for l in f.read().splitlines()[2:] if ":" in l)
 if names != ["lo"]:
     refuse("the network namespace holds other interfaces than lo: %s" % ",".join(names))
@@ -704,7 +733,9 @@ finally:
     s.close()
 if not flags & 1:
     refuse("lo is not up")
-mounts = []
+'''
+
+_HELPER_END = Template(r'''mounts = []
 with open("/proc/self/mountinfo") as f:
     for line in f:
         parts = line.rstrip("\n").split(" ")
@@ -732,7 +763,7 @@ code = 0
 if spec["argv"] is not None:
     import subprocess
     try:
-        p = subprocess.Popen(spec["argv"], env=spec["env"], stdin=subprocess.DEVNULL, close_fds=True)
+        p = subprocess.Popen(spec["argv"], env=spec["env"], stdin=$stdin, close_fds=True)
     except OSError as e:
         os.write(2, ("gate: the step's shell cannot be started: %s\n" % (e.strerror or e.__class__.__name__)).encode("ascii", "replace"))
         code = 127 if isinstance(e, FileNotFoundError) else 126
@@ -772,7 +803,27 @@ for _ in range(1000):
         break
 say({"phase": "done", "exit": code, "left": bool(left)})
 os._exit(0)
+''')
+
+HELPER = (_HELPER_START + _CHECK_NAMESPACES + _CHECK_USERNS + _CHECK_ROOT + _CHECK_LOOPBACK
+          + _HELPER_END.substitute(stdin="subprocess.DEVNULL"))
+
+_CHECK_OPTIONAL_NAMESPACES = r'''host_net = exp.get("net", "private") == "host"
+for name, host in sorted(exp["ns"].items()):
+    shared = os.readlink("/proc/self/ns/" + name) == host
+    if name == "net" and host_net:
+        if not shared:
+            refuse("the net namespace is not the host's")
+    elif shared:
+        refuse("the %s namespace is the gate's" % name)
+if host_net and "net" not in exp["ns"]:
+    refuse("the host net namespace is missing")
 '''
+
+_OPTIONAL_HELPER = (_HELPER_START + _CHECK_OPTIONAL_NAMESPACES
+                    + 'if exp.get("userns") != "nested-allowed":\n' + indent(_CHECK_USERNS, "    ")
+                    + _CHECK_ROOT + 'if not host_net:\n' + indent(_CHECK_LOOPBACK, "    ")
+                    + _HELPER_END.substitute(stdin='None if exp.get("stdin", "null") == "inherit" else subprocess.DEVNULL'))
 
 
 def find_bwrap():
@@ -787,9 +838,9 @@ def find_python():
     return shutil.which("python3", path=SYSTEM_PATH) or sys.executable
 
 
-def helper_command(python):
+def helper_command(python, *, expect=None):
     """The helper as bwrap runs it; the report and spec descriptors follow."""
-    return [python, "-I", "-S", "-c", HELPER]
+    return [python, "-I", "-S", "-c", _OPTIONAL_HELPER if _overrides(expect or {}) else HELPER]
 
 
 def _ns_of_gate(profile):
@@ -797,16 +848,17 @@ def _ns_of_gate(profile):
     return {n: os.readlink("/proc/self/ns/" + n) for n in sorted(set(names))}
 
 
-def _launch(argv_for, spec, stdout, stderr, timeout=None):
+def launch(argv_for, spec, stdout, stderr, timeout=None):
     """Start bwrap with the helper, hand it the spec on a memfd, wait, and read the report. argv_for(report_fd, spec_fd) is the full argv.
     -> (report lines, bwrap's exit status, stderr text when captured, an OSError text or None)."""
+    stdin = None if _overrides(spec["expect"]).get("stdin") == "inherit" else subprocess.DEVNULL
     r, w = os.pipe()
     m = os.memfd_create("gate-step", os.MFD_CLOEXEC)
     try:
         os.write(m, json.dumps(spec, sort_keys=True).encode("ascii"))
         os.lseek(m, 0, os.SEEK_SET)
         try:
-            p = subprocess.Popen(argv_for(w, m), env={}, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, pass_fds=(w, m), close_fds=True)
+            p = subprocess.Popen(argv_for(w, m), env={}, stdin=stdin, stdout=stdout, stderr=stderr, pass_fds=(w, m), close_fds=True)
         except OSError as e:
             return [], None, "", "%s: %s" % (argv_for(w, m)[0], e.strerror or e.__class__.__name__)
         os.close(w)
@@ -846,7 +898,7 @@ def _launch(argv_for, spec, stdout, stderr, timeout=None):
                     pass
 
 
-def _parse(lines):
+def parse(lines):
     """The helper's report: -> (contained, refused why or None, done object or None, error text or None)."""
     objs = []
     for line in lines:
@@ -872,15 +924,17 @@ def _parse(lines):
     return True, None, done, None
 
 
-def _expect(profile, view, step=True):
-    """What the helper checks from inside: the caller's ids, the gate's namespaces (none of which it may share, the network's included), the
+def expect(profile, view, step=True, *, userns="disabled", net="private", stdin="null"):
+    """What the helper checks from inside: the caller's ids, the gate's namespaces (private unless net is host), the
     tmpfs over each hidden area (/run and /var/run among them), each expose path a read-only mount, and the only mounts that may be read-write
-    (everything else is read-only, submounts of / included). Loopback only, and up, is checked always. host_dev holds the device of each hidden
+    (everything else is read-only, submounts of / included). A private network must have only lo, up. host_dev holds the device of each hidden
     area on the host: a tmpfs there must be a new one, not the host's own (/run, /tmp and /dev/shm are tmpfs mounts on most hosts, and the
     recursive bind of / brings them in)."""
+    modes = _overrides({"userns": userns, "net": net, "stdin": stdin})
     tmpfs = _tmpfs_targets(view)
     return {"uid": os.getuid(), "gid": os.getgid(), "ns": _ns_of_gate(profile), "tmpfs": tmpfs, "host_dev": _host_devs(tmpfs),
-            "expose": sorted({os.path.realpath(e) for e in expose_paths(profile)}), "writable": _writable_mounts(view, profile, step)}
+            "expose": sorted({os.path.realpath(e) for e in expose_paths(profile)}), "writable": _writable_mounts(view, profile, step),
+            **modes}
 
 
 def _host_devs(paths):
@@ -901,14 +955,15 @@ def run_sandboxed(profile, view, argv, env, log_fd, bwrap=None, python=None):
     if not bwrap:
         return {"reason": "no-containment", "exit": None, "left": False, "detail": "bwrap is not there"}
     try:
-        spec = {"argv": list(argv), "env": dict(env), "cwd": view.clone, "expect": _expect(profile, view)}
-        cmd = helper_command(python or find_python())
-        lines, rc, _, oserr = _launch(lambda w, m: bwrap_argv(bwrap, profile, view, cmd + [str(w), str(m)]), spec, log_fd, log_fd)
+        exp = expect(profile, view)
+        spec = {"argv": list(argv), "env": dict(env), "cwd": view.clone, "expect": exp}
+        cmd = helper_command(python or find_python(), expect=exp)
+        lines, rc, _, oserr = launch(lambda w, m: bwrap_argv(bwrap, profile, view, cmd + [str(w), str(m)], expect=exp), spec, log_fd, log_fd)
     except (OSError, ValueError) as e:
         return {"reason": "no-containment", "exit": None, "left": False, "detail": "the sandbox cannot be set up: %s" % e}
     if oserr:
         return {"reason": "no-containment", "exit": None, "left": False, "detail": oserr}
-    contained, why, done, err = _parse(lines)
+    contained, why, done, err = parse(lines)
     if not contained:
         if err:
             return {"reason": "error", "exit": None, "left": False, "detail": err}
@@ -1006,15 +1061,15 @@ def probe_namespaces(profile=None, home=None, xdg_runtime_dir=None, bwrap=None, 
     view = View("/", "/", "/", "/", home=home if home is not None else os.environ.get("HOME"),
                 xdg_runtime_dir=xdg_runtime_dir if xdg_runtime_dir is not None else os.environ.get("XDG_RUNTIME_DIR"))
     cmd = helper_command(python or find_python())
-    spec = {"argv": None, "env": {}, "cwd": "/", "expect": _expect(profile, view, step=False)}
+    spec = {"argv": None, "env": {}, "cwd": "/", "expect": expect(profile, view, step=False)}
     try:
-        lines, rc, err, oserr = _launch(lambda w, m: bwrap_prefix(bwrap, profile) + _view_base(view, profile) + ["--"] + cmd + [str(w), str(m)],
-                                        spec, subprocess.DEVNULL, subprocess.PIPE, timeout=PROBE_SECS)
+        lines, rc, err, oserr = launch(lambda w, m: bwrap_prefix(bwrap, profile) + view_base(view, profile) + ["--"] + cmd + [str(w), str(m)],
+                                       spec, subprocess.DEVNULL, subprocess.PIPE, timeout=PROBE_SECS)
     except OSError as e:
         return False, str(e)
     if oserr:
         return False, oserr
-    contained, why, done, perr = _parse(lines)
+    contained, why, done, perr = parse(lines)
     if contained and done and done["exit"] == 0 and not perr:
         return True, ""
     return False, why or perr or _first_line(err) or "bwrap exit status %s" % rc
