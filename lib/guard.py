@@ -312,8 +312,9 @@ The line is also cut as the shell cuts it (shell_cut: only at a separator no quo
 substitution read the same way), so every command is judged at least once with the words bash gives it: the plain cut splits a word at a quoted or escaped
 separator, which hid the program behind it (`env 'X=a;b' git push`); a refusal in any reading stands. A command line handed to a shell is read with its quotes
 dropped and, when it holds one, with them kept (as_programs). That cut does not model every construct of bash (shell_scan names the ones it does not read:
-arithmetic with << or >>, a case or a comment inside a substitution, a quote or substitution left open, a quote in ${..} under double quotes, an escaped < or >
-before | or &, a heredoc or here-string an interpreter, or a shell when it holds a quote or a substitution, reads as its program): a line that holds one, at its
+arithmetic with << or >>, a case or a coproc in command position, a reserved word (then, do, else, elif, fi, done, esac, }) right after a ), }, ]] or
+)) that closes a compound command with no separator, a ! glued to a grouping (!( !{ ![), a comment inside a substitution, a quote or substitution left
+open, a quote in ${..} under double quotes, an escaped < or > before | or &, a heredoc or here-string an interpreter, or a shell when it holds a quote or a substitution, reads as its program): a line that holds one, at its
 top, in a substitution or in a command line it hands a shell (handed_unread), is refused when nothing else refuses it (UNREAD_MESSAGE).
 A string handed to a shell (sh -c STRING, eval STRING) is read again, with the segments that follow it, and so is every other command line a segment hands
 a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec= (and I and F of tar's old-style first
@@ -1520,7 +1521,10 @@ SHELL_CUT_HINT = re.compile(r"['\"\\`#]|\$[({\[]|[<>@!+*?]\(|<<")   # what makes
 WORD_BREAK = " \t\n;&|()<>"                                       # shell_cut: the characters after which a # starts a comment
 SCAN_WORD = re.compile(r"(?:[^\s;&|()<>'\"\\`$@!+*?]|[@!+*?](?!\())+")   # shell_scan: a plain run of word characters (a reserved word is one), up to an extended glob
 EXTGLOB_OPEN = re.compile(r"[@!+*?]\(")                           # an extended glob pattern opens: @( !( +( *( ?(
-RESERVED_LEADS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"}   # shell_scan: a command may follow these words (case among them)
+RESERVED_LEADS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"}   # shell_scan: a command may follow these words
+UNREAD_LEADS = {"case": "a case statement", "coproc": "a coproc"}       # shell_scan: a compound command whose parts the plain cut cannot place, refused in command position
+GLUED_RESERVED = {"then", "do", "else", "elif", "fi", "done", "esac", "}"}   # shell_scan: reserved words that bash reads right after a ), }, ]] or )) with no separator
+GLUE = re.compile(r"(?:[ \t]|\\\n)*")                                     # shell_scan: what may stand between a closing ) and such a word (blanks, a line continuation)
 INTERPRETER_NAME = re.compile(r"(?:python|perl|ruby|php|lua|luajit|node|nodejs|deno|bun|tclsh|wish|Rscript|julia|fish|pwsh|guile|osascript)[0-9.]*")
 INTERPRETER_CODE = {"python": "c", "perl": "eE", "ruby": "e", "php": "r", "lua": "e", "luajit": "e", "node": "ep", "nodejs": "ep", "fish": "c", "Rscript": "e",
                     "julia": "e", "pwsh": "c", "guile": "c", "osascript": "e", "tclsh": "", "wish": "", "deno": "", "bun": "e"}   # the letters whose value is the program
@@ -1568,7 +1572,10 @@ def shell_scan(text, depth=0, subst=False):
     model, or None. The guard does not model every construct of bash: it reads the ones its cut needs (quotes, $'..' and $"..", backslashes, $( ), <( ),
     >( ), backticks, ${..}, $[..], $(( )), (( )), comments, heredocs and here-strings, an extended glob @( ) !( ) +( ) *( ) ?( ) as one part of its word, a
     | in it too) and names the others, so that a line that holds one is refused instead of being read otherwise than bash reads it. why names: arithmetic,
-    (( )) $(( )) or $[..], that holds << or >>; a case or a # comment inside a substitution (subst: text is the text of a pair of backticks); a quote, a
+    (( )) $(( )) or $[..], that holds << or >>; a case or a coproc in command position, anywhere (its patterns and its NAME { } are no words the plain
+    cut can place); a reserved word (GLUED_RESERVED: then, do, else, elif ...) right after a ), }, ]] or (( )) that closes a compound command, with only
+    blanks between (`if (true) then CMD`: the plain cut keeps the condition and CMD in one piece); a ! glued to a grouping in command position (`!(CMD)`,
+    `!{`, `![[`); a # comment inside a substitution (subst: text is the text of a pair of backticks); a quote, a
     substitution, a ${..} or an arithmetic expansion still open at the end; a quote inside ${..} in a double-quoted string; an escaped < or > right before
     | or &; and a heredoc or here-string whose text an interpreter reads as its program, or a shell when the text holds what the plain cut reads otherwise
     than the shell (SHELL_CUT_HINT: a quote, a backslash, a comment, a substitution), directly or through a pipe (heredoc_program). The body of a heredoc
@@ -1757,6 +1764,7 @@ def shell_scan(text, depth=0, subst=False):
     def commands(k, inside):                                     # (the index past the commands from k, their parts); inside: in $( ) <( ) >( ), up to the ) that closes it
         parts, docs, pending = [], {}, []                        # docs: the pieces with a heredoc or here-string, and whether all of their texts are plain
         start, paren, at_word, lead = k, 0, True, True           # at_word: a word starts here; lead: a command may start here
+        closer = (None, "")                                      # the index past the last ), }, ]] or (( )) that may close a compound command, and which
         sub = inside or subst
         while k < n:
             tock(k)
@@ -1795,6 +1803,8 @@ def shell_scan(text, depth=0, subst=False):
             if c in "<>" and text[k + 1:k + 2] == "(":
                 at_word, lead, k = False, False, substitution(k + 2)
                 continue
+            if c == "!" and at_word and lead and text[k + 1:k + 2] in ("(", "{", "["):
+                fail("a ! glued to a grouping")                  # !(CMD) runs CMD in a subshell where extglob is off: no pattern
             if EXTGLOB_OPEN.match(text, k):
                 end = extglob(k + 2)
                 if end is not None:                              # @(a|b): one part of the word, its | no separator
@@ -1802,12 +1812,14 @@ def shell_scan(text, depth=0, subst=False):
                     continue
             if c == "(" and at_word and text[k + 1:k + 2] == "(":
                 at_word, lead, k = False, False, arithmetic(k + 2, "))")
+                closer = (k, "))")
                 continue
             if c == "(":
                 paren, at_word, lead, k = paren + 1, True, True, k + 1
                 continue
             if c == ")":
                 paren, at_word, k = max(0, paren - 1), True, k + 1
+                closer = (k, ")")
                 continue
             if text.startswith("<<<", k):
                 j = k + 3
@@ -1847,8 +1859,12 @@ def shell_scan(text, depth=0, subst=False):
                 continue
             m = SCAN_WORD.match(text, k)
             word = m.group(0) if m and at_word else ""
-            if word == "case" and lead and sub and text[k + 4:k + 5] in ("", " ", "\t", "\n", ";"):
-                fail("a case inside a command substitution")
+            if word in UNREAD_LEADS and lead:
+                fail("%s in command position" % UNREAD_LEADS[word])
+            if word in GLUED_RESERVED and closer[0] is not None and GLUE.fullmatch(text, closer[0], k):
+                fail("a %s right after a closing %s with no separator" % (word, closer[1]))
+            if word in ("}", "]]"):
+                closer = (m.end(), word)
             if at_word:
                 lead = lead and (word in RESERVED_LEADS or assignment(word))
             at_word = False
