@@ -1026,6 +1026,25 @@ class Skills(HookCase):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
+    def test_two_letters_abbreviate_the_xargs_replace_option(self):
+        """--r is a unique abbreviation of --replace (no other long option of GNU xargs starts with r): it sets the string ({} alone, or the value after =),
+        which the guard counts as one it cannot read like every abbreviation. It read only --re and longer, so `xargs --r=@ git @ origin HEAD` ran git push."""
+        for command in ("echo push | xargs --r=@ git @ origin HEAD", "echo push | xargs --r git {} origin HEAD", "echo lead | xargs --r=@ qargi @ state export",
+                        "echo push | xargs --r sh -c 'git {} origin HEAD'", "echo state | xargs --r=@ sh -c 'qargi lead @ export'"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        m = self.J.m
+        for words in (["xargs", "--r=@", "git"], ["xargs", "--r", "git"], ["xargs", "--re=@", "git"], ["xargs", "--replac", "git"]):
+            self.assertEqual(m.xargs_replace_of(words, len(words) - 1), "", words)
+        for t in ("--r", "--r=@", "--repl", "--replace", "--replace=@", "-I@", "-i"):
+            self.assertTrue(m.XARGS_REPLACE.match(t), t)
+        for t in ("--rpl", "--null", "--arg-file=f", "-0"):
+            self.assertFalse(m.XARGS_REPLACE.match(t), t)
+        for command in ("ls | xargs --r echo {}", "ls | xargs --r=@ wc -l @"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
     def test_xargs_takes_no_program_from_its_input(self):
         """M2: xargs with a wrapper after it and no program written out runs the program its input names, and a replacement string in the program word (or
         a word in front of it) takes the program from the input: both are refused; xargs alone runs echo."""

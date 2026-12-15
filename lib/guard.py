@@ -7220,7 +7220,7 @@ STDIN_NAMES = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}   # the names 
 SHELL_VALUE_OPTS = re.compile(r"^(?:[-+][A-Za-z]*[oO]|--rcfile|--init-file)$")   # shell options that take the next word (-o pipefail, -euo pipefail, -O extglob, --rcfile F)
 SHELL_STDIN_OPT = re.compile(r"^-[A-Za-z]*s[A-Za-z]*$")      # -s: the program is read from the standard input, the words are its arguments
 STDIN_REDIR = re.compile(r"^0?(<<<|<<-?|<>|<&|<)(.*)$", re.S)   # a redirection of the standard input: here-string, heredoc, file, descriptor
-XARGS_REPLACE = re.compile(r"^(?:-I|-i|--replace)")          # xargs puts its input into the words of the command (sh -c '{}')
+XARGS_REPLACE = re.compile(r"^(?:-I|-i|--r(?:e(?:p(?:l(?:a(?:ce?)?)?)?)?)?(?:=|$))")   # xargs puts its input into the words of the command (sh -c '{}'); --r is already --replace
 PRINTERS = {"echo", "printf"}                                # print the words they are given: the line shows what they write
 PASSERS = {"cat", "tee"}                                     # hand their standard input on (cat with no file, tee always)
 PRINTF_CONV = re.compile(r"%(?:%|[-+ 0#']*(\*|\d+)?(?:\.(\*|\d*))?([a-zA-Z]))")
@@ -7509,7 +7509,7 @@ def xargs_replacements(toks, i):
                 j = 2 + re.search(r"[IJi]", t[2:]).start()
                 unread = True
                 reps.append(t[j + 1:] or ("{}" if t[j] == "i" else value))
-            elif len(name) > 3 and name.startswith("--r") and "--replace".startswith(name):
+            elif len(name) > 2 and name.startswith("--r") and "--replace".startswith(name):     # --r is already --replace: no other long option of xargs starts with r
                 unread = True
                 reps.append(t.split("=", 1)[1] if "=" in t else "{}")
     return reps, unread
