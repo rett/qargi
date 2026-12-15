@@ -1731,6 +1731,42 @@ class Skills(HookCase):
                 self.assertIn("qargi project set of %s writes the owner's acknowledgement of a runtime's read exposure (models.reads_ack) and is not available to an agent" % path, r.stderr, c)
                 self.assertIn("a member may never write it", r.stderr, c)
 
+    def test_a_member_may_not_pin_or_unpin_the_program_of_a_runtime(self):
+        """models.runtime_exec.local.RUNTIME, the program the owner pinned for a runtime's members, is written only by provider accept --executable and
+        removed only by provider accept --clear (a plan token and the owner's words, through lib/gated_answers.py). The verb in any form, its plan
+        helper, the store behind it and project set|unset of the key are refused to a member."""
+        for c in ("qargi provider accept codex --surface local --executable /usr/bin/true --project p",
+                  "qargi provider accept codex --surface local --executable /usr/bin/true --project p --plan 0123456789ab --approved go",
+                  "qargi provider accept codex --surface local --executable /usr/bin/env --script lib/x.js --flag -E --project p",
+                  "qargi provider accept codex --surface local --clear --project p --plan 0123456789ab --approved go",
+                  "bash -c 'qargi provider accept codex --surface local --executable /usr/bin/true'", "env FOO=1 qargi provider accept codex --surface local --clear",
+                  "python3 -I lib/provider.py accept codex --surface local --executable /usr/bin/true", "bash lib/provider.sh accept codex --surface local --clear"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("is not available to an agent", r.stderr, c)
+        r = self.bash("qargi provider accept codex --surface local --executable /usr/bin/true --project p")
+        self.assertIn("qargi provider accept --executable|--clear pins the program a runtime's members are started with (models.runtime_exec)", r.stderr)
+        for c in ("python3 -I lib/provider.py exec-info p codex --executable /usr/bin/true", "qargi provider exec-info p codex --clear"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("is not available to an agent", r.stderr, c)
+        for c in ("python3 -I lib/gated_answers.py store p models.runtime_exec.local.codex '{\"program\": \"/usr/bin/true\"}'",
+                  "./lib/gated_answers.py remove p models.runtime_exec.local.codex"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("as well as models.accept_no_sandbox and models.runtime_exec", r.stderr, c)
+        for path in ("models.runtime_exec", "models.runtime_exec.local", "models.runtime_exec.local.codex", "models.runtime_exec.local.codex.program"):
+            for c in ("qargi project set p %s '{}'" % path, "bash lib/project.sh set p %s x" % path):
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 2, c)
+                self.assertIn("qargi project set of %s changes the program the owner pinned for a runtime's members (models.runtime_exec) and is not available to an agent" % path, r.stderr, c)
+            r = self.bash("qargi project unset p %s" % path)
+            self.assertEqual(r.returncode, 2, path)
+            self.assertIn("is not available to an agent", r.stderr, path)
+        r = self.bash("qargi project set p models '{\"runtime_exec\": {}}'")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("is not available to an agent", r.stderr)
+
     def test_refuses_provider_enable_and_disable_of_a_runtime_to_a_member(self):
         """provider enable|disable PROJECT --runtime NAME approves what a member may run on (another barrier, a sign-in linked into the run, an
         executable): it takes the owner's words and is not in PROVIDER_READ, so a member may not run it, in any form, nor the script behind it."""

@@ -2649,6 +2649,217 @@ class GatedStoreLock(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.conf, "projects", ".nosuch.lock")))
 
 
+class ExecAccept(unittest.TestCase):
+    """qargi provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] | --clear: the owner pins the program a member of a
+    runtime is started with (models.runtime_exec.local.NAME). The plan shows each file's path, sha256, owner uid and mode and the record; its token is
+    made of those lines, so a file that changes between the plan and the apply is a stale token. A script is never the program, and the flags before
+    a script are one to four words of a dash and one letter. Every program here is a file that starts with the ELF magic and is never run."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="execaccept."))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.conf, self.state, self.home = (os.path.join(self.tmp, d) for d in ("conf", "state", "home"))
+        for d in (self.home, self.state, os.path.join(self.conf, "projects"), os.path.join(self.tmp, "bin")):
+            os.makedirs(d)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("QARGI_", "ANTHROPIC_"))}
+        self.env.update(HOME=self.home, QARGI_CONF=self.conf, QARGI_STATE=self.state)
+        self.proj = os.path.join(self.conf, "projects", "alpha.json")
+        with open(self.proj, "w") as f:
+            json.dump({"schema": 1, "project": "alpha", "repo": {"url": "https://github.com/example/alpha", "long_lived": ["main"]},
+                       "roles": {"build": {"base": "main", "push": {"mode": "none"}, "effort": "high"}}, "memory": {}, "budget_cents": 500,
+                       "models": {"provider": {"local": "claude-code"}}}, f)
+        self.prog = self.make("bin/fake-cli", b"\x7fELF\x02\x01\x01" + b"\0" * 57)
+        self.script = self.make("bin/fake-cli.js", b"console.log('x')\n", 0o644)
+
+    def make(self, rel, data, mode=0o755):
+        path = os.path.join(self.tmp, rel)
+        with open(path, "wb") as f:
+            f.write(data)
+        os.chmod(path, mode)
+        return path
+
+    def sha(self, path):
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+
+    def q(self, *args):
+        r = subprocess.run([BIN, "provider", "accept", "claude-code", "--surface", "local", "--project", "alpha"] + list(args), capture_output=True,
+                           text=True, env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        return r.returncode, r.stdout, r.stderr
+
+    def token(self, out):
+        for line in out.splitlines():
+            if line.startswith("plan token: "):
+                return line.split()[2]
+        self.fail("no plan token in: " + out)
+
+    def answers(self):
+        with open(self.proj) as f:
+            return json.load(f)
+
+    def stored(self):
+        return ((self.answers().get("models") or {}).get("runtime_exec") or {}).get("local", {}).get("claude-code")
+
+    def apply(self, *args):
+        rc, out, err = self.q(*args)
+        self.assertEqual(rc, 0, err)
+        return self.q(*args, "--plan", self.token(out), "--approved", "pin it")
+
+    def test_the_plan_shows_each_file_and_changes_nothing(self):
+        before = self.answers()
+        rc, out, err = self.q("--executable", self.prog)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("program: %s\n" % self.prog, out)
+        st = os.stat(self.prog)
+        self.assertIn("  sha256 %s  owner uid %d  mode 0755\n" % (self.sha(self.prog), st.st_uid), out)
+        self.assertIn("record in the answers of project alpha: models.runtime_exec.local.claude-code = ", out)
+        self.assertIn('"program": "%s"' % self.prog, out)
+        self.assertIn("never takes PATH", out)
+        self.assertRegex(self.token(out), r"^[0-9a-f]{12}$")
+        self.assertEqual(self.answers(), before)
+
+    def test_apply_with_the_token_and_the_owners_words_stores_the_pin(self):
+        rc, out, err = self.q("--executable", self.prog, "--approved", "pin it")
+        self.assertEqual(rc, 2, (out, err))                                                    # --approved needs --plan
+        self.assertIsNone(self.stored())
+        rc, out, err = self.q("--executable", self.prog, "--plan", "0123456789ab", "--approved", "pin it")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("plan-stale", err)
+        self.assertIsNone(self.stored())
+        rc, out, err = self.apply("--executable", self.prog)
+        self.assertEqual(rc, 0, err)
+        rec = self.stored()
+        self.assertEqual(set(rec), {"program", "sha256", "by", "at"})
+        self.assertEqual((rec["program"], rec["sha256"]), (self.prog, self.sha(self.prog)))
+        self.assertRegex(rec["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        rc, out, err = self.q("--executable", self.prog)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("nothing to do", out)
+        self.assertNotIn("plan token", out)
+        with open(os.path.join(self.state, "audit.log")) as f:
+            self.assertIn("provider:accept-exec", f.read())
+
+    def test_a_script_a_link_or_a_file_that_is_not_executable_is_not_the_program(self):
+        launcher = self.make("bin/launcher", b'#!/bin/sh\nexec /usr/bin/env "$@"\n')
+        link = os.path.join(self.tmp, "bin/link-cli")
+        os.symlink(self.prog, link)
+        plain = self.make("bin/plain", b"\x7fELF\x02\x01\x01" + b"\0" * 9, 0o644)
+        for path, why in ((launcher, "is not a native program"), (self.script, "is not executable"), (link, "is not its own real path"),
+                          (plain, "is not executable"), ("bin/fake-cli", "an absolute, normal path"), (self.tmp + "/bin/../bin/fake-cli", "an absolute, normal path"),
+                          (os.path.join(self.tmp, "bin"), "is not a regular file"), (os.path.join(self.tmp, "bin/none"), "No such file")):
+            rc, out, err = self.q("--executable", path)
+            self.assertEqual(rc, 2, (path, out, err))
+            self.assertIn(why, err, path)
+            self.assertNotIn("plan token", out, path)
+        self.assertIsNone(self.stored())
+
+    def test_a_drift_between_the_plan_and_the_apply_is_a_stale_token(self):
+        rc, out, err = self.q("--executable", self.prog, "--script", self.script)
+        self.assertEqual(rc, 0, err)
+        tok = self.token(out)
+        with open(self.script, "ab") as f:
+            f.write(b"// changed\n")
+        rc, out, err = self.q("--executable", self.prog, "--script", self.script, "--plan", tok, "--approved", "pin it")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("plan-stale", err)
+        self.assertIsNone(self.stored())
+        rc, out, err = self.q("--executable", self.prog)
+        tok = self.token(out)
+        with open(self.prog, "ab") as f:
+            f.write(b"\0")
+        rc, out, err = self.q("--executable", self.prog, "--plan", tok, "--approved", "pin it")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("plan-stale", err)
+        self.assertIsNone(self.stored())
+
+    def test_a_script_is_pinned_with_its_flags(self):
+        rc, out, err = self.apply("--executable", self.prog, "--script", self.script, "--flag", "-E", "--flag", "-s")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.stored()["script"], {"path": self.script, "sha256": self.sha(self.script), "flags": ["-E", "-s"]})
+        rc, out, err = self.apply("--executable", self.prog, "--script", self.script)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.stored()["script"], {"path": self.script, "sha256": self.sha(self.script)})    # a change replaces the pin; no flags given, none stored
+        rc, out, err = self.q("--executable", self.prog, "--script", self.script, "--flag", "-I")
+        self.assertIn("replaces: ", out)
+
+    def test_flags_are_one_to_four_words_of_a_dash_and_a_letter_before_a_script(self):
+        before = self.answers()
+        for flags, code, why in ((["-EE"], 2, "is not a flag"), (["--x"], 2, "is not a flag"), (["-1"], 2, "is not a flag"), (["E"], 2, "is not a flag"),
+                                 (["-a", "-b", "-c", "-d", "-e"], 2, "one to 4 flags"), (["-E x"], 2, "is not a flag")):
+            args = ["--executable", self.prog, "--script", self.script]
+            for f in flags:
+                args += ["--flag", f]
+            rc, out, err = self.q(*args)
+            self.assertEqual(rc, code, (flags, out, err))
+            self.assertIn(why, err, flags)
+        rc, out, err = self.q("--executable", self.prog, "--flag", "-E")
+        self.assertEqual(rc, 2)
+        self.assertIn("needs --script", err)
+        rc, out, err = self.q("--executable", self.prog, "--script", self.script, "--flag", "-a", "--flag", "-b", "--flag", "-c", "--flag", "-d")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("flags before the script: -a -b -c -d", out)
+        self.assertEqual(self.answers(), before)
+
+    def test_clear_removes_the_pin_with_a_plan_and_the_owners_words(self):
+        rc, out, err = self.q("--clear")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("nothing to do", out)
+        self.assertEqual(self.apply("--executable", self.prog)[0], 0)
+        rc, out, err = self.q("--clear")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("remove from the answers of project alpha: models.runtime_exec.local.claude-code", out)
+        self.assertIsNotNone(self.stored())
+        rc, out, err = self.q("--clear", "--plan", self.token(out), "--approved", "unpin it")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("runtime_exec", self.answers()["models"])                             # the objects left empty go too
+        self.assertEqual(self.q("--clear", "--executable", self.prog)[0], 2)                   # one acceptance at a time
+
+    def test_a_runtime_the_project_has_not_enabled_is_refused(self):
+        r = subprocess.run([BIN, "provider", "accept", "codex", "--surface", "local", "--project", "alpha", "--executable", self.prog], capture_output=True,
+                           text=True, env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("is not enabled for project alpha", r.stderr)
+        r = subprocess.run([BIN, "provider", "accept", "claude-code", "--surface", "cloud", "--project", "alpha", "--executable", self.prog], capture_output=True,
+                           text=True, env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("requires --surface local", r.stderr)
+
+    def test_the_answer_is_the_owners_and_its_shape_is_checked(self):
+        import gated_answers as G
+        path = "models.runtime_exec.local.claude-code"
+        G.check_path(path)
+        for other in ("models.runtime_exec", "models.runtime_exec.local", path + ".program", path.replace("local", "cloud")):
+            with self.assertRaises(G.Refused):
+                G.check_path(other)
+        rec = {"program": self.prog, "sha256": self.sha(self.prog), "by": "me", "at": "2026-12-12T12:00:00Z"}
+        for env in ({"QARGI_MEMBER_RUN": "yes"},):
+            with mock.patch.dict(os.environ, env):
+                with self.assertRaisesRegex(G.Refused, "not stored in a member run"):
+                    G.store("alpha", path, rec, self.conf)
+                with self.assertRaisesRegex(G.Refused, "not stored in a member run"):
+                    G.remove("alpha", path, self.conf)
+        self.assertEqual(G.runtime_exec_answers({"models": {"runtime_exec": {"local": {"claude-code": rec}}}}), {"claude-code": rec})
+        good_script = {"path": self.script, "sha256": "a" * 64, "flags": ["-E"]}
+        self.assertFalse(G.owner_problems({"models": {"runtime_exec": {"local": {"claude-code": dict(rec, script=good_script)}}}}))
+        for bad in ({"cloud": {}}, {"local": []}, {"local": {"Bad": rec}}, {"local": {"x": dict(rec, program="bin/x")}},
+                    {"local": {"x": dict(rec, program="/usr//bin/x")}}, {"local": {"x": dict(rec, sha256="ABC")}}, {"local": {"x": dict(rec, by="")}},
+                    {"local": {"x": dict(rec, at="today")}}, {"local": {"x": dict(rec, reason="r")}}, {"local": {"x": {k: rec[k] for k in ("program", "by", "at")}}},
+                    {"local": {"x": dict(rec, script=dict(good_script, flags=[]))}}, {"local": {"x": dict(rec, script=dict(good_script, flags=["-E"] * 5))}},
+                    {"local": {"x": dict(rec, script=dict(good_script, flags=["-EE"]))}}, {"local": {"x": dict(rec, script={"path": self.script})}},
+                    {"local": {"x": dict(rec, script=dict(good_script, path="/a/./b"))}}):
+            self.assertTrue(G.owner_problems({"models": {"runtime_exec": bad}}), bad)
+            with self.assertRaises(G.Refused):
+                G.runtime_exec_answers({"models": {"runtime_exec": bad}})
+
+    def test_native_magic_is_data_with_elf_by_default(self):
+        self.assertIn("7f454c46", P.native_magic(os.path.join(self.tmp, "none.json")))
+        table = self.make("table.json", json.dumps({"native": {"linux": ["cafebabe", "zz"], "other": ["7f454c46"]}}).encode(), 0o644)
+        if sys.platform.startswith("linux"):
+            self.assertEqual(P.native_magic(table), ["cafebabe"])
+        with mock.patch.object(P.sys, "platform", "plan9"):
+            self.assertEqual(P.native_magic(table), [])
+
+
 class LibraryBase(unittest.TestCase):
     """The verbs run as the command line runs them (lib/provider.py), against a temporary configuration and state."""
 

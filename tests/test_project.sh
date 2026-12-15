@@ -285,6 +285,24 @@ chkm "accept_no_sandbox cloud"      ".models.accept_no_sandbox.cloud.codex=$SBOX
 chkm "accept_no_sandbox bad runtime" ".models.accept_no_sandbox.local.Bad=$SBOX" 'models.accept_no_sandbox.local.Bad: '
 chkm "accept_no_sandbox missing reason" "$SBOX_KEY | del(.models.accept_no_sandbox.local.codex.reason)" 'models.accept_no_sandbox.local.codex: exactly {by, at, reason}'
 chkm "accept_no_sandbox extra field" "$SBOX_KEY | .models.accept_no_sandbox.local.codex.review=true" 'models.accept_no_sandbox.local.codex: exactly {by, at, reason}'
+# models.runtime_exec.local.RUNTIME: the program the owner pinned for a runtime (written only by provider accept --executable): {program, sha256, script?, by, at}
+XSHA=$(printf 'a pinned program' | sha256sum | cut -c1-64)
+REXE="{\"program\":\"/opt/fake/bin/cli\",\"sha256\":\"$XSHA\",\"by\":\"owner\",\"at\":\"2026-12-12T12:00:00Z\"}"
+REXE_KEY=".models.runtime_exec.local.codex=$REXE"
+RX=.models.runtime_exec.local.codex
+chk  "runtime_exec recorded"        0 "$REXE_KEY"
+chk  "runtime_exec with a script"   0 "$REXE_KEY | $RX.script={path:\"/opt/fake/lib/cli.js\",sha256:\"$XSHA\",flags:[\"-E\",\"-s\"]}"
+chkm "runtime_exec cloud"           ".models.runtime_exec.cloud.codex=$REXE" 'models.runtime_exec: '
+chkm "runtime_exec bad runtime"     ".models.runtime_exec.local.Bad=$REXE" 'models.runtime_exec.local.Bad: '
+chkm "runtime_exec relative program" "$REXE_KEY | $RX.program=\"bin/cli\"" 'models.runtime_exec.local.codex.program: '
+chkm "runtime_exec program with .." "$REXE_KEY | $RX.program=\"/opt/fake/../bin/cli\"" 'models.runtime_exec.local.codex.program: '
+chkm "runtime_exec bad sha256"      "$REXE_KEY | $RX.sha256=\"abc\"" 'models.runtime_exec.local.codex.sha256: '
+chkm "runtime_exec missing by"      "$REXE_KEY | del($RX.by)" 'models.runtime_exec.local.codex: exactly {program, sha256, by, at}'
+chkm "runtime_exec extra field"     "$REXE_KEY | $RX.reason=\"r\"" 'models.runtime_exec.local.codex: exactly {program, sha256, by, at}'
+chkm "runtime_exec bad time"        "$REXE_KEY | $RX.at=\"today\"" 'models.runtime_exec.local.codex.at: '
+chkm "runtime_exec script no sha"   "$REXE_KEY | $RX.script={path:\"/opt/fake/lib/cli.js\"}" 'models.runtime_exec.local.codex.script: exactly {path, sha256}'
+chkm "runtime_exec five flags"      "$REXE_KEY | $RX.script={path:\"/opt/fake/lib/cli.js\",sha256:\"$XSHA\",flags:[\"-a\",\"-b\",\"-c\",\"-d\",\"-e\"]}" 'models.runtime_exec.local.codex.script.flags: '
+chkm "runtime_exec a long flag"     "$REXE_KEY | $RX.script={path:\"/opt/fake/lib/cli.js\",sha256:\"$XSHA\",flags:[\"--eval\"]}" 'models.runtime_exec.local.codex.script.flags: '
 # models.reads_ack.local.RUNTIME: the owner's acknowledgement of read exposure, exactly {by, at}, local only (written by the accept --reads and the extra-runtime enable)
 RACK='{by:"rett",at:"2026-12-12T12:00:00Z"}'
 chk  "reads_ack recorded"           0 ".models.reads_ack.local.codex=$RACK"
@@ -396,6 +414,9 @@ for kv in 'models.extensions|["x"]|provider enable' 'models.extensions.0|"x"|pro
           "models.accept_no_sandbox.local.codex|$SBOX|provider accept NAME --surface local --no-sandbox" \
           "models.accept_no_sandbox|{\"local\":{\"codex\":$SBOX}}|provider accept NAME --surface local --no-sandbox" \
           "models|{\"accept_no_sandbox\":{\"local\":{\"codex\":$SBOX}}}|provider accept NAME --surface local --no-sandbox" \
+          "models.runtime_exec.local.codex|$REXE|provider accept NAME --surface local --executable PATH" \
+          "models.runtime_exec|{\"local\":{\"codex\":$REXE}}|provider accept NAME --surface local --executable PATH" \
+          "models|{\"runtime_exec\":{\"local\":{\"codex\":$REXE}}}|provider accept NAME --surface local --no-sandbox|--reads|--executable PATH" \
           'models.reads_ack.local.codex|{"by":"a","at":"2026-12-12T12:00:00Z"}|provider accept' 'models.reads_ack|{"local":{"codex":{"by":"a","at":"2026-12-12T12:00:00Z"}}}|provider accept' \
           'models|{"reads_ack":{}}|provider accept'; do
   IFS='|' read -r k v want <<<"$kv"
@@ -510,9 +531,10 @@ done
 # the same gated paths as set, for every caller; and the marshal backend
 $DA project set demo marshal.lease_minutes 20 >/dev/null 2>&1; cp $T/c/projects/demo.json $T/before.json
 msg=$(project_unset demo marshal.backend 2>&1); rc=$?; { [ $rc != 0 ] && grep -q 'marshal enable' <<<"$msg"; } && echo "ok   unset refuses marshal.backend and points to the marshal verbs" || { echo "FAIL unset marshal.backend (rc=$rc): $msg"; fail=1; }
-jq "$SBOX_KEY"' | .models.extensions=["x"] | .models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}} | .models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' $T/c/projects/demo.json > $T/gated.json; cp $T/gated.json $T/c/projects/demo.json
+jq "$SBOX_KEY | $REXE_KEY"' | .models.extensions=["x"] | .models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}} | .models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' $T/c/projects/demo.json > $T/gated.json; cp $T/gated.json $T/c/projects/demo.json
 for kw in 'models.extensions|provider enable' 'models.extensions.0|provider enable' 'models.accept_no_barrier.local|provider accept' 'models.accept_no_barrier|provider accept' 'models|provider enable' \
           'models.accept_no_sandbox.local.codex|provider accept NAME --surface local --no-sandbox' 'models.accept_no_sandbox|provider accept NAME --surface local --no-sandbox' \
+          'models.runtime_exec.local.codex|provider accept NAME --surface local --executable PATH (or --clear)' 'models.runtime_exec|provider accept NAME --surface local --executable PATH' \
           'models.reads_ack.local.codex|provider accept' 'models.reads_ack|provider accept'; do
   IFS='|' read -r k want <<<"$kw"
   msg=$(project_unset demo "$k" 2>&1); rc=$?
@@ -532,7 +554,9 @@ msg=$(cd "$T" && "$T/lib2/project.sh" unset demo backlog.file 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'could not tell whether this is a member run' <<<"$msg" && grep -q 'broken' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   unset is refused when the member check fails (fail closed)" || { echo "FAIL unset with a failing check (rc=$rc): $msg"; fail=1; }
 project_unset demo backlog.file >/dev/null 2>&1; cp $T/before.json $T/c/projects/demo.json
 # the store the gated verbs use (provider enable|disable|accept) takes only those two keys, and only what the answers' own validation accepts
-GA="python3 -I lib/gated_answers.py"; cp $T/c/projects/demo.json $T/before.json
+# (run from the scratch fixture: the store refuses the owner's answers in a member run, and a member's clone is one even when this test is the work)
+ga() { local py=$PWD/lib/gated_answers.py; (cd "$T" && python3 -I "$py" "$@"); }
+GA=ga; cp $T/c/projects/demo.json $T/before.json
 for kv in 'budget_cents|5' 'models.provider.local|"claude"' 'models|{}' 'roles.build.effort|"low"' 'models.accept_no_barrier.moon|{"by":"a","at":"2026-11-02T00:00:00Z","reason":"r"}' \
           'models.accept_no_barrier.local|{"by":"a"}' 'models.reads_ack|{"local":{}}' 'models.reads_ack.local|{}' 'models.reads_ack.cloud.codex|{"by":"a","at":"2026-12-12T12:00:00Z"}' \
           'models.reads_ack.local.codex|{"by":"a"}' 'models.reads_ack.local.codex|{"by":"a","at":"2026-12-12T12:00:00Z","reason":"r"}' 'models.reads_ack.local.Codex|{"by":"a","at":"2026-12-12T12:00:00Z"}'; do
@@ -544,11 +568,30 @@ $GA store demo models.extensions '["x"]' >/dev/null 2>&1 && [ "$(jq -c .models.e
   && echo "ok   gated_answers stores models.extensions" || { echo "FAIL gated_answers models.extensions"; fail=1; }
 $GA store demo models.reads_ack.local.codex '{"by":"a","at":"2026-12-12T12:00:00Z"}' >/dev/null 2>&1 && [ "$(jq -c .models.reads_ack $T/c/projects/demo.json)" = '{"local":{"codex":{"by":"a","at":"2026-12-12T12:00:00Z"}}}' ] \
   && echo "ok   gated_answers stores models.reads_ack.local.RUNTIME" || { echo "FAIL gated_answers models.reads_ack.local.codex"; fail=1; }
+# the pinned program of a runtime: only the exact path models.runtime_exec.local.RUNTIME, only a valid record; remove takes it out with the objects left empty
+cp $T/c/projects/demo.json $T/held.json
+for kv in "models.runtime_exec|{\"local\":{\"codex\":$REXE}}" "models.runtime_exec.local|{\"codex\":$REXE}" "models.runtime_exec.cloud.codex|$REXE" \
+          "models.runtime_exec.local.codex.program|\"/opt/fake/bin/cli\"" "models.runtime_exec.local.codex|$(jq -c '.program="bin/cli"' <<<"$REXE")" \
+          "models.runtime_exec.local.codex|$(jq -c '.script={path:"/opt/fake/lib/cli.js",sha256:.sha256,flags:["-EE"]}' <<<"$REXE")"; do
+  IFS='|' read -r k v <<<"$kv"
+  msg=$($GA store demo "$k" "$v" 2>&1); rc=$?
+  { [ $rc != 0 ] && cmp -s $T/held.json $T/c/projects/demo.json; } && echo "ok   gated_answers stores nothing for $k=$v" || { echo "FAIL gated_answers $k=$v (rc=$rc): $msg"; fail=1; }
+done
+msg=$($GA remove demo models.runtime_exec.local.codex 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'models.runtime_exec.local.codex is not set for project demo' <<<"$msg" && cmp -s $T/held.json $T/c/projects/demo.json; } \
+  && echo "ok   gated_answers remove of a path that is not set is refused and changes nothing" || { echo "FAIL gated_answers remove unset (rc=$rc): $msg"; fail=1; }
+$GA store demo models.runtime_exec.local.codex "$REXE" >/dev/null 2>&1 && [ "$(jq -c .models.runtime_exec.local.codex $T/c/projects/demo.json)" = "$(jq -c . <<<"$REXE")" ] \
+  && echo "ok   gated_answers stores models.runtime_exec.local.RUNTIME" || { echo "FAIL gated_answers models.runtime_exec.local.codex"; fail=1; }
+$GA remove demo models.runtime_exec.local.codex >/dev/null 2>&1 && [ "$(jq -c '.models | has("runtime_exec")' $T/c/projects/demo.json)" = false ] \
+  && echo "ok   gated_answers removes models.runtime_exec.local.RUNTIME and the objects left empty" || { echo "FAIL gated_answers remove models.runtime_exec.local.codex"; fail=1; }
+msg=$(cd "$T" && env "QARGI_MEMBER_""RUN=1" python3 -I "$OLDPWD/lib/gated_answers.py" store demo models.runtime_exec.local.codex "$REXE" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'models.runtime_exec is not stored in a member run' <<<"$msg" && [ "$(jq -c '.models | has("runtime_exec")' $T/c/projects/demo.json)" = false ]; } \
+  && echo "ok   gated_answers refuses models.runtime_exec in a member run" || { echo "FAIL gated_answers member run (rc=$rc): $msg"; fail=1; }
 cp $T/before.json $T/c/projects/demo.json
 # project init writes the whole answers file, so it is a route to the same keys: a file that carries models.extensions or models.accept_no_barrier is
 # refused when it would add or change them (a fresh init: when it has them at all); the file is stored only if it leaves them as they are
-GATEKEYS='.models.extensions=["x"]|.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}|.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}'"|$SBOX_KEY"
-for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' '.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' "$SBOX_KEY"; do
+GATEKEYS='.models.extensions=["x"]|.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}|.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}'"|$SBOX_KEY|$REXE_KEY"
+for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' '.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' "$SBOX_KEY" "$REXE_KEY"; do
   jq "$f | .project=\"fresh\"" <<<"$base" > $T/g.json
   msg=$($DA project init fresh --answers $T/g.json 2>&1); rc=$?
   { [ $rc != 0 ] && [ ! -e $T/c/projects/fresh.json ] && grep -q "qargi provider" <<<"$msg"; } && echo "ok   init of a new project refuses $f and names the verbs" || { echo "FAIL fresh init $f (rc=$rc): $msg"; fail=1; }
@@ -557,7 +600,7 @@ jq '.models.extensions=[] | .models.accept_no_barrier={} | .project="fresh"' <<<
 $DA project init fresh --answers $T/g.json >/dev/null 2>&1 && echo "ok   init takes empty gated keys (a project whose extensions were all disabled)" || { echo "FAIL init refused empty gated keys"; fail=1; }
 rm -f $T/c/projects/fresh.json
 cp $T/c/projects/demo.json $T/before.json
-for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' '.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' "$SBOX_KEY"; do
+for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' '.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' "$SBOX_KEY" "$REXE_KEY"; do
   jq "$f | .project=\"demo\"" <<<"$base" > $T/g.json
   msg=$($DA project init demo --answers $T/g.json --force 2>&1); rc=$?
   { [ $rc != 0 ] && cmp -s $T/before.json $T/c/projects/demo.json && grep -q "qargi provider" <<<"$msg"; } && echo "ok   init --force refuses to add $f" || { echo "FAIL init --force $f (rc=$rc): $msg"; fail=1; }
@@ -568,7 +611,7 @@ jq '.budget_cents = 777' $T/before.json > $T/g.json
 $DA project init demo --answers $T/g.json --force >/dev/null 2>&1 && [ "$(jq .budget_cents $T/c/projects/demo.json)" = 777 ] && [ "$(jq -c .models.extensions $T/c/projects/demo.json)" = '["x"]' ] \
   && echo "ok   init --force with the gated keys unchanged stores the rest" || { echo "FAIL init --force with the gated keys unchanged"; fail=1; }
 cp $T/c/projects/demo.json $T/before.json
-for f in '.models.extensions=["x","y"]' '.models.accept_no_barrier.local.reason="other"' '.models.reads_ack.local.codex.at="2026-12-13T12:00:00Z"' '.models.accept_no_sandbox.local.codex.reason="other"'; do
+for f in '.models.extensions=["x","y"]' '.models.accept_no_barrier.local.reason="other"' '.models.reads_ack.local.codex.at="2026-12-13T12:00:00Z"' '.models.accept_no_sandbox.local.codex.reason="other"' '.models.runtime_exec.local.codex.program="/opt/fake/bin/other"' '.models.runtime_exec.local.codex.by="other"'; do
   jq "$f" $T/before.json > $T/g.json
   msg=$($DA project init demo --answers $T/g.json --force 2>&1); rc=$?
   { [ $rc != 0 ] && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   init --force refuses to change the stored keys ($f)" || { echo "FAIL init --force $f (rc=$rc): $msg"; fail=1; }
@@ -579,6 +622,13 @@ for f in 'del(.models.extensions)' 'del(.models.accept_no_barrier)' 'del(.models
   $DA project init demo --answers $T/g.json --force >/dev/null 2>&1 && [ "$(jq -c "$(sed 's/^del(\(.*\))$/\1/' <<<"$f")" $T/c/projects/demo.json)" = null ] \
     && echo "ok   init --force may drop a stored gated key ($f)" || { echo "FAIL init --force $f was not stored"; fail=1; }
   cp $T/before.json $T/c/projects/demo.json
+done
+# but not the pinned program: without it a member is started with what PATH holds, which is wider than the one file the owner approved
+for f in 'del(.models.runtime_exec.local.codex)' 'del(.models.runtime_exec)'; do
+  jq "$f" $T/before.json > $T/g.json
+  msg=$($DA project init demo --answers $T/g.json --force 2>&1); rc=$?
+  { [ $rc != 0 ] && cmp -s $T/before.json $T/c/projects/demo.json && grep -q 'models.runtime_exec' <<<"$msg"; } \
+    && echo "ok   init --force refuses to drop the pinned program ($f)" || { echo "FAIL init --force $f (rc=$rc): $msg"; fail=1; }
 done
 # attach --force keeps the stored keys as they are (it replaces only what it detects)
 AF=$T/afrepo; git init -q -b main "$AF"; echo x > "$AF/README"; git -C "$AF" -c user.name=t -c user.email=t@example.net add -A; git -C "$AF" -c user.name=t -c user.email=t@example.net commit -q -m one

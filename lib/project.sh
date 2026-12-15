@@ -195,8 +195,9 @@ gated_path() {
     models.accept_no_barrier|models.accept_no_barrier.*) echo "qargi provider accept NAME --surface S --no-barrier"; return 0;;
     models.accept_no_sandbox|models.accept_no_sandbox.*) echo "qargi provider accept NAME --surface local --no-sandbox"; return 0;;
     models.reads_ack|models.reads_ack.*) echo "qargi provider accept NAME --surface local --reads (or qargi provider enable PROJECT --runtime NAME for an extra runtime)"; return 0;;
-    models) if jq -e 'type == "object" and (has("extensions") or has("extra_runtimes") or has("run_options") or has("accept_no_barrier") or has("accept_no_sandbox") or has("reads_ack"))' >/dev/null 2>&1 <<<"$2"; then
-              echo "qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME [--option OPTION], qargi provider accept NAME --surface S --no-barrier, qargi provider accept NAME --surface local --no-sandbox|--reads (models.extensions, models.extra_runtimes, models.run_options, models.accept_no_barrier, models.accept_no_sandbox and models.reads_ack are set by them)"; return 0; fi;;
+    models.runtime_exec|models.runtime_exec.*) echo "qargi provider accept NAME --surface local --executable PATH (or --clear)"; return 0;;
+    models) if jq -e 'type == "object" and (has("extensions") or has("extra_runtimes") or has("run_options") or has("accept_no_barrier") or has("accept_no_sandbox") or has("reads_ack") or has("runtime_exec"))' >/dev/null 2>&1 <<<"$2"; then
+              echo "qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME [--option OPTION], qargi provider accept NAME --surface S --no-barrier, qargi provider accept NAME --surface local --no-sandbox|--reads|--executable PATH (models.extensions, models.extra_runtimes, models.run_options, models.accept_no_barrier, models.accept_no_sandbox, models.reads_ack and models.runtime_exec are set by them)"; return 0; fi;;
   esac
   return 1
 }
@@ -619,7 +620,8 @@ if prof is not None:
                 elif want and cl2 != want: bad.append("%s.abilities: %s is %s, but base %s is %s" % (p, x, cl2, b, want))
 # models.accept_no_barrier.<surface> = {by, at, reason}: the owner's acceptance of a provider surface with no read-only barrier
 # models.accept_no_sandbox.local.RUNTIME also requires exactly {by, at, reason}. The call to gated_answers.owner_problems below
-# checks it with sandbox_acceptances, the same validator the provider uses when reading an acceptance.
+# checks it with sandbox_acceptances, the same validator the provider uses when reading an acceptance, and models.runtime_exec.local.RUNTIME
+# ({program, sha256, script?, by, at}, the program the owner pinned for the runtime) with runtime_exec_answers.
 anb = c.get("models", {}).get("accept_no_barrier") if isinstance(c.get("models"), dict) else None
 if anb is not None:
     if not isinstance(anb, dict): bad.append("models.accept_no_barrier: an object of surfaces (%s), each {by, at, reason}" % ", ".join(provider.SURFACES))
@@ -854,7 +856,8 @@ EOF
 # The provider answers govern runtimes, options and the owner's acceptance of running without a read-only barrier or member
 # sandbox. They take a plan token and an approval (qargi provider enable|disable|accept, which store through lib/gated_answers.py).
 # Every route that writes a whole answers file (init, attach, new) checks them here: the keys of the file that differ from the stored ones
-# that add or change an entry (none stored: the keys the file has; an empty list or object counts as absent; dropping an entry is allowed), one per line
+# that add or change an entry (none stored: the keys the file has; an empty list or object counts as absent; dropping an entry is allowed), one per line.
+# models.runtime_exec is compared whole: dropping a pinned program sends the launch back to PATH, which is wider, so a drop is a change too
 gated_keys_changed() { # NEWFILE [STOREDFILE]
   [ -f "${2:-}" ] || set -- "$1" /dev/null
   jq -rn --slurpfile n "$1" --slurpfile s "$2" '
@@ -873,12 +876,13 @@ gated_keys_changed() { # NEWFILE [STOREDFILE]
       | if $x == null then true elif $y == null then false else nar($x; $y) end;
     ($n[0] | keys_of) as $a | ($s[0] | keys_of) as $b
     | (["extensions", "extra_runtimes", "run_options", "accept_no_barrier", "accept_no_sandbox", "reads_ack"][] | . as $k | select(narrower($a; $b; $k) | not) | "models." + $k),
+      (select(($a.runtime_exec | norm) != ($b.runtime_exec | norm)) | "models.runtime_exec"),
       (select(($n[0].packs | type) == "object" and ($n[0].packs | has("member_skills")))
        | select(($n[0].packs.member_skills // false) != ($s[0].packs.member_skills // false)) | "packs.member_skills")'
 }
 gated_refuse() { # NEWFILE [STOREDFILE]: says so and returns 1 when the file would add or change a gated key
   local bad; bad=$(gated_keys_changed "$@" | paste -sd, | sed 's/,/, /g')
-  [ -z "$bad" ] || { echo "qargi: the answers would add or change $bad, which no project verb stores: they change what an agent may run on or allow it to run without a read-only barrier or member sandbox, so they take a plan token and an approval (qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME, and for a run option of a runtime qargi provider enable PROJECT --runtime NAME --option OPT; qargi provider accept NAME --surface S --no-barrier, qargi provider accept NAME --surface local --no-sandbox, and --reads for the acknowledgement models.reads_ack); leave them as they are stored, or out of the file; nothing stored" >&2; return 1; }
+  [ -z "$bad" ] || { echo "qargi: the answers would add or change $bad, which no project verb stores: they change what an agent may run on or allow it to run without a read-only barrier or member sandbox, so they take a plan token and an approval (qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME, and for a run option of a runtime qargi provider enable PROJECT --runtime NAME --option OPT; qargi provider accept NAME --surface S --no-barrier, qargi provider accept NAME --surface local --no-sandbox, --reads for the acknowledgement models.reads_ack, and --executable PATH or --clear for the pinned program models.runtime_exec); leave them as they are stored, or out of the file; nothing stored" >&2; return 1; }
 }
 # render_refuse NEWFILE [STOREDFILE]: the check of render.owner and render.broker on the routes that store a whole answers file (init, new, attach, beside
 # gated_refuse). They decide whose envelopes authorize spend and which program the lead's gate runs, so only project set changes them, with a plan token and the

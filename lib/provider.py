@@ -92,6 +92,12 @@ Usage: provider.py list
                                          lib/provider.sh does it: plan first, then the token and the approval; --reads (the local
                                          surface) records the owner's acknowledgement of read exposure (models.reads_ack.local.NAME)
                                          --no-sandbox accepts unboxed local write runs only (models.accept_no_sandbox.local.NAME)
+       provider.py accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] [--project P] [--approved W] [--plan T]
+       provider.py accept NAME --surface local --clear [--project P] [--approved W] [--plan T]
+                                         lib/provider.sh does it: pins the program a member of NAME is started with (models.runtime_exec.local.NAME
+                                         = {program, sha256, script?, by, at}; exec_info is the plan: path, sha256, owner uid and mode of each file)
+       provider.py exec-info PROJECT NAME --executable PATH [--script PATH [--flag -X]...] | --clear
+                                         the plan of that verb as one JSON object (what provider.sh reads); runtime_exec_record() reads the pin
        provider.py require-barrier PROVIDER SURFACE [--project P]
                                          exit 0 when a read-only role may run there (a partial barrier prints its note to
                                          stderr), 2 with the qargi provider accept command when it may not, 4 when PROVIDER is
@@ -3011,6 +3017,163 @@ def cmd_sandbox_info(args):
     return 0
 
 
+# ---- the program the owner pinned for a runtime: models.runtime_exec.local.RUNTIME = {program, sha256, script?, by, at} ----------------------
+# The launch of a member of RUNTIME takes this program, when the project holds one, and never falls back to PATH (lib/runtime_exec.py). Only
+# `qargi provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...]` stores it and --clear removes it, each with a plan
+# token and the owner's words (lib/provider.sh exec_accept); qargi project set, unset and init refuse the key. exec_info() is that verb's plan.
+
+NATIVE_DEFAULT = {"linux": ["7f454c46"]}        # the leading bytes of a native program, as hex, per platform (ELF), when lib/member-sandbox.json has no "native"
+
+
+def native_magic(path=None):
+    """The hex prefixes a native program of this platform starts with: "native" of lib/member-sandbox.json for the platform when the file has it,
+    else NATIVE_DEFAULT; [] for a platform neither names (nothing is native there, so nothing is accepted)."""
+    plat = "linux" if sys.platform.startswith("linux") else sys.platform
+    table = NATIVE_DEFAULT
+    try:
+        with open(path or os.path.join(HERE, "member-sandbox.json")) as f:
+            doc = json.load(f)
+        if isinstance(doc, dict) and isinstance(doc.get("native"), dict):
+            table = doc["native"]
+    except (OSError, ValueError):
+        pass
+    got = table.get(plat)
+    return [m.lower() for m in got if isinstance(m, str) and re.fullmatch(r"(?:[0-9A-Fa-f]{2}){1,16}", m)] if isinstance(got, list) else []
+
+
+def runtime_exec_record(project, runtime, conf=None):
+    """The project's models.runtime_exec.local.RUNTIME record {program, sha256, script?, by, at}, or None when there is none. An answer that is not
+    valid (a hand edit) is Refused: a pin that cannot be read is never read as no pin, which would send the launch to PATH."""
+    import gated_answers
+    try:
+        return gated_answers.runtime_exec_answers(project_answers(project, conf)).get(runtime)
+    except gated_answers.Refused as e:
+        raise Refused("the program pinned for %s in project %s cannot be read: %s" % (runtime, project, e))
+
+
+def _file_facts(path, what, program):
+    """{path, sha256, uid, mode} of the file a pin names, after its checks: an absolute, normal path that is its own real path and a regular file;
+    a program is also executable and native (native_magic). Refused, naming the file and why, otherwise."""
+    import gated_answers
+    if not gated_answers.normal_path(path):
+        raise Refused("%s %s: an absolute, normal path (no //, . or .. segment, no trailing slash)" % (what, _show(path)))
+    real = os.path.realpath(path)
+    if real != path:
+        raise Refused("%s %s is not its own real path: it resolves to %s; give that path" % (what, path, real))
+    try:
+        st = os.lstat(path)
+    except OSError as e:
+        raise Refused("%s %s: %s" % (what, path, e.strerror or e))
+    if not stat.S_ISREG(st.st_mode):
+        raise Refused("%s %s is not a regular file" % (what, path))
+    if program and not (st.st_mode & 0o111 and os.access(path, os.X_OK)):
+        raise Refused("%s %s is not executable" % (what, path))
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+            h.update(head)
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+    except OSError as e:
+        raise Refused("%s %s cannot be read: %s" % (what, path, e.strerror or e))
+    if program:
+        magic = native_magic()
+        if not any(head.hex().startswith(m) for m in magic):
+            raise Refused("%s %s is not a native program of this platform (%s): a script or a launcher is not pinned as the program; pin its interpreter "
+                          "with --executable and the script with --script" % (what, path, ", ".join(magic) or "none is known for %s" % sys.platform))
+    return {"path": path, "sha256": h.hexdigest(), "uid": st.st_uid, "mode": "%04o" % stat.S_IMODE(st.st_mode)}
+
+
+def exec_info(project, name, executable=None, script=None, flags=(), clear=False, conf=None, root=None, library=None):
+    """The plan of `qargi provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...]` (or --clear) as {runtime, path,
+    nothing, lines, labels, new}: lines are the plan the token is made of (labels names each line for plan_token --basis), new the record to store
+    without by and at (null for --clear), nothing a message when the stored record already says it. Refused (exit 2) for a runtime the project has
+    not enabled, a file that fails the checks of _file_facts or flags that are not one to four words each a dash and one letter (-E)."""
+    import gated_answers
+    import pwd
+    runtime = _enabled_runtime(project, resolve_runtime(name, "local", root, library), None, conf, root, library)
+    path = "models.runtime_exec.local." + runtime
+    rec = runtime_exec_record(project, runtime, conf)
+    out = {"runtime": runtime, "path": path, "nothing": None, "lines": [], "labels": "", "new": None}
+    shown = lambda r: json.dumps(r, sort_keys=True, separators=(", ", ": "))          # noqa: E731
+    if clear:
+        if executable or script or flags:
+            raise Refused("--clear takes no --executable, --script or --flag")
+        if rec is None:
+            out["nothing"] = "nothing to do: project %s has no program pinned for %s (%s)" % (project, runtime, path)
+            return out
+        out["lines"] = ["clear: the program members of %s are started with, pinned for project %s (local surface)" % (runtime, project),
+                        "remove from the answers of project %s: %s = %s" % (project, path, shown(rec)),
+                        "effect: a member of %s is started with the program found on PATH again; the audit log gets a line" % runtime]
+        out["labels"] = "runtime:name record:name effect:name"
+        return out
+    if not executable:
+        raise Refused("--executable PATH names the program to pin (or --clear removes the pin)")
+    if flags and not script:
+        raise Refused("--flag is an option of the interpreter for the script: it needs --script PATH")
+    if flags:
+        why = gated_answers.flags_problem(list(flags), "--flag")
+        if why:
+            raise Refused(why)
+    prog = _file_facts(executable, "--executable", True)
+    new = {"program": prog["path"], "sha256": prog["sha256"]}
+    lines = ["accept: the program members of %s are started with, pinned for project %s (local surface; while it is set the launch never takes PATH)"
+             % (runtime, project),
+             "program: %s" % prog["path"],
+             "  sha256 %s  owner uid %d  mode %s" % (prog["sha256"], prog["uid"], prog["mode"])]
+    labels = ["runtime:name", "program:path", "program-file:name"]
+    if script:
+        sc = _file_facts(script, "--script", False)
+        new["script"] = {"path": sc["path"], "sha256": sc["sha256"]}
+        lines += ["script: %s" % sc["path"], "  sha256 %s  owner uid %d  mode %s" % (sc["sha256"], sc["uid"], sc["mode"])]
+        labels += ["script:path", "script-file:name"]
+        if flags:
+            new["script"]["flags"] = list(flags)
+            lines.append("flags before the script: %s" % " ".join(flags))
+            labels.append("flags:name")
+    if rec is not None:
+        if {k: v for k, v in rec.items() if k not in ("by", "at")} == new:
+            out["nothing"] = "nothing to do: project %s pinned this program for %s already (by %s at %s)" % (project, runtime, rec["by"], rec["at"])
+            return out
+        lines.append("replaces: %s" % shown(rec))
+        labels.append("replaces:name")
+    try:
+        by = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        by = str(os.getuid())
+    lines += ["record in the answers of project %s: %s = %s" % (project, path, shown(dict(new, by=by, at="<now>"))),
+              "effect: a member of %s is started with exactly this program%s; a change of %s is refused when a run starts "
+              "(runtime-program-drift), never resolved from PATH; the audit log gets a line"
+              % (runtime, " and script" if script else "", "either file" if script else "the file")]
+    labels += ["record:name", "effect:name"]
+    out.update(lines=lines, labels=" ".join(labels), new=new)
+    return out
+
+
+def cmd_exec_info(args):
+    """exec-info PROJECT NAME [--executable PATH] [--script PATH] [--flag F]... [--clear]: exec_info() as JSON, for provider.sh."""
+    if len(args) < 2:
+        raise Unsupported("usage: provider.py exec-info PROJECT NAME --executable PATH [--script PATH [--flag -X]...] | --clear")
+    project, name, rest = args[0], args[1], args[2:]
+    kw = {"executable": None, "script": None, "flags": [], "clear": False}
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if a == "--clear":
+            kw["clear"], i = True, i + 1
+        elif a in ("--executable", "--script", "--flag") and i + 1 < len(rest):
+            if a == "--flag":
+                kw["flags"].append(rest[i + 1])
+            else:
+                kw[a[2:]] = rest[i + 1]
+            i += 2
+        else:
+            raise Unsupported("usage: provider.py exec-info PROJECT NAME --executable PATH [--script PATH [--flag -X]...] | --clear")
+    sys.stdout.write(json.dumps(exec_info(project, name, **kw)) + "\n")
+    return 0
+
+
 # ---- what a runtime's sandbox does not hold: dispatch.reads ----------------------------------------------------------------------
 
 READS_KEYS = ("confined", "exposes", "note")
@@ -4495,7 +4658,7 @@ def cmd_of(args, if_set=False):
 def main(argv):
     usage = ("usage: qargi provider list | show NAME [--project P] [--json] | effective RUNTIME SURFACE CAP [--project P] | check NAME|DIR [--project P] | new NAME [--kind K] [--from F] | import SOURCE [--name N] | seal NAME | remove NAME "
              "| enable|disable PROJECT EXT | attest NAME CAP --asked W ... | accept NAME --surface S --no-barrier|--reads|--no-sandbox [--project P] --asked WORDS "
-             "[--approved WORDS] [--plan TOKEN] | layout NAME [FIELD] [--project P] | require-skills NAME [--project P] | launch NAME RENDER [--project P] | adapter-run NAME SURFACE VERB [--check] | addenda NAME SURFACE | hides NAME SURFACE PATH [--project P] | notes [TOPIC] [--project P] | model NAME SURFACE TIER | of PROJECT [--surface S] | of-if-set PROJECT --surface S | runtimes PROJECT | reads-warning NAME | reads-ack PROJECT RUNTIME | enable|disable PROJECT --runtime NAME [--option OPT]")
+             "[--approved WORDS] [--plan TOKEN] | accept NAME --surface local --executable PATH [--script PATH [--flag -X]...]|--clear [--project P] [--approved WORDS] [--plan TOKEN] | layout NAME [FIELD] [--project P] | require-skills NAME [--project P] | launch NAME RENDER [--project P] | adapter-run NAME SURFACE VERB [--check] | addenda NAME SURFACE | hides NAME SURFACE PATH [--project P] | notes [TOPIC] [--project P] | model NAME SURFACE TIER | of PROJECT [--surface S] | of-if-set PROJECT --surface S | runtimes PROJECT | reads-warning NAME | reads-ack PROJECT RUNTIME | enable|disable PROJECT --runtime NAME [--option OPT]")
     if not argv:
         print(usage, file=sys.stderr)
         return 2
@@ -4561,6 +4724,8 @@ def main(argv):
             return cmd_reads_info(rest)
         if verb == "sandbox-info":
             return cmd_sandbox_info(rest)
+        if verb == "exec-info":
+            return cmd_exec_info(rest)
         if verb == "reads-ack":
             return cmd_reads_ack(rest)
         if verb == "runtimes" and len(rest) == 1:
