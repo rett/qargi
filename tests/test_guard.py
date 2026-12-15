@@ -7978,6 +7978,20 @@ class WrapperOptions(HookCase):
             with self.subTest(words=words):
                 self.assertEqual(list(m.split_words(m.rejoin(words))), words)
 
+    def test_rejoin_quotes_a_word_with_a_separator(self):
+        """A word with ; | & or a newline, or one that starts with #, is quoted when rejoined: unquoted, the plain cut and the shell's cut cut the reading at
+        it, and `env -u '<x' -u 'a;b' git push origin HEAD` (the reading where '<x' is the value of -u) put `b git push` in the program's place."""
+        m = self.J.m
+        for w in ("a;b", "a|b", "a&b", "a\nb", "#x"):
+            self.assertTrue(m.rejoin(["env", w, "ls"]).startswith('env "'), w)
+            self.assertEqual(m.shell_cut(m.rejoin(["env", w, "ls"]))[0], (m.rejoin(["env", w, "ls"]),), w)
+        self.assertEqual(m.rejoin(["env", "a#b", "ls"]), "env a#b ls")
+        for c in ("env -u '<x' -u 'a;b' git push origin HEAD", "env -u '<x' -u 'a|b' git push origin HEAD", "sudo -p '<x' -u 'a&b' git push origin HEAD",
+                  "env -u '<x' -u 'a;b' qargi lead state export"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+        self.allowed(("env -u '<x' -u 'a;b' ls",))
+
     def test_the_other_reading_keeps_a_word_that_holds_a_backslash(self):
         """sudo -p 'pw\\' -h host PROGRAM: the reading without the unknown -h and its value keeps 'pw\\' one word, so the program is still found."""
         for form in ("sudo -p 'pw\\' -h host @@", "sudo -u 'ro\\' --frobnicate v @@", "env -u 'a\\' -Z v @@", "sudo -p 'a\\b\\' -h x @@"):

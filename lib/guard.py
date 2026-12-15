@@ -1319,11 +1319,12 @@ def wrapper_readings(seg):
 
 def rejoin(words):
     """Words joined into a command text the plain split cuts into the same words: a word with a blank, a quote, a backslash (pw\\ would escape the blank
-    after it) or no character at all is put in double quotes (a backslash and a double quote in it escaped; a $ or a backtick left as it is, so that what
-    would expand is still read as expanding), the rest as it is."""
+    after it), a ; | & (the plain cut and the shell's would cut the word there: `env -u '<x' -u 'a;b' git push` read `b git push` as a command), a # that
+    starts it (the shell's cut would read a comment) or no character at all is put in double quotes (a backslash and a double quote in it escaped; a $ or
+    a backtick left as it is, so that what would expand is still read as expanding), the rest as it is."""
     out = []
     for w in words:
-        if not w or re.search(r"[\s'\"\\]", w):
+        if not w or re.search(r"[\s'\"\\;|&]", w) or w.startswith("#"):
             w = '"' + w.replace("\\", "\\\\").replace('"', '\\"') + '"'
         out.append(w)
     return " ".join(out)
