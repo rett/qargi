@@ -6333,6 +6333,35 @@ class UnreadConstructs(HookCase):
         for text in self.EMPTY_PARENS_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
 
+    # Round 5: a reserved word opens command position again only where bash reads it as one: at the start of a command (after a separator, &&, ||, |,
+    # &, (, or if, then, elif, else, while, until, do, !, { or time that itself stood there), never as the argument of a plain command, and nowhere
+    # inside [[ ]], whose ( and | are no command positions. Round 4 let any of these words reopen it wherever it stood, which refused plain lines
+    # (`echo time for bed`: "a for loop without in"). Each refused form below keeps a reserved word in command position.
+    COMMAND_POSITION = (
+        "echo x | case a in (a) %s;; esac", "echo x && time case a in (a) %s;; esac", "! time case a in (a) %s;; esac", "{ time case a in (a) %s;; esac; }",
+        "( select x in a; do %s; done )", "echo x & coproc %s", "if case a in (a) %s;; esac; then :; fi", "while ! case a in (a) %s;; esac; do break; done",
+        "[[ a ]] && case a in (a) %s;; esac", "[[ a ]]; case a in (a) %s;; esac", "[[ a\ncase a in (a) %s;; esac", "echo x; for x do %s; done",
+        "true || ! case a in (a) %s;; esac", "[[ ((a))]] && case a in (a) %s;; esac", "[[ a ]] || { time coproc %s; }", "until time ! case a in (a) %s;; esac; do :; done",
+    )
+    COMMAND_POSITION_ALLOWED = (
+        "echo time for bed", "echo do for x", "git grep -w if for", "[[ $x =~ ^(if|for)$ ]] && echo y", "echo if case coproc select function",
+        "grep -w for f | grep -w time", "[[ -n $x && ( $y == a || $y == b ) ]] && echo y", "ls -l time case", "echo { case }",
+        "[[ $x =~ (a|b) ]] || echo case for x", "for x in a; do echo then for $x; done",
+    )
+
+    def test_a_reserved_word_opens_command_position_only_where_bash_reads_it(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.COMMAND_POSITION for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for form in self.COMMAND_POSITION:
+            self.assertIsNotNone(m.shell_unread(form % "ls"), form)
+        ok = [(c, r.stderr[:160]) for c in self.COMMAND_POSITION_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.COMMAND_POSITION_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+        wrong = [(form % v, r.stderr[:120]) for form in self.FAMILIES + self.GLUED for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "a family refused in round 4 is allowed again")
+
     # A ( after the keywords a command follows opens a subshell as one at the start does; the guard stripped only the one stuck to the first word, so
     # the program read `(git` and each of these ran unrefused.
     SUBSHELL_AFTER_KEYWORD = ("! (%s)", "! ( %s )", "if true; then (%s); fi", "if false; then :; else (%s); fi", "time (%s)", "time -p (%s)", "while (%s); do :; done",
