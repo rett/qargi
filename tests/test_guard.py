@@ -1065,6 +1065,25 @@ class Skills(HookCase):
         r = self.bash("ls | xargs rm # don't\necho done")
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_a_shell_behind_xargs_reading_a_file_is_refused(self):
+        """L5: xargs -a FILE (--arg-file) takes its items from a file the guard does not read, so a shell whose program they make is refused (fed_refusal)."""
+        f = os.path.join(self.t, "items")
+        with open(f, "w") as fh:
+            fh.write("push\n")
+        for command in ("xargs -a %s -I@ sh -c 'git @ origin HEAD'", "xargs --arg-file=%s -I@ sh -c 'git @ origin HEAD'",
+                        "xargs --arg-file %s -I@ bash -c 'git @ origin HEAD'", "xargs -0a %s -I@ sh -c 'git @ origin HEAD'", "xargs -a%s sh"):
+            with self.subTest(command=command):
+                r = self.bash(command % f)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("xargs -a reads", r.stderr)
+        m = self.J.m
+        for words, want in ((["xargs", "-a", "F", "sh"], "F"), (["xargs", "-aF", "sh"], "F"), (["xargs", "-0a", "F", "sh"], "F"), (["xargs", "--arg-file=F", "sh"], "F"),
+                            (["xargs", "--arg", "F", "sh"], "F"), (["xargs", "-d", "a", "sh"], None), (["xargs", "-I", "a", "sh"], None), (["xargs", "sh"], None)):
+            self.assertEqual(m.xargs_arg_file(words, len(words) - 1), want, words)
+        for command in ("xargs -a %s echo" % f, "xargs -a %s sh -c 'echo hi'" % f, "echo p | xargs -I{} sh -c 'echo {}; ls'"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
     def test_a_brace_word_in_the_area_or_verb_is_unreadable(self):
         """A brace expression in the area or the verb of qargi (or of a script behind it) stands for several words: `qargi {lead,state,export}` is qargi lead
         state export."""

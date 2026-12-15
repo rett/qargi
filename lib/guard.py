@@ -7380,16 +7380,45 @@ def program_fed(ps, n, here):
         return [], None
     src = shell_source(os.path.basename(toks[i]), toks[i + 1:], toks[:i])
     if src == "stdin":
-        return input_of(ps, n)
+        return stdin_of(ps, n, toks, i)
     if not isinstance(src, tuple):
         return [], None
     if src[0] == "file":
         return file_fed(ps, src[1], here)
-    texts, why = input_of(ps, n) if src[2] else ([], None)   # options the guard cannot read: the standard input and every file that may be the program
+    texts, why = stdin_of(ps, n, toks, i) if src[2] else ([], None)   # options the guard cannot read: the standard input and every file that may be the program
     for name in src[1]:
         more, w = file_fed(ps, name, here)
         texts, why = texts + more, why or w
     return texts, why
+
+
+def stdin_of(ps, n, toks, i):
+    """What the program toks[i] of ps[n] is handed on its standard input or as the words xargs brings, as input_of says it: behind xargs -a FILE (--arg-file)
+    the words come from a file, which the guard cannot read (xargs_arg_file)."""
+    name = xargs_arg_file(toks, i)
+    if name is not None:
+        return [], "the file %s that xargs -a reads" % (name or "(a word the guard cannot read)")
+    return input_of(ps, n)
+
+
+def xargs_arg_file(toks, i):
+    """The file an xargs before the program at toks[i] reads its input from (-a FILE, -aFILE, a cluster that ends in a, --arg-file FILE, --arg-file=FILE and
+    the abbreviations of --arg-file), "" when its name is not on the line, or None when no xargs reads a file."""
+    for x in (k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs" and not assignment(toks[k])):
+        for k, v in xargs_options(toks, x, min(i, len(toks)))[0]:
+            t = toks[k]
+            value = toks[v] if v is not None else (toks[k + 1] if k + 1 < len(toks) else "")
+            name = t.split("=", 1)[0]
+            if name.startswith("--"):
+                if len(name) > 2 and name.startswith("--a") and "--arg-file".startswith(name):
+                    return t.split("=", 1)[1] if "=" in t else value
+                continue
+            for j, c in enumerate(t[1:], 1):                     # a cluster of short options: a letter that takes a value ends it
+                if "-" + c in XARGS_VALUE_OPTS or c in "eil":
+                    if c == "a":
+                        return t[j + 1:] or value
+                    break
+    return None
 
 
 def file_fed(ps, name, here):
