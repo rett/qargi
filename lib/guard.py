@@ -314,8 +314,8 @@ separator, which hid the program behind it (`env 'X=a;b' git push`); a refusal i
 dropped and, when it holds one, with them kept (as_programs). That cut does not model every construct of bash (shell_scan names the ones it does not read:
 a line continuation (a backslash right before a newline) outside quotes, ${..} and arithmetic, wherever it stands, arithmetic with << or >>, a case, a coproc, a select or the function keyword in command position (after the start, a separator, a ( or any of if, then,
 elif, else, while, until, do, !, {, time, wherever it stands), a function definition (any empty `()` not right after a =: `f()`, `f ( )`; `x=()` is an array), a for loop without in (`for
-NAME do`), a reserved word or time glued to ( or { (`then(`, `if(`, `time(`, `for((`), time with an option or -- in command position, a reserved word (then,
-do, else, elif, fi, done, esac, }) right after a ), }, ]], )), fi, done or esac that closes a compound command with no separator, a ! glued to a grouping
+NAME do`), a reserved word or time glued to ( or { (`then(`, `if(`, `time(`, `for((`), time with an option or -- in command position, any reserved word but ]]
+(then, do, if, time, {, ...) right after a ), }, ]], )), fi, done or esac that closes a compound command, glued to it or with only blanks between, a ! glued to a grouping
 (!( !{ ![), a comment inside a substitution, a quote or substitution left
 open, a quote in ${..} under double quotes, an escaped < or > before | or &, a heredoc or here-string an interpreter, or a shell when it holds a quote or a substitution, reads as its program): a line that holds one, at its
 top, in a substitution or in a command line it hands a shell (handed_unread), is refused when nothing else refuses it (UNREAD_MESSAGE). These refusals
@@ -1536,7 +1536,8 @@ EXTGLOB_OPEN = re.compile(r"[@!+*?]\(")                           # an extended 
 RESERVED_LEADS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"}   # shell_scan: a command may follow these words (wherever they stand)
 UNREAD_LEADS = {"case": "a case statement", "coproc": "a coproc", "function": "a function definition",
                 "select": "a select loop"}                               # shell_scan: a compound command whose parts the plain cut cannot place, refused in command position
-GLUED_RESERVED = {"then", "do", "else", "elif", "fi", "done", "esac", "}"}   # shell_scan: reserved words that bash reads right after a ), }, ]], )), fi, done or esac with no separator
+GLUED_RESERVED = {"then", "do", "else", "elif", "fi", "done", "esac", "}", "if", "while", "until", "for", "select", "case", "function", "time", "coproc",
+                  "in", "!", "{", "[["}   # shell_scan: every reserved word but ]], refused right after a ), }, ]], )), fi, done or esac with only blanks between
 GLUE = re.compile(r"[ \t]*")                                                 # shell_scan: what may stand between a closing ) and such a word (blanks)
 KEYWORD_OPEN = re.compile(r"(?:if|then|else|elif|fi|do|done|case|esac|while|until|for|select|function|time|coproc)[({]")   # shell_scan: a reserved word glued to ( or {
 TIME_OPTION = re.compile(r"[ \t]+[\\'\"$]*-")                                # shell_scan: time followed by an option or --, quoted or not
@@ -1596,9 +1597,10 @@ def shell_scan(text, depth=0, subst=False):
     NAME { } are no words the plain cut can place): after the start, a separator, a ( or a RESERVED_LEADS word wherever that word stands; a function
     definition (EMPTY_PARENS: an empty () not right after a =); a for loop that is not `for ((`, `for NAME in`, `for NAME;` or `for NAME` and a newline
     (FOR_READ: `for NAME do` hides its body in the piece of the for); a reserved word or time glued to ( or { (KEYWORD_OPEN: `then(CMD)`, `if(CMD)`,
-    `for((`); time with an option or -- in command position (TIME_OPTION: `time -p CMD`); a reserved word (GLUED_RESERVED: then, do, else, elif ...)
-    right after a ), }, ]], (( )), or a fi, done or esac in command position, that closes a compound command, with only blanks between (`if (true) then
-    CMD`: the plain cut keeps the condition and CMD in one piece); a ! glued to a grouping in command position (`!(CMD)`, `!{`, `![[`); a # comment inside a substitution (subst: text is the text of a pair of backticks); a quote, a
+    `for((`); time with an option or -- in command position (TIME_OPTION: `time -p CMD`); any reserved word but ]] (GLUED_RESERVED: then,
+    do, if, time, { ...) right after a ), }, ]], (( )), or a fi, done or esac in command position, that closes a compound command, glued to it (also to the
+    )) of (( )), where no word starts for at_word) or with only blanks between (`if (true) then CMD`, `if ((1))then CMD`: the plain cut keeps the
+    condition and CMD in one piece); a ! glued to a grouping in command position (`!(CMD)`, `!{`, `![[`); a # comment inside a substitution (subst: text is the text of a pair of backticks); a quote, a
     substitution, a ${..} or an arithmetic expansion still open at the end; a quote inside ${..} in a double-quoted string; an escaped < or > right before
     | or &; and a heredoc or here-string whose text an interpreter reads as its program, or a shell when the text holds what the plain cut reads otherwise
     than the shell (SHELL_CUT_HINT: a quote, a backslash, a comment, a substitution), directly or through a pipe (heredoc_program). The body of a heredoc
@@ -1894,8 +1896,9 @@ def shell_scan(text, depth=0, subst=False):
                 fail("time with an option")
             if word == "for" and lead and not FOR_READ.match(text, m.end()):
                 fail("a for loop without in")
-            if word in GLUED_RESERVED and closer[0] is not None and GLUE.fullmatch(text, closer[0], k):
-                fail("a %s right after a closing %s with no separator" % (word, closer[1]))
+            glued = m.group(0) if m else ""                      # the word whatever at_word says: after (( )) a word glued to its )) is one bash reads
+            if glued in GLUED_RESERVED and closer[0] is not None and GLUE.fullmatch(text, closer[0], k):
+                fail("a %s right after a closing %s with no separator" % (glued, closer[1]))
             if word in ("}", "]]") or word in ("fi", "done", "esac") and lead:
                 closer = (m.end(), word)
             if at_word:

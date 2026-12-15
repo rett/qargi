@@ -6284,6 +6284,31 @@ class UnreadConstructs(HookCase):
         for text in self.CONTINUATION_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
 
+    # Round 5: any reserved word or { right after a closing ), )), }, ]], fi, done or esac with only blanks between, glued or not. After (( )) the scan
+    # did not look at the word glued to the )) (at_word was false), so bash ran the body of each of these.
+    GLUED_CLOSER = (
+        "if ((1))then %s; fi", "while ((1))do %s; break; done", "for ((;;))do %s; break; done", "for ((;;)){ %s; break; }", "until ((0))do %s; break; done",
+        "if (true)then %s; fi", "if ((1)) then %s; fi", "if false; then :; elif ((1))then %s; fi", "for ((;;)) { %s; break; }",
+    )
+    GLUED_CLOSER_ALLOWED = ("[[ ( -n x ) ]] && echo y", "((i++)) || true", "echo $(ls)then", "x=$((1+2)); echo $x", "while (( i < 3 )); do i=$((i+1)); done",
+                            "for ((i=0;i<3;i++)); do echo $i; done", "(cd sub && make test) && echo done", "{ ls; } > out.txt; echo then")
+
+    def test_a_reserved_word_glued_to_a_closing_paren_is_refused(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.GLUED_CLOSER for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for text, why in (("if ((1))then ls; fi", "then right after a closing ))"), ("for ((;;)){ ls; }", "{ right after a closing ))"),
+                          ("while ((1))do ls; done", "do right after a closing ))"), ("(ls)if true; then :; fi", "if right after a closing )"),
+                          ("(ls) time ls", "time right after a closing )")):
+            self.assertIn(why, m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.GLUED_CLOSER_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.GLUED_CLOSER_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+
     # A ( after the keywords a command follows opens a subshell as one at the start does; the guard stripped only the one stuck to the first word, so
     # the program read `(git` and each of these ran unrefused.
     SUBSHELL_AFTER_KEYWORD = ("! (%s)", "! ( %s )", "if true; then (%s); fi", "if false; then :; else (%s); fi", "time (%s)", "time -p (%s)", "while (%s); do :; done",
