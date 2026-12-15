@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """lib/runtime_exec.py: the ladder that finds the program a runtime's command starts (the project's answer, then PATH: a native program,
-a plain launcher followed, any other script passed over), the plain launcher pattern, and the answer's shape and its drift. Offline;
-nothing found is run.
+a plain launcher followed, any other script passed over), the plain launcher pattern, the answer's shape and its drift, and the version probe
+of lib/codex_version.py that resolves the client through it. Offline; nothing found is run but copies of true.
 Run: python3 tests/test_runtime_exec.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import hashlib, json, os, shutil, sys, tempfile, unittest
@@ -10,6 +10,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/lib")
 import runtime_exec as RX  # noqa: E402
+import codex_version  # noqa: E402
 
 TRUE = os.path.realpath(shutil.which("true") or "/bin/true")
 
@@ -393,6 +394,44 @@ class Answer(Base):
         self.assertIn("not its own real path", err.fields["why"])
         self.assertIn("script.path is not an absolute, normal path",
                       self.drift(self.answer(script={"path": "tool.js", "sha256": want})).fields["why"])
+
+
+class VersionProbe(Base):
+    """lib/codex_version.py probes the program the ladder finds: the native target of a launcher, not the launcher."""
+
+    def test_the_probe_hashes_and_runs_the_launchers_target(self):
+        target = native(self.d + "/opt/tool-x86_64-unknown-linux-musl")
+        text(self.d + "/a/tool", plain(target, " --quiet"))
+        with on_path(self.d + "/a"), mock.patch.object(codex_version, "query", return_value=(0, "tool-cli 1.2.3")) as q:
+            self.assertEqual(codex_version.resolve("tool"), target)
+            self.assertEqual(codex_version.installed("tool", ["--version"]), (target, "1.2.3"))
+            self.assertEqual(codex_version.launch("tool")["sha256"], sha(target))
+        q.assert_called_once_with(target, ["--version"], timeout=5)
+
+    def test_a_script_client_with_no_native_program_is_still_probed(self):
+        script = text(self.d + "/a/tool", '#!/bin/sh\necho "tool-cli 4.5.6"\n')
+        with on_path(self.d + "/a"):
+            self.assertEqual(codex_version.resolve("tool"), script)
+            self.assertEqual(codex_version.installed("tool", ["--version"]), (script, "4.5.6"))
+        with on_path(self.d + "/empty"):
+            self.assertIsNone(codex_version.resolve("tool"))
+            self.assertIsNone(codex_version.installed("tool", ["--version"]))
+
+    def test_a_script_first_on_path_is_never_skipped_for_a_client_further_down(self):
+        """A stub first on PATH (a hermetic test's) keeps a client later on PATH (the host's) from being started."""
+        stub = text(self.d + "/a/tool", '#!/bin/sh\nexit 127\n')
+        native(self.d + "/opt/tool")
+        text(self.d + "/b/tool", plain(self.d + "/opt/tool"))
+        native(self.d + "/c/tool")
+        for later in ("/b", "/c"):
+            with on_path(self.d + "/a", self.d + later), mock.patch.object(codex_version, "query", return_value=(127, "")) as q:
+                self.assertEqual(codex_version.resolve("tool"), stub)
+                self.assertIsNone(codex_version.installed("tool", ["--version"]))
+            q.assert_called_once_with(stub, ["--version"], timeout=5)
+        launch = text(self.d + "/a/tool", plain(self.d + "/opt/tool"))
+        with on_path(self.d + "/a", self.d + "/c"):
+            rec = codex_version.launch("tool")
+        self.assertEqual((rec["program"], rec["chain"][0]["path"]), (self.d + "/opt/tool", launch))
 
 
 if __name__ == "__main__":
