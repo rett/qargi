@@ -1084,6 +1084,19 @@ class Skills(HookCase):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
+    def test_an_xargs_replacement_bash_expands_is_unreadable(self):
+        """L6: bash expands a brace expression (-I{a,b}, -I{1..2}) and a ~ that starts a word (-I ~) before xargs sees them, so the string xargs replaces is
+        another than the one written: such a replacement is one the guard cannot read."""
+        for command in ("echo push | xargs -I{a,b} git b origin HEAD", "echo push | xargs -I{1..2} git 2 origin HEAD",
+                        "echo push | xargs -I ~ sh -c 'git %s origin HEAD'" % self.home, "echo push | xargs -I ~ git ~ origin HEAD",
+                        "echo state | xargs -I ~ qargi lead ~ export"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        for command in ("echo p | xargs -I{} qargi skill list --project {}", "echo p | xargs -I{} sh -c 'echo {}; ls'"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
     def test_a_brace_word_in_the_area_or_verb_is_unreadable(self):
         """A brace expression in the area or the verb of qargi (or of a script behind it) stands for several words: `qargi {lead,state,export}` is qargi lead
         state export."""
@@ -1181,12 +1194,12 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_an_xargs_replacement_outside_plain_word_characters_is_unreadable(self):
-        """The guard matches a replacement string in the area and verb only when it is made of letters, digits and _ @ % { } + . , : = ^ ~ (and - not
+        """The guard matches a replacement string in the area and verb only when it is made of letters, digits, _ @ % + . , : = ^ and the pair {} (and - not
         first): any other character may be read otherwise than xargs reads it (a quote, a blank, a separator, a redirection, a $, a parenthesis, a glob)."""
         m = self.J.m
-        for rep in ("{}", "@", "%", "V", "a.b", "x=y", "^~", "a-b", "{1}", "a,b:c+d", "_"):
+        for rep in ("{}", "@", "%", "V", "a.b", "x=y", "^", "a-b", "a{}b", "a,b:c+d", "_"):
             self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), rep, rep)
-        for rep in ("v;", "v|", "v&", "v<", "v>", "v$", "v)", "v(", "-x", "< ", "a b", "v'", 'v"', "v\\", "v*", "v?", "v[", "v`", "v#", "v!", "v\n", "v\x01"):
+        for rep in ("v;", "v|", "v&", "v<", "v>", "v$", "v)", "v(", "-x", "< ", "a b", "v'", 'v"', "v\\", "v*", "v?", "v[", "v`", "v#", "v!", "v\n", "v\x01", "{1}", "^~", "~", "~/x", "{a,b}", "{1..2}", "{", "}{"):
             self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), "", rep)
             self.assertEqual(m.xargs_replace_of(["xargs", "--replace=" + rep, "qargi"], 2), "", rep)
         self.assertIsNone(m.xargs_replace_of(["xargs", "qargi"], 1))

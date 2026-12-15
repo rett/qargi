@@ -5662,7 +5662,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     if xargs_replace_of(toks, i) == "" and shell_string(prog, rest) is not None:
                         # xargs_replaced puts each input line in place of a replacement it can match exactly; one it cannot read could stand in any word
                         return OwnReason("%s -c behind xargs with a replacement string the guard cannot read (one of -I, -J, -i or --replace with any character but "
-                                         "letters, digits and _ @ %% { } + . , : = ^ ~, or - first, or set in an option cluster) puts each line of its input into the "
+                                         "letters, digits, _ @ %% + . , : = ^ and the pair {}, or - first, or set in an option cluster) puts each line of its input into the "
                                          "command line where the guard cannot follow it, and that could make a lead's verb, so it is not available to an agent; "
                                          "use a plain replacement string such as -I{}" % prog)
                     for text in fed + xargs_replaced(ps, n):     # and the -c string behind xargs -I with each item of the input in it
@@ -7808,7 +7808,8 @@ def xargs_joined(ps, n, toks, i):
     return text
 
 
-XARGS_PLAIN = re.compile(r"[A-Za-z0-9_@%{}+.,:=^~][A-Za-z0-9_@%{}+.,:=^~-]*\Z")   # a replacement string the guard matches in a word exactly as xargs does
+XARGS_PLAIN = re.compile(r"(?:[A-Za-z0-9_@%+.,:=^]|\{\})(?:[A-Za-z0-9_@%+.,:=^-]|\{\})*\Z")   # a replacement string the guard matches in a word exactly as xargs does
+# (a brace only as the pair {}: bash expands -I{a,b} and -I{1..2} into other words before xargs sees them, and a ~ that starts a word into the home directory)
 
 
 def xargs_replace_of(toks, i):
