@@ -33,6 +33,14 @@ mkfake() { # NAME FILTER: a fake command runtime (the shipped codex definition u
   fake_command_runtime "$SRC" "$TOOL" "$1" ".dispatch.argv[0] = \"$1\" | $NOHIDE | ${2:-.}"
   mkdir -p "$HOME/.$1-members"; python3 tests/dummy_signin.py > "$HOME/.$1-members/auth.json"
 }
+# A run starts a native program only (lib/runtime_exec.py): the stubs are scripts, so a project whose runs start one pins a copy of the host's
+# bash as the program and the stub as its script (models.runtime_exec.local, as qargi provider accept --executable --script stores it).
+# The box binds those two files alone.
+NATIVE_SH=$(realpath "$HOME")/native/sh
+native_copy "$NATIVE_SH"
+pin_stub() { # PROJECT RUNTIME: pin the copy of bash and the stub of RUNTIME in the answers of PROJECT
+  pin_program "$T/c/projects/$1.json" "$2" "$NATIVE_SH" "$(realpath "$TOOL/stubs/$2")"
+}
 OPT=image_generation
 PHRASE='hosted image generation runs outside the sandbox'
 mkfake fakeimg
@@ -258,6 +266,7 @@ out=$("$DA" project validate v5 2>&1); rc=$?
 # --- prepare, dry run and run: a profile that selects the option gets it, nothing else does
 mkproj r1 "$own" null "$PROFILES"
 ro_set r1 fakeimg '["image_generation"]' || no "could not enable the option of r1"
+pin_stub r1 fakeimg
 prep() { # PROJECT ARGS...: local prepare in the project's repository: PREP (standard error too), PREP_RC, RUN
   local p=$1; shift
   PREP=$("$DA" local prepare --repo "$T/repo-$p" --base main --scratch "$T/scr" "$@" 2>&1); PREP_RC=$?
@@ -419,6 +428,7 @@ WOPT=web_search
 WPHRASE='hosted web search sends queries outside the sandbox'
 mkfake fakeweb
 mkproj w1 '{"local":"fakeweb"}' null '{"res":{"base":"reviewer","tier":"balanced","options":["web_search"]},"rev":{"base":"reviewer","tier":"balanced"}}'
+pin_stub w1 fakeweb
 out=$(EN w1 --runtime fakeweb --option "$WOPT" 2>&1); rc=$?; tok=$(tokof_ "$out")
 { [ "$rc" = 0 ] && [ -n "$tok" ] && grep -qx '    web_search = "live"' <<<"$out" \
   && grep -q '^for read-only and write runs: read-only, write; a read-only run whose profile selects it gets it too, outside its read-only barrier, and its prepare writes an audit line (local:read-only-option)' <<<"$out" \
