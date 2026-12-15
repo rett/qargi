@@ -50,7 +50,7 @@ cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; TOOL=$PWD
-trap 'rm -rf "$T" "$HERMETIC"' EXIT
+trap 'kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
@@ -696,10 +696,9 @@ CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
 # L7: the locks are taken before they are removed: a lock another process holds (a gate run) is a conflict, nothing of the ledger is removed and
 # none of the bundle's comes in
 fresh_seat l7held; mkdir -p "$S_/s/$LDIR"; L7LOCK=$S_/s/check-records/check-record-1/append.lock; : > "$L7LOCK"; : > "$S_/s/$LDIR/lock"
-( exec 9<"$L7LOCK"; flock -x 9; : > "$T/l7held"; exec sleep 120 ) & l7pid=$!
-until [ -e "$T/l7held" ]; do sleep 0.1; done
+hold_lock "$L7LOCK" || { no "L7: could not hold the ledger lock"; exit 1; }
 CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
-kill "$l7pid" 2>/dev/null; wait "$l7pid" 2>/dev/null; rm -f "$T/l7held"
+release_lock
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-conflict ] && grep -qF "$L7LOCK" "$T/e" && [ -f "$L7LOCK" ] && [ -f "$S_/s/$LDIR/lock" ] && [ ! -e "$S_/s/$LEDGER_REC" ] \
   && ok "import (L7): a lock of the ledger another process holds is a conflict (lead-state-conflict): the locks stay and no ledger comes in" \
   || no "L7 held lock: rc=$rc code=$(code_of) $(out | tail -5) $(find "$S_/s/check-records" 2>&1 | head)"
