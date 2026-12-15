@@ -1286,8 +1286,6 @@ def ssh_identities(home, sysroot):
     if os.access(top, os.X_OK):
         read(os.path.join(top, "config"), 0, top)
     read(os.path.join(system, "ssh_config"), 0, system)
-    for cfg in checked_paths([os.path.join(system, "ssh_config.d/*")], unlisted):
-        read(cfg, 0, system)
     return sorted(set(files)), sorted(set(agents)), file_errors + problems, agent_errors + problems
 
 
