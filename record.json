@@ -1,7 +1,7 @@
 {
  "purpose": "Member guard reads commands as bash splits them (quote- and backslash-aware cut) and closes the xargs bypasses from the lead-followups sign-off",
  "started": "2026-12-15T07:30:54Z",
- "goal": "27 confirmed guard bypasses (t323/lf/lf-signoff-3.md) refused",
+ "goal": "fail-closed guard round (owner: Fail closed + sandbox)",
  "plan": "",
  "note": "",
  "status": "active",
@@ -11,12 +11,12 @@
   "since": "2026-12-15T07:30:54Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-15T08:26:57Z",
+ "renewed_at": "2026-12-15T10:33:22Z",
  "finished_at": null,
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 3,
- "updated_at": "2026-12-15T08:26:57Z",
+ "rev": 4,
+ "updated_at": "2026-12-15T10:33:22Z",
  "feature": "guard-parse",
  "project": "qargi"
 }
