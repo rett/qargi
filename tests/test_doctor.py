@@ -1336,6 +1336,8 @@ class Checkout(unittest.TestCase):
 class FakeAgent:
     """An ssh agent on a Unix socket that answers SSH2_AGENTC_REQUEST_IDENTITIES with the given key blobs, and nothing else."""
 
+    CONN_SECS = 5       # how long one connection may stay silent before its thread gives up on it
+
     def __init__(self, path, blobs, *, in_memory=False):
         import socket as S, struct as T, threading
         self.srv = S.socket(S.AF_UNIX, S.SOCK_STREAM)
@@ -1379,23 +1381,88 @@ class FakeAgent:
         self.patcher.start()
 
     def serve(self):
+        """Accept until the server is closed; every connection is answered in a thread of its own, so a client that connects and says nothing
+        (the doctor's agent-sockets check connects and closes) cannot hold up the next one."""
+        import threading
         while True:
             try:
                 c, _ = self.srv.accept()
             except OSError:
                 return
-            with c:
-                try:
-                    if c.recv(5) == self.request:
-                        c.sendall(self.answer)
-                except OSError:
-                    pass
+            threading.Thread(target=self.answer_one, args=(c,), daemon=True).start()
+
+    def answer_one(self, c):
+        """Read the request until it is complete or the client closes or goes quiet for CONN_SECS, answer a complete one, close."""
+        with c:
+            try:
+                c.settimeout(self.CONN_SECS)
+                got = b""
+                while len(got) < len(self.request):
+                    chunk = c.recv(len(self.request) - len(got))
+                    if not chunk:
+                        break
+                    got += chunk
+                if got == self.request:
+                    c.sendall(self.answer)
+            except OSError:
+                pass
 
     def close(self):
         if self.patcher:
             self.patcher.stop()
             self.patcher = None
+        try:
+            self.srv.shutdown(2)      # wakes an accept() that blocks in the server thread; close() alone may not
+        except OSError:
+            pass
         self.srv.close()
+        if getattr(self, "thread", None):
+            self.thread.join(2)       # bounded: the thread is a daemon and leaves as soon as accept() fails
+
+
+class FakeAgentServes(unittest.TestCase):
+    """The fake agent itself: a silent or slow client must not keep it from answering the next one."""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="fa.")
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.sock = os.path.join(self.t, "a.sock")
+        self.agent = FakeAgent(self.sock, [b"blob"])
+        self.addCleanup(self.agent.close)
+        if os.path.islink(self.sock):
+            self.skipTest("this host denies bind: the agent is in memory only")
+
+    def connect(self):
+        import socket
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.settimeout(2)
+        c.connect(self.sock)
+        self.addCleanup(c.close)
+        return c
+
+    def test_a_connection_that_sends_nothing_does_not_block_the_next(self):
+        silent = [self.connect() for _ in range(3)]
+        self.assertEqual(D.agent_keys(self.sock), [b"blob"])
+        self.assertEqual(len(silent), 3)
+
+    def test_a_request_that_arrives_in_pieces_is_answered(self):
+        import time
+        c = self.connect()
+        for byte in self.agent.request:
+            c.send(bytes([byte]))
+            time.sleep(0.02)
+        want = len(self.agent.answer)
+        got = b""
+        while len(got) < want:
+            chunk = c.recv(want - len(got))
+            self.assertTrue(chunk, "the agent closed before it answered")
+            got += chunk
+        self.assertEqual(got, self.agent.answer)
+
+    def test_close_returns_with_a_silent_connection_open(self):
+        self.connect()
+        self.agent.close()
+        self.assertFalse(self.agent.thread.is_alive())
 
 
 class Managed(unittest.TestCase):
