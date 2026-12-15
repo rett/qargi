@@ -420,6 +420,63 @@ class Barrier(Tree):
 
     RACK = {"by": "me", "at": "2026-12-12T12:00:00Z"}
 
+    def test_sandbox_level_needs_an_attach_and_a_positive_probe(self):
+        self.reads_tree()
+        kw = dict(conf=self.conf, root=self.root)
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"codex": self.ACC}}})
+        self.assertEqual(P.sandbox_level("alpha", "codex", True, **kw), "strong")
+        self.assertEqual(P.sandbox_level("alpha", "codex", False, **kw), "weak")
+        self.assertEqual(P.sandbox_level("alpha", "codex", False, cls="read-only", **kw), "none")
+        self.assertEqual(P.sandbox_level("beta", "codex", False, **kw), "none")
+        self.assertEqual(P.sandbox_level("alpha", "claude-code", True, **kw), "strong")
+        self.assertEqual(P.sandbox_level("alpha", "claude-code", False, **kw), "none")
+        self.assertEqual(P.sandbox_level("alpha", "unknown", True, **kw), "none")
+        for extra in ({}, {"sandbox": {"net": "host"}}, {"sandbox": None}):
+            self.put("plain", runtime("plain", dispatch={"mode": "command", **extra}))
+            self.assertEqual(P.sandbox_level("alpha", "plain", True, **kw), "none")
+            self.assertEqual(P.reads_ack_state("alpha", "plain", probe_ok=True, **kw), "missing")
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"plain": self.ACC}}})
+        self.assertEqual(P.sandbox_level("alpha", "plain", True, **kw), "weak")
+
+    def test_strong_sandbox_confines_effective_reads_only(self):
+        self.reads_tree()
+        kw = dict(conf=self.conf, root=self.root)
+        self.answers("alpha", {"provider": {"local": "codex"}})
+        doc = P.definition("codex", root=self.root)
+        effective = P.definition("codex", root=self.root, probe_ok=True)
+        self.assertTrue(effective["dispatch"]["reads"]["confined"])
+        self.assertTrue(P.reads_claim(doc, probe_ok=True)["confined"])
+        self.assertIsNone(P.reads_warning_of("codex", self.root, probe_ok=True))
+        self.assertEqual(P.reads_ack_state("alpha", "codex", probe_ok=True, **kw), "not-needed")
+        info = P.reads_ack_info("alpha", "codex", probe_ok=True, **kw)
+        self.assertIsNone(info["statement"])
+        self.assertIn("nothing to acknowledge", info["nothing"])
+        self.assertTrue(P.reads_acknowledged("alpha", "codex", probe_ok=True, **kw))
+        self.assertEqual(P.definition("codex", root=self.root), doc)
+        self.assertFalse(doc["dispatch"]["reads"]["confined"])
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"codex": self.ACC}}})
+        self.assertEqual(P.reads_ack_state("alpha", "codex", probe_ok=False, **kw), "missing")
+        self.assertIn("reads are not confined", P.reads_warning_of("codex", self.root))
+
+    def test_sandbox_exception_is_exact_local_and_owner_only(self):
+        import gated_answers as G
+        path = "models.accept_no_sandbox.local.codex"
+        G.check_path(path)
+        for other in ("models.accept_no_sandbox", "models.accept_no_sandbox.local", path + ".by", path.replace("local", "cloud")):
+            with self.assertRaises(G.Refused):
+                G.check_path(other)
+        with mock.patch.dict(os.environ, QARGI_MEMBER_RUN="yes"):
+            with self.assertRaisesRegex(G.Refused, "not stored in a member run"):
+                G.store("alpha", path, self.ACC, self.conf)
+        self.assertFalse(G.owner_problems({"models": {"accept_no_sandbox": {"local": {"codex": self.ACC}}}}))
+        for invalid in (None, {"cloud": {}}, {"local": []}, {"local": {"Bad": self.ACC}},
+                        *({"local": {"codex": rec}} for rec in (self.RACK, dict(self.ACC, reason=" "), dict(self.ACC, by=False),
+                                                                 dict(self.ACC, at="today"), dict(self.ACC, classes=["read-only"])))):
+            models = {"accept_no_sandbox": invalid}
+            self.answers("alpha", models)
+            self.assertTrue(G.owner_problems({"models": models}), invalid)
+            self.assertIsNone(P.sandbox_acceptance("alpha", "codex", self.conf), invalid)
+
     def test_reads_are_acknowledged_per_project_and_runtime(self):
         self.reads_tree()
         st = lambda proj, rt: P.reads_ack_state(proj, rt, self.conf, self.root)        # noqa: E731

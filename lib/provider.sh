@@ -12,6 +12,7 @@
 #
 #   provider.sh accept NAME --surface local --reads --asked "<your words>" [--project P]          plan: the statement, what would be recorded, and a token
 #   provider.sh accept NAME --surface local --reads --asked "<your words>" [--project P] --plan TOKEN --approved "<words that carry the phrase>"
+#   provider.sh accept NAME --surface local --no-sandbox --asked "<reason>" [--project P] [--plan TOKEN --approved "<words that carry the phrase>"]
 #
 #   provider.sh accept NAME --surface S --no-barrier --asked "<your words>" [--project P]       plan: what would be recorded, and a token
 #   provider.sh accept NAME --surface S --no-barrier --asked "<your words>" [--project P] --plan TOKEN --approved "<your go-ahead>"
@@ -23,7 +24,7 @@
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")
-usage='usage: qargi provider accept NAME --surface local|cloud --no-barrier|--reads --asked "<your words>" [--project P] [--plan TOKEN --approved "<your go-ahead>"]'
+usage='usage: qargi provider accept NAME --surface local|cloud --no-barrier|--reads|--no-sandbox --asked "<your words>" [--project P] [--plan TOKEN --approved "<your go-ahead>"]'
 verb=${1:-}; shift || true
 # option_verb: the gate of a run option of a runtime the project has enabled (provider enable|disable PROJECT --runtime NAME --option OPT), called by runtime_verb with
 # its variables. The plan names what the option adds to the run's configuration file, that it runs outside the sandbox and may spend, and the words the owner's approval
@@ -118,11 +119,6 @@ runtime_verb() { # enable|disable PROJECT --runtime NAME [--asked W] [--plan T -
 # The enable of an extra runtime that does not confine reads records the same acknowledgement. Called with the variables of the accept verb.
 reads_accept() {
   local info rt why statement phrase rec token
-  [ "$SURFACE" = local ] || usage_die "--reads is for the local surface: only a command runtime of the local surface has reads to acknowledge. $usage"
-  [ -n "$PROJ" ] || usage_die "no project: give --project P (the project whose answers record the acknowledgement)"
-  valid_project "$PROJ" && [ -f "$DA_CONF/projects/$PROJ.json" ] || fail "no stored answers for project '$PROJ' (qargi project list)"
-  # shellcheck disable=SC2034  # refuse (lib.sh) names the verb and the project of its contract line from these
-  PROJECT=$PROJ QARGI_VERB="provider accept"
   info=$(pymod provider reads-info "$PROJ" "$NAME" </dev/null) || exit $?
   why=$(jq -r '.refusal // empty' <<<"$info")
   if [ -n "$why" ]; then echo "qargi: $why; nothing was changed" >&2; exit 2; fi
@@ -147,14 +143,44 @@ reads_accept() {
   python3 -I "$here/gated_answers.py" store "$PROJ" "models.reads_ack.local.$rt" "$rec" --conf "$DA_CONF" >/dev/null || fail "could not record it in the answers of $PROJ; nothing changed"
   echo "project $PROJ acknowledges that reads are not confined for members on $rt (approved: $APPROVED)"
 }
+sandbox_accept() {
+  local info rt phrase classes path token rec
+  [[ $ASKED =~ [^[:space:]] ]] || usage_die "--asked requires a reason"
+  info=$(pymod provider sandbox-info "$PROJ" "$NAME" </dev/null) || exit $?
+  rt=$(jq -er .runtime <<<"$info")
+  phrase=$(jq -er .phrase <<<"$info")
+  classes=$(jq -er '.classes | join(",")' <<<"$info")
+  path="models.accept_no_sandbox.local.$rt"
+  if jq -e '.record' >/dev/null <<<"$info"; then
+    echo "nothing to do: project $PROJ already accepted $rt without a member sandbox for the $classes class only"
+    return 0
+  fi
+  token=$(printf '%s\n' "$path" "$PROJ" "$classes" "$phrase" "$ASKED" \
+    | plan_token --basis "answer:name project:name classes:label phrase:name reason:name" --verb "provider accept" --target "$PROJ:$rt no-sandbox")
+  if [ -z "$PLAN_ARG" ]; then
+    echo "accept: $phrase on $rt for the $classes class only (project $PROJ, local surface)"
+    echo "record in the answers of project $PROJ: $path = {by: $(id -un), at: <now>, reason: \"$ASKED\"}"
+    echo "read-only members still require the sandbox"
+    echo "the owner's approval words must contain: \"$phrase\""
+    echo "plan token: $token   (apply with: --plan $token --approved \"...\")"
+    return 0
+  fi
+  need_plan "$token"
+  phrase_in "$phrase" "$APPROVED" || fail "the owner's approval words must contain \"$phrase\""
+  rec=$(jq -nc --arg b "$(id -un)" --arg t "$(now)" --arg r "$ASKED" '{by: $b, at: $t, reason: $r}')
+  audit_log provider:accept-no-sandbox "$rt $SURFACE $PROJ $classes"
+  python3 -I "$here/gated_answers.py" store "$PROJ" "$path" "$rec" --conf "$DA_CONF" >/dev/null || fail "could not record $path for $PROJ"
+  echo "project $PROJ accepts $rt without a member sandbox for the $classes class only"
+}
 case $verb in enable|disable) runtime_verb "$verb" "$@"; exit 0;; esac
 [ "$verb" = accept ] || usage_die "$usage"
-NAME='' SURFACE='' NOBAR='' READS='' PROJ='' ASKED='' APPROVED='' PLAN_ARG=''
+NAME='' SURFACE='' ACCEPT='' PROJ='' ASKED='' APPROVED='' PLAN_ARG=''
 while [ $# -gt 0 ]; do
   case $1 in
     --surface) need_val "$1" $#; SURFACE=$2; shift 2;;
-    --no-barrier) NOBAR=1; shift;;
-    --reads) READS=1; shift;;
+    --no-barrier|--reads|--no-sandbox)
+      [ -z "$ACCEPT" ] || usage_die "give one acceptance at a time. $usage"
+      ACCEPT=$1; shift;;
     --project) need_val "$1" $#; PROJ=$2; shift 2;;
     --asked) need_val "$1" $#; ASKED=$2; shift 2;;
     --approved) need_val "$1" $#; APPROVED=$2; shift 2;;
@@ -164,13 +190,20 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$NAME" ] && [ -n "$SURFACE" ] || usage_die "$usage"
-[ -z "$NOBAR" ] || [ -z "$READS" ] || usage_die "--no-barrier and --reads are two acceptances with their own plan: give one at a time. $usage"
-[ -n "$NOBAR" ] || [ -n "$READS" ] || usage_die "say what you accept: --no-barrier (running a read-only role on $SURFACE without a read-only barrier) or --reads (members on a runtime whose sandbox does not confine reads can read what the account can read). $usage"
+[ -n "$ACCEPT" ] || usage_die "say what you accept: --no-barrier, --reads or --no-sandbox. $usage"
 [ -n "$ASKED" ] || usage_die "--asked \"<your words>\" is required: they are recorded as the reason. $usage"
 [ -z "$APPROVED" ] || [ -n "$PLAN_ARG" ] || usage_die "--approved needs --plan TOKEN, the token the plan printed"
 
 [ -n "$PROJ" ] || PROJ=$(pymod help infer)
-if [ -n "$READS" ]; then reads_accept; exit 0; fi
+if [ "$ACCEPT" != --no-barrier ]; then
+  [ "$SURFACE" = local ] || usage_die "$ACCEPT requires --surface local. $usage"
+  [ -n "$PROJ" ] || usage_die "no project: give --project P (the project whose answers record the acceptance)"
+  valid_project "$PROJ" && [ -f "$DA_CONF/projects/$PROJ.json" ] || fail "no stored answers for project '$PROJ' (qargi project list)"
+  # shellcheck disable=SC2034  # refuse (lib.sh) names the verb and the project of its contract line from these
+  PROJECT=$PROJ QARGI_VERB="provider accept"
+  if [ "$ACCEPT" = --reads ]; then reads_accept; else sandbox_accept; fi
+  exit 0
+fi
 # the barrier of the project's runtime as composed with the extensions the project enabled: one an extension provides and has verified counts
 state=$(pymod provider effective "$NAME" "$SURFACE" read_only_barrier ${PROJ:+--project "$PROJ"}) || exit 1
 [ -n "$PROJ" ] || usage_die "no project: give --project P (the project whose answers record the acceptance)"

@@ -29,6 +29,8 @@ As a library (import provider; stdlib only, found beside the descriptors, so it 
                                        on that runtime; a change to the extension or a reseal of the runtime makes the record stale.
   extension_base(ext, project=None)    (runtime, surface) an extension is composed onto, for check and attest
   accepted(project, surface)           the project's recorded acceptance of a surface with no read-only barrier, or None
+  sandbox_level(project, runtime, probe_ok)
+                                       strong when attached and probed, weak for accepted write runs only, none otherwise
   require_barrier(provider, surface, project)
                                        ("yes"|"partial"|"accepted"|"refused", text): may a read-only role run on this surface?
   composed(name, surface, project=None) definition() for a project: with a project, compose()'s definition (the one to read resources,
@@ -86,9 +88,10 @@ Usage: provider.py list
                                          provided each capability
        provider.py check NAME            exit 1 on a failure, 0 otherwise (warnings do not fail); the adapter, when the
                                          descriptor names one, must exist and be executable
-       provider.py accept NAME --surface S --no-barrier|--reads [--project P] --asked W [--approved W] [--plan T]
+       provider.py accept NAME --surface S --no-barrier|--reads|--no-sandbox [--project P] --asked W [--approved W] [--plan T]
                                          lib/provider.sh does it: plan first, then the token and the approval; --reads (the local
                                          surface) records the owner's acknowledgement of read exposure (models.reads_ack.local.NAME)
+                                         --no-sandbox accepts unboxed local write runs only (models.accept_no_sandbox.local.NAME)
        provider.py require-barrier PROVIDER SURFACE [--project P]
                                          exit 0 when a read-only role may run there (a partial barrier prints its note to
                                          stderr), 2 with the qargi provider accept command when it may not, 4 when PROVIDER is
@@ -857,8 +860,8 @@ def surfaces_of(name, root=None, library=None):
     return list(_docs(_entry(name, root, library)))
 
 
-def definition(name, surface=None, root=None, library=None):
-    """The definition of a runtime on its surface (a copy). Without a surface the runtime must serve only one, which is always so."""
+def definition(name, surface=None, root=None, library=None, *, probe_ok=False):
+    """A copy of the runtime definition. With a successful member probe, report effective reads on the copy only."""
     docs = _docs(_entry(name, root, library))
     if surface is None:
         if len(docs) != 1:
@@ -866,7 +869,10 @@ def definition(name, surface=None, root=None, library=None):
         surface = next(iter(docs))
     if surface not in docs:
         raise ProviderError("the provider %s does not list the surface %s" % (name, surface))
-    return copy.deepcopy(docs[surface])
+    doc = copy.deepcopy(docs[surface])
+    if _strong_sandbox(doc, probe_ok):
+        doc["dispatch"]["reads"] = {"confined": True}
+    return doc
 
 
 def composed(name, surface=None, project=None, root=None, library=None, conf=None, render=False, operation=None):
@@ -2953,6 +2959,58 @@ def launch_line(name, render, root=None, library=None, project=None, conf=None):
     return re.sub(r"\[([^\]]*)\]", group, tpl)
 
 
+def _strong_sandbox(doc, probe_ok):
+    """A probe alone cannot attach a sandbox. Check even definitions loaded without validate2."""
+    if probe_ok is not True or _dict(doc).get("surface") != "local":
+        return False
+    disp = _dict(doc.get("dispatch"))
+    if disp.get("mode") == "in-session":
+        return "sandbox" not in disp  # the envelope covers each shell call
+    if disp.get("mode") != "command" or "sandbox" not in disp:
+        return False
+    schema = schema2()
+    errors = []
+    _check(disp["sandbox"], {"$ref": "#/$defs/provider/properties/dispatch/properties/sandbox"}, schema, "dispatch.sandbox", errors)
+    return not errors
+
+
+SANDBOX_EXCEPTION_CLASSES = ("write",)
+
+
+def sandbox_acceptance(project, runtime, conf=None):
+    """The owner's local write-class exception for this runtime, or None for missing or invalid answers."""
+    import gated_answers
+    try:
+        return gated_answers.sandbox_acceptances(project_answers(project, conf)).get(runtime)
+    except gated_answers.Refused:
+        return None
+
+
+def sandbox_level(project, runtime, probe_ok, conf=None, root=None, library=None, *, cls="write"):
+    """The caller supplies the probe result for this host and shape. Only a write run may use the owner's exception."""
+    try:
+        name = resolve_runtime(runtime, "local", root, library)
+        doc = definition(name, "local", root, library)
+    except ProviderError:
+        return "none"
+    if _strong_sandbox(doc, probe_ok):
+        return "strong"
+    if cls in SANDBOX_EXCEPTION_CLASSES and sandbox_acceptance(project, name, conf):
+        return "weak"
+    return "none"
+
+
+def cmd_sandbox_info(args):
+    """The local runtime and scope bound to the plan of provider accept --no-sandbox."""
+    if len(args) != 2:
+        raise Unsupported("usage: provider.py sandbox-info PROJECT NAME")
+    project, name = args
+    runtime = _enabled_runtime(project, resolve_runtime(name, "local"))
+    print(json.dumps({"runtime": runtime, "classes": SANDBOX_EXCEPTION_CLASSES, "phrase": "members are not sandboxed",
+                      "record": sandbox_acceptance(project, runtime)}))
+    return 0
+
+
 # ---- what a runtime's sandbox does not hold: dispatch.reads ----------------------------------------------------------------------
 
 READS_KEYS = ("confined", "exposes", "note")
@@ -2980,23 +3038,24 @@ def _reads_problems(disp):
     return bad
 
 
-def reads_claim(doc):
-    """{confined, exposes, note, declared} of a definition: what its dispatch.reads says. A definition with no valid dispatch.reads does not confine
-    reads and names no path (declared false): nothing is assumed in its favour."""
+def reads_claim(doc, *, probe_ok=False):
+    """Effective read exposure. Only a strong member sandbox can override an absent or unconfined native claim."""
     disp = doc.get("dispatch") if isinstance(doc, dict) else None
     r = disp.get("reads") if isinstance(disp, dict) else None
+    if _strong_sandbox(doc, probe_ok):
+        return {"confined": True, "exposes": [], "note": None, "declared": isinstance(r, dict) and not _reads_problems(disp)}
     if isinstance(r, dict) and not _reads_problems(disp):
         return {"confined": r["confined"], "exposes": list(r.get("exposes") or []), "note": r.get("note"), "declared": True}
     return {"confined": False, "exposes": [], "note": None, "declared": False}
 
 
-def reads_warning(name, doc):
+def reads_warning(name, doc, *, probe_ok=False):
     """The line that says what members on the runtime NAME can read, or None when the runtime confines reads (its definition says so) or is no
     command runtime (a member of a runtime that works in the session is not one this warning is about)."""
     disp = doc.get("dispatch") if isinstance(doc, dict) else None
     if not isinstance(disp, dict) or disp.get("mode") != "command":
         return None
-    c = reads_claim(doc)
+    c = reads_claim(doc, probe_ok=probe_ok)
     if c["confined"]:
         return None
     if c["exposes"]:
@@ -3006,12 +3065,12 @@ def reads_warning(name, doc):
     return "members on %s can read %s: %s" % (name, what, READS_PHRASE)
 
 
-def reads_warning_of(name, root=None, library=None):
+def reads_warning_of(name, root=None, library=None, *, probe_ok=False):
     """reads_warning() of the runtime NAME (a runtime or a family name, resolved on the local surface); None for an unknown runtime or one that
     cannot be used as it stands: the warning says nothing it cannot know."""
     try:
         runtime = resolve_runtime(name.strip(), "local", root, library)
-        return reads_warning(runtime, definition(runtime, "local", root, library))
+        return reads_warning(runtime, definition(runtime, "local", root, library), probe_ok=probe_ok)
     except (ProviderError, AttributeError):
         return None
 
@@ -3044,12 +3103,12 @@ def reads_ack_record(project, runtime, conf=None):
     return None
 
 
-def reads_ack_state(project, runtime, conf=None, root=None, library=None):
+def reads_ack_state(project, runtime, conf=None, root=None, library=None, *, probe_ok=False):
     """not-needed (the runtime confines reads or works in the session: nothing to acknowledge), acknowledged (the project holds the record for it),
     missing (reads are not confined and the project has no record) or unknown (the runtime cannot be resolved: nothing is assumed in its favour)."""
     try:
         r = resolve_runtime(str(runtime).strip(), "local", root, library)
-        warn = reads_warning(r, definition(r, "local", root, library))
+        warn = reads_warning(r, definition(r, "local", root, library), probe_ok=probe_ok)
     except (ProviderError, AttributeError):
         return "unknown"
     if warn is None:
@@ -3057,29 +3116,29 @@ def reads_ack_state(project, runtime, conf=None, root=None, library=None):
     return "acknowledged" if reads_ack_record(project, r, conf) else "missing"
 
 
-def reads_acknowledged(project, runtime, conf=None, root=None, library=None):
+def reads_acknowledged(project, runtime, conf=None, root=None, library=None, *, probe_ok=False):
     """Are reads acknowledged for (project, runtime)? True when the runtime needs no acknowledgement or the project holds one; False when it is missing
     or the runtime is unknown. What the delivery of member skills and the review checks on a runtime ask."""
-    return reads_ack_state(project, runtime, conf, root, library) in ("not-needed", "acknowledged")
+    return reads_ack_state(project, runtime, conf, root, library, probe_ok=probe_ok) in ("not-needed", "acknowledged")
 
 
 def reads_ack_command(runtime, project=None):
     return 'qargi provider accept %s --surface local --reads --project %s --asked "<your words>"' % (runtime, project or "PROJECT")
 
 
-def reads_ack_info(project, name, conf=None, root=None, library=None):
+def reads_ack_info(project, name, conf=None, root=None, library=None, *, probe_ok=False):
     """The facts of `qargi provider accept NAME --surface local --reads` as {runtime, refusal, nothing, statement, phrase}: runtime is the resolved name,
     refusal a message (exit 2) when NAME is not a command runtime of the project's own or extra runtimes, nothing says there is none to acknowledge or it
     is acknowledged already, statement is reads_warning() (the line the extra-runtime plan prints) and phrase the words the approval must carry."""
     out = {"runtime": None, "refusal": None, "nothing": None, "statement": None, "phrase": READS_PHRASE}
     try:
-        runtime = resolve_runtime(name.strip(), "local", None, None)
+        runtime = resolve_runtime(name.strip(), "local", root, library)
     except ProviderError as e:
         out["refusal"] = str(e)
         return out
     out["runtime"] = runtime
     try:
-        primary, extra = local_runtimes_of(project, conf)
+        primary, extra = local_runtimes_of(project, conf, root, library)
     except ProviderError as e:
         out["refusal"] = "project %s names no local runtime (%s)" % (project, e)
         return out
@@ -3087,7 +3146,7 @@ def reads_ack_info(project, name, conf=None, root=None, library=None):
         out["refusal"] = "%s is not a runtime of project %s (its own is %s%s): enable it first (qargi provider enable %s --runtime %s)" % (
             runtime, project, primary, "".join(", extra " + x for x in extra), project, runtime)
         return out
-    out["statement"] = reads_warning(runtime, definition(runtime, "local"))
+    out["statement"] = reads_warning(runtime, definition(runtime, "local", root, library), probe_ok=probe_ok)
     if out["statement"] is None:
         out["nothing"] = "nothing to acknowledge: %s confines reads, or works in the session, on the local surface" % runtime
         return out
@@ -4435,7 +4494,7 @@ def cmd_of(args, if_set=False):
 
 def main(argv):
     usage = ("usage: qargi provider list | show NAME [--project P] [--json] | effective RUNTIME SURFACE CAP [--project P] | check NAME|DIR [--project P] | new NAME [--kind K] [--from F] | import SOURCE [--name N] | seal NAME | remove NAME "
-             "| enable|disable PROJECT EXT | attest NAME CAP --asked W ... | accept NAME --surface S --no-barrier|--reads [--project P] --asked WORDS "
+             "| enable|disable PROJECT EXT | attest NAME CAP --asked W ... | accept NAME --surface S --no-barrier|--reads|--no-sandbox [--project P] --asked WORDS "
              "[--approved WORDS] [--plan TOKEN] | layout NAME [FIELD] [--project P] | require-skills NAME [--project P] | launch NAME RENDER [--project P] | adapter-run NAME SURFACE VERB [--check] | addenda NAME SURFACE | hides NAME SURFACE PATH [--project P] | notes [TOPIC] [--project P] | model NAME SURFACE TIER | of PROJECT [--surface S] | of-if-set PROJECT --surface S | runtimes PROJECT | reads-warning NAME | reads-ack PROJECT RUNTIME | enable|disable PROJECT --runtime NAME [--option OPT]")
     if not argv:
         print(usage, file=sys.stderr)
@@ -4500,6 +4559,8 @@ def main(argv):
             return cmd_reads_warning(rest)
         if verb == "reads-info":
             return cmd_reads_info(rest)
+        if verb == "sandbox-info":
+            return cmd_sandbox_info(rest)
         if verb == "reads-ack":
             return cmd_reads_ack(rest)
         if verb == "runtimes" and len(rest) == 1:
