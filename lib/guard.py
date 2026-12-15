@@ -5394,6 +5394,11 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                 if why:
                     return why
                 continue
+            joined = xargs_joined(ps, n, toks, i)
+            if joined is not None:                           # xargs cut from its replacement or program by a quoted separator: the command read whole as well
+                why = bash_skill_refusal(joined, [at], depth, assigned, verbs)
+                if why:
+                    return why
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
                 why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
                                  quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i)) if verbs else None
@@ -7419,6 +7424,28 @@ def quoted_operator(seg):
     it, may be arguments the program receives: a blank-separated piece of the text with < or > and a quote or a backslash in it, or an ANSI-C or locale string
     ($'..', $"..") anywhere (it may spell one). Fails closed: a quoted file name glued to its operator (<"$f") counts too."""
     return "$'" in seg or '$"' in seg or any(("<" in c or ">" in c) and re.search(r"['\"\\]", c) for c in seg.split())
+
+
+def xargs_joined(ps, n, toks, i):
+    """The command of piece n of a cut (its words toks, the program at i) read on past the separators the plain split cut inside a quote, when xargs
+    stands in it before the program (or there is no program) and the piece ends inside a quote: `xargs -I'v;' qargi lead 'v;' export` is cut into
+    `xargs -I'v` and `' qargi lead 'v` and so on, which puts the replacement string and the program in different pieces, so the program is judged with
+    no xargs in front and the replacement seen as v. The pieces up to the one that closes the quote (at most MAX_XARGS) are joined with a blank in place
+    of each separator, which the guard reads as the character it cannot match (XARGS_PLAIN): every reading of the command then carries the
+    replacement as unreadable, and xargs in front of its program. None when the piece is no such one."""
+    if n + 1 >= len(ps) or not any(os.path.basename(t) == "xargs" for t in toks[:i]):
+        return None
+    text = ps[n].text
+    quote = quote_after(text, "")
+    if not quote:
+        return None
+    for p in ps[n + 1:n + 1 + MAX_XARGS]:
+        tick()
+        text += " " + p.text
+        quote = quote_after(p.text, quote)
+        if not quote:
+            break
+    return text
 
 
 XARGS_PLAIN = re.compile(r"[A-Za-z0-9_@%{}+.,:=^~][A-Za-z0-9_@%{}+.,:=^~-]*\Z")   # a replacement string the guard matches in a word exactly as xargs does

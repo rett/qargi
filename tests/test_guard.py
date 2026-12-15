@@ -929,6 +929,14 @@ class Skills(HookCase):
                         "echo lead | xargs -I'v)' qargi 'v)' state export --out /tmp/b",
                         "echo accept | xargs -I'v)' python3 lib/jsonplan.py skill 'v)' NAME",
                         "echo accept | xargs -I@ qargi skill 'list)@' NAME",
+                        "echo state | xargs -I'v;' qargi lead 'v;' export --project app",
+                        "echo state | xargs -I'v|' qargi lead 'v|' export --project app",
+                        "echo state | xargs -I'v&' qargi lead 'v&' export --project app",
+                        'echo state | xargs -I"v;" qargi lead "v;" export --project app',
+                        "echo state | xargs --replace='v&&' qargi lead 'v&&' export --project app",
+                        "echo state | xargs -J 'v;' qargi lead 'v;' export --project app",
+                        "echo accept | xargs -I'v;' bash lib/packs.sh skill 'v;' NAME",
+                        "echo 'state export' | xargs -d';' qargi lead",
                         "echo accept | xargs -I'v<' qargi skill 'v<' NAME",
                         "echo accept | xargs -I'v$' qargi skill 'v$' NAME",
                         "echo skill | xargs -I{} qargi {} help",
@@ -961,7 +969,9 @@ class Skills(HookCase):
                         "xargs -I{} bash lib/review.sh check {}",
                         "xargs -I{} bash lib/packs.sh skill list --project {}",
                         "xargs -I{} python3 lib/memplan.py show {}",
-                        "echo p | xargs -I{} qargi doctor --json --project {}"):
+                        "echo p | xargs -I{} qargi doctor --json --project {}",
+                        "echo p | xargs -I{} sh -c 'echo {}; ls'",
+                        "echo 'a;b' | xargs -d ';' echo"):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
