@@ -34,10 +34,11 @@ definition (`resources.agents.user_dir`), never from a path fixed in qargi:
 ## The tools a member has
 
 For Claude Code a member may call `Bash`, `Read`, `Edit`, `Write`,
-`Grep`, `Glob`, `Monitor`, `TaskStop`, `ToolSearch` and `Skill`, and the MCP tools of the tool packs its roles are given (below); every call of `Bash`, `Monitor`, `Edit`, `Write`, `NotebookEdit`, `Read` and `Grep`, and of every MCP tool (`mcp__.*`), passes `qargi __guard`
+`Grep`, `Glob`, `Monitor`, `TaskStop`, `ToolSearch` and `Skill`, and the MCP tools of the tool packs its roles are given (below); every call of `Bash`, `Monitor`, `Edit`, `Write`, `NotebookEdit`, `Read`, `Grep` and `Glob`, and of every MCP tool (`mcp__.*`), passes `qargi __guard`
 (a runtime states its own hook protocol, or has
 none: then a read-only run needs its declared barrier or your acceptance, and `qargi local verify`
-is the proof). A `Monitor` command is judged exactly as a `Bash` command is; `Glob`, `TaskStop`,
+is the proof). A `Monitor` command is judged exactly as a `Bash` command is, and a `Glob` call as a
+search of the directory its pattern starts in (the hook data's `glob_pointers`); `TaskStop`,
 `ToolSearch` and `Skill` are not hooked, since they run no command and change no file.
 
 ### MCP tools
