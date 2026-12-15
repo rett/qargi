@@ -174,6 +174,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard refuses `qargi` through `xargs` when the replacement starts with `-` and could be mistaken for an option while reading the area or verb.
 - The member guard refuses `xargs` substitutions that a closing parenthesis could hide in a qargi area or verb.
 - The member guard refuses direct calls to qargi scripts when an unreadable `xargs` replacement or a substitution in the area or verb could select a lead command.
+- `qargi doctor --managed` reports `agent-sockets` and `broker-key-agent` as not checked when the lead owns `~/.ssh` but cannot search it for the SSH configuration.
 
 ## [0.3.23] - 2026-12-10
 

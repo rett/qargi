@@ -1644,7 +1644,13 @@ class Managed(unittest.TestCase):
                 try:
                     # The lead can restore search on its own directories, even for a literal socket name.
                     bad, checks, _ = self.failing()
-                    self.assertEqual(bad, expected or agents)
+                    if path == ".ssh":
+                        # Without search permission we cannot check IdentityAgent in the user's configuration.
+                        self.assertEqual(bad, ["owner-keys", *agents, "trusted-signing-keys"])
+                        for fid in agents:
+                            self.assertIn("no search permission", checks[fid]["detail"])
+                    else:
+                        self.assertEqual(bad, expected or agents)
                     for fid in bad:
                         self.assertIn("not checked: " + d, checks[fid]["detail"])
                     # With a different owner, mode 000 keeps even a known child out of reach.

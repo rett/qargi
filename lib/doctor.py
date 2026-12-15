@@ -1285,6 +1285,8 @@ def ssh_identities(home, sysroot):
                     files.append(path)
     if os.access(top, os.X_OK):
         read(os.path.join(top, "config"), 0, top)
+    elif owned_directory(top):
+        agent_errors.append("not checked: %s has no search permission, so the agents named by the user's ssh configuration are unknown" % top)
     read(os.path.join(system, "ssh_config"), 0, system)
     return sorted(set(files)), sorted(set(agents)), file_errors + problems, agent_errors + problems
 
