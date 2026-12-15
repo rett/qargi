@@ -1478,7 +1478,7 @@ class Managed(unittest.TestCase):
                 if not os.access(path, os.R_OK):              # root reads anything: the check is the access
                     self.assertEqual(self.failing()[0], [], "a stub that cannot be read is not reachable")
                 os.remove(path)
-        with open(os.path.join(self.home, ".ssh", "id_ed25519.pub"), "w") as f:
+        with open(os.path.join(self.home, ".ssh/id_ed25519.pub"), "w") as f:
             f.write("ssh-ed25519 AAAA test\n")
         self.assertEqual(self.failing()[0], [], "a public half is no key")
 
@@ -1908,7 +1908,7 @@ class Managed(unittest.TestCase):
         self.assertIn("%s can be read and its public half is in %s" % (key, os.path.join(self.repo, ".check-record", "allowed_signers")), checks["trusted-signing-keys"]["detail"])
         # the grantee key below the state root is allowed, unless a trust set lists it too
         os.remove(key)
-        grantee = os.path.join(self.q, "state", "credentials", "grantee_lead_ed25519")
+        grantee = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")
         gline = self.keypair(grantee)
         self.assertEqual(self.failing("--project", "demo")[0], [])
         with open(self.signers, "a") as f:
@@ -2065,7 +2065,7 @@ class Managed(unittest.TestCase):
         """Existence and readability only: the content of a credential file is never opened (an agent is asked for public keys, NAME.pub is read)."""
         cred = os.path.join(self.home, ".git-credentials")
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
-        key = os.path.join(self.home, ".ssh", "id_ed25519")
+        key = os.path.join(self.home, ".ssh/id_ed25519")
         os.makedirs(os.path.dirname(hosts))
         for p in (cred, hosts):
             with open(p, "w") as f:
