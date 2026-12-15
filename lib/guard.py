@@ -98,7 +98,8 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     repository's `skills/` directory included, and in its run directories stays allowed: protection is by the
     resolved path relative to the roots above, never by the word `skills`.
 Provider: `qargi provider accept` (it records that the owner accepts a provider surface with no read-only barrier, which lets a
-read-only role run there) is refused to a member, found like the skill verbs, and so is every other provider verb that changes the
+read-only role run there, and with --executable or --clear pins the program a runtime's members are started with) is refused to a member,
+found like the skill verbs, and so is every other provider verb that changes the
 definitions (new, import, seal, remove, rename, enable, disable, attest, and any verb added later: only the ones in
 PROVIDER_READ, list, show, effective, require-barrier, skills-dirs, of, layout, require-skills, launch, addenda, notes, model, runtimes, reads-warning, reads-ack and reads-info, stay allowed;
 check records what it verified and may run a pack's code, and adapter-run runs the adapter, so both are refused with their own reasons).
@@ -771,6 +772,8 @@ def member_kept_answer(path):
     adds or changes."""
     if path == "models.reads_ack" or path.startswith("models.reads_ack."):
         return "qargi project set of %s writes the owner's acknowledgement of a runtime's read exposure (models.reads_ack) and is not available to an agent: a member may never write it, and it has no plan token here (qargi provider accept --reads and qargi provider enable --runtime have)" % path
+    if path == "models.runtime_exec" or path.startswith("models.runtime_exec."):
+        return "qargi project set of %s changes the program the owner pinned for a runtime's members (models.runtime_exec) and is not available to an agent: a member may never write it, and it has no plan token here (qargi provider accept NAME --surface local --executable PATH and --clear have)" % path
     if path == "models" or path.startswith("models."):
         return "qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent (qargi provider enable and qargi provider accept have a plan token)" % path
     if path in EXECUTED_ANSWERS or path.startswith(tuple(a + "." for a in EXECUTED_ANSWERS)):
@@ -8576,7 +8579,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if name == "project.sh":
         words = ["project"] + words
     if name == "gated_answers.py":                       # store behind the dedicated provider and member-skills gates
-        return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier, models.reads_ack and packs.member_skills, as well as models.accept_no_sandbox, for the verbs that have a plan token and is not available to an agent"
+        return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier, models.reads_ack and packs.member_skills, as well as models.accept_no_sandbox and models.runtime_exec, for the verbs that have a plan token and is not available to an agent"
     if name == "packs_audit.py":                         # only `store` writes accepted.json; scan, report, target and acceptance read (scan and target write the file they are given)
         if words[:1] != ["store"] and not any("$" in w or "`" in w for w in words):
             return None
@@ -8747,6 +8750,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         if why:
             return why
     if area == "provider" and verb == "accept":
+        if any(t.split("=")[0] in ("--executable", "--clear") for t in cut):     # words has no option: they are read from the uncut line
+            return "qargi provider accept --executable|--clear pins the program a runtime's members are started with (models.runtime_exec) and is not available to an agent"
         return "qargi provider accept records that you accept a provider with no read-only barrier and is not available to an agent"
     if area == "provider" and verb == "check":
         return "qargi provider check records what it verified of a library pack (and may run the pack's code) and is not available to an agent"
