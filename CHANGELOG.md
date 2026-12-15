@@ -163,6 +163,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `release publish` and `release status` verify the owner's signature of every signed release file again, against the owner signers file read at that moment. The state record and matching digests are no longer enough; a missing, forged, flagless, wrong-namespace or unlisted-key signature refuses publish, and nothing is uploaded.
 - An owner signature is refused (`sig-tool-key`) when the key ssh-keygen names on its Good line is not the key the signature carries; the CI reference verifier does the same.
 - `qargi doctor --managed` checks signing keys against the first parents of HEAD and local branch tips, so removing a key at the tip cannot hide the trust set the gate uses.
+- `qargi doctor --managed` checks Git TLS environment variables, proxy credentials and `http.proxySSLKey`. It also checks keys and agent sockets named by the user and system SSH configurations.
 
 ## [0.3.23] - 2026-12-10
 

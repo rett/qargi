@@ -1022,15 +1022,13 @@ def listed(d):
         return [], "not checked: %s cannot be listed (%s), so a key in it would be missed: make it listable or keep it out of the sandbox" % (d, e.strerror)
 
 
-def private_keys(ctx, home):
+def private_keys(ssh_paths):
     """([(private, public blob or None)], problems): the private key files the lead can read that qargi knows of (the files of its ssh directory
     and the keys its ssh configuration names, as owner-keys finds them, the credentials of its state and of its configuration, CHECK_RECORD_KEY),
     each with its public half; a directory that cannot be listed is a problem ("not checked: ..."). Only NAME.pub is read; the private file is
     judged by its metadata."""
     import owner_sig as O
-    cands, problems = [], []
-    if home:
-        cands, problems = ssh_keys(os.path.join(home, ".ssh"), home)
+    cands, problems = list(ssh_paths), []
     for d in sorted({os.path.join(PA.state(), "credentials"), os.path.join(PA.conf(), "credentials"), os.path.join(PA.live_conf(), "credentials")}):
         names, why = listed(d)
         cands += names
@@ -1048,9 +1046,9 @@ def private_keys(ctx, home):
 
 
 # The keys of git's configuration that push-credentials asks for, by name: a credential helper, an askpass, an ssh command, an http extra header
-# (an Authorization header), a cookie file and a client key or certificate (http.cookiefile, http.sslkey, http.sslcert, each also per address),
+# (an Authorization header), a cookie file and a client key or certificate (http.cookiefile, http.sslkey, http.sslcert, http.proxysslkey, each also per address),
 # and the addresses whose user information can hold a credential (a remote's url, pushurl and proxy, an http proxy, a url.*.insteadof rewrite).
-GIT_CRED_KEYS = (r"^(credential\.helper|credential\..*\.helper|core\.askpass|core\.sshcommand|http\.(.*\.)?(extraheader|cookiefile|sslkey|sslcert|proxy)"
+GIT_CRED_KEYS = (r"^(credential\.helper|credential\..*\.helper|core\.askpass|core\.sshcommand|http\.(.*\.)?(extraheader|cookiefile|sslkey|sslcert|proxysslkey|proxy)"
                  r"|remote\..*\.(url|pushurl|proxy)|url\..*\.(insteadof|pushinsteadof))$")
 PROXY_USERINFO = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/?#]*)@")
 URL_USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)@")
@@ -1149,11 +1147,11 @@ SSH_CONFIG_MAX = 1 << 20     # the most of an ssh configuration file that is rea
 SSH_INCLUDE_DEPTH = 16       # ssh's own bound on nested Include
 
 
-def ssh_config_path(word, home, user, include):
-    """(the path an IdentityFile or Include argument names, or None for none; why it cannot be resolved here). ~ and ~/ are the home, %d the home,
+def ssh_config_path(word, home, user, include_dir):
+    """(the path an IdentityFile, IdentityAgent or Include argument names, or None for none; why it cannot be resolved here). ~ and ~/ are the home, %d the home,
     %u the user, %i the uid, %% a %, ${NAME} a variable of the environment; any other token (%h, %r, ...) depends on the host or the connection.
-    A relative Include lies in ~/.ssh; a relative IdentityFile depends on the directory ssh runs in."""
-    if not include and word.lower() == "none":
+    A relative Include lies in ~/.ssh or the system ssh directory."""
+    if not include_dir and word.lower() == "none":
         return None, None
     if word == "~" or word.startswith("~/"):
         word = home + word[1:]
@@ -1180,25 +1178,32 @@ def ssh_config_path(word, home, user, include):
             i += 1
     path = "".join(out)
     if not path.startswith("/"):
-        if not include:
+        if not include_dir:
             return None, "a relative path depends on the directory ssh runs in"
-        path = os.path.join(home, ".ssh", path)
+        path = os.path.join(include_dir, path)
     return os.path.normpath(path), None
 
 
-def ssh_identity_files(top, home):
-    """(the files that IdentityFile names in the lead's ssh configuration, ~/.ssh/config and the files it includes, outside the ssh directory top;
-    problems). The configuration holds no key and is read; a file of it that exists and cannot be read, or an argument that cannot be resolved
-    here, is a problem ("not checked: ..."), since the key it names is unknown."""
+def ssh_identities(home, sysroot):
+    """Readable SSH keys, agent sockets and the problems for each. Read user and system configuration once for all four checks."""
     import shlex
+    if not home:
+        return [], [], [], []  # owner-keys and agent-sockets already report the unresolved home
+    top = os.path.join(home, ".ssh")
+    system = os.path.join(sysroot, "etc/ssh")
     try:
         user = pwd.getpwuid(os.getuid()).pw_name
     except KeyError:
         user = os.environ.get("USER") or str(os.getuid())
-    out, problems, seen = [], [], set()
+    files, file_errors = ssh_files(top)
+    agents, agent_errors, problems, seen = [], [], [], set()
+    errors_for = {"identityfile": file_errors, "identityagent": agent_errors, "include": problems}
 
-    def read(cfg, depth):
-        real = os.path.realpath(cfg)
+    def unlisted(e):
+        problems.append("not checked: ssh configuration directory %s cannot be listed (%s)" % (e.filename, e.strerror))
+
+    def read(cfg, depth, base):
+        real = (os.path.realpath(cfg), base)
         if real in seen or depth > SSH_INCLUDE_DEPTH:
             return
         seen.add(real)
@@ -1207,48 +1212,56 @@ def ssh_identity_files(top, home):
         except FileNotFoundError:
             return
         except OSError as e:
-            problems.append("not checked: the ssh configuration %s cannot be read (%s), so the keys it names (IdentityFile) are unknown" % (cfg, e.strerror))
+            problems.append("not checked: the ssh configuration %s cannot be read (%s), so its keys and agents are unknown" % (cfg, e.strerror))
             return
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
-                problems.append("not checked: the ssh configuration %s is not a regular file, so the keys it names (IdentityFile) are unknown" % cfg)
+                problems.append("not checked: the ssh configuration %s is not a regular file, so its keys and agents are unknown" % cfg)
                 return
             data = os.read(fd, SSH_CONFIG_MAX + 1)
+        except OSError as e:
+            problems.append("not checked: the ssh configuration %s cannot be read (%s), so its keys and agents are unknown" % (cfg, e.strerror))
+            return
         finally:
             os.close(fd)
         if len(data) > SSH_CONFIG_MAX:
-            problems.append("not checked: the ssh configuration %s is larger than %d bytes, so the keys it names (IdentityFile) are unknown" % (cfg, SSH_CONFIG_MAX))
+            problems.append("not checked: the ssh configuration %s is larger than %d bytes, so its keys and agents are unknown" % (cfg, SSH_CONFIG_MAX))
             return
         for line in data.decode("utf-8", "surrogateescape").splitlines():
             m = re.match(r"^\s*([A-Za-z]+)(?:\s*=\s*|\s+)(.*?)\s*$", line)
-            if not m or m.group(1).lower() not in ("identityfile", "include"):
+            if not m or m.group(1).lower() not in errors_for:
                 continue
             key = m.group(1).lower()
+            errors = errors_for[key]
             try:
                 args = shlex.split(m.group(2), comments=True)
             except ValueError:
-                problems.append("not checked: a line %s of the ssh configuration %s cannot be read, so the key it names is unknown" % (m.group(1), cfg))
+                errors.append("not checked: a line %s of the ssh configuration %s cannot be read" % (m.group(1), cfg))
                 continue
             for arg in args if key == "include" else args[:1]:
-                path, why = ssh_config_path(arg, home, user, key == "include")
+                if key == "identityagent":
+                    if arg == "SSH_AUTH_SOCK":
+                        continue  # already checked directly
+                    if re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", arg):
+                        arg = "${%s}" % arg[1:]
+                path, why = ssh_config_path(arg, home, user, base if key == "include" else None)
+                if path and path.startswith("/etc/ssh/"):
+                    path = os.path.join(sysroot, path.lstrip("/"))
                 if why:
-                    problems.append("not checked: %s %s of the ssh configuration %s cannot be resolved here (%s), so the key it names is unknown"
-                                    % (m.group(1), clean(arg), cfg, why))
+                    errors.append("not checked: %s %s of the ssh configuration %s cannot be resolved here (%s)" % (m.group(1), clean(arg), cfg, why))
                 elif path and key == "include":
-                    for f in sorted(glob.glob(path)) if any(ch in path for ch in "*?[") else [path]:
-                        read(f, depth + 1)
+                    for f in checked_paths([path], unlisted):
+                        read(f, depth + 1, base)
+                elif path and key == "identityagent":
+                    agents.append(path)
                 elif path and not path.endswith(".pub") and path != top and not path.startswith(top.rstrip("/") + "/") and os.path.isfile(path) and readable(path):
-                    out.append(path)
+                    files.append(path)
     if os.access(top, os.X_OK):
-        read(os.path.join(top, "config"), 0)
-    return sorted(set(out)), problems
-
-
-def ssh_keys(top, home):
-    """(the files owner-keys reports: ssh_files of the ssh directory and the readable files its configuration names outside it; problems)."""
-    files, problems = ssh_files(top)
-    named, more = ssh_identity_files(top, home)
-    return sorted(set(files + named)), problems + more
+        read(os.path.join(top, "config"), 0, top)
+    read(os.path.join(system, "ssh_config"), 0, system)
+    for cfg in checked_paths([os.path.join(system, "ssh_config.d/*")], unlisted):
+        read(cfg, 0, system)
+    return sorted(set(files)), sorted(set(agents)), file_errors + problems, agent_errors + problems
 
 
 def overflow_uid():
@@ -1298,6 +1311,7 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
     out = []
     entries = D.forbidden(ctx, sysroot)
     by_id = {f["id"]: f for f in entries}
+    ssh_paths, agents, key_errors, agent_errors = ssh_identities(D.home_dir(), sysroot)
     signers_entry = by_id["owner-signers-writable"]["paths"][0]
     fallback = not signers_entry.startswith(os.path.join(os.path.normpath(sysroot), "etc", "qargi") + os.sep)
     for f in entries:
@@ -1318,14 +1332,13 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
             found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if readable(p)]
             found += ["%s accepts a connection" % p for pat in f["paths"] for p in expand(pat) if accepts(p)]   # git's credential cache
             if fid == "push-credentials":
+                found += ["a credential in %s" % v for v in D.PROXY_ENV if proxy_credential(os.environ.get(v))]
                 creds, why = git_credentials(ctx)
                 if creds is None:
                     found.append("not checked: git's configuration cannot be asked: " + why)
                 found += creds or []
         elif fid == "owner-keys":
-            for top in f["paths"]:
-                files, problems = ssh_keys(top, os.path.dirname(top))
-                found += problems + ["%s can be read" % p for p in files]
+            found += key_errors + ["%s can be read" % p for p in ssh_paths]
         elif fid == "security-key-device":
             for p in checked_paths(f["paths"], cannot_list):
                 if os.path.isdir(p):
@@ -1334,11 +1347,13 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
                 elif readable(p):
                     found.append("%s can be read" % p)
         elif fid == "agent-sockets":
-            found += ["%s accepts a connection" % p for p in checked_paths(f["paths"], cannot_list) if accepts(p)]
+            sockets = [*checked_paths(f["paths"], cannot_list), *agents]
+            found += agent_errors + ["%s accepts a connection" % p for p in dict.fromkeys(sockets) if accepts(p)]
         elif fid == "broker-key-agent":
             trust, problems = trust_blobs(ctx, signers_entry)
-            found += problems
+            found += problems + agent_errors
             socks = [os.environ["SSH_AUTH_SOCK"]] if os.environ.get("SSH_AUTH_SOCK") else []
+            socks += agents
             socks += checked_paths((os.path.join(sysroot, rel) for rel in D.SSH_AGENT_SOCKETS), cannot_list)
             for sock in dict.fromkeys(socks):
                 for blob in agent_keys(sock):
@@ -1349,8 +1364,8 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
             (trust, problems), marshal = trust_blobs(ctx, signers_entry), marshal_blobs()
             found += problems
             grantee_top = os.path.join(os.path.normpath(PA.state()), "credentials")
-            keys, problems = private_keys(ctx, D.home_dir())
-            found += problems
+            keys, problems = private_keys(ssh_paths)
+            found += key_errors + problems
             for key, blob in keys:
                 if blob is None:                     # a key that cannot be compared is never taken as one no trust set lists
                     found.append("%s can be read and has no public half %s.pub to compare with the trust sets" % (key, os.path.basename(key)))
