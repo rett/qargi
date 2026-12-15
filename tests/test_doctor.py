@@ -1337,7 +1337,7 @@ class Managed(unittest.TestCase):
     IDS = ["authority-store", "credentials-directory", "owner-keys", "security-key-device", "agent-sockets", "broker-key-agent", "push-credentials",
            "hosting-login", "cloud-keys", "trusted-signing-keys", "owner-signers-writable"]
     VARS = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN",
-            "GIT_SSL_KEY", "GIT_SSL_CERT", "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy",
+            "GIT_SSL_KEY", "GIT_SSL_CERT", "GIT_PROXY_SSL_KEY", "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy",
             "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN", "GITEA_TOKEN", "CHECK_RECORD_KEY", "QARGI_AUTH", "QARGI_CONF", "QARGI_STATE")
 
     def setUp(self):
@@ -1586,6 +1586,12 @@ class Managed(unittest.TestCase):
                 os.makedirs(os.path.dirname(cfg), exist_ok=True)
                 with open(cfg, "w") as f:
                     f.write('IdentityFile "%s"\nIdentityAgent="%s"\n' % (key, sock))
+                if rel == "etc/ssh/ssh_config.d/client":
+                    with open(os.path.join(self.sys, "etc/ssh/ssh_config"), "w") as f:
+                        f.write("Include ssh_config.d/*.conf\n")
+                    self.assertEqual(self.failing()[0], [], "the Include does not match client")
+                    with open(os.path.join(self.sys, "etc/ssh/ssh_config"), "a") as f:
+                        f.write("Include ssh_config.d/*\n")
                 with mock.patch.object(D, "accepts", side_effect=lambda p: p == sock), \
                      mock.patch.object(D, "agent_keys", side_effect=lambda p: [self.blob(line)] if p == sock else []):
                     bad, checks, _ = self.failing()
@@ -1619,7 +1625,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], ["security-key-device"])
 
     @unittest.skipIf(os.geteuid() == 0, "root can list mode 000 directories")
-    def test_only_searchable_directories_that_need_listing_can_be_not_checked(self):
+    def test_unsearchable_directories_of_the_lead_and_searchable_directories_that_need_listing(self):
         agents = ["agent-sockets", "broker-key-agent"]
         for expected, root, path in ((["security-key-device"], self.sys, "dev/bus/usb/001"),
                                      (["security-key-device"], self.sys, "dev"),
@@ -1636,7 +1642,20 @@ class Managed(unittest.TestCase):
                 os.makedirs(d, exist_ok=True)
                 os.chmod(d, 0)
                 try:
-                    self.assertEqual(self.failing()[0], [])
+                    # The lead can restore search on its own directories, even for a literal socket name.
+                    bad, checks, _ = self.failing()
+                    self.assertEqual(bad, expected or agents)
+                    for fid in bad:
+                        self.assertIn("not checked: " + d, checks[fid]["detail"])
+                    # With a different owner, mode 000 keeps even a known child out of reach.
+                    owned = D.owned_directory
+
+                    def other_owner(path):
+                        with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1):
+                            return owned(path)
+
+                    with mock.patch.object(D, "owned_directory", side_effect=other_owner):
+                        self.assertEqual(self.failing()[0], [])
                     # Model a different user's 0711 directory. We own the fixture, so remove owner read too.
                     os.chmod(d, 0o311)
                     bad, checks, text = self.failing()
@@ -1740,11 +1759,12 @@ class Managed(unittest.TestCase):
             f.write("https://user:token@git.example.org\n")
         self.assertEqual(self.failing()[0], ["push-credentials"])
         os.remove(cred)
-        for var in ("GIT_ASKPASS", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GIT_SSL_KEY", "GIT_SSL_CERT"):
-            with self.subTest(var=var):
-                os.environ[var] = "/bin/true"
-                self.assertEqual(self.failing()[0], ["push-credentials"])
-                del os.environ[var]
+        for var in ("GIT_ASKPASS", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GIT_SSL_KEY", "GIT_SSL_CERT", "GIT_PROXY_SSL_KEY"):
+            with self.subTest(var=var), mock.patch.dict(os.environ, {var: "/bin/true"}):
+                bad, checks, text = self.failing()
+                self.assertEqual(bad, ["push-credentials"])
+                self.assertIn(var + " is set", checks["push-credentials"]["detail"])
+                self.assertNotIn(os.environ[var], text)
         subprocess.run(["git", "-C", self.repo, "config", "credential.helper", "store"], check=True)
         bad, checks, _ = self.failing("--project", "demo")
         self.assertEqual(bad, ["push-credentials"])
@@ -2331,7 +2351,9 @@ class Command(Base):
     def test_help_describes_it(self):
         r = subprocess.run([BIN, "doctor", "--help"], capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0)
-        for word in ("--strict", "--json", "QARGI_BUSCTL", "RemoveIPC", "remove-ipc.conf", "project-env", "qargi env check"):
+        for word in ("--strict", "--json", "QARGI_BUSCTL", "RemoveIPC", "remove-ipc.conf", "project-env", "qargi env check",
+                     "--managed", "IdentityAgent", "/etc/ssh/ssh_config", "selected by Include", "first parents",
+                     "GIT_SSL_KEY", "GIT_SSL_CERT", "GIT_PROXY_SSL_KEY", "http.proxysslkey", "https_proxy"):
             self.assertIn(word, " ".join(r.stdout.split()), word)
 
 

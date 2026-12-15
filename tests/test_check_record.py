@@ -951,6 +951,36 @@ class StoredObjects(unittest.TestCase):
 # ======================================================================================================== the ledger (spec 9)
 
 class KeyLock(unittest.TestCase):
+    def test_directory_disappears_during_creation_or_before_append_open(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger = C.Ledger(root)
+            keydir = os.path.join(ledger.base, 'entry')
+            for take, path, operation in ((lambda: C.try_key_lock(keydir), os.path.join(keydir, 'lock'), 'makedirs'),
+                                          (ledger.append_lock, os.path.join(ledger.base, 'append.lock'), 'makedirs'),
+                                          (ledger.append_lock, os.path.join(ledger.base, 'append.lock'), 'open')):
+                with self.subTest(path=path, operation=operation):
+                    real = getattr(os, operation)
+
+                    def disappear_once(*args, **kwargs):
+                        if attempt.call_count == 1:
+                            raise FileNotFoundError
+                        return real(*args, **kwargs)
+
+                    with mock.patch.object(C.os, operation, side_effect=disappear_once) as attempt:
+                        fd = take()
+                    try:
+                        self.assertTrue(os.path.samefile(fd, path))
+                    finally:
+                        os.close(fd)
+
+    def test_append_directory_disappearance_obeys_the_deadline(self):
+        with tempfile.TemporaryDirectory() as root:
+            for operation in ('makedirs', 'open'):
+                with self.subTest(operation=operation), mock.patch.object(C.os, operation, side_effect=FileNotFoundError) as attempt:
+                    with self.assertRaises(C.LockTimeout):
+                        C.Ledger(root).append_lock(0)
+                    self.assertEqual(attempt.call_count, 1)
+
     def test_directory_removed_before_open_is_recreated(self):
         with tempfile.TemporaryDirectory() as root:
             directory = os.path.join(root, 'entry')

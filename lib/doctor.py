@@ -76,7 +76,7 @@ and an ssh agent is asked for its public keys only. The trust
 sets it compares with are public: the signers line of the seat's projection, the owner signers file, .check-record/allowed_signers of the repository.
 Under --managed the setup creates nothing: when instances.json or agents.json of the configuration, or sessions.json of the state, is missing, the
 command refuses (exit 1) and names them, before any check, since a read-only bind of the configuration refuses the setup's write."""
-import contextlib, fnmatch, glob, io, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile  # noqa: E401
+import contextlib, errno, fnmatch, glob, io, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -780,16 +780,44 @@ def expand(pattern):
     return sorted(glob.glob(pattern))
 
 
+def owned_directory(path):
+    """The lead can restore search permission on its own directory, even when its mode is 000."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
+
+
+def checked_walk(top, onerror):
+    """Report incomplete walks, including a directory we can list but cannot search."""
+    def unlisted(e):
+        if os.access(e.filename, os.X_OK) or owned_directory(e.filename):
+            onerror(e)
+
+    for d, dirs, files in os.walk(top, onerror=unlisted):
+        if os.access(d, os.X_OK):
+            yield d, dirs, files
+        else:
+            dirs.clear()
+            if owned_directory(d):
+                onerror(PermissionError(errno.EACCES, "no search permission", d))
+
+
 def checked_paths(patterns, onerror):
     """Expand device and socket patterns without glob's silent loss of unreadable directories.
-    Only a wildcard needs a listing. Without search permission no child is reachable."""
+    Only a wildcard needs a listing. A missing search permission matters even for a literal child of our own directory."""
     listings = {}
+    unsearchable = set()
 
     def matches(pattern):
         parent, part = os.path.split(pattern)
         dirs = matches(parent) if any(ch in parent for ch in "*?[") else [parent]
         for d in dirs:
             if not os.access(d, os.X_OK):
+                if d not in unsearchable and owned_directory(d):
+                    unsearchable.add(d)
+                    onerror(PermissionError(errno.EACCES, "no search permission", d))
                 continue
             if not any(ch in part for ch in "*?["):
                 path = os.path.join(d, part)
@@ -1119,19 +1147,18 @@ def git_credentials(ctx):
 def ssh_files(top):
     """(the files below the ssh directory top that this process may read, but those that hold no key by their name (ssh_public), by metadata only
     and never opened; problems). Links are followed to a regular file and directories walked; a link to a directory is not followed and a
-    searchable directory that cannot be listed is a problem ("not checked: ..."): a key below it would be missed."""
+    searchable or lead-owned directory that cannot be checked is a problem: a key below it would be missed."""
     out, problems = [], []
     if not os.path.isdir(top):
         return ([top] if os.path.isfile(top) and readable(top) else []), []
 
     def unlisted(e):
-        if not os.access(e.filename, os.X_OK):
-            return
         problems.append("not checked: %s cannot be listed (%s), so a key in it would be missed: make it listable or keep it out of the sandbox"
                         % (e.filename, e.strerror))
-    for d, dirs, names in os.walk(top, onerror=unlisted):
+    for d, dirs, names in checked_walk(top, unlisted):
         for n in sorted(dirs):
-            if os.path.islink(os.path.join(d, n)) and os.access(os.path.join(d, n), os.X_OK):
+            path = os.path.join(d, n)
+            if os.path.islink(path) and (os.access(path, os.X_OK) or owned_directory(path)):
                 problems.append("not checked: %s is a link to a directory, which this check does not follow, so a key below it would be missed: "
                                 "replace the link by the directory, or keep it out of the sandbox" % os.path.join(d, n))
         for n in sorted(names):
@@ -1259,8 +1286,6 @@ def ssh_identities(home, sysroot):
     if os.access(top, os.X_OK):
         read(os.path.join(top, "config"), 0, top)
     read(os.path.join(system, "ssh_config"), 0, system)
-    for cfg in checked_paths([os.path.join(system, "ssh_config.d/*")], unlisted):
-        read(cfg, 0, system)
     return sorted(set(files)), sorted(set(agents)), file_errors + problems, agent_errors + problems
 
 
@@ -1319,8 +1344,7 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         unlisted = []
 
         def cannot_list(e):
-            if not isinstance(e, PermissionError) or os.access(e.filename, os.X_OK):
-                unlisted.append("not checked: %s cannot be listed (%s)" % (e.filename, e.strerror))
+            unlisted.append("not checked: %s cannot be listed (%s)" % (e.filename, e.strerror))
 
         if f["unresolved"]:                    # a check of nothing shows nothing: it fails and says what to set
             found.append("not checked: " + f["unresolved"])
@@ -1342,7 +1366,7 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         elif fid == "security-key-device":
             for p in checked_paths(f["paths"], cannot_list):
                 if os.path.isdir(p):
-                    for d, _, files in os.walk(p, onerror=cannot_list):
+                    for d, _, files in checked_walk(p, cannot_list):
                         found += ["%s can be read" % os.path.join(d, n) for n in sorted(files) if readable(os.path.join(d, n))]
                 elif readable(p):
                     found.append("%s can be read" % p)

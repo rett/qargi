@@ -126,6 +126,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi doctor --managed` fails `security-key-device` and `agent-sockets` when it cannot list a directory during the check. A `not checked:` line names the directory.
 - `qargi doctor --managed` skips directories it cannot search and checks literal socket names without listing their directory. Both agent checks report incomplete wildcard searches.
 - `qargi gate run` retries the lock when a concurrent lead state import removes its directory just before the lock file opens.
+- `qargi gate run` retries both ledger locks when an import removes a directory during creation or before open. The append lock keeps its original deadline.
+- `qargi help doctor` and the manual describe managed checks for SSH configuration, directory permissions, first-parent trust sets, TLS keys and proxy credentials.
+- Members may pass operands through `xargs` to `qargi help`, `qargi status` and `qargi doctor` when the command name is written out.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
@@ -164,7 +167,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An owner signature is refused (`sig-tool-key`) when the key ssh-keygen names on its Good line is not the key the signature carries; the CI reference verifier does the same.
 - `qargi doctor --managed` checks signing keys against the first parents of HEAD and local branch tips, so removing a key at the tip cannot hide the trust set the gate uses.
 - `qargi doctor --managed` checks Git TLS environment variables, proxy credentials and `http.proxySSLKey`. It also checks keys and agent sockets named by the user and system SSH configurations.
-- The member guard refuses an `xargs` replacement string in the verb of any qargi area, including `-I` and `-J`. A project name may still come from the input.
+- The member guard checks for `xargs` replacements such as `-I` and `-J` in qargi verbs. A project name may still come from the input.
+- `qargi doctor --managed` reports an incomplete check for an unsearchable key, socket or device directory owned by the lead, who can restore search permission.
+- `qargi doctor --managed` checks `GIT_PROXY_SSL_KEY` and reads system SSH snippets only when selected by `Include`. `qargi paths` describes both checks.
+- A quoted redirection and `--project` can no longer hide an `xargs` replacement in a qargi verb from the member guard.
+- The member guard refuses `qargi` through `xargs` when the replacement starts with `-` and could be mistaken for an option while reading the area or verb.
 
 ## [0.3.23] - 2026-12-10
 

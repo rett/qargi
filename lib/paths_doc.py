@@ -664,8 +664,8 @@ def forbidden(ctx, sysroot="/"):
          at(home, ".ssh"), [],
          "no file of the lead's ssh directory, or of a directory below it, is readable but those that hold no key: NAME.pub, known_hosts*, "
          + ", ".join(SSH_PUBLIC) + "; a key is found whatever its name; no file that IdentityFile of the ssh configuration (and the files it includes) "
-         "names outside it is readable (user config, /etc/ssh/ssh_config and /etc/ssh/ssh_config.d/*); a link to a searchable directory below it, "
-         "a searchable directory that cannot be listed, a configuration that cannot be read and an "
+         "names outside it is readable (user config and /etc/ssh/ssh_config, including ssh_config.d files only through Include); a link to a searchable directory below it, "
+         "a searchable or lead-owned directory that cannot be checked, a configuration that cannot be read and an "
          "IdentityFile that cannot be resolved here are not checked", no_home),
         ("security-key-device", "device", "no device node of a security key is reachable", sorted([sysp("dev/hidraw*"), sysp("dev/bus/usb")]), [],
          "no hidraw device and no file of the usb device tree can be opened for reading", None),
@@ -678,7 +678,7 @@ def forbidden(ctx, sysroot="/"):
          ".check-record/allowed_signers of the repository (its work tree, HEAD, local branch tips and their first parents); a trust set that cannot be read is not checked", no_trust),
         ("push-credentials", "credential", "no file, variable, helper or socket with which a push to the project's remote authenticates is readable: the lead pushes nothing itself",
          sorted(at(cfg, "git/credentials") + at(home, ".git-credentials", ".netrc", ".git-credential-cache/socket") + at(cache, "git/credential/socket")),
-         ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSL_KEY", "GIT_SSL_CERT", "SSH_ASKPASS"],
+         ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSL_KEY", "GIT_SSL_CERT", "GIT_PROXY_SSL_KEY", "SSH_ASKPASS"],
          "the files cannot be read, the sockets of git's credential cache accept no connection, the variables are unset, "
          + ", ".join(PROXY_ENV) + " carry no user information, and git's configuration, "
          "asked by key name, names no credential helper, askpass or ssh command, sets no http extra header, cookie file or client key or "
