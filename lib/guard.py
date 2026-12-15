@@ -20,6 +20,10 @@ runs a program or reads another configuration file or tree (GIT_RUNS_CODE: alias
 diff.external, credential.*, filter.*, gpg.*, url.*.insteadOf, remote.*.url|uploadpack ...), and `git config` that writes such a key for later (set, --add, --replace-all or
 KEY VALUE, in any scope or --file, after -C, the key read in any case), or that can write any key (--edit, a section renamed), or whose key a variable or xargs brings
 (config_refusal); `--exec-path=DIR`, and the variables GIT_CONFIG_*, GIT_EXEC_PATH, GIT_SSH* in front of it. A git subcommand, or a qargi area or a verb of a gated area, that a variable or a substitution builds is refused.
+Git through xargs (git_xargs_refusal) is refused with no subcommand written out (`echo push | xargs git`), or with a replacement string (-I, -J, -i, --replace;
+one the guard cannot read, xargs_replace_of, too) that may stand in the subcommand or in git's options before it (`xargs -I@ git @`, `xargs -I@ git -c @ log`):
+the subcommand comes from the input and could be push. In the same way `git remote` with no verb written out, and `git svn` and `git p4` with no verb or a
+replacement in their words (the input could be add, dcommit or submit); `xargs git add` and `xargs -I{} git log -- {}` stay allowed.
 
 Review is read-only as a rule. A member whose definition passes `--class read-only` (the hook command in its frontmatter; the
 member's file sits in the runtime's agents directory in the checkout, which the guard protects outside a run's clone: qargi
@@ -849,6 +853,10 @@ def git_words_refusal(pre, rest, redirs):
     nonopt = [t for t in args if not t.startswith("-")]
     if sub == "remote" and nonopt[:1] and nonopt[0] in REMOTE_CHANGES:
         return "changing a git remote is not available to an agent"
+    if any(os.path.basename(t) == "xargs" for t in pre):
+        why = git_xargs_refusal(pre, rest[:k], sub, args)
+        if why:
+            return why
     if builds_word(sub):
         return "a git subcommand that a variable or a substitution builds (%s) could be a push or any other verb and is not available to an agent" % sub
     if sub == "config":
@@ -864,6 +872,28 @@ def git_words_refusal(pre, rest, redirs):
         m = ASSIGNMENT.match(t)
         if m and GIT_ENV_RUNS_CODE.match(m.group(1)):
             return "git with %s set reads a configuration that runs a program or gives a git command another name (an alias can be a push) and is not available to an agent" % m.group(1)
+    return None
+
+
+def git_xargs_refusal(pre, global_words, sub, args):
+    """The reason git run through xargs (pre: the words before git, an xargs among them) may take its subcommand, or the verb that makes git remote, svn or p4
+    publish or change a remote, from xargs's input, or None. xargs appends its input after the words it is given, and with a replacement string (-I, -J, -i,
+    --replace) puts it in every word that holds the string: with no subcommand written out (only global options, or none), or with the replacement in the
+    subcommand or in a global option or its value (global_words: the words between git and its subcommand; -c @ can set an alias or a program), or one the
+    guard cannot read (xargs_replace_of gives ""), which may stand in any word, the subcommand comes from the input and could be push. git remote with no verb
+    written out could be given add or set-url, and git svn or git p4 with no verb, or a replacement in their words, dcommit or submit (refused in any word)."""
+    rep = xargs_replace_of(pre + ["git"], len(pre))
+    if not sub or rep == "" or (rep and any(rep in w for w in global_words + [sub])):
+        return ("git through xargs with no subcommand written out, or with a replacement string (-I, -J, -i, --replace) that may stand in the subcommand or in "
+                "git's options before it, takes its subcommand from the input, which could be push, and is not available to an agent; write the subcommand out "
+                "on the line, with no replacement string in it or before it")
+    nonopt = [t for t in args if not t.startswith("-")]
+    if sub == "remote" and (not nonopt or (rep and rep in nonopt[0])):
+        return ("git remote through xargs with no verb written out, or with a replacement string in it, takes its verb from the input, which could be add or "
+                "set-url (changing a remote), and is not available to an agent; write the verb out on the line (show and get-url only read)")
+    if sub in ("svn", "p4") and (not nonopt or (rep and any(rep in a for a in args))):
+        return ("git %s through xargs with no verb written out, or with a replacement string in its words, takes its verb from the input, which could be %s, "
+                "and is not available to an agent; write the verb out on the line" % (sub, "dcommit" if sub == "svn" else "submit"))
     return None
 
 
@@ -958,9 +988,16 @@ def blocked(command, depth=0):
             why = blocked(alt, depth + 1)                           # too, also when this one has no program (timeout -s '<' 5 git push: '<' read as a redirection takes 5)
             if why:
                 return why
-    for _, ps in passes(command) if depth < 3 else ():       # a shell fed its program on its standard input or in a file the line writes: the text the line shows is read again
+    for _, ps in passes(command):
         for n, p in enumerate(ps):
             toks, i = parsed(p.text)
+            joined = xargs_joined(ps, n, toks, i)
+            if joined is not None:                               # xargs cut from its replacement or program by a quoted separator (`xargs -I'v;' git 'v;'`): the command read whole as well
+                why = blocked(joined, depth)                         # (the separators inside the quote are gone from the joined text, so the reading ends)
+                if why:
+                    return why
+            if depth >= 3:                                       # a shell fed its program on its standard input or in a file the line writes: the text the line shows is read again
+                continue
             if i < len(toks) and (os.path.basename(toks[i]) in SHELLS or os.path.basename(toks[i]) in SOURCES):
                 for text in program_fed(ps, n, ".")[0] + xargs_replaced(ps, n):
                     why = blocked(as_program(text), depth + 1)
