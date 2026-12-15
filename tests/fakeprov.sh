@@ -13,9 +13,20 @@
 #   fake_family SRC TOOL NAME [CATALOG_FILTER [LOCAL_FILTER [CLOUD_FILTER]]]
 #       the catalog NAME and two runtimes of family NAME that use it, NAME-local and NAME-cloud; a project names them as
 #       {"local": "NAME-local", "cloud": "NAME-cloud"}, or by the family name NAME alone (resolved with a notice).
+#   native_copy DEST [bash|python3]
+#       DEST: a copy (never a link) of the host's bash or python3 program, a native program a run may start (lib/runtime_exec.py).
+#   pin_program ANSWERS RUNTIME PROGRAM [SCRIPT]
+#       the owner's pin models.runtime_exec.local.RUNTIME in the project answers file ANSWERS, written as the fixture of a scratch
+#       project (by fixture), with the sha256 of PROGRAM and of SCRIPT as they are now: a run of RUNTIME starts PROGRAM SCRIPT ARGS...
+#       and never looks on PATH. unpin_program ANSWERS RUNTIME removes it.
+#   host_clients_unreachable
+#       run when sourced: the stubs of tests/hermetic.sh (ant, claude, codex) are scripts, which the ladder of a local run passes over,
+#       so a host client further down PATH (a plain launcher of the real codex) would be what a run starts. A native copy of false of each
+#       name, in a directory right after HERMETIC/bin, is what the ladder finds instead: it exits 1 and starts nothing.
 
-# Stand-in for the process-box launcher. Record the public prefix and command
-# name only. A marker beside it can suppress the probe or launch report.
+# Stand-in for the process-box launcher. Record the public prefix, the command
+# and its argv (never the environment). A marker beside it can suppress the probe
+# or launch report.
 fake_process_bwrap() {
   cat > "$1" <<'PY'
 #!/usr/bin/python3 -I
@@ -28,7 +39,7 @@ with os.fdopen(fd) as f:
     spec = json.load(f)
 cmd = spec["argv"]
 with (root / "calls").open("a") as f:
-    print(json.dumps({"prefix": sys.argv[1:sys.argv.index("--")], "command": cmd and cmd[0],
+    print(json.dumps({"prefix": sys.argv[1:sys.argv.index("--")], "command": cmd and cmd[0], "argv": cmd,
                       "cwd": spec["cwd"], "stdin": spec["expect"].get("stdin")}), file=f)
 if (root / ("drop-launch" if cmd else "drop-probe")).exists():
     sys.exit(0)
@@ -100,3 +111,43 @@ if [ -n "$final" ]; then echo "stub report" > "$final"; fi
 STUB
   chmod +x "$tool/stubs/$name"
 }
+
+native_copy() { # DEST [bash|python3]: a copy of a native program of the host
+  local src
+  case ${2:-bash} in
+    bash) src=$(type -P bash);;
+    python3) src=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.executable))');;
+    *) echo "native_copy: bash or python3" >&2; return 2;;
+  esac
+  src=$(readlink -f "$src") && mkdir -p "$(dirname "$1")" && cp "$src" "$1" && chmod 755 "$1"
+}
+
+pin_program() { # ANSWERS RUNTIME PROGRAM [SCRIPT]: the owner's pin of RUNTIME, as a fixture of a scratch project
+  local rec
+  rec=$(jq -n --arg p "$3" --arg h "$(sha256sum < "$3" | cut -c1-64)" '{program: $p, sha256: $h, by: "fixture", at: "2026-12-15T00:00:00Z"}') || return 1
+  if [ -n "${4:-}" ]; then
+    rec=$(jq --arg s "$4" --arg h "$(sha256sum < "$4" | cut -c1-64)" '. + {script: {path: $s, sha256: $h}}' <<<"$rec") || return 1
+  fi
+  jq --arg r "$2" --argjson rec "$rec" '.models.runtime_exec.local[$r] = $rec' "$1" > "$1.pin" && mv "$1.pin" "$1"
+}
+
+unpin_program() { # ANSWERS RUNTIME
+  jq --arg r "$2" 'del(.models.runtime_exec.local[$r]) | if .models.runtime_exec.local == {} then del(.models.runtime_exec) else . end' "$1" > "$1.pin" \
+    && mv "$1.pin" "$1"
+}
+
+host_clients_unreachable() {
+  local d t
+  { [ -n "${HERMETIC:-}" ] && [ -d "$HERMETIC/bin" ]; } || return 0
+  d=$HERMETIC/native-stop
+  mkdir -p "$d" || return 1
+  for t in ant claude codex; do
+    [ -x "$d/$t" ] || cp "$(readlink -f "$(type -P false)")" "$d/$t" || return 1
+  done
+  case ":$PATH:" in
+    *":$d:"*) ;;
+    *":$HERMETIC/bin:"*) PATH=${PATH/"$HERMETIC/bin:"/"$HERMETIC/bin:$d:"}; export PATH;;
+    *) PATH=$d:$PATH; export PATH;;
+  esac
+}
+host_clients_unreachable
