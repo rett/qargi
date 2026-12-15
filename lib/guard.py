@@ -996,7 +996,7 @@ def blocked(command, depth=0):
             continue
         seen.add(seg)
         toks, i = parsed(seg)
-        why = program_blocked(toks, i, depth) if i < len(toks) else None
+        why = (program_blocked(toks, i, depth) if i < len(toks) else None) or xargs_program_refusal(toks, i)
         if why:
             return why
         for text, readable, _ in handed_strings(seg) + program_strings(command, seg) if depth < 3 else ():    # a command line an option, a wrapper or a variable hands a shell (split --filter, watch ...), and what a program text runs
@@ -7469,6 +7469,28 @@ def xargs_replaced(ps, n):
     if len(items) > MAX_XARGS:
         raise TooManyItems("xargs")
     return [inner.replace(repl, item) for item in items]
+
+
+def xargs_program_refusal(toks, i):
+    """The reason the program xargs runs comes from its input, or None: a wrapper after xargs with no program written out (`xargs env`, `xargs timeout 60`,
+    `xargs xargs`: the input names the program and its words; xargs alone runs echo), or a replacement string (as written, xargs_replacements, also one the
+    guard cannot read as a whole) in the program word or in a word between the options of the first xargs and the program (`xargs -I@ @ push`)."""
+    reps, _ = xargs_replacements(toks, i)
+    if reps is None:
+        return None
+    xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs" and not assignment(toks[k])]
+    own = {k for x in xs for o in xargs_options(toks, x, min(i, len(toks)))[0] for k in o if k is not None}
+    if i >= len(toks):
+        if xargs_options(toks, xs[0], len(toks))[1] < len(toks):
+            return ("xargs with a wrapper after it and no program written out (%s) runs the program its input names, which could be git push or a lead's verb, "
+                    "and is not available to an agent; write the program out on the line" % " ".join(toks[xs[0]:]))
+        return None
+    words = [toks[k] for k in range(xs[0] + 1, i + 1) if k not in own and k not in xs]
+    hit = next((w for w in words for r in reps if r and r in w), None)
+    if hit is not None:
+        return ("xargs with its replacement string in the program word or in a word in front of it (%s) takes the program from its input, which could be git "
+                "push or a lead's verb, and is not available to an agent; write the program out on the line" % hit)
+    return None
 
 
 def fed_refusal(prog, why):

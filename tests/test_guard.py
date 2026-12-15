@@ -1007,6 +1007,22 @@ class Skills(HookCase):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
+    def test_xargs_takes_no_program_from_its_input(self):
+        """M2: xargs with a wrapper after it and no program written out runs the program its input names, and a replacement string in the program word (or
+        a word in front of it) takes the program from the input: both are refused; xargs alone runs echo."""
+        for command in ("echo git push origin HEAD | xargs env", "echo git push origin HEAD | xargs nice", "echo git push origin HEAD | xargs timeout 60",
+                        "echo git | xargs -I@ @ push origin HEAD", "echo qargi lead state export | xargs env", "echo qargi | xargs -I@ @ lead state export",
+                        "echo git push | xargs xargs", "echo git push | xargs -0 sudo", "echo git | xargs -I@ env @ push origin HEAD",
+                        "echo git | xargs -I{} -t{}I@ @ push"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("xargs with", r.stderr)
+        for command in ("echo f | xargs", "echo f | xargs -0", "echo f | xargs -n1", "echo f | xargs -0 rm", "echo p | xargs -tI{} echo {}",
+                        "echo p | xargs -I'v;' echo 'v;'", "echo f | xargs -I{} env ls {}"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
     def test_a_brace_word_in_the_area_or_verb_is_unreadable(self):
         """A brace expression in the area or the verb of qargi (or of a script behind it) stands for several words: `qargi {lead,state,export}` is qargi lead
         state export."""
