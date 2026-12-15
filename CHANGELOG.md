@@ -125,6 +125,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi lead state export` and `import` assign feature, release and finish-intent records to the longest matching project name stored on the seat, so `app` cannot carry records of a known `app-web` project.
 - `qargi doctor --managed` fails `security-key-device` and `agent-sockets` when it cannot list a directory during the check. A `not checked:` line names the directory.
 - `qargi doctor --managed` skips directories it cannot search and checks literal socket names without listing their directory. Both agent checks report incomplete wildcard searches.
+- `qargi gate run` retries the lock when a concurrent lead state import removes its directory just before the lock file opens.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

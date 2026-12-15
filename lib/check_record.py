@@ -1088,7 +1088,10 @@ def try_key_lock(keydir):
     path = os.path.join(keydir, 'lock')
     for _ in range(LOCK_REOPENS):
         os.makedirs(keydir, mode=0o700, exist_ok=True)
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except FileNotFoundError:  # lead state import removed the directory after makedirs
+            continue
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
