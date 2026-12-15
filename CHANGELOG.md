@@ -122,7 +122,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local run` now watches the member's process group for up to 30 seconds after KILL so slow reaping on a busy host is less likely to turn an interruption into a cleanup failure. The runner still allows 5 seconds after TERM and stops waiting as soon as the kernel reports the group gone.
 - `qargi local verify` and `qargi local clean` now recognize ref moves the lead journaled from another worktree of the same repository. The journal's `repo` field now holds the resolved Git common directory. Entries keyed by a checkout path no longer match by that path. Matching origin by URL is unchanged.
   After upgrading, `local verify` and `local clean` refuse open runs whose only explanation for a local ref move is a pre-upgrade journal entry (prepare them again or discard them), previously journaled apply tips no longer match (clean applied runs before upgrading or reapply or discard them afterward), and the next `qargi ref note` starts from absent because it cannot find the previous note for that branch.
-- `qargi lead state export` and `import` assign feature, release and finish-intent records to the longest matching project name stored on the seat, so `app` cannot carry records of a known `app-web` project.
+- `qargi lead state export` and `import` refuse project names that do not match `[a-z][a-z0-9]{0,23}`, including names with a hyphen.
 - `qargi doctor --managed` fails `security-key-device` and `agent-sockets` when it cannot list a directory during the check. A `not checked:` line names the directory.
 
 ### Security

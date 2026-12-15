@@ -118,9 +118,7 @@ H1=$(hist 00000000000000a1 "feature verify")
 echo "$H1" > "$A/s/history/app.jsonl"
 echo '{"token":"cafe00000000","approval":{"words":"the owner: cut it"},"steps":["sign","tag"],"done":{"sign":"x","tag":"y"}}' > "$A/s/release/app-1.0.0.cut.json"
 echo '{"schema":2,"state":"completed"}' > "$A/s/finish-intent/app-release-1.0.0.json"
-echo '{}' > "$A/c/projects/app-web.json"
-web_records=(features/app-web-f2.json release/app-web-2.0.0.cut.json finish-intent/app-web-release-2.0.0.json)
-for p in "${web_records[@]}"; do echo '{}' > "$A/s/$p"; done
+echo '{}' > "$A/c/projects/app-release.json"  # a stray answers file cannot claim app's finish intent
 echo 'lock' > "$A/s/finish-intent/app-release-1.0.0.json.lock"
 echo '{"pass":true}' > "$A/s/check-records/check-record-1/aa/bb/0001.pass.json"
 echo 'PRIVATE KEY' > "$A/s/credentials/grantee_lead_ed25519"
@@ -175,9 +173,9 @@ run SA "$DA" lead state export --out "$X/b1" --project app; rc=$?
 grep -q "^wrote the lead state of app to $X/b1" "$T/o" && ok "export: says where it wrote the bundle" || no "export: $(out)"
 [ "$(snapshot "$A/s" "$A/c" "$A/home" -- "$R")" = "$before" ] && ok "export: read only (state, configuration, memory and refs unchanged)" || no "export changed state: $(diff <(echo "$before") <(snapshot "$A/s" "$A/c" "$A/home" -- "$R") | head)"
 M=$X/b1/manifest.json
-for p in "${web_records[@]}"; do
-  [ ! -e "$X/b1/records/$p" ] && jq -e --arg p "records/$p" 'all(.files[]; .path != $p)' "$M" >/dev/null \
-    && ok "export: app excludes $p of app-web" || no "export: app carried $p of app-web"
+for p in release/app-1.0.0.cut.json finish-intent/app-release-1.0.0.json; do
+  cmp -s "$A/s/$p" "$X/b1/records/$p" && jq -e --arg p "records/$p" 'any(.files[]; .path == $p)' "$M" >/dev/null \
+    && ok "export: app keeps $p despite a stray app-release.json" || no "export: missing or changed $p with a stray app-release.json"
 done
 $JK validate qargi-lead-state "$M" 2>"$T/v" && ok "export: manifest.json is a valid document of the kind qargi-lead-state" || no "manifest not valid: $(cat "$T/v")"
 [ "$(jq -r '[.schema, .kind, .format, .project] | @tsv' "$M")" = "$(printf '1\tqargi-lead-state\tqargi.lead-state/1\tapp')" ] && ok "export: schema, kind, format and project" || no "manifest head: $(jq -c '[.schema,.kind,.format,.project]' "$M")"
@@ -185,7 +183,7 @@ $JK validate qargi-lead-state "$M" 2>"$T/v" && ok "export: manifest.json is a va
 [ "$(jq -r .source.lead "$M")" = alice ] && [ "$(jq -r .source.instance "$M")" = "$(jq -r .id "$A/s/marshal/instance.json")" ] && ok "export: the source lead id and instance id, as facts" || no "source: $(jq -c .source "$M")"
 for p in config/projects/app.json config/packs/skills/s1/SKILL.md config/packs/skills/s1/.pack.json config/packs/providers/p1/.pack.json config/packs/accepted.json \
          config/packs/links.json records/marshal/app.signers records/marshal/app.enabled records/features/.accepted-r2-app.json records/features/app-f1.json \
-         records/history/app.jsonl records/release/app-1.0.0.cut.json records/finish-intent/app-release-1.0.0.json \
+         records/history/app.jsonl \
          records/check-records/check-record-1/aa/bb/0001.pass.json memory/projects/app/roles/build/note.md handoff.json handoff.md repo.bundle; do
   { [ -f "$X/b1/$p" ] && jq -e --arg p "$p" '.files | map(.path) | index($p) != null' "$M" >/dev/null; } && ok "export: $p in the bundle and the manifest" || no "export: $p missing: $(jq -c '[.files[].path]' "$M")"
 done
@@ -243,6 +241,12 @@ cmp -s "$T/o" "$X/b2/manifest.json" && ok "export --json: what it prints is mani
 [ "$(jq -c '[.files[] | select(.class != "handoff")], .refs, .audit' "$M")" = "$(jq -c '[.files[] | select(.class != "handoff")], .refs, .audit' "$X/b2/manifest.json")" ] && ok "export: repeatable (the same files, refs and audit digest)" || no "a second export differs"
 
 # the refusals of export: nothing is written
+run SA "$DA" lead state export --out "$X/bad-name" --project app-web; rc=$?
+[ "$rc" = 2 ] && grep -qF 'not a project name: app-web' "$T/e" && [ ! -e "$X/bad-name" ] \
+  && ok "export: a hyphen in the project name is refused" || no "export app-web: rc=$rc $(out)"
+run SA "$DA" lead state export --out "$X/bad-name" --project $'app\n'; rc=$?
+[ "$rc" = 2 ] && grep -qF 'which project?' "$T/e" && [ ! -e "$X/bad-name" ] \
+  && ok "export: a project name with a trailing newline is refused" || no "export newline: rc=$rc $(out)"
 mkdir -p "$X/full"; echo x > "$X/full/f"
 run SA "$DA" lead state export --out "$X/full" --project app; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-out-invalid ] && grep -q 'not-empty' "$T/e" && [ "$(ls "$X/full")" = f ] && ok "export: a directory that is not empty is refused (lead-state-out-invalid), nothing written" || no "not empty: rc=$rc $(out)"
@@ -436,14 +440,6 @@ add_entry() { # PATH CLASS REL CONTENT: a file added to the copy $T/cb and liste
   mkdir -p "$(dirname "$T/cb/$1")"; printf '%s\n' "$4" > "$T/cb/$1"
   jq --arg p "$1" --arg c "$2" --arg r "$3" '.files += [{path: $p, sha256: "", bytes: 0, class: $c, root: "QARGI_HOME", rel: $r}]' "$T/cb/manifest.json" > "$T/m" && cp "$T/m" "$T/cb/manifest.json"
 }
-fresh_seat prefix; mkdir -p "$S_/c/projects"; echo '{}' > "$S_/c/projects/app-web.json"
-for p in "${web_records[@]}"; do
-  cls=release; if [[ $p == features/* ]]; then cls=records; fi
-  copy_bundle; add_entry "records/$p" "$cls" "state/$p" '{}'; rehash "$T/cb"
-  run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
-  [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && grep -qF "records/$p" "$T/e" && nothing_written \
-    && ok "import: app refuses $p of app-web" || no "import: app-web record $p: rc=$rc $(out)"
-done
 # H1: an approval injected into a tool record is withheld, shown in the plan
 fresh_seat h1; copy_bundle
 add_entry config/packs/tools/t1.pack.json library config/packs/tools/t1.pack.json '{"name":"t1","sha256":"4444444444444444444444444444444444444444444444444444444444444444"}'
@@ -1034,6 +1030,10 @@ run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 copy_bundle; echo '{"schema":1,"kind":"qargi-other"}' > "$T/cb/manifest.json"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && nothing_written && ok "import: a manifest of another kind is refused" || no "kind: rc=$rc $(out)"
+copy_bundle; jq '.project = "app-web"' "$M" > "$T/cb/manifest.json"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && nothing_written \
+  && ok "import: a hyphen in the manifest's project name is refused" || no "import app-web: rc=$rc $(out)"
 copy_bundle; jq '.project = "app\n"' "$M" > "$T/cb/manifest.json"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && nothing_written && ok "import: a project name with a trailing newline is refused by the kind" || no "newline: rc=$rc $(out)"
