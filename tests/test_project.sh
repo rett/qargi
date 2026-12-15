@@ -277,6 +277,14 @@ chkm "accept_no_barrier extra field" ".models.accept_no_barrier.cloud=($ACC + {e
 chkm "accept_no_barrier empty by"   ".models.accept_no_barrier.cloud=($ACC | .by=\"\")" 'models.accept_no_barrier.cloud.by: '
 chkm "accept_no_barrier bad time"   ".models.accept_no_barrier.cloud=($ACC | .at=\"yesterday\")" 'models.accept_no_barrier.cloud.at: '
 chkm "accept_no_barrier empty reason" ".models.accept_no_barrier.cloud=($ACC | .reason=\"\")" 'models.accept_no_barrier.cloud.reason: '
+# Only local write runs may have an acceptance, per runtime.
+SBOX='{"by":"owner","at":"2026-12-12T12:00:00Z","reason":"local build"}'
+SBOX_KEY=".models.accept_no_sandbox.local.codex=$SBOX"
+chk  "accept_no_sandbox recorded"   0 "$SBOX_KEY"
+chkm "accept_no_sandbox cloud"      ".models.accept_no_sandbox.cloud.codex=$SBOX" 'models.accept_no_sandbox: '
+chkm "accept_no_sandbox bad runtime" ".models.accept_no_sandbox.local.Bad=$SBOX" 'models.accept_no_sandbox.local.Bad: '
+chkm "accept_no_sandbox missing reason" "$SBOX_KEY | del(.models.accept_no_sandbox.local.codex.reason)" 'models.accept_no_sandbox.local.codex: exactly {by, at, reason}'
+chkm "accept_no_sandbox extra field" "$SBOX_KEY | .models.accept_no_sandbox.local.codex.review=true" 'models.accept_no_sandbox.local.codex: exactly {by, at, reason}'
 # models.reads_ack.local.RUNTIME: the owner's acknowledgement of read exposure, exactly {by, at}, local only (written by the accept --reads and the extra-runtime enable)
 RACK='{by:"rett",at:"2026-12-12T12:00:00Z"}'
 chk  "reads_ack recorded"           0 ".models.reads_ack.local.codex=$RACK"
@@ -385,6 +393,9 @@ done
 cp $T/c/projects/demo.json $T/before.json
 for kv in 'models.extensions|["x"]|provider enable' 'models.extensions.0|"x"|provider enable' 'models.accept_no_barrier.local|{"by":"a","at":"t","reason":"r"}|provider accept' \
           'models.accept_no_barrier|{"local":{"by":"a","at":"t","reason":"r"}}|provider accept' 'models|{"extensions":["x"]}|provider enable' 'models|{"accept_no_barrier":{}}|provider accept' \
+          "models.accept_no_sandbox.local.codex|$SBOX|provider accept NAME --surface local --no-sandbox" \
+          "models.accept_no_sandbox|{\"local\":{\"codex\":$SBOX}}|provider accept NAME --surface local --no-sandbox" \
+          "models|{\"accept_no_sandbox\":{\"local\":{\"codex\":$SBOX}}}|provider accept NAME --surface local --no-sandbox" \
           'models.reads_ack.local.codex|{"by":"a","at":"2026-12-12T12:00:00Z"}|provider accept' 'models.reads_ack|{"local":{"codex":{"by":"a","at":"2026-12-12T12:00:00Z"}}}|provider accept' \
           'models|{"reads_ack":{}}|provider accept'; do
   IFS='|' read -r k v want <<<"$kv"
@@ -499,8 +510,9 @@ done
 # the same gated paths as set, for every caller; and the marshal backend
 $DA project set demo marshal.lease_minutes 20 >/dev/null 2>&1; cp $T/c/projects/demo.json $T/before.json
 msg=$(project_unset demo marshal.backend 2>&1); rc=$?; { [ $rc != 0 ] && grep -q 'marshal enable' <<<"$msg"; } && echo "ok   unset refuses marshal.backend and points to the marshal verbs" || { echo "FAIL unset marshal.backend (rc=$rc): $msg"; fail=1; }
-jq '.models.extensions=["x"] | .models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}} | .models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' $T/c/projects/demo.json > $T/gated.json; cp $T/gated.json $T/c/projects/demo.json
+jq "$SBOX_KEY"' | .models.extensions=["x"] | .models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}} | .models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' $T/c/projects/demo.json > $T/gated.json; cp $T/gated.json $T/c/projects/demo.json
 for kw in 'models.extensions|provider enable' 'models.extensions.0|provider enable' 'models.accept_no_barrier.local|provider accept' 'models.accept_no_barrier|provider accept' 'models|provider enable' \
+          'models.accept_no_sandbox.local.codex|provider accept NAME --surface local --no-sandbox' 'models.accept_no_sandbox|provider accept NAME --surface local --no-sandbox' \
           'models.reads_ack.local.codex|provider accept' 'models.reads_ack|provider accept'; do
   IFS='|' read -r k want <<<"$kw"
   msg=$(project_unset demo "$k" 2>&1); rc=$?
@@ -535,8 +547,8 @@ $GA store demo models.reads_ack.local.codex '{"by":"a","at":"2026-12-12T12:00:00
 cp $T/before.json $T/c/projects/demo.json
 # project init writes the whole answers file, so it is a route to the same keys: a file that carries models.extensions or models.accept_no_barrier is
 # refused when it would add or change them (a fresh init: when it has them at all); the file is stored only if it leaves them as they are
-GATEKEYS='.models.extensions=["x"]|.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}|.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}'
-for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' '.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}'; do
+GATEKEYS='.models.extensions=["x"]|.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}|.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}'"|$SBOX_KEY"
+for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' '.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' "$SBOX_KEY"; do
   jq "$f | .project=\"fresh\"" <<<"$base" > $T/g.json
   msg=$($DA project init fresh --answers $T/g.json 2>&1); rc=$?
   { [ $rc != 0 ] && [ ! -e $T/c/projects/fresh.json ] && grep -q "qargi provider" <<<"$msg"; } && echo "ok   init of a new project refuses $f and names the verbs" || { echo "FAIL fresh init $f (rc=$rc): $msg"; fail=1; }
@@ -545,7 +557,7 @@ jq '.models.extensions=[] | .models.accept_no_barrier={} | .project="fresh"' <<<
 $DA project init fresh --answers $T/g.json >/dev/null 2>&1 && echo "ok   init takes empty gated keys (a project whose extensions were all disabled)" || { echo "FAIL init refused empty gated keys"; fail=1; }
 rm -f $T/c/projects/fresh.json
 cp $T/c/projects/demo.json $T/before.json
-for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' '.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}'; do
+for f in '.models.extensions=["x"]' '.models.accept_no_barrier={local:{by:"a",at:"2026-11-02T00:00:00Z",reason:"r"}}' '.models.reads_ack={local:{codex:{by:"a",at:"2026-12-12T12:00:00Z"}}}' "$SBOX_KEY"; do
   jq "$f | .project=\"demo\"" <<<"$base" > $T/g.json
   msg=$($DA project init demo --answers $T/g.json --force 2>&1); rc=$?
   { [ $rc != 0 ] && cmp -s $T/before.json $T/c/projects/demo.json && grep -q "qargi provider" <<<"$msg"; } && echo "ok   init --force refuses to add $f" || { echo "FAIL init --force $f (rc=$rc): $msg"; fail=1; }
@@ -556,13 +568,13 @@ jq '.budget_cents = 777' $T/before.json > $T/g.json
 $DA project init demo --answers $T/g.json --force >/dev/null 2>&1 && [ "$(jq .budget_cents $T/c/projects/demo.json)" = 777 ] && [ "$(jq -c .models.extensions $T/c/projects/demo.json)" = '["x"]' ] \
   && echo "ok   init --force with the gated keys unchanged stores the rest" || { echo "FAIL init --force with the gated keys unchanged"; fail=1; }
 cp $T/c/projects/demo.json $T/before.json
-for f in '.models.extensions=["x","y"]' '.models.accept_no_barrier.local.reason="other"' '.models.reads_ack.local.codex.at="2026-12-13T12:00:00Z"'; do
+for f in '.models.extensions=["x","y"]' '.models.accept_no_barrier.local.reason="other"' '.models.reads_ack.local.codex.at="2026-12-13T12:00:00Z"' '.models.accept_no_sandbox.local.codex.reason="other"'; do
   jq "$f" $T/before.json > $T/g.json
   msg=$($DA project init demo --answers $T/g.json --force 2>&1); rc=$?
   { [ $rc != 0 ] && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   init --force refuses to change the stored keys ($f)" || { echo "FAIL init --force $f (rc=$rc): $msg"; fail=1; }
 done
 # dropping a stored entry only narrows trust, so a file may do it
-for f in 'del(.models.extensions)' 'del(.models.accept_no_barrier)'; do
+for f in 'del(.models.extensions)' 'del(.models.accept_no_barrier)' 'del(.models.accept_no_sandbox.local.codex)'; do
   jq "$f" $T/before.json > $T/g.json
   $DA project init demo --answers $T/g.json --force >/dev/null 2>&1 && [ "$(jq -c "$(sed 's/^del(\(.*\))$/\1/' <<<"$f")" $T/c/projects/demo.json)" = null ] \
     && echo "ok   init --force may drop a stored gated key ($f)" || { echo "FAIL init --force $f was not stored"; fail=1; }
