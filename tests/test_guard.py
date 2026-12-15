@@ -926,8 +926,9 @@ class Review(HookCase):
 
 
 class RefusalCodes(HookCase):
-    """Six families of the guard's refusals carry a code of lib/refusals.json (class guard): `[CODE] ` before the sentence, which is the sentence it always was, and a
-    `  next:` line after it from the table GUARD_NEXT. Every other refusal is one line without a code."""
+    """Ten families of the guard's refusals carry a code of lib/refusals.json (class guard): `[CODE] ` before the sentence, which is the sentence it always was, and a
+    `  next:` line after it from the table GUARD_NEXT. Every other refusal is one line without a code. The four codes of the member sandbox are held by
+    SandboxPaths.test_the_sandbox_refusals_carry_their_codes."""
     setUp, tearDown, ability, call = Review.setUp, Review.tearDown, Review.ability, Review.call
 
     def lines(self, r):
@@ -1009,12 +1010,13 @@ class RefusalCodes(HookCase):
             self.assertTrue(r.stderr.startswith("qargi guard: ") and r.stderr.count("\n") == 1, r)
 
     def test_the_table_is_the_catalogue_of_the_guard_class(self):
-        """One table in guard.py and one catalogue: the six codes of class guard, live, exit 2, with the next step the table gives."""
+        """One table in guard.py and one catalogue: the ten codes of class guard, live, exit 2, with the next step the table gives."""
         with open(os.path.join(LIBDIR, "refusals.json"), encoding="utf-8") as f:
             codes = json.load(f)["codes"]
         guard = {k: v for k, v in codes.items() if v["class"] == "guard"}
         self.assertEqual(sorted(guard), sorted(self.J.m.GUARD_NEXT))
-        self.assertEqual(sorted(guard), sorted(["ro-write-outside", "ro-second-tree", "ro-env-restricted", "member-push", "member-lead-verb", "member-run-record"]))
+        self.assertEqual(sorted(guard), sorted(["ro-write-outside", "ro-second-tree", "ro-env-restricted", "member-push", "member-lead-verb", "member-run-record",
+                                                "member-box-envelope", "member-box-run", "member-box-path", "member-hook-stale"]))
         for code, e in guard.items():
             self.assertEqual((e["exit"], e["status"], e["fields"]), (2, "live", {}), code)
             self.assertEqual(e["next"], {"lead": self.J.m.GUARD_NEXT[code], "host": self.J.m.GUARD_NEXT[code]}, code)
@@ -11837,6 +11839,41 @@ class SandboxPaths(HookCase):
     def test_unreadable_answers_refuse_the_file_tools(self):
         self.w.answers(text="{nope")
         self.refused([("Read", {"file_path": os.path.join(self.clone, "src/a.py")}), ("Glob", {"pattern": "*"})], "the answers of project alpha cannot be read")
+
+    def test_the_sandbox_refusals_carry_their_codes(self):
+        """The refusals of the member sandbox carry the codes of lib/refusals.json: member-box-envelope (a shell command outside its envelope), member-box-run
+        (a run the member may not work in), member-box-path (a path the box does not show) and member-hook-stale (a hook command that names no project, in a
+        member's run). Answers the guard cannot read stay one line with no code."""
+        w, clone, G = self.w, self.clone, self.J.m
+
+        def check(code, r, words):
+            self.assertEqual((r.returncode, r.stdout), (2, ""), (code, r))
+            self.assertTrue(guard_shaped(r.stderr), r.stderr)
+            first, nxt = r.stderr.rstrip("\n").split("\n")
+            self.assertTrue(first.startswith("[%s] qargi guard: " % code), (code, first))
+            self.assertIn(words, first, code)
+            self.assertEqual(nxt, "  next: " + G.GUARD_NEXT[code])
+
+        def bash(command, args=MEMBER, **env):
+            return self.hook(list(args), {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": w.home}, w.env(**env))
+        check("member-box-envelope", bash("ls"), "this command is not the envelope")
+        check("member-box-envelope", bash(w.box(w.runs["build"], "ls\nQARGI_BOX\nls")), "a line of the envelope's body is its closing line QARGI_BOX")
+        check("member-box-run", bash(w.box(w.runs["beta"], "ls")), "is a run of project beta, not of alpha")
+        check("member-box-run", bash(w.box(w.runs["closed"], "ls")), "is closed or cleaned")
+        check("member-box-run", bash(w.box(os.path.join(w.t, "runs", "qargi.nosuch"), "ls")), "the lead's registry names no run")
+        check("member-box-run", self.call("Read", {"file_path": os.path.join(w.runs["beta"], "clone/src/a.py")}), "is a run of project beta, not of alpha")
+        check("member-box-run", self.call("Read", {"file_path": os.path.join(w.runs["review"], "clone/src/a.py")}), "which is not one of this member's roles (build)")
+        check("member-box-path", self.call("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}, cwd=clone), "does not show")
+        check("member-box-path", self.call("Write", {"file_path": os.path.join(w.home, ".bashrc")}, cwd=clone), "does not let a member write")
+        check("member-box-path", self.call("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}), "lies in no run of the lead's registry")
+        check("member-box-path", self.call("Read", {}), "names no path")
+        check("member-hook-stale", self.call("Read", {"file_path": os.path.join(clone, "src/a.py")}, (), QARGI_MEMBER_RUN=w.runs["build"]), "the hook command names no project")
+        check("member-hook-stale", bash("ls", (), QARGI_MEMBER_RUN=w.runs["build"]), "the hook command names no project")
+        check("member-hook-stale", self.call("mcp__kb__search", {}, (), QARGI_MEMBER_RUN=w.runs["build"]), "the hook command names no project")
+        w.answers(text="{nope")
+        for r in (bash("ls"), self.call("Read", {"file_path": os.path.join(clone, "src/a.py")})):
+            self.assertEqual((r.returncode, r.stderr.count("\n")), (2, 1), r)
+            self.assertTrue(r.stderr.startswith("qargi guard: the answers of project alpha cannot be read"), r.stderr)
 
     def test_no_project_and_no_run_is_judged_as_before(self):
         self.allowed([("Read", {"file_path": os.path.join(self.w.home, ".ssh/id_x")}), ("Glob", {"pattern": "*"})], ())

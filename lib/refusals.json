@@ -902,6 +902,63 @@
         {"verbs": ["guard"], "text": "[member-run-record] qargi guard: WHAT on PATH could name NAME, a record of the run (the coordinator wrote it), through a glob, a variable or a substitution the guard cannot read; write the path out."}
       ]
     },
+    "member-box-envelope": {
+      "rule": "Under the member sandbox a member's shell command runs only inside its envelope",
+      "why": "the box holds the shell: a command outside it would run as the lead's user, with everything that user can reach",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a shell command outside the envelope of the member sandbox",
+      "next": {"lead": "write the command between the BOX: line of your CARD and a last line QARGI_BOX", "host": "write the command between the BOX: line of your CARD and a last line QARGI_BOX"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-box-envelope] qargi guard: this command is not the envelope, and the member sandbox holds the members of project PROJECT, so a shell command runs only inside its envelope: the line TOOL/bin/qargi __box RUN <<'QARGI_BOX', the command on the lines after it, and a last line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)."},
+        {"verbs": ["guard"], "text": "[member-box-envelope] qargi guard: a line of the envelope's body is its closing line TAG, which would end the body early and run the rest outside the box, and the member sandbox holds the members of project PROJECT, so a shell command runs only inside its envelope: the line TOOL/bin/qargi __box RUN <<'QARGI_BOX', the command on the lines after it, and a last line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)."}
+      ]
+    },
+    "member-box-run": {
+      "rule": "A member works only in an open run of its own project and role",
+      "why": "the box shows one run: a run the lead's registry does not name as written, a closed one, one of another project or role, a write run for a read-only member or another run than the one the call is made in is not the member's",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a member may not work in this run",
+      "next": {"lead": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP", "host": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-box-run] qargi guard: WHY, and the member sandbox holds the members of project PROJECT, so a shell command runs only inside its envelope: the line TOOL/bin/qargi __box RUN <<'QARGI_BOX', the command on the lines after it, and a last line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)."},
+        {"verbs": ["guard"], "text": "[member-box-run] qargi guard: WHY, and the member sandbox holds the members of project PROJECT, so TOOL reaches only what the box of the member's run shows."}
+      ]
+    },
+    "member-box-path": {
+      "rule": "Under the member sandbox a file tool reaches only what the box of the member's run shows",
+      "why": "the guard holds the file tools to the view the box gives the shell: the clone, OUT and TMP of the run and what the box binds read-only",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a file tool may not reach this path under the member sandbox",
+      "next": {"lead": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope", "host": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-box-path] qargi guard: the box of the run RUN does not show PATH (resolved: FULL), and the member sandbox holds the members of project PROJECT, so TOOL reaches only what the box of the member's run shows; read the clone, OUT or TMP of your run."},
+        {"verbs": ["guard"], "text": "[member-box-path] qargi guard: the box of the run RUN does not let a member write PATH (resolved: FULL), and the member sandbox holds the members of project PROJECT, so TOOL reaches only what the box of the member's run shows; write in the clone, OUT or TMP of your run."},
+        {"verbs": ["guard"], "text": "[member-box-path] qargi guard: PATH lies in no run of the lead's registry and this call is made in none, and the member sandbox holds the members of project PROJECT, so TOOL reaches only what the box of the member's run shows; name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope."},
+        {"verbs": ["guard"], "text": "[member-box-path] qargi guard: the call of TOOL names no path, and the member sandbox holds the members of project PROJECT, so it is not available to an agent."}
+      ]
+    },
+    "member-hook-stale": {
+      "rule": "A member's hook command names its project and roles",
+      "why": "without the project the guard cannot tell whether the member sandbox holds the member, so a member file rendered before every hook command named it is refused in a member's run",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a hook command that names no project may not run in a member's run",
+      "next": {"lead": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)", "host": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-hook-stale] qargi guard: the hook command names no project (--project P --roles a,b) and this call is made in a member's run (QARGI_MEMBER_RUN is set), so the guard cannot tell whether the member sandbox holds the member; refusing every call until the member is refreshed (qargi agent refresh NAME --project P), which writes its project and roles into the hook command."}
+      ]
+    },
     "seat-record-invalid": {
       "rule": "The answers file of a seated project is readable and its marker valid (R54)",
       "why": "the seat cannot be judged from records that cannot be read",

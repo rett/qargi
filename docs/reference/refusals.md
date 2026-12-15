@@ -87,6 +87,10 @@ compares them with that page.
 | [`member-push`](#member-push) | guard | 2 | live | A member never pushes |
 | [`member-lead-verb`](#member-lead-verb) | guard | 2 | live | A member does not run the lead's verbs |
 | [`member-run-record`](#member-run-record) | guard | 2 | live | A member does not write the lead's run records |
+| [`member-box-envelope`](#member-box-envelope) | guard | 2 | live | Under the member sandbox a member's shell command runs only inside its envelope |
+| [`member-box-run`](#member-box-run) | guard | 2 | live | A member works only in an open run of its own project and role |
+| [`member-box-path`](#member-box-path) | guard | 2 | live | Under the member sandbox a file tool reaches only what the box of the member's run shows |
+| [`member-hook-stale`](#member-hook-stale) | guard | 2 | live | A member's hook command names its project and roles |
 | [`lead-state-member-run`](#lead-state-member-run) | lead-state | 1 | live | The lead's state is exported and imported by the lead, never in a member's run |
 | [`lead-state-out-invalid`](#lead-state-out-invalid) | lead-state | 1 | live | A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories |
 | [`lead-state-unportable`](#lead-state-unportable) | lead-state | 1 | live | The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree |
@@ -645,6 +649,46 @@ compares them with that page.
 - Message: `a member may not write this run record`
 - Next, for a lead: write your outputs in OUT and report; the lead's registry records the run
 - Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-box-envelope
+
+- Rule: Under the member sandbox a member's shell command runs only inside its envelope.
+- Why: the box holds the shell: a command outside it would run as the lead's user, with everything that user can reach.
+- Exit 2, live.
+- Fields: none.
+- Message: `a shell command outside the envelope of the member sandbox`
+- Next, for a lead: write the command between the BOX: line of your CARD and a last line QARGI_BOX
+- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-box-run
+
+- Rule: A member works only in an open run of its own project and role.
+- Why: the box shows one run: a run the lead's registry does not name as written, a closed one, one of another project or role, a write run for a read-only member or another run than the one the call is made in is not the member's.
+- Exit 2, live.
+- Fields: none.
+- Message: `a member may not work in this run`
+- Next, for a lead: name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP
+- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-box-path
+
+- Rule: Under the member sandbox a file tool reaches only what the box of the member's run shows.
+- Why: the guard holds the file tools to the view the box gives the shell: the clone, OUT and TMP of the run and what the box binds read-only.
+- Exit 2, live.
+- Fields: none.
+- Message: `a file tool may not reach this path under the member sandbox`
+- Next, for a lead: name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope
+- Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-hook-stale
+
+- Rule: A member's hook command names its project and roles.
+- Why: without the project the guard cannot tell whether the member sandbox holds the member, so a member file rendered before every hook command named it is refused in a member's run.
+- Exit 2, live.
+- Fields: none.
+- Message: `a hook command that names no project may not run in a member's run`
+- Next, for a lead: report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)
+- Printed at 1 site; `qargi help guard` says what a member's guard refuses.
 
 ## Class lead-state
 

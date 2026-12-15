@@ -422,10 +422,15 @@ resolved as the rules above resolve it (~, variables, links; for Glob the direct
 view of its run shows (the run the call is made in, else the run the path lies in or whose TMP it is, held to the same project, role and class), written
 only in the clone (write class), OUT and TMP; a search tool with no path reaches the call's directory. A link swapped between this check and the tool's own
 open of the path is not seen (a stated limit: the box holds the shell, the guard only checks the file tools' paths).
-Codes: six families of refusal carry a code of lib/refusals.json (class guard, exit 2), given back as `[CODE] ` before the sentence, which is the sentence it always was, and a
+Codes: ten families of refusal carry a code of lib/refusals.json (class guard, exit 2), given back as `[CODE] ` before the sentence, which is the sentence it always was, and a
 `  next:` line after it (GUARD_NEXT, the table of the codes and their next steps): ro-write-outside (a read-only run writes only OUT and TMP), ro-second-tree (a clone, an
 init or a worktree made inside the clone), ro-env-restricted (a variable that decides what runs), member-push (a push, or reaching out), member-lead-verb (a qargi verb of the
-lead's) and member-run-record (the run's own record, or the run directory). Every other refusal is the one line `qargi guard: ...`, as before.
+lead's), member-run-record (the run's own record, or the run directory), and the four of the member sandbox: member-box-envelope (a shell command outside
+its envelope, or a body that holds its closing line), member-box-run (an envelope or a file tool's path in a run the member may not work in: not named by the
+registry, closed, of another project or role, of the write class for a read-only member, or not the run the call is made in), member-box-path (a file tool's
+path the box does not show or let the member write, a path in no run, a call that names no path) and member-hook-stale (a hook command that names no
+project, in a member's run). Every other refusal is the one line `qargi guard: ...`, as before (the answers of the project or the tool root the sandbox cannot
+read, too).
 
 Failure: the guard fails closed. Any unexpected exception ends in exit 2 with the reason on stderr. Input that is empty, is not
 valid UTF-8 or is not JSON is refused (exit 2): the call cannot be read. Known limits outside this file: a hook that cannot start, exits other than 0 or 2, times out or prints invalid
@@ -2992,6 +2997,10 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-push": "return patches in OUT; the lead takes them in",
     "member-lead-verb": "report what you need in your task output; the lead, or the owner for a skill, runs the verb",
     "member-run-record": "write your outputs in OUT and report; the lead's registry records the run",
+    "member-box-envelope": "write the command between the BOX: line of your CARD and a last line QARGI_BOX",
+    "member-box-run": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP",
+    "member-box-path": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope",
+    "member-hook-stale": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)",
 }
 
 
@@ -3011,6 +3020,11 @@ def framed(why, text):
     """The text of a refusal as the hook gives it back: for a refusal with a code `[CODE] ` before the sentence and a `next:` line after it; any other as it is."""
     code = getattr(why, "code", None)
     return text if code is None else "[%s] %s\n  next: %s" % (code, text, GUARD_NEXT[code])
+
+
+def with_code(code, text):
+    """A whole refusal (text, from `qargi guard: `) of the family code, framed as framed() frames one."""
+    return framed(coded(text, code), text)
 
 
 NO_RUN = ("under the read-only class nothing is written or changed here: no run directory (the place of OUT and of the clone) is found from this directory, "
@@ -9632,11 +9646,12 @@ def box_run_refusal(run, row, need):
     return None
 
 
-def box_refusal(need, tool, why):
-    """The refusal of a shell call under the sandbox: why, and the exact envelope to use instead."""
+def box_refusal(need, tool, why, code="member-box-envelope"):
+    """The refusal of a shell call under the sandbox, of the family code (member-box-envelope, or member-box-run for a run the member may not work in):
+    why, and the exact envelope to use instead."""
     held = ("the member sandbox holds the members of project %s" % need.project) if need.project else "this is an envelope of the member sandbox"
-    return ("qargi guard: %s, and %s, so a shell command runs only inside its envelope: the line %s, the command on the lines after it, and a last line "
-            "QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)." % (why, held, box_line(tool, need.run if need.run else None)))
+    return with_code(code, "qargi guard: %s, and %s, so a shell command runs only inside its envelope: the line %s, the command on the lines after it, and a last "
+                           "line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)." % (why, held, box_line(tool, need.run if need.run else None)))
 
 
 def enveloped(call, need):
@@ -9659,7 +9674,7 @@ def enveloped(call, need):
         return box_refusal(need, tool, "a line of the envelope's body is its closing line %s, which would end the body early and run the rest outside the box" % tag), None
     why = box_run_refusal(run, box_registry_row(run), need)
     if why:
-        return box_refusal(need, tool, why), None
+        return box_refusal(need, tool, why, "member-box-run"), None
     return None, Call(call.kind, call.name, body, "", os.path.join(run, "clone"))
 
 
@@ -9671,21 +9686,22 @@ def file_refusal(call, need):
     elif call.kind == "search":
         full = os.path.realpath(call.cwd)
     else:
-        return "qargi guard: the call of %s names no path, and the member sandbox holds the members of project %s, so it is not available to an agent." % (call.name, need.project)
+        return with_code("member-box-path", "qargi guard: the call of %s names no path, and the member sandbox holds the members of project %s, so it is not available "
+                                            "to an agent." % (call.name, need.project))
     write = call.kind == "write"
     run = need.run or run_dir(full if os.path.isdir(full) else os.path.dirname(full)) or tmp_run(full)
     held = "the member sandbox holds the members of project %s, so %s reaches only what the box of the member's run shows" % (need.project, call.name)
     if not run:
-        return ("qargi guard: %s lies in no run of the lead's registry and this call is made in none, and %s; name a path in the clone, OUT or TMP of your run, "
-                "or read it with a shell command in the envelope." % (call.path or full, held))
+        return with_code("member-box-path", "qargi guard: %s lies in no run of the lead's registry and this call is made in none, and %s; name a path in the clone, "
+                                            "OUT or TMP of your run, or read it with a shell command in the envelope." % (call.path or full, held))
     why = box_run_refusal(run, registered_run(run) or {}, need)
     if why:
-        return "qargi guard: %s, and %s." % (why, held)
+        return with_code("member-box-run", "qargi guard: %s, and %s." % (why, held))
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import member_sandbox
     if not member_sandbox.visible(full, registered_run(run), write=write):
-        return ("qargi guard: the box of the run %s does not %s %s (resolved: %s), and %s; %s the clone, OUT or TMP of your run."
-                % (run, "let a member write" if write else "show", call.path or full, full, held, "write in" if write else "read"))
+        return with_code("member-box-path", "qargi guard: the box of the run %s does not %s %s (resolved: %s), and %s; %s the clone, OUT or TMP of your run."
+                         % (run, "let a member write" if write else "show", call.path or full, full, held, "write in" if write else "read"))
     return None
 
 
@@ -9861,7 +9877,7 @@ def main():
                             "refusing every call until the member is refreshed.")
     MEMBER["project"], MEMBER["roles"] = who
     if not who[0] and MEMBER_MARK in os.environ:
-        return refuse(hook, HOOK_WITHOUT_PROJECT)
+        return refuse(hook, with_code("member-hook-stale", HOOK_WITHOUT_PROJECT))
     try:
         return decide(hook)
     except Unreadable as e:                               # a run file the guard decides on cannot be read: the message names it
