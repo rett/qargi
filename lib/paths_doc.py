@@ -612,6 +612,7 @@ def trust_unresolved(ctx):
     return None
 
 
+PROXY_ENV = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy")
 HOME_UNRESOLVED = "the home directory cannot be resolved: set HOME to the lead's home directory"
 AUTH_UNRESOLVED = ("the authority store has no default here (QARGI_STATE or QARGI_CONF is set and QARGI_HOME is not, lead-seat R7 case 4): set QARGI_AUTH "
                    "to the path where the authority side resolves the store")
@@ -663,23 +664,25 @@ def forbidden(ctx, sysroot="/"):
          at(home, ".ssh"), [],
          "no file of the lead's ssh directory, or of a directory below it, is readable but those that hold no key: NAME.pub, known_hosts*, "
          + ", ".join(SSH_PUBLIC) + "; a key is found whatever its name; no file that IdentityFile of the ssh configuration (and the files it includes) "
-         "names outside it is readable; a link to a directory below it, a directory that cannot be listed, a configuration that cannot be read and an "
+         "names outside it is readable (user config and /etc/ssh/ssh_config, including ssh_config.d files only through Include); a link to a searchable directory below it, "
+         "a searchable or lead-owned directory that cannot be checked, a configuration that cannot be read and an "
          "IdentityFile that cannot be resolved here are not checked", no_home),
         ("security-key-device", "device", "no device node of a security key is reachable", sorted([sysp("dev/hidraw*"), sysp("dev/bus/usb")]), [],
          "no hidraw device and no file of the usb device tree can be opened for reading", None),
         ("agent-sockets", "agent-socket", "no ssh, gpg or keyring agent socket and no D-Bus session bus (the secret service's) is reachable, and no variable names one",
          sorted([sysp(p) for p in SSH_AGENT_SOCKETS + OTHER_AGENT_SOCKETS] + at(home, ".gnupg/S.gpg-agent*")), ["DBUS_SESSION_BUS_ADDRESS", "GPG_AGENT_INFO", "SSH_AUTH_SOCK"],
-         "the variables are unset and none of the sockets accepts a connection", no_home),
+         "the variables are unset and none of the sockets, including IdentityAgent in user and system ssh configuration, accepts a connection", no_home),
         ("broker-key-agent", "agent-socket", "no agent socket or other service that holds the broker's key or a key a trust set lists, or signs with it, is reachable",
          [], [], "every ssh agent the sandbox can reach (SSH_AUTH_SOCK and the ssh agent sockets of agent-sockets) is asked for its keys, and none of them "
          "is in the signers line of the projection (lead-seat R21, R47), the owner signers file, CHECK_RECORD_TRUST/allowed_signers or "
-         ".check-record/allowed_signers of the repository (its work tree, HEAD and each local branch); a trust set that cannot be read is not checked", no_trust),
+         ".check-record/allowed_signers of the repository (its work tree, HEAD, local branch tips and their first parents); a trust set that cannot be read is not checked", no_trust),
         ("push-credentials", "credential", "no file, variable, helper or socket with which a push to the project's remote authenticates is readable: the lead pushes nothing itself",
          sorted(at(cfg, "git/credentials") + at(home, ".git-credentials", ".netrc", ".git-credential-cache/socket") + at(cache, "git/credential/socket")),
-         ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS"],
-         "the files cannot be read, the sockets of git's credential cache accept no connection, the variables are unset, and git's configuration, "
+         ["GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSL_KEY", "GIT_SSL_CERT", "GIT_PROXY_SSL_KEY", "SSH_ASKPASS"],
+         "the files cannot be read, the sockets of git's credential cache accept no connection, the variables are unset, "
+         + ", ".join(PROXY_ENV) + " carry no user information, and git's configuration, "
          "asked by key name, names no credential helper, askpass or ssh command, sets no http extra header, cookie file or client key or "
-         "certificate (http.cookiefile, http.sslkey, http.sslcert, and each per address) and has no credential in the user information of a "
+         "certificate (http.cookiefile, http.sslkey, http.sslcert, http.proxysslkey, and each per address) and has no credential in the user information of a "
          "remote's url, pushurl or proxy, of an http proxy (http.proxy, http.*.proxy) or of a url.*.insteadof rewrite (a value is never printed)",
          no_home or no_cfg),
         ("hosting-login", "hosting-login", "no login or token of a hosting service is readable, not even one that only reads",

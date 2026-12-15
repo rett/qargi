@@ -20,6 +20,10 @@ runs a program or reads another configuration file or tree (GIT_RUNS_CODE: alias
 diff.external, credential.*, filter.*, gpg.*, url.*.insteadOf, remote.*.url|uploadpack ...), and `git config` that writes such a key for later (set, --add, --replace-all or
 KEY VALUE, in any scope or --file, after -C, the key read in any case), or that can write any key (--edit, a section renamed), or whose key a variable or xargs brings
 (config_refusal); `--exec-path=DIR`, and the variables GIT_CONFIG_*, GIT_EXEC_PATH, GIT_SSH* in front of it. A git subcommand, or a qargi area or a verb of a gated area, that a variable or a substitution builds is refused.
+Git through xargs (git_xargs_refusal) is refused with no subcommand written out (`echo push | xargs git`), or with a replacement string (-I, -J, -i, --replace;
+one the guard cannot read, xargs_replace_of, too) that may stand in the subcommand or in git's options before it (`xargs -I@ git @`, `xargs -I@ git -c @ log`):
+the subcommand comes from the input and could be push. In the same way `git remote` with no verb written out, and `git svn` and `git p4` with no verb or a
+replacement in their words (the input could be add, dcommit or submit); `xargs git add` and `xargs -I{} git log -- {}` stay allowed.
 
 Review is read-only as a rule. A member whose definition passes `--class read-only` (the hook command in its frontmatter; the
 member's file sits in the runtime's agents directory in the checkout, which the guard protects outside a run's clone: qargi
@@ -138,7 +142,7 @@ or any --archive... word) is refused, and so is packs check with a word the guar
 file are no words qargi receives, unless an operator in the segment is quoted or escaped: `packs outdated demo < --online` and `packs check demo --json < "$f"`
 stay open, `packs outdated demo '<' --online` does not); packs check without it
 (--json too) only reads and stays allowed. packs_audit.py through xargs is refused with no verb written out, or with a replacement string (-I, -i, --replace,
-or an option cluster the guard cannot read) that may stand in the verb: the input could be store or archive-*; with the verb written out
+or an option cluster the guard cannot read; one with any character but the plain ones of XARGS_PLAIN cannot be read either) that may stand in the verb: the input could be store or archive-*; with the verb written out
 (`xargs -n1 python3 lib/packs_audit.py inventory`) the input is only operands, and a verb that only reads stays allowed.
 Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The guard refuses a member
   - the verbs that change it: qargi marshal claim|set|renew|release|take|takeover|finish|enable|disable, found like the skill verbs
@@ -409,7 +413,7 @@ PROFILE_RUNTIME_PATH = re.compile(r"profiles|profiles\.[^.]+|profiles\.[^.]+\.ru
 ROLE_TOOLS_PATH = re.compile(r"roles|roles\.[^.]+|roles\.[^.]+\.tools(?:\..*)?")   # roles.<role>.tools: what env apply installs and local prepare checks out; a whole role, or all of them, holds it
 IDENTITY_ANSWERS = ("git", "review")   # git.author (the author review apply gives the applied commits) and review.keep_author (keep the member's instead): the lead's, a member may not set them (project set)
 PROJECT_VERBS = ("set", "unset", "init", "link", "unlink", "remove")  # the project verbs a member may not run (set, unset: the answers of the lead; init: the whole file; link, unlink: what a session loads; remove: the answers of a project)
-XARGS_VALUE_OPTS = {"-I", "-a", "-d", "-E", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}   # take the next word
+XARGS_VALUE_OPTS = {"-I", "-J", "-a", "-d", "-E", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}   # take the next word
 WRAP = {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout", "setsid", "xargs", "nice", "parallel", "sem", "stdbuf", "ionice", "chrt", "taskset",
         "flock", "chroot", "unbuffer", "runuser", "systemd-run", "busybox", "watch", "doas", "pkexec", "fakeroot", "setpriv", "unshare", "nsenter", "prlimit",
         "numactl", "cgexec", "strace", "ltrace", "valgrind", "xvfb-run", "dbus-run-session", "torsocks", "proxychains", "proxychains4", "catchsegv", "nocache",
@@ -849,6 +853,10 @@ def git_words_refusal(pre, rest, redirs):
     nonopt = [t for t in args if not t.startswith("-")]
     if sub == "remote" and nonopt[:1] and nonopt[0] in REMOTE_CHANGES:
         return "changing a git remote is not available to an agent"
+    if any(os.path.basename(t) == "xargs" for t in pre):
+        why = git_xargs_refusal(pre, rest[:k], sub, args)
+        if why:
+            return why
     if builds_word(sub):
         return "a git subcommand that a variable or a substitution builds (%s) could be a push or any other verb and is not available to an agent" % sub
     if sub == "config":
@@ -864,6 +872,28 @@ def git_words_refusal(pre, rest, redirs):
         m = ASSIGNMENT.match(t)
         if m and GIT_ENV_RUNS_CODE.match(m.group(1)):
             return "git with %s set reads a configuration that runs a program or gives a git command another name (an alias can be a push) and is not available to an agent" % m.group(1)
+    return None
+
+
+def git_xargs_refusal(pre, global_words, sub, args):
+    """The reason git run through xargs (pre: the words before git, an xargs among them) may take its subcommand, or the verb that makes git remote, svn or p4
+    publish or change a remote, from xargs's input, or None. xargs appends its input after the words it is given, and with a replacement string (-I, -J, -i,
+    --replace) puts it in every word that holds the string: with no subcommand written out (only global options, or none), or with the replacement in the
+    subcommand or in a global option or its value (global_words: the words between git and its subcommand; -c @ can set an alias or a program), or one the
+    guard cannot read (xargs_replace_of gives ""), which may stand in any word, the subcommand comes from the input and could be push. git remote with no verb
+    written out could be given add or set-url, and git svn or git p4 with no verb, or a replacement in their words, dcommit or submit (refused in any word)."""
+    rep = xargs_replace_of(pre + ["git"], len(pre))
+    if not sub or rep == "" or (rep and any(rep in w for w in global_words + [sub])):
+        return ("git through xargs with no subcommand written out, or with a replacement string (-I, -J, -i, --replace) that may stand in the subcommand or in "
+                "git's options before it, takes its subcommand from the input, which could be push, and is not available to an agent; write the subcommand out "
+                "on the line, with no replacement string in it or before it")
+    nonopt = [t for t in args if not t.startswith("-")]
+    if sub == "remote" and (not nonopt or (rep and rep in nonopt[0])):
+        return ("git remote through xargs with no verb written out, or with a replacement string in it, takes its verb from the input, which could be add or "
+                "set-url (changing a remote), and is not available to an agent; write the verb out on the line (show and get-url only read)")
+    if sub in ("svn", "p4") and (not nonopt or (rep and any(rep in a for a in args))):
+        return ("git %s through xargs with no verb written out, or with a replacement string in its words, takes its verb from the input, which could be %s, "
+                "and is not available to an agent; write the verb out on the line" % (sub, "dcommit" if sub == "svn" else "submit"))
     return None
 
 
@@ -958,9 +988,16 @@ def blocked(command, depth=0):
             why = blocked(alt, depth + 1)                           # too, also when this one has no program (timeout -s '<' 5 git push: '<' read as a redirection takes 5)
             if why:
                 return why
-    for _, ps in passes(command) if depth < 3 else ():       # a shell fed its program on its standard input or in a file the line writes: the text the line shows is read again
+    for _, ps in passes(command):
         for n, p in enumerate(ps):
             toks, i = parsed(p.text)
+            joined = xargs_joined(ps, n, toks, i)
+            if joined is not None:                               # xargs cut from its replacement or program by a quoted separator (`xargs -I'v;' git 'v;'`): the command read whole as well
+                why = blocked(joined, depth)                         # (the separators inside the quote are gone from the joined text, so the reading ends)
+                if why:
+                    return why
+            if depth >= 3:                                       # a shell fed its program on its standard input or in a file the line writes: the text the line shows is read again
+                continue
             if i < len(toks) and (os.path.basename(toks[i]) in SHELLS or os.path.basename(toks[i]) in SOURCES):
                 for text in program_fed(ps, n, ".")[0] + xargs_replaced(ps, n):
                     why = blocked(as_program(text), depth + 1)
@@ -5394,6 +5431,11 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                 if why:
                     return why
                 continue
+            joined = xargs_joined(ps, n, toks, i)
+            if joined is not None:                           # xargs cut from its replacement or program by a quoted separator: the command read whole as well
+                why = bash_skill_refusal(joined, [at], depth, assigned, verbs)
+                if why:
+                    return why
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
                 why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
                                  quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i)) if verbs else None
@@ -5428,6 +5470,12 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     fed, unread = program_fed(ps, n, at)
                     if unread or (fed and depth >= 3):
                         return fed_refusal(prog, unread or "a program nested more than three shells deep")
+                    if xargs_replace_of(toks, i) == "" and shell_string(prog, rest) is not None:
+                        # xargs_replaced puts each input line in place of a replacement it can match exactly; one it cannot read could stand in any word
+                        return OwnReason("%s -c behind xargs with a replacement string the guard cannot read (one of -I, -J, -i or --replace with any character but "
+                                         "letters, digits and _ @ %% { } + . , : = ^ ~, or - first, or set in an option cluster) puts each line of its input into the "
+                                         "command line where the guard cannot follow it, and that could make a lead's verb, so it is not available to an agent; "
+                                         "use a plain replacement string such as -I{}" % prog)
                     for text in fed + xargs_replaced(ps, n):     # and the -c string behind xargs -I with each item of the input in it
                         why = bash_skill_refusal(as_program(text), [at], depth + 1, assigned, verbs)
                         if why:
@@ -7161,14 +7209,14 @@ def file_fed(ps, name, here):
 
 
 def xargs_replacement(words):
-    """The replacement string of xargs given its words (those after it, up to its program): -I R, -IR, -i and --replace ({}), -iR, --replace=R; the last one
+    """The replacement string of xargs given its words (those after it, up to its program): -I R, -IR, -J R, -JR, -i and --replace ({}), -iR, --replace=R; the last one
     given, or None."""
     out, k = None, 0
     while k < len(words):
         t = words[k]
-        if t == "-I" and k + 1 < len(words):
+        if t in ("-I", "-J") and k + 1 < len(words):
             out, k = words[k + 1], k + 1
-        elif t.startswith("-I"):
+        elif t.startswith(("-I", "-J")):
             out = t[2:]
         elif t in ("-i", "--replace"):
             out = "{}"
@@ -7421,15 +7469,46 @@ def quoted_operator(seg):
     return "$'" in seg or '$"' in seg or any(("<" in c or ">" in c) and re.search(r"['\"\\]", c) for c in seg.split())
 
 
+def xargs_joined(ps, n, toks, i):
+    """The command of piece n of a cut (its words toks, the program at i) read on past the separators the plain split cut inside a quote, when xargs
+    stands in it before the program (or there is no program) and the piece ends inside a quote: `xargs -I'v;' qargi lead 'v;' export` is cut into
+    `xargs -I'v` and `' qargi lead 'v` and so on, which puts the replacement string and the program in different pieces, so the program is judged with
+    no xargs in front and the replacement seen as v. The pieces up to the one that closes the quote (at most MAX_XARGS) are joined with a blank in place
+    of each separator, which the guard reads as the character it cannot match (XARGS_PLAIN): every reading of the command then carries the
+    replacement as unreadable, and xargs in front of its program. None when the piece is no such one."""
+    if n + 1 >= len(ps) or not any(os.path.basename(t) == "xargs" for t in toks[:i]):
+        return None
+    text = ps[n].text
+    quote = quote_after(text, "")
+    if not quote:
+        return None
+    for p in ps[n + 1:n + 1 + MAX_XARGS]:
+        tick()
+        text += " " + p.text
+        quote = quote_after(p.text, quote)
+        if not quote:
+            break
+    return text
+
+
+XARGS_PLAIN = re.compile(r"[A-Za-z0-9_@%{}+.,:=^~][A-Za-z0-9_@%{}+.,:=^~-]*\Z")   # a replacement string the guard matches in a word exactly as xargs does
+
+
 def xargs_replace_of(toks, i):
     """The replacement string of the last xargs before the program at i (xargs_replacement of its options), "" when an option may set one the guard cannot read
-    (a cluster of short options with I or i in it, an abbreviation of --replace), None with no xargs or no replacement."""
+    (a cluster of short options with I, J or i in it, an abbreviation of --replace, or a replacement with any character but the plain ones of XARGS_PLAIN, or
+    with - first), None with no xargs or no replacement."""
     xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs"]
     if not xs:
         return None
     opts = toks[xs[-1] + 1:i]
     rep = xargs_replacement(opts)
-    if rep is None and any(re.match(r"^-[^-]*[Ii]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
+    # Any other character may be read differently than xargs reads it: area and verb selection skips options (a leading -), cuts words at a closing
+    # parenthesis, takes out what reads as a redirection, and the plain split cuts a word at a quoted ; | & or newline; a quote, a blank, a $, a
+    # backslash or a glob character may stand for something else in the words xargs is given. Such a replacement could stand in any word.
+    if rep and not XARGS_PLAIN.match(rep):
+        return ""
+    if rep is None and any(re.match(r"^-[^-]*[IJi]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
         return ""
     return rep
 
@@ -7454,6 +7533,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     # a ) with no ( in a word closes a substitution or group whose start the plain split cut off (`printf -v x 'b[%s(true; qargi upgrade)]' $`
     # runs `qargi upgrade` in an arithmetic subscript): the command ends there, so the verb is read without it
     cut = [t.split(")")[0] if ")" in t and "(" not in t else t for t in rest]
+    # xargs sees the uncut words. If shortening a word loses a match, we cannot safely locate the replacement.
+    if xargs_rep and any(raw != word and xargs_rep in raw and xargs_rep not in word for raw, word in zip(rest, cut)):
+        xargs_rep = ""
     words = [t for t in (without_redirections(cut) if strip else cut) if not t.startswith("-")]
     name, script = prog, exe or prog
     if prog not in SCRIPTS and at is None:               # also a script a shell runs, or sources into itself (`. install.sh` runs it as `sh install.sh` does)
@@ -7509,6 +7591,11 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
                              "is the lead's to run (refusal.py refuse, notice, check, page, sites and basis moved only print or read and are allowed, but a verb "
                              "written out); report in your task output the plan you need" % (" ".join(words[:2]) or "(no verb)"))
         return None
+    # These scripts take the area or verb as their first word. The plan scripts return before the common verb check below.
+    if via_xargs and name in ("packs.sh", "transfer.py", "tierplan.py", "memplan.py") and xargs_rep is not None:
+        if xargs_rep == "" or (words and xargs_rep in words[0]):
+            return OwnReason("%s through xargs could take its area or verb from the input, which could select a lead's verb; "
+                             "write the area and verb out on the line" % name)
     if name == "capability.py":
         words = ["capability"] + words
     if name == "campaign.py" or (name in ("qargi", "jsonplan.py") and words[:1] == ["campaign"]):
@@ -7624,14 +7711,26 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if via_xargs and name in ("qargi", "jsonplan.py") and (not area or xargs_rep == "" or (xargs_rep and xargs_rep in area)):
         # through xargs with no area on the line (`echo lead state import x | xargs qargi`), or with a replacement string that may stand in it, the area
         # and its verb come from the standard input, where any verb of the lead could be
-        return OwnReason("qargi through xargs with no area written out, or with a replacement string (-I, -i, --replace) that may stand in it, takes its area "
+        return OwnReason("qargi through xargs with no area written out, or with a replacement string (-I, -J, -i, --replace) that may stand in it, takes its area "
                          "and verb from the input, where any of the lead's verbs could be; write the area and the verb out on the line")
     if area == "lead" and via_xargs and (not verb or xargs_rep == "" or (xargs_rep and xargs_rep in verb)):
-        # through xargs with no verb on the line (qargi lead, bash lib/lead.sh), or with a replacement string that may stand in it (-I, -i, --replace;
-        # one the guard cannot read too), the verb comes from the standard input, so it could be state
-        return OwnReason("qargi lead through xargs with no verb written out, or with a replacement string (-I, -i, --replace) that may stand in it, takes its "
+        return OwnReason("qargi lead through xargs with no verb written out, or with a replacement string that may supply it, takes its "
                          "verb from the input, which could be state export or import (the lead's: they write the lead's state, its records and its trust); "
                          "name the verb on the line (qargi lead move-check only reads and is allowed); report in your task output what you need moved")
+    # Only these literal top-level commands take operands here without dispatching a verb.
+    # Keep unknown areas and direct calls of the scripts behind qargi closed.
+    operand_only = name == "qargi" and area in ("doctor", "help", "status") and argv[:1] == [area]
+    if via_xargs and xargs_rep is not None and not operand_only:
+        candidate = verb
+        if name in ("qargi", "jsonplan.py") and "--project" in argv:
+            # The value of --project is an operand, even when the command takes no verb (doctor --project {}).
+            # Use the same reading of quoted redirects as the area and verb above.
+            args = without_redirections(argv) if strip else argv
+            positional = [w for i, w in enumerate(args) if not w.startswith("-") and (not i or args[i - 1] != "--project")]
+            candidate = (positional + ["", ""])[1]
+        if xargs_rep == "" or xargs_rep in candidate:
+            return OwnReason("qargi through xargs with a replacement string in the verb takes its verb from the input, which could select a lead's verb; "
+                             "write the area and the verb out on the line")
     if area == "lead" and verb == "state":
         # export writes the lead's state, its records and its handoff note into a bundle, which a member never holds; import takes a bundle into the lead's
         # configuration, state and repository, from a plan, a token and the owner's words

@@ -231,6 +231,31 @@ class Guard(HookCase):
                   "git 2>$TMPDIR/e log", "git -C '>x' log", "git -C '>x' status 2>&1"):
             self.assertEqual(self.guard(c).returncode, 0, c)
 
+    def test_git_through_xargs_takes_no_subcommand_from_the_input(self):
+        """xargs appends its input after the words it is given, and with a replacement string puts it in every word that holds the string: git through xargs
+        with no subcommand written out, or with a replacement (one the guard cannot read too) in the subcommand or in git's options before it, runs whatever
+        subcommand the input brings, push among them. The verb of git remote, svn and p4 follows the same rule."""
+        for c in ("echo push | xargs git", "echo push | xargs -I@ git @ origin HEAD", "echo push | xargs -I'v;' git 'v;' origin HEAD",
+                  "echo push | xargs -tI{} git {} origin HEAD", "echo push | xargs -I {} git {}", "echo push | xargs -i git {}", "echo push | xargs --replace=R git R",
+                  "echo push | xargs -0 git", "echo push | xargs -n1 git", "xargs git < f", "xargs -a f git", "echo push | xargs git -C .", "echo push | xargs git --no-pager",
+                  "echo push | xargs sudo git", "echo push | xargs env git", "echo x | xargs -I@ git -C @ log", "echo x | xargs -I@ git -c @ status",
+                  "echo x | xargs -I@ git --git-dir=@ status", "echo push | xargs -I'v w' git 'v w' origin", "echo pu | xargs -I@ git @sh",
+                  "echo push | xargs -I@ git pu@", "echo push | xargs -I@ timeout 5 git @", "bash -c 'echo push | xargs git'"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertTrue(r.stderr.startswith("[member-push] "), (c, r.stderr))
+            self.assertIn("takes its subcommand from the input, which could be push", r.stderr, c)
+        for c, verb in (("echo add | xargs git remote", "add"), ("echo add | xargs -I{} git remote {} o u", "add"), ("echo x | xargs git remote -v", "add"),
+                        ("echo dcommit | xargs git svn", "dcommit"), ("echo x | xargs -I@ git svn log @", "dcommit"), ("echo submit | xargs git p4", "submit")):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertTrue(r.stderr.startswith("[member-push] "), (c, r.stderr))
+            self.assertIn("takes its verb from the input, which could be " + verb, r.stderr, c)
+        for c in ("echo f | xargs git add", "echo f | xargs -I{} git add {}", "echo f | xargs git log --", "git status", "ls | xargs -I{} git log -- {}",
+                  "echo x | xargs -I@ git log @", "echo x | xargs -I@ git status @", "echo push | xargs git -C . status", "echo x | xargs git rm",
+                  "echo origin | xargs git remote show", "echo origin | xargs -I{} git remote get-url {}", "echo f | xargs git svn log"):
+            self.assertEqual(self.guard(c).returncode, 0, c)
+
     def test_input_that_is_empty_or_no_json_is_refused_and_names_the_cause(self):
         """The hook is run on a tool call and every protocol it supports sends JSON: empty or cut-off input is a call the guard cannot read, so it refuses
         (exit status 2 and one line on standard error for the Claude Code protocol), whatever the call would have been."""
@@ -908,6 +933,101 @@ class Skills(HookCase):
 
     def bash(self, command, **kw):
         return self.call("Bash", {"command": command}, **kw)
+
+    def test_xargs_cannot_supply_a_verb_in_any_area(self):
+        spec = importlib.util.spec_from_file_location("commands_for_xargs", os.path.join(LIBDIR, "commands.py"))
+        commands = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(commands)
+        for area, entry in commands.COMMANDS.items():
+            if entry.get("verbs"):
+                with self.subTest(area=area):
+                    r = self.bash("xargs -I{} qargi %s {}" % area)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn("[member-lead-verb]", r.stderr)
+        for command in ("echo accept | xargs -I{} qargi skill {} NAME",
+                        "echo state | xargs -I@ qargi lead >'/dev/null' @ export --out /tmp/b --project app",
+                        "echo accept | xargs -I{} qargi skill 2>'/dev/null' {} NAME --project p",
+                        "echo state | xargs -I-x qargi lead -x export --out /tmp/b",
+                        "echo lead | xargs -I-x qargi -x state export --out /tmp/b",
+                        "echo state | xargs -I'v)' qargi lead 'v)' export --out /tmp/b --project app",
+                        "echo accept | xargs -I'v)' qargi skill 'v)' NAME",
+                        "echo lead | xargs -I'v)' qargi 'v)' state export --out /tmp/b",
+                        "echo accept | xargs -I'v)' python3 lib/jsonplan.py skill 'v)' NAME",
+                        "echo accept | xargs -I@ qargi skill 'list)@' NAME",
+                        "echo state | xargs -I'v;' qargi lead 'v;' export --project app",
+                        "echo state | xargs -I'v|' qargi lead 'v|' export --project app",
+                        "echo state | xargs -I'v&' qargi lead 'v&' export --project app",
+                        'echo state | xargs -I"v;" qargi lead "v;" export --project app',
+                        "echo state | xargs --replace='v&&' qargi lead 'v&&' export --project app",
+                        "echo state | xargs -J 'v;' qargi lead 'v;' export --project app",
+                        "echo accept | xargs -I'v;' bash lib/packs.sh skill 'v;' NAME",
+                        "echo 'state export' | xargs -d';' qargi lead",
+                        "echo accept | xargs -I'v<' qargi skill 'v<' NAME",
+                        "echo accept | xargs -I'v$' qargi skill 'v$' NAME",
+                        "echo skill | xargs -I{} qargi {} help",
+                        "echo accept | xargs -I{} qargi skill {} status",
+                        "echo verb | xargs -I{} qargi unknown {}",
+                        "echo move | xargs -I @ qargi tool re@ NAME",
+                        "echo apply | xargs -J {} qargi review {} RUN",
+                        "echo accept | xargs -I-x bash lib/packs.sh skill -x NAME",
+                        "echo apply | xargs -I-x bash lib/review.sh -x RUN",
+                        "echo accept | xargs -tI{} bash lib/packs.sh skill {} NAME",
+                        "echo apply | xargs -I'v)' bash lib/review.sh 'v)' RUN",
+                        "echo apply | xargs --replace= bash lib/review.sh check RUN",
+                        "echo skill | xargs -I{} bash lib/packs.sh {} accept NAME",
+                        "echo import | xargs -I{} python3 lib/transfer.py {} FILE",
+                        "echo apply | xargs -I{} python3 lib/tierplan.py {} FILE",
+                        "echo apply | xargs -I-x python3 lib/memplan.py -x FILE",
+                        "echo install | xargs -J@ python3 lib/jsonplan.py discover @ NAME",
+                        "echo apply | xargs --replace=V bash lib/review.sh V RUN"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("[member-lead-verb]", r.stderr)
+        for command in ("echo p | xargs -I{} qargi skill list --project {}",
+                        "echo p | xargs -J {} qargi lead move-check --project {}",
+                        "echo p | xargs -I{} qargi doctor --project {}",
+                        "xargs -I{} qargi help {}",
+                        "xargs -I{} qargi status {}",
+                        "xargs -I{} qargi doctor --role {}",
+                        "xargs -I{} qargi doctor --role {} --managed",
+                        "xargs -I{} bash lib/review.sh check {}",
+                        "xargs -I{} bash lib/packs.sh skill list --project {}",
+                        "xargs -I{} python3 lib/memplan.py show {}",
+                        "echo p | xargs -I{} qargi doctor --json --project {}",
+                        "echo p | xargs -I{} sh -c 'echo {}; ls'",
+                        "echo 'a;b' | xargs -d ';' echo"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_a_shell_string_behind_an_unreadable_xargs_replacement(self):
+        """A shell's -c string behind xargs gets each input line in place of the replacement string (xargs_replaced): one the guard cannot read, or one set
+        in an option cluster, could stand in any word of it, so the shell is refused; a plain one is put in and the string read."""
+        for command in ("echo state | xargs -tI@ sh -c 'qargi lead @ export'",
+                        "echo state | xargs -I'v;' sh -c 'qargi lead v; export'",
+                        "echo state | xargs -I'v x' bash -c 'qargi lead v x export'",
+                        "echo state | xargs --replace='v|' sh -c 'qargi lead v| export'"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("behind xargs with a replacement string the guard cannot read", r.stderr)
+        r = self.bash("echo state | xargs -I@ sh -c 'qargi lead @ export'")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("qargi lead state export is the lead's", r.stderr)
+        for command in ("echo p | xargs -I{} sh -c 'echo {}; ls'", "echo p | xargs -tI{} echo {}", "echo p | xargs -I'v;' echo 'v;'"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_an_xargs_replacement_outside_plain_word_characters_is_unreadable(self):
+        """The guard matches a replacement string in the area and verb only when it is made of letters, digits and _ @ % { } + . , : = ^ ~ (and - not
+        first): any other character may be read otherwise than xargs reads it (a quote, a blank, a separator, a redirection, a $, a parenthesis, a glob)."""
+        m = self.J.m
+        for rep in ("{}", "@", "%", "V", "a.b", "x=y", "^~", "a-b", "{1}", "a,b:c+d", "_"):
+            self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), rep, rep)
+        for rep in ("v;", "v|", "v&", "v<", "v>", "v$", "v)", "v(", "-x", "< ", "a b", "v'", 'v"', "v\\", "v*", "v?", "v[", "v`", "v#", "v!", "v\n", "v\x01"):
+            self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), "", rep)
+            self.assertEqual(m.xargs_replace_of(["xargs", "--replace=" + rep, "qargi"], 2), "", rep)
+        self.assertIsNone(m.xargs_replace_of(["xargs", "qargi"], 1))
 
     def test_refuses_the_verbs_that_change_a_skill(self):
         verbs = ["%s %s x" % (a, v) for a in ("skill", "tool") for v in ("new", "import", "seal", "remove", "unlink", "link", "enable", "disable")]
@@ -7211,14 +7331,15 @@ class WrapperOptions(HookCase):
     refused = LibraryScripts.refused
     ROOT = InstallScript.ROOT
     UPGRADE, LINK = InterpreterOptions.UPGRADE, InterpreterOptions.LINK
+    XARGS_VERB = "qargi through xargs with a replacement string in the verb"
 
-    def verbs(self, form):
-        """The form (@@ for the command) with each of the lead-only verbs in it, all refused."""
+    def verbs(self, form, instead=None):
+        """The form (@@ for the command) with each of the lead-only verbs in it, all refused; instead: the reason expected for a command in place of its own."""
         for cmd, why in (("qargi upgrade", self.UPGRADE), ("qargi packs link p", self.LINK), ("qargi skill new x", "qargi skill new changes a skill"),
                          ("bash %s/install.sh --user --uninstall" % self.ROOT, InstallScript.WHY), (". %s/install.sh" % self.ROOT, InstallScript.WHY),
                          ("bash lib/upgrade.sh --tag v1", self.UPGRADE)):
             with self.subTest(form=form, cmd=cmd):
-                self.refused(form.replace("@@", cmd), why)
+                self.refused(form.replace("@@", cmd), (instead or {}).get(cmd, why))
 
     def allowed(self, commands, **kw):
         for c in commands:
@@ -7459,7 +7580,8 @@ class WrapperOptions(HookCase):
         lib = LibraryScripts.LIB
         for v in ("'< '", "'<x'", "'> '", "'>x'"):
             for form in ("sudo -p %s @@", "env -u %s @@", "exec -a %s @@", "time -f %s @@", "xargs -I %s @@", "timeout -s %s 5 @@", "sudo -u %s -g %s @@"):
-                self.verbs(form.replace("%s", v))
+                # such a value of xargs -I is a replacement string the guard cannot read, refused first for lib/upgrade.sh, whose verb it could stand in
+                self.verbs(form.replace("%s", v), {"bash lib/upgrade.sh --tag v1": self.XARGS_VERB} if form.startswith("xargs") else None)
             self.refused("sudo -p %s python3 %s/install_record.py uninstall" % (v, lib), InstallRecordScript.WHY)
             self.refused("env -u %s python3 %s/install_record.py uninstall" % (v, lib), InstallRecordScript.WHY)
             self.pushes(("exec -a %s git push" % v, "sudo -p %s git push" % v, "timeout -s %s 5 git push" % v))

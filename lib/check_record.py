@@ -1068,7 +1068,7 @@ def lock_held(keydir):
     return False
 
 
-LOCK_REOPENS = 100     # the times a lock taker opens its lock file again when the path no longer names the file it locked
+LOCK_REOPENS = 100     # attempts to take a key lock when the directory disappears or the path changes
 
 
 def _locked_is_path(fd, path):
@@ -1081,14 +1081,24 @@ def _locked_is_path(fd, path):
     return (st.st_dev, st.st_ino) == (have.st_dev, have.st_ino)
 
 
+def _open_lock(path):
+    """An import can remove a parent during directory creation or before open. Let the caller bound the retries."""
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        return os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except FileNotFoundError:
+        return None
+
+
 def try_key_lock(keydir):
     """The per-key lock of spec 6.7: an exclusive non-blocking flock on KEYDIR/lock (the directory and the file are created) -> the
     descriptor that holds it (os.close releases it; the system releases it when the holder dies), or None when it is held. A flock taken
     on a file the path no longer names is released and the lock taken again (_locked_is_path)."""
     path = os.path.join(keydir, 'lock')
     for _ in range(LOCK_REOPENS):
-        os.makedirs(keydir, mode=0o700, exist_ok=True)
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        fd = _open_lock(path)
+        if fd is None:
+            continue
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
@@ -1099,7 +1109,7 @@ def try_key_lock(keydir):
         if _locked_is_path(fd, path):
             return fd
         os.close(fd)
-    raise LedgerError('the lock %s was replaced each of %d times it was taken' % (path, LOCK_REOPENS))
+    raise LedgerError('could not acquire the lock %s after %d attempts (directory disappeared or lock file changed)' % (path, LOCK_REOPENS))
 
 
 def log_problem(keydir, name, log):
@@ -1586,18 +1596,19 @@ class Ledger:
         fd = None
         while True:
             if fd is None:
-                os.makedirs(self.base, mode=0o700, exist_ok=True)
-                fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                if _locked_is_path(fd, path):          # the path still names the file locked; else open it again (try_key_lock)
-                    return fd
-                os.close(fd)
-                fd = None
-            except OSError as e:
-                if e.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
+                fd = _open_lock(path)
+            if fd is not None:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError as e:
+                    if e.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
+                        os.close(fd)
+                        raise
+                else:
+                    if _locked_is_path(fd, path):
+                        return fd
                     os.close(fd)
-                    raise
+                    fd = None
             if time.monotonic() >= deadline:
                 if fd is not None:
                     os.close(fd)

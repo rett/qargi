@@ -18,7 +18,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'lib'))
 import check_record as C  # noqa: E402
 import marshal_sign as MS  # noqa: E402
-import owner_sig_harness as H  # noqa: E402
 
 SUITE = os.path.join(HERE, 'conformance', 'check-record')
 VERIFY = os.path.join(SUITE, 'verify-record.py')
@@ -795,6 +794,7 @@ def forge_sig(kind, ns, flags, data):
 def write_sk_keyfile(directory, kind, publine, principal):
     """An OpenSSH private key file of an sk key, as ssh-keygen -t ed25519-sk writes one (the harness of the owner-signature tests makes it, no device can
     use it), and KEY.pub beside it: TYPE BASE64 PRINCIPAL."""
+    import owner_sig_harness as H  # Only this fixture needs the harness's system key tool probe.
     os.makedirs(directory, exist_ok=True)
     path = H.sk_stub(directory, 'k', {'type': dict(SK_TYPES)[kind], 'public': publine, 'application': SK_APP})
     write(path + '.pub', ('%s %s\n' % (publine, principal)).encode())
@@ -949,6 +949,67 @@ class StoredObjects(unittest.TestCase):
 
 
 # ======================================================================================================== the ledger (spec 9)
+
+class KeyLock(unittest.TestCase):
+    def test_directory_disappears_during_creation_or_before_append_open(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger = C.Ledger(root)
+            keydir = os.path.join(ledger.base, 'entry')
+            for take, path, operation in ((lambda: C.try_key_lock(keydir), os.path.join(keydir, 'lock'), 'makedirs'),
+                                          (ledger.append_lock, os.path.join(ledger.base, 'append.lock'), 'makedirs'),
+                                          (ledger.append_lock, os.path.join(ledger.base, 'append.lock'), 'open')):
+                with self.subTest(path=path, operation=operation):
+                    real = getattr(os, operation)
+
+                    def disappear_once(*args, **kwargs):
+                        if attempt.call_count == 1:
+                            raise FileNotFoundError
+                        return real(*args, **kwargs)
+
+                    with mock.patch.object(C.os, operation, side_effect=disappear_once) as attempt:
+                        fd = take()
+                    try:
+                        self.assertTrue(os.path.samefile(fd, path))
+                    finally:
+                        os.close(fd)
+
+    def test_append_directory_disappearance_obeys_the_deadline(self):
+        with tempfile.TemporaryDirectory() as root:
+            for operation in ('makedirs', 'open'):
+                with self.subTest(operation=operation), mock.patch.object(C.os, operation, side_effect=FileNotFoundError) as attempt:
+                    with self.assertRaises(C.LockTimeout):
+                        C.Ledger(root).append_lock(0)
+                    self.assertEqual(attempt.call_count, 1)
+
+    def test_directory_removed_before_open_is_recreated(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = os.path.join(root, 'entry')
+            real_open = os.open
+
+            def remove_once(path, flags, mode):
+                if opened.call_count == 1:
+                    os.rmdir(directory)
+                return real_open(path, flags, mode)
+
+            with mock.patch.object(C.os, 'open', side_effect=remove_once) as opened:
+                fd = C.try_key_lock(directory)
+            try:
+                self.assertEqual(opened.call_count, 2)
+                self.assertTrue(os.path.samefile(fd, os.path.join(directory, 'lock')))
+                self.assertIsNone(C.try_key_lock(directory))
+            finally:
+                os.close(fd)
+
+    def test_repeated_disappearance_is_bounded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'lock')
+            with mock.patch.object(C.os, 'open', side_effect=FileNotFoundError) as opened:
+                with self.assertRaises(C.LedgerError) as error:
+                    C.try_key_lock(directory)
+            self.assertEqual(opened.call_count, C.LOCK_REOPENS)
+            self.assertEqual(str(error.exception), 'could not acquire the lock %s after %d attempts (directory disappeared or lock file changed)'
+                             % (path, C.LOCK_REOPENS))
+
 
 class LedgerChain(unittest.TestCase):
     def setUp(self):

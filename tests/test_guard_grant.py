@@ -118,8 +118,9 @@ class GrantGuard(TG.HookCase):
         for v in verbs:
             self.refused([f % ("grant " + v) for f in FORMS[:14]], "qargi grant")
         self.refused(["qargi grant $v", "qargi grant $(echo issue) g.json", "qargi grant `echo issue` g.json", "v=issue; qargi grant $v g.json",
-                      "xargs qargi grant", "echo issue | xargs qargi grant", "echo issue | xargs -I{} qargi grant {}",
+                      "xargs qargi grant", "echo issue | xargs qargi grant",
                       "qargi grant 2>/dev/null issue g.json", "qargi grant --project p issue g.json"], "qargi grant")
+        self.refused(["echo issue | xargs -I{} qargi grant {}"], "qargi through xargs with a replacement string in the verb")
         self.refused(["qargi $a issue g.json", "a=grant; qargi $a issue g.json", "qargi $(echo grant) issue g.json"], "a verb that a variable or a substitution builds")
 
     def test_a_refused_grant_verb_has_a_reason_that_says_what_it_would_touch(self):
