@@ -6213,6 +6213,24 @@ class UnreadConstructs(HookCase):
                      "[[ -f x ]] && echo y", "if (true); then ls; fi", "(true) && ls", "echo }; echo then", "for ((i=0; i<3; i++)); do echo $i; done"):
             self.assertIsNone(m.shell_unread(text), text)
 
+    # A ( after the keywords a command follows opens a subshell as one at the start does; the guard stripped only the one stuck to the first word, so
+    # the program read `(git` and each of these ran unrefused.
+    SUBSHELL_AFTER_KEYWORD = ("! (%s)", "! ( %s )", "if true; then (%s); fi", "if false; then :; else (%s); fi", "time (%s)", "time -p (%s)", "while (%s); do :; done",
+                              "until (%s); do :; done", "if ! (%s); then :; fi", "for f in a; do (%s); done", "{ (%s); }", "( (%s) )", "( ( %s ) )")
+
+    def test_a_subshell_after_a_keyword_is_read(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.SUBSHELL_AFTER_KEYWORD for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        for form in self.SUBSHELL_AFTER_KEYWORD:
+            r = self.guard(form % "git push origin HEAD")
+            self.assertIn("Agents never push", r.stderr, form)
+        for text in ("! (git push origin HEAD)", "time -p (git push origin HEAD)", "( (git push origin HEAD) )", "then (git push origin HEAD)"):
+            toks, i = self.J.m.parsed(text)
+            self.assertEqual(toks[i:i + 2], ["git", "push"], text)
+        ok = [(c, r.stderr[:120]) for c in ("! (cd sub && make test)", "if true; then (cd sub && make test); fi", "time (make test)", "( (ls) )",
+                                            "{ (echo a); echo b; } > out.txt", "while (( i < 3 )); do i=$((i+1)); done") for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+
     def test_a_construct_the_guard_does_not_model_is_refused(self):
         wrong = [c for c in self.BYPASSES if self.guard(c).returncode != 2]
         self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
@@ -8307,7 +8325,8 @@ class ThirdReview(HookCase):
     # --- finding 2: a cd is followed only when it is a plain command of the top level
     MAYBE_CD = ("(cd D); %s", "if false; then cd D; fi; %s", ": $(cd D); %s", "echo `cd D`; %s", "false && cd D; %s", "true || cd D; %s", "cd D & %s", "cd D | cat; %s",
                 "for i in 1; do cd D; done; %s", "while false; do cd D; done; %s", "case x in y) cd D;; esac; %s", "f() { cd D; }; %s", "cd /nonexistent-zz; %s", "(cd /tmp; cd D) ; %s",
-                "echo 'x\ncd D\ny'; %s", "# cd D\n%s", "true # ; cd D\n%s", "cat <<E\ncd D\nE\n%s")
+                "echo 'x\ncd D\ny'; %s", "# cd D\n%s", "true # ; cd D\n%s", "cat <<E\ncd D\nE\n%s", "! (cd D); %s", "time (cd D); %s", "( (cd D) ); %s",
+                "if true; then (cd D); fi; %s")
 
     def test_a_cd_that_may_not_happen_does_not_move_the_judgment_of_the_next_write(self):
         """From the clone, under the read-only class, `(cd ../../out); echo x > a` writes into the clone; so does every form where the cd may not have changed

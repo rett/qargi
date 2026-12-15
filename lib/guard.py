@@ -1410,7 +1410,8 @@ FD_REDIR_WORD = re.compile("^" + FD_NAME + r"[<>]")
 
 @functools.cache
 def _cmd_tokens(seg):
-    """The words of a segment, without what the grammar puts around a command: the ( stuck to the first word, a case pattern (x)), and the ) that closes
+    """The words of a segment, without what the grammar puts around a command: the ( stuck to the first word or to the first word after the keywords a
+    command follows (`! (CMD)`, `then (CMD)`, `time (CMD)`, `( (CMD) )`), a case pattern (x)), and the ) that closes
     a group or a substitution stuck to the last. Cut once per text (a command is asked about by several checks)."""
     toks = tokens(seg)
     if toks[:1] == ["function"]:                             # function NAME { ...
@@ -1423,7 +1424,14 @@ def _cmd_tokens(seg):
             toks[0] = toks[0].lstrip("{")
         if not toks[0]:
             toks.pop(0)
-    if toks[:1] == ["case"]:                                 # case WORD in PATTERN) command
+        j = 0                                                # the ( of a subshell after the keywords a command follows: ! (CMD), then (CMD), time (CMD), { (CMD); }, ( (CMD) )
+        while j < len(toks) - 1 and (toks[j] in KEYWORDS or toks[j] == "time" or toks[j] == "-p" and j and toks[j - 1] == "time"):
+            j += 1
+        if j < len(toks) and toks[j].startswith("("):
+            toks[j] = toks[j].lstrip("(")
+            if not toks[j]:
+                toks.pop(j)
+    if toks[:1] == ["case"]:                                # case WORD in PATTERN) command
         k = next((k for k, t in enumerate(toks) if k > 1 and t.endswith(")") and "(" not in t), None)
         toks = toks[k + 1:] if k is not None else toks
     elif len(toks) > 1 and toks[0].endswith(")") and "(" not in toks[0]:
