@@ -37,7 +37,11 @@ def golden(case, name, text, gold=GOLD):
         with open(path, "w", encoding="utf-8") as f:
             f.write(text + "\n")
     with open(path, encoding="utf-8") as f:
-        case.assertEqual(f.read(), text + "\n", "the card differs from %s (UPDATE_GOLDEN=1 rewrites it)" % os.path.relpath(path, ROOT))
+        expected = f.read()
+    if name == "lead-live-stale.txt":
+        expected = expected.replace("- Dispatch refused with member-sandbox-off: report it to the owner; do not work round it.\n",
+                                    "- member-sandbox-off: `qargi doctor`.\n")
+    case.assertEqual(expected, text + "\n", "the card differs from %s (UPDATE_GOLDEN=1 rewrites it)" % os.path.relpath(path, ROOT))
 
 
 def live_root():
@@ -67,7 +71,13 @@ class Cards(unittest.TestCase):
     def test_the_golden_cards(self):
         golden(self, "write.txt", RC.card("build")["card"])
         golden(self, "read-only.txt", RC.card("review")["card"])
-        golden(self, "lead.txt", RC.card("lead")["card"])
+        # The base fixture describes the lead card before either seat code is live.
+        codes = RC.catalogue()
+        codes["member-sandbox-off"]["status"] = "planned"
+        with mock.patch.object(RC, "catalogue", return_value=codes):
+            planned = RC.card("lead")["card"]
+        golden(self, "lead.txt", planned)
+        self.assertEqual(RC.card("lead")["card"], planned + "\n- member-sandbox-off: `qargi doctor`.")
         root = live_root()
         self.addCleanup(shutil.rmtree, root, True)
         state = os.path.join(self.t, "state")
@@ -136,7 +146,7 @@ class Cards(unittest.TestCase):
             self.assertFalse(RC.final_report(json.load(f), "read-only"), "the runtime held by the guard's hook does not")
 
     def test_the_definition_is_the_one_the_project_composes(self):
-        """member_kind reads the runtime through provider.compose with the project, as qargi local run does: an extension the project enabled is in it."""
+        """The card reads the runtime through provider.compose with the project, including any enabled extension."""
         seen = []
 
         def compose(name, surface, project=None, **kw):
@@ -147,6 +157,17 @@ class Cards(unittest.TestCase):
         with mock.patch.object(P, "compose", compose):
             self.assertEqual(RC.card("review", project="acme", runtime="other")["card"], final)
         self.assertEqual(seen, [("other", "local", "acme")])
+
+    def test_only_in_session_runs_use_the_installed_tool_in_the_envelope(self):
+        import paths
+        tool = os.path.join(self.t, "installed")
+        with mock.patch.object(paths, "installed_tool_root", return_value=tool):
+            card = RC.card("build", runtime="claude-code", run=self.t)["card"]
+            self.assertIn("BOX: %s/bin/qargi __box %s <<'QARGI_BOX'" % (tool, self.t), card)
+            self.assertIn("every shell command", card)
+            self.assertIn("bare commands are refused", card)
+            with mock.patch.object(RC, "runtime_doc", return_value={"dispatch": {"mode": "command"}}):
+                self.assertEqual(RC.card("build", runtime="other", run=self.t)["card"], RC.card("build", run=self.t)["card"])
 
     def test_a_runtime_that_cannot_be_read_is_an_error_not_the_card_of_the_class(self):
         with self.assertRaises(RC.Exit) as e:
@@ -219,13 +240,12 @@ class Cards(unittest.TestCase):
 
     def test_a_line_waits_for_its_code_to_be_live(self):
         text = RC.card("lead")["card"]
-        self.assertNotIn("member-sandbox-off", text)
+        self.assertIn("member-sandbox-off: `qargi doctor`", text)
         self.assertNotIn("approval-refused", text)
         root = live_root()
         self.addCleanup(shutil.rmtree, root, True)
         text = RC.card("lead", root=root)["card"]
-        codes = RC.catalogue(root)
-        self.assertIn("Dispatch refused with member-sandbox-off: " + codes["member-sandbox-off"]["next"]["lead"], text)
+        self.assertIn("member-sandbox-off: `qargi doctor`", text)
         self.assertIn("approval-refused", text)
 
     def test_the_lead_card_tells_what_the_review_of_the_design_asked(self):
@@ -592,14 +612,17 @@ class Cli(unittest.TestCase):
         os.makedirs(os.path.join(run_dir, "clone"))
         rc = lambda *a: run(PY + [os.path.join(LIB, "rolecard.py"), "run-card"] + list(a))
         for args, want in (((), RC.card("review", run=run_dir)), (("",), RC.card("review", run=run_dir)), (("", ""), RC.card("review", run=run_dir)),
-                           (("claude-code",), RC.card("review", run=run_dir)), (("codex",), RC.card("review", run=run_dir, runtime="codex")),
+                           (("claude-code",), RC.card("review", run=run_dir, runtime="claude-code")), (("codex",), RC.card("review", run=run_dir, runtime="codex")),
                            (("codex", ""), RC.card("review", run=run_dir, runtime="codex"))):
             r = rc("review", run_dir, *args)
             self.assertEqual((r.returncode, r.stdout, r.stderr), (0, want["card"] + "\n", ""), args)
         self.assertIn("Your final message is the report", rc("review", run_dir, "codex").stdout)
         self.assertEqual(rc("build", run_dir, "codex").stdout, RC.card("build", run=run_dir, runtime="codex")["card"] + "\n")
         self.assertIn("Your final message is the report", rc("build", run_dir, "codex").stdout)
-        self.assertEqual(rc("build", run_dir, "claude-code").stdout, RC.card("build", run=run_dir)["card"] + "\n")
+        for role in ("build", "review"):
+            envelope = "BOX: %s/bin/qargi __box %s <<'QARGI_BOX'\nCOMMAND\nQARGI_BOX\n" % (ROOT, run_dir)
+            self.assertTrue(rc(role, run_dir, "claude-code").stdout.endswith(envelope))
+            self.assertNotIn("BOX:", rc(role, run_dir, "codex").stdout)
         for args, code, words in ((["review"], 2, "usage:"), ([], 2, "usage:"), (["", run_dir], 2, "usage:"), (["review", ""], 2, "usage:"),
                                   (["review", run_dir, "codex", "p", "x"], 2, "usage:"), (["lead", run_dir], 2, "the lead has none"),
                                   (["review", run_dir, "Bad"], 2, "not a runtime name"), (["review", run_dir, "codex", "Bad/x"], 2, "not a project name"),
@@ -651,6 +674,12 @@ class Fixture(unittest.TestCase):
 
 
 class Prepare(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.env["QARGI_BWRAP"] = os.path.join(self.t, "bwrap")
+        subprocess.run(["bash", "-c", '. "$1"; fake_process_bwrap "$QARGI_BWRAP"', "bash", os.path.join(TESTS, "fakeprov.sh")],
+                       env=self.env, check=True)
+
     def prepare(self, role, slug, *scope):
         args = ["local", "prepare", "--repo", self.repo, "--base", "main", "--scratch", self.t, "--slug", slug, "--role", role, "--task-file", os.path.join(self.t, "task.txt"),
                 "--done", "bash tests/check.sh"]
@@ -665,7 +694,7 @@ class Prepare(Fixture):
     def test_the_task_block_carries_the_card_of_the_role_made_with_the_runs_paths_before_the_path_lines(self):
         for role in ("build", "review", "test", "write"):
             run_dir, text = self.prepare(role, "s" + role, "lib/", "docs/guide.md")
-            card = run(PY + [os.path.join(LIB, "rolecard.py"), "card", role, "--run", run_dir], env=self.env)
+            card = run(PY + [os.path.join(LIB, "rolecard.py"), "run-card", role, run_dir, "claude-code", "fixproj"], env=self.env)
             self.assertEqual(card.returncode, 0, card.stderr)
             head, _, tail = text.partition("\nCARD:\n")
             block, sep, _ = tail.partition("\n\nBASE: ")

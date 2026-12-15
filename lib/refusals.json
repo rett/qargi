@@ -1203,14 +1203,14 @@
       "next": {"lead": "run it in the owner's own session, not in the lead's", "host": "run it in the owner's own session, not in the lead's"}
     },
     "member-sandbox-off": {
-      "rule": "A member is dispatched only into a sandbox (dispatch)",
+      "rule": "Local dispatch requires a member sandbox unless the owner accepts unboxed writes for this project and runtime",
       "why": "a member without one could reach what the lead holds",
       "class": "seat-door",
       "exit": 1,
-      "status": "planned",
+      "status": "live",
       "fields": {"verb": "verb"},
-      "message": "{verb} is refused: the sandbox of the member is off, so the dispatch is refused",
-      "next": {"lead": "report it to the owner; do not work round it", "host": "report it to the owner; do not work round it"}
+      "message": "{verb} cannot sandbox this member. Reviews always require a sandbox",
+      "next": {"lead": "check member-sandbox in qargi doctor PROJECT. Only the owner can accept unboxed writes with qargi provider accept NAME --surface local --no-sandbox", "host": "check member-sandbox in qargi doctor PROJECT. Only the owner can accept unboxed writes with qargi provider accept NAME --surface local --no-sandbox"}
     },
     "push-refused": {
       "rule": "A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107)",

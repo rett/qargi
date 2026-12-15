@@ -893,8 +893,31 @@ resolve_command() { # role profile-or-empty project runtime -> the logical base,
     fi
     echo "qargi: $(jq -r .err <<<"$res")" >&2; exit "$code"
   fi
-  if [ -n "$JSON" ]; then jq --arg x "${HASX:-}" --arg rt "${RT:-}" '.out | if $x != "" then . + {runtime: $rt} else . end' <<<"$res"; return 0; fi
+  if [ -n "$JSON" ]; then local_answer "$res"; return; fi
   jq -r --arg rt "${HASX:+ $RT}" '.out | "\(.member) \(.model // .model_id) \(.effort // "default") \(.profile)\($rt)"' <<<"$res"
+}
+
+local_answer() { # The same JSON for either mode. Prepare reuses this probe when it asks for a profile.
+  jq --arg x "$HASX" --arg rt "$RT" --arg sandbox "$sandbox" \
+    '.out | if $sandbox != "" then . + {sandbox: $sandbox} else . end
+          | if $x != "" then . + {runtime: $rt} else . end' <<<"$1"
+}
+
+request_lookup() {
+  # prepared_request hashes a read-only profile lookup during prepare and run.
+  # The outer verb checks the box. DA_NOSETUP alone must never exempt a public call.
+  [ "${DA_NOSETUP:-}" = 1 ] && [ -n "$JSON" ] && [ "$1" = command ] || return 1
+  local -a caller
+  mapfile -d '' -t caller < "/proc/$PPID/cmdline" || return 1
+  local arg
+  for arg in "${caller[@]:1}"; do
+    case $arg in
+      -B|-I) continue;;
+      "$root/lib/prepared_request.py"|"$root/lib/local_run.py") return 0;;
+      *) return 1;;
+    esac
+  done
+  return 1
 }
 
 resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, or the reason on stderr (exit 1, or 2 for a refusal)
@@ -905,6 +928,10 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
   pick_runtime "$role" "$prof" "$proj" "$own" "$pf"
   prov=$RT
   mode=$(apy dmode "$prov") || exit 1
+  sandbox=''
+  if ! request_lookup "$mode"; then
+    sandbox=$(pymod rolecard sandbox "$proj" "$prov" "$(role_class "$role")") || refuse member-sandbox-off verb="agent for"
+  fi
   if [ "$mode" = command ]; then resolve_command "$role" "$prof" "$proj" "$prov"; return; fi
   ! no_effort "$prov" local || noeff=true
   pd=$(pdesc "$prov" local) || exit 1
@@ -928,7 +955,7 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
       exit 2
     fi
   fi
-  if [ -n "$JSON" ]; then jq --arg x "$HASX" --arg rt "$prov" '.out | if $x != "" then . + {runtime: $rt} else . end' <<<"$res"; return 0; fi
+  if [ -n "$JSON" ]; then local_answer "$res"; return; fi
   jq -r --arg rt "${HASX:+ $prov}" '.out | "\(.member) \(.model // "-") \(.effort // "default") \(.profile)\($rt)"' <<<"$res"
   if [ "$(jq -r '.out.model // ""' <<<"$res")" = "" ]; then
     echo "qargi: warning: model $(jq -r '.out.model_id' <<<"$res") has no alias; the definition of member $(jq -r .out.member <<<"$res") applies. To pass an alias, give the profile a tier that has one in place of the model, such as tier: frontier" >&2
@@ -1103,7 +1130,8 @@ case $verb in
     [ -z "$RUNTIME" ] || printf '%s' "$RUNTIME" | grep -Eq '^[a-z][a-z0-9-]{0,40}$' || usage_die "--runtime: a runtime name (lower-case letters, digits and '-', at most 41)"
     [ -n "$PROJ" ] || PROJ=$(pymod help infer)
     case $SURFACE in
-      ''|local) resolve_for "$a" "$PROFILE" "$PROJ";;
+      ''|local) resolve_for "$a" "$PROFILE" "$PROJ" || exit $?
+        [ -n "$JSON" ] || echo "SANDBOX=$sandbox";;
       cloud) [ -z "$RUNTIME" ] || usage_die "--runtime is for the local surface: a cloud instance runs on its own platform"
         [ -n "$PROJ" ] || PROJ=$(pymod help infer); resolve_cloud "$a" "$PROFILE" "$PROJ";;
       *) usage_die "--surface: local or cloud";;

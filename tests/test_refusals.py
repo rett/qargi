@@ -50,6 +50,14 @@ class Tree(unittest.TestCase):
 
 
 class TheCatalogue(unittest.TestCase):
+    def test_local_dispatch_requires_a_sandbox(self):
+        entry = real()["codes"]["member-sandbox-off"]
+        self.assertEqual((entry["class"], entry["status"], entry["exit"]), ("seat-door", "live", 1))
+        self.assertIn("Reviews always require a sandbox", entry["message"])
+        for advice in entry["next"].values():
+            for phrase in ("member-sandbox", "qargi doctor PROJECT", "owner", "writes", "qargi provider accept NAME --surface local --no-sandbox"):
+                self.assertIn(phrase, advice)
+
     def test_nested_skill_sites_only_name_verbs_that_emit_the_structured_refusal(self):
         sites = real()["codes"]["skill-md-nested"]["sites"]
         self.assertEqual({v for site in sites for v in site["verbs"]},
