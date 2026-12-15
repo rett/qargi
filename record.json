@@ -1,0 +1,22 @@
+{
+ "purpose": "Member guard reads commands as bash splits them (quote- and backslash-aware cut) and closes the xargs bypasses from the lead-followups sign-off",
+ "started": "2026-12-15T07:30:54Z",
+ "goal": "Member guard reads commands as bash splits them (quote- and backslash-aware cut) and closes the xargs bypasses from the lead-followups sign-off",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-15T07:30:54Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-15T07:30:54Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-15T07:30:54Z",
+ "feature": "guard-parse",
+ "project": "qargi"
+}
