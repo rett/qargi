@@ -924,6 +924,11 @@ class Skills(HookCase):
                         "echo accept | xargs -I{} qargi skill 2>'/dev/null' {} NAME --project p",
                         "echo state | xargs -I-x qargi lead -x export --out /tmp/b",
                         "echo lead | xargs -I-x qargi -x state export --out /tmp/b",
+                        "echo state | xargs -I'v)' qargi lead 'v)' export --out /tmp/b --project app",
+                        "echo accept | xargs -I'v)' qargi skill 'v)' NAME",
+                        "echo lead | xargs -I'v)' qargi 'v)' state export --out /tmp/b",
+                        "echo accept | xargs -I'v)' python3 lib/jsonplan.py skill 'v)' NAME",
+                        "echo accept | xargs -I@ qargi skill 'list)@' NAME",
                         "echo skill | xargs -I{} qargi {} help",
                         "echo accept | xargs -I{} qargi skill {} status",
                         "echo verb | xargs -I{} qargi unknown {}",
@@ -941,6 +946,7 @@ class Skills(HookCase):
                         "xargs -I{} qargi help {}",
                         "xargs -I{} qargi status {}",
                         "xargs -I{} qargi doctor --role {}",
+                        "xargs -I{} qargi doctor --role {} --managed",
                         "echo p | xargs -I{} qargi doctor --json --project {}"):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))

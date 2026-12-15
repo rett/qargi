@@ -7423,14 +7423,14 @@ def quoted_operator(seg):
 
 def xargs_replace_of(toks, i):
     """The replacement string of the last xargs before the program at i (xargs_replacement of its options), "" when an option may set one the guard cannot read
-    (a cluster of short options with I, J or i in it, an abbreviation of --replace, or a replacement that looks like an option),
+    (a cluster of short options with I, J or i in it, an abbreviation of --replace, or a replacement that looks like an option or contains a closing parenthesis),
     None with no xargs or no replacement."""
     xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs"]
     if not xs:
         return None
     opts = toks[xs[-1] + 1:i]
     rep = xargs_replacement(opts)
-    if rep and rep.startswith("-"):  # area and verb selection skips option-like words before xargs substitutes
+    if rep and (rep.startswith("-") or ")" in rep):  # area and verb selection skips options and cuts words at a closing parenthesis
         return ""
     if rep is None and any(re.match(r"^-[^-]*[IJi]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
         return ""
@@ -7457,6 +7457,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     # a ) with no ( in a word closes a substitution or group whose start the plain split cut off (`printf -v x 'b[%s(true; qargi upgrade)]' $`
     # runs `qargi upgrade` in an arithmetic subscript): the command ends there, so the verb is read without it
     cut = [t.split(")")[0] if ")" in t and "(" not in t else t for t in rest]
+    # xargs sees the uncut words. If shortening a word loses a match, we cannot safely locate the replacement.
+    if xargs_rep and any(raw != word and xargs_rep in raw and xargs_rep not in word for raw, word in zip(rest, cut)):
+        xargs_rep = ""
     words = [t for t in (without_redirections(cut) if strip else cut) if not t.startswith("-")]
     name, script = prog, exe or prog
     if prog not in SCRIPTS and at is None:               # also a script a shell runs, or sources into itself (`. install.sh` runs it as `sh install.sh` does)
