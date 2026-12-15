@@ -313,7 +313,8 @@ substitution read the same way), so every command is judged at least once with t
 separator, which hid the program behind it (`env 'X=a;b' git push`); a refusal in any reading stands. A command line handed to a shell is read with its quotes
 dropped and, when it holds one, with them kept (as_programs). That cut does not model every construct of bash (shell_scan names the ones it does not read:
 a line continuation (a backslash right before a newline) outside quotes, ${..} and arithmetic, wherever it stands, arithmetic with << or >>, a case, a coproc, a select or the function keyword in command position (after the start, a separator, a ( or any of if, then,
-elif, else, while, until, do, !, {, time, wherever it stands), a function definition (any empty `()` not right after a =: `f()`, `f ( )`; `x=()` is an array), a for loop without in (`for
+elif, else, while, until, do, !, {, time, wherever it stands), a function definition (any empty `()`, also after an extended-glob character, that does not follow NAME= or NAME+= at the start of a word: `f()`,
+`f ( )`, `f+()`, `a-b=()`; `x=()`, `a+=()` and `declare -a a=()` are arrays), a for loop without in (`for
 NAME do`), a reserved word or time glued to ( or { (`then(`, `if(`, `time(`, `for((`), time with an option or -- in command position, any reserved word but ]]
 (then, do, if, time, {, ...) right after a ), }, ]], )), fi, done or esac that closes a compound command, glued to it or with only blanks between, a ! glued to a grouping
 (!( !{ ![), a comment inside a substitution, a quote or substitution left
@@ -1580,6 +1581,23 @@ def shell_cut(text):
     return shell_scan(text)[:2]
 
 
+NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+
+
+def array_open(text, k):
+    """True when the ( at text[k] opens the list of an array assignment: right after a word that is NAME= or NAME+= (NAME: [A-Za-z_][A-Za-z0-9_]*,
+    from the start of the word), as `x=()`, `a+=( )`, `declare -a a=()`. Any other () is the one of a function definition (`f()`, `f+()`, `a-b=()`)."""
+    end = k - 1
+    if end < 0 or text[end] != "=":
+        return False
+    if end and text[end - 1] == "+":
+        end -= 1
+    start = end
+    while start and text[start - 1] in NAME_CHARS:
+        start -= 1
+    return start < end and not text[start].isdigit() and (not start or text[start - 1] in WORD_BREAK)
+
+
 def shell_unread(text):
     """The shell construct of text that shell_scan does not model, said in a few words, or None: the line is refused for it (decide_call), wherever it stands."""
     return shell_scan(text)[2]
@@ -1595,7 +1613,7 @@ def shell_scan(text, depth=0, subst=False):
     continuation (a backslash right before a newline) outside quotes, ${..} and arithmetic, wherever it stands (bash joins the lines, so a word or a
     reserved word runs on across it: `ca\\<NL>se`); arithmetic, (( )) $(( )) or $[..], that holds << or >>; a case, a coproc, a select or the function keyword in command position, anywhere (its patterns and its
     NAME { } are no words the plain cut can place): after the start, a separator, a ( or a RESERVED_LEADS word wherever that word stands; a function
-    definition (EMPTY_PARENS: an empty () not right after a =); a for loop that is not `for ((`, `for NAME in`, `for NAME;` or `for NAME` and a newline
+    definition (EMPTY_PARENS: an empty (), also right after @ + ! * ?, that does not follow NAME= or NAME+= at the start of a word, array_open); a for loop that is not `for ((`, `for NAME in`, `for NAME;` or `for NAME` and a newline
     (FOR_READ: `for NAME do` hides its body in the piece of the for); a reserved word or time glued to ( or { (KEYWORD_OPEN: `then(CMD)`, `if(CMD)`,
     `for((`); time with an option or -- in command position (TIME_OPTION: `time -p CMD`); any reserved word but ]] (GLUED_RESERVED: then,
     do, if, time, { ...) right after a ), }, ]], (( )), or a fi, done or esac in command position, that closes a compound command, glued to it (also to the
@@ -1833,6 +1851,8 @@ def shell_scan(text, depth=0, subst=False):
             if c == "!" and at_word and lead and text[k + 1:k + 2] in ("(", "{", "["):
                 fail("a ! glued to a grouping")                  # !(CMD) runs CMD in a subshell where extglob is off: no pattern
             if EXTGLOB_OPEN.match(text, k):
+                if EMPTY_PARENS.match(text, k + 1):
+                    fail("a function definition")                # f+()(CMD), f@() { CMD; }: a name may end in @ + ! * ?, and an empty pattern is none
                 end = extglob(k + 2)
                 if end is not None:                              # @(a|b): one part of the word, its | no separator
                     at_word, lead, k = False, False, end
@@ -1842,8 +1862,8 @@ def shell_scan(text, depth=0, subst=False):
                 closer = (k, "))")
                 continue
             if c == "(":
-                if EMPTY_PARENS.match(text, k) and text[k - 1:k] != "=":
-                    fail("a function definition")                # NAME () BODY; x=() is an empty array
+                if EMPTY_PARENS.match(text, k) and not array_open(text, k):
+                    fail("a function definition")                # NAME () BODY; only NAME=() and NAME+=() are an empty array
                 paren, at_word, lead, k = paren + 1, True, True, k + 1
                 continue
             if c == ")":

@@ -6309,6 +6309,30 @@ class UnreadConstructs(HookCase):
         for text in self.GLUED_CLOSER_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
 
+    # Round 5: an empty () is the one of a function definition unless it follows NAME= or NAME+= at the start of a word (an array assignment). A
+    # function name may end in an extended-glob character, read as an empty pattern @( ), or in a = after a character no NAME holds, so these ran.
+    EMPTY_PARENS = (
+        "f+()(%s); f+", "f@()(%s); f@", "f!()(%s); f!", "f*()(%s); f*", "f?()(%s); f?", "a-b=()(%s); a-b=", "1a=()(%s); 1a=", "f+ ( ) { %s; }; f+",
+        "f.()(%s); f.", "x=1 g@() { %s; }; g@",
+    )
+    EMPTY_PARENS_ALLOWED = ("x=(); echo ok", "declare -a a=()", "local -a arr=( )", "a+=(); echo ok", "(x=()); echo ok", "{ x=(); }", "ls @(a|b)",
+                            "rm -f !(a|b).o", "ls !(*.txt)", "_a1=( ); echo ok")
+
+    def test_an_empty_pair_of_parens_is_an_array_only_after_a_name_and_an_equals(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.EMPTY_PARENS for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for form in self.EMPTY_PARENS:
+            text = form % "ls"
+            self.assertIn("function definition", m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.EMPTY_PARENS_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.EMPTY_PARENS_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+
     # A ( after the keywords a command follows opens a subshell as one at the start does; the guard stripped only the one stuck to the first word, so
     # the program read `(git` and each of these ran unrefused.
     SUBSHELL_AFTER_KEYWORD = ("! (%s)", "! ( %s )", "if true; then (%s); fi", "if false; then :; else (%s); fi", "time (%s)", "time -p (%s)", "while (%s); do :; done",
