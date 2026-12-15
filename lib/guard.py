@@ -313,9 +313,8 @@ substitution read the same way), so every command is judged at least once with t
 separator, which hid the program behind it (`env 'X=a;b' git push`); a refusal in any reading stands. A command line handed to a shell is read with its quotes
 dropped and, when it holds one, with them kept (as_programs). That cut does not model every construct of bash (shell_scan names the ones it does not read:
 a line continuation (a backslash right before a newline) outside quotes, ${..} and arithmetic, wherever it stands, arithmetic with << or >>, a case, a coproc, a select or the function keyword in command position (after the start, a separator, a ( or any of if, then,
-elif, else, while, until, do, !, {, time that itself stands in command position, or an assignment there; never as the argument of a plain command, nor
-inside [[ ]] up to a ;, & or newline, a [[ that is the first word of its command: after an assignment, a redirection, << or <<< it is a plain
-name whose || and | run the next command), a function definition (any empty `()`, also after an extended-glob character, that does not follow NAME= or NAME+= at the start of a word: `f()`,
+elif, else, while, until, do, !, {, time that itself stands in command position, or an assignment there; never as the argument of a plain command; [[ ]] is not read
+specially, so a ( or | in it opens command position too and a pattern that holds a reserved word right after one is refused), a function definition (any empty `()`, also after an extended-glob character, that does not follow NAME= or NAME+= at the start of a word: `f()`,
 `f ( )`, `f+()`, `a-b=()`; `x=()`, `a+=()` and `declare -a a=()` are arrays), a for loop without in (`for
 NAME do`), a reserved word or time glued to ( or { (`then(`, `if(`, `time(`, `for((`), time with an option or -- in command position, any reserved word but ]]
 (then, do, if, time, {, ...) right after a ), }, ]], )), fi, done or esac that closes a compound command, glued to it or with only blanks between, a ! glued to a grouping
@@ -1617,9 +1616,9 @@ def shell_scan(text, depth=0, subst=False):
     continuation (a backslash right before a newline) outside quotes, ${..} and arithmetic, wherever it stands (bash joins the lines, so a word or a
     reserved word runs on across it: `ca\\<NL>se`); arithmetic, (( )) $(( )) or $[..], that holds << or >>; a case, a coproc, a select or the function keyword in command position, anywhere (its patterns and its
     NAME { } are no words the plain cut can place): after the start, a separator, a ( or a RESERVED_LEADS word or an assignment
-    that itself stands in command position (where bash reads a reserved word as one: never the argument of a plain command, `echo time for bed`; and not
-    inside [[ ]], whose ( and | are no command positions, up to its ]] or a ;, & or newline; a [[ opens [[ ]] only as the first word of its command, so
-    not after an assignment, a redirection, << or <<<, where bash reads it as a plain name whose || and | run the next command); a function
+    that itself stands in command position (where bash reads a reserved word as one: never the argument of a plain command, `echo time for bed`; [[ ]] is not
+    read specially, so a ( or | in it opens command position as anywhere else and a pattern that holds a reserved word right after one is refused,
+    `[[ $x =~ ^(if|for)$ ]]`: fail closed); a function
     definition (EMPTY_PARENS: an empty (), also right after @ + ! * ?, that does not follow NAME= or NAME+= at the start of a word, array_open); a for loop that is not `for ((`, `for NAME in`, `for NAME;` or `for NAME` and a newline
     (FOR_READ: `for NAME do` hides its body in the piece of the for); a reserved word or time glued to ( or { (KEYWORD_OPEN: `then(CMD)`, `if(CMD)`,
     `for((`); time with an option or -- in command position (TIME_OPTION: `time -p CMD`); any reserved word but ]] (GLUED_RESERVED: then,
@@ -1814,8 +1813,6 @@ def shell_scan(text, depth=0, subst=False):
     def commands(k, inside):                                     # (the index past the commands from k, their parts); inside: in $( ) <( ) >( ), up to the ) that closes it
         parts, docs, pending = [], {}, []                        # docs: the pieces with a heredoc or here-string, and whether all of their texts are plain
         start, paren, at_word, lead = k, 0, True, True           # at_word: a word starts here; lead: a command may start here
-        first = True                                             # no word but a RESERVED_LEADS one, no assignment and no redirection yet in this command
-        cond = False                                             # inside [[ ]]: its ( | && || are no command positions
         closer = (None, "")                                      # the index past the last ), }, ]] or (( )) that may close a compound command, and which
         sub = inside or subst
         while k < n:
@@ -1873,8 +1870,7 @@ def shell_scan(text, depth=0, subst=False):
             if c == "(":
                 if EMPTY_PARENS.match(text, k) and not array_open(text, k):
                     fail("a function definition")                # NAME () BODY; only NAME=() and NAME+=() are an empty array
-                paren, at_word, lead, k = paren + 1, True, not cond, k + 1
-                first = lead
+                paren, at_word, lead, k = paren + 1, True, True, k + 1
                 continue
             if c == ")":
                 paren, at_word, k = max(0, paren - 1), True, k + 1
@@ -1887,7 +1883,7 @@ def shell_scan(text, depth=0, subst=False):
                 value = heredoc_word(text, j)[0]             # the text the here-string gives, its quotes taken off
                 at = len(parts) // 2
                 docs[at] = docs.get(at, True) and not SHELL_CUT_HINT.search(value)
-                at_word, first, k = True, False, k + 3
+                at_word, k = True, k + 3
                 continue
             if text.startswith("<<", k):
                 j = k + 2 + (text[k + 2:k + 3] == "-")
@@ -1898,7 +1894,7 @@ def shell_scan(text, depth=0, subst=False):
                     at = len(parts) // 2
                     pending.append((word, text[k + 2:k + 3] == "-", not re.search(r"['\"\\]", text[j:end]), at))
                     docs[at] = docs.get(at, True)
-                at_word, first, k = False, False, max(end, k + 2)
+                at_word, k = False, max(end, k + 2)
                 continue
             sep = ""
             if text.startswith(("&&", "||"), k):
@@ -1911,12 +1907,10 @@ def shell_scan(text, depth=0, subst=False):
                 if sep == "\n" and pending:                      # the bodies of the heredocs of the line just ended: each up to its delimiter line
                     k = bodies(k, pending, inside, docs)
                     pending = []
-                cond = cond and sep not in (";", "\n", "&")       # a separator [[ ]] cannot hold ends it here (fail closed: the scan reads commands again)
-                start, at_word, lead = k, True, not cond
-                first = lead
+                start, at_word, lead = k, True, True
                 continue
             if c in "<>&|;":
-                at_word, first, k = True, False, k + 1
+                at_word, k = True, k + 1
                 continue
             m = SCAN_WORD.match(text, k)
             word = m.group(0) if m and at_word else ""
@@ -1933,13 +1927,8 @@ def shell_scan(text, depth=0, subst=False):
                 fail("a %s right after a closing %s with no separator" % (glued, closer[1]))
             if word in ("}", "]]") or word in ("fi", "done", "esac") and lead:
                 closer = (m.end(), word)
-            if glued == "]]":
-                cond = False
-            elif word == "[[" and lead and first:
-                cond = True                                      # [[ is a reserved word only as the first word of its command: after x=1 or <if it is a plain name
             if at_word:
                 lead = lead and (word in RESERVED_LEADS or assignment(word))   # a reserved word opens command position only where it stands in one
-                first = first and word in RESERVED_LEADS
             at_word = False
             k = m.end() if m else k + 1
         parts.append(text[start:])

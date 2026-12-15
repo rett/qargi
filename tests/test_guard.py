@@ -6334,23 +6334,32 @@ class UnreadConstructs(HookCase):
             self.assertIsNone(m.shell_unread(text), text)
 
     # Round 5: a reserved word opens command position again only where bash reads it as one: at the start of a command (after a separator, &&, ||, |,
-    # &, (, or if, then, elif, else, while, until, do, !, { or time that itself stood there), never as the argument of a plain command, and nowhere
-    # inside [[ ]], whose ( and | are no command positions. Round 4 let any of these words reopen it wherever it stood, which refused plain lines
-    # (`echo time for bed`: "a for loop without in"). Each refused form below keeps a reserved word in command position.
+    # &, (, or if, then, elif, else, while, until, do, !, { or time that itself stood there), never as the argument of a plain command. Round 4 let
+    # any of these words reopen it wherever it stood, which refused plain lines (`echo time for bed`: "a for loop without in"). Each refused form
+    # below keeps a reserved word in command position. The scan does not read inside [[ ]] specially: its ( and | open command position as anywhere
+    # else (rounds 5 and 6 gave [[ ]] a state of its own, set where bash reads [[ as a plain word whose || and | run the next command).
     COMMAND_POSITION = (
         "echo x | case a in (a) %s;; esac", "echo x && time case a in (a) %s;; esac", "! time case a in (a) %s;; esac", "{ time case a in (a) %s;; esac; }",
         "( select x in a; do %s; done )", "echo x & coproc %s", "if case a in (a) %s;; esac; then :; fi", "while ! case a in (a) %s;; esac; do break; done",
         "[[ a ]] && case a in (a) %s;; esac", "[[ a ]]; case a in (a) %s;; esac", "[[ a\ncase a in (a) %s;; esac", "echo x; for x do %s; done",
         "true || ! case a in (a) %s;; esac", "[[ ((a))]] && case a in (a) %s;; esac", "[[ a ]] || { time coproc %s; }", "until time ! case a in (a) %s;; esac; do :; done",
-        # [[ opens [[ ]] only as the first word of its command: after an assignment, a redirection, << or <<< bash reads it as a plain name, so its
-        # || and | run the next command (round 5 read [[ ]] there and let these run).
+        # After an assignment, a redirection, << or <<< bash reads [[ as a plain name, so its || and | run the next command (round 5 read [[ ]] there
+        # and let these run).
         "x=1 [[ a || case a in (a) %s;; esac", "x=1 [[ a || for x do %s; done", "x=1 [[ a || !(%s)", "x=1 if [[ a || case a in (a) %s;; esac",
         "<if [[ a || case a in (a) %s;; esac", "<<<if [[ a || case a in (a) %s;; esac", "echo $(x=1 [[ a || case a in (a) %s;; esac)",
         "x=1 [[ a | case a in (a) %s;; esac", "x=1 [[ a || time case a in (a) %s;; esac", "x=1 [[ a || ! case a in (a) %s;; esac",
         "x=1 [[ a || { case a in (a) %s;; esac; }", "<<E [[ a || case a in (a) %s;; esac\nE",
+        # A [[ behind a quoted or escaped program, a word glued to it, or a [[ glued to a quote, an expansion or an escape, is a plain word too
+        # (round 6 still read [[ ]] there and let these run).
+        "\\false [[ a || case a in (a) %s;; esac", "\\echo [[ a | case a in (a) %s;; esac", "if\\x [[ a || case a in (a) %s;; esac",
+        "\\x [[ a || !(%s)", "\\x [[ a || for x do %s; done", "[['' a || case a in (a) %s;; esac", "[[$x a || case a in (a) %s;; esac",
+        "[[\"\" a || case a in (a) %s;; esac", "[[\\  a || case a in (a) %s;; esac",
+        # A real [[ ]] whose pattern holds a reserved word right after ( or | is refused too, as the scan reads that ( and | as command positions: fail
+        # closed, the price of not reading [[ ]] specially.
+        "[[ $x =~ ^(if|for)$ ]] && %s",
     )
     COMMAND_POSITION_ALLOWED = (
-        "echo time for bed", "echo do for x", "git grep -w if for", "[[ $x =~ ^(if|for)$ ]] && echo y", "echo if case coproc select function",
+        "echo time for bed", "echo do for x", "git grep -w if for", "echo if case coproc select function",
         "grep -w for f | grep -w time", "[[ -n $x && ( $y == a || $y == b ) ]] && echo y", "ls -l time case", "echo { case }",
         "[[ $x =~ (a|b) ]] || echo case for x", "for x in a; do echo then for $x; done",
     )
@@ -6365,6 +6374,10 @@ class UnreadConstructs(HookCase):
         self.assertEqual(ok, [])
         for text in self.COMMAND_POSITION_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
+        text = "[[ $x =~ ^(if|for)$ ]] && echo y"                  # allowed in rounds 5 and 6; refused again with the [[ ]] state gone (fail closed)
+        r = self.guard(text)
+        self.assertEqual(r.returncode, 2, text)
+        self.assertIn("cannot read this shell construct", r.stderr, text)
         wrong = [(form % v, r.stderr[:120]) for form in self.FAMILIES + self.GLUED for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
         self.assertEqual(wrong, [], "a family refused in round 4 is allowed again")
 
