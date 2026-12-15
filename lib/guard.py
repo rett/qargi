@@ -7633,7 +7633,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return OwnReason("qargi lead through xargs with no verb written out, or with a replacement string that may supply it, takes its "
                          "verb from the input, which could be state export or import (the lead's: they write the lead's state, its records and its trust); "
                          "name the verb on the line (qargi lead move-check only reads and is allowed); report in your task output what you need moved")
-    if via_xargs and xargs_rep:
+    # Only these literal top-level commands take operands here without dispatching a verb.
+    # Keep unknown areas and direct calls of the scripts behind qargi closed.
+    operand_only = name == "qargi" and area in ("doctor", "help", "status") and argv[:1] == [area]
+    if via_xargs and xargs_rep and not operand_only:
         candidate = verb
         if name in ("qargi", "jsonplan.py") and "--project" in argv:
             # The value of --project is an operand, even when the command takes no verb (doctor --project {}).

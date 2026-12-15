@@ -910,11 +910,23 @@ class Skills(HookCase):
         return self.call("Bash", {"command": command}, **kw)
 
     def test_xargs_cannot_supply_a_verb_in_any_area(self):
+        spec = importlib.util.spec_from_file_location("commands_for_xargs", os.path.join(LIBDIR, "commands.py"))
+        commands = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(commands)
+        for area, entry in commands.COMMANDS.items():
+            if entry.get("verbs"):
+                with self.subTest(area=area):
+                    r = self.bash("xargs -I{} qargi %s {}" % area)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn("[member-lead-verb]", r.stderr)
         for command in ("echo accept | xargs -I{} qargi skill {} NAME",
                         "echo state | xargs -I@ qargi lead >'/dev/null' @ export --out /tmp/b --project app",
                         "echo accept | xargs -I{} qargi skill 2>'/dev/null' {} NAME --project p",
                         "echo state | xargs -I-x qargi lead -x export --out /tmp/b",
                         "echo lead | xargs -I-x qargi -x state export --out /tmp/b",
+                        "echo skill | xargs -I{} qargi {} help",
+                        "echo accept | xargs -I{} qargi skill {} status",
+                        "echo verb | xargs -I{} qargi unknown {}",
                         "echo move | xargs -I @ qargi tool re@ NAME",
                         "echo apply | xargs -J {} qargi review {} RUN",
                         "echo install | xargs -J@ python3 lib/jsonplan.py discover @ NAME",
@@ -926,6 +938,9 @@ class Skills(HookCase):
         for command in ("echo p | xargs -I{} qargi skill list --project {}",
                         "echo p | xargs -J {} qargi lead move-check --project {}",
                         "echo p | xargs -I{} qargi doctor --project {}",
+                        "xargs -I{} qargi help {}",
+                        "xargs -I{} qargi status {}",
+                        "xargs -I{} qargi doctor --role {}",
                         "echo p | xargs -I{} qargi doctor --json --project {}"):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
