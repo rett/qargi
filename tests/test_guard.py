@@ -6147,7 +6147,8 @@ class UnreadConstructs(HookCase):
     the cut read otherwise than bash: a heredoc body or a here-string with a quote in it run by a shell, a heredoc run by an interpreter, an escaped >
     before |, $'..', a comment after an escaped blank or a substitution, a heredoc inside a substitution (the commit idiom with an apostrophe), (( ))
     with <<, a quote in ${..} under double quotes, a case or a comment inside a substitution, an extended glob with |, a quote or a substitution left
-    open. $'..' and an extended glob are read (as one part of their word); the others are refused."""
+    open; and (GLUED) a case or a coproc anywhere in command position, a reserved word glued to a closing ), }, ]] or )), a ! glued to a grouping.
+    $'..' and an extended glob are read (as one part of their word); the others are refused."""
     PUSH = "env 'X=a;b' git push origin HEAD"
     BYPASSES = (
         "bash <<'EOF'\n" + PUSH + "\nEOF", "cat <<'EOF' | sh\n" + PUSH + "\nEOF", "bash <<EOF\n" + PUSH + "\nEOF", "cat <<<x\n" + PUSH,
@@ -6178,7 +6179,57 @@ class UnreadConstructs(HookCase):
         "[[ -n $x ]] && echo y", "echo \"a'b\" 'c\"d'", "f() { echo \"$1\"; }; f x", "echo $( (cd /tmp && ls) )", "diff <(ls) <(ls -a)",
         "echo `date` $(date)", "cat <<'A' <<'B'\na\nA\nb\nB", "echo \"$HOME\" ${#x} $# ${x#a} ${x%%b}", "echo $'a\\tb'", "printf '%s' $'x'",
         "ls @(a|b)", "rm -f !(a|b).o", "bash <<'EOF'\nls\nEOF", "sh <<<'ls -la'", "cat <<'EOF' | bash\nmake test\nEOF", "echo hi | sh -c \"echo $'x'\"",
+        "if true; then echo hi; fi", "if [ -f x ]; then cat x; fi", "for f in a b; do echo $f; done", "while read l; do echo \"$l\"; done < f", "! grep -q x f",
+        "[[ -f x ]] && echo y", "(cd sub && make test)", "{ echo a; echo b; } > out.txt", "if (true); then echo hi; fi", "if [[ -f x ]]; then cat x; fi",
+        "while (true); do break; done", "echo case coproc", "git log --grep case",
     )
+
+    # Fail closed: a case or a coproc in command position, a reserved word right after a ), }, ]] or (( )) that closes a compound command, and a ! glued to a
+    # grouping are refused for the construct. Each ran the command inside it unrefused (`!{`, a syntax error to bash, is refused with them): the
+    # case-stripper took `(a)` for no pattern, the plain cut kept `if (true) then git push` as one piece with `if` for the program, coproc was not read,
+    # and `!(` was read as an extended glob.
+    GLUED = (
+        "case a in (a) %s;; esac", "case a in a) %s;; esac", "echo hi; case a in a) %s;; esac", "if true; then case a in a) %s;; esac; fi",
+        "if (true) then %s; fi", "if (true)then %s; fi", "while (true) do %s; done", "until (false) do %s; done",
+        "if false; then :; elif (x) then %s; fi", "if false; then :; else (x) then %s; fi", "if [[ -n x ]] then %s; fi", "if { true; } then %s; fi",
+        "if (( 1 )) then %s; fi", "for f in a; do (true) done; %s", "if true; then (%s) fi", "{ (%s) }",
+        "coproc C { %s; }", "coproc %s", "coproc C (%s)", "!(%s)", "!{ %s; }", "if !(%s); then :; fi", "echo $(!(%s))",
+    )
+    VERBS = ("git push origin HEAD", "qargi lead state export")
+
+    def test_a_case_a_coproc_a_glued_keyword_and_a_glued_bang_are_refused(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.GLUED for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for text, why in (("case a in (a) ls;; esac", "case"), ("coproc C { ls; }", "coproc"), ("coproc ls", "coproc"), ("if (true) then ls; fi", "then right after a closing )"),
+                          ("while (true) do ls; done", "do right after a closing )"), ("if [[ x ]] then ls; fi", "closing ]]"), ("if { true; } then ls; fi", "closing }"),
+                          ("if ((1)) then ls; fi", "closing ))"), ("if (true) \\\nthen ls; fi", "then right after"), ("!(ls)", "! glued"), ("!{ ls; }", "! glued"),
+                          ("![[ x ]]", "! glued"), ("echo `case a in a) ls;; esac`", "case")):
+            self.assertIn(why, m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        for text in ("echo case coproc then do", "git log --grep case", "for x in case coproc; do echo $x; done", "rm -f !(a|b).o", "echo !(a)", "ls case.txt",
+                     "[[ -f x ]] && echo y", "if (true); then ls; fi", "(true) && ls", "echo }; echo then", "for ((i=0; i<3; i++)); do echo $i; done"):
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # A ( after the keywords a command follows opens a subshell as one at the start does; the guard stripped only the one stuck to the first word, so
+    # the program read `(git` and each of these ran unrefused.
+    SUBSHELL_AFTER_KEYWORD = ("! (%s)", "! ( %s )", "if true; then (%s); fi", "if false; then :; else (%s); fi", "time (%s)", "time -p (%s)", "while (%s); do :; done",
+                              "until (%s); do :; done", "if ! (%s); then :; fi", "for f in a; do (%s); done", "{ (%s); }", "( (%s) )", "( ( %s ) )")
+
+    def test_a_subshell_after_a_keyword_is_read(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.SUBSHELL_AFTER_KEYWORD for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        for form in self.SUBSHELL_AFTER_KEYWORD:
+            r = self.guard(form % "git push origin HEAD")
+            self.assertIn("Agents never push", r.stderr, form)
+        for text in ("! (git push origin HEAD)", "time -p (git push origin HEAD)", "( (git push origin HEAD) )", "then (git push origin HEAD)"):
+            toks, i = self.J.m.parsed(text)
+            self.assertEqual(toks[i:i + 2], ["git", "push"], text)
+        ok = [(c, r.stderr[:120]) for c in ("! (cd sub && make test)", "if true; then (cd sub && make test); fi", "time (make test)", "( (ls) )",
+                                            "{ (echo a); echo b; } > out.txt", "while (( i < 3 )); do i=$((i+1)); done") for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
 
     def test_a_construct_the_guard_does_not_model_is_refused(self):
         wrong = [c for c in self.BYPASSES if self.guard(c).returncode != 2]
@@ -8274,7 +8325,8 @@ class ThirdReview(HookCase):
     # --- finding 2: a cd is followed only when it is a plain command of the top level
     MAYBE_CD = ("(cd D); %s", "if false; then cd D; fi; %s", ": $(cd D); %s", "echo `cd D`; %s", "false && cd D; %s", "true || cd D; %s", "cd D & %s", "cd D | cat; %s",
                 "for i in 1; do cd D; done; %s", "while false; do cd D; done; %s", "case x in y) cd D;; esac; %s", "f() { cd D; }; %s", "cd /nonexistent-zz; %s", "(cd /tmp; cd D) ; %s",
-                "echo 'x\ncd D\ny'; %s", "# cd D\n%s", "true # ; cd D\n%s", "cat <<E\ncd D\nE\n%s")
+                "echo 'x\ncd D\ny'; %s", "# cd D\n%s", "true # ; cd D\n%s", "cat <<E\ncd D\nE\n%s", "! (cd D); %s", "time (cd D); %s", "( (cd D) ); %s",
+                "if true; then (cd D); fi; %s")
 
     def test_a_cd_that_may_not_happen_does_not_move_the_judgment_of_the_next_write(self):
         """From the clone, under the read-only class, `(cd ../../out); echo x > a` writes into the clone; so does every form where the cd may not have changed
