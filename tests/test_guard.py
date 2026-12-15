@@ -929,6 +929,8 @@ class Skills(HookCase):
                         "echo lead | xargs -I'v)' qargi 'v)' state export --out /tmp/b",
                         "echo accept | xargs -I'v)' python3 lib/jsonplan.py skill 'v)' NAME",
                         "echo accept | xargs -I@ qargi skill 'list)@' NAME",
+                        "echo accept | xargs -I'v<' qargi skill 'v<' NAME",
+                        "echo accept | xargs -I'v$' qargi skill 'v$' NAME",
                         "echo skill | xargs -I{} qargi {} help",
                         "echo accept | xargs -I{} qargi skill {} status",
                         "echo verb | xargs -I{} qargi unknown {}",
@@ -962,6 +964,17 @@ class Skills(HookCase):
                         "echo p | xargs -I{} qargi doctor --json --project {}"):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_an_xargs_replacement_outside_plain_word_characters_is_unreadable(self):
+        """The guard matches a replacement string in the area and verb only when it is made of letters, digits and _ @ % { } + . , : = ^ ~ (and - not
+        first): any other character may be read otherwise than xargs reads it (a quote, a blank, a separator, a redirection, a $, a parenthesis, a glob)."""
+        m = self.J.m
+        for rep in ("{}", "@", "%", "V", "a.b", "x=y", "^~", "a-b", "{1}", "a,b:c+d", "_"):
+            self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), rep, rep)
+        for rep in ("v;", "v|", "v&", "v<", "v>", "v$", "v)", "v(", "-x", "< ", "a b", "v'", 'v"', "v\\", "v*", "v?", "v[", "v`", "v#", "v!", "v\n", "v\x01"):
+            self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), "", rep)
+            self.assertEqual(m.xargs_replace_of(["xargs", "--replace=" + rep, "qargi"], 2), "", rep)
+        self.assertIsNone(m.xargs_replace_of(["xargs", "qargi"], 1))
 
     def test_refuses_the_verbs_that_change_a_skill(self):
         verbs = ["%s %s x" % (a, v) for a in ("skill", "tool") for v in ("new", "import", "seal", "remove", "unlink", "link", "enable", "disable")]
@@ -7265,14 +7278,15 @@ class WrapperOptions(HookCase):
     refused = LibraryScripts.refused
     ROOT = InstallScript.ROOT
     UPGRADE, LINK = InterpreterOptions.UPGRADE, InterpreterOptions.LINK
+    XARGS_VERB = "qargi through xargs with a replacement string in the verb"
 
-    def verbs(self, form):
-        """The form (@@ for the command) with each of the lead-only verbs in it, all refused."""
+    def verbs(self, form, instead=None):
+        """The form (@@ for the command) with each of the lead-only verbs in it, all refused; instead: the reason expected for a command in place of its own."""
         for cmd, why in (("qargi upgrade", self.UPGRADE), ("qargi packs link p", self.LINK), ("qargi skill new x", "qargi skill new changes a skill"),
                          ("bash %s/install.sh --user --uninstall" % self.ROOT, InstallScript.WHY), (". %s/install.sh" % self.ROOT, InstallScript.WHY),
                          ("bash lib/upgrade.sh --tag v1", self.UPGRADE)):
             with self.subTest(form=form, cmd=cmd):
-                self.refused(form.replace("@@", cmd), why)
+                self.refused(form.replace("@@", cmd), (instead or {}).get(cmd, why))
 
     def allowed(self, commands, **kw):
         for c in commands:
@@ -7513,7 +7527,8 @@ class WrapperOptions(HookCase):
         lib = LibraryScripts.LIB
         for v in ("'< '", "'<x'", "'> '", "'>x'"):
             for form in ("sudo -p %s @@", "env -u %s @@", "exec -a %s @@", "time -f %s @@", "xargs -I %s @@", "timeout -s %s 5 @@", "sudo -u %s -g %s @@"):
-                self.verbs(form.replace("%s", v))
+                # such a value of xargs -I is a replacement string the guard cannot read, refused first for lib/upgrade.sh, whose verb it could stand in
+                self.verbs(form.replace("%s", v), {"bash lib/upgrade.sh --tag v1": self.XARGS_VERB} if form.startswith("xargs") else None)
             self.refused("sudo -p %s python3 %s/install_record.py uninstall" % (v, lib), InstallRecordScript.WHY)
             self.refused("env -u %s python3 %s/install_record.py uninstall" % (v, lib), InstallRecordScript.WHY)
             self.pushes(("exec -a %s git push" % v, "sudo -p %s git push" % v, "timeout -s %s 5 git push" % v))

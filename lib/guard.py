@@ -138,7 +138,7 @@ or any --archive... word) is refused, and so is packs check with a word the guar
 file are no words qargi receives, unless an operator in the segment is quoted or escaped: `packs outdated demo < --online` and `packs check demo --json < "$f"`
 stay open, `packs outdated demo '<' --online` does not); packs check without it
 (--json too) only reads and stays allowed. packs_audit.py through xargs is refused with no verb written out, or with a replacement string (-I, -i, --replace,
-or an option cluster the guard cannot read) that may stand in the verb: the input could be store or archive-*; with the verb written out
+or an option cluster the guard cannot read; one with any character but the plain ones of XARGS_PLAIN cannot be read either) that may stand in the verb: the input could be store or archive-*; with the verb written out
 (`xargs -n1 python3 lib/packs_audit.py inventory`) the input is only operands, and a verb that only reads stays allowed.
 Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The guard refuses a member
   - the verbs that change it: qargi marshal claim|set|renew|release|take|takeover|finish|enable|disable, found like the skill verbs
@@ -7421,16 +7421,22 @@ def quoted_operator(seg):
     return "$'" in seg or '$"' in seg or any(("<" in c or ">" in c) and re.search(r"['\"\\]", c) for c in seg.split())
 
 
+XARGS_PLAIN = re.compile(r"[A-Za-z0-9_@%{}+.,:=^~][A-Za-z0-9_@%{}+.,:=^~-]*\Z")   # a replacement string the guard matches in a word exactly as xargs does
+
+
 def xargs_replace_of(toks, i):
     """The replacement string of the last xargs before the program at i (xargs_replacement of its options), "" when an option may set one the guard cannot read
-    (a cluster of short options with I, J or i in it, an abbreviation of --replace, or a replacement that looks like an option or contains a closing parenthesis),
-    None with no xargs or no replacement."""
+    (a cluster of short options with I, J or i in it, an abbreviation of --replace, or a replacement with any character but the plain ones of XARGS_PLAIN, or
+    with - first), None with no xargs or no replacement."""
     xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs"]
     if not xs:
         return None
     opts = toks[xs[-1] + 1:i]
     rep = xargs_replacement(opts)
-    if rep and (rep.startswith("-") or ")" in rep):  # area and verb selection skips options and cuts words at a closing parenthesis
+    # Any other character may be read differently than xargs reads it: area and verb selection skips options (a leading -), cuts words at a closing
+    # parenthesis, takes out what reads as a redirection, and the plain split cuts a word at a quoted ; | & or newline; a quote, a blank, a $, a
+    # backslash or a glob character may stand for something else in the words xargs is given. Such a replacement could stand in any word.
+    if rep and not XARGS_PLAIN.match(rep):
         return ""
     if rep is None and any(re.match(r"^-[^-]*[IJi]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
         return ""
