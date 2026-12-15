@@ -6051,6 +6051,76 @@ class Substitutions(HookCase):
             self.assertEqual(self.bash(c).returncode, 0, c)
 
 
+class UnreadConstructs(HookCase):
+    """The guard does not model every construct of bash: what its cut as the shell cuts it (shell_scan) does not read is named, and a line that holds one
+    is refused, at the top of the line, in a substitution and in a command line handed to a shell. Each bypass below hid a git push behind a construct
+    the cut read otherwise than bash: a heredoc body or a here-string with a quote in it run by a shell, a heredoc run by an interpreter, an escaped >
+    before |, $'..', a comment after an escaped blank or a substitution, a heredoc inside a substitution (the commit idiom with an apostrophe), (( ))
+    with <<, a quote in ${..} under double quotes, a case or a comment inside a substitution, an extended glob with |, a quote or a substitution left
+    open. $'..' and an extended glob are read (as one part of their word); the others are refused."""
+    PUSH = "env 'X=a;b' git push origin HEAD"
+    BYPASSES = (
+        "bash <<'EOF'\n" + PUSH + "\nEOF", "cat <<'EOF' | sh\n" + PUSH + "\nEOF", "bash <<EOF\n" + PUSH + "\nEOF", "cat <<<x\n" + PUSH,
+        "cat <<<\"$(" + PUSH + ")\"", "sh <<<\"" + PUSH + "\"", "python3 - <<'EOF'\nimport os; os.system(\"" + PUSH + "\")\nEOF",
+        "bash <<'EOF'\ngit push origin HEAD\nEOF", "cat <<'EOF' | sh\ngit push origin HEAD\nEOF", "cat <<<x\ngit push origin HEAD",
+        "echo \\>| git push origin HEAD", "echo \\>& git push origin HEAD", "echo \\<& qargi lead state export",
+        "env $'X=\\'a;b' git push origin HEAD", "env $'X=\\'a;b' qargi lead state export",
+        "echo x\\ #; " + PUSH, "echo $(true)#; " + PUSH,
+        "git commit -m \"$(cat <<'EOF'\nit's done\nEOF\n)\"; " + PUSH, "echo \"$(cat <<'EOF'\nit's\nEOF\n)\"; " + PUSH,
+        "((x=1<<2))\n" + PUSH, "x=$((1<<2)); " + PUSH, "echo \"${x:-'}\"; " + PUSH,
+        "echo $(case a in a) echo x;; esac); " + PUSH, "echo $(true #')\n); " + PUSH, "echo `true #'`; " + PUSH,
+        "env X=@(a|b)c git push origin HEAD", "env X=@(a|b)c qargi lead state export",
+        "echo 'unterminated; " + PUSH, "echo $(true; " + PUSH,
+    )
+    UNREAD = (                                                   # no refused verb in them: refused for the construct alone
+        "((x=1<<2))", "echo $((1<<2))", "echo $[1>>1]", "echo \"${x:-'a'}\"", "echo \"${x:-\"a\"}\"",
+        "echo $(case a in a) echo x;; esac)", "echo $(ls # list\n)", "echo `ls # list`", "echo 'open", "echo \"open",
+        "echo $(ls", "echo `ls", "echo ${x", "echo \\>| cat", "echo \\<& cat", "bash <<'EOF'\necho 'a'\nEOF", "sh <<<\"echo 'a'\"",
+        "cat <<'EOF' | bash\necho \"a\" # b\nEOF", "bash <<'EOF'\nls\\\nEOF", "python3 <<'EOF'\nprint(1)\nEOF", "python3 - <<'EOF'\nprint(1)\nEOF",
+        "cat <<'EOF' | perl\nprint 1;\nEOF", "node <<<'console.log(1)'", "bash -c 'x=$((1<<2))'", "bash -c 'echo $(ls # c\n)'",
+    )
+    ALLOWED = (
+        "git commit -m \"$(cat <<'EOF'\nit's done\nEOF\n)\"; git status", "git commit -m \"$(cat <<'EOF'\nSubject\n\nBody with ; and | in it.\nEOF\n)\"",
+        "cat <<'EOF' > notes.txt\nhello; world\nEOF", "cat <<EOF > notes.txt\nit's $(date)\nEOF", "cat <<-'EOF' | wc -l\n\tx\n\tEOF", "tee f <<<'a; b'",
+        "git commit -F - <<'EOF'\nit's; fine\nEOF", "echo \"$(date); ok\"", "x=$((1+2)); echo $x", "((i++)) || true", "echo ${x:-a} \"${y:-b}\" ${z:-'c d'}",
+        "python3 script.py <<'EOF'\ndata\nEOF", "python3 -m json.tool <<'EOF'\n{}\nEOF", "python3 -c 'import sys; print(sys.stdin.read())' <<<'x'",
+        "bash script.sh <<<'input'", "sh -c 'read x; echo $x' <<<'y'", "ls # it's", "echo a#b 'c'#d", "grep -E 'a|b' f | head", "ls @(a)",
+        "[[ -n $x ]] && echo y", "echo \"a'b\" 'c\"d'", "f() { echo \"$1\"; }; f x", "echo $( (cd /tmp && ls) )", "diff <(ls) <(ls -a)",
+        "echo `date` $(date)", "cat <<'A' <<'B'\na\nA\nb\nB", "echo \"$HOME\" ${#x} $# ${x#a} ${x%%b}", "echo $'a\\tb'", "printf '%s' $'x'",
+        "ls @(a|b)", "rm -f !(a|b).o", "bash <<'EOF'\nls\nEOF", "sh <<<'ls -la'", "cat <<'EOF' | bash\nmake test\nEOF", "echo hi | sh -c \"echo $'x'\"",
+    )
+
+    def test_a_construct_the_guard_does_not_model_is_refused(self):
+        wrong = [c for c in self.BYPASSES if self.guard(c).returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        for c in self.UNREAD:
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("cannot read this shell construct", r.stderr, c)
+            self.assertTrue(guard_shaped(r.stderr), r.stderr)
+
+    def test_a_plain_command_line_is_allowed(self):
+        wrong = [(c, r.stderr[:160]) for c in self.ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
+    def test_the_scan_names_the_construct_and_cuts_as_bash(self):
+        m = self.J.m
+        for text, why in (("((a<<1))", "<< or >>"), ("echo $((a>>1))", "<< or >>"), ("echo \"${x:-'}\"", "${...}"), ("x $(case y in y) z;; esac)", "case"),
+                          ("x $(y #z\n)", "comment"), ("echo 'x", "left open"), ("echo $'x", "left open"), ("echo $(x", "left open"),
+                          ("echo \\>| x", "escaped >"), ("bash <<E\n'x'\nE", "bash reads"), ("cat <<<x | python3", "python3 reads")):
+            self.assertIn(why, m.shell_unread(text) or "", text)
+        for text in ("ls", "echo $((1+2))", "cat <<'E'\n$'x' it's (( <<\nE", "echo \"$(a ')' ; b)\" `c; d` 2>&1 >| f", "x # $'y' it's", "echo ${x:-'a'}",
+                     "echo $'it\\'s; x'", "ls +(a|b)", "bash <<E\nx\nE"):
+            self.assertIsNone(m.shell_unread(text), text)
+        self.assertEqual(m.shell_cut("git commit -m \"$(cat <<'EOF'\nit's\nEOF\n)\"; ls")[0], ("git commit -m \"$(cat <<'EOF'\nit's\nEOF\n)\"", ";", " ls"))
+        self.assertEqual(m.shell_cut("echo x\\ #; ls")[0], ("echo x\\ #", ";", " ls"))
+        self.assertEqual(m.shell_cut("echo $(true)#; ls")[0], ("echo $(true)#", ";", " ls"))
+        self.assertEqual(m.shell_cut("cat <<<x\nls")[0], ("cat <<<x", "\n", "ls"))
+        self.assertEqual(m.shell_cut("x=$(cat <<E\na)\nE\n); ls")[0], ("x=$(cat <<E\na)\nE\n)", ";", " ls"))
+        self.assertEqual(m.shell_cut("env $'X=\\'a;b' git; ls")[0], ("env $'X=\\'a;b' git", ";", " ls"))
+        self.assertEqual(m.shell_cut("env X=@(a|b)c git; ls")[0], ("env X=@(a|b)c git", ";", " ls"))
+
+
 class RunRecord(HookCase):
     """What a member cannot do to the run directory, and that the read-only class of the hook holds without asking the run. Write channels that name a file
     by a glob, a variable or a substitution are refused when they could be the run's record, the others as before."""

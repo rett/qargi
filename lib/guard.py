@@ -311,7 +311,10 @@ patterns, function definitions) and redirections written before it are skipped; 
 The line is also cut as the shell cuts it (shell_cut: only at a separator no quote, backslash, substitution or comment holds, a heredoc body left out, and the text of each
 substitution read the same way), so every command is judged at least once with the words bash gives it: the plain cut splits a word at a quoted or escaped
 separator, which hid the program behind it (`env 'X=a;b' git push`); a refusal in any reading stands. A command line handed to a shell is read with its quotes
-dropped and, when it holds one, with them kept (as_programs).
+dropped and, when it holds one, with them kept (as_programs). That cut does not model every construct of bash (shell_scan names the ones it does not read:
+arithmetic with << or >>, a case or a comment inside a substitution, a quote or substitution left open, a quote in ${..} under double quotes, an escaped < or >
+before | or &, a heredoc or here-string an interpreter, or a shell when it holds a quote or a substitution, reads as its program): a line that holds one, at its
+top, in a substitution or in a command line it hands a shell (handed_unread), is refused when nothing else refuses it (UNREAD_MESSAGE).
 A string handed to a shell (sh -c STRING, eval STRING) is read again, with the segments that follow it, and so is every other command line a segment hands
 a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec= (and I and F of tar's old-style first
 word, tar xIf PROG FILE), script, su, runuser and flock -c, nc -c|-e,
@@ -1438,8 +1441,15 @@ def quote_after(text, quote):
     return quote
 
 
-SHELL_CUT_HINT = re.compile(r"['\"\\`#]|\$[({\[]|[<>]\(|<<")      # what makes the cut of shell_cut differ from the plain one (passes reads it only then)
+SHELL_CUT_HINT = re.compile(r"['\"\\`#]|\$[({\[]|[<>@!+*?]\(|<<")   # what makes the cut of shell_cut differ from the plain one (passes reads it only then)
 WORD_BREAK = " \t\n;&|()<>"                                       # shell_cut: the characters after which a # starts a comment
+SCAN_WORD = re.compile(r"(?:[^\s;&|()<>'\"\\`$@!+*?]|[@!+*?](?!\())+")   # shell_scan: a plain run of word characters (a reserved word is one), up to an extended glob
+EXTGLOB_OPEN = re.compile(r"[@!+*?]\(")                           # an extended glob pattern opens: @( !( +( *( ?(
+RESERVED_LEADS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"}   # shell_scan: a command may follow these words (case among them)
+INTERPRETER_NAME = re.compile(r"(?:python|perl|ruby|php|lua|luajit|node|nodejs|deno|bun|tclsh|wish|Rscript|julia|fish|pwsh|guile|osascript)[0-9.]*")
+INTERPRETER_CODE = {"python": "c", "perl": "eE", "ruby": "e", "php": "r", "lua": "e", "luajit": "e", "node": "ep", "nodejs": "ep", "fish": "c", "Rscript": "e",
+                    "julia": "e", "pwsh": "c", "guile": "c", "osascript": "e", "tclsh": "", "wish": "", "deno": "", "bun": "e"}   # the letters whose value is the program
+INTERPRETER_LONG_CODE = {"--eval", "--print", "--command", "--expression"}        # long options whose value is the program (node --eval, pwsh --command)
 
 
 def heredoc_word(text, k):
@@ -1461,102 +1471,399 @@ def heredoc_word(text, k):
     return "".join(buf), k
 
 
-@functools.lru_cache(maxsize=256)
 def shell_cut(text):
-    """The line cut as the shell cuts it: (parts, texts). parts as SEPARATOR.split gives them (a piece, the separator after it, the next piece ...), cut only at
-    a ; | & && || or newline that no quote, backslash, substitution ($( ), <( ), >( ), a pair of backticks), ${..} or $[..] holds, and never in a comment; a
-    heredoc body is left out (it is no word of the command, and the plain cut reads it). texts: the text of every outermost substitution, wherever it stands
-    (in a double-quoted string too), found past the quotes inside it, for the line to read it the same way on its own. The plain cut (pieces) splits a word
-    at a quoted or escaped separator, so a word in front of the program could hide it (`env 'X=a;b' git push`, `git -c 'x.y=a;b' push`): this cut is a
-    reading of its own (passes), and a command refused in any reading stays refused. A quote or substitution never closed holds the rest of the line (the
-    shell runs no such line)."""
-    parts, texts, stack, heredocs = [], [], [], []           # stack: what is open at k (' " ` ( { [), a ( with the start of its text when it is a substitution
-    start, k, n = 0, 0, len(text)
-    while k < n:
+    """The line cut as the shell cuts it: (parts, texts), from shell_scan. parts as SEPARATOR.split gives them (a piece, the separator after it, the next piece
+    ...), cut only at a ; | & && || or newline that no quote, backslash, substitution ($( ), <( ), >( ), a pair of backticks), ${..}, $[..] or arithmetic
+    holds, and never in a comment; a heredoc body is left out (it is no word of the command, and the plain cut reads it), in a substitution too. texts: the
+    text of every outermost substitution, wherever it stands (in a double-quoted string too), found past the quotes inside it, for the line to read it the
+    same way on its own. The plain cut (pieces) splits a word at a quoted or escaped separator, so a word in front of the program could hide it
+    (`env 'X=a;b' git push`, `git -c 'x.y=a;b' push`): this cut is a reading of its own (passes), and a command refused in any reading stays refused. Where
+    the cut cannot be the shell's (shell_unread), the line is refused."""
+    return shell_scan(text)[:2]
+
+
+def shell_unread(text):
+    """The shell construct of text that shell_scan does not model, said in a few words, or None: the line is refused for it (decide_call), wherever it stands."""
+    return shell_scan(text)[2]
+
+
+@functools.lru_cache(maxsize=256)
+def shell_scan(text, depth=0, subst=False):
+    """(parts, texts, why) of a command line read as bash reads it: parts and texts as shell_cut gives them, and why the first construct the scan does not
+    model, or None. The guard does not model every construct of bash: it reads the ones its cut needs (quotes, $'..' and $"..", backslashes, $( ), <( ),
+    >( ), backticks, ${..}, $[..], $(( )), (( )), comments, heredocs and here-strings, an extended glob @( ) !( ) +( ) *( ) ?( ) as one part of its word, a
+    | in it too) and names the others, so that a line that holds one is refused instead of being read otherwise than bash reads it. why names: arithmetic,
+    (( )) $(( )) or $[..], that holds << or >>; a case or a # comment inside a substitution (subst: text is the text of a pair of backticks); a quote, a
+    substitution, a ${..} or an arithmetic expansion still open at the end; a quote inside ${..} in a double-quoted string; an escaped < or > right before
+    | or &; and a heredoc or here-string whose text an interpreter reads as its program, or a shell when the text holds what the plain cut reads otherwise
+    than the shell (SHELL_CUT_HINT: a quote, a backslash, a comment, a substitution), directly or through a pipe (heredoc_program). The body of a heredoc
+    is data: it is left out of the cut, and only the substitutions of a body whose delimiter is not quoted are read (as bash expands them). One pass over
+    the text; the text of a pair of backticks is scanned on its own (depth: how deep, MAX_NESTED at most)."""
+    if depth > MAX_NESTED:
+        raise TooNested()
+    n, texts, whys, level = len(text), [], [], [0]               # level: how many substitutions of this text are open (only the outermost text is kept)
+
+    def fail(why):
+        if not whys:
+            whys.append(why)
+
+    def tock(k):
         if not k % 4096:
             tick()
-        c = text[k]
-        top = stack[-1][0] if stack else ""
-        if top == "'":
+
+    def single(k):                                               # k past an opening ': the index past its closing one
+        end = text.find("'", k)
+        if end < 0:
+            fail("a quote left open")
+            return n
+        return end + 1
+
+    def ansi(k):                                                 # k past an opening $': the index past its closing ' (a backslash escapes the next character)
+        while k < n and text[k] != "'":
+            k += 2 if text[k] == "\\" else 1
+        if k >= n:
+            fail("a quote left open")
+            return n
+        return k + 1
+
+    def dquoted(k, stop=None):                                   # k past an opening ": the index past its closing one; with stop, a heredoc body up to stop
+        limit = n if stop is None else stop
+        while k < limit:
+            tock(k)
+            c = text[k]
+            if c == "\\":
+                k += 2
+            elif c == '"' and stop is None:
+                return k + 1
+            elif c == "`":
+                k = backticks(k + 1)
+            elif c == "$":
+                k = dollar(k, True)
+            else:
+                k += 1
+        if stop is None:
+            fail("a quote left open")
+        return k
+
+    def backticks(k):                                            # k past an opening `: the index past its closing one; the text between is scanned on its own
+        j = k
+        while j < n and text[j] != "`":
+            j += 2 if text[j] == "\\" else 1
+        if j >= n:
+            fail("a backtick substitution left open")
+            return n
+        inner = unescape_backticks(text[k:j])
+        if not level[0]:
+            texts.append(inner)
+        why = shell_scan(inner, depth + 1, True)[2]
+        if why:
+            fail(why)
+        return j + 1
+
+    def arithmetic(k, close):                                    # k past $(( (( or $[: the index past the closing )) or ]
+        start, paren = k, 0
+        while k < n:
+            tock(k)
+            c = text[k]
+            if c == "\\":
+                k += 2
+                continue
             if c == "'":
-                stack.pop()
-            k += 1
-            continue
-        if c == "\\":
-            k += 2
-            continue
-        if top == '"' and c not in '"`$':
-            k += 1
-            continue
-        if c in "'\"" and (top != '"' or c == '"'):
-            if top == c:
-                stack.pop()
-            else:
-                stack.append((c, None))
-            k += 1
-            continue
-        if c == "`":
-            if top == "`":
-                s = stack.pop()[1]
-                if not any(x[1] is not None for x in stack):
-                    texts.append(unescape_backticks(text[s:k]))
-            else:
-                stack.append(("`", k + 1))
-            k += 1
-            continue
-        if c in "$<>" and text[k + 1:k + 2] in ("(", "{", "[") and (c == "$" or text[k + 1] == "("):
-            o = text[k + 1]
-            stack.append(("(" if o == "(" else o, k + 2 if o == "(" else None))
-            k += 2
-            continue
-        if top == '"':
-            k += 1
-            continue
-        if top:
-            if c == "(" and top == "(":
-                stack.append(("(", None))
-            elif (c, top) in ((")", "("), ("}", "{"), ("]", "[")):
-                s = stack.pop()[1]
-                if s is not None and not any(x[1] is not None for x in stack):
-                    texts.append(text[s:k])
-            k += 1
-            continue
-        if c == "#" and (k == 0 or text[k - 1] in WORD_BREAK):
-            end = text.find("\n", k)
-            k = n if end < 0 else end
-            continue
-        if c == "<" and text.startswith("<<", k) and not text.startswith("<<<", k):
-            j = k + 2 + (text[k + 2:k + 3] == "-")
-            while j < n and text[j] in " \t":
-                j += 1
-            word, end = heredoc_word(text, j)
-            if word:
-                heredocs.append((word, text[k + 2:k + 3] == "-"))
-            k = max(end, k + 2)
-            continue
-        sep = ""
-        if text.startswith(("&&", "||"), k):
-            sep = text[k:k + 2]
-        elif c in ";\n" or (c == "|" and text[k - 1:k] != ">") or (c == "&" and text[k - 1:k] not in ("<", ">") and text[k + 1:k + 2] not in (">", "&")):
-            sep = c
-        if not sep:
-            k += 1
-            continue
-        parts += [text[start:k], sep]
-        k += len(sep)
-        if sep == "\n" and heredocs:                         # the bodies of the heredocs of the line just ended: each up to its delimiter line
-            for word, tabs in heredocs:
-                while k < n:
-                    end = text.find("\n", k)
-                    end = n if end < 0 else end
-                    line = text[k:end]
-                    k = min(end + 1, n)
-                    if (line.lstrip("\t") if tabs else line) == word:
+                k = single(k + 1)
+                continue
+            if c == '"':
+                k = dquoted(k + 1)
+                continue
+            if c == "`":
+                k = backticks(k + 1)
+                continue
+            if c == "$" and text[k + 1:k + 2] in ("(", "{", "["):
+                k = dollar(k, False)
+                continue
+            if close == "]":
+                if c == "[":
+                    paren += 1
+                elif c == "]":
+                    if not paren:
                         break
-            heredocs = []
-        start = k
-    parts.append(text[start:])
-    return tuple(parts), tuple(texts)
+                    paren -= 1
+            elif c == "(":
+                paren += 1
+            elif c == ")":
+                if not paren:
+                    if text[k + 1:k + 2] != ")":
+                        fail("an arithmetic expansion the guard cannot read")
+                    break
+                paren -= 1
+            k += 1
+        else:
+            fail("an arithmetic expansion left open")
+            return n
+        body = text[start:k]
+        if "<<" in body or ">>" in body:
+            fail("arithmetic with << or >> in it")
+        return k + len(close)
+
+    def parameter(k, quoted):                                    # k past ${: the index past its closing }
+        brace = 0
+        while k < n:
+            tock(k)
+            c = text[k]
+            if c == "\\":
+                k += 2
+            elif c in "'\"":
+                if quoted:
+                    fail("a quote inside ${...} in a double-quoted string")
+                k = single(k + 1) if c == "'" else dquoted(k + 1)
+            elif c == "`":
+                k = backticks(k + 1)
+            elif c == "$":
+                k = dollar(k, quoted)
+            elif c == "{":
+                brace, k = brace + 1, k + 1
+            elif c == "}":
+                if not brace:
+                    return k + 1
+                brace, k = brace - 1, k + 1
+            else:
+                k += 1
+        fail("a ${...} left open")
+        return n
+
+    def dollar(k, quoted):                                       # text[k] is $: the index past what it starts
+        nxt = text[k + 1:k + 2]
+        if text.startswith("$((", k):
+            return arithmetic(k + 3, "))")
+        if nxt == "(":
+            return substitution(k + 2)
+        if nxt == "{":
+            return parameter(k + 2, quoted)
+        if nxt == "[":
+            return arithmetic(k + 2, "]")
+        if nxt == "'" and not quoted:
+            return ansi(k + 2)
+        if nxt == '"' and not quoted:
+            return dquoted(k + 2)
+        return k + 1
+
+    def substitution(k):                                         # k past $( <( or >(: the index past its closing ), its text scanned as commands
+        outer = not level[0]
+        level[0] += 1
+        end = commands(k, True)[0]
+        level[0] -= 1
+        if outer and text[end - 1:end] == ")" and not (end == n and whys):
+            texts.append(text[k:end - 1])                        # (one left open is refused, and not read again)
+        return end
+
+    def bodies(k, pending, inside, plain):                       # k at the start of the line after a heredoc's line: the index past the bodies
+        for word, tabs, quoted, at in pending:
+            start, stop = k, None
+            while k < n:
+                tock(k)
+                end = text.find("\n", k)
+                end = n if end < 0 else end
+                line = text[k:end]
+                bare = line.lstrip("\t") if tabs else line
+                if bare == word:
+                    stop, k = k, min(end + 1, n)
+                    break
+                if inside and bare.startswith(word) and bare[len(word):].lstrip(" \t").startswith(")"):
+                    stop, k = k, k + len(line) - len(bare) + len(word)   # $(cat <<E ... E): bash ends the body with the substitution
+                    break
+                k = end + 1 if end < n else n
+            if stop is None:
+                stop = k = n
+            if SHELL_CUT_HINT.search(text, start, stop):
+                plain[at] = False                                # a body the plain cut would read otherwise than a shell
+            if not quoted:
+                dquoted(start, stop)                             # a body whose delimiter is not quoted: its substitutions run
+        return k
+
+    def commands(k, inside):                                     # (the index past the commands from k, their parts); inside: in $( ) <( ) >( ), up to the ) that closes it
+        parts, docs, pending = [], {}, []                        # docs: the pieces with a heredoc or here-string, and whether all of their texts are plain
+        start, paren, at_word, lead = k, 0, True, True           # at_word: a word starts here; lead: a command may start here
+        sub = inside or subst
+        while k < n:
+            tock(k)
+            c = text[k]
+            if c == ")" and inside and not paren:
+                parts.append(text[start:k])
+                heredoc_program(parts, docs)
+                return k + 1, parts
+            if c in " \t":
+                at_word, k = True, k + 1
+                continue
+            if c == "\\":
+                if text[k + 1:k + 2] in ("<", ">") and text[k + 2:k + 3] in ("|", "&"):
+                    fail("an escaped %s right before %s" % (text[k + 1], text[k + 2]))
+                at_word = at_word and text[k + 1:k + 2] == "\n"
+                k += 2
+                continue
+            if c == "#" and at_word:
+                if sub:
+                    fail("a # comment inside a command substitution")
+                end = text.find("\n", k)
+                k = n if end < 0 else end
+                continue
+            if c == "'":
+                at_word, lead, k = False, False, single(k + 1)
+                continue
+            if c == '"':
+                at_word, lead, k = False, False, dquoted(k + 1)
+                continue
+            if c == "`":
+                at_word, lead, k = False, False, backticks(k + 1)
+                continue
+            if c == "$":
+                at_word, lead, k = False, False, dollar(k, False)
+                continue
+            if c in "<>" and text[k + 1:k + 2] == "(":
+                at_word, lead, k = False, False, substitution(k + 2)
+                continue
+            if EXTGLOB_OPEN.match(text, k):
+                end = extglob(k + 2)
+                if end is not None:                              # @(a|b): one part of the word, its | no separator
+                    at_word, lead, k = False, False, end
+                    continue
+            if c == "(" and at_word and text[k + 1:k + 2] == "(":
+                at_word, lead, k = False, False, arithmetic(k + 2, "))")
+                continue
+            if c == "(":
+                paren, at_word, lead, k = paren + 1, True, True, k + 1
+                continue
+            if c == ")":
+                paren, at_word, k = max(0, paren - 1), True, k + 1
+                continue
+            if text.startswith("<<<", k):
+                j = k + 3
+                while j < n and text[j] in " \t":
+                    j += 1
+                value = heredoc_word(text, j)[0]             # the text the here-string gives, its quotes taken off
+                at = len(parts) // 2
+                docs[at] = docs.get(at, True) and not SHELL_CUT_HINT.search(value)
+                at_word, k = True, k + 3
+                continue
+            if text.startswith("<<", k):
+                j = k + 2 + (text[k + 2:k + 3] == "-")
+                while j < n and text[j] in " \t":
+                    j += 1
+                word, end = heredoc_word(text, j)
+                if word:
+                    at = len(parts) // 2
+                    pending.append((word, text[k + 2:k + 3] == "-", not re.search(r"['\"\\]", text[j:end]), at))
+                    docs[at] = docs.get(at, True)
+                at_word, k = False, max(end, k + 2)
+                continue
+            sep = ""
+            if text.startswith(("&&", "||"), k):
+                sep = text[k:k + 2]
+            elif c in ";\n" or (c == "|" and text[k - 1:k] != ">") or (c == "&" and text[k - 1:k] not in ("<", ">") and text[k + 1:k + 2] not in (">", "&")):
+                sep = c
+            if sep:
+                parts += [text[start:k], sep]
+                k += len(sep)
+                if sep == "\n" and pending:                      # the bodies of the heredocs of the line just ended: each up to its delimiter line
+                    k = bodies(k, pending, inside, docs)
+                    pending = []
+                start, at_word, lead = k, True, True
+                continue
+            if c in "<>&|;":
+                at_word, k = True, k + 1
+                continue
+            m = SCAN_WORD.match(text, k)
+            word = m.group(0) if m and at_word else ""
+            if word == "case" and lead and sub and text[k + 4:k + 5] in ("", " ", "\t", "\n", ";"):
+                fail("a case inside a command substitution")
+            if at_word:
+                lead = lead and (word in RESERVED_LEADS or assignment(word))
+            at_word = False
+            k = m.end() if m else k + 1
+        parts.append(text[start:])
+        if inside:
+            fail("a command substitution left open")
+        heredoc_program(parts, docs)
+        return n, parts
+
+    def extglob(k):                                              # k past @( !( ... : the index past its ), or None when there is none on the line
+        paren, j = 0, k
+        while j < n and text[j] != "\n":
+            c = text[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c in "'\"":
+                j = single(j + 1) if c == "'" else dquoted(j + 1)
+                continue
+            if c == "(":
+                paren += 1
+            elif c == ")":
+                if not paren:
+                    return j + 1
+                paren -= 1
+            j += 1
+        return None
+
+    def heredoc_program(parts, docs):                            # a heredoc or here-string of a piece that a shell or an interpreter of its pipeline reads as its program
+        pieces_, seps = parts[0::2], parts[1::2]
+        for j in sorted(docs):
+            m = j
+            while m < len(pieces_):
+                what = program_from_input(pieces_[m])
+                if what and (not docs[j] or what not in SHELLS and what not in SOURCES):
+                    fail("a heredoc or here-string that %s reads as its program" % what if what not in SHELLS and what not in SOURCES else
+                         "a heredoc or here-string with a quote, a backslash, a comment or a substitution in it that %s reads as its program" % what)
+                    return
+                if m < len(seps) and (seps[m] == "|" or seps[m] == "&" and not pieces_[m].strip() and m and seps[m - 1] == "|"):
+                    m += 1
+                else:
+                    break
+
+    _, parts = commands(0, False)
+    return tuple(parts), tuple(texts), (whys[0] if whys else None)
+
+
+def program_from_input(piece):
+    """The program of a command (one piece of a cut) that reads its program from its standard input, or from the words xargs brings, or None: a shell
+    with no -c string and no file (shell_source: sh, bash -s, sh - ...), and an interpreter (INTERPRETER_NAME) with no program option (python -c, perl -e,
+    node -e ...) and no script file, or a program option with no value written after it behind xargs."""
+    toks, i = parsed(piece)
+    if i >= len(toks):
+        return None
+    prog, rest, pre = os.path.basename(toks[i]), toks[i + 1:], toks[:i]
+    if prog in SHELLS or prog in SOURCES:
+        src = shell_source(prog, rest, pre)
+        return prog if src == "stdin" or isinstance(src, tuple) and src[0] == "either" and src[2] else None
+    m = INTERPRETER_NAME.fullmatch(prog)
+    if not m:
+        return None
+    lang = re.match(r"[A-Za-z]+", prog).group(0)
+    code, takes = INTERPRETER_CODE.get(lang, ""), PROGRAM_OPTS.get(lang, ("", ""))[0]
+    via_xargs = any(os.path.basename(t) == "xargs" for t in pre)
+    words = [t for t in without_redirections(rest)]
+    k = 0
+    while k < len(words):
+        t = words[k]
+        if t == "-":
+            return prog
+        if t == "--":
+            return None if k + 1 < len(words) else prog
+        if t.startswith("--"):
+            if t.split("=", 1)[0] in INTERPRETER_LONG_CODE:
+                return prog if "=" not in t and k + 1 >= len(words) and via_xargs else None
+            k += 1
+            continue
+        if t.startswith("-") and len(t) > 1:
+            for j, c in enumerate(t[1:], 1):
+                if c in code:
+                    return prog if not t[j + 1:] and k + 1 >= len(words) and via_xargs else None
+                if c in takes:
+                    if not t[j + 1:]:
+                        k += 1
+                    break
+            k += 1
+            continue
+        return None                                              # the script file: the input is its data
+    return prog
 
 
 def pieces(text, whole=False, top=True, cut=False):
@@ -6205,6 +6512,25 @@ def as_programs(text):
     return [plain] if kept == plain else [plain, kept]
 
 
+def handed_unread(command, depth=0):
+    """The first construct that the guard does not model (shell_unread) in a command line that a command of the line hands a shell (sh -c STRING, eval, the
+    strings handed_strings and program_strings find), with its quotes kept, three shells deep; or None. Only the commands of the cut as the shell cuts it
+    (shell_passes) are asked: the plain cut also makes pieces out of words, whose strings no shell is handed."""
+    if depth >= 3:
+        return None
+    for _, ps in shell_passes(command, "main", 0):
+        for p in ps:
+            toks, i = parsed(p.text)
+            inner = shell_string(os.path.basename(toks[i]), toks[i + 1:], raw=True) if i < len(toks) else None
+            texts = ([inner] if inner is not None else []) + [t for t, readable, _ in handed_strings(p.text) + program_strings(command, p.text) if readable]
+            for text in texts:
+                kept = as_programs(text)[-1]
+                why = shell_unread(kept) or handed_unread(kept, depth + 1)
+                if why:
+                    return why
+    return None
+
+
 # --- the program text an interpreter is handed on its command line (perl -e, ruby -e, python -c, awk PROGRAM, sed SCRIPT)
 
 AWKS = {"awk", "gawk", "mawk", "nawk"}
@@ -9010,7 +9336,15 @@ def decide_call(call):
         return framed(why, "qargi guard: %s." % why)
     if why:
         return framed(why, "qargi guard: %s. A review reads the work and writes its report to OUT." % why)
+    why = (shell_unread(call.command) or handed_unread(call.command)) if call.kind == "shell" else None
+    if why:
+        return UNREAD_MESSAGE % why
     return None
+
+
+UNREAD_MESSAGE = ("qargi guard: the guard cannot read this shell construct (%s), at the top of the line, in a substitution or in a command line handed to a "
+                  "shell, so the command is not available to an agent; write the command plainly: a script in a file written with your file tool and run as "
+                  "`bash FILE`, text in plain quotes.")
 
 
 def decide(hook):
