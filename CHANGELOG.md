@@ -129,6 +129,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi gate run` retries both ledger locks when an import removes a directory during creation or before open. The append lock keeps its original deadline.
 - `qargi help doctor` and the manual describe managed checks for SSH configuration, directory permissions, first-parent trust sets, TLS keys and proxy credentials.
 - Members may pass operands through `xargs` to `qargi help`, `qargi status` and `qargi doctor` when the command name is written out.
+- The SSH key checks in `qargi doctor --managed` distinguish missing search permission from a directory listing failure.
+- When `qargi gate run` exhausts its key lock retries, the error now counts attempts and explains that the directory may have disappeared or the lock file changed.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
@@ -171,7 +173,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi doctor --managed` reports an incomplete check for an unsearchable key, socket or device directory owned by the lead, who can restore search permission.
 - `qargi doctor --managed` checks `GIT_PROXY_SSL_KEY` and reads system SSH snippets only when selected by `Include`. `qargi paths` describes both checks.
 - A quoted redirection and `--project` can no longer hide an `xargs` replacement in a qargi verb from the member guard.
-- The member guard refuses `qargi` through `xargs` when the replacement starts with `-` and could be mistaken for an option while reading the area or verb.
+- The member guard reads an `xargs` replacement string (`-I`, `-J`, `-i`, `--replace`) only when it is made of letters, digits and `_ @ % { } + . , : = ^ ~`, with `-` anywhere but first: any other character (a `-` first, a closing parenthesis, a quote, a blank, `;`, `|`, `&`, `<`, `>`, `$`, a glob character) may be read otherwise than `xargs` reads it, so such a replacement counts as one the guard cannot read and is refused in front of `qargi` and the scripts behind it, as one that could stand in the area or the verb. A plain replacement (`-I{}`) stays open where it supplies only operands (`qargi skill list --project {}`, `qargi doctor --project {}`, `qargi help {}`). A `;`, `|`, `&` or newline inside a quoted replacement or another quoted `xargs` option (`xargs -I'v;' qargi lead 'v;' export`, `xargs -d';' qargi lead`) no longer cuts `xargs` off from its program: the guard also reads such a command whole, the separator read as a character it cannot match, so `xargs` stands in front of the program and its replacement counts as unreadable. These were allowed before. A shell's `-c` string behind such an `xargs` (`xargs -I'v;' sh -c 'qargi lead v; export'`), or behind a replacement set in an option cluster (`xargs -tI@ sh -c 'qargi lead @ export'`), where the guard cannot put each input line in place of the replacement as `xargs` does, is refused too; both were allowed. A plain replacement is still put in and the string read (`xargs -I{} sh -c 'echo {}; ls'` stays open).
+- The member guard refuses direct calls to qargi scripts when an unreadable `xargs` replacement or a substitution in the area or verb could select a lead command.
+- `qargi doctor --managed` reports `agent-sockets` and `broker-key-agent` as not checked when the lead owns `~/.ssh` but cannot search it for the SSH configuration.
 
 ## [0.3.23] - 2026-12-10
 

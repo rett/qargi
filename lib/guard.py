@@ -138,7 +138,7 @@ or any --archive... word) is refused, and so is packs check with a word the guar
 file are no words qargi receives, unless an operator in the segment is quoted or escaped: `packs outdated demo < --online` and `packs check demo --json < "$f"`
 stay open, `packs outdated demo '<' --online` does not); packs check without it
 (--json too) only reads and stays allowed. packs_audit.py through xargs is refused with no verb written out, or with a replacement string (-I, -i, --replace,
-or an option cluster the guard cannot read) that may stand in the verb: the input could be store or archive-*; with the verb written out
+or an option cluster the guard cannot read; one with any character but the plain ones of XARGS_PLAIN cannot be read either) that may stand in the verb: the input could be store or archive-*; with the verb written out
 (`xargs -n1 python3 lib/packs_audit.py inventory`) the input is only operands, and a verb that only reads stays allowed.
 Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The guard refuses a member
   - the verbs that change it: qargi marshal claim|set|renew|release|take|takeover|finish|enable|disable, found like the skill verbs
@@ -5394,6 +5394,11 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                 if why:
                     return why
                 continue
+            joined = xargs_joined(ps, n, toks, i)
+            if joined is not None:                           # xargs cut from its replacement or program by a quoted separator: the command read whole as well
+                why = bash_skill_refusal(joined, [at], depth, assigned, verbs)
+                if why:
+                    return why
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
                 why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
                                  quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i)) if verbs else None
@@ -5428,6 +5433,12 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     fed, unread = program_fed(ps, n, at)
                     if unread or (fed and depth >= 3):
                         return fed_refusal(prog, unread or "a program nested more than three shells deep")
+                    if xargs_replace_of(toks, i) == "" and shell_string(prog, rest) is not None:
+                        # xargs_replaced puts each input line in place of a replacement it can match exactly; one it cannot read could stand in any word
+                        return OwnReason("%s -c behind xargs with a replacement string the guard cannot read (one of -I, -J, -i or --replace with any character but "
+                                         "letters, digits and _ @ %% { } + . , : = ^ ~, or - first, or set in an option cluster) puts each line of its input into the "
+                                         "command line where the guard cannot follow it, and that could make a lead's verb, so it is not available to an agent; "
+                                         "use a plain replacement string such as -I{}" % prog)
                     for text in fed + xargs_replaced(ps, n):     # and the -c string behind xargs -I with each item of the input in it
                         why = bash_skill_refusal(as_program(text), [at], depth + 1, assigned, verbs)
                         if why:
@@ -7421,16 +7432,44 @@ def quoted_operator(seg):
     return "$'" in seg or '$"' in seg or any(("<" in c or ">" in c) and re.search(r"['\"\\]", c) for c in seg.split())
 
 
+def xargs_joined(ps, n, toks, i):
+    """The command of piece n of a cut (its words toks, the program at i) read on past the separators the plain split cut inside a quote, when xargs
+    stands in it before the program (or there is no program) and the piece ends inside a quote: `xargs -I'v;' qargi lead 'v;' export` is cut into
+    `xargs -I'v` and `' qargi lead 'v` and so on, which puts the replacement string and the program in different pieces, so the program is judged with
+    no xargs in front and the replacement seen as v. The pieces up to the one that closes the quote (at most MAX_XARGS) are joined with a blank in place
+    of each separator, which the guard reads as the character it cannot match (XARGS_PLAIN): every reading of the command then carries the
+    replacement as unreadable, and xargs in front of its program. None when the piece is no such one."""
+    if n + 1 >= len(ps) or not any(os.path.basename(t) == "xargs" for t in toks[:i]):
+        return None
+    text = ps[n].text
+    quote = quote_after(text, "")
+    if not quote:
+        return None
+    for p in ps[n + 1:n + 1 + MAX_XARGS]:
+        tick()
+        text += " " + p.text
+        quote = quote_after(p.text, quote)
+        if not quote:
+            break
+    return text
+
+
+XARGS_PLAIN = re.compile(r"[A-Za-z0-9_@%{}+.,:=^~][A-Za-z0-9_@%{}+.,:=^~-]*\Z")   # a replacement string the guard matches in a word exactly as xargs does
+
+
 def xargs_replace_of(toks, i):
     """The replacement string of the last xargs before the program at i (xargs_replacement of its options), "" when an option may set one the guard cannot read
-    (a cluster of short options with I, J or i in it, an abbreviation of --replace, or a replacement that looks like an option),
-    None with no xargs or no replacement."""
+    (a cluster of short options with I, J or i in it, an abbreviation of --replace, or a replacement with any character but the plain ones of XARGS_PLAIN, or
+    with - first), None with no xargs or no replacement."""
     xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs"]
     if not xs:
         return None
     opts = toks[xs[-1] + 1:i]
     rep = xargs_replacement(opts)
-    if rep and rep.startswith("-"):  # area and verb selection skips option-like words before xargs substitutes
+    # Any other character may be read differently than xargs reads it: area and verb selection skips options (a leading -), cuts words at a closing
+    # parenthesis, takes out what reads as a redirection, and the plain split cuts a word at a quoted ; | & or newline; a quote, a blank, a $, a
+    # backslash or a glob character may stand for something else in the words xargs is given. Such a replacement could stand in any word.
+    if rep and not XARGS_PLAIN.match(rep):
         return ""
     if rep is None and any(re.match(r"^-[^-]*[IJi]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
         return ""
@@ -7457,6 +7496,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     # a ) with no ( in a word closes a substitution or group whose start the plain split cut off (`printf -v x 'b[%s(true; qargi upgrade)]' $`
     # runs `qargi upgrade` in an arithmetic subscript): the command ends there, so the verb is read without it
     cut = [t.split(")")[0] if ")" in t and "(" not in t else t for t in rest]
+    # xargs sees the uncut words. If shortening a word loses a match, we cannot safely locate the replacement.
+    if xargs_rep and any(raw != word and xargs_rep in raw and xargs_rep not in word for raw, word in zip(rest, cut)):
+        xargs_rep = ""
     words = [t for t in (without_redirections(cut) if strip else cut) if not t.startswith("-")]
     name, script = prog, exe or prog
     if prog not in SCRIPTS and at is None:               # also a script a shell runs, or sources into itself (`. install.sh` runs it as `sh install.sh` does)
@@ -7512,6 +7554,11 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
                              "is the lead's to run (refusal.py refuse, notice, check, page, sites and basis moved only print or read and are allowed, but a verb "
                              "written out); report in your task output the plan you need" % (" ".join(words[:2]) or "(no verb)"))
         return None
+    # These scripts take the area or verb as their first word. The plan scripts return before the common verb check below.
+    if via_xargs and name in ("packs.sh", "transfer.py", "tierplan.py", "memplan.py") and xargs_rep is not None:
+        if xargs_rep == "" or (words and xargs_rep in words[0]):
+            return OwnReason("%s through xargs could take its area or verb from the input, which could select a lead's verb; "
+                             "write the area and verb out on the line" % name)
     if name == "capability.py":
         words = ["capability"] + words
     if name == "campaign.py" or (name in ("qargi", "jsonplan.py") and words[:1] == ["campaign"]):
@@ -7636,7 +7683,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     # Only these literal top-level commands take operands here without dispatching a verb.
     # Keep unknown areas and direct calls of the scripts behind qargi closed.
     operand_only = name == "qargi" and area in ("doctor", "help", "status") and argv[:1] == [area]
-    if via_xargs and xargs_rep and not operand_only:
+    if via_xargs and xargs_rep is not None and not operand_only:
         candidate = verb
         if name in ("qargi", "jsonplan.py") and "--project" in argv:
             # The value of --project is an operand, even when the command takes no verb (doctor --project {}).
@@ -7644,7 +7691,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
             args = without_redirections(argv) if strip else argv
             positional = [w for i, w in enumerate(args) if not w.startswith("-") and (not i or args[i - 1] != "--project")]
             candidate = (positional + ["", ""])[1]
-        if xargs_rep in candidate:
+        if xargs_rep == "" or xargs_rep in candidate:
             return OwnReason("qargi through xargs with a replacement string in the verb takes its verb from the input, which could select a lead's verb; "
                              "write the area and the verb out on the line")
     if area == "lead" and verb == "state":
