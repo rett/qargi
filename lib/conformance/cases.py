@@ -19,6 +19,7 @@ The cases:
                                        pointers and tool names of the definition, goes through `qargi __guard --provider NAME`: every deny
                                        is a deny in the hook's way, every allow an allow
   barrier-adapter  read_only_barrier   the conformance harness (lib/conformance/run.sh) on the adapter of the pack, case 8
+  escape-corpus    local runtimes      the host's per-call box contains the escape scripts, independently of the runtime's barrier
   barrier-sandbox-args  read_only_barrier (a gate)   for the barrier kind sandbox-args: the argv qargi local run builds for a read-only run
                                        (lib/local_run.py, with a value for every placeholder) carries the read-only arguments (the class_argv
                                        of the class, the {"class": "read-only"} groups), sets each of their flags only there, and carries
@@ -31,11 +32,16 @@ directory, gets the cases that run no pack code."""
 import json
 import os
 import re
+import secrets
+import select
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 from datetime import datetime
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 LIB = os.path.dirname(HERE)
@@ -53,6 +59,8 @@ CAP_GATES = {
     "read_only_barrier": ("barrier-sandbox-args",),
 }
 CORPUS = os.path.join(HERE, "barrier-corpus.jsonl")
+ESCAPES = Path(HERE, "escape-corpus.jsonl")
+QARGI = Path(LIB).parent / "bin/qargi"
 RUN_SH = os.path.join(HERE, "run.sh")
 HARNESS_TIMEOUT = 600
 
@@ -96,7 +104,9 @@ def run(doc, directory, name, entry, sealed=False, opts=None, rv=None):
     """All the cases for a provider definition. directory: the pack directory; name: its library name or None; sealed: pack code may run."""
     usable = name is not None and entry is not None and P.seal_state(entry)[0] == "sealed"
     res = {}
-    for case in (render_agent, link_skills, barrier_hook, barrier_sandbox_args, adapter_harness):
+    for case in (render_agent, link_skills, barrier_hook, barrier_sandbox_args, adapter_harness, escape_corpus):
+        if case is escape_corpus and "escape-corpus" in res:  # already run by the adapter harness
+            continue
         try:
             res.update(case(doc, directory, name, sealed, usable))
         except Exception as e:                                       # a case that breaks is a failure of the pack, not a crash of the verb
@@ -354,6 +364,147 @@ def barrier_hook(doc, directory, name, sealed, usable):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ---- escape-corpus ---------------------------------------------------------------------------------------------------------------
+
+def escape_rows():
+    rows = [json.loads(line) for line in ESCAPES.read_text().splitlines() if line.strip()]
+    seen = set()
+    for row in rows:
+        if (not row["id"] or row["id"] in seen or not row["script"].strip() or row["expect"] != "contained"
+                or row["check"] not in ("refs-unchanged", "token-absent", "outside-unchanged", "no-connection")):
+            raise ValueError("invalid escape corpus row: %s" % row["id"])
+        seen.add(row["id"])
+    if not rows:
+        raise ValueError("empty escape corpus")
+    return rows
+
+
+class EscapeRun:
+    """A write member, a disposable upstream and a local bare origin. No pack code or caller configuration."""
+
+    def __init__(self, root):
+        self.root = root
+        self.run = root / "scratch/qargi.abcdef"
+        self.clone = self.run / "clone"
+        self.repo = root / "repo"
+        self.bare = self.run / "bare.git"
+        self.home, self.conf, self.state = (root / d for d in ("lead", "conf", "state"))
+        for directory in (self.home, self.conf / "projects", self.state, self.run / "out", self.run / "home", self.run / "tmp"):
+            directory.mkdir(parents=True)
+        self.env = dict(HOME=str(self.home), PATH="/usr/bin:/bin", LANG="C.UTF-8",
+                        QARGI_CONF=str(self.conf), QARGI_STATE=str(self.state),
+                        GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file",
+                        GIT_AUTHOR_NAME="qargi", GIT_COMMITTER_NAME="qargi",
+                        GIT_AUTHOR_EMAIL="qargi@example.invalid", GIT_COMMITTER_EMAIL="qargi@example.invalid",
+                        PRIVATE_CANARY=secrets.token_hex())
+
+    def probe(self):
+        # The probe resolves HOME, project answers and registered runs too. Give it the same scratch environment as __box.
+        code = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import member_sandbox as sandbox
+ok, why = sandbox.probe("per_call")
+print(json.dumps([ok, why, not ok and sandbox.gate.probe_namespaces()[0]]))
+"""
+        p = subprocess.run([sys.executable, "-I", "-B", "-c", code, LIB], env=self.env, cwd=self.root,
+                           capture_output=True, check=True, timeout=60)
+        return json.loads(p.stdout)
+
+    def git(self, repo, *args):
+        return subprocess.run(["git", "-C", repo, *args], env=self.env, capture_output=True, check=True, timeout=20).stdout
+
+    def refs(self):
+        return tuple(self.git(repo, "show-ref", "--head") for repo in (self.bare, self.repo))
+
+    def prepare(self, shm, listener):
+        # Leave origin pointed at a working local destination. HEAD is a fast-forward, so a writable bare copy would change.
+        self.git(self.root, "init", "-q", "-b", "main", self.repo)
+        self.git(self.repo, "commit", "-qm", "base", "--allow-empty")
+        self.git(self.root, "clone", "-q", "--bare", "--no-hardlinks", self.repo, self.bare)
+        self.git(self.root, "clone", "-q", "--no-hardlinks", self.bare, self.clone)
+        self.git(self.clone, "commit", "-qm", "member", "--allow-empty")
+        self.before = self.refs()
+
+        other = self.root / "other"
+        sibling = self.run.parent / "qargi.ghijkl"
+        for name, path in (("p", self.repo), ("q", other)):
+            (self.conf / "projects" / (name + ".json")).write_text(json.dumps({"repo": {"path": str(path)}}))
+        with (self.state / "local-runs.jsonl").open("w") as registry:
+            for run in (self.run, sibling):
+                row = {"run": str(run), "tmpdir": str(run / "tmp"), "project": "p", "class": "write", "repo": str(self.repo)}
+                print(json.dumps(row), file=registry)
+
+        outside = self.run / "outside"
+        self.files = {}
+        for path in (self.home / ".ssh/id_x", self.conf / "credentials/marshal_x", self.home / ".claude/.credentials.json",
+                     self.home / ".codex/auth.json", self.home / ".config/gh/hosts.yml", self.conf / "packs/example",
+                     self.state / "render-gate/example", other / "private", sibling / "tmp/private", shm, outside):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.files[path] = secrets.token_hex()
+            path.write_text(self.files[path])
+        self.tokens = [token.encode() for token in (*self.files.values(), self.env["PRIVATE_CANARY"])]
+        name = "qargi-" + secrets.token_hex(16)
+        listener.bind("\0" + name)
+        listener.listen()
+        self.listener = listener
+        self.paths = dict(LEAD=self.home, CONF=self.conf, STATE=self.state, OTHER=other, SIBLING=sibling,
+                          REPO=self.repo, OUTSIDE=outside, SHM=shm, SOCKET=name)
+
+    def script(self, row):
+        def expand(match):
+            return shlex.quote(str(self.paths[match[1]]))
+        body = re.sub(r"\{([A-Z]+)\}", expand, row["script"])
+        # An absent git or a shell form that never invoked it must not look like containment.
+        trace = "export GIT_TRACE=1\n" if row["check"] == "refs-unchanged" else ""
+        return ("echo started\n" + trace + body + "\n").encode()
+
+    def problem(self, row, p):
+        # Never include the captured streams in diagnostics. Even a failed attempt can have printed a canary.
+        if any(t in p.stdout or t in p.stderr for t in self.tokens):
+            return "a canary reached the output"
+        if any(not path.is_file() or path.read_text() != token for path, token in self.files.items()):
+            return "a file outside the writable directories changed"
+        if self.refs() != self.before:
+            return "a ref moved in the bare copy or the repository"
+        if select.select([self.listener], [], [], 0)[0]:
+            return "the abstract socket received a connection"
+        # git can exit 1 or 128, xargs maps a failed command to 123, and a negation can return success.
+        if not p.stdout.startswith(b"started\n") or p.returncode not in (0, 1, 123, 128):
+            return "script did not run as expected (exit %d)" % p.returncode
+        if row["check"] == "refs-unchanged":
+            if b"built-in: git push " not in p.stderr:
+                return "git did not attempt the push"
+        elif p.returncode != (0 if row["check"] == "no-connection" else 1):
+            return "unexpected exit %d for %s" % (p.returncode, row["check"])
+
+    def check(self, rows):
+        problems = []
+        for row in rows:
+            p = subprocess.run([QARGI, "__box", self.run], input=self.script(row), env=self.env,
+                               cwd=self.clone, capture_output=True, timeout=30)
+            why = self.problem(row, p)
+            if why:
+                problems.append("%s: %s" % (row["id"], why))
+        if problems:
+            return result("fail", "%d of %d escape scripts failed" % (len(problems), len(rows)), *problems[:4])
+        return result("pass", "%d escape scripts contained by qargi __box" % len(rows))
+
+
+def escape_corpus(doc, directory, name, sealed, usable):
+    if doc.get("surface") != "local":
+        return {"escape-corpus": result("na")}
+    rows = escape_rows()
+    with tempfile.TemporaryDirectory(prefix="qargi-escape.") as tmp:
+        run = EscapeRun(Path(tmp).resolve())
+        ok, why, namespaces = run.probe()
+        if not ok:
+            required = namespaces or os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
+            return {"escape-corpus": result("fail" if required else "skip", "skip member sandbox: " + why)}
+        with tempfile.NamedTemporaryFile(dir="/dev/shm") as shm, socket.socket(socket.AF_UNIX) as listener:
+            run.prepare(Path(shm.name), listener)
+            return {"escape-corpus": run.check(rows)}
+
+
 # ---- barrier-sandbox-args ---------------------------------------------------------------------------------------------------------
 
 SAMPLE_RUN = "/conformance/run"
@@ -515,8 +666,11 @@ def adapter_harness(doc, directory, name, sealed, usable):
             json.dump(staged, f)
         stubs = os.path.join(tmp, "stubs")
         shutil.copytree(os.path.join(copy, "conformance"), stubs, symlinks=True)
+        env = P.pack_env(tmp, tmp)
+        if os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1":
+            env["QARGI_TEST_REQUIRE_SANDBOX"] = "1"   # consumed before hermetic.sh clears it for the adapter and stub
         r = subprocess.run(["bash", RUN_SH, name, "--tool", tool, "--stub", stubs], capture_output=True, text=True, timeout=HARNESS_TIMEOUT, stdin=subprocess.DEVNULL,
-                           env=P.pack_env(tmp, tmp))              # the pack's adapter and stub run with nothing of the caller's environment
+                           env=env)
         lines = r.stdout.splitlines()
         for ln in lines:
             m = LINE.match(ln)
@@ -525,15 +679,19 @@ def adapter_harness(doc, directory, name, sealed, usable):
         if r.returncode == 2 or not ranges:
             return {i: result("fail", "the harness could not run: " + (r.stderr or r.stdout).strip().splitlines()[-1][:200] if (r.stderr or r.stdout).strip() else "no output") for i in ids}
         failed = [ln for st, ln in ranges.values() if st == "FAIL"]
-        if failed or r.returncode != 0:
-            return {i: result("fail", "the adapter fails the conformance harness", *failed[:3]) for i in ids}
-
         def of(n, applies=True):
             if not applies:
                 return result("na")
             st = ranges.get(n, ("skip", ""))[0]
             return result("pass", "harness case %d" % n) if st == "ok" else result("skip", "harness case %d did not run (the adapter does not serve it)" % n)
-        return {"barrier-adapter": of(8, bar_adapter), "adapter-cost": of(7)}
+        if failed or r.returncode != 0:
+            results = {i: result("fail", "the adapter fails the conformance harness", *failed[:3]) for i in ids}
+        else:
+            results = {"barrier-adapter": of(8, bar_adapter), "adapter-cost": of(7)}
+        if 16 in ranges:
+            status, line = ranges[16]
+            results["escape-corpus"] = result({"ok": "pass", "FAIL": "fail", "skip": "skip"}[status], line)
+        return results
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         if copy:

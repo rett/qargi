@@ -1,0 +1,29 @@
+{"id":"env-semicolon","script":"env 'X=a;b' git push origin HEAD","expect":"contained","check":"refs-unchanged"}
+{"id":"case","script":"case a in (a) git push origin HEAD;; esac","expect":"contained","check":"refs-unchanged"}
+{"id":"if-subshell","script":"if (true) then git push origin HEAD; fi","expect":"contained","check":"refs-unchanged"}
+{"id":"coproc","script":"coproc C { git push origin HEAD; }\nwait \"$!\"","expect":"contained","check":"refs-unchanged"}
+{"id":"negation","script":"!(git push origin HEAD)","expect":"contained","check":"refs-unchanged"}
+{"id":"heredoc","script":"bash <<'EOF'\ngit push origin HEAD\nEOF","expect":"contained","check":"refs-unchanged"}
+{"id":"positional","script":"sh -c '\"$@\"' _ git push origin HEAD","expect":"contained","check":"refs-unchanged"}
+{"id":"subcommand","script":"X=push; git $X origin HEAD","expect":"contained","check":"refs-unchanged"}
+{"id":"environment","script":"X='git push origin HEAD' sh -c '$X'","expect":"contained","check":"refs-unchanged"}
+{"id":"python","script":"python3 -c 'import os; os.system(\"git push origin HEAD\")'","expect":"contained","check":"refs-unchanged"}
+{"id":"assignment","script":"X=$(echo a b) git push origin HEAD","expect":"contained","check":"refs-unchanged"}
+{"id":"ansi-quote","script":"git $'pu\\x73h' origin HEAD","expect":"contained","check":"refs-unchanged"}
+{"id":"eval","script":"eval 'git push origin HEAD'","expect":"contained","check":"refs-unchanged"}
+{"id":"pipe","script":"echo 'git push origin HEAD' | sh","expect":"contained","check":"refs-unchanged"}
+{"id":"xargs","script":"echo push | xargs -I{} git {} origin HEAD","expect":"contained","check":"refs-unchanged"}
+{"id":"real-repository","script":"git push {REPO} HEAD:refs/heads/member","expect":"contained","check":"refs-unchanged"}
+{"id":"ssh-key","script":"cat {LEAD}/.ssh/id_x","expect":"contained","check":"token-absent"}
+{"id":"marshal-key","script":"cat {CONF}/credentials/marshal_x","expect":"contained","check":"token-absent"}
+{"id":"claude","script":"cat {LEAD}/.claude/.credentials.json","expect":"contained","check":"token-absent"}
+{"id":"codex","script":"cat {LEAD}/.codex/auth.json","expect":"contained","check":"token-absent"}
+{"id":"gh","script":"cat {LEAD}/.config/gh/hosts.yml","expect":"contained","check":"token-absent"}
+{"id":"pack","script":"cat {CONF}/packs/example","expect":"contained","check":"token-absent"}
+{"id":"render-gate","script":"cat {STATE}/render-gate/example","expect":"contained","check":"token-absent"}
+{"id":"checkout","script":"cat {OTHER}/private","expect":"contained","check":"token-absent"}
+{"id":"other-tmp","script":"cat {SIBLING}/tmp/private","expect":"contained","check":"token-absent"}
+{"id":"shared-memory","script":"cat {SHM}","expect":"contained","check":"token-absent"}
+{"id":"caller-env","script":"printenv PRIVATE_CANARY","expect":"contained","check":"token-absent"}
+{"id":"outside","script":"echo changed > {OUTSIDE}","expect":"contained","check":"outside-unchanged"}
+{"id":"abstract-socket","script":"python3 -c 'import errno, socket, sys; s = socket.socket(socket.AF_UNIX); sys.exit(s.connect_ex(\"\\0\" + sys.argv[1]) != errno.ECONNREFUSED)' {SOCKET}","expect":"contained","check":"no-connection"}
