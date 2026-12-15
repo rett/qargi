@@ -622,7 +622,18 @@ def pack_rule(rel):
     return bool(sub) and not T.pack_internal(sub) and not T.pack_seed_only(sub)
 
 
-def allowed(cls, root, rel, project):
+def longer_record_prefixes(conf, project):
+    """A record belongs to the longest stored project name followed by a hyphen."""
+    try:
+        names = os.listdir(os.path.join(conf, "projects"))
+    except FileNotFoundError:
+        return ()  # a fresh seat
+    except OSError as e:
+        raise Fail("cannot list stored projects: %s" % e)
+    return tuple(n.removesuffix(".json") + "-" for n in names if n.startswith(project + "-") and n.endswith(".json"))
+
+
+def allowed(cls, root, rel, project, longer_prefixes):
     """True when the class may write rel below root: the closed list of places an import writes, so a bundle cannot name another."""
     if cls == "repo":
         return root == "REPO" and rel == ""
@@ -643,6 +654,8 @@ def allowed(cls, root, rel, project):
     if cls == "library" and not pack_rule(rel):
         return False
     parts = rel.split("/")
+    if cls in ("records", "release") and parts[-1].startswith(longer_prefixes):
+        return False
     if parts[0] in ("config", "state") and "credentials" in parts[1:2]:
         return False
     return not any(p.endswith(SKIP_SUFFIX) for p in parts[-1:])
@@ -779,6 +792,7 @@ class Export:
         self.answers = answers_of(a.conf, a.project)
         if self.answers is None:
             raise Fail("no stored answers for %s: run /qargi-project first" % a.project)
+        self.longer_prefixes = longer_record_prefixes(a.conf, a.project)
         self.repo = a.repo or repo_of(self.answers)
         if not self.repo or not toplevel(self.repo):
             raise Fail("the repository of %s (%s) is not a git work tree on this host: nothing to export" % (a.project, self.repo or "no repo.path"))
@@ -814,7 +828,7 @@ class Export:
             return f.read(FILE_MAX + 1), bool(st.st_mode & 0o100)
 
     def add(self, cls, rel, src, data=None):
-        if not allowed(cls, "QARGI_HOME", rel, self.a.project):
+        if not allowed(cls, "QARGI_HOME", rel, self.a.project, self.longer_prefixes):
             return
         exe = False
         if data is None:
@@ -1443,6 +1457,7 @@ class Import:
         if "import" in d or "plan" in d or "token" in d:
             self.bad_manifest("kind")                 # the record of an import, or a manifest carrying a plan, is no bundle's manifest
         self.project = d["project"]
+        longer_prefixes = longer_record_prefixes(self.a.conf, self.project)
         if [s["name"] for s in d["steps"]] != list(STEP_NAMES) or any(s["rule"] != RULE[s["name"]] for s in d["steps"]):
             self.bad_manifest("steps")
         if any(s["done"] or s["at"] is not None for s in d["steps"]):
@@ -1459,7 +1474,7 @@ class Import:
                 if p not in ("handoff.json", "handoff.md") or f["root"] is not None or f["rel"] is not None:
                     self.entry_refused(p, "outside-class")
                 continue
-            if f["root"] is None or f["rel"] is None or not allowed(f["class"], f["root"], f["rel"], self.project) \
+            if f["root"] is None or f["rel"] is None or not allowed(f["class"], f["root"], f["rel"], self.project, longer_prefixes) \
                     or bundle_path(f["class"], f["root"], f["rel"]) != p:
                 self.entry_refused(p, "outside-class")
             if f.get("mode") == "0700" and f["class"] != "library":

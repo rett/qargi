@@ -118,6 +118,9 @@ H1=$(hist 00000000000000a1 "feature verify")
 echo "$H1" > "$A/s/history/app.jsonl"
 echo '{"token":"cafe00000000","approval":{"words":"the owner: cut it"},"steps":["sign","tag"],"done":{"sign":"x","tag":"y"}}' > "$A/s/release/app-1.0.0.cut.json"
 echo '{"schema":2,"state":"completed"}' > "$A/s/finish-intent/app-release-1.0.0.json"
+echo '{}' > "$A/c/projects/app-web.json"
+web_records=(features/app-web-f2.json release/app-web-2.0.0.cut.json finish-intent/app-web-release-2.0.0.json)
+for p in "${web_records[@]}"; do echo '{}' > "$A/s/$p"; done
 echo 'lock' > "$A/s/finish-intent/app-release-1.0.0.json.lock"
 echo '{"pass":true}' > "$A/s/check-records/check-record-1/aa/bb/0001.pass.json"
 echo 'PRIVATE KEY' > "$A/s/credentials/grantee_lead_ed25519"
@@ -172,6 +175,10 @@ run SA "$DA" lead state export --out "$X/b1" --project app; rc=$?
 grep -q "^wrote the lead state of app to $X/b1" "$T/o" && ok "export: says where it wrote the bundle" || no "export: $(out)"
 [ "$(snapshot "$A/s" "$A/c" "$A/home" -- "$R")" = "$before" ] && ok "export: read only (state, configuration, memory and refs unchanged)" || no "export changed state: $(diff <(echo "$before") <(snapshot "$A/s" "$A/c" "$A/home" -- "$R") | head)"
 M=$X/b1/manifest.json
+for p in "${web_records[@]}"; do
+  [ ! -e "$X/b1/records/$p" ] && jq -e --arg p "records/$p" 'all(.files[]; .path != $p)' "$M" >/dev/null \
+    && ok "export: app excludes $p of app-web" || no "export: app carried $p of app-web"
+done
 $JK validate qargi-lead-state "$M" 2>"$T/v" && ok "export: manifest.json is a valid document of the kind qargi-lead-state" || no "manifest not valid: $(cat "$T/v")"
 [ "$(jq -r '[.schema, .kind, .format, .project] | @tsv' "$M")" = "$(printf '1\tqargi-lead-state\tqargi.lead-state/1\tapp')" ] && ok "export: schema, kind, format and project" || no "manifest head: $(jq -c '[.schema,.kind,.format,.project]' "$M")"
 [ "$(jq -r .root_commit "$M")" = "$(git -C "$R" rev-list --max-parents=0 master)" ] && ok "export: the root commit of the project" || no "root commit: $(jq -r .root_commit "$M")"
@@ -429,6 +436,14 @@ add_entry() { # PATH CLASS REL CONTENT: a file added to the copy $T/cb and liste
   mkdir -p "$(dirname "$T/cb/$1")"; printf '%s\n' "$4" > "$T/cb/$1"
   jq --arg p "$1" --arg c "$2" --arg r "$3" '.files += [{path: $p, sha256: "", bytes: 0, class: $c, root: "QARGI_HOME", rel: $r}]' "$T/cb/manifest.json" > "$T/m" && cp "$T/m" "$T/cb/manifest.json"
 }
+fresh_seat prefix; mkdir -p "$S_/c/projects"; echo '{}' > "$S_/c/projects/app-web.json"
+for p in "${web_records[@]}"; do
+  cls=release; if [[ $p == features/* ]]; then cls=records; fi
+  copy_bundle; add_entry "records/$p" "$cls" "state/$p" '{}'; rehash "$T/cb"
+  run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+  [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-entry-refused ] && grep -qF "records/$p" "$T/e" && nothing_written \
+    && ok "import: app refuses $p of app-web" || no "import: app-web record $p: rc=$rc $(out)"
+done
 # H1: an approval injected into a tool record is withheld, shown in the plan
 fresh_seat h1; copy_bundle
 add_entry config/packs/tools/t1.pack.json library config/packs/tools/t1.pack.json '{"name":"t1","sha256":"4444444444444444444444444444444444444444444444444444444444444444"}'
