@@ -1002,10 +1002,13 @@ class KeyLock(unittest.TestCase):
 
     def test_repeated_disappearance_is_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'lock')
             with mock.patch.object(C.os, 'open', side_effect=FileNotFoundError) as opened:
-                with self.assertRaises(C.LedgerError):
+                with self.assertRaises(C.LedgerError) as error:
                     C.try_key_lock(directory)
             self.assertEqual(opened.call_count, C.LOCK_REOPENS)
+            self.assertEqual(str(error.exception), 'could not acquire the lock %s after %d attempts (directory disappeared or lock file changed)'
+                             % (path, C.LOCK_REOPENS))
 
 
 class LedgerChain(unittest.TestCase):

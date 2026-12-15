@@ -1068,7 +1068,7 @@ def lock_held(keydir):
     return False
 
 
-LOCK_REOPENS = 100     # the times a lock taker opens its lock file again when the path no longer names the file it locked
+LOCK_REOPENS = 100     # attempts to take a key lock when the directory disappears or the path changes
 
 
 def _locked_is_path(fd, path):
@@ -1109,7 +1109,7 @@ def try_key_lock(keydir):
         if _locked_is_path(fd, path):
             return fd
         os.close(fd)
-    raise LedgerError('the lock %s was replaced each of %d times it was taken' % (path, LOCK_REOPENS))
+    raise LedgerError('could not acquire the lock %s after %d attempts (directory disappeared or lock file changed)' % (path, LOCK_REOPENS))
 
 
 def log_problem(keydir, name, log):

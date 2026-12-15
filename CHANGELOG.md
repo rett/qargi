@@ -130,6 +130,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi help doctor` and the manual describe managed checks for SSH configuration, directory permissions, first-parent trust sets, TLS keys and proxy credentials.
 - Members may pass operands through `xargs` to `qargi help`, `qargi status` and `qargi doctor` when the command name is written out.
 - The SSH key checks in `qargi doctor --managed` distinguish missing search permission from a directory listing failure.
+- When `qargi gate run` exhausts its key lock retries, the error now counts attempts and explains that the directory may have disappeared or the lock file changed.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
