@@ -1336,7 +1336,7 @@ class Checkout(unittest.TestCase):
 class FakeAgent:
     """An ssh agent on a Unix socket that answers SSH2_AGENTC_REQUEST_IDENTITIES with the given key blobs, and nothing else."""
 
-    def __init__(self, path, blobs):
+    def __init__(self, path, blobs, *, in_memory=False):
         import socket as S, struct as T, threading
         self.srv = S.socket(S.AF_UNIX, S.SOCK_STREAM)
         self.request = T.pack(">IB", 1, 11)
@@ -1344,7 +1344,7 @@ class FakeAgent:
         self.answer = T.pack(">I", len(answer)) + answer
         self.patcher = None
         try:
-            if len(os.fsencode(path)) < 108:  # Linux sockaddr_un.sun_path includes the terminating NUL
+            if not in_memory and len(os.fsencode(path)) < 108:  # Linux sockaddr_un.sun_path includes the terminating NUL
                 self.srv.bind(path)
                 self.srv.listen(8)
                 self.thread = threading.Thread(target=self.serve, daemon=True)
@@ -2027,11 +2027,15 @@ class Managed(unittest.TestCase):
         with open(self.signers, "w") as f:
             f.write('qargi-owner namespaces="git" %s\n' % line)
         sock = os.path.join(d, "S.gpg-agent.ssh")
-        agent = FakeAgent(sock, [self.blob(line)])
+        # Both doctor runs must get the same reply, independent of whether
+        # this long path fits a Unix socket and a server thread answers in time.
+        agent = FakeAgent(sock, [self.blob(line)], in_memory=True)
         self.addCleanup(agent.close)
-        bad, checks, _ = self.failing()
+        bad, checks, text = self.failing()
         self.assertEqual(bad, ["agent-sockets", "broker-key-agent"])
-        self.assertIn("the agent %s offers a key that %s lists" % (sock, self.signers), checks["broker-key-agent"]["detail"])
+        detail = "the agent %s offers a key that %s lists" % (sock, self.signers)
+        self.assertIn(detail, checks["broker-key-agent"]["detail"])
+        self.assertIn(detail, text)
 
     def test_a_hosting_login_fails_whatever_it_can_do(self):
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
