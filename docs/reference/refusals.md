@@ -214,6 +214,7 @@ compares them with that page.
 | [`research-budget`](#research-budget) | research | 1 | live | A research operation stays within its budget of requests, bytes and time |
 | [`research-entry-mismatch`](#research-entry-mismatch) | research | 1 | live | A research report, or the registry entry a draft was written for, describes the entry being imported |
 | [`research-source-unreachable`](#research-source-unreachable) | research | 1 | live | A source that does not answer leaves its sections unknown, never filled in |
+| [`runtime-program-unresolved`](#runtime-program-unresolved) | runtime-lookup | 1 | live | A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned |
 | [`seated-project`](#seated-project) | seat-door | 1 | planned | A marshal claim, take or release is not run on a seated project (R27) |
 | [`assignment-invalid`](#assignment-invalid) | seat-door | 1 | planned | An assignment is well formed and names nothing reserved or unsafe (R4, R5, R18, R19, R28, R89) |
 | [`transfer-open`](#transfer-open) | seat-door | 1 | planned | A new assignment waits while a transfer is open (R43) |
@@ -249,6 +250,7 @@ compares them with that page.
 | [`push-remote-unreachable`](#push-remote-unreachable) | seat-push | 3 | planned | A push request whose remote the relay could not ask changed nothing and may be tried again (R107) |
 | [`runtime-drift`](#runtime-drift) | state | 1 | live | A run starts on the runtime it was prepared for |
 | [`runtime-signin-expiring`](#runtime-signin-expiring) | state | 1 | live | A member run starts only when its private copy of the sign-in outlasts the run |
+| [`runtime-program-drift`](#runtime-program-drift) | state | 1 | live | A runtime whose program the owner pinned starts only that file, as it was approved, and never falls back to PATH |
 | [`lane-busy`](#lane-busy) | state | 1 | live | A member run that asked for a bounded wait starts only when the lane of its sign-in is free by then |
 | [`clean-plain-resume-discard`](#clean-plain-resume-discard) | state | 1 | live | A cleanup that began as a plain clean is finished as a plain clean |
 | [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
@@ -1900,6 +1902,17 @@ compares them with that page.
 - Next, for a lead: run {verb} again later with --online --refresh; the report keeps what the other sources gave
 - Printed at 1 site; the catalogue lists them.
 
+## Class runtime-lookup
+
+### runtime-program-unresolved
+
+- Rule: A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned.
+- Why: a script or a wrapper in front of a runtime can start anything, and what it starts is neither hashed nor the one file bound into the member sandbox; a plain launcher that only executes one absolute program is read and never run, and its target is what runs.
+- Exit 1, live.
+- Fields: `verb` (verb), `exe` (name), `runtime` (label), `passed` (path-list).
+- Message: `{verb}: no native program for '{exe}' of runtime {runtime}; passed over: {passed}. A run starts a native program, the target of a plain launcher (exec /ABS ... "$@") or the program the owner named`
+- Next, for a lead: the notes after this say why each entry was passed over; put the native program, or a plain launcher of it, named {exe} first on PATH, or ask the owner to pin the program for the project with qargi provider accept {runtime} --surface local --executable PATH (with --script PATH for a script run by a native interpreter)
+
 ## Class seat-door
 
 ### seated-project
@@ -2222,6 +2235,15 @@ compares them with that page.
 - Fields: `name` (label), `path` (path), `left` (count), `bound` (count), `bound_from` (enum:timeout-option,definition,default), `margin` (count), `cause` (enum:margin,bound-exceeds,refresh-failed), `login` (name).
 - Message: `the sign-in {path} for {name} member runs ends in {left} s, less than the run's bound of {bound} s (set by {bound_from}) plus a margin of {margin} s ({cause}): no member is started`
 - Next, for a lead: sign in again for members with {login}, which makes a new sign-in, then start the run again (qargi local run); cause bound-exceeds: the bound alone is longer than the time left, and a new sign-in lasts only as long as the runtime gives one, so lower --timeout; the bound is --timeout, else the definition's timeout_s; cause refresh-failed: the runtime declares a refresh of the real sign-in, which qargi ran once (or could not run) and which did not make the token last, so sign in again as said
+
+### runtime-program-drift
+
+- Rule: A runtime whose program the owner pinned starts only that file, as it was approved, and never falls back to PATH.
+- Why: the pin (models.runtime_exec.local.RUNTIME) names the one program, and the one script, the owner approved by their sha256; a changed file is not the approved one, and a run that fell back to PATH would start a file nobody approved.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path), `runtime` (label), `have` (name), `want` (name), `by` (name), `at` (name).
+- Message: `{path} is not the file approved for {runtime} (sha256 {have}; approved {want} by {by} at {at})`
+- Next, for a lead: the note after this says why; find out why the file changed (an update, a replaced file); when it is the file to use, the owner approves it again with qargi provider accept {runtime} --surface local --executable PATH (and --script PATH when a script is pinned), or removes the pin with --clear
 
 ### lane-busy
 
