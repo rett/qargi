@@ -6342,6 +6342,12 @@ class UnreadConstructs(HookCase):
         "( select x in a; do %s; done )", "echo x & coproc %s", "if case a in (a) %s;; esac; then :; fi", "while ! case a in (a) %s;; esac; do break; done",
         "[[ a ]] && case a in (a) %s;; esac", "[[ a ]]; case a in (a) %s;; esac", "[[ a\ncase a in (a) %s;; esac", "echo x; for x do %s; done",
         "true || ! case a in (a) %s;; esac", "[[ ((a))]] && case a in (a) %s;; esac", "[[ a ]] || { time coproc %s; }", "until time ! case a in (a) %s;; esac; do :; done",
+        # [[ opens [[ ]] only as the first word of its command: after an assignment, a redirection, << or <<< bash reads it as a plain name, so its
+        # || and | run the next command (round 5 read [[ ]] there and let these run).
+        "x=1 [[ a || case a in (a) %s;; esac", "x=1 [[ a || for x do %s; done", "x=1 [[ a || !(%s)", "x=1 if [[ a || case a in (a) %s;; esac",
+        "<if [[ a || case a in (a) %s;; esac", "<<<if [[ a || case a in (a) %s;; esac", "echo $(x=1 [[ a || case a in (a) %s;; esac)",
+        "x=1 [[ a | case a in (a) %s;; esac", "x=1 [[ a || time case a in (a) %s;; esac", "x=1 [[ a || ! case a in (a) %s;; esac",
+        "x=1 [[ a || { case a in (a) %s;; esac; }", "<<E [[ a || case a in (a) %s;; esac\nE",
     )
     COMMAND_POSITION_ALLOWED = (
         "echo time for bed", "echo do for x", "git grep -w if for", "[[ $x =~ ^(if|for)$ ]] && echo y", "echo if case coproc select function",
