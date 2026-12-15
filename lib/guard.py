@@ -311,7 +311,10 @@ patterns, function definitions) and redirections written before it are skipped; 
 The line is also cut as the shell cuts it (shell_cut: only at a separator no quote, backslash, substitution or comment holds, a heredoc body left out, and the text of each
 substitution read the same way), so every command is judged at least once with the words bash gives it: the plain cut splits a word at a quoted or escaped
 separator, which hid the program behind it (`env 'X=a;b' git push`); a refusal in any reading stands. A command line handed to a shell is read with its quotes
-dropped and, when it holds one, with them kept (as_programs).
+dropped and, when it holds one, with them kept (as_programs). That cut does not model every construct of bash (shell_scan names the ones it does not read:
+arithmetic with << or >>, a case or a comment inside a substitution, a quote or substitution left open, a quote in ${..} under double quotes, an escaped < or >
+before | or &, a heredoc or here-string an interpreter, or a shell when it holds a quote or a substitution, reads as its program): a line that holds one, at its
+top, in a substitution or in a command line it hands a shell (handed_unread), is refused when nothing else refuses it (UNREAD_MESSAGE).
 A string handed to a shell (sh -c STRING, eval STRING) is read again, with the segments that follow it, and so is every other command line a segment hands
 a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec= (and I and F of tar's old-style first
 word, tar xIf PROG FILE), script, su, runuser and flock -c, nc -c|-e,
@@ -788,6 +791,12 @@ GIT_RUNS_CODE = re.compile(r"^(?:alias\..*|include(?:if\..*)?\.path|core\.(?:pag
 GIT_ENV_RUNS_CODE = re.compile(r"^(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_EXEC_PATH|GIT_SSH(?:_COMMAND)?|GIT_PROXY_COMMAND|GIT_ASKPASS|GIT_EXTERNAL_DIFF|"
                                r"GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR)$")
 GIT_RUNS_ARGS = ("submodule", "bisect")                     # git subcommands with a verb that runs the command after it (submodule foreach, bisect run)
+# git subcommands with an option whose value is a command git runs through the shell (git_command_option): the program on the other side of a fetch
+# (--upload-pack, -u of clone and ls-remote), of git archive --remote (--exec), and the pager git grep opens the files in (-O, --open-files-in-pager)
+GIT_COMMAND_OPTIONS = {"fetch": ("", ("--upload-pack",)), "pull": ("", ("--upload-pack",)), "clone": ("u", ("--upload-pack",)),
+                       "ls-remote": ("u", ("--upload-pack",)), "archive": ("", ("--exec",)), "grep": ("O", ("--open-files-in-pager",))}
+GIT_GREP_VALUES = "ABCefm"                                   # git grep's short options that take a value (the rest of the cluster or the next word)
+POSITIONAL = re.compile(r"\$(?:[@*0-9]|\{[@*0-9]+\})")       # a shell's positional parameters: what sh -c STRING NAME ARGS... is handed after the string
 REMOTE_CHANGES = ("add", "set-url", "remove", "rm", "rename", "set-branches", "set-head")
 def remote_operand(w):
     """True when the word names a place on another host (host:path, user@host:path, [::1]:path, rsync://host/m), not a local path or an option's text. Not a
@@ -847,19 +856,20 @@ def archive_word(w):
     return base.startswith("--archive") or (len(base) > 2 and base.startswith("--") and ARCHIVE.startswith(base))
 
 
-def git_refusal(pre, rest):
+def git_refusal(pre, rest, braces=True):
     """The reason a git command line (pre: the words before git, with the assignments in front of it; rest: the words after) publishes, reaches out under another
     name or runs a program a member names, or None. Only the subcommand counts: the first word after the global options (`git commit -m push` is no push).
     A redirection between git and its subcommand is no word of the command (`git 2>/dev/null push` is a push): the words are read without them, and as
-    written too, where a quoted word that looks like a redirection is the value of an option (`git -C '>x' push`): both readings are judged."""
+    written too, where a quoted word that looks like a redirection is the value of an option (`git -C '>x' push`): both readings are judged. braces: as
+    program_blocked takes it."""
     for words, redirs in ((without_redirections(rest), False), (rest, True)):
-        why = git_words_refusal(pre, words, redirs)
+        why = git_words_refusal(pre, words, redirs, braces)
         if why:
             return why
     return None
 
 
-def git_words_refusal(pre, rest, redirs):
+def git_words_refusal(pre, rest, redirs, braces=True):
     """git_refusal on one reading of the words after git (redirs: see git_global)."""
     opts, k = git_global(rest, redirs)
     sub, args = (rest[k], rest[k + 1:]) if k < len(rest) else ("", [])
@@ -876,7 +886,7 @@ def git_words_refusal(pre, rest, redirs):
         why = git_xargs_refusal(pre, rest[:k], sub, args)
         if why:
             return why
-    braced = brace_words(rest[:k + 1])
+    braced = brace_words(rest[:k + 1]) if braces else []
     if braced:
         return ("a git subcommand or global option that a brace expression builds (%s) stands for several words, which could make push the subcommand, and is "
                 "not available to an agent; write the words out" % braced[0])
@@ -886,6 +896,14 @@ def git_words_refusal(pre, rest, redirs):
         why = config_refusal(args, any(os.path.basename(t) == "xargs" for t in pre))
         if why:
             return why
+    why = git_command_option(sub, args)
+    if why:
+        return why
+    if sub == "clone":
+        key = next((k for k in clone_config_keys(args) if GIT_RUNS_CODE.match(k) or builds_word(k)), None)
+        if key is not None:
+            return ("git clone setting %s sets a git configuration that runs a program or gives a git command another name (an alias can be a push), used by "
+                    "the clone itself, and is not available to an agent" % key)
     for name, val in opts:
         key = (val or "").partition("=")[0]
         if (name in ("-c", "--config-env") and GIT_RUNS_CODE.match(key)) or (name == "--exec-path" and val):
@@ -896,6 +914,58 @@ def git_words_refusal(pre, rest, redirs):
         if m and GIT_ENV_RUNS_CODE.match(m.group(1)):
             return "git with %s set reads a configuration that runs a program or gives a git command another name (an alias can be a push) and is not available to an agent" % m.group(1)
     return None
+
+
+def git_command_option(sub, args):
+    """The reason the words of git SUB set an option whose value is a command git runs through the shell (GIT_COMMAND_OPTIONS: --upload-pack, the -u of
+    clone and ls-remote, --exec of archive, -O and --open-files-in-pager of grep with a value), written out, stuck in a cluster or abbreviated as git's
+    option parser takes a long option (a unique start of it), or None. --receive-pack (send-pack, push) publishes anyway. grep's -O takes its value only
+    stuck to it (-Oless): -O alone opens the files in the configured pager."""
+    shorts, longs = GIT_COMMAND_OPTIONS.get(sub, ("", ()))
+    for k, t in enumerate(args):
+        if t == "--":
+            break
+        hit = None
+        if t.startswith("--") and len(t) > 2:
+            name, eq, _ = t.partition("=")
+            long = next((o for o in longs + ("--receive-pack",) if name == o or (len(name) > 4 and o.startswith(name))), None)
+            if long and (eq or sub != "grep"):
+                hit = t
+        elif t.startswith("-") and len(t) > 1 and shorts:
+            for j, c in enumerate(t[1:], 1):
+                if c in shorts and (t[j + 1:] or sub != "grep"):
+                    hit = t
+                    break
+                if sub == "grep" and c in GIT_GREP_VALUES:
+                    break
+        if hit:
+            return ("git %s %s runs a command it names through the shell (the program on the other side of a fetch, of git archive --remote, or the pager "
+                    "git grep opens the files in), which could be git push, and is not available to an agent; leave the option out" % (sub, hit))
+    return None
+
+
+def clone_config_keys(args):
+    """The keys git clone ARGS sets with -c / --config KEY=VALUE (the value the next word, after = or glued to -c, also at the end of a cluster of short
+    options; the long option abbreviated as git's option parser takes it): git sets them in the new repository before the fetch, so the clone uses them."""
+    keys, k = [], 0
+    while k < len(args) and args[k] != "--":
+        t, val = args[k], None
+        if t.startswith("--") and len(t) > 3:
+            name, eq, v = t.partition("=")
+            if "--config".startswith(name):
+                val = v if eq else (args[k + 1] if k + 1 < len(args) else "")
+                k += 0 if eq else 1
+        elif t.startswith("-") and not t.startswith("--"):
+            for j, c in enumerate(t[1:], 1):
+                if c in "objuc":
+                    if c == "c":
+                        val = t[j + 1:] or (args[k + 1] if k + 1 < len(args) else "")
+                    k += 0 if t[j + 1:] else 1
+                    break
+        if val is not None:
+            keys.append(val.partition("=")[0])
+        k += 1
+    return keys
 
 
 def git_xargs_refusal(pre, global_words, sub, args):
@@ -922,6 +992,11 @@ def git_xargs_refusal(pre, global_words, sub, args):
         return ("git %s through xargs with the input appended, or with a replacement string in its words, takes from the input an option or a verb that runs a "
                 "command (rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach, bisect run), which could be git push, and is not "
                 "available to an agent; write the command out on the line" % sub)
+    head = args[:args.index("--")] if "--" in args else args     # the words before --: xargs's input put after a -- is no option
+    if sub in GIT_COMMAND_OPTIONS and (rep is None and "--" not in args or rep == "" or rep and any(rep in a for a in head)):
+        return ("git %s through xargs with the input appended (and no -- before it), or with a replacement string in its options, takes from the input an "
+                "option that runs a command (--upload-pack, -u, --exec, -O), which could be git push, and is not available to an agent; put -- before the "
+                "input, or write the words out" % sub)
     if sub in ("svn", "p4") and (not nonopt or (rep and any(rep in a for a in args))):
         return ("git %s through xargs with no verb written out, or with a replacement string in its words, takes its verb from the input, which could be %s, "
                 "and is not available to an agent; write the verb out on the line" % (sub, "dcommit" if sub == "svn" else "submit"))
@@ -971,11 +1046,16 @@ def config_refusal(args, via_xargs):
     return None
 
 
-def program_blocked(toks, i, depth):
-    """The reason the program toks[i] of a segment's words publishes or reaches out (gh, ssh, git push, rsync to a host, a shell string that does), or None."""
+def program_blocked(toks, i, depth, braces=True):
+    """The reason the program toks[i] of a segment's words publishes or reaches out (gh, ssh, git push, rsync to a host, a shell string that does), or None.
+    braces False: the words are those of a fragment of the plain cut (fragments), which the shell never runs as a command of its own, so a brace in them is
+    not read as an expansion; the cut as the shell cuts it reads the real words."""
     prog = os.path.basename(toks[i])
     rest = toks[i + 1:]
-    braced = brace_words(toks[:i + 1])
+    if depth and POSITIONAL.search(toks[i]):                    # sh -c '"$@"' _ git push: the words handed after the string are the command
+        return ("a program word that a shell's positional parameters build (%s) in a command line handed to a shell runs the words handed after the string, "
+                "which could be git push or a lead's verb, and is not available to an agent; write the command out in the string" % toks[i])
+    braced = brace_words(toks[:i + 1]) if braces else []
     if braced:                                                   # {git,push}, env {git,push}, sudo -u {root,git} push: the program and its words are the expansion's
         return ("a program word, or a word in front of it, that a brace expression builds (%s) stands for several words, which could be git push, ssh, gh or a "
                 "lead's verb, and is not available to an agent; write the words out" % braced[0])
@@ -986,7 +1066,7 @@ def program_blocked(toks, i, depth):
     if prog == "rsync" and any(remote_operand(t) for t in rest if not t.startswith("-")):
         return "rsync to or from another host is not available to an agent"
     if prog == "git":
-        why = git_refusal(toks[:i], rest)
+        why = git_refusal(toks[:i], rest, braces)
         if why:
             return why
     if prog in ASSIGN_BUILTINS and PLACES_EXPORTED[0]:           # export GIT_DIR=...: every later git command of the shell would change that repository, which the guard reads per command only
@@ -996,27 +1076,30 @@ def program_blocked(toks, i, depth):
                         "give the place to the command (-C, --git-dir, --work-tree)" % (name, prog))
     inner = shell_string(prog, rest, raw=True) if depth < 3 else None
     for text in as_programs(inner) if inner is not None else ():
-        why = blocked(text, depth + 1)
+        why = blocked(text, depth + 1, braces)
         if why:
             return why
     return None
 
 
-def blocked(command, depth=0):
-    seen = set()
+def blocked(command, depth=0, braces=True):
+    """The reason the command line publishes or reaches out (program_blocked of every command of every cut, and of what each hands a shell), or None. braces
+    False: the line is one that a fragment of a word handed on (fragments), whose braces are not read as expansions (program_blocked)."""
+    seen, frags = set(), fragments(command)
     for seg in segments(command):
         tick()
         if seg in seen:
             continue
         seen.add(seg)
         toks, i = parsed(seg)
-        why = (program_blocked(toks, i, depth) if i < len(toks) else None) or xargs_program_refusal(toks, i)
+        whole = braces and seg not in frags
+        why = (program_blocked(toks, i, depth, whole) if i < len(toks) else None) or xargs_program_refusal(toks, i)
         if why:
             return why
         for text, readable, _ in handed_strings(seg) + program_strings(command, seg) if depth < 3 else ():    # a command line an option, a wrapper or a variable hands a shell (split --filter, watch ...), and what a program text runs
             for t in with_assigned(text, line_assignments(command)) if readable else ():   # with the values the line gives its variables
                 for p in as_programs(t):
-                    why = blocked(p, depth + 1)
+                    why = blocked(p, depth + 1, whole)
                     if why:
                         return why
         readings = wrapper_readings(seg) if depth < 3 else []
@@ -1025,7 +1108,7 @@ def blocked(command, depth=0):
                     "could run git push, ssh or gh in a reading the guard does not follow and is not available to an agent; write the command with fewer "
                     "of them or in parts" % MAX_READINGS)
         for alt in readings:                                    # a wrapper's option the guard cannot read may take the next word: that reading
-            why = blocked(alt, depth + 1)                           # too, also when this one has no program (timeout -s '<' 5 git push: '<' read as a redirection takes 5)
+            why = blocked(alt, depth + 1, whole)                    # too, also when this one has no program (timeout -s '<' 5 git push: '<' read as a redirection takes 5)
             if why:
                 return why
     for _, ps in passes(command):
@@ -1310,11 +1393,12 @@ def wrapper_readings(seg):
 
 def rejoin(words):
     """Words joined into a command text the plain split cuts into the same words: a word with a blank, a quote, a backslash (pw\\ would escape the blank
-    after it) or no character at all is put in double quotes (a backslash and a double quote in it escaped; a $ or a backtick left as it is, so that what
-    would expand is still read as expanding), the rest as it is."""
+    after it), a ; | & (the plain cut and the shell's would cut the word there: `env -u '<x' -u 'a;b' git push` read `b git push` as a command), a # that
+    starts it (the shell's cut would read a comment) or no character at all is put in double quotes (a backslash and a double quote in it escaped; a $ or
+    a backtick left as it is, so that what would expand is still read as expanding), the rest as it is."""
     out = []
     for w in words:
-        if not w or re.search(r"[\s'\"\\]", w):
+        if not w or re.search(r"[\s'\"\\;|&]", w) or w.startswith("#"):
             w = '"' + w.replace("\\", "\\\\").replace('"', '\\"') + '"'
         out.append(w)
     return " ".join(out)
@@ -1393,7 +1477,7 @@ def substitutions(text, depth=0):
     return out
 
 
-Piece = collections.namedtuple("Piece", "text top chained piped")   # top: a plain cd here, if it is one, changes the directory of what follows if the command before it in its && chain ran (see pieces()); chained: it follows an &&; piped: it follows a | (its standard input is the output of the piece before it)
+Piece = collections.namedtuple("Piece", "text top chained piped frag", defaults=(False,))   # top: a plain cd here, if it is one, changes the directory of what follows if the command before it in its && chain ran (see pieces()); chained: it follows an &&; piped: it follows a | (its standard input is the output of the piece before it); frag: a fragment of a word (see pieces())
 SEQUENCE = ("", ";")                                         # separators after which a command runs whatever came before (a newline strips to "")
 KEYWORDS_OPEN, KEYWORDS_CLOSE = ("if", "while", "until", "for", "select", "case"), ("fi", "done", "esac")
 
@@ -1432,8 +1516,15 @@ def quote_after(text, quote):
     return quote
 
 
-SHELL_CUT_HINT = re.compile(r"['\"\\`#]|\$[({\[]|[<>]\(|<<")      # what makes the cut of shell_cut differ from the plain one (passes reads it only then)
+SHELL_CUT_HINT = re.compile(r"['\"\\`#]|\$[({\[]|[<>@!+*?]\(|<<")   # what makes the cut of shell_cut differ from the plain one (passes reads it only then)
 WORD_BREAK = " \t\n;&|()<>"                                       # shell_cut: the characters after which a # starts a comment
+SCAN_WORD = re.compile(r"(?:[^\s;&|()<>'\"\\`$@!+*?]|[@!+*?](?!\())+")   # shell_scan: a plain run of word characters (a reserved word is one), up to an extended glob
+EXTGLOB_OPEN = re.compile(r"[@!+*?]\(")                           # an extended glob pattern opens: @( !( +( *( ?(
+RESERVED_LEADS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"}   # shell_scan: a command may follow these words (case among them)
+INTERPRETER_NAME = re.compile(r"(?:python|perl|ruby|php|lua|luajit|node|nodejs|deno|bun|tclsh|wish|Rscript|julia|fish|pwsh|guile|osascript)[0-9.]*")
+INTERPRETER_CODE = {"python": "c", "perl": "eE", "ruby": "e", "php": "r", "lua": "e", "luajit": "e", "node": "ep", "nodejs": "ep", "fish": "c", "Rscript": "e",
+                    "julia": "e", "pwsh": "c", "guile": "c", "osascript": "e", "tclsh": "", "wish": "", "deno": "", "bun": "e"}   # the letters whose value is the program
+INTERPRETER_LONG_CODE = {"--eval", "--print", "--command", "--expression"}        # long options whose value is the program (node --eval, pwsh --command)
 
 
 def heredoc_word(text, k):
@@ -1455,102 +1546,407 @@ def heredoc_word(text, k):
     return "".join(buf), k
 
 
-@functools.lru_cache(maxsize=256)
 def shell_cut(text):
-    """The line cut as the shell cuts it: (parts, texts). parts as SEPARATOR.split gives them (a piece, the separator after it, the next piece ...), cut only at
-    a ; | & && || or newline that no quote, backslash, substitution ($( ), <( ), >( ), a pair of backticks), ${..} or $[..] holds, and never in a comment; a
-    heredoc body is left out (it is no word of the command, and the plain cut reads it). texts: the text of every outermost substitution, wherever it stands
-    (in a double-quoted string too), found past the quotes inside it, for the line to read it the same way on its own. The plain cut (pieces) splits a word
-    at a quoted or escaped separator, so a word in front of the program could hide it (`env 'X=a;b' git push`, `git -c 'x.y=a;b' push`): this cut is a
-    reading of its own (passes), and a command refused in any reading stays refused. A quote or substitution never closed holds the rest of the line (the
-    shell runs no such line)."""
-    parts, texts, stack, heredocs = [], [], [], []           # stack: what is open at k (' " ` ( { [), a ( with the start of its text when it is a substitution
-    start, k, n = 0, 0, len(text)
-    while k < n:
+    """The line cut as the shell cuts it: (parts, texts), from shell_scan. parts as SEPARATOR.split gives them (a piece, the separator after it, the next piece
+    ...), cut only at a ; | & && || or newline that no quote, backslash, substitution ($( ), <( ), >( ), a pair of backticks), ${..}, $[..] or arithmetic
+    holds, and never in a comment; a heredoc body is left out (it is no word of the command, and the plain cut reads it), in a substitution too. texts: the
+    text of every outermost substitution, wherever it stands (in a double-quoted string too), found past the quotes inside it, for the line to read it the
+    same way on its own. The plain cut (pieces) splits a word at a quoted or escaped separator, so a word in front of the program could hide it
+    (`env 'X=a;b' git push`, `git -c 'x.y=a;b' push`): this cut is a reading of its own (passes), and a command refused in any reading stays refused. Where
+    the cut cannot be the shell's (shell_unread), the line is refused."""
+    return shell_scan(text)[:2]
+
+
+def shell_unread(text):
+    """The shell construct of text that shell_scan does not model, said in a few words, or None: the line is refused for it (decide_call), wherever it stands."""
+    return shell_scan(text)[2]
+
+
+@functools.lru_cache(maxsize=256)
+def shell_scan(text, depth=0, subst=False):
+    """(parts, texts, why) of a command line read as bash reads it: parts and texts as shell_cut gives them, and why the first construct the scan does not
+    model, or None. The guard does not model every construct of bash: it reads the ones its cut needs (quotes, $'..' and $"..", backslashes, $( ), <( ),
+    >( ), backticks, ${..}, $[..], $(( )), (( )), comments, heredocs and here-strings, an extended glob @( ) !( ) +( ) *( ) ?( ) as one part of its word, a
+    | in it too) and names the others, so that a line that holds one is refused instead of being read otherwise than bash reads it. why names: arithmetic,
+    (( )) $(( )) or $[..], that holds << or >>; a case or a # comment inside a substitution (subst: text is the text of a pair of backticks); a quote, a
+    substitution, a ${..} or an arithmetic expansion still open at the end; a quote inside ${..} in a double-quoted string; an escaped < or > right before
+    | or &; and a heredoc or here-string whose text an interpreter reads as its program, or a shell when the text holds what the plain cut reads otherwise
+    than the shell (SHELL_CUT_HINT: a quote, a backslash, a comment, a substitution), directly or through a pipe (heredoc_program). The body of a heredoc
+    is data: it is left out of the cut, and only the substitutions of a body whose delimiter is not quoted are read (as bash expands them). One pass over
+    the text; the text of a pair of backticks is scanned on its own (depth: how deep, MAX_NESTED at most)."""
+    if depth > MAX_NESTED:
+        raise TooNested()
+    n, texts, whys, level = len(text), [], [], [0]               # level: how many substitutions of this text are open (only the outermost text is kept)
+
+    def fail(why):
+        if not whys:
+            whys.append(why)
+
+    def tock(k):
         if not k % 4096:
             tick()
-        c = text[k]
-        top = stack[-1][0] if stack else ""
-        if top == "'":
+
+    def single(k):                                               # k past an opening ': the index past its closing one
+        end = text.find("'", k)
+        if end < 0:
+            fail("a quote left open")
+            return n
+        return end + 1
+
+    def ansi(k):                                                 # k past an opening $': the index past its closing ' (a backslash escapes the next character)
+        while k < n and text[k] != "'":
+            k += 2 if text[k] == "\\" else 1
+        if k >= n:
+            fail("a quote left open")
+            return n
+        return k + 1
+
+    def dquoted(k, stop=None):                                   # k past an opening ": the index past its closing one; with stop, a heredoc body up to stop
+        limit = n if stop is None else stop
+        while k < limit:
+            tock(k)
+            c = text[k]
+            if c == "\\":
+                k += 2
+            elif c == '"' and stop is None:
+                return k + 1
+            elif c == "`":
+                k = backticks(k + 1)
+            elif c == "$":
+                k = dollar(k, True)
+            else:
+                k += 1
+        if stop is None:
+            fail("a quote left open")
+        return k
+
+    def backticks(k):                                            # k past an opening `: the index past its closing one; the text between is scanned on its own
+        j = k
+        while j < n and text[j] != "`":
+            j += 2 if text[j] == "\\" else 1
+        if j >= n:
+            fail("a backtick substitution left open")
+            return n
+        inner = unescape_backticks(text[k:j])
+        if not level[0]:
+            texts.append(inner)
+        why = shell_scan(inner, depth + 1, True)[2]
+        if why:
+            fail(why)
+        return j + 1
+
+    def arithmetic(k, close):                                    # k past $(( (( or $[: the index past the closing )) or ]
+        start, paren = k, 0
+        while k < n:
+            tock(k)
+            c = text[k]
+            if c == "\\":
+                k += 2
+                continue
             if c == "'":
-                stack.pop()
-            k += 1
-            continue
-        if c == "\\":
-            k += 2
-            continue
-        if top == '"' and c not in '"`$':
-            k += 1
-            continue
-        if c in "'\"" and (top != '"' or c == '"'):
-            if top == c:
-                stack.pop()
-            else:
-                stack.append((c, None))
-            k += 1
-            continue
-        if c == "`":
-            if top == "`":
-                s = stack.pop()[1]
-                if not any(x[1] is not None for x in stack):
-                    texts.append(unescape_backticks(text[s:k]))
-            else:
-                stack.append(("`", k + 1))
-            k += 1
-            continue
-        if c in "$<>" and text[k + 1:k + 2] in ("(", "{", "[") and (c == "$" or text[k + 1] == "("):
-            o = text[k + 1]
-            stack.append(("(" if o == "(" else o, k + 2 if o == "(" else None))
-            k += 2
-            continue
-        if top == '"':
-            k += 1
-            continue
-        if top:
-            if c == "(" and top == "(":
-                stack.append(("(", None))
-            elif (c, top) in ((")", "("), ("}", "{"), ("]", "[")):
-                s = stack.pop()[1]
-                if s is not None and not any(x[1] is not None for x in stack):
-                    texts.append(text[s:k])
-            k += 1
-            continue
-        if c == "#" and (k == 0 or text[k - 1] in WORD_BREAK):
-            end = text.find("\n", k)
-            k = n if end < 0 else end
-            continue
-        if c == "<" and text.startswith("<<", k) and not text.startswith("<<<", k):
-            j = k + 2 + (text[k + 2:k + 3] == "-")
-            while j < n and text[j] in " \t":
-                j += 1
-            word, end = heredoc_word(text, j)
-            if word:
-                heredocs.append((word, text[k + 2:k + 3] == "-"))
-            k = max(end, k + 2)
-            continue
-        sep = ""
-        if text.startswith(("&&", "||"), k):
-            sep = text[k:k + 2]
-        elif c in ";\n" or (c == "|" and text[k - 1:k] != ">") or (c == "&" and text[k - 1:k] not in ("<", ">") and text[k + 1:k + 2] not in (">", "&")):
-            sep = c
-        if not sep:
-            k += 1
-            continue
-        parts += [text[start:k], sep]
-        k += len(sep)
-        if sep == "\n" and heredocs:                         # the bodies of the heredocs of the line just ended: each up to its delimiter line
-            for word, tabs in heredocs:
-                while k < n:
-                    end = text.find("\n", k)
-                    end = n if end < 0 else end
-                    line = text[k:end]
-                    k = min(end + 1, n)
-                    if (line.lstrip("\t") if tabs else line) == word:
+                k = single(k + 1)
+                continue
+            if c == '"':
+                k = dquoted(k + 1)
+                continue
+            if c == "`":
+                k = backticks(k + 1)
+                continue
+            if c == "$" and text[k + 1:k + 2] in ("(", "{", "["):
+                k = dollar(k, False)
+                continue
+            if close == "]":
+                if c == "[":
+                    paren += 1
+                elif c == "]":
+                    if not paren:
                         break
-            heredocs = []
-        start = k
-    parts.append(text[start:])
-    return tuple(parts), tuple(texts)
+                    paren -= 1
+            elif c == "(":
+                paren += 1
+            elif c == ")":
+                if not paren:
+                    if text[k + 1:k + 2] != ")":
+                        fail("an arithmetic expansion the guard cannot read")
+                    break
+                paren -= 1
+            k += 1
+        else:
+            fail("an arithmetic expansion left open")
+            return n
+        body = text[start:k]
+        if "<<" in body or ">>" in body:
+            fail("arithmetic with << or >> in it")
+        return k + len(close)
+
+    def parameter(k, quoted):                                    # k past ${: the index past its closing }
+        brace = 0
+        while k < n:
+            tock(k)
+            c = text[k]
+            if c == "\\":
+                k += 2
+            elif c in "'\"":
+                if quoted:
+                    fail("a quote inside ${...} in a double-quoted string")
+                k = single(k + 1) if c == "'" else dquoted(k + 1)
+            elif c == "`":
+                k = backticks(k + 1)
+            elif c == "$":
+                k = dollar(k, quoted)
+            elif c == "{":
+                brace, k = brace + 1, k + 1
+            elif c == "}":
+                if not brace:
+                    return k + 1
+                brace, k = brace - 1, k + 1
+            else:
+                k += 1
+        fail("a ${...} left open")
+        return n
+
+    def dollar(k, quoted):                                       # text[k] is $: the index past what it starts
+        nxt = text[k + 1:k + 2]
+        if text.startswith("$((", k):
+            return arithmetic(k + 3, "))")
+        if nxt == "(":
+            return substitution(k + 2)
+        if nxt == "{":
+            return parameter(k + 2, quoted)
+        if nxt == "[":
+            return arithmetic(k + 2, "]")
+        if nxt == "'" and not quoted:
+            return ansi(k + 2)
+        if nxt == '"' and not quoted:
+            return dquoted(k + 2)
+        return k + 1
+
+    def substitution(k):                                         # k past $( <( or >(: the index past its closing ), its text scanned as commands
+        outer = not level[0]
+        level[0] += 1
+        end = commands(k, True)[0]
+        level[0] -= 1
+        if outer and text[end - 1:end] == ")" and not (end == n and whys):
+            texts.append(text[k:end - 1])                        # (one left open is refused, and not read again)
+        return end
+
+    def bodies(k, pending, inside, plain):                       # k at the start of the line after a heredoc's line: the index past the bodies
+        for word, tabs, quoted, at in pending:
+            start, stop = k, None
+            while k < n:
+                tock(k)
+                end = text.find("\n", k)
+                end = n if end < 0 else end
+                line = text[k:end]
+                bare = line.lstrip("\t") if tabs else line
+                if bare == word:
+                    stop, k = k, min(end + 1, n)
+                    break
+                if inside and bare.startswith(word) and bare[len(word):].lstrip(" \t").startswith(")"):
+                    stop, k = k, k + len(line) - len(bare) + len(word)   # $(cat <<E ... E): bash ends the body with the substitution
+                    break
+                k = end + 1 if end < n else n
+            if stop is None:
+                stop = k = n
+            if SHELL_CUT_HINT.search(text, start, stop):
+                plain[at] = False                                # a body the plain cut would read otherwise than a shell
+            if not quoted:
+                dquoted(start, stop)                             # a body whose delimiter is not quoted: its substitutions run
+        return k
+
+    def commands(k, inside):                                     # (the index past the commands from k, their parts); inside: in $( ) <( ) >( ), up to the ) that closes it
+        parts, docs, pending = [], {}, []                        # docs: the pieces with a heredoc or here-string, and whether all of their texts are plain
+        start, paren, at_word, lead = k, 0, True, True           # at_word: a word starts here; lead: a command may start here
+        sub = inside or subst
+        while k < n:
+            tock(k)
+            c = text[k]
+            if c == ")" and inside and not paren:
+                parts.append(text[start:k])
+                heredoc_program(parts, docs)
+                return k + 1, parts
+            if c in " \t":
+                at_word, k = True, k + 1
+                continue
+            if c == "\\":
+                if text[k + 1:k + 2] in ("<", ">") and text[k + 2:k + 3] in ("|", "&"):
+                    fail("an escaped %s right before %s" % (text[k + 1], text[k + 2]))
+                at_word = at_word and text[k + 1:k + 2] == "\n"
+                k += 2
+                continue
+            if c == "#" and at_word:
+                if sub:
+                    fail("a # comment inside a command substitution")
+                end = text.find("\n", k)
+                k = n if end < 0 else end
+                continue
+            if c == "'":
+                at_word, lead, k = False, False, single(k + 1)
+                continue
+            if c == '"':
+                at_word, lead, k = False, False, dquoted(k + 1)
+                continue
+            if c == "`":
+                at_word, lead, k = False, False, backticks(k + 1)
+                continue
+            if c == "$":
+                at_word, lead, k = False, False, dollar(k, False)
+                continue
+            if c in "<>" and text[k + 1:k + 2] == "(":
+                at_word, lead, k = False, False, substitution(k + 2)
+                continue
+            if EXTGLOB_OPEN.match(text, k):
+                end = extglob(k + 2)
+                if end is not None:                              # @(a|b): one part of the word, its | no separator
+                    at_word, lead, k = False, False, end
+                    continue
+            if c == "(" and at_word and text[k + 1:k + 2] == "(":
+                at_word, lead, k = False, False, arithmetic(k + 2, "))")
+                continue
+            if c == "(":
+                paren, at_word, lead, k = paren + 1, True, True, k + 1
+                continue
+            if c == ")":
+                paren, at_word, k = max(0, paren - 1), True, k + 1
+                continue
+            if text.startswith("<<<", k):
+                j = k + 3
+                while j < n and text[j] in " \t":
+                    j += 1
+                value = heredoc_word(text, j)[0]             # the text the here-string gives, its quotes taken off
+                at = len(parts) // 2
+                docs[at] = docs.get(at, True) and not SHELL_CUT_HINT.search(value)
+                at_word, k = True, k + 3
+                continue
+            if text.startswith("<<", k):
+                j = k + 2 + (text[k + 2:k + 3] == "-")
+                while j < n and text[j] in " \t":
+                    j += 1
+                word, end = heredoc_word(text, j)
+                if word:
+                    at = len(parts) // 2
+                    pending.append((word, text[k + 2:k + 3] == "-", not re.search(r"['\"\\]", text[j:end]), at))
+                    docs[at] = docs.get(at, True)
+                at_word, k = False, max(end, k + 2)
+                continue
+            sep = ""
+            if text.startswith(("&&", "||"), k):
+                sep = text[k:k + 2]
+            elif c in ";\n" or (c == "|" and text[k - 1:k] != ">") or (c == "&" and text[k - 1:k] not in ("<", ">") and text[k + 1:k + 2] not in (">", "&")):
+                sep = c
+            if sep:
+                parts += [text[start:k], sep]
+                k += len(sep)
+                if sep == "\n" and pending:                      # the bodies of the heredocs of the line just ended: each up to its delimiter line
+                    k = bodies(k, pending, inside, docs)
+                    pending = []
+                start, at_word, lead = k, True, True
+                continue
+            if c in "<>&|;":
+                at_word, k = True, k + 1
+                continue
+            m = SCAN_WORD.match(text, k)
+            word = m.group(0) if m and at_word else ""
+            if word == "case" and lead and sub and text[k + 4:k + 5] in ("", " ", "\t", "\n", ";"):
+                fail("a case inside a command substitution")
+            if at_word:
+                lead = lead and (word in RESERVED_LEADS or assignment(word))
+            at_word = False
+            k = m.end() if m else k + 1
+        parts.append(text[start:])
+        if inside:
+            fail("a command substitution left open")
+        heredoc_program(parts, docs)
+        return n, parts
+
+    def extglob(k):                                              # k past @( !( ... : the index past its ), or None when there is none on the line
+        paren, j = 0, k
+        while j < n and text[j] != "\n":
+            c = text[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c in "'\"":
+                j = single(j + 1) if c == "'" else dquoted(j + 1)
+                continue
+            if c == "(":
+                paren += 1
+            elif c == ")":
+                if not paren:
+                    return j + 1
+                paren -= 1
+            j += 1
+        return None
+
+    def heredoc_program(parts, docs):                            # a heredoc or here-string of a piece that a shell or an interpreter of its pipeline reads as its program
+        pieces_, seps = parts[0::2], parts[1::2]
+        for j in sorted(docs):
+            m = j
+            while m < len(pieces_):
+                what = program_from_input(pieces_[m])
+                if what and (not docs[j] or what not in SHELLS and what not in SOURCES):
+                    fail("a heredoc or here-string that %s reads as its program" % what if what not in SHELLS and what not in SOURCES else
+                         "a heredoc or here-string with a quote, a backslash, a comment or a substitution in it that %s reads as its program" % what)
+                    return
+                if m < len(seps) and (seps[m] == "|" or seps[m] == "&" and not pieces_[m].strip() and m and seps[m - 1] == "|"):
+                    m += 1
+                else:
+                    break
+
+    _, parts = commands(0, False)
+    return tuple(parts), tuple(texts), (whys[0] if whys else None)
+
+
+def program_from_input(piece):
+    """The program of a command (one piece of a cut) that reads its program from its standard input, or from the words xargs brings, or None: a shell
+    with no -c string and no file (shell_source: sh, bash -s, sh - ...), and an interpreter (INTERPRETER_NAME) with no program option (python -c, perl -e,
+    node -e ...) and no script file, or a program option with no value written after it behind xargs."""
+    toks, i = parsed(piece)
+    if i >= len(toks):
+        return None
+    prog, rest, pre = os.path.basename(toks[i]), toks[i + 1:], toks[:i]
+    if prog in SHELLS or prog in SOURCES:
+        src = shell_source(prog, rest, pre)
+        return prog if src == "stdin" or isinstance(src, tuple) and src[0] == "either" and src[2] else None
+    if not INTERPRETER_NAME.fullmatch(prog):
+        return None
+    how, _ = interpreter_program(prog, without_redirections(rest))
+    via_xargs = any(os.path.basename(t) == "xargs" for t in pre)
+    return prog if how in ("stdin", "none") or (how == "open" and via_xargs) else None
+
+
+def interpreter_program(prog, words):
+    """(how, text): where an interpreter (INTERPRETER_NAME) PROG with the words after it takes its program from. ("code", TEXT): a program option's value
+    (python -c TEXT, perl -e, node --eval=TEXT ...); ("open", None): a program option with no value written after it (the next word, one xargs brings, is
+    the program); ("stdin", None): `-`, or `--` and nothing after it; ("script", WORD): a script file; ("none", None): no program option and no script (the
+    program is the standard input, or the words xargs appends: -c CODE among them)."""
+    lang = re.match(r"[A-Za-z]+", prog).group(0)
+    code, takes = INTERPRETER_CODE.get(lang, ""), PROGRAM_OPTS.get(lang, ("", ""))[0]
+    k = 0
+    while k < len(words):
+        t = words[k]
+        if t == "-":
+            return "stdin", None
+        if t == "--":
+            return ("script", words[k + 1]) if k + 1 < len(words) else ("stdin", None)
+        if t.startswith("--"):
+            name, eq, val = t.partition("=")
+            if name in INTERPRETER_LONG_CODE:
+                return ("code", val) if eq else ("code", words[k + 1]) if k + 1 < len(words) else ("open", None)
+            k += 1
+            continue
+        if t.startswith("-") and len(t) > 1:
+            for j, c in enumerate(t[1:], 1):
+                if c in code:
+                    return ("code", t[j + 1:]) if t[j + 1:] else ("code", words[k + 1]) if k + 1 < len(words) else ("open", None)
+                if c in takes:
+                    if not t[j + 1:]:
+                        k += 1
+                    break
+            k += 1
+            continue
+        return "script", t                                       # the script file: the input is its data
+    return "none", None
 
 
 def pieces(text, whole=False, top=True, cut=False):
@@ -1559,7 +1955,8 @@ def pieces(text, whole=False, top=True, cut=False):
     (whole). top is False for a piece a cd in which may not change the directory of what follows: one that comes after || | or & (not after &&: see
     walk), or before a | or & (a pipeline and a background job run in a subshell), one inside ( ), a substitution, if/while/for/case, braces or a function, one after a quote that
     is still open, a here-document or a comment, or one cut off from the rest of its command by a substitution (`cd $(x)/y`). cut: the line is cut as the shell
-    cuts it (shell_cut) instead, with the substitutions whole."""
+    cuts it (shell_cut) instead, with the substitutions whole. frag is True for a piece that starts or ends inside a quote or next to an escaped separator
+    (piece_end): the plain cut made it out of a word, and the shell never runs it as a command of its own (fragments)."""
     body, marks = (text, []) if whole or cut else subst_cut(text)
     parts = shell_cut(text)[0] if cut else (NOCLOBBER_SEPARATOR if ">|" in text else SEPARATOR).split(body)
     ends, pos = [], 0                                        # where each part ends, to find the separator a substitution's `;` is in
@@ -1572,6 +1969,7 @@ def pieces(text, whole=False, top=True, cut=False):
             j += 2
         counted.setdefault(j, [0, 0])[0 if kind > 0 else 1] += 1
     out, depth, quote, heredoc, comment, piped = [], 0, "", False, False, False
+    held = ("", False)                                       # what piece_end says of the piece before: the quote open after it, whether it ends in an escaped separator
     for k in range(0, len(parts), 2):
         tick()
         piece = parts[k]
@@ -1584,9 +1982,11 @@ def pieces(text, whole=False, top=True, cut=False):
         depth = max(0, depth + opens - closes)
         top_level = (top and depth == 0 and not quote and not heredoc and not comment and before.strip() in SEQUENCE + ("&&",) and after.strip() not in ("|", "&")
                      and not ahead and not opens and not closes)
+        ends = piece_end(piece, held[0])
         if piece.strip():
-            out.append(Piece(piece.strip(), top_level, before.strip() == "&&", piped))
+            out.append(Piece(piece.strip(), top_level, before.strip() == "&&", piped, bool(held[0] or held[1] or ends[0] or ends[1])))
             piped = False
+        held = ends
         words = piece.split()
         first = words[0] if words else ""
         depth = max(0, depth + piece.count("(") - piece.count(")") + (first in KEYWORDS_OPEN) - (first in KEYWORDS_CLOSE) + words.count("{") - words.count("}"))
@@ -1597,6 +1997,18 @@ def pieces(text, whole=False, top=True, cut=False):
 
 
 FIND_EXEC = re.compile(r"-(?:exec|execdir|ok|okdir)\s")
+
+
+@functools.lru_cache(maxsize=64)
+def fragments(command):
+    """The texts that every cut of the command (passes) has only as fragments of a word (Piece.frag): `jq '.[] | {name,id}' f` is cut into `jq '.[]` and
+    `{name,id}' f`, pieces the shell never runs as commands. A check that reads a word as the shell would expand it (brace_words) skips them: the cut as
+    the shell cuts it has the whole command (shell_cut). A text that any cut has whole is no fragment."""
+    frag, whole = set(), set()
+    for _, ps in passes(command):
+        for p in ps:
+            (frag if p.frag else whole).add(p.text)
+    return frozenset(frag - whole)
 
 
 def find_commands(text):
@@ -4149,14 +4561,17 @@ def review_refusal(call, depth=0):
 
 def handed_texts(command, seg, toks, i):
     """The command lines a segment hands a shell, as texts to read again: the string of sh -c and eval (shell_string), and each readable string handed_strings
-    finds, with the values the line gives its variables put in. A string a substitution builds is not here: bash_skill_refusal refuses it."""
+    finds, with the values the line gives its variables put in. A string a substitution builds is not here: bash_skill_refusal refuses it. Each is read as
+    the other paths read it (as_programs): with its quotes dropped, and with them kept, as the inner shell cuts it (`sh -c "env 'X=a;b' touch F"` writes F
+    in the directory, which the reading without quotes cut off as `b touch F`)."""
     out = []
-    inner = shell_string(os.path.basename(toks[i]), toks[i + 1:]) if i < len(toks) else None
-    if inner is not None:
-        out += with_assigned(inner, line_assignments(command))
+    raw = shell_string(os.path.basename(toks[i]), toks[i + 1:], raw=True) if i < len(toks) else None
+    if raw is not None:
+        out += with_assigned(as_program(raw), line_assignments(command))
+        out += [p for t in with_assigned(raw, line_assignments(command)) for p in as_programs(t)[1:]]
     for text, readable, _ in handed_strings(seg) + program_strings(command, seg):
         if readable:
-            out += [as_program(t) for t in with_assigned(text, line_assignments(command))]
+            out += [p for t in with_assigned(text, line_assignments(command)) for p in as_programs(t)]
     return list(dict.fromkeys(out))
 
 
@@ -5593,7 +6008,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
         return "qargi project set with a command substitution in its arguments takes a path the guard cannot read, which could be a models answer, and is not available to an agent"
     if word_then_subst(AUDIT_SUBST, joined):
         return "qargi skill accept (packs_audit.py with a command substitution in its arguments could be `store`) changes a skill and is not available to an agent"
-    seen, unread_text = set(), None                      # the (text, directory) pairs judged; the refusal of a program text the guard cannot read (program_strings),
+    seen, unread_text, frags = set(), None, fragments(command)     # the (text, directory) pairs judged; the refusal of a program text the guard cannot read (program_strings),
                                                          # given when nothing else in the line is refused (a lead verb the line holds is the better reason)
     assigned = join_assignments(outer, line_assignments(command))     # the variables the line sets (and the line that handed it this text)
     for n, ps, seg, dirs in walk(command, here, assigned):
@@ -5622,7 +6037,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     return why
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
                 why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
-                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i)) if verbs else None
+                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i), braces=seg not in frags) if verbs else None
                 if why:
                     return why
                 inner = shell_string(prog, rest) if depth < 3 else None
@@ -6181,6 +6596,25 @@ def as_programs(text):
     cut as the shell cuts it, passes, then keeps a quoted separator in its word: `sh -c "env 'X=a;b' git push"`)."""
     plain, kept = as_program(text), text.replace("\\$", "$").replace("\\`", "`")
     return [plain] if kept == plain else [plain, kept]
+
+
+def handed_unread(command, depth=0):
+    """The first construct that the guard does not model (shell_unread) in a command line that a command of the line hands a shell (sh -c STRING, eval, the
+    strings handed_strings and program_strings find), with its quotes kept, three shells deep; or None. Only the commands of the cut as the shell cuts it
+    (shell_passes) are asked: the plain cut also makes pieces out of words, whose strings no shell is handed."""
+    if depth >= 3:
+        return None
+    for _, ps in shell_passes(command, "main", 0):
+        for p in ps:
+            toks, i = parsed(p.text)
+            inner = shell_string(os.path.basename(toks[i]), toks[i + 1:], raw=True) if i < len(toks) else None
+            texts = ([inner] if inner is not None else []) + [t for t, readable, _ in handed_strings(p.text) + program_strings(command, p.text) if readable]
+            for text in texts:
+                kept = as_programs(text)[-1]
+                why = shell_unread(kept) or handed_unread(kept, depth + 1)
+                if why:
+                    return why
+    return None
 
 
 # --- the program text an interpreter is handed on its command line (perl -e, ruby -e, python -c, awk PROGRAM, sed SCRIPT)
@@ -7198,7 +7632,7 @@ STDIN_NAMES = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}   # the names 
 SHELL_VALUE_OPTS = re.compile(r"^(?:[-+][A-Za-z]*[oO]|--rcfile|--init-file)$")   # shell options that take the next word (-o pipefail, -euo pipefail, -O extglob, --rcfile F)
 SHELL_STDIN_OPT = re.compile(r"^-[A-Za-z]*s[A-Za-z]*$")      # -s: the program is read from the standard input, the words are its arguments
 STDIN_REDIR = re.compile(r"^0?(<<<|<<-?|<>|<&|<)(.*)$", re.S)   # a redirection of the standard input: here-string, heredoc, file, descriptor
-XARGS_REPLACE = re.compile(r"^(?:-I|-i|--replace)")          # xargs puts its input into the words of the command (sh -c '{}')
+XARGS_REPLACE = re.compile(r"^(?:-I|-i|--r(?:e(?:p(?:l(?:a(?:ce?)?)?)?)?)?(?:=|$))")   # xargs puts its input into the words of the command (sh -c '{}'); --r is already --replace
 PRINTERS = {"echo", "printf"}                                # print the words they are given: the line shows what they write
 PASSERS = {"cat", "tee"}                                     # hand their standard input on (cat with no file, tee always)
 PRINTF_CONV = re.compile(r"%(?:%|[-+ 0#']*(\*|\d+)?(?:\.(\*|\d*))?([a-zA-Z]))")
@@ -7487,7 +7921,7 @@ def xargs_replacements(toks, i):
                 j = 2 + re.search(r"[IJi]", t[2:]).start()
                 unread = True
                 reps.append(t[j + 1:] or ("{}" if t[j] == "i" else value))
-            elif len(name) > 3 and name.startswith("--r") and "--replace".startswith(name):
+            elif len(name) > 2 and name.startswith("--r") and "--replace".startswith(name):     # --r is already --replace: no other long option of xargs starts with r
                 unread = True
                 reps.append(t.split("=", 1)[1] if "=" in t else "{}")
     return reps, unread
@@ -7521,6 +7955,21 @@ def xargs_program_refusal(toks, i):
     reps, _ = xargs_replacements(toks, i)
     if reps is None:
         return None
+    if i < len(toks) and os.path.basename(toks[i]) in SHELLS and not any(SHELL_C.match(t) for t in toks[i + 1:]) and \
+            not isinstance(shell_source(os.path.basename(toks[i]), toks[i + 1:], toks[:i]), tuple):
+        # no -c string and no script written: xargs hands the shell the input as its words, so the input may be -c and a command line
+        return ("a shell behind xargs with no -c string and no script written out (%s) takes its options and its command line from the input "
+                "(`echo -c 'git push' | xargs sh`), which could be git push or a lead's verb, and is not available to an agent; write the command out"
+                % " ".join(toks[i:i + 2]))
+    if i < len(toks) and INTERPRETER_NAME.fullmatch(os.path.basename(toks[i])):
+        how, text = interpreter_program(os.path.basename(toks[i]), without_redirections(toks[i + 1:]))
+        if how in ("none", "open") or (how == "code" and any(r in text for r in reps)) or (how == "script" and any(text.startswith(r) for r in reps)):
+            # xargs appends its input after the words, or puts it in place of the replacement string: the program option and its text (-c CODE, also as
+            # the first word: -cCODE), or the text alone, come from the input. A script whose name only ends in the input (./{}, tests/{}) stays a file.
+            return ("an interpreter behind xargs (%s) with no program written out, or with a replacement string in its program or at the start of its script's "
+                    "name, takes its program from the input, which could run git push or a lead's verb, and is not available to an agent; write the program to "
+                    "a file with your file tool and run that file, or write the script's name with a directory before the replacement (./{})"
+                    % " ".join(toks[i:i + 3]))
     xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs" and not assignment(toks[k])]
     own = {k for x in xs for o in xargs_options(toks, x, min(i, len(toks)))[0] for k in o if k is not None}
     if i >= len(toks):
@@ -7531,12 +7980,27 @@ def xargs_program_refusal(toks, i):
             return ("xargs with a wrapper after it and no program written out (%s) runs the program its input names, which could be git push or a lead's verb, "
                     "and is not available to an agent; write the program out on the line" % " ".join(toks[xs[0]:]))
         return None
-    words = [toks[k] for k in range(xs[0] + 1, i + 1) if k not in own and k not in xs]
+    words = [toks[k] for k in range(xs[0] + 1, i + 1) if k not in own and k not in xs and not env_value(toks, xs[0], k, i, reps)]
     hit = next((w for w in words for r in reps if r and r in w), None)
     if hit is not None:
         return ("xargs with its replacement string in the program word or in a word in front of it (%s) takes the program from its input, which could be git "
                 "push or a lead's verb, and is not available to an agent; write the program out on the line" % hit)
     return None
+
+
+def env_value(toks, x, k, i, reps):
+    """True when toks[k] is an assignment NAME=VALUE that an env between xargs (at x) and the word reads, with every replacement string in the VALUE only:
+    the word stays an assignment to that one name whatever the input puts in it (`xargs -I{} env X={} make test`), as `env X="$Y" make test` does. A name
+    that decides what runs (RESTRICTED_ENV, RESTRICTED_ENV_PREFIX, STRING_ENV, SOURCED_ENV: PATH, LD_PRELOAD, GIT_SSH_COMMAND, PAGER ...), a replacement
+    string the guard cannot read, and a program (toks[i]) that may run a variable's value as code (a shell, source, eval, an interpreter) stay refused."""
+    m = ASSIGNMENT.match(toks[k])
+    if not m or "" in reps or any(r in m.group(0) for r in reps) or not any(os.path.basename(toks[j]) == "env" for j in range(x + 1, k)):
+        return False
+    prog = os.path.basename(toks[i]) if i < len(toks) else ""
+    if prog in SHELLS or prog in SOURCES or prog == "eval" or INTERPRETER_NAME.fullmatch(prog):
+        return False
+    name = m.group(1)
+    return not (name in RESTRICTED_ENV or name.startswith(RESTRICTED_ENV_PREFIX) or name in STRING_ENV or name in SOURCED_ENV)
 
 
 def fed_refusal(prog, why):
@@ -7830,19 +8294,19 @@ def xargs_replace_of(toks, i):
     return reps[0]
 
 
-def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None):
+def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None, braces=True):
     """The reason a qargi command (or the script behind it, run directly) is a verb that changes a skill, or None. via_xargs: xargs
     stands before the program, so its arguments come from standard input, where --write could be. here: the directory the command runs
     in, and exe: the word that names the program, for the scripts that are only the tool's own (OWN_ONLY). The words are read twice: as they are
     (a quoted '>' that reads as a redirection is an argument) and without the redirections (the shell takes them out, so a redirection written after
-    the program or the area word hides no verb); the command is refused when either reading is a refused one."""
-    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops, xargs_rep)
+    the program or the area word hides no verb); the command is refused when either reading is a refused one. braces: as program_blocked takes it."""
+    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops, xargs_rep, braces)
     if not why and any(is_redirection(t) and not quoted_string(t) for t in rest):
-        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops, xargs_rep)
+        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops, xargs_rep, braces)
     return coded(why, "member-lead-verb") if why else None
 
 
-def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=True, xargs_rep=None):
+def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=True, xargs_rep=None, braces=True):
     """skill_verb for one reading of the words: strip True reads the words that name the area and the verb without the redirections and their targets. quoted_ops
     False says no operator of the segment is quoted or escaped (quoted_operator), so the options that open a verb to outside hosts or to the archive (--online,
     --archive-unmanaged, a word the guard cannot read) are looked for in the words the script receives, without the redirections and their files. xargs_rep: the
@@ -7858,7 +8322,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if prog not in SCRIPTS and at is None:               # also a script a shell runs, or sources into itself (`. install.sh` runs it as `sh install.sh` does)
         for k in scripts_of(prog, cut):                  # past the interpreter's options and their values (python3 -X dev, bash -o errexit); each word that may be it
             tick()
-            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip, quoted_ops, xargs_rep)
+            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip, quoted_ops, xargs_rep, braces)
             if why:
                 return why
         return None
@@ -8093,7 +8557,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
                          "report in your task output that the upstream line needs looking at"
                          % (verb or "(no verb)", "fetches into the lead's repository, which changes the remote-tracking refs that qargi local verify compares" if verb == "status"
                             else "fast-forwards the branch that carries the upstream line (and journals the move), from a plan and a token,"))
-    if brace_words(words[:2]):
+    if braces and brace_words(words[:2]):
         return ("qargi %s %s: an area or a verb that a brace expression builds stands for several words (it could be any of the lead's verbs) and is not available "
                 "to an agent; write the words out" % (area, verb))
     if (name == "qargi" and builds_word(area)) or (area in BUILT_VERB_AREAS and builds_word(verb)):
@@ -8988,7 +9452,15 @@ def decide_call(call):
         return framed(why, "qargi guard: %s." % why)
     if why:
         return framed(why, "qargi guard: %s. A review reads the work and writes its report to OUT." % why)
+    why = (shell_unread(call.command) or handed_unread(call.command)) if call.kind == "shell" else None
+    if why:
+        return UNREAD_MESSAGE % why
     return None
+
+
+UNREAD_MESSAGE = ("qargi guard: the guard cannot read this shell construct (%s), at the top of the line, in a substitution or in a command line handed to a "
+                  "shell, so the command is not available to an agent; write the command plainly: a script in a file written with your file tool and run as "
+                  "`bash FILE`, text in plain quotes.")
 
 
 def decide(hook):
