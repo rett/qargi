@@ -62,7 +62,8 @@ concurrency:
 # The smoke job runs the fast tier alone, one step after the other at the slow limit as a ceiling: the fast tier's budgets add up to
 # 1555 s, 1.5 x 1555 s + 600 s of setup = 2932.5 s = 48.88 min, and the job has 60 min. The carry job reads the list of runs and reads
 # the git history, a few seconds each, and has 5 min.
-# Member sandbox: 1.5 x 76 s (fake, the only budget recorded so far) + 600 s = 714 s = 11.9 min, rounded up to 15 min.
+# Member sandbox runs the sandbox, box, escape corpus and local run fake steps in sequence.
+# 1.5 x (9 + 17 + 4 + 76) s + 600 s = 759 s = 12.65 min, rounded up to 15 min.
 # tests/test_ci.py recomputes the limit from the manifest and fails when the limit here falls below it.
 jobs:
   # push only. First the proof step: does the merge message of this commit hold the proof line of `qargi feature finish` that
