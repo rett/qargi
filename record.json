@@ -4,19 +4,14 @@
  "goal": "Fable sign-off 3 lows L1-L6 + transfer.py hyphen filter",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "d58d54383df2ace617bc21e9ee9b73f8",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-15T03:27:20Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-15T07:06:04Z",
- "finished_at": null,
+ "finished_at": "2026-12-15T07:30:39Z",
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 7,
- "updated_at": "2026-12-15T07:06:04Z",
+ "rev": 8,
+ "updated_at": "2026-12-15T07:30:39Z",
  "feature": "lead-followups",
  "project": "qargi"
 }
