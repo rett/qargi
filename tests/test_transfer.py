@@ -521,6 +521,57 @@ class Import(Env):
         self.assertNotIn("would add or change", r.stderr)
         self.assertEqual(jd(stored)["models"]["reads_ack"], {"local": {"codex": rec}}, "dropping an acknowledgement only narrows")
 
+    def test_the_archive_cannot_add_change_or_drop_a_pinned_program(self):
+        # models.runtime_exec.local.RUNTIME is the program (and script) the owner pinned for a runtime's members: only qargi provider accept --executable
+        # stores it and --clear removes it (a plan token and an approval). It is compared whole: dropping it sends the launch back to PATH, which is wider
+        rec = {"program": "/opt/client/bin/codex", "sha256": "a" * 64, "by": "someone", "at": "2026-01-01T00:00:00Z"}
+        own = {"program": "/usr/lib/client/codex", "sha256": "b" * 64, "script": {"path": "/usr/lib/client/run.js", "sha256": "c" * 64},
+               "by": "owner", "at": "2026-02-02T00:00:00Z"}
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        doc = jd(src)
+        doc["models"] = {"provider": "claude-code", "runtime_exec": {"local": {"codex": rec}}}
+        self.write(src, json.dumps(doc))
+        a = self.export()
+        t, conf, state, fake = self.target()
+        stored = os.path.join(conf, "projects", "alpha.json")
+        base = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
+        note = "the programs the owner pinned for the members of a runtime, which only qargi provider accept NAME --surface local --executable PATH or --clear changes"
+        # a machine that stores none: the pin is left out, the rest of the answers comes in, and a note names the verb that stores it
+        self.write(stored, json.dumps(base))
+        r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        got = jd(stored)
+        self.assertEqual(got["models"], {"provider": "claude-code"})
+        self.assertIn("would add, change or remove models.runtime_exec, " + note, r.stderr)
+        self.assertEqual(got["repo"], {"path": "/x/alpha"})
+        # a machine that pins another program for the runtime, or one for another runtime, or that pins one and a second: the stored value stays
+        for held in ({"codex": own}, {"other": rec}, {"codex": rec, "other": own}):
+            self.write(stored, json.dumps(dict(base, models={"provider": "claude-code", "runtime_exec": {"local": held}})))
+            r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(jd(stored)["models"]["runtime_exec"], {"local": held}, held)
+            self.assertIn("would add, change or remove models.runtime_exec", r.stderr, held)
+        # a machine that stores the same pin: nothing to hold back, no note
+        self.write(stored, json.dumps(dict(base, models={"provider": "claude-code", "runtime_exec": {"local": {"codex": rec}}})))
+        r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("models.runtime_exec", r.stderr)
+        self.assertEqual(jd(stored)["models"]["runtime_exec"], {"local": {"codex": rec}})
+        # an archive without the pin does not remove the stored one, also where it has no models object at all
+        for n, models in enumerate(({"provider": "claude-code"}, None)):
+            doc = jd(src)
+            if models is None:
+                doc.pop("models", None)
+            else:
+                doc["models"] = models
+            self.write(src, json.dumps(doc))
+            a2 = self.export("nopin%d.tar.gz" % n)
+            self.write(stored, json.dumps(dict(base, models={"provider": "claude-code", "runtime_exec": {"local": {"codex": own}}})))
+            r = self.run_import(a2, ["config", "alpha", "2", "y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(jd(stored)["models"]["runtime_exec"], {"local": {"codex": own}}, models)
+            self.assertIn("would add, change or remove models.runtime_exec, " + note, r.stderr, models)
+
     def test_the_archive_cannot_turn_member_skills_on(self):
         # packs.member_skills is stored only by qargi packs member-skills (lib/gated_answers.py, a plan token and an approval); project set refuses it
         src = os.path.join(self.conf, "projects", "alpha.json")
