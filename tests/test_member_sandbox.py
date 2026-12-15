@@ -263,9 +263,23 @@ class Invocation(Scratch):
         self.answers(binds=[str(self.tools)])
         process = kind == "process"
         command = ["/usr/bin/true"] if process else "exit 23"
-        resolver = "/run/resolver"  # hermetic: allow tmp (mock resolver path only)
+        inside = M.gate.inside
+        realpath = os.path.realpath
+
+        def fixture_inside(child, parent):
+            # Give the hidden root its own tmpfs even when the suite runs under /dev/shm.
+            if child == str(self.root) and parent in ("/dev", "/proc"):
+                return False
+            return inside(child, parent)
+
+        def fixture_realpath(path, *args, **kwargs):
+            if path == M.POLICY["resolver"]:
+                return "/run/resolver"  # hermetic: allow tmp (mock resolver path only)
+            return realpath(path, *args, **kwargs)
+
         with (mock.patch.object(M.gate, "hidden_areas", return_value=[str(self.root)]),
-              mock.patch.dict(M.POLICY, resolver=resolver)):
+              mock.patch.object(M.gate, "inside", fixture_inside),
+              mock.patch.object(os.path, "realpath", fixture_realpath)):
             self.assertEqual(M.run(self.row, command, kind, PROCESS if process else None), 23)
         args, spec, data = json.loads((self.root / "captured").read_text())
         self.assertEqual(data.pop(str(self.registry)), json.dumps(self.row, separators=(",", ":")) + "\n")
