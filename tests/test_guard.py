@@ -6147,8 +6147,9 @@ class UnreadConstructs(HookCase):
     the cut read otherwise than bash: a heredoc body or a here-string with a quote in it run by a shell, a heredoc run by an interpreter, an escaped >
     before |, $'..', a comment after an escaped blank or a substitution, a heredoc inside a substitution (the commit idiom with an apostrophe), (( ))
     with <<, a quote in ${..} under double quotes, a case or a comment inside a substitution, an extended glob with |, a quote or a substitution left
-    open; and (GLUED) a case or a coproc anywhere in command position, a reserved word glued to a closing ), }, ]] or )), a ! glued to a grouping.
-    $'..' and an extended glob are read (as one part of their word); the others are refused."""
+    open; (GLUED) a case or a coproc anywhere in command position, a reserved word glued to a closing ), }, ]] or )), a ! glued to a grouping; and
+    (FAMILIES) a reserved word glued to ( or {, time with an option, a function definition, a for without in, select, a reserved word glued to a closing
+    fi, done or esac. $'..' and an extended glob are read (as one part of their word); the others are refused."""
     PUSH = "env 'X=a;b' git push origin HEAD"
     BYPASSES = (
         "bash <<'EOF'\n" + PUSH + "\nEOF", "cat <<'EOF' | sh\n" + PUSH + "\nEOF", "bash <<EOF\n" + PUSH + "\nEOF", "cat <<<x\n" + PUSH,
@@ -6176,7 +6177,7 @@ class UnreadConstructs(HookCase):
         "git commit -F - <<'EOF'\nit's; fine\nEOF", "echo \"$(date); ok\"", "x=$((1+2)); echo $x", "((i++)) || true", "echo ${x:-a} \"${y:-b}\" ${z:-'c d'}",
         "python3 script.py <<'EOF'\ndata\nEOF", "python3 -m json.tool <<'EOF'\n{}\nEOF", "python3 -c 'import sys; print(sys.stdin.read())' <<<'x'",
         "bash script.sh <<<'input'", "sh -c 'read x; echo $x' <<<'y'", "ls # it's", "echo a#b 'c'#d", "grep -E 'a|b' f | head", "ls @(a)",
-        "[[ -n $x ]] && echo y", "echo \"a'b\" 'c\"d'", "f() { echo \"$1\"; }; f x", "echo $( (cd /tmp && ls) )", "diff <(ls) <(ls -a)",
+        "[[ -n $x ]] && echo y", "echo \"a'b\" 'c\"d'", "echo $( (cd /tmp && ls) )", "diff <(ls) <(ls -a)",
         "echo `date` $(date)", "cat <<'A' <<'B'\na\nA\nb\nB", "echo \"$HOME\" ${#x} $# ${x#a} ${x%%b}", "echo $'a\\tb'", "printf '%s' $'x'",
         "ls @(a|b)", "rm -f !(a|b).o", "bash <<'EOF'\nls\nEOF", "sh <<<'ls -la'", "cat <<'EOF' | bash\nmake test\nEOF", "echo hi | sh -c \"echo $'x'\"",
         "if true; then echo hi; fi", "if [ -f x ]; then cat x; fi", "for f in a b; do echo $f; done", "while read l; do echo \"$l\"; done < f", "! grep -q x f",
@@ -6211,6 +6212,52 @@ class UnreadConstructs(HookCase):
             self.assertIn("cannot read this shell construct", r.stderr, text)
         for text in ("echo case coproc then do", "git log --grep case", "for x in case coproc; do echo $x; done", "rm -f !(a|b).o", "echo !(a)", "ls case.txt",
                      "[[ -f x ]] && echo y", "if (true); then ls; fi", "(true) && ls", "echo }; echo then", "for ((i=0; i<3; i++)); do echo $i; done"):
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # Whole families refused (round 4): a reserved word glued to ( or {, time with an option or --, every function definition, a for loop without in
+    # and select, a reserved word glued to a closing fi, done or esac, and case, coproc and !( after any word that opens command position. Each form
+    # ran the command inside it unrefused: the plain cut read `then(git`, `-p`, `f` or `x` for the program, or let the lead flag go false before case.
+    FAMILIES = (
+        "if true; then(%s); fi", "if(%s); then :; fi", "while(%s); do break; done", "until(%s); do :; done", "for x in a; do(%s); done",
+        "if false; then :; else(%s); fi", "if false; then :; elif(%s); then :; fi", "time(%s)", "coproc(%s)", "then{ %s; }",
+        "time -- (%s)", "time -p -- (%s)", "time -p case a in (a) %s;; esac", "time '-p' (%s)",
+        "function f { case a in (a) %s;; esac; }; f", "function f case a in (a) %s;; esac; f", "function f { %s; }; f", "! function f { %s; }; f",
+        "set -- a; for x do case a in (a) %s;; esac; done", "time -p !(%s)", "function f { !(%s); }; f",
+        "if if true; then true; fi then %s; fi", "while until true; do :; done do %s; break; done", "case a in (b) :;; esac then %s",
+        "set -- a; for x do %s; done", "set -- a; select x do %s; done", "select x in a; do %s; done",
+        "f () { %s; }; f", "f()(%s); f", "function f()(%s); f", "f ( ) { %s; }; f", "f()\n{ %s; }\nf", "x=1 f() { %s; }; f",
+        "{ case a in (a) %s;; esac; }", "( case a in (a) %s;; esac )", "time case a in (a) %s;; esac", "time coproc %s", "time !(%s)", "{ !(%s); }",
+    )
+    FAMILIES_ALLOWED = (
+        "if true; then echo hi; fi", "if [ -f x ]; then cat x; fi", "for f in a b; do echo $f; done", "for ((i=0;i<3;i++)); do echo $i; done",
+        "while read l; do echo \"$l\"; done < f", "! grep -q x f", "[[ -f x ]] && echo y", "(cd sub && make test)", "{ echo a; echo b; } > out.txt",
+        "if true; then (cd sub && ls); fi", "time make test", "time (make test)", "echo case done", "case=1", "ls !(*.txt)",
+        "jq \"if (.a) then 1 else 2 end\" f", "git commit -m \"$(cat <<'EOF'\nit's done\nEOF\n)\"", "for x; do echo $x; done", "for x\nin a; do echo $x; done",
+        "for x in; do echo; done", "echo time -p", "echo function select for", "x=(); echo ok", "declare -a a=()", "local -a arr=( )", "a+=(x)", "time { ls; }",
+        "echo done done", "/usr/bin/time -p make", "/usr/bin/time -f %e git status",
+    )
+
+    def test_whole_families_of_unread_constructs_are_refused(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.FAMILIES for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for text, why in (("if(ls); then :; fi", "reserved word glued"), ("time(ls)", "reserved word glued"), ("then{ ls; }", "reserved word glued"),
+                          ("for((i=0;i<3;i++)); do :; done", "reserved word glued"), ("time -p ls", "time with an option"), ("time -- ls", "time with an option"),
+                          ("time \"-p\" ls", "time with an option"), ("function f { ls; }", "function definition"), ("f() { ls; }", "function definition"),
+                          ("f ( ) (ls)", "function definition"), ("f() { echo \"$1\"; }; f x", "function definition"), ("for x do ls; done", "for loop without in"),
+                          ("select x in a; do ls; done", "select"), ("if true; then :; fi then ls; fi", "closing fi"), ("while :; do :; done do ls; done", "closing done"),
+                          ("case a in a) :;; esac then ls", "case"), ("time -p case a in a) ls;; esac", "time with an option"), ("{ case a in a) ls;; esac; }", "case"),
+                          ("time coproc ls", "coproc"), ("time !(ls)", "! glued"), ("for x in a; do for y in b; do :; done done", "closing done"),
+                          # bash's time keyword takes -p and -- only: `time -f %e CMD` runs a command named -f, so the guard read these as GNU time's
+                          # options; that program written out (/usr/bin/time -f ...) stays a wrapper the guard reads
+                          ("time -p make", "time with an option"), ("time -f %e git status", "time with an option"), ("time -o build/t true", "time with an option")):
+            self.assertIn(why, m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.FAMILIES_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.FAMILIES_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
 
     # A ( after the keywords a command follows opens a subshell as one at the start does; the guard stripped only the one stuck to the first word, so
@@ -7848,7 +7895,7 @@ class WrapperOptions(HookCase):
         self.verbs("nice -5 @@")
         self.verbs("time -f %e @@")
         self.verbs("xargs -n1 @@")
-        self.allowed(("nice -n 5 make test", "nice -5 make", "time -p make", "time -f %e git status", "xargs -n1 echo", "parallel -j4 echo ::: a"))
+        self.allowed(("nice -n 5 make test", "nice -5 make", "/usr/bin/time -p make", "/usr/bin/time -f %e git status", "xargs -n1 echo", "parallel -j4 echo ::: a"))
 
     def test_an_option_the_guard_does_not_know_fails_closed(self):
         """sudo -h is --help alone and --host with a value; an abbreviation (timeout --sig) and an option of no table are not known either: the program is
@@ -8011,7 +8058,7 @@ class WrapperOptions(HookCase):
             self.refused("env -u %s python3 %s/install_record.py uninstall" % (v, lib), InstallRecordScript.WHY)
             self.pushes(("exec -a %s git push" % v, "sudo -p %s git push" % v, "timeout -s %s 5 git push" % v))
         self.own_install()
-        self.allowed(("sudo -p '< ' ls", "env -u '<x' git status", "exec -a '>x' git status", "time -f '<%e' make", "xargs -I '<f' echo '<f'",
+        self.allowed(("sudo -p '< ' ls", "env -u '<x' git status", "exec -a '>x' git status", "/usr/bin/time -f '<%e' make", "xargs -I '<f' echo '<f'",
                       "timeout -s '>x' 5 git status", "sudo -p '> ' bash install.sh --user", "sudo -u 2>/dev/null root ls",
                       "timeout -k 2>/dev/null 1 5 git status"))
 
@@ -8060,7 +8107,7 @@ class WrapperOptions(HookCase):
                 self.refused(c, why)
         self.own_install()
         self.allowed(("sudo -p 2> /dev/null '<x' git status", "env -u 2> /dev/null X git log", "timeout -s 2>/dev/null KILL 60 python3 tests/test_guard.py",
-                      "sudo -u 2>/dev/null nobody ls", "time -f 2> /dev/null '%e' git status", "nice -n 2> /dev/null 5 make test",
+                      "sudo -u 2>/dev/null nobody ls", "/usr/bin/time -f 2> /dev/null '%e' git status", "nice -n 2> /dev/null 5 make test",
                       "sudo -p 2> /dev/null '<' bash install.sh --user", "sudo -p 2>/dev/null '<x' env -u 2>/dev/null '<x' git log"))
 
     def test_the_readings_of_a_segment_are_bounded(self):
@@ -9910,7 +9957,7 @@ class HandedStrings(HookCase):
         self.assertEqual(wrong, [])
         os.makedirs(os.path.join(self.clone, "build"), exist_ok=True)
         ok = ("strace -o build/trace.log true", "xvfb-run -e build/xvfb.log make test", "script -q -c 'make test' build/log.txt", "flock build/l make",
-              "time -o build/t true", "stdbuf -oL stat README.md", "valgrind --log-file=build/v.log ./a.out")
+              "/usr/bin/time -o build/t true", "stdbuf -oL stat README.md", "valgrind --log-file=build/v.log ./a.out")
         wrong = [(c, r.stderr[:120]) for c, r in self.table(ok) if r.returncode != 0]
         self.assertEqual(wrong, [])
 
