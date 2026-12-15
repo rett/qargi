@@ -7980,12 +7980,27 @@ def xargs_program_refusal(toks, i):
             return ("xargs with a wrapper after it and no program written out (%s) runs the program its input names, which could be git push or a lead's verb, "
                     "and is not available to an agent; write the program out on the line" % " ".join(toks[xs[0]:]))
         return None
-    words = [toks[k] for k in range(xs[0] + 1, i + 1) if k not in own and k not in xs]
+    words = [toks[k] for k in range(xs[0] + 1, i + 1) if k not in own and k not in xs and not env_value(toks, xs[0], k, i, reps)]
     hit = next((w for w in words for r in reps if r and r in w), None)
     if hit is not None:
         return ("xargs with its replacement string in the program word or in a word in front of it (%s) takes the program from its input, which could be git "
                 "push or a lead's verb, and is not available to an agent; write the program out on the line" % hit)
     return None
+
+
+def env_value(toks, x, k, i, reps):
+    """True when toks[k] is an assignment NAME=VALUE that an env between xargs (at x) and the word reads, with every replacement string in the VALUE only:
+    the word stays an assignment to that one name whatever the input puts in it (`xargs -I{} env X={} make test`), as `env X="$Y" make test` does. A name
+    that decides what runs (RESTRICTED_ENV, RESTRICTED_ENV_PREFIX, STRING_ENV, SOURCED_ENV: PATH, LD_PRELOAD, GIT_SSH_COMMAND, PAGER ...), a replacement
+    string the guard cannot read, and a program (toks[i]) that may run a variable's value as code (a shell, source, eval, an interpreter) stay refused."""
+    m = ASSIGNMENT.match(toks[k])
+    if not m or "" in reps or any(r in m.group(0) for r in reps) or not any(os.path.basename(toks[j]) == "env" for j in range(x + 1, k)):
+        return False
+    prog = os.path.basename(toks[i]) if i < len(toks) else ""
+    if prog in SHELLS or prog in SOURCES or prog == "eval" or INTERPRETER_NAME.fullmatch(prog):
+        return False
+    name = m.group(1)
+    return not (name in RESTRICTED_ENV or name.startswith(RESTRICTED_ENV_PREFIX) or name in STRING_ENV or name in SOURCED_ENV)
 
 
 def fed_refusal(prog, why):

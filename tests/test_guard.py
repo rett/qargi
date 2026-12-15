@@ -310,6 +310,25 @@ class Guard(HookCase):
             r = self.guard(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
+    def test_an_env_assignment_value_from_xargs_names_no_program(self):
+        """A replacement string in the value of an assignment env reads behind xargs (`xargs -I{} env X={} make test`) leaves the word an assignment to
+        that one name, as `env X="$Y" make test` is: no program comes from it. The name built from the input, a name that decides what runs, and a program
+        that may run the value (a shell, an interpreter, eval) stay refused."""
+        for c in ("xargs -I{} env X={} make test", "ls | xargs -I{} env X={} make test", "xargs -I{} env X={} Y=a{}b make test",
+                  "xargs -I{} env X={} make test; git status"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for c in ("xargs -I{} env {}=1 make test", "xargs -I{} X={} make test", "xargs -I{} env X{}=1 make test", "xargs -I{} env X={} {}",
+                  "xargs -I{} env X={} git push origin HEAD", "xargs -I{} env PATH={} make test", "xargs -I{} env GIT_SSH_COMMAND={} git fetch",
+                  "xargs -I{} env LD_PRELOAD={} make test", "xargs -I{} env X={} sh -c '$X'", "xargs -I{} env X={} python3 -c 'print(1)'",
+                  "xargs -I{} env X={} eval '$X'", "xargs -IX env X=X make test", "xargs -I{} env -S{} make"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+        # a file name ls prints, put in a shell's program, stays refused with a comment after it or not: the name can be `x; git push origin HEAD`
+        for c in ("ls | xargs -I{} sh -c 'echo {}; wc -l {}' # don't", "ls | xargs -I{} sh -c 'echo {}; wc -l {}'"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+
     def test_a_quoted_or_escaped_separator_in_a_word_hides_no_program(self):
         """The plain cut splits a word at a ; | & that a quote or a backslash holds, so a word in front of the program hid it (`env 'X=a;b' git push`): the
         line is also cut as the shell cuts it (shell_cut), and each command is judged with the words bash gives it, in a substitution, a string handed to a
