@@ -33,7 +33,8 @@
 #   8  the barrier corpus (lib/conformance/barrier-corpus.jsonl): every deny comes back deny, every allow allow, for each
 #      surface whose read_only_barrier is not effectively no; a request the barrier cannot decide is never an allow
 #   9  the definition dispatch-local returns for a read-only member carries the barrier the provider's definition.json
-#      names, and the one for a write member does not carry what it says must be absent
+#      names, and the one for a write member does not carry what it says must be absent; both requests name the project
+#      conformance, so the barrier can be the hook command a member of a project gets (its project and roles)
 #  10  a start-session that builds the body of a session request (the response has an `agent`): the body has a model that is
 #      an object {id, effort}, and no tools, skills or mcp_servers at any depth; a request that carries one of those keys, or
 #      lacks a model, an effort or a system prompt, or has a system over 100000 characters, is exit 2 with an error body; a
@@ -165,7 +166,7 @@ SID=sess_conformance
 sample() {   # VERB SURFACE: a good request for the verb
   case $1 in
     resolve) jq -nc --arg s "$2" '{surface: $s, tier: "balanced", effort: "high", profile: "conformance"}';;
-    dispatch-local) jq -nc --arg m "$MODEL" --arg p "$W/proj" '{member: "conformance-member", abilities: ["build"], class: "write", model: $m, effort: "high", project_dir: $p}';;
+    dispatch-local) jq -nc --arg m "$MODEL" --arg p "$W/proj" '{member: "conformance-member", abilities: ["build"], class: "write", model: $m, effort: "high", project_dir: $p, project: "conformance"}';;
     barrier-check) jq -nc --arg s "$2" --arg c "$W/run/clone" '{surface: $s, class: "read-only", tool_call: {tool: "Bash", command: "ls", cwd: $c}}';;
     provision) jq -nc '{surface: "cloud", project: "conformance", role: "build", mode: "plan"}';;
     start-session)

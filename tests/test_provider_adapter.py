@@ -30,9 +30,10 @@ def run(adapter, verb, req, env=None, raw=None):
     return r.returncode, json.loads(lines[0])
 
 
-def sed_render(name, abilities, model, effort, cls):
-    """What lib/agent.sh rendered with sed before the adapter did: the golden text."""
-    ga = " --class read-only" if cls == "read-only" else ""
+def sed_render(name, abilities, model, effort, cls, project=None):
+    """What lib/agent.sh rendered with sed before the adapter did: the golden text. With a project, the hook command names the project and
+    the roles of the member before its class, as guard_command of lib/agent.sh writes it."""
+    ga = (" --project %s --roles %s" % (project, ",".join(abilities)) if project else "") + (" --class read-only" if cls == "read-only" else "")
     el = "/^{{EFFORT_LINE}}$/d" if not effort else "s/^{{EFFORT_LINE}}$/effort: %s/" % effort
     ab = ",".join(abilities).replace(",", ", ")
     out = subprocess.run(["sed", "-e", el, "-e", "s/{{GUARD_ARGS}}/%s/g" % ga, "-e", "s/{{NAME}}/%s/g" % name, "-e", "s/{{ABILITIES}}/%s/g" % ab,
@@ -225,19 +226,31 @@ class Protocol(Tree):
 
 class Dispatch(Tree):
     def test_the_definition_is_what_sed_rendered_for_a_worker(self):
-        req = {"member": "forge", "abilities": ["build", "write", "test"], "class": "write", "model": "claude-sonnet-5-5", "effort": "high"}
+        req = {"member": "forge", "abilities": ["build", "write", "test"], "class": "write", "model": "claude-sonnet-5-5", "effort": "high",
+               "project": "alpha"}
         rc, out = run(CODE, "dispatch-local", req)
         self.assertEqual(rc, 0)
-        self.assertEqual(out["definition"]["text"], sed_render("forge", ["build", "write", "test"], "claude-sonnet-5-5", "high", "write"))
+        self.assertEqual(out["definition"]["text"], sed_render("forge", ["build", "write", "test"], "claude-sonnet-5-5", "high", "write", "alpha"))
+        self.assertIn('command: "qargi __guard --project alpha --roles build,write,test"', out["definition"]["text"])
         self.assertNotIn("--class", out["definition"]["text"])
         self.assertNotIn("{{", out["definition"]["text"])
 
     def test_the_definition_is_what_sed_rendered_for_a_reviewer(self):
-        req = {"member": "judge", "abilities": ["review"], "class": "read-only", "model": "haiku", "effort": "low"}
+        req = {"member": "judge", "abilities": ["review"], "class": "read-only", "model": "haiku", "effort": "low", "project": "alpha"}
         rc, out = run(CODE, "dispatch-local", req)
         self.assertEqual(rc, 0)
-        self.assertEqual(out["definition"]["text"], sed_render("judge", ["review"], "haiku", "low", "read-only"))
-        self.assertIn('command: "qargi __guard --class read-only"', out["definition"]["text"])
+        self.assertEqual(out["definition"]["text"], sed_render("judge", ["review"], "haiku", "low", "read-only", "alpha"))
+        self.assertIn('command: "qargi __guard --project alpha --roles review --class read-only"', out["definition"]["text"])
+
+    def test_without_a_project_the_hook_names_only_the_class(self):
+        """The hook of an older member file, as guard_command of lib/agent.sh writes it with no project: the guard refuses its calls in a run."""
+        for cls, hook in (("write", 'command: "qargi __guard"'), ("read-only", 'command: "qargi __guard --class read-only"')):
+            with self.subTest(cls):
+                rc, out = run(CODE, "dispatch-local", {"member": "judge", "abilities": ["review"], "class": cls, "model": "haiku", "effort": "low"})
+                self.assertEqual(rc, 0)
+                self.assertEqual(out["definition"]["text"], sed_render("judge", ["review"], "haiku", "low", cls))
+                self.assertIn(hook + "\n", out["definition"]["text"])
+                self.assertNotIn("--project", out["definition"]["text"])
 
     def test_no_effort_drops_the_effort_line_as_sed_did(self):
         for effort in (None, ""):
@@ -264,7 +277,9 @@ class Dispatch(Tree):
     def test_a_bad_request_is_exit_1(self):
         ok = {"member": "forge", "abilities": ["build"], "class": "write", "model": "sonnet", "effort": "high"}
         for label, patch in (("name", {"member": "Forge"}), ("no name", {"member": None}), ("abilities", {"abilities": []}), ("ability", {"abilities": ["a b"]}),
-                             ("class", {"class": "root"}), ("model", {"model": "a/b"}), ("effort", {"effort": "turbo"}), ("project_dir", {"project_dir": 3})):
+                             ("class", {"class": "root"}), ("model", {"model": "a/b"}), ("effort", {"effort": "turbo"}), ("project_dir", {"project_dir": 3}),
+                             ("project", {"project": "Alpha"}), ("project dash", {"project": "my-proj"}), ("project type", {"project": 3}), ("project newline", {"project": "alpha\n"}), ("ability newline", {"abilities": ["build\n"]}),
+                             ("empty project", {"project": ""}), ("long project", {"project": "p" * 25})):
             with self.subTest(label):
                 self.assertEqual(run(CODE, "dispatch-local", dict(ok, **patch))[0], 1)
 
@@ -386,11 +401,11 @@ class AgentAdd(Tree):
         rc, out = self.qargi("agent", "add", "forge", "--roles", "build,test", "--project", "alpha")
         self.assertEqual(rc, 0, out)
         with open(os.path.join(self.repo, ".claude", "agents", "forge.md")) as f:
-            self.assertEqual(plain(f.read()), plain(sed_render("forge", ["build", "test"], "claude-sonnet-5-5", "high", "write")))
+            self.assertEqual(plain(f.read()), plain(sed_render("forge", ["build", "test"], "claude-sonnet-5-5", "high", "write", "alpha")))
         rc, out = self.qargi("agent", "add", "judge", "--roles", "review", "--project", "alpha")
         self.assertEqual(rc, 0, out)
         with open(os.path.join(self.repo, ".claude", "agents", "judge.md")) as f:
-            self.assertEqual(plain(f.read()), plain(sed_render("judge", ["review"], "claude-opus-5-5", "high", "read-only")))
+            self.assertEqual(plain(f.read()), plain(sed_render("judge", ["review"], "claude-opus-5-5", "high", "read-only", "alpha")))
 
     def test_refresh_without_a_recorded_model_uses_the_balanced_alias_of_the_provider(self):
         self.project()

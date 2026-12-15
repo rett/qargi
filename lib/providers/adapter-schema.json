@@ -34,7 +34,8 @@
           "class": {"$ref": "#/$defs/class"},
           "model": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$"},
           "effort": {"enum": ["low", "medium", "high", "xhigh", "max", "", null]},
-          "project_dir": {"type": "string", "minLength": 1}
+          "project_dir": {"type": "string", "minLength": 1},
+          "project": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,23}$"}
         }
       },
       "response": {

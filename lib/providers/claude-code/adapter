@@ -7,8 +7,9 @@ The adapter contract (the same for every provider; an adapter may be written in 
 
 Verbs served here (claude-code serves the local surface only):
   resolve        {surface, tier, effort, profile}                  -> {model, alias, effort_native|null, notes[]}
-  dispatch-local {member, abilities[], class, model, effort}       -> {definition: {path, text}, spawn: {agent_type, model_alias, effort}}
-                 (project_dir, when given, puts the definition in that repository's .claude/agents)
+  dispatch-local {member, abilities[], class, model, effort, project} -> {definition: {path, text}, spawn: {agent_type, model_alias, effort}}
+                 (project_dir, when given, puts the definition in that repository's .claude/agents; project, when given, is the
+                 project the member belongs to: the hook command then names it and the abilities, as qargi agent add writes it)
   barrier-check  {surface, class, tool_call: {tool, command|path, cwd}} -> {decision: allow|deny, reason}
 Rendering the member definition moves into the definition as data later; resolve and dispatch-local stay until then.
 Its models are the claude catalog (lib/providers/catalogs/claude.json), read through lib/provider.py. The cloud surface is
@@ -41,8 +42,9 @@ CLASSES = ("write", "read-only")
 NOT_BUILT = ("provision", "status", "collect", "stop", "cost")
 CLOUD_ONLY = ("start-session",)
 MEMBER_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-ABILITY_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+ABILITY_RE = re.compile(r"^[a-z][a-z0-9-]*\Z")              # \Z: a role goes into the hook command, so no newline
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
+PROJECT_RE = re.compile(r"[a-z][a-z0-9]{0,23}\Z")     # a project name (valid_project of lib/lib.sh, MEMBER_PROJECT of lib/guard.py); \Z: no newline
 
 
 class Reply(Exception):
@@ -129,16 +131,25 @@ def resolve(req):
 
 # ---- dispatch-local ---------------------------------------------------------------------------------------------------
 
-def render(text, name, abilities, cls, model, effort):
-    """The member definition: what lib/agent.sh rendered with sed before the adapter did, byte for byte."""
-    guard_args = " --class read-only" if cls == "read-only" else ""
+def guard_args(cls, project, abilities):
+    """What follows `qargi __guard` in the hook command of the member: what guard_command of lib/agent.sh gives a member of a runtime
+    of the Claude Code hook protocol, the one the template is written in (so no --provider): the project and the roles when the request
+    names a project, then the class when it is read-only. In a member's run the guard refuses every call of a hook command that names no
+    project, so a request without one renders the hook of an older member file."""
+    args = " --project %s --roles %s" % (project, ",".join(abilities)) if project and abilities else ""
+    return args + (" --class read-only" if cls == "read-only" else "")
+
+
+def render(text, name, abilities, cls, model, effort, project=None):
+    """The member definition: what lib/agent.sh rendered with sed before the adapter did, with the hook command qargi agent add writes."""
+    ga = guard_args(cls, project, abilities)
     out = []
     for line in text.split("\n"):
         if line == "{{EFFORT_LINE}}":
             if not effort:
                 continue
             line = "effort: " + effort
-        line = line.replace("{{GUARD_ARGS}}", guard_args).replace("{{NAME}}", name)
+        line = line.replace("{{GUARD_ARGS}}", ga).replace("{{NAME}}", name)
         line = line.replace("{{ABILITIES}}", ", ".join(abilities)).replace("{{MODEL}}", model)
         out.append(line)
     return "\n".join(out)
@@ -163,13 +174,16 @@ def dispatch_local(req):
     pd = req.get("project_dir")
     if pd is not None and (not isinstance(pd, str) or not pd):
         raise bad("project_dir: a directory path")
+    project = req.get("project")
+    if project is not None and (not isinstance(project, str) or not PROJECT_RE.match(project)):
+        raise bad("project: a project name (a lower-case letter, then lower-case letters and digits, at most 24 in all)")
     try:
         with open(TEMPLATE, encoding="utf-8") as f:
             tpl = f.read()
     except OSError as e:
         raise bad("the member definition is missing: %s (%s)" % (TEMPLATE, e.strerror))
     base = os.path.join(pd, ".claude", "agents") if pd else os.path.join(os.environ.get("HOME") or os.path.expanduser("~"), ".claude", "agents")
-    return {"definition": {"path": os.path.join(base, name + ".md"), "text": render(tpl, name, ab, cls, model, effort)},
+    return {"definition": {"path": os.path.join(base, name + ".md"), "text": render(tpl, name, ab, cls, model, effort, project)},
             "spawn": {"agent_type": name, "model_alias": alias_of(d, model), "effort": d["effort"][effort] if effort else None}}
 
 
