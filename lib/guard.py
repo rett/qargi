@@ -409,7 +409,7 @@ PROFILE_RUNTIME_PATH = re.compile(r"profiles|profiles\.[^.]+|profiles\.[^.]+\.ru
 ROLE_TOOLS_PATH = re.compile(r"roles|roles\.[^.]+|roles\.[^.]+\.tools(?:\..*)?")   # roles.<role>.tools: what env apply installs and local prepare checks out; a whole role, or all of them, holds it
 IDENTITY_ANSWERS = ("git", "review")   # git.author (the author review apply gives the applied commits) and review.keep_author (keep the member's instead): the lead's, a member may not set them (project set)
 PROJECT_VERBS = ("set", "unset", "init", "link", "unlink", "remove")  # the project verbs a member may not run (set, unset: the answers of the lead; init: the whole file; link, unlink: what a session loads; remove: the answers of a project)
-XARGS_VALUE_OPTS = {"-I", "-a", "-d", "-E", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}   # take the next word
+XARGS_VALUE_OPTS = {"-I", "-J", "-a", "-d", "-E", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}   # take the next word
 WRAP = {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout", "setsid", "xargs", "nice", "parallel", "sem", "stdbuf", "ionice", "chrt", "taskset",
         "flock", "chroot", "unbuffer", "runuser", "systemd-run", "busybox", "watch", "doas", "pkexec", "fakeroot", "setpriv", "unshare", "nsenter", "prlimit",
         "numactl", "cgexec", "strace", "ltrace", "valgrind", "xvfb-run", "dbus-run-session", "torsocks", "proxychains", "proxychains4", "catchsegv", "nocache",
@@ -7161,14 +7161,14 @@ def file_fed(ps, name, here):
 
 
 def xargs_replacement(words):
-    """The replacement string of xargs given its words (those after it, up to its program): -I R, -IR, -i and --replace ({}), -iR, --replace=R; the last one
+    """The replacement string of xargs given its words (those after it, up to its program): -I R, -IR, -J R, -JR, -i and --replace ({}), -iR, --replace=R; the last one
     given, or None."""
     out, k = None, 0
     while k < len(words):
         t = words[k]
-        if t == "-I" and k + 1 < len(words):
+        if t in ("-I", "-J") and k + 1 < len(words):
             out, k = words[k + 1], k + 1
-        elif t.startswith("-I"):
+        elif t.startswith(("-I", "-J")):
             out = t[2:]
         elif t in ("-i", "--replace"):
             out = "{}"
@@ -7423,13 +7423,13 @@ def quoted_operator(seg):
 
 def xargs_replace_of(toks, i):
     """The replacement string of the last xargs before the program at i (xargs_replacement of its options), "" when an option may set one the guard cannot read
-    (a cluster of short options with I or i in it, an abbreviation of --replace), None with no xargs or no replacement."""
+    (a cluster of short options with I, J or i in it, an abbreviation of --replace), None with no xargs or no replacement."""
     xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs"]
     if not xs:
         return None
     opts = toks[xs[-1] + 1:i]
     rep = xargs_replacement(opts)
-    if rep is None and any(re.match(r"^-[^-]*[Ii]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
+    if rep is None and any(re.match(r"^-[^-]*[IJi]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
         return ""
     return rep
 
@@ -7624,14 +7624,21 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if via_xargs and name in ("qargi", "jsonplan.py") and (not area or xargs_rep == "" or (xargs_rep and xargs_rep in area)):
         # through xargs with no area on the line (`echo lead state import x | xargs qargi`), or with a replacement string that may stand in it, the area
         # and its verb come from the standard input, where any verb of the lead could be
-        return OwnReason("qargi through xargs with no area written out, or with a replacement string (-I, -i, --replace) that may stand in it, takes its area "
+        return OwnReason("qargi through xargs with no area written out, or with a replacement string (-I, -J, -i, --replace) that may stand in it, takes its area "
                          "and verb from the input, where any of the lead's verbs could be; write the area and the verb out on the line")
-    if area == "lead" and via_xargs and (not verb or xargs_rep == "" or (xargs_rep and xargs_rep in verb)):
-        # through xargs with no verb on the line (qargi lead, bash lib/lead.sh), or with a replacement string that may stand in it (-I, -i, --replace;
-        # one the guard cannot read too), the verb comes from the standard input, so it could be state
-        return OwnReason("qargi lead through xargs with no verb written out, or with a replacement string (-I, -i, --replace) that may stand in it, takes its "
+    if area == "lead" and via_xargs and (not verb or xargs_rep == ""):
+        return OwnReason("qargi lead through xargs with no verb written out, or with a replacement string the guard cannot read, takes its "
                          "verb from the input, which could be state export or import (the lead's: they write the lead's state, its records and its trust); "
                          "name the verb on the line (qargi lead move-check only reads and is allowed); report in your task output what you need moved")
+    if via_xargs and xargs_rep:
+        candidate = verb
+        if name in ("qargi", "jsonplan.py") and "--project" in argv:
+            # The value of --project is an operand, even when the command takes no verb (doctor --project {}).
+            positional = [w for i, w in enumerate(argv) if not w.startswith("-") and (not i or argv[i - 1] != "--project")]
+            candidate = (positional + ["", ""])[1]
+        if xargs_rep in candidate:
+            return OwnReason("qargi through xargs with a replacement string in the verb takes its verb from the input, which could select a lead's verb; "
+                             "write the area and the verb out on the line")
     if area == "lead" and verb == "state":
         # export writes the lead's state, its records and its handoff note into a bundle, which a member never holds; import takes a bundle into the lead's
         # configuration, state and repository, from a plan, a token and the owner's words
