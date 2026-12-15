@@ -119,6 +119,7 @@
   },
   "dispatch": {
     "mode": "command",
+    "sandbox": {"net": "host", "userns": "nested", "dev": "full"},
     "argv": [
       "codex",
       "exec",

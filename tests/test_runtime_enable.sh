@@ -444,10 +444,49 @@ out=$("$DA" project validate st1 2>&1)
 ! grep -q 'warning:' <<<"$out" && ok "project validate of a project already on such a runtime stays silent" || no "validate: $out"
 out=$("$DA" project show st1 2>&1); ! grep -q 'warning:' <<<"$out" && ok "so do the other verbs" || no "show: $out"
 
+PA() { (cd "$T" && "$DA" provider accept "$@"); }      # likewise
+# The exception is local, separate from the read-only barrier and read acknowledgement, and scoped to one runtime.
+mkproj box "$CC" '["fakecx"]'
+boxfile=$T/c/projects/box.json
+cp "$boxfile" "$T/box-before.json"
+boxargs=(fakecx --surface local --no-sandbox --project box --asked "temporary host restriction")
+out=$(PA "${boxargs[@]}" 2>&1); rc=$?
+boxtok=$(tokof_ "$out")
+{ [ "$rc" = 0 ] && [ -n "$boxtok" ] && grep -q 'members are not sandboxed.*write class only' <<<"$out" \
+  && grep -q 'models.accept_no_sandbox.local.fakecx' <<<"$out" && cmp -s "$boxfile" "$T/box-before.json"; } \
+  && ok "no-sandbox plans a write-only exception for an enabled extra runtime" || no "sandbox plan: $out"
+for flag in --reads --no-barrier; do
+  PA "${boxargs[@]}" "$flag" >"$T/o" 2>&1; rc=$?
+  [ "$rc" = 2 ] && ok "no-sandbox excludes $flag" || no "sandbox with $flag: rc=$rc"
+done
+PA fakecx --surface cloud --no-sandbox --project box --asked "test" >"$T/o" 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "no-sandbox is local only" || no "sandbox cloud: rc=$rc"
+PA fakeyes --surface local --no-sandbox --project box --asked "test" >"$T/o" 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "no-sandbox requires an enabled runtime" || no "sandbox disabled runtime: rc=$rc"
+out=$(PA claude-code --surface local --no-sandbox --project box --asked "test" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ -n "$(tokof_ "$out")" ]; } && ok "in-session members also have a plan" || no "sandbox in-session: $out"
+PA "${boxargs[@]}" --approved "members are not sandboxed" >"$T/o" 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "no-sandbox requires the token" || no "sandbox no token: rc=$rc"
+PA "${boxargs[@]}" --plan wrong --approved "members are not sandboxed" >"$T/o" 2>&1; rc=$?
+{ [ "$rc" = 1 ] && grep -q 'plan-stale' "$T/o"; } && ok "wrong sandbox token refused" || no "sandbox stale: $(cat "$T/o")"
+for words in "go ahead" "non-members are not sandboxed" "members are not sandboxed-ever"; do
+  PA "${boxargs[@]}" --plan "$boxtok" --approved "$words" >"$T/o" 2>&1; rc=$?
+  { [ "$rc" = 1 ] && grep -q 'members are not sandboxed' "$T/o" && [ "$(nlines accept-no-sandbox)" = 0 ] && cmp -s "$boxfile" "$T/box-before.json"; } \
+    && ok "no-sandbox requires the whole phrase" || no "sandbox missing phrase: $(cat "$T/o")"
+done
+PA "${boxargs[@]}" --plan "$boxtok" --approved "I understand Members are  NOT sandboxed" >"$T/o" 2>&1; rc=$?
+{ [ "$rc" = 0 ] && [ "$(nlines accept-no-sandbox)" = 1 ] && jq -e '
+  .models | (has("reads_ack") or has("accept_no_barrier") | not) and
+  (.accept_no_sandbox.local | keys == ["fakecx"]) and
+  (.accept_no_sandbox.local.fakecx | keys == ["at","by","reason"] and .reason == "temporary host restriction" and (.by | length > 0) and (.at | endswith("Z")))
+' "$boxfile" >/dev/null; } && ok "approval stores exactly by, at and reason and audits once" || no "sandbox apply: $(cat "$T/o")"
+out=$(PA "${boxargs[@]}" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^nothing to do:' <<<"$out" && [ "$(nlines accept-no-sandbox)" = 1 ]; } \
+  && ok "the sandbox acceptance is idempotent" || no "sandbox again: $out"
+
 # --- the owner's acknowledgement of read exposure: models.reads_ack.local.RUNTIME, once per project and runtime
 # one statement in both flows (the enable plan of an extra runtime, the plan of the own-runtime acknowledgement and the line project set prints), the phrase in the owner's
 # words, a record {by, at} stored only by the gated flows, and a prepare that says READS=not acknowledged for a runtime with none (the run goes on)
-PA() { (cd "$T" && "$DA" provider accept "$@"); }      # likewise
 ack_of() { jq -c '.models.reads_ack // "none"' "$T/c/projects/$1.json"; }
 mkproj rd1 '{"local":"fakecx","cloud":"claude-platform"}'
 mkproj rd2 "$CC"

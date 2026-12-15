@@ -150,6 +150,7 @@ class Shipped(Tree):
         self.assertEqual((P.cap("codex", "local", "headless_dispatch"), P.cap("codex", "local", "cost_report")), ("yes", "partial"))
         self.assertEqual(P.cap("codex", "local", "per_dispatch_model_override"), "unverified")
         d = cx["dispatch"]
+        self.assertEqual(d["sandbox"], {"net": "host", "userns": "nested", "dev": "full"})
         self.assertEqual((d["mode"], d["prompt"], d["output"]["format"], d["timeout_s"], d["cwd"]), ("command", {"via": "stdin"}, "jsonl", 3600, "{clone}"))
         self.assertEqual(d["output"]["usage"], {"select": {"/type": "turn.completed"}, "tokens": "/usage",                  # tokens only: cost_report partial
                                                 "fields": ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"]})
@@ -418,6 +419,63 @@ class Barrier(Tree):
         self.put("codex", cx)
 
     RACK = {"by": "me", "at": "2026-12-12T12:00:00Z"}
+
+    def test_sandbox_level_needs_an_attach_and_a_positive_probe(self):
+        self.reads_tree()
+        kw = dict(conf=self.conf, root=self.root)
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"codex": self.ACC}}})
+        self.assertEqual(P.sandbox_level("alpha", "codex", True, **kw), "strong")
+        self.assertEqual(P.sandbox_level("alpha", "codex", False, **kw), "weak")
+        self.assertEqual(P.sandbox_level("alpha", "codex", False, cls="read-only", **kw), "none")
+        self.assertEqual(P.sandbox_level("beta", "codex", False, **kw), "none")
+        self.assertEqual(P.sandbox_level("alpha", "claude-code", True, **kw), "strong")
+        self.assertEqual(P.sandbox_level("alpha", "claude-code", False, **kw), "none")
+        self.assertEqual(P.sandbox_level("alpha", "unknown", True, **kw), "none")
+        for extra in ({}, {"sandbox": {"net": "host"}}, {"sandbox": None}):
+            self.put("plain", runtime("plain", dispatch={"mode": "command", **extra}))
+            self.assertEqual(P.sandbox_level("alpha", "plain", True, **kw), "none")
+            self.assertEqual(P.reads_ack_state("alpha", "plain", probe_ok=True, **kw), "missing")
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"plain": self.ACC}}})
+        self.assertEqual(P.sandbox_level("alpha", "plain", True, **kw), "weak")
+
+    def test_strong_sandbox_confines_effective_reads_only(self):
+        self.reads_tree()
+        kw = dict(conf=self.conf, root=self.root)
+        self.answers("alpha", {"provider": {"local": "codex"}})
+        doc = P.definition("codex", root=self.root)
+        effective = P.definition("codex", root=self.root, probe_ok=True)
+        self.assertTrue(effective["dispatch"]["reads"]["confined"])
+        self.assertTrue(P.reads_claim(doc, probe_ok=True)["confined"])
+        self.assertIsNone(P.reads_warning_of("codex", self.root, probe_ok=True))
+        self.assertEqual(P.reads_ack_state("alpha", "codex", probe_ok=True, **kw), "not-needed")
+        info = P.reads_ack_info("alpha", "codex", probe_ok=True, **kw)
+        self.assertIsNone(info["statement"])
+        self.assertIn("nothing to acknowledge", info["nothing"])
+        self.assertTrue(P.reads_acknowledged("alpha", "codex", probe_ok=True, **kw))
+        self.assertEqual(P.definition("codex", root=self.root), doc)
+        self.assertFalse(doc["dispatch"]["reads"]["confined"])
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"codex": self.ACC}}})
+        self.assertEqual(P.reads_ack_state("alpha", "codex", probe_ok=False, **kw), "missing")
+        self.assertIn("reads are not confined", P.reads_warning_of("codex", self.root))
+
+    def test_sandbox_exception_is_exact_local_and_owner_only(self):
+        import gated_answers as G
+        path = "models.accept_no_sandbox.local.codex"
+        G.check_path(path)
+        for other in ("models.accept_no_sandbox", "models.accept_no_sandbox.local", path + ".by", path.replace("local", "cloud")):
+            with self.assertRaises(G.Refused):
+                G.check_path(other)
+        with mock.patch.dict(os.environ, QARGI_MEMBER_RUN="yes"):
+            with self.assertRaisesRegex(G.Refused, "not stored in a member run"):
+                G.store("alpha", path, self.ACC, self.conf)
+        self.assertFalse(G.owner_problems({"models": {"accept_no_sandbox": {"local": {"codex": self.ACC}}}}))
+        for invalid in (None, {"cloud": {}}, {"local": []}, {"local": {"Bad": self.ACC}},
+                        *({"local": {"codex": rec}} for rec in (self.RACK, dict(self.ACC, reason=" "), dict(self.ACC, by=False),
+                                                                 dict(self.ACC, at="today"), dict(self.ACC, classes=["read-only"])))):
+            models = {"accept_no_sandbox": invalid}
+            self.answers("alpha", models)
+            self.assertTrue(G.owner_problems({"models": models}), invalid)
+            self.assertIsNone(P.sandbox_acceptance("alpha", "codex", self.conf), invalid)
 
     def test_reads_are_acknowledged_per_project_and_runtime(self):
         self.reads_tree()
@@ -898,6 +956,21 @@ class Schema2(unittest.TestCase):
 
     def test_the_smallest_runtime_is_valid_and_clean(self):
         self.assertEqual(P.validate2(runtime(), "mylocal"), [])
+
+    def test_process_sandbox_is_optional_closed_and_command_only(self):
+        box = {"net": "private", "userns": "disabled", "dev": "minimal"}
+        command = {"mode": "command"}
+        self.assertEqual(fails(runtime(dispatch=command)), [])
+        self.assertEqual(fails(runtime(dispatch=dict(command, sandbox=box))), [])
+        for key in box:
+            missing = box.copy()
+            del missing[key]
+            self.one(runtime(dispatch=dict(command, sandbox=missing)), "dispatch.sandbox: missing required property '%s'" % key)
+            self.one(runtime(dispatch=dict(command, sandbox={**box, key: "other"})), "dispatch.sandbox." + key)
+        for bad in (None, [], "yes", dict(box, extra=True)):
+            self.one(runtime(dispatch=dict(command, sandbox=bad)), "dispatch.sandbox")
+        for mode in ("in-session", "adapter", None):
+            self.one(runtime(dispatch={"mode": mode, "sandbox": box}), "dispatch.sandbox: only a command runtime")
 
     def test_a_catalog_is_valid_and_a_runtime_may_reference_it(self):
         self.assertEqual(P.validate2(catalog(), "fam"), [])

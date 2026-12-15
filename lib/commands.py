@@ -1851,14 +1851,19 @@ COMMANDS = {
             "show": verb("Print one provider: tiers and models, effort levels and its capability matrix", [("NAME", "none")],
                          [opt("--json", "machine-readable"), opt("--project", "show it as this project sees it, with its verified extensions composed in", "PROJECT", "project")],
                          desc="For the shipped codex runtime, the text output warns if the executable local run would start reports a version different from the one qualified for headless member skills. The warning names the path and both versions. The warning leaves the exit status unchanged. With --json the client is never queried."),
-            "accept": verb("Record that you accept a provider surface that has no read-only barrier, or that members on a runtime whose sandbox does not confine reads can read what the account can read", [("NAME", "none")],
+            "accept": verb("Record the owner's acceptance of a missing read-only barrier, read exposure or local write runs without a member sandbox", [("NAME", "none")],
                            [opt("--surface", "the surface the acceptance covers", "SURFACE", ("local", "cloud")),
                             opt("--no-barrier", "accept running the review role without a read-only barrier on that surface"),
+                            opt("--no-sandbox", "accept local members without the member sandbox for the write class only"),
                             opt("--reads", "acknowledge that reads are not confined for members on that command runtime (local surface only), once for the project and runtime"),
                             opt("--project", "the project whose answers record it (default: the project of the current directory)", "PROJECT", "project"),
                             opt("--asked", "your words asking for it", "WORDS"), opt("--approved", "your words approving the plan", "WORDS"),
                             opt("--plan", "the plan token printed without it", "TOKEN")],
-                           desc="Without --plan and --approved it prints what would be recorded and a plan token. Applied, it writes models.accept_no_barrier.SURFACE "
+                           desc="Choose one of --no-barrier, --no-sandbox and --reads. Without --plan and --approved the command prints what it would record and a plan token. "
+                                "With --no-sandbox, use --surface local and name the project's own runtime or an enabled extra runtime. This exception covers the write class only. Read-only members still require the sandbox. "
+                                "Apply with --plan TOKEN --approved WORDS. The owner's words must contain members are not sandboxed as whole words, ignoring case and runs of whitespace. "
+                                "The command records models.accept_no_sandbox.local.NAME as {by, at, reason} with the --asked words as the reason and writes an audit entry. "
+                                "With --no-barrier the command writes models.accept_no_barrier.SURFACE "
                                 "(who, when, why) to the project's answers and the audit log. It is the only way a provider surface whose read-only barrier "
                                 "is not supported can serve the review role. "
                                 "With --reads (the local surface; NAME is the project's own runtime or one of its extra runtimes) it records the owner's acknowledgement of read exposure: "
@@ -1867,7 +1872,7 @@ COMMANDS = {
                                 "The plan prints the statement the extra-runtime plan prints (the line of reads-warning), what would be recorded and a token; applied with --plan TOKEN --approved WORDS, the words must contain reads are not confined "
                                 "(letter case and runs of blanks ignored, matched as words), else the refusal runtime-reads-unacknowledged and the token stays good. It writes models.reads_ack.local.NAME ({by, at}) and one audit line (provider:accept-reads). A member run refuses it (the acknowledgement is the owner's: nothing stores models.reads_ack in a member run). "
                                 "One acknowledgement per project and runtime: provider enable --runtime NAME of an extra runtime that does not confine reads stores it too, and qargi local prepare prints READS=not acknowledged for NAME while a project's run is prepared on such a runtime without one (the run goes on). "
-                                "The signin_paths of the run evidence and the secret scan only detect an exposure; neither stops a member from reading. A runtime that confines reads, or works in the session, has nothing to acknowledge. --no-barrier and --reads are given one at a time."),
+                                "The signin_paths of the run evidence and the secret scan only detect an exposure. Neither stops a member from reading. A runtime that confines reads, or works in the session, has nothing to acknowledge."),
             "check": verb("Validate a definition (a library name or a directory) and say what degrades", [("NAME|DIR", "none")],
                           [opt("--project", "check it as this project composes it with its enabled extensions", "PROJECT", "project")],
                           desc="Fails on a definition that breaks the schema, a name that differs from its file, a missing tier or an unknown capability. "
