@@ -5433,6 +5433,12 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     fed, unread = program_fed(ps, n, at)
                     if unread or (fed and depth >= 3):
                         return fed_refusal(prog, unread or "a program nested more than three shells deep")
+                    if xargs_replace_of(toks, i) == "" and shell_string(prog, rest) is not None:
+                        # xargs_replaced puts each input line in place of a replacement it can match exactly; one it cannot read could stand in any word
+                        return OwnReason("%s -c behind xargs with a replacement string the guard cannot read (one of -I, -J, -i or --replace with any character but "
+                                         "letters, digits and _ @ %% { } + . , : = ^ ~, or - first, or set in an option cluster) puts each line of its input into the "
+                                         "command line where the guard cannot follow it, and that could make a lead's verb, so it is not available to an agent; "
+                                         "use a plain replacement string such as -I{}" % prog)
                     for text in fed + xargs_replaced(ps, n):     # and the -c string behind xargs -I with each item of the input in it
                         why = bash_skill_refusal(as_program(text), [at], depth + 1, assigned, verbs)
                         if why:

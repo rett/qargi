@@ -975,6 +975,24 @@ class Skills(HookCase):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
+    def test_a_shell_string_behind_an_unreadable_xargs_replacement(self):
+        """A shell's -c string behind xargs gets each input line in place of the replacement string (xargs_replaced): one the guard cannot read, or one set
+        in an option cluster, could stand in any word of it, so the shell is refused; a plain one is put in and the string read."""
+        for command in ("echo state | xargs -tI@ sh -c 'qargi lead @ export'",
+                        "echo state | xargs -I'v;' sh -c 'qargi lead v; export'",
+                        "echo state | xargs -I'v x' bash -c 'qargi lead v x export'",
+                        "echo state | xargs --replace='v|' sh -c 'qargi lead v| export'"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("behind xargs with a replacement string the guard cannot read", r.stderr)
+        r = self.bash("echo state | xargs -I@ sh -c 'qargi lead @ export'")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("qargi lead state export is the lead's", r.stderr)
+        for command in ("echo p | xargs -I{} sh -c 'echo {}; ls'", "echo p | xargs -tI{} echo {}", "echo p | xargs -I'v;' echo 'v;'"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
     def test_an_xargs_replacement_outside_plain_word_characters_is_unreadable(self):
         """The guard matches a replacement string in the area and verb only when it is made of letters, digits and _ @ % { } + . , : = ^ ~ (and - not
         first): any other character may be read otherwise than xargs reads it (a quote, a blank, a separator, a redirection, a $, a parenthesis, a glob)."""
