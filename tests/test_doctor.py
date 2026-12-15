@@ -10,6 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import doctor as D  # noqa: E402
+import member_sandbox as MS  # noqa: E402
 
 BUSCTL = """#!/bin/sh
 echo "busctl $*" >> "$FAKE_LOG"
@@ -61,6 +62,11 @@ def snapshot(*paths):
                 st = os.lstat(p)
                 out[p] = (stat.S_IFMT(st.st_mode), stat.S_IMODE(st.st_mode), st.st_size, st.st_mtime_ns)
     return out
+
+
+def member_unavailable():
+    """Adds one warning without a project and one failure for the default test project."""
+    return int(not MS.probe("per_call")[0])
 
 
 class Base(unittest.TestCase):
@@ -161,7 +167,7 @@ class RemoveIpc(Base):
         for env in cases:
             rc, out, _ = self.doctor("--strict", **env)
             self.assertEqual(self.lines(out)["remove-ipc"][0], "unknown", "%s: %s" % (env, out))
-            self.assertEqual(rc, 0, "%s: an unknown check does not make --strict fail: %s" % (env, out))
+            self.assertEqual(rc, member_unavailable(), "%s: an unknown check does not make --strict fail: %s" % (env, out))
 
 
 class Guard(Base):
@@ -243,7 +249,7 @@ class UserAgents(Base):
 
     def check(self, *args):
         rc, out, err = self.doctor(*args)
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, member_unavailable() if args else 0, out + err)
         return self.lines(out)["user-agents"]
 
     def test_no_file_is_ok(self):
@@ -292,7 +298,7 @@ class UserAgents(Base):
     def test_json_lists_each_file_with_what_it_was_compared_to(self):
         path = self.user_file("x")
         rc, out, err = self.doctor("app", "--json")
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, member_unavailable(), out + err)
         c = next(c for c in json.loads(out)["checks"] if c["name"] == "user-agents")
         self.assertEqual(c["files"], [{"path": path, "member": "worker", "runtime": "claude-code",
                                        "against": [{"project": "app", "file": self.mfile, "state": "differs"}]}])
@@ -395,7 +401,7 @@ class WindowSource(Base):
         self.project(roles={"build": {"model": "model-a-1m"}, "write": {"model": "plain-model"}, "test": {"model": None}})
         rc, out, _ = self.doctor("app")
         st, text = self.lines(out)["window-source"]
-        self.assertEqual((rc, st), (0, "warn"), out)
+        self.assertEqual((rc, st), (member_unavailable(), "warn"), out)
         self.assertIn("not in the table: plain-model", text)
         self.assertIn("the runtime may cap it lower on some plans; the answer lead.context_window overrides it", text)
         self.assertNotIn("model-a-1m (", text)
@@ -423,7 +429,7 @@ class WindowSource(Base):
         self.lead_session("claude-plain-9")
         rc, out, _ = self.doctor("app")
         st, text = self.lines(out)["window-source"]
-        self.assertEqual((rc, st), (0, "warn"), out)
+        self.assertEqual((rc, st), (member_unavailable(), "warn"), out)
         self.assertIn("the lead's own model is not in the table: claude-plain-9", text)
         self.assertNotIn("not in the table: model-a-1m", text)
         self.assertIn("fix: set the answer lead.context_window", text)
@@ -449,7 +455,7 @@ class WindowSource(Base):
         self.project(roles={"build": {"model": None}})                                                   # nothing at all to check: unknown, not ok
         rc, out, _ = self.doctor("app", "--strict")
         st, text = self.lines(out)["window-source"]
-        self.assertEqual((rc, st), (0, "unknown"), out)
+        self.assertEqual((rc, st), (member_unavailable(), "unknown"), out)
         self.assertIn("the lead's own model cannot be determined (no transcript of its session)", text)
 
     def test_what_was_found_of_the_leads_session_is_said(self):
@@ -507,7 +513,7 @@ class ProjectEnv(Base):
         self.project()
         rc, out, _ = self.doctor("app")
         status, text = self.lines(out)["project-env"]
-        self.assertEqual((rc, status), (0, "unknown"), out)
+        self.assertEqual((rc, status), (member_unavailable(), "unknown"), out)
         self.assertIn("project-env: never run", text)
         self.assertIn("qargi env check --project app", text)
 
@@ -538,7 +544,7 @@ class ProjectEnv(Base):
         with open(os.path.join(d, "app.json"), "w") as f:
             f.write("{not json")
         rc, out, _ = self.doctor("app")
-        self.assertEqual((rc, self.lines(out)["project-env"][0]), (0, "unknown"), out)
+        self.assertEqual((rc, self.lines(out)["project-env"][0]), (member_unavailable(), "unknown"), out)
 
     def test_the_projects_code_is_never_run_and_nothing_is_written(self):
         """The project's doctor command is a script that would leave a file; doctor reads the record and runs none of it."""
@@ -738,9 +744,11 @@ class Sandbox(Base):
         self.assertIn("probe: bwrap: setting up uid map: Permission denied", found["sandbox"][1])
         self.assertIn("refuses every profile but none", found["sandbox"][1])
         self.assertEqual(found["sandbox-overlay"][0], "unknown")
-        self.assertEqual(rc, 0, "an expected line is not a warning: --strict passes")
+        self.assertEqual(found["member-sandbox"][0], "warn")
+        self.assertEqual(rc, 1, "the member probe warns without a project, even though the gate limitation is expected")
         doc = json.loads(self.doctor("--json", QARGI_BWRAP=fake)[1])
-        self.assertEqual(doc["warnings"], 0)
+        self.assertEqual(doc["warnings"], 1)
+        self.assertEqual([c["name"] for c in doc["checks"] if c["status"] == "warn"], ["member-sandbox"])
         self.assertEqual([c["status"] for c in doc["checks"] if c["name"] == "sandbox"], ["expected"])
 
     def test_overlay_forced_off_is_expected(self):
@@ -769,6 +777,123 @@ class Sandbox(Base):
         self.assertEqual(found["sandbox"][0], "ok", out)
         self.assertEqual(found["sandbox-overlay"][0], "ok" if GS.probe_overlay(self.t)[0] else "expected", out)
         self.assertEqual(os.listdir(tmp), [], "the overlay probe removes its directory")
+
+
+class MemberSandbox(Base):
+    ACCEPT = {"by": "owner", "at": "2026-12-15T12:00:00Z", "reason": "test exception"}
+
+    def checks(self, project="app", *, per_call=(True, ""), nested=(True, ""), leaks=(True, "")):
+        with (mock.patch.object(MS, "probe", side_effect=[per_call, nested]) as probe,
+              mock.patch.object(MS, "leak_check", return_value=leaks) as leak):
+            rows = D.check_member_sandbox(project)
+        self.assertEqual(probe.call_args_list[0], mock.call("per_call"))
+        self.assertEqual(probe.call_count, 2)
+        self.assertEqual(leak.call_count, int(per_call[0]))
+        self.process = probe.call_args
+        self.isolation = [(c["runtime"], c["level"]) for c in rows if c["name"] == "isolation"]
+        return {c["name"]: c for c in rows if c["name"] != "isolation"}
+
+    def test_each_runtime_uses_its_own_shape(self):
+        import provider as P
+        self.project(models={"provider": {"local": "claude-code"}, "extra_runtimes": {"local": ["codex", "claude-code", "codex"]}})
+        before = snapshot(os.environ["QARGI_CONF"], os.environ["QARGI_STATE"])
+        rows = self.checks()
+        self.assertEqual(snapshot(os.environ["QARGI_CONF"], os.environ["QARGI_STATE"]), before)
+        self.assertEqual(self.process, mock.call("process", P.definition("codex", "local")["dispatch"]["sandbox"], nested=True))
+        for name in ("member-sandbox", "member-sandbox-nested", "member-sandbox-leaks"):
+            self.assertEqual(rows[name]["status"], "ok")
+        self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "strong")])
+        rows = self.checks(nested=(False, "inner bwrap exited 1"))
+        self.assertEqual(rows["member-sandbox"]["status"], "ok")
+        self.assertEqual(rows["member-sandbox-nested"]["status"], "warn")
+        self.assertIn("codex: inner bwrap exited 1", rows["member-sandbox-nested"]["detail"])
+        self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "none")])
+
+    def test_disabled_namespaces_keep_the_setting_and_fail_by_default(self):
+        self.project()
+        with (mock.patch.object(MS.gate, "probe_namespaces", return_value=(False, "operation not permitted")),
+              mock.patch.object(MS.gate, "restriction_hints", return_value=["user namespaces are off (user.max_user_namespaces = 0)"])):
+            failure = MS.probe("per_call")
+        rows = self.checks(per_call=failure, nested=(False, "unavailable"))
+        self.assertEqual(rows["member-sandbox"]["status"], "fail")
+        self.assertIn("user namespaces disabled", rows["member-sandbox"]["detail"])
+        self.assertIn("user.max_user_namespaces = 0", rows["member-sandbox"]["detail"])
+        self.assertEqual(rows["member-sandbox-nested"]["status"], "unknown")
+        self.assertEqual(rows["member-sandbox-leaks"]["status"], "unknown")
+        self.assertEqual(self.isolation, [("claude-code", "none")])
+
+    def test_acceptance_is_per_runtime_for_writes_only(self):
+        accepted = {"claude-code": self.ACCEPT}
+        models = {"provider": {"local": "claude-code"}, "accept_no_sandbox": {"local": accepted}}
+        self.project(models=models)
+        failure = (False, "no bwrap")
+        row = self.checks(per_call=failure, nested=failure)["member-sandbox"]
+        self.assertEqual(row["status"], "expected")
+        self.assertIn("write runs only", row["detail"])
+        self.assertIn("claude-code by owner at 2026-12-15T12:00:00Z", row["detail"])
+        self.assertNotIn(self.ACCEPT["reason"], row["detail"])
+        self.assertEqual(self.isolation, [("claude-code", "weak")])
+        models["extra_runtimes"] = {"local": ["codex"]}
+        self.project(models=models)
+        row = self.checks(per_call=failure, nested=failure)["member-sandbox"]
+        self.assertEqual(row["status"], "fail")
+        self.assertIn("codex", row["detail"])
+        self.assertEqual(self.isolation, [("claude-code", "weak"), ("codex", "none")])
+        accepted["codex"] = self.ACCEPT
+        self.project(models=models)
+        self.assertEqual(self.checks(per_call=failure, nested=failure)["member-sandbox"]["status"], "expected")
+        accepted["codex"] = dict(self.ACCEPT, at="invalid")
+        self.project(models=models)
+        self.assertEqual(self.checks(per_call=failure, nested=failure)["member-sandbox"]["status"], "fail")
+
+    def test_no_project_warns_only_for_per_call_failure(self):
+        rows = self.checks(None, per_call=(False, "no bwrap"), nested=(False, "cannot nest"))
+        self.assertEqual(rows["member-sandbox"]["status"], "warn")
+        self.assertIn("no bwrap", rows["member-sandbox"]["detail"])
+        self.assertEqual(rows["member-sandbox-nested"]["status"], "unknown")
+        self.assertEqual(self.isolation, [])
+        self.assertEqual(self.process, mock.call("process", nested=True))
+
+    def test_project_exit_and_strict_with_an_unavailable_sandbox(self):
+        import contextlib, io
+        self.project()
+        # Isolate strict mode from other host warnings in a user namespace.
+        with (mock.patch.dict(os.environ, self.env), mock.patch.object(MS, "probe", return_value=(False, "no bwrap")),
+              mock.patch.object(D, "check_sandbox", return_value=[D.check("sandbox", "expected", "fixture")]),
+              mock.patch.object(D, "check_owner_sk", return_value=D.check("owner-sk", "ok", "fixture")),
+              contextlib.redirect_stdout(io.StringIO())):
+            self.assertEqual(D.main([]), 0)
+            self.assertEqual(D.main(["--strict"]), 1)
+            self.assertEqual(D.main(["app"]), 1)
+            self.project(models={"provider": {"local": "claude-code"}, "accept_no_sandbox": {"local": {"claude-code": self.ACCEPT}}})
+            self.assertEqual(D.main(["app", "--strict"]), 0)
+
+    def test_a_lead_runtime_name_does_not_establish_the_session_mode(self):
+        for runtime in ("", "claude-code", "codex"):
+            with mock.patch.dict(os.environ, QARGI_LEAD_RUNTIME=runtime):
+                row = self.checks(None)["lead-sandbox"]
+                self.assertEqual(row["status"], "unknown")
+                self.assertTrue(row["detail"].startswith("not checked: "))
+                self.assertIn("sandbox mode", row["detail"])
+
+    def test_leak_ids_only_and_failure_even_without_strict(self):
+        import contextlib, io
+        ids = "agent-sockets, owner-keys, state"
+        with (mock.patch.dict(os.environ, self.env), mock.patch.object(MS, "probe", return_value=(True, "")),
+              mock.patch.object(MS, "leak_check", return_value=(False, ids)), contextlib.redirect_stdout(io.StringIO()) as output):
+            self.assertEqual(D.main(["--json"]), 1)
+        doc = json.loads(output.getvalue())
+        self.assertEqual(doc["failures"], 1)
+        row = next(c for c in doc["checks"] if c["name"] == "member-sandbox-leaks")
+        self.assertEqual(row, {"name": "member-sandbox-leaks", "status": "fail", "detail": ids, "fix": []})
+        self.assertEqual(D.render([row]), "fail  member-sandbox-leaks: " + ids)
+
+    def test_make_doctor_probes_the_member_beside_the_gate(self):
+        fake = script(os.path.join(self.fakes, "bwrap-fails"), FAILING_BWRAP)
+        r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, QARGI_BWRAP=fake))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"expected: bwrap cannot make the step sandbox.*\nexpected: member-sandbox: bwrap: setting up uid map: Permission denied")
 
 
 SYSTEMD_RUN = """#!/bin/sh
@@ -822,7 +947,7 @@ class VerifyEnvironment(Base):
 
     def check(self, version="255", with_systemd=True):
         rc, out, err = self.doctor("app", FAKE_SYSTEMD=version, PATH=self.path(with_systemd))
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, member_unavailable(), out + err)
         return self.lines(out)["verify-environment"]
 
     def asked(self):
@@ -2264,7 +2389,7 @@ class Command(Base):
         self.assertIn("0.177.4", line)
         rc, out, _ = self.doctor("--json", "--strict", PATH=path, VERSION_STUB="0.176.0")
         doc = json.loads(out)
-        self.assertEqual((rc, doc["warnings"], doc["failures"]), (1, 1, 0))
+        self.assertEqual((rc, doc["warnings"], doc["failures"]), (1, 1 + member_unavailable(), 0))
         self.assertIn("0.176.0", next(c["detail"] for c in doc["checks"] if c["name"] == "codex-version"))
 
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
@@ -2277,15 +2402,16 @@ class Command(Base):
                 self.assertRegex(line, r"^(ok|warn|unknown|expected)  [a-z-]+: ")
 
     def test_strict_exits_one_on_a_warning_only(self):
-        self.assertEqual(self.doctor("--strict")[0], 0)
+        self.assertEqual(self.doctor("--strict")[0], member_unavailable())
         self.assertEqual(self.doctor("--strict", FAKE_IPC="true")[0], 1)
         self.assertEqual(self.doctor(FAKE_IPC="true")[0], 0)
 
     def test_json(self):
         rc, out, _ = self.doctor("--json", "--strict", FAKE_IPC="true")
         doc = json.loads(out)
-        self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1, True))
-        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "owner-sk", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source",
+        self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1 + member_unavailable(), True))
+        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "owner-sk", "bwrap", "sandbox", "sandbox-overlay",
+                                                             "member-sandbox", "member-sandbox-nested", "member-sandbox-leaks", "lead-sandbox", "install", "window-source",
                                                              "verify-environment", "project-env"])
         ipc = doc["checks"][0]
         self.assertEqual(ipc["status"], "warn")
@@ -2346,7 +2472,7 @@ class Command(Base):
         before = snapshot(conf, state, os.environ["HOME"])
         for args in (("app",), ("app", "--json")):
             rc, out, err = self.doctor(*args)
-            self.assertEqual(rc, 0, out + err)
+            self.assertEqual(rc, member_unavailable(), out + err)
             if "--json" not in args:
                 self.assertEqual(self.lines(out)["guard"][0], "ok", out)    # the members were read (none)
             self.assertEqual(snapshot(conf, state, os.environ["HOME"]), before, args)
@@ -2357,13 +2483,13 @@ class Command(Base):
         conf = os.environ["QARGI_CONF"]
         self.assertFalse(os.path.exists(os.path.join(conf, "agents.json")))
         rc, out, err = self.doctor("app")
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, member_unavailable(), out + err)
         status, text = self.lines(out)["guard"]
         self.assertEqual(status, "ok", out)
         self.assertIn("no member is recorded on this host", text, out)
         self.assertNotIn("could not be read", out)
         rc, out, err = self.doctor("app", "--json")
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, member_unavailable(), out + err)
         self.assertIn("no member is recorded on this host", out)
         self.assertNotIn("could not be read", out)
         self.assertFalse(os.path.exists(os.path.join(conf, "agents.json")))

@@ -2,7 +2,7 @@
 """qargi doctor [PROJECT] [--project PROJECT] [--json] [--strict]: a read-only check of the host that qargi runs on. One line per check,
 `ok|warn|fail|unknown|expected  name: detail`; a warning or a failure is followed by indented lines that say what you can do, and nothing is ever
 run for you. `expected` is a known limit of the host that is accepted: not a warning, and --strict does not fail on it. `fail` is a host on
-which a check qargi requires cannot pass (gitleaks missing, or git missing or older than 2.36: the secret scan cannot run): exit 1 whatever the options. Otherwise the command
+which a check qargi requires cannot pass (the secret scan cannot run, a required member sandbox is unavailable or a leak check fails): exit 1 whatever the options. Otherwise the command
 does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 for a usage error or a project that is not stored).
 
   remove-ipc     logind RemoveIPC (busctl, QARGI_BUSCTL) and the user's linger (loginctl, QARGI_LOGINCTL): with RemoveIPC on and no
@@ -45,6 +45,15 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
                  whether bwrap can overlay here, found by a real overlay bind (never a version string), in a temporary directory that is removed
                  before the check returns. `expected` when it cannot: qargi gate then refuses a profile with an overlay bind. `unknown` when the
                  sandbox cannot be set up.
+  member-sandbox
+                 the per-call member view and the helper's containment report. Failure warns without a project and fails for a project
+                 that requires it. An owner exception covers write runs of the named runtime only.
+  member-sandbox-nested
+                 an inner bwrap inside the process view. Failure warns for runtimes that request nested user namespaces.
+  member-sandbox-leaks
+                 whether the probe box exposes a forbidden resource. Only the ids of findings are reported.
+  lead-sandbox   whether the lead's session reports its own sandbox mode.
+  isolation      one level per enabled local runtime, using the probe for its dispatch mode.
   install        the install records of install.sh in the live configuration directory (install.d, install.json; read with
                  lib/install_record.py, the lock is not taken): the tool, its source and version, and every runtime installed for
                  the user and in a project. It warns on an install.manifest (or project-N.manifest) of qargi 0.3.1 or earlier still there (no longer read), a recorded
@@ -402,6 +411,103 @@ def check_sandbox():
         out.append(check("sandbox-overlay", "expected", "bwrap cannot overlay here (probe: %s): qargi gate refuses a profile with an overlay bind (exit 2), "
                          "and no other bind is used in its place" % clean(why)))
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------- member sandbox
+
+def member_probe():
+    """The same per-call probe for this command and make doctor. Keep the kernel hints after bwrap's diagnostic."""
+    import member_sandbox as MS
+    ok, why = MS.probe("per_call")
+    return ok, "the helper reports the per-call view contained" if ok else clean(why, 1024)
+
+
+def make_member_doctor():
+    ok, detail = member_probe()
+    print("%s: member-sandbox: %s" % ("ok" if ok else "expected", detail))
+
+
+def member_requirement(project, runtimes, detail):
+    """A failed per-call probe. One runtime's exception can never cover another runtime."""
+    import provider as P
+    if not runtimes:
+        return check("member-sandbox", "warn", detail)
+    required, accepted = [], []
+    for runtime in runtimes:
+        record = P.sandbox_acceptance(project, runtime)
+        if record:
+            accepted.append("%s by %s at %s" % (clean(runtime), clean(record["by"]), record["at"]))
+        else:
+            required.append(clean(runtime))
+    if required:
+        detail += ". Dispatch will refuse for " + ", ".join(required)
+    if accepted:
+        detail += ". Accepted for write runs only on " + ", ".join(accepted)
+    return check("member-sandbox", "fail" if required else "expected", detail)
+
+
+def member_isolation(project, runtimes, per_call):
+    """Use the declared process shape for command runtimes and the per-call result for in-session ones."""
+    import member_sandbox as MS
+    import provider as P
+
+    isolation, problems = [], []
+    nested = False
+    for runtime in runtimes:
+        try:
+            dispatch = P.definition(runtime, "local").get("dispatch", {})
+        except P.ProviderError:
+            dispatch = {}
+        sandbox = dispatch.get("sandbox") if isinstance(dispatch, dict) else None
+        available = per_call
+        if isinstance(sandbox, dict):
+            needs_inner = sandbox.get("userns") == "nested"
+            available, why = MS.probe("process", sandbox, nested=needs_inner)
+            if needs_inner:
+                nested = True
+                if not available:
+                    problems.append("%s: %s" % (clean(runtime), clean(why)))
+        level = P.sandbox_level(project, runtime, available)
+        status = {"strong": "ok", "weak": "expected", "none": "unknown"}[level]
+        detail = "%s: %s" % (clean(runtime), level)
+        if level == "strong":
+            detail += " (process sandbox, %s network)" % sandbox["net"] if sandbox else " (per-call shell sandbox, no network)"
+        elif level == "weak":
+            detail += " (write runs only)"
+        isolation.append(dict(check("isolation", status, detail), runtime=runtime, level=level))
+
+    if not nested:
+        works, why = MS.probe("process", nested=True)
+        if not works:
+            problems.append(clean(why))
+    status = ("warn" if nested else "unknown") if problems else "ok"
+    detail = ", ".join(problems) or "inner bwrap runs in the process sandbox"
+    return check("member-sandbox-nested", status, detail), isolation
+
+
+def check_member_sandbox(project):
+    import member_sandbox as MS
+    import provider as P
+    runtimes = []
+    if project:
+        try:
+            primary, extras = P.local_runtimes_of(project)
+            runtimes = [primary, *extras]
+        except P.ProviderError:
+            pass  # no local runtime to assess
+
+    ok, detail = member_probe()
+    member = check("member-sandbox", "ok", detail) if ok else member_requirement(project, runtimes, detail)
+    nested, isolation = member_isolation(project, runtimes, ok)
+
+    if ok:
+        clear, ids = MS.leak_check()
+        leaks = check("member-sandbox-leaks", "ok" if clear else "fail", "no forbidden resources visible" if clear else ids)
+    else:
+        leaks = check("member-sandbox-leaks", "unknown", "not checked: the per-call view could not be set up")
+    lead = check("lead-sandbox", "unknown", "not checked: %s can name the lead runtime but does not report its active sandbox mode"
+                 % P.LEAD_RUNTIME_ENV)
+    return [member, nested, leaks, lead, *isolation]
 
 
 # ---------------------------------------------------------------------------------------------------------------- verify-environment
@@ -1508,7 +1614,8 @@ def main(argv, sysroot="/", root_uid=0):
         return 2
     if as_managed:
         return managed(project, as_json, strict, sysroot, root_uid)
-    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_git(), check_gitleaks(), check_owner_sk(), *check_sandbox(), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_git(), check_gitleaks(), check_owner_sk(),
+              *check_sandbox(), *check_member_sandbox(project), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     import provider as P
     warning = P.codex_version_warning()
     if warning:
