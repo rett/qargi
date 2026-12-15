@@ -926,8 +926,9 @@ class Review(HookCase):
 
 
 class RefusalCodes(HookCase):
-    """Six families of the guard's refusals carry a code of lib/refusals.json (class guard): `[CODE] ` before the sentence, which is the sentence it always was, and a
-    `  next:` line after it from the table GUARD_NEXT. Every other refusal is one line without a code."""
+    """Ten families of the guard's refusals carry a code of lib/refusals.json (class guard): `[CODE] ` before the sentence, which is the sentence it always was, and a
+    `  next:` line after it from the table GUARD_NEXT. Every other refusal is one line without a code. The four codes of the member sandbox are held by
+    SandboxPaths.test_the_sandbox_refusals_carry_their_codes."""
     setUp, tearDown, ability, call = Review.setUp, Review.tearDown, Review.ability, Review.call
 
     def lines(self, r):
@@ -1009,12 +1010,13 @@ class RefusalCodes(HookCase):
             self.assertTrue(r.stderr.startswith("qargi guard: ") and r.stderr.count("\n") == 1, r)
 
     def test_the_table_is_the_catalogue_of_the_guard_class(self):
-        """One table in guard.py and one catalogue: the six codes of class guard, live, exit 2, with the next step the table gives."""
+        """One table in guard.py and one catalogue: the ten codes of class guard, live, exit 2, with the next step the table gives."""
         with open(os.path.join(LIBDIR, "refusals.json"), encoding="utf-8") as f:
             codes = json.load(f)["codes"]
         guard = {k: v for k, v in codes.items() if v["class"] == "guard"}
         self.assertEqual(sorted(guard), sorted(self.J.m.GUARD_NEXT))
-        self.assertEqual(sorted(guard), sorted(["ro-write-outside", "ro-second-tree", "ro-env-restricted", "member-push", "member-lead-verb", "member-run-record"]))
+        self.assertEqual(sorted(guard), sorted(["ro-write-outside", "ro-second-tree", "ro-env-restricted", "member-push", "member-lead-verb", "member-run-record",
+                                                "member-box-envelope", "member-box-run", "member-box-path", "member-hook-stale"]))
         for code, e in guard.items():
             self.assertEqual((e["exit"], e["status"], e["fields"]), (2, "live", {}), code)
             self.assertEqual(e["next"], {"lead": self.J.m.GUARD_NEXT[code], "host": self.J.m.GUARD_NEXT[code]}, code)
@@ -9031,8 +9033,9 @@ class FifthReview(HookCase):
         self.assertEqual(self.not_allowed(["echo x > %s/out/r.md" % other], os.path.join(other, "clone"), "read-only"), [])
 
     def test_a_member_run_mark_limits_the_tmp_match_to_the_tmp_of_its_own_run(self):
-        """With QARGI_MEMBER_RUN in the hook's environment the member is known: the TMP of another run does not find that run, so a read-only member of run A cannot
-        write the TMP of run B by its path (Bash and the file tools alike). Without the mark the path match is as before."""
+        """With QARGI_MEMBER_RUN in the environment the member is known: the TMP of another run does not find that run, so a read-only member of run A cannot
+        write the TMP of run B by its path (Bash and the file tools alike). Without the mark the path match is as before. These are the rules of judge(), the
+        layer the body of an envelope meets: through the hook, a hook command that names no project is refused every call that carries the mark."""
         tmp_a, tmp_b = (os.path.join(self.t, d) for d in ("shm-a", "shm-b"))
         other = os.path.join(self.t, "run2")
         for d in (tmp_a, tmp_b, os.path.join(other, "clone"), os.path.join(other, "out"), os.path.join(self.t, "plain")):
@@ -9044,12 +9047,27 @@ class FifthReview(HookCase):
             f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp_a}) + "\n" + json.dumps({"run": other, "tmpdir": tmp_b}) + "\n")
         away = os.path.join(self.t, "plain")
 
-        def verdicts(mark, tmp):
+        def judged(mark, call):
+            """judge() of the read-only class on the call, in this environment with the mark or without it: the refusal, or None."""
             env = self.env()
             if mark:
                 env["QARGI_MEMBER_RUN"] = mark
-            return [self.hook(["--class", "read-only"], {"tool_name": "Bash", "tool_input": {"command": "echo x > %s/n" % tmp}, "cwd": away}, env).returncode,
-                    self.hook(["--class", "read-only"], {"tool_name": "Write", "tool_input": {"file_path": os.path.join(tmp, "n")}, "cwd": away}, env).returncode]
+
+            def go():
+                m, saved = self.J.m, dict(os.environ)
+                m.CLASS = "read-only"
+                environ(env)
+                try:
+                    return m.judge(call)
+                finally:
+                    environ(saved)
+                    m.CLASS = ""
+            return self.J.run(go)
+
+        def verdicts(mark, tmp):
+            Call = self.J.m.Call
+            return [0 if judged(mark, c) is None else 2
+                    for c in (Call("shell", "Bash", "echo x > %s/n" % tmp, "", away), Call("write", "Write", "", os.path.join(tmp, "n"), away))]
         self.assertEqual(verdicts(self.run_dir, tmp_a), [0, 0])                  # its own TMP
         self.assertEqual(verdicts(self.run_dir, tmp_b), [2, 2])                  # another run's TMP
         self.assertEqual(verdicts(other, tmp_b), [0, 0])
@@ -9057,8 +9075,12 @@ class FifthReview(HookCase):
         self.assertEqual(verdicts(os.path.join(self.t, "gone"), tmp_a), [2, 2])  # a mark that names no run finds none
         self.assertEqual(verdicts(None, tmp_a), [0, 0])                          # no mark: the path names the run, as before
         self.assertEqual(verdicts(None, tmp_b), [0, 0])
-        r = self.hook(["--class", "read-only"], {"tool_name": "Write", "tool_input": {"file_path": os.path.join(tmp_b, "n")}, "cwd": away}, dict(self.env(), QARGI_MEMBER_RUN=self.run_dir))
-        self.assertIn("no run directory", r.stderr)
+        self.assertIn("no run directory", judged(self.run_dir, self.J.m.Call("write", "Write", "", os.path.join(tmp_b, "n"), away)))
+        # through the hook, a hook command that names no project is refused with the mark, whatever the path
+        for tmp in (tmp_a, tmp_b):
+            r = self.hook(["--class", "read-only"], {"tool_name": "Write", "tool_input": {"file_path": os.path.join(tmp, "n")}, "cwd": away}, dict(self.env(), QARGI_MEMBER_RUN=self.run_dir))
+            self.assertEqual(r.returncode, 2, r)
+            self.assertIn("the hook command names no project", r.stderr)
 
     # --- G7: a cd the guard cannot read leaves the directory unknown, and a relative write after it is refused
     def test_a_cd_to_a_directory_the_guard_cannot_name_makes_a_relative_write_unreadable(self):
@@ -9548,10 +9570,27 @@ class McpTools(HookCase):
                     self.refused("build", (("mcp__kb__search", "no valid class"),))
 
     def test_the_member_mark_names_the_run_of_a_call_made_elsewhere(self):
-        self.allowed(self.outside, ("mcp__kb__platform_delete_knowledge", "mcp__only-build__list_x"), QARGI_MEMBER_RUN=self.runs["build"])
-        self.refused(self.outside, (("mcp__kb__platform_delete_knowledge", "under the read-only class"),), QARGI_MEMBER_RUN=self.runs["review"])
-        self.refused(self.outside, (("mcp__kb__search", "no run directory is found from the directory of this call and the hook command does not say whose member this is"),),
+        """The run the mark names decides the role, whatever the roles of the hook command; a mark that names no run leaves the roles of the hook command."""
+        both = ("--project", "alpha", "--roles", "build,review")
+        self.allowed(self.outside, ("mcp__kb__platform_delete_knowledge", "mcp__only-build__list_x"), *both, QARGI_MEMBER_RUN=self.runs["build"])
+        self.refused(self.outside, (("mcp__kb__platform_delete_knowledge", "under the read-only class"),), *both, QARGI_MEMBER_RUN=self.runs["review"])
+        self.refused(self.outside, (("mcp__kb__platform_delete_knowledge", "must be allowed for each of build, review"),), *both,
                      QARGI_MEMBER_RUN=os.path.join(self.t, "no-such-run"))
+        self.allowed(self.outside, ("mcp__kb__search",), *both, QARGI_MEMBER_RUN=os.path.join(self.t, "no-such-run"))
+
+    def test_a_hook_command_that_names_no_project_is_refused_every_call_with_the_member_mark(self):
+        """Every member file names its project in its hook command; one that does not is from before, and with the member mark set the guard refuses every call
+        of it, an MCP call in the member's own run too, with the refresh that writes the project in. Without the mark it is judged as it was."""
+        for mark in (self.runs["build"], os.path.join(self.t, "no-such-run"), ""):
+            for tool in ("mcp__kb__search", "mcp__kb__getStatus"):
+                for where in ("build", self.outside):
+                    r = self.call(tool, where, QARGI_MEMBER_RUN=mark)
+                    self.assertEqual((r.returncode, r.stdout), (2, ""), (tool, where, mark, r))
+                    self.assertTrue(guard_shaped(r.stderr), r.stderr)
+                    self.assertIn("the hook command names no project (--project P --roles a,b) and this call is made in a member's run", r.stderr)
+                    self.assertIn("qargi agent refresh NAME --project P", r.stderr)
+        self.allowed("build", ("mcp__kb__search",))
+        self.refused(self.outside, (("mcp__kb__search", "the hook command does not say whose member this is"),))
 
     def test_without_a_run_the_hook_command_says_whose_member_it_is(self):
         """An MCP call names no path, and a member a session starts works in a directory outside its run: the hook command of a member with MCP tools
@@ -11681,12 +11720,18 @@ class Envelope(HookCase):
         self.refused("ls", "the answers of project alpha cannot be read")
 
     def test_the_project_comes_from_the_hook_or_from_the_run(self):
-        """The hook command names the project; without it the registry's project of the run the call is made in (the member mark, or the directory) holds
-        the member. A call in no run from a hook that names no project is judged as before."""
+        """The hook command names the project; without it (an older member file) the registry's project of the run the call is made in holds the member, and
+        with the member mark set every call is refused until the member is refreshed. A call in no run from a hook that names no project, with no mark, is
+        judged as before."""
         w = self.w
         clone = os.path.join(w.runs["build"], "clone")
         self.refused("ls", "this command is not the envelope", (), cwd=clone)
-        self.refused("ls", "this command is not the envelope", (), QARGI_MEMBER_RUN=w.runs["build"])
+        for mark in (w.runs["build"], os.path.join(w.t, "runs", "qargi.nosuch")):
+            for c in ("ls", w.box(w.runs["build"], "ls")):
+                r = self.refused(c, "the hook command names no project", (), QARGI_MEMBER_RUN=mark)
+                self.assertIn("qargi agent refresh NAME --project P", r.stderr)
+        self.refused("ls", "this command is not the envelope", MEMBER, QARGI_MEMBER_RUN=w.runs["build"])
+        self.allowed(w.box(w.runs["build"], "ls"), MEMBER, QARGI_MEMBER_RUN=w.runs["build"])
         self.allowed(w.box(w.runs["build"], "ls"), (), cwd=clone)
         self.allowed("ls", ())
         self.refused(w.box(os.path.join(w.t, "runs", "qargi.nosuch"), "ls"), "the lead's registry names no run", ())
@@ -11795,8 +11840,57 @@ class SandboxPaths(HookCase):
         self.w.answers(text="{nope")
         self.refused([("Read", {"file_path": os.path.join(self.clone, "src/a.py")}), ("Glob", {"pattern": "*"})], "the answers of project alpha cannot be read")
 
+    def test_the_sandbox_refusals_carry_their_codes(self):
+        """The refusals of the member sandbox carry the codes of lib/refusals.json: member-box-envelope (a shell command outside its envelope), member-box-run
+        (a run the member may not work in), member-box-path (a path the box does not show) and member-hook-stale (a hook command that names no project, in a
+        member's run). Answers the guard cannot read stay one line with no code."""
+        w, clone, G = self.w, self.clone, self.J.m
+
+        def check(code, r, words):
+            self.assertEqual((r.returncode, r.stdout), (2, ""), (code, r))
+            self.assertTrue(guard_shaped(r.stderr), r.stderr)
+            first, nxt = r.stderr.rstrip("\n").split("\n")
+            self.assertTrue(first.startswith("[%s] qargi guard: " % code), (code, first))
+            self.assertIn(words, first, code)
+            self.assertEqual(nxt, "  next: " + G.GUARD_NEXT[code])
+
+        def bash(command, args=MEMBER, **env):
+            return self.hook(list(args), {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": w.home}, w.env(**env))
+        check("member-box-envelope", bash("ls"), "this command is not the envelope")
+        check("member-box-envelope", bash(w.box(w.runs["build"], "ls\nQARGI_BOX\nls")), "a line of the envelope's body is its closing line QARGI_BOX")
+        check("member-box-run", bash(w.box(w.runs["beta"], "ls")), "is a run of project beta, not of alpha")
+        check("member-box-run", bash(w.box(w.runs["closed"], "ls")), "is closed or cleaned")
+        check("member-box-run", bash(w.box(os.path.join(w.t, "runs", "qargi.nosuch"), "ls")), "the lead's registry names no run")
+        check("member-box-run", self.call("Read", {"file_path": os.path.join(w.runs["beta"], "clone/src/a.py")}), "is a run of project beta, not of alpha")
+        check("member-box-run", self.call("Read", {"file_path": os.path.join(w.runs["review"], "clone/src/a.py")}), "which is not one of this member's roles (build)")
+        check("member-box-path", self.call("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}, cwd=clone), "does not show")
+        check("member-box-path", self.call("Write", {"file_path": os.path.join(w.home, ".bashrc")}, cwd=clone), "does not let a member write")
+        check("member-box-path", self.call("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}), "lies in no run of the lead's registry")
+        check("member-box-path", self.call("Read", {}), "names no path")
+        check("member-hook-stale", self.call("Read", {"file_path": os.path.join(clone, "src/a.py")}, (), QARGI_MEMBER_RUN=w.runs["build"]), "the hook command names no project")
+        check("member-hook-stale", bash("ls", (), QARGI_MEMBER_RUN=w.runs["build"]), "the hook command names no project")
+        check("member-hook-stale", self.call("mcp__kb__search", {}, (), QARGI_MEMBER_RUN=w.runs["build"]), "the hook command names no project")
+        w.answers(text="{nope")
+        for r in (bash("ls"), self.call("Read", {"file_path": os.path.join(clone, "src/a.py")})):
+            self.assertEqual((r.returncode, r.stderr.count("\n")), (2, 1), r)
+            self.assertTrue(r.stderr.startswith("qargi guard: the answers of project alpha cannot be read"), r.stderr)
+
     def test_no_project_and_no_run_is_judged_as_before(self):
         self.allowed([("Read", {"file_path": os.path.join(self.w.home, ".ssh/id_x")}), ("Glob", {"pattern": "*"})], ())
+
+    def test_under_the_project_the_hook_names_a_call_that_finds_no_run_has_no_fallback(self):
+        """Every member file names its project: under it a shell or file-tool call that finds no run (none it is made in, none its path lies in) is refused,
+        never judged as before; the same calls from a hook that names no project, with no member mark, are judged as before."""
+        w = self.w
+        free = os.path.join(w.t, "free.txt")
+        calls = [("Read", {"file_path": free}), ("Grep", {"pattern": "x"}), ("Glob", {"pattern": "*"}), ("Glob", {"pattern": w.t + "/*.txt"}),
+                 ("Write", {"file_path": free}), ("Edit", {"file_path": free}), ("Bash", {"command": "ls"}), ("Monitor", {"command": "ls"})]
+        for args in (MEMBER, REVIEWER, ("--project", "alpha", "--roles", "build,review")):
+            for tool, inp in calls:
+                r = self.call(tool, inp, args)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), (tool, inp, args, r))
+                self.assertTrue(any(words in r.stderr for words in ("lies in no run of the lead's registry", "this command is not the envelope")), (tool, r.stderr))
+        self.allowed(calls, ())
 
 
 if __name__ == "__main__":

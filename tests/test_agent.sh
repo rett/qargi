@@ -30,10 +30,10 @@ effort: high
 tools: Bash, Read, Edit, Write, Grep, Glob, Monitor, TaskStop, ToolSearch, Skill
 hooks:
   PreToolUse:
-    - matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|mcp__.*"
+    - matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|mcp__.*"
       hooks:
         - type: command
-          command: qargi __guard
+          command: qargi __guard --project pbase --roles build,test
           timeout: 20
           onFailure: block
 ---
@@ -45,16 +45,20 @@ cmp -s "$T/forge.golden" "$A/forge.md" && ok "the member file is the golden text
 C=$T/c/agents/pbase
 cmp -s "$T/forge.golden" "$C/forge.md" && ok "the copy in config is the same text" || no "copy: $(ls -R "$T/c/agents" 2>&1)"
 ! grep -qi 'claude' agents/member.json agents/member.body.md && ok "the neutral definition names no runtime" || no "the neutral definition names a runtime"
-# the same member as the adapter's template renders it (the form before renderers): equal once the optional quotes of a value are set aside
+# the same member as the adapter's template renders it (the form before renderers): equal once the optional quotes of a value are set aside, and once
+# the project and roles that the hook command of the render names are taken out of it (the adapter's request names no project)
 norm() { sed -E 's/^( *(- )?[A-Za-z]+: )"(.*)"$/\1\3/'; }
+noproj() { sed -E 's/^( *command: qargi __guard) --project pbase --roles build,test$/\1/'; }
 old=$(jq -nc '{member:"forge",abilities:["build","test"],class:"write",model:"claude-sonnet-5-5",effort:"high"}' | "$PWD/lib/providers/claude-code/adapter" dispatch-local | jq -j .definition.text)
-cmp -s <(norm <<<"$old") <(norm < "$A/forge.md") && ok "and it says what the file of the earlier form said (only the quoting of values differs)" || no "old vs new: $(diff <(norm <<<"$old") <(norm < "$A/forge.md") | head -5)"
+cmp -s <(norm <<<"$old") <(norm < "$A/forge.md" | noproj) && ok "and it says what the file of the earlier form said (only the quoting of values and the hook's project and roles differ)" \
+  || no "old vs new: $(diff <(norm <<<"$old") <(norm < "$A/forge.md" | noproj) | head -5)"
 h=$(sha256sum < "$A/forge.md" | cut -d' ' -f1)
 jq -e --arg h "$h" --arg f "$A/forge.md" '.projects.pbase.forge | .provider == "claude-code" and .surface == "local" and .file == $f and .render.path == "forge.md" and .render.hash == $h and (.render.inputs_hash | test("^[0-9a-f]{64}$"))' "$T/c/agents.json" >/dev/null \
   && ok "the record keeps the runtime, the surface, the path, the hash of the file and the hash of what it was made from" || no "record: $(jq -c .projects.pbase.forge "$T/c/agents.json")"
 $DA agent list | grep -q "forge .*forge.md$" && ok "list shows no state for a current member" || no "list current: $($DA agent list | head -2)"
 grep -q '^name: forge$' "$A/forge.md" && grep -q 'build, test' "$A/forge.md" && grep -q '^model: claude-sonnet-5-5$' "$A/forge.md" && grep -q '^effort: high$' "$A/forge.md" && ok "it carries the name, abilities and model" || no "rendered: $(head -5 "$A/forge.md")"
-grep -q 'matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|mcp__.\*"' "$A/forge.md" && grep -q 'command: qargi __guard$' "$A/forge.md" && ok "the guard covers Bash, Monitor, the edit tools and every MCP tool" || no "hook"
+grep -q 'matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|mcp__.\*"' "$A/forge.md" && grep -q 'command: qargi __guard --project pbase --roles build,test$' "$A/forge.md" \
+  && ok "the guard covers Bash, Monitor, the edit, read and search tools and every MCP tool, and the hook command names the member's project and roles" || no "hook"
 ! grep -q 'mcp__[a-z]' "$A/forge.md" && ok "a member whose roles have no tool pack has no MCP tool" || no "an MCP tool with no tool pack: $(grep -n mcp__ "$A/forge.md")"
 grep -q 'onFailure: block$' "$A/forge.md" && grep -q '^ *timeout: [0-9]' "$A/forge.md" && ok "the guard hook blocks when it fails or times out" || no "hook failure setting"
 ! grep -q '{{' "$A/forge.md" && ok "no placeholder is left" || no "placeholder left"
@@ -71,7 +75,7 @@ touch "$A/taken.md"; $DA agent add taken --project pbase >/dev/null 2>&1 && no "
 [ -z "$(fm build)$(fm test)$(fm write)" ] && ok "for: members named forge, scribe or omni serve nobody; only the bases (worker, reviewer) are dispatched" || no "for named members: $(fm build) $(fm write)"
 $DA agent for review >/dev/null 2>&1 && no "a member that can write was returned for review: $($DA agent for review)" || ok "for: a member serving build and review (write class) never serves review"
 $DA agent list | grep -q "^pbase  *scribe  *write  *opus/medium" && ok "list shows abilities, project, model and effort" || no "list: $($DA agent list)"
-$DA agent add judge --project pbase --roles review >/dev/null 2>&1 && grep -q 'command: qargi __guard --class read-only$' "$A/judge.md" && ok "a member that only reviews is read-only by class in its hook" || no "review class"
+$DA agent add judge --project pbase --roles review >/dev/null 2>&1 && grep -q 'command: qargi __guard --project pbase --roles review --class read-only$' "$A/judge.md" && ok "a member that only reviews is read-only by class in its hook" || no "review class"
 ! grep -q -- '--class' "$A/forge.md" && ! grep -q -- '--class' "$A/scribe.md" 2>/dev/null && ok "a member with other abilities names no class" || no "class on a writer"
 $DA agent remove judge >/dev/null 2>&1
 
@@ -500,7 +504,7 @@ printf '%s' '{"tools":[{"name":"platform.list_items","annotations":{"readOnlyHin
 ktok=$($DA tool import "$T/kb.json" --compatible any --tool-list "$T/kb.list.json" | tok_of)
 $DA tool import "$T/kb.json" --compatible any --tool-list "$T/kb.list.json" --plan "$ktok" --approved test >/dev/null
 $DA agent add mcp0 --project pbase --roles build >/dev/null 2>&1
-[ "$(tools_of mcp0)" = "$BASE_TOOLS" ] && [ "$(hook_of mcp0)" = "qargi __guard" ] && ok "a tool pack nobody linked gives a member nothing" || no "unlinked pack: $(tools_of mcp0) / $(hook_of mcp0)"
+[ "$(tools_of mcp0)" = "$BASE_TOOLS" ] && [ "$(hook_of mcp0)" = "qargi __guard --project pbase --roles build" ] && ok "a tool pack nobody linked gives a member nothing (its hook command names its project and roles all the same)" || no "unlinked pack: $(tools_of mcp0) / $(hook_of mcp0)"
 $DA tool link kb --scope project --project pbase >/dev/null
 $DA agent list | grep -q "mcp0 .*(STALE: qargi agent refresh mcp0 --project pbase)$" && ok "a member is STALE once a tool pack reaches its roles" || no "not stale after the link: $($DA agent list | grep mcp0)"
 # the guard asked as the hook asks it (the hook command of the member's file, here with this checkout's qargi), from a directory that is in no run
@@ -509,7 +513,16 @@ gcall() { # member tool: the exit status of the member's hook for a call of the 
   # shellcheck disable=SC2086  # the arguments of the hook command are words
   jq -nc --arg t "$2" --arg d "$T" '{tool_name:$t,tool_input:{},cwd:$d}' | $DA __guard $args >/dev/null 2>"$T/g.err"
 }
-gcall mcp0 mcp__kb__getStatus; [ $? = 2 ] && grep -q "does not say whose member this is" "$T/g.err" && ok "a member rendered before the pack was linked is refused the tool until it is refreshed" || no "stale member: $(cat "$T/g.err")"
+# the hook command of a member rendered before the pack was linked names its project and roles already: the guard reads the links at each call, and the
+# runtime offers the member no tool its file does not list until it is refreshed
+gcall mcp0 mcp__kb__getStatus && ok "the guard holds an MCP call of a member rendered before the pack was linked to the packs its roles have now" || no "stale member: $(cat "$T/g.err")"
+gcall mcp0 mcp__kb__issue-close; [ $? = 2 ] && grep -q "always_ask" "$T/g.err" && ok "and refuses it what they do not allow" || no "stale member always_ask: $(cat "$T/g.err")"
+# a hook command that names no project (a member file from before every member's did): refused in a member's run (the member mark), whatever the call
+gmark() { jq -nc --arg t "$1" --arg d "$T" '{tool_name:$t,tool_input:{command:"ls",file_path:"/etc/hostname"},cwd:$d}' | env QARGI_MEMBER_RUN="$T" "$DA" __guard >/dev/null 2>"$T/g.err"; }
+for t in mcp__kb__getStatus Bash Read; do
+  gmark "$t"; [ $? = 2 ] && grep -q "names no project" "$T/g.err" && grep -q "qargi agent refresh NAME --project P" "$T/g.err" \
+    && ok "a hook command that names no project is refused $t in a member's run, with the refresh to run" || no "no project, $t: $(cat "$T/g.err")"
+done
 $DA agent refresh mcp0 >/dev/null 2>&1
 [ "$(tools_of mcp0)" = "$BASE_TOOLS, mcp__kb__getStatus, mcp__kb__platform_delete_knowledge, mcp__kb__platform_list_items, mcp__kb__repo_push" ] \
   && ok "refresh gives it the tools of the pack under the runtime's names, without the always_ask one" || no "tools of a build member: $(tools_of mcp0)"
@@ -528,7 +541,7 @@ gcall mcp2 mcp__kb__platform_delete_knowledge; [ $? = 2 ] && grep -q "must be al
 $DA tool unlink kb --scope project --project pbase >/dev/null
 $DA agent list | grep -q "mcp0 .*(STALE: qargi agent refresh mcp0 --project pbase)$" && ok "a member is STALE once the pack is unlinked" || no "not stale after the unlink"
 $DA agent refresh mcp0 >/dev/null 2>&1
-[ "$(tools_of mcp0)" = "$BASE_TOOLS" ] && [ "$(hook_of mcp0)" = "qargi __guard" ] && ok "refresh takes the MCP tools away again" || no "after the unlink: $(tools_of mcp0) / $(hook_of mcp0)"
+[ "$(tools_of mcp0)" = "$BASE_TOOLS" ] && [ "$(hook_of mcp0)" = "qargi __guard --project pbase --roles build" ] && ok "refresh takes the MCP tools away again" || no "after the unlink: $(tools_of mcp0) / $(hook_of mcp0)"
 
 # --- command-mode runtimes (dispatch.mode command): a profile resolves to its logical base (worker or reviewer) from the runtime's catalog alone, with no renderer, no member
 # in agents.json, and no influence from the legacy answers (roles, lead, members with a stale Claude model); none of them is written
