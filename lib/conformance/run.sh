@@ -9,7 +9,7 @@
 #              catalog; the suite reads it through lib/provider.py summary() (surfaces, tier_detail, effort, adapter), so a
 #              definition whose models are inline and one that references a catalog are checked the same way. A descriptor
 #              with adapter null gets the command cases when it is a command runtime (dispatch.mode command) and is otherwise
-#              skipped with a message (exit 0).
+#              skipped with a message apart from the local sandbox case.
 #   --stub DIR the provider's test directory, default tests/providers/NAME. It holds `stub` (an executable that stands in
 #              for the vendor, exported to the adapter as $QARGI_TRANSPORT, and run by qargi local run in place of the command
 #              of a command runtime; see tests/providers/lib/stub.py), fixtures/
@@ -66,6 +66,7 @@
 #      Prepare checks the original hidden roots (plain-path branch), including label/prefix diagnostics and unchanged scratch/TMP parents.
 #      Runtime checks only the real-path branch through symlinks after valid prepare; RUN stays outside the hidden place and its bound
 #      definition/private request stay intact. This does not cover runtime's plain-path branch or prepare's real-path branch.
+#  16  for local runtimes, send the escape corpus through qargi __box when the host supports the per-call member sandbox
 # The command cases run a definition with dispatch.hidden_paths from a copy that hides a directory of the suite in place of its prefixes:
 # the suite's own directory may lie under one of them (a TMPDIR under /dev/shm for a runtime that hides /dev); whether the runtime's sandbox
 # hides what it declares is live
@@ -102,6 +103,7 @@ STUBDIR=$(cd "$STUBDIR" 2>/dev/null && pwd) || STUBDIR=$TESTS/$NAME
 SCHEMA=$ROOT/lib/providers/adapter-schema.json
 VALIDATE=$HERE/validate.py
 CORPUS=$HERE/barrier-corpus.jsonl
+REQUIRE_SANDBOX=${QARGI_TEST_REQUIRE_SANDBOX:-0}  # hermetic.sh clears QARGI_*
 
 # shellcheck source=hermetic.sh
 . "$HERE/hermetic.sh"
@@ -117,10 +119,6 @@ except P.ProviderError as e:
     sys.exit("conformance: %s" % e)' "$ROOT/lib" "$NAME" "$PROV" > "$VIEW" || exit 2
 AD_REL=$(jq -r '.adapter // empty' "$VIEW")
 MODE=$(jq -r '.dispatch.mode // empty | strings' "$DESC")
-if [ -z "$AD_REL" ] && [ "$MODE" != command ]; then
-  echo "skip [-] $NAME has no adapter (adapter is null in its descriptor) and is not a command runtime; nothing to check"
-  exit 0
-fi
 ADAPTER=$TOOL/$AD_REL
 STUB=$STUBDIR/stub
 export QARGI_TRANSPORT=$STUB QARGI_STUB_LOG=$W/stub.log CONFORMANCE_TOOL=$TOOL
@@ -979,12 +977,29 @@ print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4
   finish 15 "$title"
 }
 
+case16() {
+  begin
+  local title="the escape corpus through qargi __box" res details
+  res=$(QARGI_TEST_REQUIRE_SANDBOX=$REQUIRE_SANDBOX pycases 'print(json.dumps(cases.escape_corpus(doc, None, None, False, False)["escape-corpus"]))') \
+    || { problem "internal: the escape corpus did not run"; finish 16 "$title"; return; }
+  details=$(jq -r '.notes | join("; ")' <<<"$res")
+  case $(jq -r .status <<<"$res") in
+    pass) ran; note "$details";;
+    skip) nothing "$details";;
+    *) problem "$details";;
+  esac
+  finish 16 "$title"
+}
+
 echo "conformance: $NAME (${AD_REL:-no adapter}${MODE:+, dispatch $MODE})"
 if [ -n "$AD_REL" ] && [ ! -x "$ADAPTER" ]; then echo "FAIL [0] the adapter $AD_REL does not exist or is not executable"; exit 1; fi
-if [ ! -x "$STUB" ]; then echo "FAIL [0] no stub at $STUB (an executable; see tests/providers/lib/stub.py)"; exit 1; fi
+if { [ -n "$AD_REL" ] || [ "$MODE" = command ]; } && [ ! -x "$STUB" ]; then
+  echo "FAIL [0] no stub at $STUB (an executable; see tests/providers/lib/stub.py)"; exit 1
+fi
 if [ -n "$AD_REL" ]; then case1; case2; case3; case4; case5; case6; case7; case8; case9; case10
 else echo "skip [-] the adapter cases 1 to 10: $NAME has no adapter (adapter is null in its descriptor)"; fi
 if [ "$MODE" = command ]; then case11; case12; case13; case14; case15
 else echo "skip [-] the command cases 11 to 15: $NAME is not a command runtime (dispatch.mode is ${MODE:-not set})"; fi
+if listed local; then case16; fi
 echo "conformance: $NAME: $nok ok, $nfail FAIL, $nskip skip"
 [ "$nfail" = 0 ]
