@@ -3512,7 +3512,7 @@ TOPICS = {
         "prompt is the person's real control. A member never applies: it reports the plan and its token, and the lead shows them to the person "
         "(what the member's guard refuses: qargi help guard)."]),
     "guard": ("What a member's guard refuses", [
-        "These best-effort checks apply when the runtime adapter installs qargi __guard (qargi provider show RUNTIME). Members run as your OS user. qargi local verify compares snapshots.",
+        "These best-effort checks apply where the adapter installs qargi __guard (qargi provider show RUNTIME). Members run as your OS user. qargi local verify compares snapshots.",
         "It refuses verbs that change shared state: skill and tool new, import, seal, remove, unlink, link, enable, disable, accept and unaccept; "
         "discover install; import; packs apply, seed, link, unlink, member-skills, render and load; project set (models, release, test_command, gates, env, site, backlog, packs, runs, upstream, git, review, roles), init, new, remove, link and unlink; "
         "provider new, import, seal, remove, enable, disable, attest, accept, check and adapter-run (the rest "
@@ -3531,10 +3531,10 @@ TOPICS = {
         "with a lead verb so may cd, pushd, popd, printf without -v, unless git does) "
         "and the line has no comment, substitution or backslash that could move a quote or a separator (none at all beside a heredoc), "
         "as is a heredoc body cat or tee gets, bar lines starting qargi, and a commit message in a quoted heredoc that is the whole -m word (only recognized literal git commit options before it). "
-        "Shell programs piped in or here-strings are read; curl | sh and bash < f are refused. A cd it cannot read refuses relative writes.",
-        "Wrapper options (sudo, env, timeout and others) are read from a table; except for the read-only class's writes, an unknown one is judged with and without the next word as its value. "
+        "Piped shell programs and here-strings are read; curl | sh, bash < f and unreadable constructs (case, coproc, functions, backslash-newline) are refused. A cd it cannot read refuses relative writes.",
+        "Wrapper options (sudo, env, timeout...) are read from a table; except for the read-only class's writes, an unknown one is judged with and without the next word as its value. "
         "bash's one-dash long options and source -p DIR NAME are read. A value the shell builds ($(, ${ or a backtick; not a plain $NAME) makes a shell's or python's options unreadable: any lead-only script the command names is refused.",
-        "The read-only class (review) may write only OUT and TMP. It runs build, vet and test commands with its given environment; assigning PATH, GIT_* or any other name that picks a program or options is refused, not the command; never assign TMPDIR (command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes).",
+        "The read-only class (review) may write only OUT and TMP. It runs build, vet and test commands as given; assigning PATH, GIT_* or any other name that picks a program or options is refused, not the command; never assign TMPDIR (command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes).",
         "Setting QARGI_NESTED (skips a plan token), or changing QARGI_LEAD or QARGI_INSTANCE, is refused.",
         "A refusal is a result: report it."]),
     "refusal": ("A refusal's code and the rule behind it", [

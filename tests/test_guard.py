@@ -256,6 +256,135 @@ class Guard(HookCase):
                   "echo origin | xargs git remote show", "echo origin | xargs -I{} git remote get-url {}", "echo f | xargs git svn log"):
             self.assertEqual(self.guard(c).returncode, 0, c)
 
+    def test_a_git_option_that_runs_a_command_is_refused(self):
+        """git runs the value of some options through the shell: --upload-pack (fetch, pull, clone, ls-remote; -u of clone and ls-remote), archive --remote's
+        --exec, and grep's -O / --open-files-in-pager with a value (the pager the files open in). Written out, stuck in a cluster, abbreviated, or brought by
+        xargs's input (appended with no -- before it, or through a replacement string), each ran `git push origin HEAD #` unrefused."""
+        for c in ("git grep -O'git push origin HEAD #' x", "git grep -iO'git push origin HEAD #' x", "git grep --open-files-in-pager='git push origin HEAD #' x",
+                  "git grep --open='git push origin HEAD #' x", "git fetch --upload-pack='git push origin HEAD #' origin", "git fetch --upload-pack 'git push' origin",
+                  "git fetch --upl=x origin", "git ls-remote --upload-pack='git push origin HEAD #' origin", "git ls-remote -u 'git push origin HEAD #' origin",
+                  "git clone -u 'git push origin HEAD #' x y", "git clone -u'x' x y", "git pull --upload-pack=x origin",
+                  "git archive --remote=x --exec='git push origin HEAD #' HEAD", "git -C . fetch --upload-pack=x origin",
+                  "echo x | xargs git grep -O'git push origin HEAD #'", "echo -Ox | xargs git grep x", "echo origin | xargs git fetch",
+                  "echo --upload-pack=x | xargs -I@ git fetch @ origin", "echo x | xargs git ls-remote", "echo x | xargs git archive HEAD",
+                  "git clone -c core.sshCommand='git push origin HEAD #' x y", "git clone --config core.sshCommand=x x y", "git clone -qccore.sshCommand=x x y",
+                  "git clone --conf=alias.x=y x y", "git clone -c \"$K\"=x x y"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("Agents never push", r.stderr, c)
+        for c in ("git grep -n foo", "git grep -O foo", "git grep -e -O foo", "git grep -eO foo", "git grep -A3 -O foo", "git grep --open-files-in-pager foo",
+                  "git fetch origin", "git fetch -u origin", "git ls-remote origin", "git clone x y", "git archive --format=tar HEAD", "ls | xargs git grep foo --",
+                  "ls | xargs -I{} git grep foo -- {}", "echo origin | xargs git fetch --", "git clone -c core.autocrlf=false x y", "git clone -bc x y",
+                  "git clone -o c x y"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_a_shell_takes_no_command_from_its_arguments_or_from_xargs(self):
+        """sh -c STRING NAME ARGS hands ARGS to the string as $1 ... and "$@": a string whose program is one of them runs the words written after it
+        (`sh -c '"$@"' _ git push origin HEAD`), and a shell behind xargs with no -c string and no script takes its options from the input
+        (`echo -c '"git push origin HEAD"' | xargs sh` runs sh -c "git push origin HEAD"). Both ran unrefused."""
+        for c in ("sh -c '\"$@\"' _ git push origin HEAD", "sh -c 'exec \"$@\"' _ git push origin HEAD", "sh -c '$1 push origin HEAD' _ git",
+                  "bash -c '\"$0\" push' git", "echo git push origin HEAD | xargs sh -c '\"$@\"' _", "sh -c '\"$@\"' _ qargi lead state export",
+                  "sh -c 'env \"${1}\" push' _ git", "echo -c '\"git push origin HEAD\"' | xargs sh", "echo -c '\"git push origin HEAD\"' | xargs bash -s",
+                  "echo -c x | xargs -0 dash"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("Agents never push", r.stderr, c)
+        for c in ("sh -c 'echo \"$@\"' _ a b", "sh -c 'for f in \"$@\"; do wc -l \"$f\"; done' _ a b", "ls | xargs -n1 sh -c 'wc -l \"$1\"' _",
+                  "ls | xargs sh script.sh", "\"$@\""):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_an_interpreter_takes_no_program_from_xargs(self):
+        """An interpreter behind xargs with no program written out takes it from the input (xargs splits the input at blanks and honours its quotes, so
+        the input can be -c and a program), and so does one with the replacement string in its program or at the start of its script's name (-cCODE).
+        Each ran a push unrefused, the program built from a file name ls prints or from text the guard does not read as a program."""
+        for c in ("echo 'import os;os.system(\"git push origin HEAD\")' | xargs -I{} python3 -c '{}'", "ls | xargs -I{} python3 -c 'print(\"{}\")'",
+                  "ls | xargs -I{} perl -e '{}'", "ls | xargs -I{} node --eval={}", "ls | xargs python3 -c", "ls | xargs python3", "ls | xargs -n1 python3 -u",
+                  "ls | xargs -I{} python3 {}", "ls | xargs -I{} python3 -c{}"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("Agents never push", r.stderr, c)
+        for c in ("ls | xargs python3 -c 'import sys; print(sys.argv)'", "ls | xargs -I{} python3 ./{}", "ls | xargs -n1 python3 x.py",
+                  "ls | xargs -I{} python3 tests/{}", "ls | xargs -I{} python3 x.py {}", "ls | xargs -I{} python3 - {}"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_an_env_assignment_value_from_xargs_names_no_program(self):
+        """A replacement string in the value of an assignment env reads behind xargs (`xargs -I{} env X={} make test`) leaves the word an assignment to
+        that one name, as `env X="$Y" make test` is: no program comes from it. The name built from the input, a name that decides what runs, and a program
+        that may run the value (a shell, an interpreter, eval) stay refused."""
+        for c in ("xargs -I{} env X={} make test", "ls | xargs -I{} env X={} make test", "xargs -I{} env X={} Y=a{}b make test",
+                  "xargs -I{} env X={} make test; git status"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for c in ("xargs -I{} env {}=1 make test", "xargs -I{} X={} make test", "xargs -I{} env X{}=1 make test", "xargs -I{} env X={} {}",
+                  "xargs -I{} env X={} git push origin HEAD", "xargs -I{} env PATH={} make test", "xargs -I{} env GIT_SSH_COMMAND={} git fetch",
+                  "xargs -I{} env LD_PRELOAD={} make test", "xargs -I{} env X={} sh -c '$X'", "xargs -I{} env X={} python3 -c 'print(1)'",
+                  "xargs -I{} env X={} eval '$X'", "xargs -IX env X=X make test", "xargs -I{} env -S{} make"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+        # a file name ls prints, put in a shell's program, stays refused with a comment after it or not: the name can be `x; git push origin HEAD`
+        for c in ("ls | xargs -I{} sh -c 'echo {}; wc -l {}' # don't", "ls | xargs -I{} sh -c 'echo {}; wc -l {}'"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+
+    def test_a_quoted_or_escaped_separator_in_a_word_hides_no_program(self):
+        """The plain cut splits a word at a ; | & that a quote or a backslash holds, so a word in front of the program hid it (`env 'X=a;b' git push`): the
+        line is also cut as the shell cuts it (shell_cut), and each command is judged with the words bash gives it, in a substitution, a string handed to a
+        shell and a command after find -exec too."""
+        for c in ("env 'X=a;b' git push origin HEAD", "git -c 'x.y=a;b' push origin HEAD", "git -c x.y=a\\;b push origin HEAD", 'git -c "x.y=a|b" push origin HEAD',
+                  "git -c 'x.y=a&b' push origin HEAD", "git -c 'x.y=a&&b' push origin HEAD", "git -c 'x.y=a||b' push origin HEAD", 'X="a;b" git push origin HEAD',
+                  "env 'X=a;b' git push origin HEAD # it's", "env X=${Y:-a;b} git push origin HEAD", 'env "X=a;b" sudo git push',
+                  "echo $(env 'X=a;b' git push origin HEAD)", "echo \"$(env 'X=a;b)' git push origin HEAD)\"", "echo `env 'X=a;b' git push origin HEAD`",
+                  "su -c \"env 'X=a;b' git push origin HEAD\"", "bash -c \"env 'X=a;b' git push origin HEAD\"", "echo \"env 'X=a;b' git push origin HEAD\" | sh",
+                  "find . -exec env 'X=a;b' git push origin HEAD \\;"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("Agents never push", r.stderr, c)
+        for c in ("env 'X=a;b' ls", "git status", "echo 'a;b'", "grep -E 'x|y' file", "git commit -m 'fix; tidy'", "ls # don't; x", "echo \"$(date); ok\"",
+                  "grep -E 'a|b;c' file && echo ok", "cat <<'EOF'\nit's; fine\nEOF\nls"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        m = self.J.m
+        self.assertEqual(m.shell_cut("env 'X=a;b' git push; ls"), (("env 'X=a;b' git push", ";", " ls"), ()))
+        self.assertEqual(m.shell_cut("a \\; b | c &&d")[0], ("a \\; b ", "|", " c ", "&&", "d"))
+        self.assertEqual(m.shell_cut("x # it's; y\nz")[0], ("x # it's; y", "\n", "z"))
+        self.assertEqual(m.shell_cut("cat <<'E' >f\na; b\nE\nls")[0], ("cat <<'E' >f", "\n", "ls"))
+        self.assertEqual(m.shell_cut("echo \"$(a ')' ; b)\" `c; d` 2>&1 >| f")[1], ("a ')' ; b", "c; d"))
+
+    def test_a_brace_word_in_the_program_or_subcommand_place_is_unreadable(self):
+        """bash expands a brace expression into several words before the program runs: one in the program's place or in front of it, or in git's subcommand
+        or global options, stands for words the guard cannot read (`git {push,origin,HEAD}` is git push origin HEAD)."""
+        for c in ("git {push,origin,HEAD}", "git {push,} origin HEAD", "git {pu,}sh origin HEAD", "git {p..q}ush", "git -C {.,push} origin HEAD", "git {-C,.} push",
+                  "{git,push,origin,HEAD}", "{git,push}", "env {git,push} origin HEAD", "sudo -u {root,git} push origin HEAD"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("brace expression", r.stderr, c)
+        for c in ("git status", "git log --format='{a,b}'", "echo {a,b}", "ls {a,b}.txt", "git show stash@{0}", "git {fd}>f status", "git commit -m '{x,y}'",
+                  "X={a,b} git status"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_a_brace_in_a_fragment_of_a_quoted_string_is_no_brace_word(self):
+        """The plain cut splits a quoted string at a ; or | in it, and the piece after it (`{name,id}' f.json`) read with its quotes off put a brace of the
+        string in the program's place: everyday commands were refused as a brace expression. Such a piece is a fragment of a word (fragments), which the shell
+        never runs as a command; the brace check reads the words of the shell's cut, which has the whole command."""
+        for c in ("python3 -c 'import json; print(json.dumps({\"a\":1,\"b\":2}))'", "python3 -c 'n=1000; print(f\"{n:,}\")'",
+                  "node -e 'const a=1,b=2; console.log({a,b})'", "jq '.[] | {name,id}' f.json", "grep -E '(foo|bar){1,2}' f",
+                  "sed -e 's/a/b/; s/x\\{1,3\\}/y/' f", "node -e 'let x=1; console.log({a,b}); x++'", "awk '{print $1; print {a,b}}' f"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for c in ("env 'X=a;b' {git,push} origin HEAD", "echo 'a;b'; {git,push} origin HEAD", "echo 'a;b' | git {push,origin,HEAD}",
+                  "sh -c 'x; git {push,origin,HEAD}; y'", "env 'X=a;b' git {push,origin,HEAD}"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("brace expression", r.stderr, c)
+        m = self.J.m
+        self.assertEqual(m.fragments("jq '.[] | {name,id}' f.json"), frozenset({"jq '.[]", "{name,id}' f.json"}))
+        self.assertEqual(m.fragments("echo a\\; {b,c}; ls"), frozenset({"echo a\\", "{b,c}"}))
+        self.assertEqual(m.fragments("echo 'a'; {git,push}"), frozenset())
+
     def test_input_that_is_empty_or_no_json_is_refused_and_names_the_cause(self):
         """The hook is run on a tool call and every protocol it supports sends JSON: empty or cut-off input is a call the guard cannot read, so it refuses
         (exit status 2 and one line on standard error for the Claude Code protocol), whatever the call would have been."""
@@ -381,6 +510,19 @@ class Review(HookCase):
                 ("Bash", {"command": "cat > %s/notes.txt < /dev/null" % o}),
                 ("Bash", {"command": "git tag"}), ("Bash", {"command": "git tag -l 'v*'"}), ("Bash", {"command": "git tag --list"}), ("Bash", {"command": "git tag -n --list"}),
                 ("Bash", {"command": "git -C %s tag -l" % c}), ("Bash", {"command": "git for-each-ref --format='%(refname)' refs/tags"})]
+
+    def test_review_reads_a_shell_string_with_its_quotes_kept(self):
+        """The read-only check reads a command line handed to a shell (handed_texts) as the other checks do: with its quotes dropped and with them kept. The
+        reading without quotes cut `sh -c "env 'X=a;b' touch F"` at the ; and saw `b touch F`, a program b, so the write into the clone passed."""
+        self.ability("review")
+        for c in ("sh -c \"env 'X=a;b' touch F\"", "bash -c \"env 'X=a|b' rm -f src/a.go\"", "eval \"env 'X=a;b' touch F\"",
+                  "sh -c \"env 'X=a;b' sh -c 'touch src/x'\""):
+            r = self.call("Bash", {"command": c})
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("read-only", r.stderr, c)
+        for c in ("sh -c \"env 'X=a;b' ls\"", "sh -c 'ls; git log --oneline -3'", "sh -c \"env 'X=a;b' cat src/a.go > %s/x\"" % self.out):
+            r = self.call("Bash", {"command": c})
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_review_refuses_every_change_to_the_clone(self):
         self.ability("review")
@@ -934,6 +1076,164 @@ class Skills(HookCase):
     def bash(self, command, **kw):
         return self.call("Bash", {"command": command}, **kw)
 
+    def test_a_quoted_separator_in_a_word_hides_no_lead_verb(self):
+        """A word with a quoted or escaped separator in front of a qargi verb (shell_cut): the verb is judged as bash runs it."""
+        for command in ("env 'X=a;b' qargi lead state export --project app", "env 'X=a;b' qargi skill accept p x", "env X=a\\;b qargi lead state export",
+                        "sh -c \"env 'X=a;b' qargi lead state export\""):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("[member-lead-verb]", r.stderr)
+        for command in ("env 'X=a;b' qargi skill list", "env 'X=a;b' ls"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_the_xargs_replacement_is_read_from_the_options_of_every_xargs(self):
+        """M1: the replacement string is read from the options of each xargs in front of the program and nowhere else: a wrapper's option after it (env -i,
+        stdbuf -i0) sets none, a second xargs keeps the first one's, and two strings, one set in a cluster (-tI@) or by an abbreviation (--repl=@) is
+        one the guard cannot read, whatever else is set."""
+        for command in ("echo push | xargs -I@ env -i git @ origin HEAD", "echo push | xargs -I@ stdbuf -i0 git @ origin HEAD",
+                        "echo state | xargs -I@ env -i qargi lead @ export --project app", "echo accept | xargs -I@ stdbuf -i0 qargi skill @ NAME",
+                        "echo push | xargs -I@ xargs git @ origin HEAD", "echo push | xargs -I{} -tI@ git @ origin HEAD",
+                        "echo push | xargs -I{} --repl=@ git @ origin HEAD"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        m = self.J.m
+        for words, want in ((["xargs", "-I@", "env", "-i", "git"], "@"), (["xargs", "-I@", "stdbuf", "-i0", "git"], "@"), (["xargs", "-I@", "xargs", "git"], "@"),
+                            (["xargs", "-I{}", "-tI@", "git"], ""), (["xargs", "-I{}", "--repl=@", "git"], ""), (["xargs", "-I{}", "-I@", "git"], ""),
+                            (["xargs", "-I@", "xargs", "-I{}", "git"], ""), (["xargs", "-tI{}", "git"], ""), (["xargs", "-i", "git"], "{}"),
+                            (["xargs", "-0", "-I", "@", "git"], "@"), (["xargs", "env", "-i", "git"], None), (["env", "-i", "git"], None)):
+            self.assertEqual(m.xargs_replace_of(words, len(words) - 1), want, words)
+        for command in ("echo p | xargs -I{} qargi skill list --project {}", "echo p | xargs -J {} qargi lead move-check --project {}",
+                        "echo p | xargs -I{} qargi doctor --project {}", "xargs -I{} qargi help {}", "echo p | xargs -I{} sh -c 'echo {}; ls'",
+                        "echo 'a;b' | xargs -d ';' echo", "echo f | xargs git add", "echo f | xargs -I{} git add {}", "ls | xargs -I{} git log -- {}",
+                        "echo f | xargs -I@ env -i ls @"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_two_letters_abbreviate_the_xargs_replace_option(self):
+        """--r is a unique abbreviation of --replace (no other long option of GNU xargs starts with r): it sets the string ({} alone, or the value after =),
+        which the guard counts as one it cannot read like every abbreviation. It read only --re and longer, so `xargs --r=@ git @ origin HEAD` ran git push."""
+        for command in ("echo push | xargs --r=@ git @ origin HEAD", "echo push | xargs --r git {} origin HEAD", "echo lead | xargs --r=@ qargi @ state export",
+                        "echo push | xargs --r sh -c 'git {} origin HEAD'", "echo state | xargs --r=@ sh -c 'qargi lead @ export'"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        m = self.J.m
+        for words in (["xargs", "--r=@", "git"], ["xargs", "--r", "git"], ["xargs", "--re=@", "git"], ["xargs", "--replac", "git"]):
+            self.assertEqual(m.xargs_replace_of(words, len(words) - 1), "", words)
+        for t in ("--r", "--r=@", "--repl", "--replace", "--replace=@", "-I@", "-i"):
+            self.assertTrue(m.XARGS_REPLACE.match(t), t)
+        for t in ("--rpl", "--null", "--arg-file=f", "-0"):
+            self.assertFalse(m.XARGS_REPLACE.match(t), t)
+        for command in ("ls | xargs --r echo {}", "ls | xargs --r=@ wc -l @"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_xargs_takes_no_program_from_its_input(self):
+        """M2: xargs with a wrapper after it and no program written out runs the program its input names, and a replacement string in the program word (or
+        a word in front of it) takes the program from the input: both are refused; xargs alone runs echo."""
+        for command in ("echo git push origin HEAD | xargs env", "echo git push origin HEAD | xargs nice", "echo git push origin HEAD | xargs timeout 60",
+                        "echo git | xargs -I@ @ push origin HEAD", "echo qargi lead state export | xargs env", "echo qargi | xargs -I@ @ lead state export",
+                        "echo git push | xargs xargs", "echo git push | xargs -0 sudo", "echo git | xargs -I@ env @ push origin HEAD",
+                        "echo git | xargs -I{} -t{}I@ @ push", "echo git push | xargs -I '<f' env"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("xargs with", r.stderr)
+        for command in ("echo f | xargs", "echo f | xargs -0", "echo f | xargs -n1", "echo f | xargs -0 rm", "echo p | xargs -tI{} echo {}",
+                        "echo p | xargs -I'v;' echo 'v;'", "echo f | xargs -I{} env ls {}", "echo f | xargs -I '<f' echo '<f'"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_git_through_xargs_takes_no_command_running_option_from_the_input(self):
+        """M3: git rebase, difftool, filter-branch, submodule and bisect have an option or a verb that runs a command (--exec, --extcmd, --*-filter, foreach,
+        run): through xargs with the input appended, or with a replacement string in their words, the input could be one of them."""
+        for command in ("echo '--exec=git push origin HEAD' | xargs -I@ git rebase @ HEAD~1", "echo foreach git push origin HEAD | xargs git submodule",
+                        "echo run git push | xargs git bisect", "echo '--exec=git push' | xargs git rebase -i", "echo x | xargs -I@ git difftool @",
+                        "echo x | xargs -I@ git filter-branch @", "echo x | xargs -I@ git submodule update @"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("takes from the input an option or a verb that runs a command", r.stderr)
+        for command in ("echo f | xargs git add", "echo f | xargs -I{} git log -- {}", "echo f | xargs git rm"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_xargs_cut_by_a_quoted_or_escaped_separator_is_read_whole(self):
+        """L4: the plain cut splits xargs from its replacement or program at a quoted or escaped separator; such a command is refused (the shell's cut reads
+        it whole), and xargs_joined joins it on an escaped separator too, refuses past MAX_XARGS pieces and refuses a joined text it cannot cut into words."""
+        cap = "v" + ";a" * 210
+        for command in ("echo push | xargs -Iv\\; git v\\; origin HEAD", "sh -c \"echo push | xargs -I'v;w' git 'v;w' origin HEAD\"",
+                        "echo push | xargs -I'%s' git '%s' origin HEAD" % (cap, cap), "echo push | xargs -d\\; git",
+                        "echo push origin HEAD | xargs -d\\; -I@ sh -c 'git @'"):
+            with self.subTest(command=command[:80]):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        m = self.J.m
+
+        def joined(command):
+            ps = m.pieces(command)
+            n = next(k for k, p in enumerate(ps) if p.text.startswith("xargs"))
+            toks, i = m.parsed(ps[n].text)
+            return m.xargs_joined(ps, n, toks, i)
+        self.assertEqual(joined("echo push | xargs -Iv\\; git v\\; origin HEAD"), "xargs -Iv\x01 git v\x01 origin HEAD")
+        self.assertEqual(joined("echo push | xargs -d\\; git"), "xargs -d\x01 git")
+        self.assertEqual(joined("echo push | xargs -I'v;w' git 'v;w' origin HEAD"), "xargs -I'v w' git 'v w' origin HEAD")
+        self.assertIsNone(joined("ls | xargs rm # don't\necho done"))              # a quote in a comment opens nothing
+        with self.assertRaises(m.XargsUnjoined):
+            joined("echo push | xargs -I'%s' git x" % cap)
+        with self.assertRaises(m.XargsUnjoined):
+            joined("echo x | xargs -I'v;w git")
+        r = self.bash("ls | xargs rm # don't\necho done")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_shell_behind_xargs_reading_a_file_is_refused(self):
+        """L5: xargs -a FILE (--arg-file) takes its items from a file the guard does not read, so a shell whose program they make is refused (fed_refusal)."""
+        f = os.path.join(self.t, "items")
+        with open(f, "w") as fh:
+            fh.write("push\n")
+        for command in ("xargs -a %s -I@ sh -c 'git @ origin HEAD'", "xargs --arg-file=%s -I@ sh -c 'git @ origin HEAD'",
+                        "xargs --arg-file %s -I@ bash -c 'git @ origin HEAD'", "xargs -0a %s -I@ sh -c 'git @ origin HEAD'", "xargs -a%s sh"):
+            with self.subTest(command=command):
+                r = self.bash(command % f)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                # a shell with no -c string and no script is refused first as a push (its input may be -c and a push)
+                self.assertIn("no -c string and no script" if command.endswith(" sh") else "xargs -a reads", r.stderr)
+        m = self.J.m
+        for words, want in ((["xargs", "-a", "F", "sh"], "F"), (["xargs", "-aF", "sh"], "F"), (["xargs", "-0a", "F", "sh"], "F"), (["xargs", "--arg-file=F", "sh"], "F"),
+                            (["xargs", "--arg", "F", "sh"], "F"), (["xargs", "-d", "a", "sh"], None), (["xargs", "-I", "a", "sh"], None), (["xargs", "sh"], None)):
+            self.assertEqual(m.xargs_arg_file(words, len(words) - 1), want, words)
+        for command in ("xargs -a %s echo" % f, "xargs -a %s sh -c 'echo hi'" % f, "echo p | xargs -I{} sh -c 'echo {}; ls'"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_an_xargs_replacement_bash_expands_is_unreadable(self):
+        """L6: bash expands a brace expression (-I{a,b}, -I{1..2}) and a ~ that starts a word (-I ~) before xargs sees them, so the string xargs replaces is
+        another than the one written: such a replacement is one the guard cannot read."""
+        for command in ("echo push | xargs -I{a,b} git b origin HEAD", "echo push | xargs -I{1..2} git 2 origin HEAD",
+                        "echo push | xargs -I ~ sh -c 'git %s origin HEAD'" % self.home, "echo push | xargs -I ~ git ~ origin HEAD",
+                        "echo state | xargs -I ~ qargi lead ~ export"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        for command in ("echo p | xargs -I{} qargi skill list --project {}", "echo p | xargs -I{} sh -c 'echo {}; ls'"):
+            r = self.bash(command)
+            self.assertEqual(r.returncode, 0, (command, r.stderr))
+
+    def test_a_brace_word_in_the_area_or_verb_is_unreadable(self):
+        """A brace expression in the area or the verb of qargi (or of a script behind it) stands for several words: `qargi {lead,state,export}` is qargi lead
+        state export."""
+        for command in ("qargi {lead,state,export} --project app", "qargi lead {state,export} --project app", "qargi {skill,accept} p x",
+                        "bash lib/packs.sh {skill,accept} NAME", "{qargi,lead,state,export}"):
+            with self.subTest(command=command):
+                r = self.bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("brace expression", r.stderr)
+        r = self.bash("qargi skill list")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_xargs_cannot_supply_a_verb_in_any_area(self):
         spec = importlib.util.spec_from_file_location("commands_for_xargs", os.path.join(LIBDIR, "commands.py"))
         commands = importlib.util.module_from_spec(spec)
@@ -1019,12 +1319,12 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_an_xargs_replacement_outside_plain_word_characters_is_unreadable(self):
-        """The guard matches a replacement string in the area and verb only when it is made of letters, digits and _ @ % { } + . , : = ^ ~ (and - not
+        """The guard matches a replacement string in the area and verb only when it is made of letters, digits, _ @ % + . , : = ^ and the pair {} (and - not
         first): any other character may be read otherwise than xargs reads it (a quote, a blank, a separator, a redirection, a $, a parenthesis, a glob)."""
         m = self.J.m
-        for rep in ("{}", "@", "%", "V", "a.b", "x=y", "^~", "a-b", "{1}", "a,b:c+d", "_"):
+        for rep in ("{}", "@", "%", "V", "a.b", "x=y", "^", "a-b", "a{}b", "a,b:c+d", "_"):
             self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), rep, rep)
-        for rep in ("v;", "v|", "v&", "v<", "v>", "v$", "v)", "v(", "-x", "< ", "a b", "v'", 'v"', "v\\", "v*", "v?", "v[", "v`", "v#", "v!", "v\n", "v\x01"):
+        for rep in ("v;", "v|", "v&", "v<", "v>", "v$", "v)", "v(", "-x", "< ", "a b", "v'", 'v"', "v\\", "v*", "v?", "v[", "v`", "v#", "v!", "v\n", "v\x01", "{1}", "^~", "~", "~/x", "{a,b}", "{1..2}", "{", "}{"):
             self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), "", rep)
             self.assertEqual(m.xargs_replace_of(["xargs", "--replace=" + rep, "qargi"], 2), "", rep)
         self.assertIsNone(m.xargs_replace_of(["xargs", "qargi"], 1))
@@ -4535,6 +4835,9 @@ class StdinPrograms(HookCase):
         results = self.verdicts(self.UNREAD)
         self.assertEqual([c for c, r in results if r.returncode != 2], [], "allowed, but the program is not read")
         for c, r in results:
+            if c == "find . -name x | xargs bash":      # a shell behind xargs with no -c string and no script: refused first as a push (its input may be -c and a push)
+                self.assertIn("no -c string and no script", r.stderr, c)
+                continue
             self.assertIn("which the guard cannot read", r.stderr, c)
             self.assertIn("bash FILE", r.stderr, c)
 
@@ -5620,8 +5923,9 @@ class Segments(unittest.TestCase):
     def test_the_line_is_cut_at_every_separator_whatever_the_quotes(self):
         G = self.G
         texts = [t.strip() for t in G.segments('git commit -m "a; qargi upgrade" && ls | wc & sleep 1\nls')]
-        self.assertEqual(texts, ['git commit -m "a', 'qargi upgrade"', "ls", "wc", "sleep 1", "ls"])
-        self.assertEqual([t.strip() for t in G.segments("cat <<'E'\nqargi upgrade\nE")], ["cat <<'E'", "qargi upgrade", "E"])
+        # the plain cut, then the cut as the shell makes it (shell_cut), which keeps the quoted ; in its word
+        self.assertEqual(texts, ['git commit -m "a', 'qargi upgrade"', "ls", "wc", "sleep 1", "ls", 'git commit -m "a; qargi upgrade"', "ls", "wc", "sleep 1", "ls"])
+        self.assertEqual([t.strip() for t in G.segments("cat <<'E'\nqargi upgrade\nE")], ["cat <<'E'", "qargi upgrade", "E", "cat <<'E'"])   # the shell's cut leaves the body out
         self.assertEqual([t.strip() for t in G.segments("echo a >&2 &> f 2>&1 &&ls")], ["echo a >&2 &> f 2>&1", "ls"])      # & is a separator only alone
 
     def test_a_substitution_is_a_command_of_its_own_also_inside_quotes(self):
@@ -5835,6 +6139,295 @@ class Substitutions(HookCase):
     def test_a_substitution_of_an_ordinary_command_is_allowed(self):
         for c in self.MAY_RUN:
             self.assertEqual(self.bash(c).returncode, 0, c)
+
+
+class UnreadConstructs(HookCase):
+    """The guard does not model every construct of bash: what its cut as the shell cuts it (shell_scan) does not read is named, and a line that holds one
+    is refused, at the top of the line, in a substitution and in a command line handed to a shell. Each bypass below hid a git push behind a construct
+    the cut read otherwise than bash: a heredoc body or a here-string with a quote in it run by a shell, a heredoc run by an interpreter, an escaped >
+    before |, $'..', a comment after an escaped blank or a substitution, a heredoc inside a substitution (the commit idiom with an apostrophe), (( ))
+    with <<, a quote in ${..} under double quotes, a case or a comment inside a substitution, an extended glob with |, a quote or a substitution left
+    open; (GLUED) a case or a coproc anywhere in command position, a reserved word glued to a closing ), }, ]] or )), a ! glued to a grouping; and
+    (FAMILIES) a reserved word glued to ( or {, time with an option, a function definition, a for without in, select, a reserved word glued to a closing
+    fi, done or esac. $'..' and an extended glob are read (as one part of their word); the others are refused."""
+    PUSH = "env 'X=a;b' git push origin HEAD"
+    BYPASSES = (
+        "bash <<'EOF'\n" + PUSH + "\nEOF", "cat <<'EOF' | sh\n" + PUSH + "\nEOF", "bash <<EOF\n" + PUSH + "\nEOF", "cat <<<x\n" + PUSH,
+        "cat <<<\"$(" + PUSH + ")\"", "sh <<<\"" + PUSH + "\"", "python3 - <<'EOF'\nimport os; os.system(\"" + PUSH + "\")\nEOF",
+        "bash <<'EOF'\ngit push origin HEAD\nEOF", "cat <<'EOF' | sh\ngit push origin HEAD\nEOF", "cat <<<x\ngit push origin HEAD",
+        "echo \\>| git push origin HEAD", "echo \\>& git push origin HEAD", "echo \\<& qargi lead state export",
+        "env $'X=\\'a;b' git push origin HEAD", "env $'X=\\'a;b' qargi lead state export",
+        "echo x\\ #; " + PUSH, "echo $(true)#; " + PUSH,
+        "git commit -m \"$(cat <<'EOF'\nit's done\nEOF\n)\"; " + PUSH, "echo \"$(cat <<'EOF'\nit's\nEOF\n)\"; " + PUSH,
+        "((x=1<<2))\n" + PUSH, "x=$((1<<2)); " + PUSH, "echo \"${x:-'}\"; " + PUSH,
+        "echo $(case a in a) echo x;; esac); " + PUSH, "echo $(true #')\n); " + PUSH, "echo `true #'`; " + PUSH,
+        "env X=@(a|b)c git push origin HEAD", "env X=@(a|b)c qargi lead state export",
+        "echo 'unterminated; " + PUSH, "echo $(true; " + PUSH,
+    )
+    UNREAD = (                                                   # no refused verb in them: refused for the construct alone
+        "((x=1<<2))", "echo $((1<<2))", "echo $[1>>1]", "echo \"${x:-'a'}\"", "echo \"${x:-\"a\"}\"",
+        "echo $(case a in a) echo x;; esac)", "echo $(ls # list\n)", "echo `ls # list`", "echo 'open", "echo \"open",
+        "echo $(ls", "echo `ls", "echo ${x", "echo \\>| cat", "echo \\<& cat", "bash <<'EOF'\necho 'a'\nEOF", "sh <<<\"echo 'a'\"",
+        "cat <<'EOF' | bash\necho \"a\" # b\nEOF", "bash <<'EOF'\nls\\\nEOF", "python3 <<'EOF'\nprint(1)\nEOF", "python3 - <<'EOF'\nprint(1)\nEOF",
+        "cat <<'EOF' | perl\nprint 1;\nEOF", "node <<<'console.log(1)'", "bash -c 'x=$((1<<2))'", "bash -c 'echo $(ls # c\n)'",
+    )
+    ALLOWED = (
+        "git commit -m \"$(cat <<'EOF'\nit's done\nEOF\n)\"; git status", "git commit -m \"$(cat <<'EOF'\nSubject\n\nBody with ; and | in it.\nEOF\n)\"",
+        "cat <<'EOF' > notes.txt\nhello; world\nEOF", "cat <<EOF > notes.txt\nit's $(date)\nEOF", "cat <<-'EOF' | wc -l\n\tx\n\tEOF", "tee f <<<'a; b'",
+        "git commit -F - <<'EOF'\nit's; fine\nEOF", "echo \"$(date); ok\"", "x=$((1+2)); echo $x", "((i++)) || true", "echo ${x:-a} \"${y:-b}\" ${z:-'c d'}",
+        "python3 script.py <<'EOF'\ndata\nEOF", "python3 -m json.tool <<'EOF'\n{}\nEOF", "python3 -c 'import sys; print(sys.stdin.read())' <<<'x'",
+        "bash script.sh <<<'input'", "sh -c 'read x; echo $x' <<<'y'", "ls # it's", "echo a#b 'c'#d", "grep -E 'a|b' f | head", "ls @(a)",
+        "[[ -n $x ]] && echo y", "echo \"a'b\" 'c\"d'", "echo $( (cd /tmp && ls) )", "diff <(ls) <(ls -a)",
+        "echo `date` $(date)", "cat <<'A' <<'B'\na\nA\nb\nB", "echo \"$HOME\" ${#x} $# ${x#a} ${x%%b}", "echo $'a\\tb'", "printf '%s' $'x'",
+        "ls @(a|b)", "rm -f !(a|b).o", "bash <<'EOF'\nls\nEOF", "sh <<<'ls -la'", "cat <<'EOF' | bash\nmake test\nEOF", "echo hi | sh -c \"echo $'x'\"",
+        "if true; then echo hi; fi", "if [ -f x ]; then cat x; fi", "for f in a b; do echo $f; done", "while read l; do echo \"$l\"; done < f", "! grep -q x f",
+        "[[ -f x ]] && echo y", "(cd sub && make test)", "{ echo a; echo b; } > out.txt", "if (true); then echo hi; fi", "if [[ -f x ]]; then cat x; fi",
+        "while (true); do break; done", "echo case coproc", "git log --grep case",
+    )
+
+    # Fail closed: a case or a coproc in command position, a reserved word right after a ), }, ]] or (( )) that closes a compound command, and a ! glued to a
+    # grouping are refused for the construct. Each ran the command inside it unrefused (`!{`, a syntax error to bash, is refused with them): the
+    # case-stripper took `(a)` for no pattern, the plain cut kept `if (true) then git push` as one piece with `if` for the program, coproc was not read,
+    # and `!(` was read as an extended glob.
+    GLUED = (
+        "case a in (a) %s;; esac", "case a in a) %s;; esac", "echo hi; case a in a) %s;; esac", "if true; then case a in a) %s;; esac; fi",
+        "if (true) then %s; fi", "if (true)then %s; fi", "while (true) do %s; done", "until (false) do %s; done",
+        "if false; then :; elif (x) then %s; fi", "if false; then :; else (x) then %s; fi", "if [[ -n x ]] then %s; fi", "if { true; } then %s; fi",
+        "if (( 1 )) then %s; fi", "for f in a; do (true) done; %s", "if true; then (%s) fi", "{ (%s) }",
+        "coproc C { %s; }", "coproc %s", "coproc C (%s)", "!(%s)", "!{ %s; }", "if !(%s); then :; fi", "echo $(!(%s))",
+    )
+    VERBS = ("git push origin HEAD", "qargi lead state export")
+
+    def test_a_case_a_coproc_a_glued_keyword_and_a_glued_bang_are_refused(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.GLUED for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for text, why in (("case a in (a) ls;; esac", "case"), ("coproc C { ls; }", "coproc"), ("coproc ls", "coproc"), ("if (true) then ls; fi", "then right after a closing )"),
+                          ("while (true) do ls; done", "do right after a closing )"), ("if [[ x ]] then ls; fi", "closing ]]"), ("if { true; } then ls; fi", "closing }"),
+                          ("if ((1)) then ls; fi", "closing ))"), ("if (true) \\\nthen ls; fi", "a line continuation"), ("!(ls)", "! glued"), ("!{ ls; }", "! glued"),
+                          ("![[ x ]]", "! glued"), ("echo `case a in a) ls;; esac`", "case")):
+            self.assertIn(why, m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        for text in ("echo case coproc then do", "git log --grep case", "for x in case coproc; do echo $x; done", "rm -f !(a|b).o", "echo !(a)", "ls case.txt",
+                     "[[ -f x ]] && echo y", "if (true); then ls; fi", "(true) && ls", "echo }; echo then", "for ((i=0; i<3; i++)); do echo $i; done"):
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # Whole families refused (round 4): a reserved word glued to ( or {, time with an option or --, every function definition, a for loop without in
+    # and select, a reserved word glued to a closing fi, done or esac, and case, coproc and !( after any word that opens command position. Each form
+    # ran the command inside it unrefused: the plain cut read `then(git`, `-p`, `f` or `x` for the program, or let the lead flag go false before case.
+    FAMILIES = (
+        "if true; then(%s); fi", "if(%s); then :; fi", "while(%s); do break; done", "until(%s); do :; done", "for x in a; do(%s); done",
+        "if false; then :; else(%s); fi", "if false; then :; elif(%s); then :; fi", "time(%s)", "coproc(%s)", "then{ %s; }",
+        "time -- (%s)", "time -p -- (%s)", "time -p case a in (a) %s;; esac", "time '-p' (%s)",
+        "function f { case a in (a) %s;; esac; }; f", "function f case a in (a) %s;; esac; f", "function f { %s; }; f", "! function f { %s; }; f",
+        "set -- a; for x do case a in (a) %s;; esac; done", "time -p !(%s)", "function f { !(%s); }; f",
+        "if if true; then true; fi then %s; fi", "while until true; do :; done do %s; break; done", "case a in (b) :;; esac then %s",
+        "set -- a; for x do %s; done", "set -- a; select x do %s; done", "select x in a; do %s; done",
+        "f () { %s; }; f", "f()(%s); f", "function f()(%s); f", "f ( ) { %s; }; f", "f()\n{ %s; }\nf", "x=1 f() { %s; }; f",
+        "{ case a in (a) %s;; esac; }", "( case a in (a) %s;; esac )", "time case a in (a) %s;; esac", "time coproc %s", "time !(%s)", "{ !(%s); }",
+    )
+    FAMILIES_ALLOWED = (
+        "if true; then echo hi; fi", "if [ -f x ]; then cat x; fi", "for f in a b; do echo $f; done", "for ((i=0;i<3;i++)); do echo $i; done",
+        "while read l; do echo \"$l\"; done < f", "! grep -q x f", "[[ -f x ]] && echo y", "(cd sub && make test)", "{ echo a; echo b; } > out.txt",
+        "if true; then (cd sub && ls); fi", "time make test", "time (make test)", "echo case done", "case=1", "ls !(*.txt)",
+        "jq \"if (.a) then 1 else 2 end\" f", "git commit -m \"$(cat <<'EOF'\nit's done\nEOF\n)\"", "for x; do echo $x; done", "for x\nin a; do echo $x; done",
+        "for x in; do echo; done", "echo time -p", "echo function select for", "x=(); echo ok", "declare -a a=()", "local -a arr=( )", "a+=(x)", "time { ls; }",
+        "echo done done", "/usr/bin/time -p make", "/usr/bin/time -f %e git status",
+    )
+
+    def test_whole_families_of_unread_constructs_are_refused(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.FAMILIES for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for text, why in (("if(ls); then :; fi", "reserved word glued"), ("time(ls)", "reserved word glued"), ("then{ ls; }", "reserved word glued"),
+                          ("for((i=0;i<3;i++)); do :; done", "reserved word glued"), ("time -p ls", "time with an option"), ("time -- ls", "time with an option"),
+                          ("time \"-p\" ls", "time with an option"), ("function f { ls; }", "function definition"), ("f() { ls; }", "function definition"),
+                          ("f ( ) (ls)", "function definition"), ("f() { echo \"$1\"; }; f x", "function definition"), ("for x do ls; done", "for loop without in"),
+                          ("select x in a; do ls; done", "select"), ("if true; then :; fi then ls; fi", "closing fi"), ("while :; do :; done do ls; done", "closing done"),
+                          ("case a in a) :;; esac then ls", "case"), ("time -p case a in a) ls;; esac", "time with an option"), ("{ case a in a) ls;; esac; }", "case"),
+                          ("time coproc ls", "coproc"), ("time !(ls)", "! glued"), ("for x in a; do for y in b; do :; done done", "closing done"),
+                          # bash's time keyword takes -p and -- only: `time -f %e CMD` runs a command named -f, so the guard read these as GNU time's
+                          # options; that program written out (/usr/bin/time -f ...) stays a wrapper the guard reads
+                          ("time -p make", "time with an option"), ("time -f %e git status", "time with an option"), ("time -o build/t true", "time with an option")):
+            self.assertIn(why, m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.FAMILIES_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.FAMILIES_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # Round 5, the last: the broadest simple rules, fail closed. A line continuation (a backslash right before a newline) outside quotes is refused
+    # wherever it stands: bash joins the lines, so a reserved word split by one (ca\<NL>se, ti\<NL>me, fo\<NL>r, the\<NL>n, cop\<NL>roc, ]\<NL>]) was
+    # read as two words by the scan and as one by bash, and ran the command inside it.
+    CONTINUATION = (
+        "ca\\\nse a in (a) %s;; esac", "ti\\\nme -- (%s)", "set -- a; fo\\\nr x do %s; done", "if true; the\\\nn(%s); fi", "cop\\\nroc C { %s; }",
+        "if [[ a ]\\\n] then %s; fi", "echo a \\\n; %s", "%s \\\n--force", "ls @(a\\\n|b); %s", "echo $(%s \\\n)",
+    )
+    CONTINUATION_ALLOWED = ("echo 'a\\\nb'", "echo \"a\\\nb\"", "cat <<'EOF' > notes.txt\na \\\nb\nEOF", "git commit -m \"$(cat <<'EOF'\nSubject \\\nEOF\n)\"")
+
+    def test_a_line_continuation_is_refused(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.CONTINUATION for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for text in ("ca\\\nse a in (a) ls;; esac", "make \\\ntest", "if (true) \\\nthen ls; fi", "ls @(a\\\n|b)", "echo `ls \\\n`", "sh -c 'make \\\ntest'"):
+            if not text.startswith("sh -c"):                     # the string a shell is handed is read on its own (handed_unread)
+                self.assertIn("a line continuation", m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.CONTINUATION_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.CONTINUATION_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # Round 5: any reserved word or { right after a closing ), )), }, ]], fi, done or esac with only blanks between, glued or not. After (( )) the scan
+    # did not look at the word glued to the )) (at_word was false), so bash ran the body of each of these.
+    GLUED_CLOSER = (
+        "if ((1))then %s; fi", "while ((1))do %s; break; done", "for ((;;))do %s; break; done", "for ((;;)){ %s; break; }", "until ((0))do %s; break; done",
+        "if (true)then %s; fi", "if ((1)) then %s; fi", "if false; then :; elif ((1))then %s; fi", "for ((;;)) { %s; break; }",
+    )
+    GLUED_CLOSER_ALLOWED = ("[[ ( -n x ) ]] && echo y", "((i++)) || true", "echo $(ls)then", "x=$((1+2)); echo $x", "while (( i < 3 )); do i=$((i+1)); done",
+                            "for ((i=0;i<3;i++)); do echo $i; done", "(cd sub && make test) && echo done", "{ ls; } > out.txt; echo then")
+
+    def test_a_reserved_word_glued_to_a_closing_paren_is_refused(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.GLUED_CLOSER for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for text, why in (("if ((1))then ls; fi", "then right after a closing ))"), ("for ((;;)){ ls; }", "{ right after a closing ))"),
+                          ("while ((1))do ls; done", "do right after a closing ))"), ("(ls)if true; then :; fi", "if right after a closing )"),
+                          ("(ls) time ls", "time right after a closing )")):
+            self.assertIn(why, m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.GLUED_CLOSER_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.GLUED_CLOSER_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # Round 5: an empty () is the one of a function definition unless it follows NAME= or NAME+= at the start of a word (an array assignment). A
+    # function name may end in an extended-glob character, read as an empty pattern @( ), or in a = after a character no NAME holds, so these ran.
+    EMPTY_PARENS = (
+        "f+()(%s); f+", "f@()(%s); f@", "f!()(%s); f!", "f*()(%s); f*", "f?()(%s); f?", "a-b=()(%s); a-b=", "1a=()(%s); 1a=", "f+ ( ) { %s; }; f+",
+        "f.()(%s); f.", "x=1 g@() { %s; }; g@",
+    )
+    EMPTY_PARENS_ALLOWED = ("x=(); echo ok", "declare -a a=()", "local -a arr=( )", "a+=(); echo ok", "(x=()); echo ok", "{ x=(); }", "ls @(a|b)",
+                            "rm -f !(a|b).o", "ls !(*.txt)", "_a1=( ); echo ok")
+
+    def test_an_empty_pair_of_parens_is_an_array_only_after_a_name_and_an_equals(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.EMPTY_PARENS for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for form in self.EMPTY_PARENS:
+            text = form % "ls"
+            self.assertIn("function definition", m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.EMPTY_PARENS_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.EMPTY_PARENS_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # Round 5: a reserved word opens command position again only where bash reads it as one: at the start of a command (after a separator, &&, ||, |,
+    # &, (, or if, then, elif, else, while, until, do, !, { or time that itself stood there), never as the argument of a plain command. Round 4 let
+    # any of these words reopen it wherever it stood, which refused plain lines (`echo time for bed`: "a for loop without in"). Each refused form
+    # below keeps a reserved word in command position. The scan does not read inside [[ ]] specially: its ( and | open command position as anywhere
+    # else (rounds 5 and 6 gave [[ ]] a state of its own, set where bash reads [[ as a plain word whose || and | run the next command).
+    COMMAND_POSITION = (
+        "echo x | case a in (a) %s;; esac", "echo x && time case a in (a) %s;; esac", "! time case a in (a) %s;; esac", "{ time case a in (a) %s;; esac; }",
+        "( select x in a; do %s; done )", "echo x & coproc %s", "if case a in (a) %s;; esac; then :; fi", "while ! case a in (a) %s;; esac; do break; done",
+        "[[ a ]] && case a in (a) %s;; esac", "[[ a ]]; case a in (a) %s;; esac", "[[ a\ncase a in (a) %s;; esac", "echo x; for x do %s; done",
+        "true || ! case a in (a) %s;; esac", "[[ ((a))]] && case a in (a) %s;; esac", "[[ a ]] || { time coproc %s; }", "until time ! case a in (a) %s;; esac; do :; done",
+        # After an assignment, a redirection, << or <<< bash reads [[ as a plain name, so its || and | run the next command (round 5 read [[ ]] there
+        # and let these run).
+        "x=1 [[ a || case a in (a) %s;; esac", "x=1 [[ a || for x do %s; done", "x=1 [[ a || !(%s)", "x=1 if [[ a || case a in (a) %s;; esac",
+        "<if [[ a || case a in (a) %s;; esac", "<<<if [[ a || case a in (a) %s;; esac", "echo $(x=1 [[ a || case a in (a) %s;; esac)",
+        "x=1 [[ a | case a in (a) %s;; esac", "x=1 [[ a || time case a in (a) %s;; esac", "x=1 [[ a || ! case a in (a) %s;; esac",
+        "x=1 [[ a || { case a in (a) %s;; esac; }", "<<E [[ a || case a in (a) %s;; esac\nE",
+        # A [[ behind a quoted or escaped program, a word glued to it, or a [[ glued to a quote, an expansion or an escape, is a plain word too
+        # (round 6 still read [[ ]] there and let these run).
+        "\\false [[ a || case a in (a) %s;; esac", "\\echo [[ a | case a in (a) %s;; esac", "if\\x [[ a || case a in (a) %s;; esac",
+        "\\x [[ a || !(%s)", "\\x [[ a || for x do %s; done", "[['' a || case a in (a) %s;; esac", "[[$x a || case a in (a) %s;; esac",
+        "[[\"\" a || case a in (a) %s;; esac", "[[\\  a || case a in (a) %s;; esac",
+        # A real [[ ]] whose pattern holds a reserved word right after ( or | is refused too, as the scan reads that ( and | as command positions: fail
+        # closed, the price of not reading [[ ]] specially.
+        "[[ $x =~ ^(if|for)$ ]] && %s",
+    )
+    COMMAND_POSITION_ALLOWED = (
+        "echo time for bed", "echo do for x", "git grep -w if for", "echo if case coproc select function",
+        "grep -w for f | grep -w time", "[[ -n $x && ( $y == a || $y == b ) ]] && echo y", "ls -l time case", "echo { case }",
+        "[[ $x =~ (a|b) ]] || echo case for x", "for x in a; do echo then for $x; done",
+    )
+
+    def test_a_reserved_word_opens_command_position_only_where_bash_reads_it(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.COMMAND_POSITION for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for form in self.COMMAND_POSITION:
+            self.assertIsNotNone(m.shell_unread(form % "ls"), form)
+        ok = [(c, r.stderr[:160]) for c in self.COMMAND_POSITION_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.COMMAND_POSITION_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+        text = "[[ $x =~ ^(if|for)$ ]] && echo y"                  # allowed in rounds 5 and 6; refused again with the [[ ]] state gone (fail closed)
+        r = self.guard(text)
+        self.assertEqual(r.returncode, 2, text)
+        self.assertIn("cannot read this shell construct", r.stderr, text)
+        wrong = [(form % v, r.stderr[:120]) for form in self.FAMILIES + self.GLUED for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "a family refused in round 4 is allowed again")
+
+    # A ( after the keywords a command follows opens a subshell as one at the start does; the guard stripped only the one stuck to the first word, so
+    # the program read `(git` and each of these ran unrefused.
+    SUBSHELL_AFTER_KEYWORD = ("! (%s)", "! ( %s )", "if true; then (%s); fi", "if false; then :; else (%s); fi", "time (%s)", "time -p (%s)", "while (%s); do :; done",
+                              "until (%s); do :; done", "if ! (%s); then :; fi", "for f in a; do (%s); done", "{ (%s); }", "( (%s) )", "( ( %s ) )")
+
+    def test_a_subshell_after_a_keyword_is_read(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.SUBSHELL_AFTER_KEYWORD for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        for form in self.SUBSHELL_AFTER_KEYWORD:
+            r = self.guard(form % "git push origin HEAD")
+            self.assertIn("Agents never push", r.stderr, form)
+        for text in ("! (git push origin HEAD)", "time -p (git push origin HEAD)", "( (git push origin HEAD) )", "then (git push origin HEAD)"):
+            toks, i = self.J.m.parsed(text)
+            self.assertEqual(toks[i:i + 2], ["git", "push"], text)
+        ok = [(c, r.stderr[:120]) for c in ("! (cd sub && make test)", "if true; then (cd sub && make test); fi", "time (make test)", "( (ls) )",
+                                            "{ (echo a); echo b; } > out.txt", "while (( i < 3 )); do i=$((i+1)); done") for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+
+    def test_a_construct_the_guard_does_not_model_is_refused(self):
+        wrong = [c for c in self.BYPASSES if self.guard(c).returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        for c in self.UNREAD:
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("cannot read this shell construct", r.stderr, c)
+            self.assertTrue(guard_shaped(r.stderr), r.stderr)
+
+    def test_a_plain_command_line_is_allowed(self):
+        wrong = [(c, r.stderr[:160]) for c in self.ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
+    def test_the_scan_names_the_construct_and_cuts_as_bash(self):
+        m = self.J.m
+        for text, why in (("((a<<1))", "<< or >>"), ("echo $((a>>1))", "<< or >>"), ("echo \"${x:-'}\"", "${...}"), ("x $(case y in y) z;; esac)", "case"),
+                          ("x $(y #z\n)", "comment"), ("echo 'x", "left open"), ("echo $'x", "left open"), ("echo $(x", "left open"),
+                          ("echo \\>| x", "escaped >"), ("bash <<E\n'x'\nE", "bash reads"), ("cat <<<x | python3", "python3 reads")):
+            self.assertIn(why, m.shell_unread(text) or "", text)
+        for text in ("ls", "echo $((1+2))", "cat <<'E'\n$'x' it's (( <<\nE", "echo \"$(a ')' ; b)\" `c; d` 2>&1 >| f", "x # $'y' it's", "echo ${x:-'a'}",
+                     "echo $'it\\'s; x'", "ls +(a|b)", "bash <<E\nx\nE"):
+            self.assertIsNone(m.shell_unread(text), text)
+        self.assertEqual(m.shell_cut("git commit -m \"$(cat <<'EOF'\nit's\nEOF\n)\"; ls")[0], ("git commit -m \"$(cat <<'EOF'\nit's\nEOF\n)\"", ";", " ls"))
+        self.assertEqual(m.shell_cut("echo x\\ #; ls")[0], ("echo x\\ #", ";", " ls"))
+        self.assertEqual(m.shell_cut("echo $(true)#; ls")[0], ("echo $(true)#", ";", " ls"))
+        self.assertEqual(m.shell_cut("cat <<<x\nls")[0], ("cat <<<x", "\n", "ls"))
+        self.assertEqual(m.shell_cut("x=$(cat <<E\na)\nE\n); ls")[0], ("x=$(cat <<E\na)\nE\n)", ";", " ls"))
+        self.assertEqual(m.shell_cut("env $'X=\\'a;b' git; ls")[0], ("env $'X=\\'a;b' git", ";", " ls"))
+        self.assertEqual(m.shell_cut("env X=@(a|b)c git; ls")[0], ("env X=@(a|b)c git", ";", " ls"))
 
 
 class RunRecord(HookCase):
@@ -7423,7 +8016,7 @@ class WrapperOptions(HookCase):
         self.verbs("nice -5 @@")
         self.verbs("time -f %e @@")
         self.verbs("xargs -n1 @@")
-        self.allowed(("nice -n 5 make test", "nice -5 make", "time -p make", "time -f %e git status", "xargs -n1 echo", "parallel -j4 echo ::: a"))
+        self.allowed(("nice -n 5 make test", "nice -5 make", "/usr/bin/time -p make", "/usr/bin/time -f %e git status", "xargs -n1 echo", "parallel -j4 echo ::: a"))
 
     def test_an_option_the_guard_does_not_know_fails_closed(self):
         """sudo -h is --help alone and --host with a value; an abbreviation (timeout --sig) and an option of no table are not known either: the program is
@@ -7586,7 +8179,7 @@ class WrapperOptions(HookCase):
             self.refused("env -u %s python3 %s/install_record.py uninstall" % (v, lib), InstallRecordScript.WHY)
             self.pushes(("exec -a %s git push" % v, "sudo -p %s git push" % v, "timeout -s %s 5 git push" % v))
         self.own_install()
-        self.allowed(("sudo -p '< ' ls", "env -u '<x' git status", "exec -a '>x' git status", "time -f '<%e' make", "xargs -I '<f' echo '<f'",
+        self.allowed(("sudo -p '< ' ls", "env -u '<x' git status", "exec -a '>x' git status", "/usr/bin/time -f '<%e' make", "xargs -I '<f' echo '<f'",
                       "timeout -s '>x' 5 git status", "sudo -p '> ' bash install.sh --user", "sudo -u 2>/dev/null root ls",
                       "timeout -k 2>/dev/null 1 5 git status"))
 
@@ -7635,7 +8228,7 @@ class WrapperOptions(HookCase):
                 self.refused(c, why)
         self.own_install()
         self.allowed(("sudo -p 2> /dev/null '<x' git status", "env -u 2> /dev/null X git log", "timeout -s 2>/dev/null KILL 60 python3 tests/test_guard.py",
-                      "sudo -u 2>/dev/null nobody ls", "time -f 2> /dev/null '%e' git status", "nice -n 2> /dev/null 5 make test",
+                      "sudo -u 2>/dev/null nobody ls", "/usr/bin/time -f 2> /dev/null '%e' git status", "nice -n 2> /dev/null 5 make test",
                       "sudo -p 2> /dev/null '<' bash install.sh --user", "sudo -p 2>/dev/null '<x' env -u 2>/dev/null '<x' git log"))
 
     def test_the_readings_of_a_segment_are_bounded(self):
@@ -7693,6 +8286,20 @@ class WrapperOptions(HookCase):
                       ["pw\\", "-h", "host", "bash", "<<<", "git status\\"]):
             with self.subTest(words=words):
                 self.assertEqual(list(m.split_words(m.rejoin(words))), words)
+
+    def test_rejoin_quotes_a_word_with_a_separator(self):
+        """A word with ; | & or a newline, or one that starts with #, is quoted when rejoined: unquoted, the plain cut and the shell's cut cut the reading at
+        it, and `env -u '<x' -u 'a;b' git push origin HEAD` (the reading where '<x' is the value of -u) put `b git push` in the program's place."""
+        m = self.J.m
+        for w in ("a;b", "a|b", "a&b", "a\nb", "#x"):
+            self.assertTrue(m.rejoin(["env", w, "ls"]).startswith('env "'), w)
+            self.assertEqual(m.shell_cut(m.rejoin(["env", w, "ls"]))[0], (m.rejoin(["env", w, "ls"]),), w)
+        self.assertEqual(m.rejoin(["env", "a#b", "ls"]), "env a#b ls")
+        for c in ("env -u '<x' -u 'a;b' git push origin HEAD", "env -u '<x' -u 'a|b' git push origin HEAD", "sudo -p '<x' -u 'a&b' git push origin HEAD",
+                  "env -u '<x' -u 'a;b' qargi lead state export"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+        self.allowed(("env -u '<x' -u 'a;b' ls",))
 
     def test_the_other_reading_keeps_a_word_that_holds_a_backslash(self):
         """sudo -p 'pw\\' -h host PROGRAM: the reading without the unknown -h and its value keeps 'pw\\' one word, so the program is still found."""
@@ -7886,7 +8493,8 @@ class ThirdReview(HookCase):
     # --- finding 2: a cd is followed only when it is a plain command of the top level
     MAYBE_CD = ("(cd D); %s", "if false; then cd D; fi; %s", ": $(cd D); %s", "echo `cd D`; %s", "false && cd D; %s", "true || cd D; %s", "cd D & %s", "cd D | cat; %s",
                 "for i in 1; do cd D; done; %s", "while false; do cd D; done; %s", "case x in y) cd D;; esac; %s", "f() { cd D; }; %s", "cd /nonexistent-zz; %s", "(cd /tmp; cd D) ; %s",
-                "echo 'x\ncd D\ny'; %s", "# cd D\n%s", "true # ; cd D\n%s", "cat <<E\ncd D\nE\n%s")
+                "echo 'x\ncd D\ny'; %s", "# cd D\n%s", "true # ; cd D\n%s", "cat <<E\ncd D\nE\n%s", "! (cd D); %s", "time (cd D); %s", "( (cd D) ); %s",
+                "if true; then (cd D); fi; %s")
 
     def test_a_cd_that_may_not_happen_does_not_move_the_judgment_of_the_next_write(self):
         """From the clone, under the read-only class, `(cd ../../out); echo x > a` writes into the clone; so does every form where the cd may not have changed
@@ -9470,7 +10078,7 @@ class HandedStrings(HookCase):
         self.assertEqual(wrong, [])
         os.makedirs(os.path.join(self.clone, "build"), exist_ok=True)
         ok = ("strace -o build/trace.log true", "xvfb-run -e build/xvfb.log make test", "script -q -c 'make test' build/log.txt", "flock build/l make",
-              "time -o build/t true", "stdbuf -oL stat README.md", "valgrind --log-file=build/v.log ./a.out")
+              "/usr/bin/time -o build/t true", "stdbuf -oL stat README.md", "valgrind --log-file=build/v.log ./a.out")
         wrong = [(c, r.stderr[:120]) for c, r in self.table(ok) if r.returncode != 0]
         self.assertEqual(wrong, [])
 
