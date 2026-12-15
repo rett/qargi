@@ -8,6 +8,7 @@ import fcntl
 import io
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -601,12 +602,17 @@ class Status(Base):
         self.assertEqual((doc["state"], doc["holder"], doc["waiting"]), ("free", None, []))
         self.assertFalse(os.path.exists(self.dir), "status made the directory")
 
+    def entries(self):
+        """The names in the queue directory, sorted, without the temporary file of a write in flight: a waiter rewrites its file as NAME.tmp.PID and renames it
+        (lib/lane.py _atomic), so a listing taken at that moment may hold it. Any other new or missing name still shows."""
+        return sorted(n for n in os.listdir(self.dir) if not re.search(r"\.tmp\.[0-9]+$", n))
+
     def test_status_json_lists_the_holder_and_the_waiters(self):
         a = self.helper("running")
         a.taken()
         b = self.helper("next", "auto")
         until(lambda: self.waits(b), "the waiter file")
-        before = sorted(os.listdir(self.dir))
+        before = self.entries()
         doc = self.status()
         self.assertEqual(doc["state"], "held")
         self.assertEqual({k: doc["holder"][k] for k in ("pid", "project", "verb", "name", "head")}, {"pid": a.p.pid, "project": "app", "verb": "feature verify", "name": "running", "head": "a" * 40})
@@ -615,7 +621,7 @@ class Status(Base):
         self.assertIn("suite queue: held", text)
         self.assertRegex(text, r"holder\s+app\s+feature verify\s+running\s+a{8}\s+\d+s\s+%d" % a.p.pid)
         self.assertRegex(text, r"1\s+app\s+feature verify\s+next\s+a{8}\s+\d+s\s+%d" % b.p.pid)
-        self.assertEqual(sorted(os.listdir(self.dir)), before, "status changed the directory")
+        self.assertEqual(self.entries(), before, "status changed the directory")
 
     def test_a_document_that_breaks_its_registry_file_is_70_with_nothing_printed(self):
         with mock.patch.object(Q, "status_data", lambda state: {"schema": 1, "kind": "qargi-suite-queue", "state": "free", "holder": None, "waiting": [{"position": "one"}]}):
