@@ -1529,6 +1529,21 @@ class Managed(unittest.TestCase):
             self.assertIn("not checked: %s cannot be listed" % d, checks["owner-keys"]["detail"])
         self.assertEqual(self.failing()[0], [])
 
+    @unittest.skipIf(os.geteuid() == 0, "root can search read-only directories")
+    def test_listable_ssh_directory_without_search_permission(self):
+        d = os.path.join(self.home, ".ssh/sub")
+        os.makedirs(d)
+        os.chmod(d, 0o400)
+        try:
+            self.assertEqual(os.listdir(d), [])
+            bad, checks, _ = self.failing()
+        finally:
+            os.chmod(d, 0o700)
+        self.assertEqual(bad, ["owner-keys", "trusted-signing-keys"])
+        for fid in bad:
+            self.assertIn("not checked: %s has no search permission" % d, checks[fid]["detail"])
+            self.assertNotIn("cannot be listed", checks[fid]["detail"])
+
     def test_a_key_the_ssh_configuration_names_outside_the_ssh_directory_fails_owner_keys(self):
         """N3: IdentityFile of ~/.ssh/config, and of a file it includes, names keys anywhere: a readable one outside the ssh directory fails
         owner-keys (its public half is compared like any other). An argument that cannot be resolved here (a token of the host, a relative path)

@@ -1153,6 +1153,10 @@ def ssh_files(top):
         return ([top] if os.path.isfile(top) and readable(top) else []), []
 
     def unlisted(e):
+        if not os.access(e.filename, os.X_OK):
+            problems.append("not checked: %s has no search permission, so a key in it would be missed: "
+                            "make it searchable or keep it out of the sandbox" % e.filename)
+            return
         problems.append("not checked: %s cannot be listed (%s), so a key in it would be missed: make it listable or keep it out of the sandbox"
                         % (e.filename, e.strerror))
     for d, dirs, names in checked_walk(top, unlisted):
