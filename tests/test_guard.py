@@ -6204,7 +6204,7 @@ class UnreadConstructs(HookCase):
         m = self.J.m
         for text, why in (("case a in (a) ls;; esac", "case"), ("coproc C { ls; }", "coproc"), ("coproc ls", "coproc"), ("if (true) then ls; fi", "then right after a closing )"),
                           ("while (true) do ls; done", "do right after a closing )"), ("if [[ x ]] then ls; fi", "closing ]]"), ("if { true; } then ls; fi", "closing }"),
-                          ("if ((1)) then ls; fi", "closing ))"), ("if (true) \\\nthen ls; fi", "then right after"), ("!(ls)", "! glued"), ("!{ ls; }", "! glued"),
+                          ("if ((1)) then ls; fi", "closing ))"), ("if (true) \\\nthen ls; fi", "a line continuation"), ("!(ls)", "! glued"), ("!{ ls; }", "! glued"),
                           ("![[ x ]]", "! glued"), ("echo `case a in a) ls;; esac`", "case")):
             self.assertIn(why, m.shell_unread(text) or "", text)
             r = self.guard(text)
@@ -6259,6 +6259,108 @@ class UnreadConstructs(HookCase):
         self.assertEqual(ok, [])
         for text in self.FAMILIES_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
+
+    # Round 5, the last: the broadest simple rules, fail closed. A line continuation (a backslash right before a newline) outside quotes is refused
+    # wherever it stands: bash joins the lines, so a reserved word split by one (ca\<NL>se, ti\<NL>me, fo\<NL>r, the\<NL>n, cop\<NL>roc, ]\<NL>]) was
+    # read as two words by the scan and as one by bash, and ran the command inside it.
+    CONTINUATION = (
+        "ca\\\nse a in (a) %s;; esac", "ti\\\nme -- (%s)", "set -- a; fo\\\nr x do %s; done", "if true; the\\\nn(%s); fi", "cop\\\nroc C { %s; }",
+        "if [[ a ]\\\n] then %s; fi", "echo a \\\n; %s", "%s \\\n--force", "ls @(a\\\n|b); %s", "echo $(%s \\\n)",
+    )
+    CONTINUATION_ALLOWED = ("echo 'a\\\nb'", "echo \"a\\\nb\"", "cat <<'EOF' > notes.txt\na \\\nb\nEOF", "git commit -m \"$(cat <<'EOF'\nSubject \\\nEOF\n)\"")
+
+    def test_a_line_continuation_is_refused(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.CONTINUATION for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for text in ("ca\\\nse a in (a) ls;; esac", "make \\\ntest", "if (true) \\\nthen ls; fi", "ls @(a\\\n|b)", "echo `ls \\\n`", "sh -c 'make \\\ntest'"):
+            if not text.startswith("sh -c"):                     # the string a shell is handed is read on its own (handed_unread)
+                self.assertIn("a line continuation", m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.CONTINUATION_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.CONTINUATION_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # Round 5: any reserved word or { right after a closing ), )), }, ]], fi, done or esac with only blanks between, glued or not. After (( )) the scan
+    # did not look at the word glued to the )) (at_word was false), so bash ran the body of each of these.
+    GLUED_CLOSER = (
+        "if ((1))then %s; fi", "while ((1))do %s; break; done", "for ((;;))do %s; break; done", "for ((;;)){ %s; break; }", "until ((0))do %s; break; done",
+        "if (true)then %s; fi", "if ((1)) then %s; fi", "if false; then :; elif ((1))then %s; fi", "for ((;;)) { %s; break; }",
+    )
+    GLUED_CLOSER_ALLOWED = ("[[ ( -n x ) ]] && echo y", "((i++)) || true", "echo $(ls)then", "x=$((1+2)); echo $x", "while (( i < 3 )); do i=$((i+1)); done",
+                            "for ((i=0;i<3;i++)); do echo $i; done", "(cd sub && make test) && echo done", "{ ls; } > out.txt; echo then")
+
+    def test_a_reserved_word_glued_to_a_closing_paren_is_refused(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.GLUED_CLOSER for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for text, why in (("if ((1))then ls; fi", "then right after a closing ))"), ("for ((;;)){ ls; }", "{ right after a closing ))"),
+                          ("while ((1))do ls; done", "do right after a closing ))"), ("(ls)if true; then :; fi", "if right after a closing )"),
+                          ("(ls) time ls", "time right after a closing )")):
+            self.assertIn(why, m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.GLUED_CLOSER_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.GLUED_CLOSER_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # Round 5: an empty () is the one of a function definition unless it follows NAME= or NAME+= at the start of a word (an array assignment). A
+    # function name may end in an extended-glob character, read as an empty pattern @( ), or in a = after a character no NAME holds, so these ran.
+    EMPTY_PARENS = (
+        "f+()(%s); f+", "f@()(%s); f@", "f!()(%s); f!", "f*()(%s); f*", "f?()(%s); f?", "a-b=()(%s); a-b=", "1a=()(%s); 1a=", "f+ ( ) { %s; }; f+",
+        "f.()(%s); f.", "x=1 g@() { %s; }; g@",
+    )
+    EMPTY_PARENS_ALLOWED = ("x=(); echo ok", "declare -a a=()", "local -a arr=( )", "a+=(); echo ok", "(x=()); echo ok", "{ x=(); }", "ls @(a|b)",
+                            "rm -f !(a|b).o", "ls !(*.txt)", "_a1=( ); echo ok")
+
+    def test_an_empty_pair_of_parens_is_an_array_only_after_a_name_and_an_equals(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.EMPTY_PARENS for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for form in self.EMPTY_PARENS:
+            text = form % "ls"
+            self.assertIn("function definition", m.shell_unread(text) or "", text)
+            r = self.guard(text)
+            self.assertEqual(r.returncode, 2, text)
+            self.assertIn("cannot read this shell construct", r.stderr, text)
+        ok = [(c, r.stderr[:160]) for c in self.EMPTY_PARENS_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.EMPTY_PARENS_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+
+    # Round 5: a reserved word opens command position again only where bash reads it as one: at the start of a command (after a separator, &&, ||, |,
+    # &, (, or if, then, elif, else, while, until, do, !, { or time that itself stood there), never as the argument of a plain command, and nowhere
+    # inside [[ ]], whose ( and | are no command positions. Round 4 let any of these words reopen it wherever it stood, which refused plain lines
+    # (`echo time for bed`: "a for loop without in"). Each refused form below keeps a reserved word in command position.
+    COMMAND_POSITION = (
+        "echo x | case a in (a) %s;; esac", "echo x && time case a in (a) %s;; esac", "! time case a in (a) %s;; esac", "{ time case a in (a) %s;; esac; }",
+        "( select x in a; do %s; done )", "echo x & coproc %s", "if case a in (a) %s;; esac; then :; fi", "while ! case a in (a) %s;; esac; do break; done",
+        "[[ a ]] && case a in (a) %s;; esac", "[[ a ]]; case a in (a) %s;; esac", "[[ a\ncase a in (a) %s;; esac", "echo x; for x do %s; done",
+        "true || ! case a in (a) %s;; esac", "[[ ((a))]] && case a in (a) %s;; esac", "[[ a ]] || { time coproc %s; }", "until time ! case a in (a) %s;; esac; do :; done",
+    )
+    COMMAND_POSITION_ALLOWED = (
+        "echo time for bed", "echo do for x", "git grep -w if for", "[[ $x =~ ^(if|for)$ ]] && echo y", "echo if case coproc select function",
+        "grep -w for f | grep -w time", "[[ -n $x && ( $y == a || $y == b ) ]] && echo y", "ls -l time case", "echo { case }",
+        "[[ $x =~ (a|b) ]] || echo case for x", "for x in a; do echo then for $x; done",
+    )
+
+    def test_a_reserved_word_opens_command_position_only_where_bash_reads_it(self):
+        wrong = [(form % v, r.stderr[:120]) for form in self.COMMAND_POSITION for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but bash runs a git push or a lead's verb")
+        m = self.J.m
+        for form in self.COMMAND_POSITION:
+            self.assertIsNotNone(m.shell_unread(form % "ls"), form)
+        ok = [(c, r.stderr[:160]) for c in self.COMMAND_POSITION_ALLOWED for r in [self.guard(c)] if r.returncode != 0]
+        self.assertEqual(ok, [])
+        for text in self.COMMAND_POSITION_ALLOWED:
+            self.assertIsNone(m.shell_unread(text), text)
+        wrong = [(form % v, r.stderr[:120]) for form in self.FAMILIES + self.GLUED for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
+        self.assertEqual(wrong, [], "a family refused in round 4 is allowed again")
 
     # A ( after the keywords a command follows opens a subshell as one at the start does; the guard stripped only the one stuck to the first word, so
     # the program read `(git` and each of these ran unrefused.
