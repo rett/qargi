@@ -124,6 +124,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   After upgrading, `local verify` and `local clean` refuse open runs whose only explanation for a local ref move is a pre-upgrade journal entry (prepare them again or discard them), previously journaled apply tips no longer match (clean applied runs before upgrading or reapply or discard them afterward), and the next `qargi ref note` starts from absent because it cannot find the previous note for that branch.
 - `qargi lead state export` and `import` refuse project names that do not match `[a-z][a-z0-9]{0,23}`, including names with a hyphen.
 - `qargi doctor --managed` fails `security-key-device` and `agent-sockets` when it cannot list a directory during the check. A `not checked:` line names the directory.
+- `qargi doctor --managed` skips directories it cannot search and checks literal socket names without listing their directory. Both agent checks report incomplete wildcard searches.
+- `qargi gate run` retries the lock when a concurrent lead state import removes its directory just before the lock file opens.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
@@ -160,6 +162,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A member's guard refuses reads of the owner's key files, as it refuses reads of the marshal's and a grantee's keys (the same words, links, variables, globs, recursive readers, searches and the Read and Grep tools): the file `release.sign.key` of a project's answers names (absolute or under `~/`), the directory of the first sitting (`~/owner-keys`) and a file named as that page names the handle files (`qargi-owner-*`, not its `.pub`) wherever it lies. Nothing named them before, so a member could read a passphrase-encrypted software owner key and guess the passphrase offline. The key given to `release sign-tag --key FILE` under another name in another directory is recorded nowhere and is not seen.
 - `release publish` and `release status` verify the owner's signature of every signed release file again, against the owner signers file read at that moment. The state record and matching digests are no longer enough; a missing, forged, flagless, wrong-namespace or unlisted-key signature refuses publish, and nothing is uploaded.
 - An owner signature is refused (`sig-tool-key`) when the key ssh-keygen names on its Good line is not the key the signature carries; the CI reference verifier does the same.
+- `qargi doctor --managed` checks signing keys against the first parents of HEAD and local branch tips, so removing a key at the tip cannot hide the trust set the gate uses.
+- `qargi doctor --managed` checks Git TLS environment variables, proxy credentials and `http.proxySSLKey`. It also checks keys and agent sockets named by the user and system SSH configurations.
+- The member guard refuses an `xargs` replacement string in the verb of any qargi area, including `-I` and `-J`. A project name may still come from the input.
 
 ## [0.3.23] - 2026-12-10
 

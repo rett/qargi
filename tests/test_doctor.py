@@ -1337,6 +1337,7 @@ class Managed(unittest.TestCase):
     IDS = ["authority-store", "credentials-directory", "owner-keys", "security-key-device", "agent-sockets", "broker-key-agent", "push-credentials",
            "hosting-login", "cloud-keys", "trusted-signing-keys", "owner-signers-writable"]
     VARS = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN",
+            "GIT_SSL_KEY", "GIT_SSL_CERT", "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy",
             "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN", "GITEA_TOKEN", "CHECK_RECORD_KEY", "QARGI_AUTH", "QARGI_CONF", "QARGI_STATE")
 
     def setUp(self):
@@ -1570,8 +1571,41 @@ class Managed(unittest.TestCase):
         os.chmod(cfg, 0)
         if not os.access(cfg, os.R_OK):
             bad, checks, _ = self.failing()
-            self.assertEqual(bad, ["owner-keys", "trusted-signing-keys"])
+            self.assertEqual(bad, ["owner-keys", "agent-sockets", "broker-key-agent", "trusted-signing-keys"])
             self.assertIn("not checked: the ssh configuration %s cannot be read" % cfg, checks["owner-keys"]["detail"])
+
+    def test_user_and_system_ssh_configuration_name_keys_and_agents(self):
+        key = os.path.join(self.t, "keys/client")
+        line = self.keypair(key)
+        with open(self.signers, "w") as f:
+            f.write('qargi-owner namespaces="git" %s\n' % line)
+        sock = os.path.join(self.t, "custom.sock")
+        for root, rel in ((self.home, ".ssh/config"), (self.sys, "etc/ssh/ssh_config"), (self.sys, "etc/ssh/ssh_config.d/client")):
+            with self.subTest(rel=rel):
+                cfg = os.path.join(root, rel)
+                os.makedirs(os.path.dirname(cfg), exist_ok=True)
+                with open(cfg, "w") as f:
+                    f.write('IdentityFile "%s"\nIdentityAgent="%s"\n' % (key, sock))
+                with mock.patch.object(D, "accepts", side_effect=lambda p: p == sock), \
+                     mock.patch.object(D, "agent_keys", side_effect=lambda p: [self.blob(line)] if p == sock else []):
+                    bad, checks, _ = self.failing()
+                self.assertEqual(bad, ["owner-keys", "agent-sockets", "broker-key-agent", "trusted-signing-keys"])
+                self.assertIn(key, checks["owner-keys"]["detail"])
+                self.assertIn(sock, checks["agent-sockets"]["detail"])
+                self.assertIn(sock, checks["broker-key-agent"]["detail"])
+                self.assertIn(key, checks["trusted-signing-keys"]["detail"])
+                os.remove(cfg)
+        with open(os.path.join(self.sys, "etc/ssh/ssh_config"), "w") as f:
+            f.write("Include extra /etc/ssh/other\nIdentityAgent none\nIdentityAgent SSH_AUTH_SOCK\n")
+        self.assertEqual(self.failing()[0], [])
+        with open(os.path.join(self.sys, "etc/ssh/extra"), "w") as f:
+            f.write("IdentityFile %s\n" % key)
+        self.assertEqual(self.failing()[0], ["owner-keys", "trusted-signing-keys"])
+        with open(os.path.join(self.sys, "etc/ssh/other"), "w") as f:
+            f.write("IdentityAgent %d/agent-%h\n")
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["owner-keys", "agent-sockets", "broker-key-agent", "trusted-signing-keys"])
+        self.assertIn("not checked: IdentityAgent", checks["agent-sockets"]["detail"])
 
     def test_a_security_key_device_fails(self):
         dev = os.path.join(self.sys, "dev")
@@ -1585,27 +1619,47 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], ["security-key-device"])
 
     @unittest.skipIf(os.geteuid() == 0, "root can list mode 000 directories")
-    def test_unlistable_device_and_agent_directories_are_not_checked(self):
-        for fid, root, path in (("security-key-device", self.sys, "dev/bus/usb/001"),
-                                ("security-key-device", self.sys, "dev"),
-                                ("agent-sockets", self.sys, "run/user"),
-                                ("agent-sockets", self.sys, "run/user/1000"),
-                                ("agent-sockets", self.sys, "run/user/1000/gnupg/d.test"),
-                                ("agent-sockets", self.sys, "run/user/1000/keyring"),
-                                ("agent-sockets", self.home, ".gnupg")):
+    def test_only_searchable_directories_that_need_listing_can_be_not_checked(self):
+        agents = ["agent-sockets", "broker-key-agent"]
+        for expected, root, path in ((["security-key-device"], self.sys, "dev/bus/usb/001"),
+                                     (["security-key-device"], self.sys, "dev"),
+                                     (agents, self.sys, "run/user"),
+                                     ([], self.sys, "run/user/1000"),
+                                     (agents, self.sys, "run/user/1000/gnupg"),
+                                     ([], self.sys, "run/user/1000/gnupg/d.test"),
+                                     ([], self.sys, "run/user/1000/keyring"),
+                                     (["agent-sockets"], self.home, ".gnupg"),
+                                     (["owner-keys", "trusted-signing-keys"], self.home, ".ssh"),
+                                     (["owner-keys", "trusted-signing-keys"], self.home, ".ssh/sub")):
             with self.subTest(path=path):
                 d = os.path.join(root, path)
                 os.makedirs(d, exist_ok=True)
                 os.chmod(d, 0)
                 try:
+                    self.assertEqual(self.failing()[0], [])
+                    # Model a different user's 0711 directory. We own the fixture, so remove owner read too.
+                    os.chmod(d, 0o311)
                     bad, checks, text = self.failing()
                 finally:
                     os.chmod(d, 0o700)
-                self.assertEqual(bad, [fid])
+                self.assertEqual(bad, expected)
                 why = "not checked: %s cannot be listed" % d
-                self.assertIn(why, checks[fid]["detail"])
-                self.assertEqual(sum(line.startswith(why) for line in text.splitlines()), 1)
+                for fid in expected:
+                    self.assertEqual(checks[fid]["detail"].count(why), 1)
+                self.assertEqual(text.count(why), len(expected))
         self.assertEqual(self.failing()[0], [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can list search-only directories")
+    def test_literal_socket_name_needs_only_search_permission(self):
+        d = os.path.join(self.sys, "run/user/1000")
+        os.makedirs(d)
+        path = os.path.join(d, "ssh-agent.socket")
+        open(path, "w").close()
+        os.chmod(d, 0o311)
+        try:
+            self.assertEqual(list(D.checked_paths([os.path.join(self.sys, "run/user/*/ssh-agent.socket")], self.fail)), [path])
+        finally:
+            os.chmod(d, 0o700)
 
     def test_an_agent_socket_or_a_variable_that_names_one_fails(self):
         os.environ["GPG_AGENT_INFO"] = "/nowhere"
@@ -1686,7 +1740,7 @@ class Managed(unittest.TestCase):
             f.write("https://user:token@git.example.org\n")
         self.assertEqual(self.failing()[0], ["push-credentials"])
         os.remove(cred)
-        for var in ("GIT_ASKPASS", "GIT_SSH_COMMAND", "SSH_ASKPASS"):
+        for var in ("GIT_ASKPASS", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GIT_SSL_KEY", "GIT_SSL_CERT"):
             with self.subTest(var=var):
                 os.environ[var] = "/bin/true"
                 self.assertEqual(self.failing()[0], ["push-credentials"])
@@ -1793,6 +1847,19 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["broker-key-agent", "push-credentials", "trusted-signing-keys"])
         self.assertIn("git does not read the repository %s" % self.repo, checks["push-credentials"]["detail"])
 
+    def test_proxy_variables_only_fail_with_user_information_and_never_print_it(self):
+        user = "sample" + "user"
+        proxy = "proxy.example.org:3128"
+        for var in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy"):
+            with self.subTest(var=var), mock.patch.dict(os.environ, {var: "http://" + proxy}):
+                self.assertEqual(self.failing()[0], [])
+                for prefix in ("", "https://"):
+                    os.environ[var] = prefix + user + "@" + proxy
+                    bad, checks, text = self.failing()
+                    self.assertEqual(bad, ["push-credentials"])
+                    self.assertIn(var, checks["push-credentials"]["detail"])
+                    self.assertNotIn(user, text + json.dumps(checks))
+
     def test_a_cookie_file_a_client_key_or_a_proxy_credential_fails_push_credentials(self):
         """N7: git's configuration carries a credential in a cookie file (http.cookiefile), a client key or certificate (http.sslkey,
         http.sslcert) and the user information of a proxy (http.proxy, http.*.proxy, remote.*.proxy, with a scheme or without); a proxy with no
@@ -1803,6 +1870,8 @@ class Managed(unittest.TestCase):
         cases = (("http.cookieFile", "/x/cookies", "git's configuration sets http.cookiefile"),
                  ("http." + per + ".sslKey", "/x/client", "git's configuration sets http.*.sslkey"),
                  ("http.sslCert", "/x/client.crt", "git's configuration sets http.sslcert"),
+                 ("http.proxySSLKey", "/x/client", "git's configuration sets http.proxysslkey"),
+                 ("http." + per + ".proxySSLKey", "/x/client", "git's configuration sets http.*.proxysslkey"),
                  ("http.proxy", "http://user:" + secret + "@proxy.example.org:3128", "a credential in http.proxy"),
                  ("http." + per + ".proxy", "user:" + secret + "@proxy.example.org:3128", "a credential in http.*.proxy"),
                  ("remote.origin.proxy", "socks5://" + secret + "@proxy.example.org", "a credential in remote.origin.proxy"))
@@ -1970,6 +2039,18 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["trusted-signing-keys"])
         self.assertIn("%s can be read and its public half is in refs/heads/side:.check-record/allowed_signers" % key, checks["trusted-signing-keys"]["detail"])
 
+        # Only the first parent trusts the key now. The gate still uses it to judge the removal.
+        g("checkout", "-q", "side")
+        g("rm", ".check-record/allowed_signers")
+        g("commit", "-q", "-m", "remove trust")
+        for source in ("HEAD^", "refs/heads/side^"):
+            if source != "HEAD^":
+                g("checkout", "-q", "-")
+            bad, checks, _ = self.failing()
+            self.assertEqual(bad, ["trusted-signing-keys"])
+            self.assertIn("%s can be read and its public half is in %s:.check-record/allowed_signers" % (key, source),
+                          checks["trusted-signing-keys"]["detail"])
+
     def test_a_readable_key_with_no_public_half_cannot_be_compared_and_fails(self):
         """A private key with no NAME.pub beside it is never taken as one that no trust set lists: it is reported (the file is not opened). The
         files of the ssh directory that hold no key (known_hosts*, config, authorized_keys, allowed_signers) are no keys."""
@@ -2106,7 +2187,16 @@ class Managed(unittest.TestCase):
         self.assertFalse(os.path.exists(empty), "nothing was made")
 
     def test_the_command_line_takes_managed_and_reports_each_id(self):
-        r = subprocess.run([BIN, "doctor", "--managed", "--json"], env=dict(os.environ), capture_output=True, text=True, cwd=self.t)
+        # Exercise bin/qargi with the same scratch system configuration as managed().
+        for name in ("bin", "lib"):
+            shutil.copytree(os.path.join(ROOT, name), os.path.join(self.t, name))
+        entry = os.path.join(self.t, "lib/doctor.py")
+        with open(entry) as f:
+            source = f.read()
+        self.assertIn("main(sys.argv[1:])", source)
+        with open(entry, "w") as f:
+            f.write(source.replace("main(sys.argv[1:])", "main(sys.argv[1:], sysroot=%r)" % self.sys))
+        r = subprocess.run([os.path.join(self.t, "bin/qargi"), "doctor", "--managed", "--json"], env=dict(os.environ), capture_output=True, text=True, cwd=self.t)
         doc = json.loads(r.stdout)
         self.assertEqual(r.returncode, doc["exit"])
         self.assertEqual([c["name"] for c in doc["checks"]], ["managed:" + i for i in self.IDS])
