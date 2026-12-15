@@ -295,6 +295,21 @@ class Guard(HookCase):
             r = self.guard(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
+    def test_an_interpreter_takes_no_program_from_xargs(self):
+        """An interpreter behind xargs with no program written out takes it from the input (xargs splits the input at blanks and honours its quotes, so
+        the input can be -c and a program), and so does one with the replacement string in its program or at the start of its script's name (-cCODE).
+        Each ran a push unrefused, the program built from a file name ls prints or from text the guard does not read as a program."""
+        for c in ("echo 'import os;os.system(\"git push origin HEAD\")' | xargs -I{} python3 -c '{}'", "ls | xargs -I{} python3 -c 'print(\"{}\")'",
+                  "ls | xargs -I{} perl -e '{}'", "ls | xargs -I{} node --eval={}", "ls | xargs python3 -c", "ls | xargs python3", "ls | xargs -n1 python3 -u",
+                  "ls | xargs -I{} python3 {}", "ls | xargs -I{} python3 -c{}"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("Agents never push", r.stderr, c)
+        for c in ("ls | xargs python3 -c 'import sys; print(sys.argv)'", "ls | xargs -I{} python3 ./{}", "ls | xargs -n1 python3 x.py",
+                  "ls | xargs -I{} python3 tests/{}", "ls | xargs -I{} python3 x.py {}", "ls | xargs -I{} python3 - {}"):
+            r = self.guard(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_a_quoted_or_escaped_separator_in_a_word_hides_no_program(self):
         """The plain cut splits a word at a ; | & that a quote or a backslash holds, so a word in front of the program hid it (`env 'X=a;b' git push`): the
         line is also cut as the shell cuts it (shell_cut), and each command is judged with the words bash gives it, in a substitution, a string handed to a

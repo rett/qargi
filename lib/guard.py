@@ -1908,37 +1908,45 @@ def program_from_input(piece):
     if prog in SHELLS or prog in SOURCES:
         src = shell_source(prog, rest, pre)
         return prog if src == "stdin" or isinstance(src, tuple) and src[0] == "either" and src[2] else None
-    m = INTERPRETER_NAME.fullmatch(prog)
-    if not m:
+    if not INTERPRETER_NAME.fullmatch(prog):
         return None
+    how, _ = interpreter_program(prog, without_redirections(rest))
+    via_xargs = any(os.path.basename(t) == "xargs" for t in pre)
+    return prog if how in ("stdin", "none") or (how == "open" and via_xargs) else None
+
+
+def interpreter_program(prog, words):
+    """(how, text): where an interpreter (INTERPRETER_NAME) PROG with the words after it takes its program from. ("code", TEXT): a program option's value
+    (python -c TEXT, perl -e, node --eval=TEXT ...); ("open", None): a program option with no value written after it (the next word, one xargs brings, is
+    the program); ("stdin", None): `-`, or `--` and nothing after it; ("script", WORD): a script file; ("none", None): no program option and no script (the
+    program is the standard input, or the words xargs appends: -c CODE among them)."""
     lang = re.match(r"[A-Za-z]+", prog).group(0)
     code, takes = INTERPRETER_CODE.get(lang, ""), PROGRAM_OPTS.get(lang, ("", ""))[0]
-    via_xargs = any(os.path.basename(t) == "xargs" for t in pre)
-    words = [t for t in without_redirections(rest)]
     k = 0
     while k < len(words):
         t = words[k]
         if t == "-":
-            return prog
+            return "stdin", None
         if t == "--":
-            return None if k + 1 < len(words) else prog
+            return ("script", words[k + 1]) if k + 1 < len(words) else ("stdin", None)
         if t.startswith("--"):
-            if t.split("=", 1)[0] in INTERPRETER_LONG_CODE:
-                return prog if "=" not in t and k + 1 >= len(words) and via_xargs else None
+            name, eq, val = t.partition("=")
+            if name in INTERPRETER_LONG_CODE:
+                return ("code", val) if eq else ("code", words[k + 1]) if k + 1 < len(words) else ("open", None)
             k += 1
             continue
         if t.startswith("-") and len(t) > 1:
             for j, c in enumerate(t[1:], 1):
                 if c in code:
-                    return prog if not t[j + 1:] and k + 1 >= len(words) and via_xargs else None
+                    return ("code", t[j + 1:]) if t[j + 1:] else ("code", words[k + 1]) if k + 1 < len(words) else ("open", None)
                 if c in takes:
                     if not t[j + 1:]:
                         k += 1
                     break
             k += 1
             continue
-        return None                                              # the script file: the input is its data
-    return prog
+        return "script", t                                       # the script file: the input is its data
+    return "none", None
 
 
 def pieces(text, whole=False, top=True, cut=False):
@@ -7953,6 +7961,15 @@ def xargs_program_refusal(toks, i):
         return ("a shell behind xargs with no -c string and no script written out (%s) takes its options and its command line from the input "
                 "(`echo -c 'git push' | xargs sh`), which could be git push or a lead's verb, and is not available to an agent; write the command out"
                 % " ".join(toks[i:i + 2]))
+    if i < len(toks) and INTERPRETER_NAME.fullmatch(os.path.basename(toks[i])):
+        how, text = interpreter_program(os.path.basename(toks[i]), without_redirections(toks[i + 1:]))
+        if how in ("none", "open") or (how == "code" and any(r in text for r in reps)) or (how == "script" and any(text.startswith(r) for r in reps)):
+            # xargs appends its input after the words, or puts it in place of the replacement string: the program option and its text (-c CODE, also as
+            # the first word: -cCODE), or the text alone, come from the input. A script whose name only ends in the input (./{}, tests/{}) stays a file.
+            return ("an interpreter behind xargs (%s) with no program written out, or with a replacement string in its program or at the start of its script's "
+                    "name, takes its program from the input, which could run git push or a lead's verb, and is not available to an agent; write the program to "
+                    "a file with your file tool and run that file, or write the script's name with a directory before the replacement (./{})"
+                    % " ".join(toks[i:i + 3]))
     xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs" and not assignment(toks[k])]
     own = {k for x in xs for o in xargs_options(toks, x, min(i, len(toks)))[0] for k in o if k is not None}
     if i >= len(toks):
