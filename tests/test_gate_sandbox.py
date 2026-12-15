@@ -448,6 +448,41 @@ class Environment(unittest.TestCase):
         self.assertEqual(G.shell(None)[1], "sh -e -c")
 
 
+class GateGolden(unittest.TestCase):
+    def invocation(self, data):
+        """Capture the actual bwrap argv and memfd bytes without starting bwrap. Fix host inputs and descriptor numbers."""
+        profile = G.parse_profile(data)
+        view = G.View("/work/clone", "/work/home", "/work/temp", "/work/pins", objects=["/repo/objects"],
+                      protected=["/work", "/repo"], home="/caller", xdg_runtime_dir="/runtime",
+                      overlays={"/var/cache/build": ("/work/upper", "/work/overlay-work")})
+        captured = {}
+
+        def capture(argv, *, pass_fds, stdin, **kwargs):
+            self.assertEqual(stdin, subprocess.DEVNULL)
+            self.assertEqual(argv[-2:], list(map(str, pass_fds)))
+            captured["argv"] = argv[:-2] + ["4", "5"]
+            with os.fdopen(pass_fds[1], "rb", closefd=False) as f:
+                captured["spec"] = f.read().decode("ascii")
+            raise OSError("captured")
+
+        with (mock.patch.object(os, "getuid", return_value=1001), mock.patch.object(os, "getgid", return_value=1002),
+              mock.patch.object(G.pwd, "getpwuid", return_value=mock.Mock(pw_dir="/caller")),
+              mock.patch.object(os.path, "isdir", return_value=True), mock.patch.object(os.path, "realpath", side_effect=lambda p: p),
+              mock.patch.object(os, "readlink", side_effect=lambda p: os.path.basename(p) + ":[1]"),
+              mock.patch.object(G, "_host_devs", side_effect=lambda paths: dict.fromkeys(paths, "8:1")),
+              mock.patch.object(subprocess, "Popen", side_effect=capture)):
+            G.run_sandboxed(profile, view, ["sh", "-c", "true"], {"PATH": SYS_PATH}, 2, bwrap="/usr/bin/bwrap", python="/usr/bin/python3")
+        return captured
+
+    def golden(self):
+        cases = {"default": self.invocation(G.DEFAULT_BYTES), "build": self.invocation(BUILD)}
+        return (json.dumps(cases, indent=2) + "\n").encode("ascii")
+
+    def test_gate_invocations(self):
+        with open(os.path.join(ROOT, "tests", "fixtures", "gate-sandbox.golden"), "rb") as f:
+            self.assertEqual(self.golden(), f.read())
+
+
 class ViewArgv(unittest.TestCase):
     def setUp(self):
         self.d = os.path.realpath(tempfile.mkdtemp())
