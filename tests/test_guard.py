@@ -417,7 +417,7 @@ class Guard(HookCase):
         with open(os.path.join(d, "member.md")) as f:
             text = f.read()
         self.assertIn('command: "qargi __guard{{GUARD_ARGS}}"', text)
-        self.assertIn('matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|mcp__.*"', text)
+        self.assertIn('matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|mcp__.*"', text)
         tools = [l for l in text.splitlines() if l.startswith("tools:")][0]
         for t in ("Edit", "Write", "Monitor", "ToolSearch", "Skill"):
             self.assertIn(t, tools)
@@ -3597,14 +3597,16 @@ class Marshal(HookCase):
         os.symlink(cred, os.path.join(self.clone, "to-creds"))
         for tool, inp in (("Read", {"file_path": os.path.join(cred, "marshal_ed25519")}), ("Read", {"file_path": os.path.join(cred, "marshal_ed25519.pub")}),
                           ("Read", {"file_path": "to-creds/marshal_ed25519"}), ("Grep", {"pattern": "BEGIN", "path": os.path.join(cred, "marshal_ed25519")}), ("Grep", {"pattern": "BEGIN", "path": cred}),
-                          ("Grep", {"pattern": "BEGIN", "path": "to-creds"})):
+                          ("Grep", {"pattern": "BEGIN", "path": "to-creds"}),
+                          # Glob is a search tool of the hook since it joined the protocol: on the credentials directory it is refused as Grep is
+                          ("Glob", {"pattern": "*", "path": cred}), ("Glob", {"pattern": cred + "/marshal_*"}), ("Glob", {"pattern": "to-creds/*"})):
             res = self.call(tool, inp)
             self.assertEqual(res.returncode, 2, (tool, inp, res.stderr))
             self.assertIn("the marshal's signing key", res.stderr)
             self.assertIn(self.KEY_NOTE, res.stderr)
         for tool, inp in (("Read", {"file_path": os.path.join(cred, "tok")}), ("Read", {"file_path": os.path.join(cred, "marshalled")}),
                           ("Read", {"file_path": os.path.join(self.conf, "marshal_ed25519")}), ("Grep", {"pattern": "x", "path": os.path.join(cred, "tok")}),
-                          ("Grep", {"pattern": "x", "path": "src"}), ("Glob", {"pattern": "*", "path": cred}), ("Read", {"file_path": "skills/sample"})):
+                          ("Grep", {"pattern": "x", "path": "src"}), ("Glob", {"pattern": "*", "path": "src"}), ("Read", {"file_path": "skills/sample"})):
             res = self.call(tool, inp)
             self.assertEqual(res.returncode, 0, (tool, inp, res.stderr))
 
@@ -4107,7 +4109,12 @@ class HookProtocol(unittest.TestCase):
                            ({"tool_name": "NotebookEdit", "tool_input": {"notebook_path": "n"}, "cwd": "/w"}, ("write", "NotebookEdit", "", "n", "/w")),
                            ({"tool_name": "Read", "tool_input": {"file_path": "r"}, "cwd": "/w"}, ("read", "Read", "", "r", "/w")),
                            ({"tool_name": "Grep", "tool_input": {"path": "d", "pattern": "x"}, "cwd": "/w"}, ("search", "Grep", "", "d", "/w")),
-                           ({"tool_name": "Glob", "tool_input": {"pattern": "*"}, "cwd": "/w"}, (None, "Glob", "", "", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "*"}, "cwd": "/w"}, ("search", "Glob", "", "", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "src/**/*.py", "path": "d"}, "cwd": "/w"}, ("search", "Glob", "", "d/src", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "/h/.ssh/*", "path": "d"}, "cwd": "/w"}, ("search", "Glob", "", "/h/.ssh", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "/*"}, "cwd": "/w"}, ("search", "Glob", "", "/", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "a/b.txt"}, "cwd": "/w"}, ("search", "Glob", "", "a/b.txt", "/w")),
+                           ({"tool_name": "Grep", "tool_input": {"pattern": "/etc/*"}, "cwd": "/w"}, ("search", "Grep", "", "", "/w")),
                            ({"tool_name": "Bash", "tool_input": None, "cwd": None}, ("shell", "Bash", "", "", os.getcwd()))):
             self.assertEqual(tuple(g.parse_call(g.CLAUDE_HOOK, data)), want, data)
 
@@ -4154,6 +4161,17 @@ class HookProtocol(unittest.TestCase):
                   "/opt/q.1/bin/qargi __box /r <<'QARGI_BOX'\nls\nQARGI_BOXY", "/opt/q.1/bin/qargi __box /r <<'QARGI_BOX' \nls\nQARGI_BOX"):
             self.assertIsNone(p.match(c), c)
         self.assertEqual(g.box_line("/opt/q.1", None), "/opt/q.1/bin/qargi __box RUN <<'QARGI_BOX'")
+
+    def test_glob_pointers_name_read_or_search_tools(self):
+        """glob_pointers (optional) maps a read or search tool to the pointers of its glob pattern; any other shape is a problem of the data."""
+        g = self.load()
+        self.assertEqual(g.CLAUDE_HOOK["glob_pointers"], {"Glob": ["/tool_input/pattern"]})
+        for gp in ({"Bash": ["/tool_input/pattern"]}, {"Nosuch": ["/p"]}, {"Glob": "/tool_input/pattern"}, {"Glob": []}, {"Glob": ["pattern"]}, ["/p"]):
+            h = dict(g.CLAUDE_HOOK, glob_pointers=gp)
+            self.assertIn("barrier.hook.glob_pointers", g.hook_problem(h) or "", gp)
+        self.assertIsNone(g.hook_problem({k: v for k, v in g.CLAUDE_HOOK.items() if k != "glob_pointers"}))
+        with self.assertRaises(TypeError):
+            g.parse_call(g.CLAUDE_HOOK, {"tool_name": "Glob", "tool_input": {"pattern": ["*"]}})
 
     def test_a_hook_input_that_cannot_be_read_is_an_error_not_a_pass(self):
         g = self.load()
@@ -9581,8 +9599,8 @@ class McpTools(HookCase):
         self.assertEqual(good(), Verdict(0, "", ""))
 
     def test_a_tool_that_is_no_mcp_tool_is_not_judged(self):
-        self.allowed(self.outside, ("Glob", "ToolSearch", "TaskStop", "Skill", "WebFetch", "mcp_kb_search", "xmcp__kb__search"))
-        self.allowed("review", ("Glob", "mcp_kb_search"))
+        self.allowed(self.outside, ("WebSearch", "ToolSearch", "TaskStop", "Skill", "WebFetch", "mcp_kb_search", "xmcp__kb__search"))
+        self.allowed("review", ("WebSearch", "mcp_kb_search"))
         self.refused(self.outside, (("mcp__a__b", "no run directory"), ("mcp__kb__x__y", "no run directory"), ("mcp__\n__x", "no run directory")))
         # a name that starts as the runtime's MCP tool names do is judged without their form too: the hook matcher sends every mcp__ name, and none
         # of them is passed for being no MCP tool's
@@ -11686,6 +11704,99 @@ class Envelope(HookCase):
         self.assertEqual(G.DEFAULT_RUNTIME, "claude-code")
         with open(os.path.join(LIBDIR, "providers", "claude-code.json")) as f:
             self.assertEqual(json.load(f)["barrier"]["hook"], G.CLAUDE_HOOK)
+
+
+
+class SandboxPaths(HookCase):
+    """Under the member sandbox the file tools reach only what the box of the member's run shows (lib/member_sandbox.py visible): reads of the view, writes
+    in the clone (write class), OUT and TMP. The path is resolved as the guard resolves it (links followed), and Glob reaches the directory its pattern
+    starts in."""
+
+    def setUp(self):
+        self.w = box_world(self)
+        self.clone = os.path.join(self.w.runs["build"], "clone")
+
+    def call(self, tool, inp, args=MEMBER, cwd=None, **env):
+        return self.hook(list(args), {"tool_name": tool, "tool_input": inp, "cwd": cwd or self.w.home}, self.w.env(**env))
+
+    def allowed(self, cases, args=MEMBER, cwd=None, **env):
+        for tool, inp in cases:
+            self.assertEqual(self.call(tool, inp, args, cwd, **env), Verdict(0, "", ""), (tool, inp, args, cwd))
+
+    def refused(self, cases, words="", args=MEMBER, cwd=None, **env):
+        for tool, inp in cases:
+            r = self.call(tool, inp, args, cwd, **env)
+            self.assertEqual((r.returncode, r.stdout), (2, ""), (tool, inp, args, cwd, r))
+            self.assertTrue(guard_starts(r.stderr), r.stderr)
+            self.assertIn(words, r.stderr, (tool, inp))
+
+    def test_the_write_class_reads_its_view_and_writes_clone_out_and_tmp(self):
+        w, run, clone = self.w, self.w.runs["build"], self.clone
+        cases = [("Read", {"file_path": os.path.join(clone, "src/a.py")}), ("Grep", {"pattern": "x", "path": clone}), ("Glob", {"pattern": "src/*.py", "path": clone}),
+                 ("Glob", {"pattern": clone + "/src/**"}), ("Read", {"file_path": os.path.join(run, "contract/x.md")}),
+                 ("Edit", {"file_path": os.path.join(clone, "src/a.py")}), ("Write", {"file_path": os.path.join(clone, "src/b.py")}),
+                 ("NotebookEdit", {"notebook_path": os.path.join(clone, "n.ipynb")}), ("Write", {"file_path": os.path.join(run, "out/report.md")}),
+                 ("Write", {"file_path": os.path.join(w.tmps["build"], "x")}), ("Read", {"file_path": os.path.join(w.tmps["build"], "x")})]
+        self.allowed(cases)
+        self.allowed(cases, cwd=clone)
+        self.allowed(cases, (), cwd=clone)
+        # from the run, what the box shows of the system and of the tool too, a relative path and a search with no path
+        self.allowed([("Read", {"file_path": "/usr/bin/env"}), ("Read", {"file_path": os.path.join(w.tool, "bin/qargi")}), ("Read", {"file_path": "src/a.py"}),
+                      ("Grep", {"pattern": "x"}), ("Glob", {"pattern": "**/*.py"})], cwd=clone)
+
+    def test_what_the_box_hides_is_refused(self):
+        w, clone = self.w, self.clone
+        os.symlink(w.home, os.path.join(clone, "lead-home"))
+        hidden = [("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}), ("Read", {"file_path": "~/.ssh/id_x"}), ("Grep", {"pattern": "x", "path": os.path.join(w.home, ".ssh")}),
+                  ("Read", {"file_path": os.path.join(w.conf, "credentials/marshal_x")}), ("Read", {"file_path": os.path.join(w.conf, "projects/beta.json")}),
+                  ("Read", {"file_path": os.path.join(w.state, "local-runs.jsonl")}), ("Read", {"file_path": os.path.join(w.tmps["beta"], "x")}),
+                  ("Read", {"file_path": os.path.join(w.runs["review"], "clone/src/a.py")}), ("Read", {"file_path": "lead-home/.ssh/id_x"}),
+                  ("Grep", {"pattern": "x", "path": "lead-home"}), ("Glob", {"pattern": w.home + "/.ssh/*"}), ("Glob", {"pattern": "../../../home/.ssh/*"}),
+                  ("Glob", {"pattern": "*", "path": "lead-home"}), ("Read", {"file_path": "/proc/self/environ"})]
+        self.refused(hidden, "does not show", cwd=clone)
+        self.refused(hidden, "does not show", (), cwd=clone)
+        self.refused(hidden, "does not show", QARGI_MEMBER_RUN=w.runs["build"])
+        writes = [("Write", {"file_path": os.path.join(w.home, ".bashrc")}), ("Write", {"file_path": "lead-home/x"}), ("Edit", {"file_path": os.path.join(w.runs["build"], "contract/x.md")}),
+                  ("Write", {"file_path": os.path.join(w.tmps["beta"], "x")}), ("Write", {"file_path": "/usr/local/x"})]
+        self.refused(writes, "does not let a member write", cwd=clone)
+
+    def test_a_path_in_no_run_from_outside_a_run_is_refused(self):
+        """An in-session member works from the lead's directory: the run is the one the path lies in, so a path in none has no box to be judged by."""
+        self.refused([("Read", {"file_path": os.path.join(self.w.home, ".ssh/id_x")}), ("Read", {"file_path": "/usr/bin/env"}), ("Grep", {"pattern": "x"}),
+                      ("Glob", {"pattern": self.w.home + "/**"})], "lies in no run of the lead's registry")
+        self.refused([("Read", {})], "names no path")
+
+    def test_the_run_of_the_path_is_held_like_the_envelopes(self):
+        w = self.w
+        self.refused([("Read", {"file_path": os.path.join(w.runs["beta"], "clone/src/a.py")})], "is a run of project beta, not of alpha")
+        self.refused([("Read", {"file_path": os.path.join(w.runs["closed"], "clone/src/a.py")})], "is closed or cleaned")
+        self.refused([("Read", {"file_path": os.path.join(w.runs["review"], "clone/src/a.py")})], "which is not one of this member's roles (build)")
+
+    def test_the_read_only_class_writes_only_out_and_tmp(self):
+        w, run = self.w, self.w.runs["review"]
+        clone = os.path.join(run, "clone")
+        reads = [("Read", {"file_path": os.path.join(clone, "src/a.py")}), ("Glob", {"pattern": "**", "path": clone}), ("Read", {"file_path": os.path.join(run, "out/report.md")})]
+        writes = [("Write", {"file_path": os.path.join(run, "out/report.md")}), ("Write", {"file_path": os.path.join(w.tmps["review"], "copy/a.py")})]
+        for args, cwd in ((REVIEWER, None), (REVIEWER, clone), ((), clone)):
+            self.allowed(reads + writes, args, cwd)
+            self.refused([("Edit", {"file_path": os.path.join(clone, "src/a.py")}), ("Write", {"file_path": os.path.join(clone, "new.py")})], "does not let a member write", args, cwd)
+        self.refused([("Read", {"file_path": os.path.join(self.clone, "src/a.py")})], "is of the write class and this member is of the read-only class",
+                     ("--project", "alpha", "--roles", "build,review", "--class", "read-only"))
+
+    def test_the_owners_acceptance_leaves_the_write_class_to_the_rules(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        self.allowed([("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}), ("Read", {"file_path": "/usr/bin/env"}), ("Glob", {"pattern": w.home + "/**"})])
+        self.refused([("Read", {"file_path": os.path.join(w.conf, "credentials/marshal_x")})], "signing key")     # the rules hold as before
+        self.refused([("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")})], "does not show", REVIEWER, os.path.join(w.runs["review"], "clone"))
+        self.refused([("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")})], "lies in no run", REVIEWER)
+
+    def test_unreadable_answers_refuse_the_file_tools(self):
+        self.w.answers(text="{nope")
+        self.refused([("Read", {"file_path": os.path.join(self.clone, "src/a.py")}), ("Glob", {"pattern": "*"})], "the answers of project alpha cannot be read")
+
+    def test_no_project_and_no_run_is_judged_as_before(self):
+        self.allowed([("Read", {"file_path": os.path.join(self.w.home, ".ssh/id_x")}), ("Glob", {"pattern": "*"})], ())
 
 
 if __name__ == "__main__":

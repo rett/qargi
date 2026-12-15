@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qargi __guard: a PreToolUse hook for the local members' Bash, Monitor, Edit, Write, NotebookEdit, Read and Grep tools and their MCP tools. Reads the hook's
+"""qargi __guard: a PreToolUse hook for the local members' Bash, Monitor, Edit, Write, NotebookEdit, Read, Grep and Glob tools and their MCP tools. Reads the hook's
 JSON on stdin and refuses (exit 2, reason on stderr) what would publish, reach out or change a skill, and a call of an MCP tool that the tool packs of the
 member's role do not allow (MCP TOOLS, before the decisions, says which). A barrier, not
 proof: a second barrier beside the git wrapper (which has no credentials) and `qargi local verify`; an agent that goes
@@ -414,6 +414,11 @@ of the body equal to TAG, no NUL, at most MAX_COMMAND characters), and RUN is a 
 member's roles and not of the write class for a read-only member. Then the body is judged as the command, with the clone as the directory (the rules above are
 the second layer). Everything else is refused with the line to use. An envelope is checked the same way when the sandbox does not hold. A hook command that
 names no project and a call made in no run of the registry are judged as before: the member file must name its project for the sandbox to hold it.
+Under the sandbox the file tools (Read, Grep, Glob, Edit, Write, NotebookEdit) reach only what the box shows (lib/member_sandbox.py visible): the path,
+resolved as the rules above resolve it (~, variables, links; for Glob the directory its pattern starts in, below its path), must be one the member's
+view of its run shows (the run the call is made in, else the run the path lies in or whose TMP it is, held to the same project, role and class), written
+only in the clone (write class), OUT and TMP; a search tool with no path reaches the call's directory. A link swapped between this check and the tool's own
+open of the path is not seen (a stated limit: the box holds the shell, the guard only checks the file tools' paths).
 Codes: six families of refusal carry a code of lib/refusals.json (class guard, exit 2), given back as `[CODE] ` before the sentence, which is the sentence it always was, and a
 `  next:` line after it (GUARD_NEXT, the table of the codes and their next steps): ro-write-outside (a read-only run writes only OUT and TMP), ro-second-tree (a clone, an
 init or a worktree made inside the clone), ro-env-restricted (a variable that decides what runs), member-push (a push, or reaching out), member-lead-verb (a qargi verb of the
@@ -9149,6 +9154,8 @@ def tar_targets(rest):
 #   tool_names     kind -> tool names. shell: runs a command; write: changes the file it names; read: reads the file it names; search:
 #                  reads like read and also reaches the directory it names. A call that names no tool is a shell command; a tool in
 #                  no list is not judged, unless its name has the form of the runtime's MCP tool names (mcp_refusal below)
+#   glob_pointers  optional: tool name -> the pointers to a glob pattern the tool expands below its path (a read or search tool): the directory the
+#                  pattern starts in (pattern_dir) is joined to the path, and an absolute pattern is its own path
 #   deny           how a refusal is given back: {"exit": N, "stream": "stderr"|"stdout"} prints the reason there, or {"exit": 0,
 #                  "stdout": {...}} prints that JSON with "{reason}" replaced in every string; allow: {"exit": N}, the answer to a call that passes
 # The data must be complete: tool_names.shell is listed, and every kind that lists a tool has a pointer for its path (hook_problem).
@@ -9161,7 +9168,8 @@ CLAUDE_HOOK = {
     "input": "json-stdin", "tool_pointer": "/tool_name", "command_pointer": "/tool_input/command", "cwd_pointer": "/cwd",
     "path_pointers": {"write": ["/tool_input/file_path", "/tool_input/notebook_path"],
                       "read": ["/tool_input/file_path", "/tool_input/notebook_path", "/tool_input/path"]},
-    "tool_names": {"shell": ["Bash", "Monitor"], "write": ["Edit", "Write", "NotebookEdit"], "read": ["Read"], "search": ["Grep"]},   # Monitor starts a shell command in the background: its `command` is judged as Bash's is
+    "tool_names": {"shell": ["Bash", "Monitor"], "write": ["Edit", "Write", "NotebookEdit"], "read": ["Read"], "search": ["Grep", "Glob"]},   # Monitor starts a shell command in the background: its `command` is judged as Bash's is
+    "glob_pointers": {"Glob": ["/tool_input/pattern"]},
     "deny": {"exit": 2, "stream": "stderr"}, "allow": {"exit": 0},
 }
 
@@ -9207,8 +9215,36 @@ def parse_call(hook, data):
     command = pointer(data, hook["command_pointer"]) or ""        # read for every call: a tool_input that cannot be read is an error
     kind = kind_of(hook, name)
     path = next((v for v in (pointer(data, p) for p in path_pointers(hook, kind)) if v), "")
+    for gp in (hook.get("glob_pointers") or {}).get(name) or () if kind in ("read", "search") else ():
+        pattern = pointer(data, gp)
+        if pattern:
+            if not isinstance(pattern, str) or not isinstance(path, str):
+                raise TypeError("%s: a glob pattern is a string" % gp)
+            path = pattern_reach(path, pattern)
+            break
     cwd = (pointer(data, hook["cwd_pointer"]) if hook.get("cwd_pointer") else None) or os.getcwd()
     return Call(kind, name, command if kind == "shell" else "", path, cwd)
+
+
+GLOB_CHARS = re.compile(r"[*?\[\]{}()!+@]")                  # a character that may start a pattern in a glob (an extglob and a brace too)
+
+
+def pattern_dir(pattern):
+    """The directory a glob pattern starts in: its literal part up to the last / before the first character that may be a pattern ("" for one that starts
+    with a pattern, / for one at the root); a pattern with no such character is the path it names."""
+    m = GLOB_CHARS.search(pattern)
+    if not m:
+        return pattern
+    literal = pattern[:m.start()]
+    if "/" not in literal:
+        return ""
+    return literal[:literal.rindex("/")] or "/"
+
+
+def pattern_reach(base, pattern):
+    """The path a glob tool reaches with the pattern below base (an absolute pattern reaches its own root)."""
+    root = pattern_dir(pattern)
+    return os.path.join(base, root) if base else root
 
 
 def fill(node, reason):
@@ -9232,7 +9268,7 @@ def refuse(hook, reason):
     return deny["exit"]
 
 
-HOOK_KEYS = ("input", "tool_pointer", "command_pointer", "cwd_pointer", "path_pointers", "tool_names", "deny", "allow")
+HOOK_KEYS = ("input", "tool_pointer", "command_pointer", "cwd_pointer", "path_pointers", "tool_names", "glob_pointers", "deny", "allow")
 
 
 class HookError(Exception):
@@ -9284,6 +9320,12 @@ def hook_problem(h):
     for kind in ("write", "read", "search"):
         if names.get(kind) and not path_pointers(h, kind):
             return "barrier.hook.path_pointers must give at least one pointer for %s (tool_names lists %s)" % (kind, ", ".join(names[kind]))
+    gp = h.get("glob_pointers", {})
+    readers = set(names.get("read") or ()) | set(names.get("search") or ())
+    if not (isinstance(gp, dict) and all(isinstance(v, list) and v and all(_is_pointer(p) for p in v) for v in gp.values())):
+        return "barrier.hook.glob_pointers must be a map of tool names to lists of JSON pointers"
+    for n in sorted(set(gp) - readers):
+        return "barrier.hook.glob_pointers names %s, which tool_names does not list as a read or search tool" % n
     deny = h.get("deny")
     if not (isinstance(deny, dict) and _is_exit(deny.get("exit")) and (("stdout" in deny) != ("stream" in deny))
             and set(deny) <= {"exit", "stream", "stdout"} and (deny.get("stream") in ("stderr", "stdout") if "stream" in deny else isinstance(deny["stdout"], dict))):
@@ -9611,14 +9653,43 @@ def enveloped(call, need):
     return None, Call(call.kind, call.name, body, "", os.path.join(run, "clone"))
 
 
+def file_refusal(call, need):
+    """The refusal of a file tool's call under the sandbox, or None: the path, resolved as the rules resolve it, must be one the box of the member's run shows
+    (written: one it binds writable). The run is the one the call is made in, else the run the path lies in or whose TMP it is (tmp_run)."""
+    if call.path:
+        full = resolve(call.cwd, call.path)
+    elif call.kind == "search":
+        full = os.path.realpath(call.cwd)
+    else:
+        return "qargi guard: the call of %s names no path, and the member sandbox holds the members of project %s, so it is not available to an agent." % (call.name, need.project)
+    write = call.kind == "write"
+    run = need.run or run_dir(full if os.path.isdir(full) else os.path.dirname(full)) or tmp_run(full)
+    held = "the member sandbox holds the members of project %s, so %s reaches only what the box of the member's run shows" % (need.project, call.name)
+    if not run:
+        return ("qargi guard: %s lies in no run of the lead's registry and this call is made in none, and %s; name a path in the clone, OUT or TMP of your run, "
+                "or read it with a shell command in the envelope." % (call.path or full, held))
+    why = box_run_refusal(run, registered_run(run) or {}, need)
+    if why:
+        return "qargi guard: %s, and %s." % (why, held)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import member_sandbox
+    if not member_sandbox.visible(full, registered_run(run), write=write):
+        return ("qargi guard: the box of the run %s does not %s %s (resolved: %s), and %s; %s the clone, OUT or TMP of your run."
+                % (run, "let a member write" if write else "show", call.path or full, full, held, "write in" if write else "read"))
+    return None
+
+
 def screen(call):
     """judge() with the member sandbox in front: the refusal a call earns, or None."""
-    if call.kind != "shell":
+    if call.kind not in KINDS:
         return judge(call)
     clear_caches()
     try:
         need = sandbox_need(call)
-        why, body = enveloped(call, need)
+        if call.kind == "shell":
+            why, body = enveloped(call, need)
+        else:
+            why, body = (file_refusal(call, need) if need.required else None), None
     except SandboxUnread as e:
         return "qargi guard: %s." % e
     finally:

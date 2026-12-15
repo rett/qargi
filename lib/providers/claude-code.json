@@ -227,7 +227,7 @@
           "value": {
             "PreToolUse": [
               {
-                "matcher": "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|mcp__.*",
+                "matcher": "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|mcp__.*",
                 "hooks": [
                   {"type": "command", "command": "{barrier.guard_command}", "timeout": 20, "onFailure": "block"}
                 ]
@@ -264,8 +264,9 @@
         "shell": ["Bash", "Monitor"],
         "write": ["Edit", "Write", "NotebookEdit"],
         "read": ["Read"],
-        "search": ["Grep"]
+        "search": ["Grep", "Glob"]
       },
+      "glob_pointers": {"Glob": ["/tool_input/pattern"]},
       "deny": {"exit": 2, "stream": "stderr"},
       "allow": {"exit": 0}
     }
