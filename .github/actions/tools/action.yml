@@ -2,11 +2,10 @@
 # files it downloads in the cache directory) and the cache is saved when the job ends; a warm cache installs the same files with
 # dpkg and never reaches the package mirrors. Should dpkg refuse them (the runner image moved on), the packages are installed the
 # plain way. The cache key holds the package list, so a changed list is a cold cache. A package the runner image already has is
-# not downloaded, so there is nothing to cache for it. gitleaks, the secret scanner of qargi secret-scan (the universe package of
-# Ubuntu), is installed with every list: a scan that cannot run is a failed check, never a pass or a skip, and tests/test_secret_scan.py
-# fails without it.
+# not downloaded, so there is nothing to cache for it. Every list also gets the gitleaks release required by qargi secret-scan.
+# Cache only its tarball and check the digest on every run.
 name: tools
-description: Install jq, shellcheck, PyYAML (python3-yaml, which the workflow tests parse with and fail without in CI) and gitleaks (the secret scanner) from a cache of the packages
+description: Install jq, shellcheck and PyYAML from apt and gitleaks from its pinned release
 
 inputs:
   packages:
@@ -20,11 +19,11 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/apt-cache
-        key: apt-ubuntu-24.04-${{ inputs.packages }} gitleaks-v1
+        key: apt-ubuntu-24.04-${{ inputs.packages }}-v1
     - name: Install
       shell: bash
       env:
-        PACKAGES: ${{ inputs.packages }} gitleaks
+        PACKAGES: ${{ inputs.packages }}
       run: |
         d=$HOME/apt-cache
         mkdir -p "$d"
@@ -39,4 +38,43 @@ runs:
         fi
         jq --version
         shellcheck --version | sed -n 2p
-        gitleaks version
+    - name: Check the gitleaks release against the secret scan
+      id: release
+      shell: bash
+      env:
+        GITLEAKS_VERSION: "8.30.1"
+        GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      run: |
+        required=$(sed -nE 's/^GITLEAKS_VERSION *= *"([^"]+)".*/\1/p' lib/secret_scan.py)
+        if [[ "$required" != "$GITLEAKS_VERSION" ]]; then
+          echo "CI pins gitleaks $GITLEAKS_VERSION but lib/secret_scan.py requires ${required:-an unknown version}" >&2
+          exit 1
+        fi
+        echo "version=$GITLEAKS_VERSION" >> "$GITHUB_OUTPUT"
+        echo "sha256=$GITLEAKS_SHA256" >> "$GITHUB_OUTPUT"
+    - name: Cache the gitleaks tarball
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/gitleaks/gitleaks.tar.gz
+        key: gitleaks-linux-x64-${{ steps.release.outputs.version }}-${{ steps.release.outputs.sha256 }}
+    - name: Install gitleaks
+      shell: bash
+      env:
+        GITLEAKS_VERSION: ${{ steps.release.outputs.version }}
+        GITLEAKS_SHA256: ${{ steps.release.outputs.sha256 }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/gitleaks"
+        cd "$RUNNER_TEMP/gitleaks"
+        if [[ ! -f gitleaks.tar.gz ]]; then
+          curl --fail --location --proto '=https' --tlsv1.2 --output gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+        fi
+        printf '%s  gitleaks.tar.gz\n' "$GITLEAKS_SHA256" | sha256sum -c -
+        tar -xzf gitleaks.tar.gz gitleaks
+        sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
+        if ! actual=$(gitleaks version) || [[ "$actual" != "$GITLEAKS_VERSION" ]]; then
+          echo "Expected gitleaks $GITLEAKS_VERSION but gitleaks version reported ${actual:-no version}" >&2
+          exit 1
+        fi
+        echo "gitleaks $actual"
