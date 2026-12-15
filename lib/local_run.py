@@ -11,12 +11,20 @@ made of comes from the definition's `dispatch` (schema 2, mode `command`); nothi
                        the placeholder VAR has a value) or {"class": "read-only"|"write", "then": [...]} (kept for that class of the run).
                        Element 0 is the command: a plain word looked up on PATH (a vendor CLI), or a path inside the definition's
                        directory. A library pack's executable runs only as a private copy of the sealed pack (provider.exec_copy) and
-                       only when its record approves it; a shipped definition's is read from lib/providers/NAME/. A word is resolved on
-                       the lead's PATH, entry by entry, to the first regular executable file whose real path has that name (or the name
-                       with an extension, a launcher NAME.js, or with a suffix after a dash, a release binary NAME-x86_64-unknown-linux-musl),
-                       and that real path runs (COMMAND=, `command` in dispatch.json): a wrapper or a shim linked to a program of another
-                       name (a version manager's) is passed over with a note, since under the run's HOME it would look for the tool there;
-                       with none left the run is refused (exit 3), naming each entry and why. The member's own PATH is the lead's, unchanged.
+                       only when its record approves it; a shipped definition's is read from lib/providers/NAME/. A word is resolved by
+                       the ladder of lib/runtime_exec.py, for a boxed and an unboxed run, the version query and the sign-in refresh alike:
+                       the project's answer models.runtime_exec.local.RUNTIME (the program the owner pinned, with an optional pinned script:
+                       qargi provider accept RUNTIME --surface local --executable PATH [--script PATH]) wins and never falls back to PATH,
+                       and a file that is not the approved one is the refusal runtime-program-drift; else the lead's PATH, entry by entry,
+                       to the first native program (lib/member-sandbox.json "native") whose real path has that name (or the name with an
+                       extension, a launcher NAME.js, or with a suffix after a dash, a release binary NAME-x86_64-unknown-linux-musl), or to
+                       the native target of a plain launcher (`exec /ABS [WORDS] "$@"`, read and never run, at most two deep). That program
+                       runs (COMMAND=, `command` in dispatch.json) with the pinned script and its flags after it (COMMAND_PREFIX=), then
+                       argv[1:]; a launcher's WORDS are never carried (LAUNCHER=PATH arguments not carried: WORDS). A wrapper or a shim
+                       linked to a program of another name (a version manager's), a script that is not a plain launcher and a launcher
+                       loop are passed over with a note; with none left the run is refused (runtime-program-unresolved), naming each entry
+                       and why, and a word nothing on PATH names is refused as not on PATH (exit 3). dispatch.json records the launch in
+                       its client object (source, prefix, chain, passed, notes). The member's own PATH is the lead's, unchanged.
   dispatch.class_argv  arguments added for the run's class: a list (read-only runs only) or {"read-only": [...], "write": [...]}. They go
                        before the first element that carries the prompt argument, or at the end. For sandbox flags a definition keeps out
                        of argv. The barrier kind `sandbox-args` needs them (or a class element in argv) for a read-only run.
@@ -148,6 +156,9 @@ exists, passes through no link, or the run is refused: a sandbox may be told to 
 
 The process sandbox wraps the client, including the version and sign-in refresh commands. Its probe precedes the attempt. Only a write
 run with the owner's acceptance of a missing sandbox can proceed without it. The helper reports containment before starting the client.
+The program it starts must be native, and it and the pinned script must be the files that were resolved (device, inode, size and modification
+time, checked before every start, boxed or not); each is bound alone, read-only, when it lies in a place the sandbox hides, never its directory,
+and a launcher or a PATH entry passed over is never bound.
 The process gets the environment of the run's git wrapper (RUN/git: HOME is RUN/home, no global git configuration, no ssh, no prompts,
 the author qargi) and TMPDIR of the run, plus QARGI_MEMBER_RUN (the run directory: the mark that tells the marshal a member is running, wherever the
 member changes to), PATH, the env_pass names and the variable of dispatch.home. It runs in its own session without a shell, its standard output goes
@@ -206,7 +217,8 @@ import paths  # noqa: E402
 import rolecard
 import secret_scan
 import procenv as PE  # noqa: E402
-from procenv import clean_path, resolve_on_path  # noqa: E402
+from procenv import clean_path  # noqa: E402
+import runtime_exec as RX  # noqa: E402
 from lead_usage import pointer  # noqa: E402  (the JSON pointer the transcript usage rule of a definition is read with)
 
 _print = print
@@ -951,10 +963,12 @@ def prepare_copies(home, plan, sig=None):
 
 
 def refresh_argv(home, plan, spec, exe=None):
-    """The argv of the refresh command: the command the run itself starts (exe, the resolved plan exe; the declared word when none is given), the other elements with
-    {model} (the definition's default model) filled in and {scratch} (the working directory, set by the caller) left for it to fill."""
+    """The argv of the refresh command: the command the run itself starts (exe, the resolved plan exe, and the prefix of its launch record: the pinned
+    script; the declared word when no exe is given), the other elements with {model} (the definition's default model) filled in and {scratch} (the
+    working directory, set by the caller) left for it to fill."""
     name = models_values(home["runtime"], None, None, plan["project"])[0]
-    return [exe or spec["argv"][0]] + [a.replace("{model}", name) for a in spec["argv"][1:]]
+    head = [exe, *plan.get("prefix", [])] if exe else [spec["argv"][0]]
+    return head + [a.replace("{model}", name) for a in spec["argv"][1:]]
 
 
 def refresh_note(home, why):
@@ -1497,32 +1511,81 @@ def env_names(disp, runtime):
     return ep
 
 
-def find_command(runtime, exe, run, keep):
-    """(path, how, notes): where the command of argv[0] is run from. keep collects a directory to remove afterwards (an exec copy)."""
+FROM = {"path": "on PATH", "launcher": "on PATH through a plain launcher", "answer": "pinned by the owner"}   # exe_from of each source of a launch record
+
+
+def file_ident(st):
+    """What identifies a file between its resolution and its start: device, inode, size and modification time."""
+    return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns]
+
+
+def exec_refusal(e, project):
+    """The Stop for a refusal of the ladder (runtime_exec.RuntimeExecError): runtime-program-unresolved or runtime-program-drift, as the catalogue
+    prints them, with the reasons (why each PATH entry was passed over, why a pinned file is not the approved one) as notes after it. A command
+    that nothing on PATH names at all is the plain refusal it always was: not on PATH, install it first (exit 3)."""
+    f = e.fields
+    if e.code == RX.UNRESOLVED:
+        if not f["passed"]:
+            return Stop("the command '%s' of runtime %s is not on PATH; install it first (it is run by name, as you would run it)" % (f["exe"], f["runtime"]), 3)
+        why = ["%s on PATH is passed over (%s)" % p for p in f["passed"]]
+        plain = ("the command '%s' of runtime %s has no native program on PATH that a run can start; passed over: %s. A run starts a native program, "
+                 "the target of a plain launcher (exec /ABS ... \"$@\") or the program the owner pinned (qargi provider accept %s --surface local "
+                 "--executable PATH): a run never starts a wrapper or a script" % (f["exe"], f["runtime"], "; ".join("%s (%s)" % p for p in f["passed"]), f["runtime"]))
+        pairs = [("verb", "local run"), ("exe", f["exe"]), ("runtime", f["runtime"]), ("passed", ",".join(p for p, _ in f["passed"]))]
+    else:
+        why = ["%s: %s" % (f["path"], f["why"])] if f.get("why") else []
+        plain = "%s; a run never falls back to PATH while the pin is there" % e.message()
+        pairs = [("verb", "local run"), ("path", f["path"]), ("runtime", f["runtime"]), ("have", f["have"]), ("want", f["want"]), ("by", f["by"]), ("at", f["at"])]
+    buf = io.StringIO()
+    try:
+        if e.code == RX.UNRESOLVED:
+            rc = refusal.refuse("runtime-program-unresolved", pairs, verb="local run", project=project or "", out=buf)
+        else:
+            rc = refusal.refuse("runtime-program-drift", pairs, verb="local run", project=project or "", out=buf)
+    except RF.Defect:
+        return Stop(plain, e.exit)
+    return Refused(plain, buf.getvalue() + "".join("qargi: note: %s\n" % w for w in why), rc)
+
+
+def find_command(runtime, exe, run, keep, project=None):
+    """(path, how, notes, launch): where the command of argv[0] is run from. keep collects a directory to remove afterwards (an exec copy).
+    A word is resolved by the ladder of lib/runtime_exec.py with the project's answer models.runtime_exec.local.RUNTIME: launch is its record
+    {program, sha256, prefix, chain, passed, source, notes}, with files (the program and the pinned script, the only files a sandbox binds) and
+    ident (file_ident of each, taken now and compared before every start). A path inside the definition's directory has no launch record (None)."""
     if not isinstance(exe, str) or not exe or PLACEHOLDER.search(exe):
         fail("dispatch.argv[0] of %s must be a plain command: a word looked up on PATH, or a path inside the definition's directory" % runtime)
     if "/" not in exe:
-        found, passed = resolve_on_path(exe)
-        if not found and not passed:
-            fail("the command '%s' of runtime %s is not on PATH; install it first (it is run by name, as you would run it)" % (exe, runtime), 3)
-        if not found:
-            fail("the command '%s' of runtime %s has no program of that name on PATH that a run can start; passed over: %s. Put the directory of "
-                 "the real program first on PATH (for a version manager, the directory it installed the tool in): a run never starts a wrapper"
-                 % (exe, runtime, "; ".join("%s (%s)" % p for p in passed)), 3)
-        if found.startswith(os.path.realpath(run) + os.sep):
+        answer = P.runtime_exec_record(project, runtime) if project else None   # P.Refused for a pin that cannot be read: never read as no pin
+        try:
+            rec = RX.resolve(exe, answer, runtime=runtime)
+        except RX.RuntimeExecError as e:
+            raise exec_refusal(e, project)
+        except OSError as e:
+            fail("the command '%s' of runtime %s cannot be read on PATH (%s)" % (exe, runtime, e.strerror or e), 3)
+        found = rec["program"]
+        rec["files"] = [found] + ([answer["script"]["path"]] if rec["source"] == "answer" and answer.get("script") else [])
+        if any(f.startswith(os.path.realpath(run) + os.sep) for f in rec["files"]):
             fail("the command '%s' resolves into the run directory; refused" % exe)
-        return found, "on PATH", ["%s on PATH is passed over (%s); the run starts %s" % (p, why, found) for p, why in passed]
+        try:
+            rec["ident"] = {f: file_ident(os.stat(f)) for f in rec["files"]}
+        except OSError as e:
+            fail("the command '%s' of runtime %s changed while it was resolved (%s)" % (exe, runtime, e.strerror or e), 1)
+        notes = ["%s on PATH is passed over (%s); the run starts %s" % (p, why, found) for p, why in rec["passed"]]
+        if rec["source"] == "answer":
+            notes.append("the run starts %s%s, pinned for %s by %s at %s (models.runtime_exec.local.%s); PATH is not searched"
+                         % (found, " with the script %s" % rec["files"][1] if len(rec["files"]) > 1 else "", runtime, answer["by"], answer["at"], runtime))
+        return found, FROM[rec["source"]], notes, rec
     n = os.path.normpath(exe)
     if os.path.isabs(exe) or n != exe or n.startswith(".."):
         fail("dispatch.argv[0] '%s' of %s is not a path inside the definition's directory" % (exe, runtime))
     if P.origin(runtime) == "library":
         d, path = P.exec_copy(runtime, exe)              # Drift or Refused unless the pack is sealed and approves exactly this executable
         keep.append(os.path.dirname(d))                  # exec_copy makes TMP/qargi-exec.XXXX/NAME; the whole of it goes
-        return path, "sealed copy of pack %s" % runtime, []
+        return path, "sealed copy of pack %s" % runtime, [], None
     path = os.path.join(P.PROVIDERS, runtime, exe)
     if not os.path.isfile(path) or not os.access(path, os.X_OK) or not os.path.realpath(path).startswith(os.path.realpath(os.path.join(P.PROVIDERS, runtime)) + os.sep):
         fail("dispatch.argv[0] '%s' of %s is not an executable inside lib/providers/%s/" % (exe, runtime, runtime), 3)
-    return os.path.realpath(path), "shipped with %s" % runtime, []
+    return os.path.realpath(path), "shipped with %s" % runtime, [], None
 
 
 def registry_line(run):
@@ -1888,14 +1951,26 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     real = os.path.realpath(cwd)
     if real != os.path.realpath(clone) and not real.startswith(os.path.realpath(clone) + os.sep):
         fail("dispatch.cwd of %s is %s, outside the clone" % (runtime, cwd))
-    exe, how, exe_notes = find_command(runtime, argv[0], run, keep)
+    exe, how, exe_notes, launch = find_command(runtime, argv[0], run, keep, project)
     watched = git_watch(argv_t, class_extra(disp, cls, runtime), cls, argv, clone)
-    return {"runtime": runtime, "class": cls, "project": project, "argv": argv, "exe": exe, "exe_from": how, "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
+    return {"runtime": runtime, "class": cls, "project": project, "argv": argv, "exe": exe, "exe_from": how, "launch": launch,
+            "prefix": launch["prefix"] if launch else [], "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
             "timeout_s": to, "timeout_from": "timeout-option" if timeout is not None else "definition" if "timeout_s" in disp else "default", "env_pass": passed, "env": child_env(run, tmp, passed, home), "exit": ex, "model": mname, "effort_native": native,
             "home": home, "skills": skills, "member_skills": notice, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
             "output_format": (disp.get("output") or {}).get("format", "text"), "usage": (disp.get("output") or {}).get("usage"), "run_config": rcfg,
             "options_line": options_line, "final": final, "package": package, "git_watch": watched, "version_argv": disp.get("version_argv"),
             "sandbox": disp.get("sandbox")}
+
+
+def launch_argv(plan, args):
+    """The argv that starts the runtime: the resolved program, the prefix of its launch record (the pinned script and its flags), then args."""
+    return [plan["exe"], *plan.get("prefix", []), *args]
+
+
+def launcher_lines(plan):
+    """LAUNCHER=PATH arguments not carried: WORDS for each plain launcher the ladder followed whose words it did not carry into the argv."""
+    chain = (plan.get("launch") or {}).get("chain", [])
+    return ["LAUNCHER=%s arguments not carried: %s" % (c["path"], " ".join(c["words"])) for c in chain if c["words"]]
 
 
 def home_notes(home):
@@ -1904,13 +1979,17 @@ def home_notes(home):
 
 
 def dry(plan, run):
-    exe = plan["exe"] if plan["exe_from"] == "on PATH" else "<%s>/%s" % (plan["exe_from"], plan["argv"][0])
+    exe = plan["exe"] if plan.get("launch") else "<%s>/%s" % (plan["exe_from"], plan["argv"][0])
     print("dry run: nothing is run and nothing is written")
     print("RUNTIME=" + plan["runtime"])
     print("CLASS=" + plan["class"])
     print("MODEL=" + plan["model"])
     print("EFFORT_NATIVE=" + (plan["effort_native"] or ""))
     print("COMMAND=" + exe)
+    if plan.get("prefix"):                                 # the pinned script (and its flags) that go between the program and the definition's arguments
+        print("COMMAND_PREFIX=" + json.dumps(plan["prefix"], separators=(",", ":")))
+    for line in launcher_lines(plan):
+        print(line)
     print("ARGV=" + json.dumps(plan["argv"], separators=(",", ":")))
     print("CWD=" + plan["cwd"])
     print("TIMEOUT_S=%d" % plan["timeout_s"])
@@ -2895,22 +2974,49 @@ def sandbox_off(reason):
     fail("refused [member-sandbox-off] %s (%s)" % (entry["message"].format(verb="local run"), reason), entry["exit"])
 
 
-def process_view(plan, row):
-    """Use only the resolved program. The executable option of view() would expose its entire directory."""
-    box = sandbox.view(row, "process", plan["sandbox"], env_pass=plan["env_pass"], home=plan["home"])
+def launch_problem(plan):
+    """Why the files the run resolved are not the ones it would start now, or "": the program is no longer a regular file that is its own real path, or
+    a file of the launch record (the program, the pinned script) is not the one resolved (file_ident: device, inode, size, modification time)."""
     exe = plan["exe"]
     if not os.path.isfile(exe) or os.path.realpath(exe) != exe:
-        sandbox_off("the resolved runtime program changed")
-    with open(exe, "rb") as f:
-        if f.read(4) != b"\x7fELF":
-            sandbox_off("cannot resolve a script or wrapper's exec chain safely. Put the real runtime binary first on PATH")
-    if any(sandbox.gate.inside(exe, d) for d in sandbox.gate.hidden_areas(box)):
-        roots = sandbox._roots(row["run"])
-        protected = box.no_bind + [row["tmpdir"], "/proc"]
-        for h in (roots["HOME"], roots["PASSWD_HOME"]):
-            protected.extend(os.path.join(h, p) for p in sandbox.POLICY["runtime_homes"] + sandbox.POLICY["private"])
-        sandbox.gate.check_bind_paths({"binds": [{"path": exe}]}, box.home, protected)
-        box.binds[exe] = "ro"
+        return "the resolved runtime program changed"
+    for path, ident in ((plan.get("launch") or {}).get("ident") or {}).items():
+        try:
+            same = file_ident(os.stat(path)) == ident
+        except OSError:
+            same = False
+        if not same:
+            return "the resolved runtime program changed: %s is not the file that was resolved (device, inode, size or modification time)" % path
+    return ""
+
+
+def process_view(plan, row):
+    """Use only the resolved program, and the script the owner pinned with it: each is bound alone, read-only, when it lies in a place the
+    sandbox hides, never its directory (the executable option of view() would expose the entire directory). A launcher the ladder followed and
+    a PATH entry it passed over are never bound. The program must be native (lib/member-sandbox.json "native") and every file of the launch
+    record the one that was resolved (launch_problem)."""
+    box = sandbox.view(row, "process", plan["sandbox"], env_pass=plan["env_pass"], home=plan["home"])
+    exe = plan["exe"]
+    why = launch_problem(plan)
+    if why:
+        sandbox_off(why)
+    try:
+        native = RX.is_native(exe, RX.native_magic())
+    except OSError:
+        native = False
+    if not native:
+        sandbox_off("cannot resolve a script or wrapper's exec chain safely. Put the real runtime binary first on PATH, or pin the program with "
+                    "qargi provider accept %s --surface local --executable PATH" % plan["runtime"])
+    files = (plan.get("launch") or {}).get("files") or [exe]
+    hidden = sandbox.gate.hidden_areas(box)
+    for f in files:
+        if any(sandbox.gate.inside(f, d) for d in hidden):
+            roots = sandbox._roots(row["run"])
+            protected = box.no_bind + [row["tmpdir"], "/proc"]
+            for h in (roots["HOME"], roots["PASSWD_HOME"]):
+                protected.extend(os.path.join(h, p) for p in sandbox.POLICY["runtime_homes"] + sandbox.POLICY["private"])
+            sandbox.gate.check_bind_paths({"binds": [{"path": f}]}, box.home, protected)
+            box.binds[f] = "ro"
     return box
 
 
@@ -2946,6 +3052,9 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
     options = dict(stdin=stdin, stdout=stdout, stderr=stderr, start_new_session=True, close_fds=True)
     row = plan["box_row"]
     if row is None:
+        why = launch_problem(plan)
+        if why:
+            fail("%s; start the run again" % why, 1)
         return subprocess.Popen(argv, cwd=cwd, env=env, pass_fds=tuple(locks), **options), None
     try:
         box = process_view(plan, row)
@@ -3104,14 +3213,23 @@ def skills_record(plan, run):
 
 def client_record(plan):
     """What dispatch.json says of the runtime's client: {executable, sha256, version, argv} once the runtime's own command (plan["exe"], the resolution the
-    run starts) has been asked its version with dispatch.version_argv, or None when the definition declares none. sha256 is that of the executable file
-    (its real path), taken before the client is started for the request (null when the file cannot be read). A failure of any kind records version null
-    and the reason (reason): asking never fails the run. Run once, in the member's environment and directory, with no standard input and a bound."""
+    run starts) has been asked its version with dispatch.version_argv; for a command resolved by the ladder (plan["launch"]) also source (path, launcher
+    or answer), prefix (the pinned script and its flags), chain ([{path, sha256, words}] of the plain launchers followed, whose words are not carried)
+    and notes, with or without a version_argv. None when there is neither. sha256 is that of the executable file (its real path), taken before the
+    client is started for the request (null when the file cannot be read). A failure of any kind records version null and the reason (reason): asking
+    never fails the run. Run once, in the member's environment and directory, with no standard input and a bound, with the launch record's prefix."""
     va = plan.get("version_argv")
-    if not va:
+    launch = plan.get("launch")
+    if not va and not launch:
         return None
-    argv = [plan["exe"]] + list(va)
-    rec = {"executable": plan["exe"], "sha256": file_sha256(os.path.realpath(plan["exe"])), "argv": list(va), "version": None}
+    rec = {"executable": plan["exe"], "sha256": file_sha256(os.path.realpath(plan["exe"]))}
+    if launch:
+        rec.update(source=launch["source"], prefix=list(launch["prefix"]), chain=[dict(c) for c in launch["chain"]],
+                   passed=[list(p) for p in launch["passed"]], notes=list(launch["notes"]))
+    if not va:
+        return rec
+    argv = launch_argv(plan, list(va))
+    rec.update(argv=list(va), version=None)
     try:
         if plan.get("box_row"):
             proc, reader = start_runtime(plan, argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -3126,6 +3244,10 @@ def client_record(plan):
             finally:
                 os.close(reader)
         else:
+            why = launch_problem(plan)
+            if why:
+                rec["reason"] = "could not start: %s" % why
+                return rec
             code, line = PE.query_version(argv[0], argv[1:], CLIENT_VERSION_TIMEOUT, cwd=plan["cwd"], env=plan["env"])
     except subprocess.TimeoutExpired:
         rec["reason"] = "no version after %d seconds" % CLIENT_VERSION_TIMEOUT
@@ -3409,12 +3531,12 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     fin, pk = plan["final"], plan["package"]
     write_prompt(run, plan["prompt_file"], plan["prompt"])
     clear_stale_finals(run)
-    argv = [plan["exe"]] + plan["argv"][1:]
+    argv = launch_argv(plan, plan["argv"][1:])
     home = plan["home"]
     if home:
         home["recorded"] = True                          # the attempt is begun: a wait for the lock of a refresh that is needed only now has no bound (lock_one)
     head = {"runtime": plan["runtime"], "class": plan["class"], "argv": plan["argv"], "command_from": plan["exe_from"], "cwd": plan["cwd"],
-            "command": plan["exe"] if plan["exe_from"] == "on PATH" else None,
+            "command": plan["exe"] if plan.get("launch") else None,
             "model": plan["model"], "effort_native": plan["effort_native"], "prompt_via": plan["via"], "timeout_s": plan["timeout_s"],
             "catalog_settings": catalog_settings(plan["run_config"], plan["argv"])}      # what the run's configuration sets of the client features that change what the skills catalog shows
     started = time.time()
@@ -3789,6 +3911,9 @@ def main(argv):
         for n in plan["notes"]:
             if not o["dry"]:
                 print("qargi: note: " + n, file=sys.stderr)
+        if not o["dry"]:
+            for line in launcher_lines(plan):
+                print(line, flush=True)
         if o["dry"]:
             dry(plan, run)
             return 0
