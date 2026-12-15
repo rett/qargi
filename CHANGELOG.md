@@ -173,6 +173,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A quoted redirection and `--project` can no longer hide an `xargs` replacement in a qargi verb from the member guard.
 - The member guard refuses `qargi` through `xargs` when the replacement starts with `-` and could be mistaken for an option while reading the area or verb.
 - The member guard refuses `xargs` substitutions that a closing parenthesis could hide in a qargi area or verb.
+- The member guard refuses direct calls to qargi scripts when an unreadable `xargs` replacement or a substitution in the area or verb could select a lead command.
 
 ## [0.3.23] - 2026-12-10
 

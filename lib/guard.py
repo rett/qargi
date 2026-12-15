@@ -7515,6 +7515,11 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
                              "is the lead's to run (refusal.py refuse, notice, check, page, sites and basis moved only print or read and are allowed, but a verb "
                              "written out); report in your task output the plan you need" % (" ".join(words[:2]) or "(no verb)"))
         return None
+    # These scripts take the area or verb as their first word. The plan scripts return before the common verb check below.
+    if via_xargs and name in ("packs.sh", "transfer.py", "tierplan.py", "memplan.py") and xargs_rep is not None:
+        if xargs_rep == "" or (words and xargs_rep in words[0]):
+            return OwnReason("%s through xargs could take its area or verb from the input, which could select a lead's verb; "
+                             "write the area and verb out on the line" % name)
     if name == "capability.py":
         words = ["capability"] + words
     if name == "campaign.py" or (name in ("qargi", "jsonplan.py") and words[:1] == ["campaign"]):
@@ -7639,7 +7644,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     # Only these literal top-level commands take operands here without dispatching a verb.
     # Keep unknown areas and direct calls of the scripts behind qargi closed.
     operand_only = name == "qargi" and area in ("doctor", "help", "status") and argv[:1] == [area]
-    if via_xargs and xargs_rep and not operand_only:
+    if via_xargs and xargs_rep is not None and not operand_only:
         candidate = verb
         if name in ("qargi", "jsonplan.py") and "--project" in argv:
             # The value of --project is an operand, even when the command takes no verb (doctor --project {}).
@@ -7647,7 +7652,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
             args = without_redirections(argv) if strip else argv
             positional = [w for i, w in enumerate(args) if not w.startswith("-") and (not i or args[i - 1] != "--project")]
             candidate = (positional + ["", ""])[1]
-        if xargs_rep in candidate:
+        if xargs_rep == "" or xargs_rep in candidate:
             return OwnReason("qargi through xargs with a replacement string in the verb takes its verb from the input, which could select a lead's verb; "
                              "write the area and the verb out on the line")
     if area == "lead" and verb == "state":

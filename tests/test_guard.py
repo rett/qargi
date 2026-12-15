@@ -934,6 +934,15 @@ class Skills(HookCase):
                         "echo verb | xargs -I{} qargi unknown {}",
                         "echo move | xargs -I @ qargi tool re@ NAME",
                         "echo apply | xargs -J {} qargi review {} RUN",
+                        "echo accept | xargs -I-x bash lib/packs.sh skill -x NAME",
+                        "echo apply | xargs -I-x bash lib/review.sh -x RUN",
+                        "echo accept | xargs -tI{} bash lib/packs.sh skill {} NAME",
+                        "echo apply | xargs -I'v)' bash lib/review.sh 'v)' RUN",
+                        "echo apply | xargs --replace= bash lib/review.sh check RUN",
+                        "echo skill | xargs -I{} bash lib/packs.sh {} accept NAME",
+                        "echo import | xargs -I{} python3 lib/transfer.py {} FILE",
+                        "echo apply | xargs -I{} python3 lib/tierplan.py {} FILE",
+                        "echo apply | xargs -I-x python3 lib/memplan.py -x FILE",
                         "echo install | xargs -J@ python3 lib/jsonplan.py discover @ NAME",
                         "echo apply | xargs --replace=V bash lib/review.sh V RUN"):
             with self.subTest(command=command):
@@ -947,6 +956,9 @@ class Skills(HookCase):
                         "xargs -I{} qargi status {}",
                         "xargs -I{} qargi doctor --role {}",
                         "xargs -I{} qargi doctor --role {} --managed",
+                        "xargs -I{} bash lib/review.sh check {}",
+                        "xargs -I{} bash lib/packs.sh skill list --project {}",
+                        "xargs -I{} python3 lib/memplan.py show {}",
                         "echo p | xargs -I{} qargi doctor --json --project {}"):
             r = self.bash(command)
             self.assertEqual(r.returncode, 0, (command, r.stderr))
