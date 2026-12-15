@@ -229,7 +229,7 @@ compares them with that page.
 | [`symlink-refused`](#symlink-refused) | seat-door | 1 | planned | No path of the seat's stores is a symbolic link (R88) |
 | [`caretaker-not-vacant`](#caretaker-not-vacant) | seat-door | 1 | planned | A caretaker order waits for a vacant seat (R75) |
 | [`host-in-sandbox`](#host-in-sandbox) | seat-door | 1 | planned | qargi host runs only outside every sandbox, with a passed proof (R33, R103) |
-| [`member-sandbox-off`](#member-sandbox-off) | seat-door | 1 | planned | A member is dispatched only into a sandbox (dispatch) |
+| [`member-sandbox-off`](#member-sandbox-off) | seat-door | 1 | live | Local dispatch requires a member sandbox unless the owner accepts unboxed writes for this project and runtime |
 | [`push-refused`](#push-refused) | seat-door | 1 | planned | A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107) |
 | [`seat-record-invalid`](#seat-record-invalid) | seat-gate | 77 | planned | The answers file of a seated project is readable and its marker valid (R54) |
 | [`seat-record-missing`](#seat-record-missing) | seat-gate | 77 | planned | A seated project has its assignment file and its projection (R55) |
@@ -2031,12 +2031,12 @@ compares them with that page.
 
 ### member-sandbox-off
 
-- Rule: A member is dispatched only into a sandbox (dispatch).
+- Rule: Local dispatch requires a member sandbox unless the owner accepts unboxed writes for this project and runtime.
 - Why: a member without one could reach what the lead holds.
-- Exit 1, planned.
+- Exit 1, live.
 - Fields: `verb` (verb).
-- Message: `{verb} is refused: the sandbox of the member is off, so the dispatch is refused`
-- Next, for a lead: report it to the owner; do not work round it
+- Message: `{verb} cannot sandbox this member. Reviews always require a sandbox`
+- Next, for a lead: check member-sandbox in qargi doctor PROJECT. Only the owner can accept unboxed writes with qargi provider accept NAME --surface local --no-sandbox
 
 ### push-refused
 

@@ -3,6 +3,7 @@
 
   rolecard.py card ROLE [--project P] [--run RUN] [--json]
   rolecard.py run-card ROLE RUN [RUNTIME [PROJECT]]
+  rolecard.py sandbox PROJECT RUNTIME CLASS   (internal dispatch check for local prepare and agent for)
 
 prints the card of ROLE, read-only (nothing is written, nothing is asked of a remote). A card is generated, not written by hand: from the role's
 class (lib/role.py), the verbs that take a plan (lib/commands.py), the status of the codes of the catalogue of refusals (lib/refusals.json) and,
@@ -18,8 +19,7 @@ run-card is the call of `qargi local prepare` (lib/local.sh) for the task block:
 prepared for and the class of the role, from the runtime's definition as the project composes it (lib/provider.py compose). A role on a runtime
 that starts its member as a command whose arguments name {final_message} for the role's class gets the final card of its class: qargi local run
 publishes that member's last message as OUT/report.md, and for a read-only run writes OUT/manifest.json itself, since such a member writes
-nothing (lib/local_run.py). Every other run, and a run with no runtime (RUNTIME empty or absent: a repository in no project), gets the card of
-its class, as `card --run` prints it.
+nothing (lib/local_run.py). In-session runs add the shell envelope to the card of their class. Runs without a runtime get the class card alone.
 
 --run RUN fills in the paths of a prepared run (RUN/clone, RUN/out, the TMP that RUN/tmpdir names); without it the words CLONE, OUT and TMP stand
 for them. --project P is where the lead card reads STATE/agent-states.json (written by `qargi agent list`): the line "members STALE or DRIFT as
@@ -210,12 +210,36 @@ def runtime_doc(runtime, project=None):
         raise Exit(1, "qargi: the local runtime %s cannot be read, so the card of its run cannot be chosen: %s\n" % (runtime, e)) from e
 
 
-def member_kind(cls, runtime=None, project=None):
-    """The member card of a class on a runtime (None: no runtime known): final (read-only) or final-write (write) when the runtime publishes the final
+def member_kind(cls, doc):
+    """The member card of a class on a runtime: final (read-only) or final-write (write) when the runtime publishes the final
     message of a member of that class, else the class."""
-    if cls in CLASSES and runtime and final_report(runtime_doc(runtime, project), cls):
+    if cls in CLASSES and final_report(doc, cls):
         return "final" if cls == "read-only" else "final-write"
     return cls
+
+
+def dispatch_sandbox(project, runtime, cls):
+    """One probe for the selected local runtime. Return the level for dispatch, or None to refuse."""
+    import member_sandbox
+    import provider
+    try:
+        dispatch = provider.definition(runtime, "local").get("dispatch") or {}
+    except provider.ProviderError:
+        return None
+    ok = False
+    if dispatch.get("mode") == "in-session":
+        ok, _ = member_sandbox.probe("per_call")
+    elif dispatch.get("mode") == "command" and dispatch.get("sandbox"):
+        ok, _ = member_sandbox.probe("process", dispatch["sandbox"])
+    level = provider.sandbox_level(project, runtime, ok, cls=cls)
+    if level == "strong":
+        return level
+    if level == "weak":
+        accepted = provider.sandbox_acceptance(project, runtime)
+        if accepted:
+            who = provider.vis(" ".join(accepted["by"].split()))
+            return "weak (accepted by %s at %s)" % (who, accepted["at"])
+    return None
 
 
 # ---------------------------------------------------------------------------------------------------------------------------- the lead card
@@ -307,7 +331,7 @@ def lead_lines(root=None, project=None, state=None):
         words += " On a seated project it is refused outside qargi host (approval-refused): %s." % codes["approval-refused"]["next"]["lead"]
     lines.append(words)
     if live("member-sandbox-off"):
-        lines.append("Dispatch refused with member-sandbox-off: %s." % codes["member-sandbox-off"]["next"]["lead"])
+        lines.append("member-sandbox-off: `qargi doctor`.")
     return lines
 
 
@@ -356,7 +380,14 @@ def card(role, project=None, run=None, root=None, state=None, runtime=None):
     if cls == "lead":
         text, stale = lead_text(root, project, state)
     else:
-        text = member_text(member_kind(cls, runtime, project), paths_of(run))
+        doc = runtime_doc(runtime, project) if runtime else {}
+        p = paths_of(run)
+        text = member_text(member_kind(cls, doc), p)
+        if run and (doc.get("dispatch") or {}).get("mode") == "in-session":
+            import paths
+            tool = paths.installed_tool_root() or paths.tool_root()
+            text += ("\nUse this envelope for every shell command because bare commands are refused."
+                     "\nBOX: %s/bin/qargi __box %s <<'QARGI_BOX'\nCOMMAND\nQARGI_BOX" % (tool, p["run"]))
     return {"role": role, "class": cls, "card": text, "words": words(text), "chars": len(text), "project": project, "run": os.path.abspath(run) if run else None,
             "members_stale": {"as_of": stale[0], "members": stale[1]} if stale else None}
 
@@ -376,6 +407,12 @@ def run_card(args):
 
 def main(argv):
     args = list(argv)
+    if len(args) == 4 and args[0] == "sandbox":
+        level = dispatch_sandbox(*args[1:])
+        if not level:
+            return 1
+        print(level)
+        return 0
     if args and args[0] == "run-card":
         return run_card(args[1:])
     if not args or args[0] != "card":

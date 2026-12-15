@@ -1584,7 +1584,7 @@ case $verb in
     # asked first, before the read-only barrier, the addenda, the mode, the request and the hidden paths, which are all R's and not the project's own. A project
     # with extra runtimes (models.extra_runtimes.local) says which runtime in what prepare prints and registers; a project without them says nothing new and takes
     # no runtime but its own. qargi agent for resolves the profile in R and refuses a runtime the project did not enable or cannot use.
-    R=$CPROV HASX='' OVERRIDE='' PN='' PRTN=''
+    R=$CPROV HASX='' OVERRIDE='' PN='' PRTN='' PRES='' SANDBOX='' CMODE=''
     if [ -n "$CPJ" ] && [ -n "$CPROV" ]; then
       # shellcheck disable=SC2034  # refuse (lib.sh) names the verb and the project of its contract line from these
       PROJECT=$CPJ QARGI_VERB="local prepare"
@@ -1604,14 +1604,31 @@ case $verb in
         rargs=(for "$ROLE" --json --project "$CPJ")
         [ -z "$SELECTOR" ] || rargs+=(--profile "$SELECTOR")
         [ -z "$RTOPT" ] || rargs+=(--runtime "$RTOPT")
-        RRES=$("$(dirname "$0")/agent.sh" "${rargs[@]}" </dev/null) || exit $?
-        R=$(jq -r '.runtime // empty' <<<"$RRES")
+        PRES=$("$(dirname "$0")/agent.sh" "${rargs[@]}" </dev/null) || exit $?
+        R=$(jq -r '.runtime // empty' <<<"$PRES")
         [ -n "$R" ] || R=$CPROV
       fi
       # --runtime is printed back against the runtime the profile names (the project's own when it names none) when it differs from it
       if [ -n "$HASX" ] && [ -n "$RTOPT" ] && [ "$RTOPT" != "${PRTN:-$CPROV}" ]; then OVERRIDE=1; fi
     elif [ -n "$RTOPT" ]; then
       refuse runtime-not-enabled name="$RTOPT"
+    fi
+    # A profile or an extra runtime resolved by agent for already carries its sandbox decision.
+    # Reuse the whole answer, including the probe, before making any run directories.
+    if [ -n "$R" ]; then
+      CMODE=$(python3 -I "$(dirname "$0")/prepared_request.py" mode "$R" </dev/null) || exit 2
+    fi
+    if [ -z "$PRES" ] && [ "$CMODE" != command ] && { [ -n "$SELECTOR" ] || [ -n "$OVERRIDE" ]; }; then
+      pargs0=(for "$ROLE" --json)
+      [ -z "$SELECTOR" ] || pargs0+=(--profile "$SELECTOR")
+      [ -z "$CPJ" ] || pargs0+=(--project "$CPJ")
+      [ -z "$HASX" ] || pargs0+=(--runtime "$R")
+      PRES=$("$(dirname "$0")/agent.sh" "${pargs0[@]}" </dev/null) || die "could not resolve the local profile for $ROLE"
+    fi
+    if [ -n "$PRES" ]; then
+      SANDBOX=$(jq -er .sandbox <<<"$PRES") || refuse member-sandbox-off verb="local prepare"
+    elif [ -n "$R" ]; then
+      SANDBOX=$(pymod rolecard sandbox "$CPJ" "$R" "$CLASS") || refuse member-sandbox-off verb="local prepare"
     fi
     if [ "$CLASS" = read-only ]; then
       if [ -n "$HASX" ]; then barrier_guard local "$BPJ" "$R"; else barrier_guard local "$BPJ"; fi
@@ -1621,11 +1638,8 @@ case $verb in
     fi
     # Command profiles apply to implicit role selections too. Resolve before RUN,
     # TMP or a clone exists, then commit the request in the lifecycle authority.
-    REQUEST=null CMODE='' OVMODEL='' OVEFFORT='' ROPTS='' ROPHR='' ROOUT=''
+    REQUEST=null OVMODEL='' OVEFFORT='' ROPTS='' ROPHR='' ROOUT=''
     if [ -n "$R" ]; then
-      # Mode comes from the runtime alone; an in-session selection must retain
-      # its existing extension handling. Command resolution composes below.
-      CMODE=$(python3 -I "$(dirname "$0")/prepared_request.py" mode "$R" </dev/null) || exit 2
       # the opt-in of managed member skills is the project's own runtime's: a run on an extra runtime is checked against the mode of that one as today
       R0MODE=$CMODE
       [ "$R" = "$CPROV" ] || R0MODE=$(python3 -I "$(dirname "$0")/prepared_request.py" mode "$CPROV" </dev/null) || exit 2
@@ -1648,11 +1662,6 @@ case $verb in
       fi
     fi
     if [ "$CMODE" != command ] && { [ -n "$SELECTOR" ] || [ -n "$OVERRIDE" ]; }; then
-      pargs0=(for "$ROLE" --json)
-      [ -z "$SELECTOR" ] || pargs0+=(--profile "$SELECTOR")
-      [ -z "$CPJ" ] || pargs0+=(--project "$CPJ")
-      [ -z "$HASX" ] || pargs0+=(--runtime "$R")
-      PRES=$("$(dirname "$0")/agent.sh" "${pargs0[@]}" 2>&1 </dev/null) || die "${PRES#qargi: }"
       OVMODEL=$(jq -r '.model // "-"' <<<"$PRES"); OVEFFORT=$(jq -r '.effort // "-"' <<<"$PRES")
       if [ -n "$SELECTOR" ]; then MEMBER=$(jq -r '.member // ""' <<<"$PRES"); MODEL=$OVMODEL; EFFORT=$OVEFFORT; fi
     fi
@@ -1871,6 +1880,7 @@ WRAP
     echo
     # Keep explanatory text after the blank line, outside the assignments a caller reads as variables.
     words=''
+    [ -z "$SANDBOX" ] || words+="SANDBOX=$SANDBOX"$'\n'
     [ -z "$SKNOTICE" ] || words+="MEMBER_SKILLS=$SKNOTICE"$'\n'
     if [ -n "$OVERRIDE" ]; then
       if [ -n "$PRTN" ]; then words+="RUNTIME_OVERRIDE=profile ${PN:-$PROFILE} names $PRTN, resolved in $R: ${OVMODEL:--} ${OVEFFORT:--}"$'\n'
@@ -1879,7 +1889,7 @@ WRAP
     if [ -n "$HASX" ] && [ "$R" != "$CPROV" ]; then words+="MEMBER_SKILLS=none (not delivered to an extra runtime)"$'\n'; fi
     # a command runtime whose sandbox does not confine reads, with no acknowledgement of the owner for the project (models.reads_ack.local.R): the run goes on and says
     # so; nothing is printed for a runtime that confines reads or works in the session, nor when the acknowledgement is there
-    if [ -n "$CPJ" ] && [ -n "$R" ] && [ "$(pymod provider reads-ack "$CPJ" "$R" </dev/null 2>/dev/null)" = missing ]; then
+    if [ "$SANDBOX" != strong ] && [ -n "$CPJ" ] && [ -n "$R" ] && [ "$(pymod provider reads-ack "$CPJ" "$R" </dev/null 2>/dev/null)" = missing ]; then
       words+="READS=not acknowledged for $R"$'\n'
     fi
     [ -z "$words" ] || printf '%s\n' "$words"

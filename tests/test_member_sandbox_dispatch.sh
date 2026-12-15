@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Dispatch is decided before prepare creates a run. Both shapes use fake helper reports.
+set -eu
+cd "$(dirname "$0")/.."
+# shellcheck source=hermetic.sh
+. tests/hermetic.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
+# shellcheck source=fixtures.sh
+. tests/fixtures.sh
+T=$HERMETIC
+export QARGI_RUN_TMP=$T/tmp QARGI_PROJECT=demo
+export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
+export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+copy_tool . "$T/tool"
+fake_command_runtime . "$T/tool" fakecmd 'del(.dispatch.hidden_paths)'
+mkdir -p "$HOME/.fakecmd-members"
+printf '{}\n' > "$HOME/.fakecmd-members/auth.json"
+DA=$T/tool/bin/qargi
+make_repo "$T/repo"
+mkdir -p "$QARGI_CONF/projects" "$T/runs" "$T/pass" "$T/fail"
+fake_process_bwrap "$T/pass/bwrap"
+fake_process_bwrap "$T/fail/bwrap"
+touch "$T/fail/drop-probe"
+printf 'Check VERSION.\n' > "$T/task"
+answers=$QARGI_CONF/projects/demo.json
+jq -n --arg p "$T/repo" '{schema:1, project:"demo", repo:{path:$p, long_lived:["master"]},
+    roles:{build:{base:"master",push:{mode:"none"}}}, models:{provider:{local:"claude-code"}}, memory:{}}' > "$answers"
+"$DA" agent add worker --project demo --roles build >/dev/null
+"$DA" agent add reviewer --project demo --roles review >/dev/null
+
+prepare() {
+  "$DA" local prepare --repo "$T/repo" --base master --scratch "$T/runs" --slug "$1" --role "$2" \
+    --task-file "$T/task" --done "test -s VERSION" "${@:3}"
+}
+refused() {
+  local rc=0
+  "$@" > "$T/o" 2> "$T/e" || rc=$?
+  if [ "$rc" != 1 ] || ! grep -Fq 'refused [member-sandbox-off]' "$T/e"; then
+    printf 'Expected member-sandbox-off, got exit %s from %s\n' "$rc" "$*" >&2
+    cat "$T/o" "$T/e" >&2
+    exit 1
+  fi
+  grep -Fq 'qargi provider accept NAME --surface local --no-sandbox' "$T/e"
+}
+update_answers() {
+  jq "$1" "$answers" > "$T/new"
+  mv "$T/new" "$answers"
+}
+
+export QARGI_BWRAP=$T/fail/bwrap
+refused prepare denied build
+refused "$DA" agent for build
+test -z "$(ls -A "$T/runs")"
+test ! -s "$QARGI_STATE/local-runs.jsonl"
+ok "no sandbox and no acceptance refuses both verbs before registration"
+
+update_answers '.models.accept_no_sandbox.local["claude-code"] = {by:"fixture",at:"2026-12-15T00:00:00Z",reason:"offline test"}'
+weak='SANDBOX=weak (accepted by fixture at 2026-12-15T00:00:00Z)'
+prepare accepted build > "$T/o"
+grep -Fxq "$weak" "$T/o"
+"$DA" agent for build > "$T/o"
+grep -Fxq "$weak" "$T/o"
+refused prepare review review
+refused "$DA" agent for review --json
+test "$(wc -l < "$QARGI_STATE/local-runs.jsonl")" = 1
+ok "only writes use the recorded exception and report who accepted it and when"
+
+export QARGI_BWRAP=$T/pass/bwrap
+prepare boxed build --profile build > "$T/o"
+grep -Fxq SANDBOX=strong "$T/o"
+# One per-call probe exercises the namespace helper and then the member view.
+test "$(wc -l < "$T/pass/calls")" = 2
+run=$(sed -n 's/^RUN=//p' "$T/o")
+grep -Fxq "BOX: $DA __box $run <<'QARGI_BOX'" "$run/task.md"
+"$DA" agent for review > "$T/o"
+grep -Fxq SANDBOX=strong "$T/o"
+test "$(wc -l < "$T/pass/calls")" = 4
+ok "in-session dispatch probes once and prints the envelope even with an acceptance on file"
+
+update_answers '.models.provider.local = "fakecmd"'
+export QARGI_BWRAP=$T/fail/bwrap
+refused prepare different build
+DA_NOSETUP=1 refused "$DA" agent for build --json
+export QARGI_BWRAP=$T/pass/bwrap
+prepare process build > "$T/o"
+grep -Fxq SANDBOX=strong "$T/o"
+test "$(wc -l < "$T/pass/calls")" = 5
+run=$(sed -n 's/^RUN=//p' "$T/o")
+test -s "$run/task.md"
+if grep -q '^BOX:' "$run/task.md" || grep -q '^READS=not acknowledged' "$T/o"; then exit 1; fi
+"$DA" agent for build --json > "$T/o"
+jq -e '.sandbox == "strong"' "$T/o" >/dev/null
+ok "a command runtime needs its own acceptance or process box and gets no shell envelope"
