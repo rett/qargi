@@ -2351,7 +2351,9 @@ class Command(Base):
     def test_help_describes_it(self):
         r = subprocess.run([BIN, "doctor", "--help"], capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0)
-        for word in ("--strict", "--json", "QARGI_BUSCTL", "RemoveIPC", "remove-ipc.conf", "project-env", "qargi env check"):
+        for word in ("--strict", "--json", "QARGI_BUSCTL", "RemoveIPC", "remove-ipc.conf", "project-env", "qargi env check",
+                     "--managed", "IdentityAgent", "/etc/ssh/ssh_config", "selected by Include", "first parents",
+                     "GIT_SSL_KEY", "GIT_SSL_CERT", "GIT_PROXY_SSL_KEY", "http.proxysslkey", "https_proxy"):
             self.assertIn(word, " ".join(r.stdout.split()), word)
 
 

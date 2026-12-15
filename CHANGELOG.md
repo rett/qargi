@@ -127,6 +127,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi doctor --managed` skips directories it cannot search and checks literal socket names without listing their directory. Both agent checks report incomplete wildcard searches.
 - `qargi gate run` retries the lock when a concurrent lead state import removes its directory just before the lock file opens.
 - `qargi gate run` retries both ledger locks when an import removes a directory during creation or before open. The append lock keeps its original deadline.
+- `qargi help doctor` and the manual describe managed checks for SSH configuration, directory permissions, first-parent trust sets, TLS keys and proxy credentials.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
