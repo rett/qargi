@@ -1584,6 +1584,29 @@ class Managed(unittest.TestCase):
         open(os.path.join(dev, "bus", "usb", "001", "002"), "w").close()
         self.assertEqual(self.failing()[0], ["security-key-device"])
 
+    @unittest.skipIf(os.geteuid() == 0, "root can list mode 000 directories")
+    def test_unlistable_device_and_agent_directories_are_not_checked(self):
+        for fid, root, path in (("security-key-device", self.sys, "dev/bus/usb/001"),
+                                ("security-key-device", self.sys, "dev"),
+                                ("agent-sockets", self.sys, "run/user"),
+                                ("agent-sockets", self.sys, "run/user/1000"),
+                                ("agent-sockets", self.sys, "run/user/1000/gnupg/d.test"),
+                                ("agent-sockets", self.sys, "run/user/1000/keyring"),
+                                ("agent-sockets", self.home, ".gnupg")):
+            with self.subTest(path=path):
+                d = os.path.join(root, path)
+                os.makedirs(d, exist_ok=True)
+                os.chmod(d, 0)
+                try:
+                    bad, checks, text = self.failing()
+                finally:
+                    os.chmod(d, 0o700)
+                self.assertEqual(bad, [fid])
+                why = "not checked: %s cannot be listed" % d
+                self.assertIn(why, checks[fid]["detail"])
+                self.assertEqual(sum(line.startswith(why) for line in text.splitlines()), 1)
+        self.assertEqual(self.failing()[0], [])
+
     def test_an_agent_socket_or_a_variable_that_names_one_fails(self):
         os.environ["GPG_AGENT_INFO"] = "/nowhere"
         self.assertEqual(self.failing()[0], ["agent-sockets"])
