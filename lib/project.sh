@@ -174,7 +174,7 @@ provision_reads() {
     repo|repo.url|repo.long_lived) return 0;;                                   # the lead's teams block names the repository and its branches
     teams|teams.*|roles|roles.*|profiles|profiles.*) return 0;;                 # members, their model, effort, packages, skills, tools, packs, base branch
     budget_cents|memory|memory.memory_store|memory.reference_store) return 0;;  # the budget and the stores to attach
-    models|models.provider|models.provider.*|models.extensions|models.extensions.*|models.extra_runtimes|models.extra_runtimes.*|models.run_options|models.run_options.*|models.accept_no_barrier|models.accept_no_barrier.*) return 0;;   # the runtime, its extensions, its run options, the read-only barrier
+    models|models.provider|models.provider.*|models.extensions|models.extensions.*|models.extra_runtimes|models.extra_runtimes.*|models.run_options|models.run_options.*|models.accept_no_barrier|models.accept_no_barrier.*|models.accept_no_sandbox|models.accept_no_sandbox.*) return 0;;   # the runtime, its extensions, its run options, the read-only barrier and the member sandbox
     lead|lead.model|lead.effort|lead.push|lead.push.*) return 0;;               # the lead agent, and the push rules in its prompt and tools
     packs|packs.none) return 0;;                                                # skills and tools render by what is linked
     cloud|cloud.*) return 0;;                                                   # the cloud profile and workspace every cloud call runs under
@@ -193,9 +193,10 @@ gated_path() {
     models.extra_runtimes|models.extra_runtimes.*) echo "qargi provider enable PROJECT --runtime NAME (and disable)"; return 0;;
     models.run_options|models.run_options.*) echo "qargi provider enable PROJECT --runtime NAME --option OPTION (and disable)"; return 0;;
     models.accept_no_barrier|models.accept_no_barrier.*) echo "qargi provider accept NAME --surface S --no-barrier"; return 0;;
+    models.accept_no_sandbox|models.accept_no_sandbox.*) echo "qargi provider accept NAME --surface local --no-sandbox"; return 0;;
     models.reads_ack|models.reads_ack.*) echo "qargi provider accept NAME --surface local --reads (or qargi provider enable PROJECT --runtime NAME for an extra runtime)"; return 0;;
-    models) if jq -e 'type == "object" and (has("extensions") or has("extra_runtimes") or has("run_options") or has("accept_no_barrier") or has("reads_ack"))' >/dev/null 2>&1 <<<"$2"; then
-              echo "qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME [--option OPTION], qargi provider accept NAME --surface S --no-barrier|--reads (models.extensions, models.extra_runtimes, models.run_options, models.accept_no_barrier and models.reads_ack are set by them)"; return 0; fi;;
+    models) if jq -e 'type == "object" and (has("extensions") or has("extra_runtimes") or has("run_options") or has("accept_no_barrier") or has("accept_no_sandbox") or has("reads_ack"))' >/dev/null 2>&1 <<<"$2"; then
+              echo "qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME [--option OPTION], qargi provider accept NAME --surface S --no-barrier, qargi provider accept NAME --surface local --no-sandbox|--reads (models.extensions, models.extra_runtimes, models.run_options, models.accept_no_barrier, models.accept_no_sandbox and models.reads_ack are set by them)"; return 0; fi;;
   esac
   return 1
 }
@@ -617,7 +618,8 @@ if prof is not None:
                 if cl2 is None: bad.append("%s.abilities: %s is not a known role (%s)" % (p, x, ", ".join(roles)))
                 elif want and cl2 != want: bad.append("%s.abilities: %s is %s, but base %s is %s" % (p, x, cl2, b, want))
 # models.accept_no_barrier.<surface> = {by, at, reason}: the owner's acceptance of a provider surface with no read-only barrier
-# (written only by `qargi provider accept`; nothing else in models is checked here)
+# models.accept_no_sandbox.local.RUNTIME also requires exactly {by, at, reason}. The call to gated_answers.owner_problems below
+# checks it with sandbox_acceptances, the same validator the provider uses when reading an acceptance.
 anb = c.get("models", {}).get("accept_no_barrier") if isinstance(c.get("models"), dict) else None
 if anb is not None:
     if not isinstance(anb, dict): bad.append("models.accept_no_barrier: an object of surfaces (%s), each {by, at, reason}" % ", ".join(provider.SURFACES))
@@ -849,8 +851,8 @@ EOF
   python3 -I -c "$src" "$1" "${2:-}" "$(dirname "$(readlink -f "$0")")"
 }
 
-# the keys no verb here stores: models.extensions and models.accept_no_barrier change what an agent may run on or accept a surface with no
-# read-only barrier, so they take a plan token and an approval (qargi provider enable|disable|accept, which store through lib/gated_answers.py).
+# The provider answers govern runtimes, options and the owner's acceptance of running without a read-only barrier or member
+# sandbox. They take a plan token and an approval (qargi provider enable|disable|accept, which store through lib/gated_answers.py).
 # Every route that writes a whole answers file (init, attach, new) checks them here: the keys of the file that differ from the stored ones
 # that add or change an entry (none stored: the keys the file has; an empty list or object counts as absent; dropping an entry is allowed), one per line
 gated_keys_changed() { # NEWFILE [STOREDFILE]
@@ -870,13 +872,13 @@ gated_keys_changed() { # NEWFILE [STOREDFILE]
     def narrower($a; $b; $k): ($a[$k] | norm) as $x | ($b[$k] | norm) as $y
       | if $x == null then true elif $y == null then false else nar($x; $y) end;
     ($n[0] | keys_of) as $a | ($s[0] | keys_of) as $b
-    | (["extensions", "extra_runtimes", "run_options", "accept_no_barrier", "reads_ack"][] | . as $k | select(narrower($a; $b; $k) | not) | "models." + $k),
+    | (["extensions", "extra_runtimes", "run_options", "accept_no_barrier", "accept_no_sandbox", "reads_ack"][] | . as $k | select(narrower($a; $b; $k) | not) | "models." + $k),
       (select(($n[0].packs | type) == "object" and ($n[0].packs | has("member_skills")))
        | select(($n[0].packs.member_skills // false) != ($s[0].packs.member_skills // false)) | "packs.member_skills")'
 }
 gated_refuse() { # NEWFILE [STOREDFILE]: says so and returns 1 when the file would add or change a gated key
   local bad; bad=$(gated_keys_changed "$@" | paste -sd, | sed 's/,/, /g')
-  [ -z "$bad" ] || { echo "qargi: the answers would add or change $bad, which no project verb stores: they change what an agent may run on or accept a surface with no read-only barrier, so they take a plan token and an approval (qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME, and for a run option of a runtime qargi provider enable PROJECT --runtime NAME --option OPT; qargi provider accept NAME --surface S --no-barrier, and --reads for the acknowledgement models.reads_ack); leave them as they are stored, or out of the file; nothing stored" >&2; return 1; }
+  [ -z "$bad" ] || { echo "qargi: the answers would add or change $bad, which no project verb stores: they change what an agent may run on or allow it to run without a read-only barrier or member sandbox, so they take a plan token and an approval (qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME, and for a run option of a runtime qargi provider enable PROJECT --runtime NAME --option OPT; qargi provider accept NAME --surface S --no-barrier, qargi provider accept NAME --surface local --no-sandbox, and --reads for the acknowledgement models.reads_ack); leave them as they are stored, or out of the file; nothing stored" >&2; return 1; }
 }
 # render_refuse NEWFILE [STOREDFILE]: the check of render.owner and render.broker on the routes that store a whole answers file (init, new, attach, beside
 # gated_refuse). They decide whose envelopes authorize spend and which program the lead's gate runs, so only project set changes them, with a plan token and the
@@ -1481,7 +1483,7 @@ PY
         0) echo "qargi: project set of $path is not available in a member run: it changes the owner answers; propose the value in your report" >&2; exit 2;;
         *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes the owner answers" >&2; exit 2;;
       esac;; esac
-    # the answers that decide what an agent may run on (extensions) and which surface may go without a read-only barrier (accept_no_barrier) are
+    # The answers that decide what an agent may run on and whether it may run without a read-only barrier or member sandbox are
     # changed with a plan token and an approval, by their own verbs; this verb has neither, so it refuses them (also as keys of a whole models
     # object), for every caller and always. Those verbs store them through lib/gated_answers.py, which this verb never calls and nothing a
     # caller sets (an environment variable, an option) can reach from here
@@ -1489,7 +1491,7 @@ PY
     if [ -z "$gated" ] && [ "$path" = packs ]; then
       gated=$(gated_path "$path" "$(answer_was "$PROJ_DIR/$n.json" packs)") || gated=''
     fi
-    [ -z "$gated" ] || { echo "qargi: $path is not set with project set: it changes what an agent may run on or accepts a surface with no read-only barrier, so it takes a plan token and an approval: $gated" >&2; exit 2; }
+    [ -z "$gated" ] || { echo "qargi: $path is not set with project set: it changes what an agent may run on or accepts running without a read-only barrier or member sandbox, so it takes a plan token and an approval: $gated" >&2; exit 2; }
     # a runtime that exists but does not serve that surface cannot be what the project runs there: refused (exit 2), as attach and new refuse it,
     # before anything is changed. A name with no definition, an ambiguous family or a clash is stored with a finding, as before
     case $path in models.provider.local|models.provider.cloud)
@@ -1558,7 +1560,7 @@ PY
     case $path in verify|verify.*) verify_env_lock;; esac     # before the answers are read: the lock spans the read, the comparison and both writes
     was=$(answer_was "$PROJ_DIR/$n.json" "$path")
     gated=$(gated_path "$path" "$was") || gated=''
-    [ -z "$gated" ] || { echo "qargi: $path is not removed with project unset: it changes what an agent may run on or accepts a surface with no read-only barrier, so it takes a plan token and an approval: $gated" >&2; exit 2; }
+    [ -z "$gated" ] || { echo "qargi: $path is not removed with project unset: it changes what an agent may run on or accepts running without a read-only barrier or member sandbox, so it takes a plan token and an approval: $gated" >&2; exit 2; }
     [ "$was" != "(not set)" ] || die "$n: $path is not set; nothing to remove"
     ans_stage
     jq --arg p "$path" 'delpaths([$p | split(".")])' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"

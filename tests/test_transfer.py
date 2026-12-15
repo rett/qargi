@@ -302,29 +302,34 @@ class Import(Env):
         self.assertTrue(any(rd(b) == "my own profile" for b in backups), backups)
 
     def test_the_archive_cannot_add_or_change_the_gated_answers(self):
-        # models.extensions and models.accept_no_barrier have their own verbs (a plan token and an approval); an archive is untrusted data
+        # Provider answers need approval on this machine. An archive may only keep or drop entries.
         src = os.path.join(self.conf, "projects", "alpha.json")
         doc = jd(src)
-        doc["models"] = {"provider": "claude-code", "extensions": ["bad-ext", "kept-ext"], "accept_no_barrier": {"local": {"by": "x", "at": "d", "reason": "r"}}}
+        rec = {"by": "owner", "at": "2026-12-12T12:00:00Z", "reason": "local build"}
+        doc["models"] = {"provider": "claude-code", "extensions": ["bad-ext", "kept-ext"], "accept_no_barrier": {"local": {"by": "x", "at": "d", "reason": "r"}},
+                         "accept_no_sandbox": {"local": {"codex": rec}}}
         self.write(src, json.dumps(doc))
         a = self.export()
         t, conf, state, fake = self.target()
-        # a machine that stores none: both keys are left out, the rest of the answers comes in (overwrite replaces the stored file)
+        # a machine that stores none: the gated keys are left out, the rest of the answers comes in (overwrite replaces the stored file)
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         got = jd(os.path.join(conf, "projects", "alpha.json"))
         self.assertEqual(got["models"], {"provider": "claude-code"})
-        self.assertIn("models.extensions, models.accept_no_barrier", r.stderr)
+        self.assertIn("models.extensions, models.accept_no_barrier, models.accept_no_sandbox", r.stderr)
         self.assertEqual(got["repo"], {"path": "/x/alpha"})
         # a machine that stores kept-ext: the archive may drop bad-ext (it only narrows) but not add it
         own = {"project": "alpha", "models": {"provider": "claude-code", "extensions": ["kept-ext", "other"], "accept_no_barrier": {"local": {"by": "x", "at": "d", "reason": "r"}}},
                "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
+        own["models"]["accept_no_sandbox"] = {"local": {"codex": dict(rec, reason="different approval")}}
         self.write(os.path.join(conf, "projects", "alpha.json"), json.dumps(own))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         got = jd(os.path.join(conf, "projects", "alpha.json"))
         self.assertEqual(got["models"]["extensions"], ["kept-ext", "other"])
         self.assertEqual(got["models"]["accept_no_barrier"], own["models"]["accept_no_barrier"])
+        self.assertEqual(got["models"]["accept_no_sandbox"], own["models"]["accept_no_sandbox"])
+        self.assertIn("would add or change models.extensions, models.accept_no_sandbox", r.stderr)
         # the same acceptance as stored needs no note; dropping an entry is allowed
         doc["models"] = {"provider": "claude-code", "extensions": ["kept-ext"]}
         self.write(src, json.dumps(doc))

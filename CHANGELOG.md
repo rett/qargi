@@ -180,6 +180,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard refuses direct calls to qargi scripts when an unreadable `xargs` replacement or a substitution in the area or verb could select a lead command.
 - `qargi doctor --managed` reports `agent-sockets` and `broker-key-agent` as not checked when the lead owns `~/.ssh` but cannot search it for the SSH configuration.
 - The member guard refuses git run through `xargs` when the subcommand could come from the input (`member-push`): with no subcommand written out (`echo push | xargs git`, also after global options only, `xargs git -C .`), or with a replacement string (`-I`, `-J`, `-i`, `--replace`, one the guard cannot read included, such as `-I'v;'` or `-tI{}`) in the subcommand or in git's options before it (`xargs -I@ git @ origin HEAD`, `xargs -I@ git -c @ status`). All of these ran `git push` unrefused. `git remote` through `xargs` with no verb written out, and `git svn` and `git p4` with no verb or a replacement in their words, are refused the same way (the input could be `add`, `dcommit` or `submit`). `xargs git add`, `xargs -I{} git add {}` and `xargs -I{} git log -- {}` stay allowed.
+- Plain project writes and imports can no longer add or change `models.accept_no_sandbox`. Only `qargi provider accept NAME --surface local --no-sandbox` can record the owner's approval to run local write members without the sandbox.
 
 ## [0.3.23] - 2026-12-10
 
