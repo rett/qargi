@@ -84,6 +84,7 @@
 184 bash tests/test_review.sh project
 20 bash tests/test_tier_hook.sh
 38 python3 tests/test_lead_usage.py
+62 bash tests/test_lead_state.sh
 56 bash tests/test_adopt.sh
 13 bash tests/test_marshal_forget.sh
 31 bash tests/test_runner.sh
@@ -208,6 +209,8 @@
 2 python3 tests/test_skill_frontmatter.py
 4 python3 tests/test_skill_meta.py
 2 python3 tests/test_jsonkind.py
+2 python3 tests/test_kinds.py
+12 python3 tests/test_paths_json.py
 0 python3 tests/test_json_registry.py
 5 python3 tests/test_json_registry.py --self-test
 3 python3 tests/test_help_json.py

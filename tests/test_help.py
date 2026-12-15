@@ -149,7 +149,9 @@ class Sync(unittest.TestCase):
         # --draft: those flags are described under tool import; medium.py runs an executable check under unshare `--user`, `--map-current-user` (or
         # `--map-root-user`) and `--net`, arguments of unshare and no flags of `qargi medium check`; medium_judge.py asks git `--show-toplevel` and prepares the
         # judge's run with local prepare `--role`, `--slug`, `--task-file` and `--done`, flags described under local prepare and no flags of `qargi medium judge`
-        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
+        # doctor.py asks git config `--null` and `--get-regexp` for the keys that can carry a push credential, and git rev-parse `--git-dir` whether
+        # git reads the repository, and git cat-file `--batch` for the trust set of the repository's commits (doctor --managed): arguments of git
+        passed_on = {("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("doctor.py", "--git-dir"), ("doctor.py", "--batch"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
                      ("discover.py", "--draft"), ("medium.py", "--user"), ("medium.py", "--map-current-user"), ("medium.py", "--map-root-user"), ("medium.py", "--net"),
                      ("medium_judge.py", "--show-toplevel"), ("medium_judge.py", "--role"), ("medium_judge.py", "--slug"), ("medium_judge.py", "--task-file"),
                      ("medium_judge.py", "--done")}
@@ -672,7 +674,7 @@ class Env(unittest.TestCase):
 class Complete(Env):
     def test_commands_verbs_and_values(self):
         self.assertIn("lead", H.complete([""]))
-        self.assertEqual(H.complete(["lead", ""]), ["usage", "compact-check", "grant", "status", "revoke"])
+        self.assertEqual(H.complete(["lead", ""]), ["usage", "compact-check", "move-check", "state", "grant", "status", "revoke"])
         self.assertEqual(H.complete(["lead", "grant", ""]), ["alpha"])   # only projects that define teams
         self.assertEqual(H.complete(["team", "brief", "alpha", ""]), ["code-docs"])
         self.assertEqual(H.complete(["instances", "show", ""]), ["alpha-build", "alpha-write"])
@@ -704,7 +706,7 @@ class Shells(Env):
 
     def test_described_output(self):
         out = H.complete_described(["lead", ""])
-        self.assertEqual([c for c, _ in out], ["usage", "compact-check", "grant", "status", "revoke"])
+        self.assertEqual([c for c, _ in out], ["usage", "compact-check", "move-check", "state", "grant", "status", "revoke"])
         self.assertTrue(all(d for _, d in out))
         r = subprocess.run([BIN, "__complete", "--described", "lead", ""], capture_output=True, text=True)
         self.assertIn("grant\tGuided", r.stdout)

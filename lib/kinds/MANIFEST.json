@@ -96,6 +96,13 @@
    "frozen": {}
   },
   {
+   "kind": "qargi-lead-state",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "c9c9f6c709c848845329d20e1a41a07934c0b65d6e7832359ea0a1862d5ecb90",
+   "frozen": {}
+  },
+  {
    "kind": "qargi-local-list",
    "status": "draft",
    "schema": 1,
@@ -152,6 +159,13 @@
    "status": "draft",
    "schema": 1,
    "sha256": "e84384560a00a3a823885bccc2d9973757f62eb456e6a796361bd602fb3308d3",
+   "frozen": {}
+  },
+  {
+   "kind": "qargi-paths",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "90f4fa9b2d0768209ba15885c9d85c8e261932f759e63a95cc049441ca31ce60",
    "frozen": {}
   },
   {

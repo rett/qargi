@@ -103,6 +103,35 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual(codes["import-url-form"]["fields"], {"verb": "verb", "part": "enum:scheme,userinfo,query,fragment,host,ref,commit"},
                          "the URL, which may hold a credential, is never a field")
 
+    LEAD_STATE = ("lead-state-member-run", "lead-state-out-invalid", "lead-state-unportable", "lead-state-manifest-invalid", "lead-state-project-mismatch",
+                  "lead-state-digest-mismatch", "lead-state-entry-refused", "lead-state-conflict", "lead-state-bundle-invalid", "lead-state-secret",
+                  "lead-state-library-refused")
+
+    def test_the_codes_of_the_lead_state_bundle_are_live_raised_by_lib_lead_state_and_name_a_path_only_as_a_digest(self):
+        codes = real()["codes"]
+        self.assertEqual(sorted(c for c, e in codes.items() if e["class"] == "lead-state"), sorted(self.LEAD_STATE), "the class holds these codes and no other")
+        with open(os.path.join(LIB, "lead_state.py"), encoding="utf-8") as f:
+            src = f.read()
+        for code in self.LEAD_STATE:
+            with self.subTest(code=code):
+                e = codes[code]
+                self.assertEqual((e["class"], e["exit"], e["status"]), ("lead-state", 1, "live"))
+                self.assertIn('refusal.refuse("%s"' % code, src, "lib/lead_state.py raises it")
+                self.assertEqual(e["fields"].get("verb"), "verb")
+        # the conflict names the path it would not write over; the path is lead-chosen, so detail holds its digest and the message the path
+        text, rc = R.render(real(), "lead-state-conflict", [("verb", "lead state import"), ("path", "/seat/conf/projects/app.json")])
+        self.assertEqual(rc, 1)
+        self.assertIn("qargi: refused [lead-state-conflict] lead state import: /seat/conf/projects/app.json is there and differs", text)
+        line = json.loads(text.splitlines()[0][len("qargi-refusal/1 "):])
+        self.assertEqual(line["detail"], "path=" + R.digest("/seat/conf/projects/app.json"))
+        text, rc = R.render(real(), "lead-state-entry-refused", [("verb", "lead state import"), ("path", "records/x"), ("why", "unlisted")])
+        self.assertIn("records/x is refused (unlisted)", text)
+        self.assertEqual(codes["lead-state-entry-refused"]["fields"]["why"], "enum:path,outside-class,link,not-a-file,unlisted,ref,not-json,answer-path")
+        self.assertEqual(codes["lead-state-secret"]["fields"], {"verb": "verb", "why": "enum:finding,not-run"}, "the verdict line names rule, file and line; the secret is never a field")
+        self.assertEqual(codes["lead-state-out-invalid"]["fields"]["why"], "enum:link,not-a-directory,not-empty,no-parent,not-writable,inside-qargi,inside-repository")
+        with self.assertRaises(R.Defect):
+            R.render(real(), "lead-state-bundle-invalid", [("why", "overwrite")])
+
     def test_it_holds_the_six_codes_of_the_marshal_federation_as_live_codes_of_the_marshal_class(self):
         codes = real()["codes"]
         six = ("marshal-instance-invalid", "marshal-instance-moved", "marshal-switch-old", "marshal-remote-absent", "marshal-key-old",
@@ -142,6 +171,53 @@ class TheCatalogue(unittest.TestCase):
         with self.assertRaises(R.Defect, msg="a reason that is not in the enum is a defect of the caller"):
             R.render(real(), "project-id-change", [("name", "acme"), ("why", "somewhere-else")])
 
+    def test_it_holds_the_two_codes_of_a_push_request_as_planned_codes_of_rule_R107(self):
+        """lead-seat R107: a refused push request is push-refused (a door refusal, exit 1, a row of R70); one whose remote the relay could not
+        ask is push-remote-unreachable, exit 3, a refusal a retry may cure, in a class of its own so that the door's codes stay the rows of R70."""
+        codes = real()["codes"]
+        self.assertEqual({c: (codes[c]["class"], codes[c]["exit"], codes[c]["status"]) for c in ("push-refused", "push-remote-unreachable")},
+                         {"push-refused": ("seat-door", 1, "planned"), "push-remote-unreachable": ("seat-push", 3, "planned")})
+        for c in ("push-refused", "push-remote-unreachable"):
+            with self.subTest(code=c):
+                self.assertIn("(R107)", codes[c]["rule"])
+        refused = codes["push-refused"]
+        self.assertEqual(set(refused["fields"]), {"verb", "relay_code", "intake_code", "checks"})
+        self.assertEqual(refused["fields"]["verb"], "verb")
+        self.assertEqual(refused["fields"]["checks"], "label-list")
+        for text in refused["next"].values():
+            self.assertIn("read the relay's code", text)
+            self.assertNotIn("run the verb again", text)
+        self.assertEqual([c for c, e in codes.items() if e["class"] == "seat-push"], ["push-remote-unreachable"])
+        self.assertEqual(R.CLASS_EXITS["seat-push"], 3)
+
+    def test_push_refused_distinguishes_relay_and_intake_codes(self):
+        cat = real()
+        push = cat["codes"]["push-refused"]
+        fields = push["fields"]
+        relay, intake = (R.split_type(fields[name]) for name in ("relay_code", "intake_code"))
+        self.assertEqual((relay[0], intake[0]), ("enum", "enum"))
+        self.assertCountEqual(intake[1], ["null", "content-too-large", "content-invalid"])
+        self.assertTrue(set(relay[1]).isdisjoint(intake[1]))
+        # Exercise the renderer with this planned entry in a private test catalogue.
+        push["status"] = "live"
+        for code, detail, check in (("seat-moved", "null", "seat"), ("intake-refused", "content-invalid", "seat"),
+                                    ("intake-refused", "content-too-large", "seat"),
+                                    ("secret-scan-found", "null", "secret-scan"),
+                                    ("secret-scan-unavailable", "null", "secret-scan")):
+            values = dict(verb="push request", relay_code=code, intake_code=detail, checks=check)
+            text, rc = R.render(cat, "push-refused", list(values.items()))
+            self.assertEqual(rc, 1)
+            line = json.loads(text.splitlines()[0].split(" ", 1)[1])
+            self.assertEqual(line["verb"], "push request")
+            self.assertEqual(line["detail"], f"relay_code={code} intake_code={detail} checks={check}")
+        for field, value in (("relay_code", "seat-changed"), ("relay_code", "seat-changed-after-push"),
+                             ("relay_code", "unknown-code"), ("intake_code", "seat-moved"),
+                             ("intake_code", "seat-changed"), ("intake_code", "push-refused")):
+            values = dict(verb="push request", relay_code="intake-refused", intake_code="content-invalid", checks="seat")
+            values[field] = value
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(R.Defect, f"the field {field}:"):
+                R.render(cat, "push-refused", list(values.items()))
+
     def test_the_key_refusal_names_the_principal_and_the_key_file(self):
         e = real()["codes"]["marshal-key-old"]
         self.assertEqual(e["fields"], {"principal": "name", "keyfile": "path"})
@@ -163,6 +239,7 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual(R.check_catalogue(demo()), [])
         self.assertEqual(R.check_catalogue(demo(**{"class": "methodology", "exit": 2})), [], "a methodology code exits 2")
         self.assertEqual(R.check_catalogue(demo(**{"class": "marshal-remote", "exit": 3})), [], "a marshal-remote code exits 3")
+        self.assertEqual(R.check_catalogue(demo(**{"class": "seat-push", "exit": 3})), [], "a seat-push code exits 3")
         self.assertEqual(R.check_catalogue(demo(**{"class": "marshal", "exit": 1})), [], "a marshal code exits 1")
         cases = {
             "an unknown placeholder": demo(message="{nowhere}"),
@@ -171,6 +248,7 @@ class TheCatalogue(unittest.TestCase):
             "an exit 3 in a class that exits 1": demo(exit=3),
             "a marshal code that exits 3": demo(**{"class": "marshal", "exit": 3}),
             "a marshal-remote code that exits 1": demo(**{"class": "marshal-remote"}),
+            "a seat-push code that exits 1": demo(**{"class": "seat-push"}),
             "an exit that is a float": demo(exit=1.0),
             "an exit that is a boolean": demo(exit=True),
             "a seat-gate code that exits 1": demo(**{"class": "seat-gate"}),

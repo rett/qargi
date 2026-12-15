@@ -163,7 +163,7 @@ TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no G
 HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master and the open release branch (or develop)")
 
 GROUPS = [
-    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
+    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "paths", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
@@ -1377,11 +1377,51 @@ COMMANDS = {
                  "install.manifest or project-N.manifest from 0.3.1 or earlier, which is no longer read and can be removed by hand after checking install.d (unknown when nothing is installed). "
                  "project-env: the last qargi env check recorded for the project in state/env/PROJECT.json, as 'last env check VERDICT at TIME' (a warning when the verdict is not ENV OK; "
                  "unknown, 'never run', when none was recorded). It only reads that record and never runs the project's code: qargi env check is what runs the project's doctor and records the result. "
-                 "--json prints {project, checks: [{name, status, detail, fix}], warnings, failures, strict, exit}."),
+                 "--json prints {project, checks: [{name, status, detail, fix}], warnings, failures, strict, exit}. "
+                 "With --managed it makes none of these checks and checks instead, inside the environment it runs in, that nothing of the forbidden list of a managed lead is reachable "
+                 "(the section forbidden of qargi paths --json, the conditions of the lead seat's R101): one line per id, ok or fail, a failure naming the check of R101 it makes "
+                 "(authority-store: a stat of the authority store where the authority side resolves it fails; credentials-directory: a stat of CONF/credentials fails; owner-keys: no file of ~/.ssh "
+                 "or a directory below it is readable but NAME.pub, known_hosts*, config, authorized_keys and allowed_signers, so a key is found whatever its name, and no file that IdentityFile of ~/.ssh/config or of a file it includes names elsewhere is readable (a link to a directory below ~/.ssh, a directory there that cannot be listed, a configuration that cannot be read and an IdentityFile that cannot be resolved here are not checked); security-key-device: no hidraw device and no file of /dev/bus/usb can be read; agent-sockets: SSH_AUTH_SOCK, GPG_AGENT_INFO and "
+                 "DBUS_SESSION_BUS_ADDRESS are unset and no agent socket of /run/user (the keyring's control and pkcs11 sockets and the D-Bus session bus, through which the "
+                 "secret service answers, among them) (the gpg agent's of another home, gnupg/d.*/, among them) or ~/.gnupg accepts a connection; broker-key-agent: no ssh agent that can be reached offers a key of the signers line of the "
+                 "projection, the owner signers file, CHECK_RECORD_TRUST/allowed_signers or .check-record/allowed_signers of the repository (its work tree, HEAD "
+                 "and each local branch), and a trust set that cannot be read or is too large to read is not checked; push-credentials: no git credentials file and no ~/.netrc is readable, no socket of git's credential cache accepts a connection, GIT_ASKPASS, GIT_SSH, "
+                 "GIT_SSH_COMMAND and SSH_ASKPASS are unset, and git's configuration, asked by key name, names no credential helper, askpass or ssh command, sets no "
+                 "http.extraheader, http.cookiefile, http.sslkey or http.sslcert (nor one per address) and holds no credential in the user information of a remote's url, pushurl or proxy, of http.proxy or http.*.proxy, or of a url.*.insteadof rewrite, named by its key and never by its value; hosting-login: no login file of gh, glab or tea "
+                 "is readable and no token variable is set; cloud-keys: the directory of the cloud client's logins cannot be read; trusted-signing-keys, R101 check 4: no private key the lead can read has "
+                 "its public half in one of those trust sets, none lacks the public half NAME.pub it is compared by, none is a marshal key (named marshal_* or listed in a marshal signers file of the state) and a grantee key lies "
+                 "in the credentials of the state root; owner-signers-writable: the owner signers file is /etc/qargi/owner_signers, it and every directory above it owned by root "
+                 "and not writable by group or others, and the fallback file of the qargi home fails). An id whose places cannot be resolved here (no default of the authority store: "
+                 "set QARGI_AUTH; no home; no project, so no repository whose .check-record/allowed_signers is a trust set; a seat's projection that cannot be read; a runtime "
+                 "definition that does not load; git that does not run, whose git config exits other than 0 or 1, or that does not read the project's repository, as for a "
+                 "repository of another owner without safe.directory, whose configuration git would skip) fails with 'not checked:' and what to set, and never passes on nothing tested. It never reads the content of a credential file: a file is tested for existence "
+                 "and readability only, and an agent is asked for its public keys. The exit status is 1 when any id fails, and the last line names each failing id. Under --managed the "
+                 "setup creates nothing, and when instances.json or agents.json of the configuration or sessions.json of the state is missing the command refuses, exit 1, naming them, "
+                 "before any check: a sandbox has to provide them before the configuration is bound read only. With --json it prints {project, managed, checks: [{name, status, detail, fix, "
+                 "qualification}], failing, warnings, failures, strict, exit}."),
         "scripts": ["doctor.py", "orphans.sh"],
         "usage": [("PROJECT", "project", True)],
-        "opts": [PROJECT_OPT, opt("--strict", "exit 1 when any check warns too (without it only a failure exits 1)"), opt("--json", "print the checks as JSON")],
-        "examples": ["qargi doctor", "qargi doctor acme --strict", "QARGI_RUN_TMP=/dev/shm qargi doctor --json"],
+        "opts": [PROJECT_OPT, opt("--strict", "exit 1 when any check warns too (without it only a failure exits 1)"), opt("--json", "print the checks as JSON"),
+                 opt("--managed", "check the forbidden list of a managed lead (qargi paths) in this environment instead of the host checks; exit 1 when any of it is reachable")],
+        "examples": ["qargi doctor", "qargi doctor acme --strict", "QARGI_RUN_TMP=/dev/shm qargi doctor --json", "qargi doctor --managed --project acme"],
+    },
+    "paths": {
+        "summary": "Print what qargi reads, writes and runs for a project, and the network it contacts, for a sandbox profile",
+        "desc": ("Read-only, and a member may run it: it writes nothing and contacts nothing. It prints one document of the kind qargi-paths (qargi help json qargi-paths; "
+                 "lib/kinds/qargi-paths.json, a draft): the roots (QARGI_HOME, TOOL, REPO, WORK, TMP, SYSTEM), one entry per path qargi reads, writes or executes, with its "
+                 "access (read, write, read-0600, execute), whether the sandbox must provide it, the directory entry it lies within and the verbs of the owner's class that "
+                 "write it; the programs qargi starts and where they resolve; the network destinations; and the forbidden list that qargi doctor --managed checks. Every entry "
+                 "comes from the code's own resolution of the directories (the configuration bound file by file, never as one directory and never its credentials directory; "
+                 "the state; the runtime's links in the work tree; the memory link). Without --project the document has no repository, work tree or network entry. A project "
+                 "whose answers hold the seat marker marshal.seat is seated: the document then has the assignment and projection directories, the mirror the seat's assignment "
+                 "names and the spool, and no network entry, since a managed lead fetches from the mirror; a project without a seat has at most the one https remote of the "
+                 "origin's fetch URL, read only and with no credential. A marker that is present and invalid, or an assignment that names no mirror, is refused (exit 1); "
+                 "the document is validated against the kind before it is printed (exit 70 when it does not). Without --json it prints the same data as text. "
+                 "docs/reference/managed-lead-paths.md describes it."),
+        "scripts": ["paths_doc.py"],
+        "opts": [opt("--project", "the stored project the repository, work tree, seat and network entries are those of (it is not inferred from the current directory)", "PROJECT", "project"),
+                 opt("--json", "print the document of the kind qargi-paths on standard output")],
+        "examples": ["qargi paths --json --project acme", "qargi paths"],
     },
     "env": {
         "summary": "What a repository declares about its development environment",
@@ -2674,7 +2714,7 @@ COMMANDS = {
                  "compact of the session is safe now and what to re-read after it. Only the lead ever pushes, never a member. With a grant it creates agent/* "
                  "branches and opens pull requests; every merge is asked of you, and it cannot publish releases. grant and revoke are interactive: "
                  "each step prints its plan and asks you at the terminal, and your answer is the recorded approval. Where the session cannot answer a prompt, the person runs them at their own terminal (qargi provider notes commands says how the lead's runtime does it)."),
-        "scripts": ["lead.sh", "lead_usage.py"],
+        "scripts": ["lead.sh", "lead_usage.py", "lead_state.py"],
         "verbs": {
             "usage": verb("How much of this session's context is in use: tokens of the last turn, percent of a known window, transcript size", [],
                           [PROJECT_OPT, opt("--session", "read the transcript of this session id, looked for among the transcripts of the current directory, the top of its work tree and the repository, in that order (default: the session QARGI_LEAD names; only when QARGI_LEAD is unset or empty, the newest transcript of the first of those that has one; a set id with none gives context: unknown)", "ID"),
@@ -2704,6 +2744,73 @@ COMMANDS = {
                                         "\"lead: 50%, 100k tokens of context; compact is safe now: compact the session\", or that a compact is not safe yet, with the first reason; while the window is only assumed that line names the "
                                         "tokens and says the window is unknown, with no word of compacting."),
                                   examples=["qargi lead compact-check --advise"]),
+            "move-check": verb("Would a move of the lead lose anything now? Exit 0 no, 1 yes, with each thing and how to clear it", [],
+                                  [PROJECT_OPT, opt("--json", "machine-readable: project, ok, lost (kind, what, next) and left_out (what, why)")],
+                                  desc=("Exit 1 while a move would lose something (kind in --json): a local run that is open or not verified (run: prepared, verified and not applied, "
+                                        "applied and not merged), a merge in conflict (merge), a whole-suite run in progress (suite), a release or hotfix whose owner-signed finish is "
+                                        "prepared, signed or past an attempted push, an approved cut with steps not done, or an open request for the owner's signature under "
+                                        "STATE/sign-requests/ (release; open while the record the verb taking its signature in reads holds it unused and unexpired, and a record that cannot be read is not checked, which is a loss; its next step takes the signature in: qargi release sign-tag VERSION --signature FILE, or qargi release "
+                                        "sign VERSION --signature FILE for the release files), uncommitted changes in a work tree of the "
+                                        "repository (dirty), a stash (stash), a tag (tag) or another ref (ref) the project's remote does not hold at that commit, a remote-tracking ref "
+                                        "the remote has moved or a remote that cannot be asked (remote; the remote is asked with git ls-remote), a directory memory tier or the backlog "
+                                        "file outside QARGI_HOME/memory and the repository (memory), and the ledger of qargi gate outside the state directory (ledger). Each line says "
+                                        "what to run to clear it. It then lists, whether or not something would be lost, what a bundle does not carry although it is the seat's state (the ref journal, the suite queue, the "
+                                        "capability, research and provider verification records, the approved verify.environment declaration, the open signature requests, the fetch stamp of the marshal, the saved "
+                                        "copies of runs, the scrub marks, the cloud definitions, the roles, methodologies, profiles, secret-scan allowlists, check-record trust set and "
+                                        "instance and agent registries of the configuration): the new seat makes its own, or you copy it by hand. It lists, each by its path, a log of the "
+                                        "ledger of qargi gate that no record names (the log of a run still going or killed, or of an aborted or interrupted run): an export leaves it out, "
+                                        "so one stray log never takes the ledger around it out of the bundle. Read only."),
+                                  examples=["qargi lead move-check", "qargi lead move-check --project acme --json"]),
+            "state": verb("Export the lead's state as a bundle a new seat imports, or plan and import one (export DIR is --out)", [("ACTION", ("export", "import")), ("DIR", "dir", True)],
+                          [opt("--out", "export: the directory the bundle is written into; new or empty, outside every repository and the qargi directories", "DIR", "dir"),
+                           PROJECT_OPT,
+                           opt("--repo", "import: the clone of the project to import into (default: the answer repo.path of the project, else the repository around here)", "DIR", "dir"),
+                           opt("--plan", "import: the plan token printed by the same import without --plan (the import is planned again under its locks and must give the same token)", "TOKEN"),
+                           opt("--approved", "import: the owner's go-ahead for exactly that plan, in the owner's words (written to the audit log)", "WORDS"),
+                           opt("--json", "export: print the manifest (the kind qargi-lead-state); import without --plan: the plan object (verb, plan, token, apply, exit); "
+                                         "import with --plan: the record of the import, the manifest with its steps marked")],
+                          desc=("export --out DIR writes the bundle qargi.lead-state/1 (docs/flow/lead-state.md): manifest.json (the kind qargi-lead-state, written last), the handoff note "
+                                "of marshal handoff as handoff.json and handoff.md, config/ (the project's answers, their path answers stated as ${QARGI_HOME}, ${REPO} and ${WORK}, and the pack "
+                                "and provider libraries, a pack's executable file marked mode 0700), records/ (the marshal's signers, switch and accepted marks, its local records, the cut, intent "
+                                "and receipt records, the history of the whole-suite runs and the ledger of qargi gate, byte for byte; of the ledger no lock, append.lock or dot file, and no log that no "
+                                "record names), memory/ (the directory memory tiers below QARGI_HOME/memory, no dot file, and a backlog file there) and repo.bundle (the local branches and pending release refs the project's remote does not hold at the same commit; the remote is asked with git "
+                                "ls-remote and the bundle's prerequisites are recorded, or, when it cannot be asked, its remote-tracking refs stand in and the manifest says so). Every path is "
+                                "relative to QARGI_HOME, REPO or WORK. A path answer (repo.path, the tier paths, backlog.file, backlog.archive) that names an absolute path outside the three is "
+                                "refused (lead-state-unportable); any other answer, a command line for one, is carried as written, with a placeholder only where it names a root (listed in the "
+                                "manifest's placeholders, the only strings an import expands). Left out and named: the seat marker marshal.seat, the push grant lead.push, a value whose key names "
+                                "a secret, the user information of a URL, a link, a medium or generator, a log of the ledger of qargi gate that no record names (listed by move-check too) and the state a bundle does not carry. Never copied: the instance id, keys and tokens, "
+                                "plans, grants, the audit log (its sha256 and length only), the handoff stamp, the env state and the runs. The records are copied as facts and may name paths, the "
+                                "host and the user of the seat that made them. Before the bundle is complete its files pass the secret scan (gitleaks, empty allowlist): a finding, or a scan that "
+                                "did not run, refuses the export and removes what it wrote (lead-state-secret). Export is read only otherwise and may be repeated; it is not refused while a move would "
+                                "lose something, and says so in one line on standard error. "
+                                "import DIR is planned: without --plan it writes nothing and prints the plan and its token. The plan names the bundle's digest and source and, per step, what is "
+                                "written, merged, already there, kept or withheld: every signer line, the marshal switch and the accepted marks are withheld unless this seat holds the same file "
+                                "(each with the owner verb that makes it here), each link to add is named, the approval of a pack record, the seal of a provider pack and an acceptance are "
+                                "withheld unless this seat holds the same (the rules of qargi import), a file the bundle would add to a pack this seat holds approved or sealed is left out, "
+                                "the origins are marked restored, the owner answers and the gated answers keep this seat's "
+                                "values, each answer the guard keeps from a member and each path answer it adds or changes is shown with its whole value and every other answer it adds by name, "
+                                "the seat marker is never taken, a project id that differs from this seat's or that another project holds is refused (project-id-change, project-id-taken). "
+                                "A marshal record is named with its lead and status; one whose lead is this seat's comes in without lead or lease, and one that is no record, a history line "
+                                "that is no entry, a note no memory tier of this seat holds and a file outside the layout of the ledger are left out and named. "
+                                "Every line of the plan is printed without control or format characters, and a command it gives to paste quotes every value the bundle chose. "
+                                "With --plan TOKEN --approved WORDS it takes its lock, the answers' import and project locks and, when the library is written, the library's lock, plans again, refuses a different token "
+                                "(plan-stale; plan-missing without --plan), writes the audit line lead-state-import (the bundle's digest, the plan token and the owner's words) "
+                                "first, before anything of the bundle enters the repository, removes what a killed import left (its temporary files, each named, and the refs of its fetch namespace), then runs the steps repo, answers, library, marshal, records, release, checks, memory and handoff in order, recording "
+                                "each completed step in STATE/lead-state, so an interrupted import continues under a new plan and never redoes a step. Before it writes anything it checks the "
+                                "manifest against its kind, the root commit, every file (listed, regular, no link, its length and sha256, a repo.bundle of any size hashed as a stream), every target "
+                                "(its class's places, no link on the way; memory only in the tiers this seat's answers name) and every ref. The answers are merged: this seat's values stay, the ones "
+                                "it lacks are added, repo.path is the clone imported into (stored answers that name another repository are refused, lead-state-conflict); links.json is merged; any "
+                                "other file is written where none is and kept where this seat's differs (named in the record); the history gets the lines this seat lacks, under its lock; "
+                                "the ledger of qargi gate comes in whole or not at all, since it is one chain under its HEAD: only when this seat holds no ledger (no GATE_LEDGER elsewhere, "
+                                "and no check-record directory, or one that holds no file but locks, which the import removes) and every record verifies against CHECK_RECORD_TRUST or the trust set of "
+                                "a base commit this repository held before the bundle was fetched, each log is named by a record, and the chain and HEAD pass the gate's audit; "
+                                "otherwise the whole ledger is left out, with one line of the plan that says why (a bundle that carries a log no record names was not made by an export); the "
+                                "cut, intent and receipt records are archived below STATE/lead-state/imported/ where no release verb reads them. repo.bundle is verified by git (its prerequisites "
+                                "too) and fetched by exact refs with hooks off, no checkout, no filter and no submodule; a ref is created, or moved forward when no work tree has it checked out and "
+                                "it stays related to the remote-tracking branch of its name. It ends with what the new session believes, for the check of qargi-session. A member is refused both "
+                                "verbs by the guard. Exit 0 done or planned, 1 refused or failed, 2 usage, 70 a defect."),
+                          examples=["qargi lead state export --out /tmp/acme-lead --project acme", "qargi lead state import /tmp/acme-lead --repo ~/src/acme",
+                                    "qargi lead state import /tmp/acme-lead --plan 0123456789ab --approved \"import it\""]),
             "grant": verb("Guided: create or rotate the grant in three confirmed steps", [("PROJECT", "project:teams")],
                           [opt("--from-file", "read the token from a file instead of asking", "FILE", "file")],
                           desc="Explains how to create the fine-grained token, checks it, then: token and vault; the GitHub tool; the Push rules. Skips what is in place.",
@@ -3430,7 +3537,7 @@ TOPICS = {
         "the fields its message fills, the message, and the next step for a lead and for the owner's own session.",
         "The object of the line is a document of the kind qargi-refusal (qargi help json qargi-refusal): it carries schema and kind beside the code, and the number after qargi-refusal/ is its schema. "
         "The exit status of the process is the exit of the code, and it is one of four: 1 (a refusal), 2 (a guard's deny, or a verb that does not apply to the project or a removal that something holds back), "
-        "3 (a refusal that a retry may cure: the remote of the shared records could not be asked, class marshal-remote) and 77 (a refusal of the lead seat). A refusal of a verb that prints a JSON document leaves standard output empty.",
+        "3 (a refusal that a retry may cure: the remote of the shared records could not be asked, class marshal-remote, or the relay could not ask the remote of a managed lead's push request, class seat-push) and 77 (a refusal of the lead seat). A refusal of a verb that prints a JSON document leaves standard output empty.",
         "A code is live when a verb raises it, planned when it is written down before a verb raises it (so that it is reviewed early) and withdrawn when it is no longer raised; a code is never reused. "
         "The guard's refusals carry the code in front of their sentence. A note, 'qargi: note [CODE] ...', names a rule that will apply later and changes no exit status. "
         "docs/reference/refusals.md is the page of the catalogue, generated from it."]),

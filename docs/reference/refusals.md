@@ -20,7 +20,8 @@ lines only; in `detail` it is a digest of 12 hex digits. A list prints three ite
 its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field
 after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not
 apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that
-could not be asked (the class `marshal-remote`), 77 for a refusal of the lead seat. `notice`
+could not be asked (the class `marshal-remote`) and for a push request whose remote the relay could not ask (the class `seat-push`),
+77 for a refusal of the lead seat. `notice`
 prints `qargi: note [code] ...` and a `next:` line, with no contract line, and exits 0: the verb did its work and names a rule that
 will apply later.
 
@@ -86,6 +87,17 @@ compares them with that page.
 | [`member-push`](#member-push) | guard | 2 | live | A member never pushes |
 | [`member-lead-verb`](#member-lead-verb) | guard | 2 | live | A member does not run the lead's verbs |
 | [`member-run-record`](#member-run-record) | guard | 2 | live | A member does not write the lead's run records |
+| [`lead-state-member-run`](#lead-state-member-run) | lead-state | 1 | live | The lead's state is exported and imported by the lead, never in a member's run |
+| [`lead-state-out-invalid`](#lead-state-out-invalid) | lead-state | 1 | live | A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories |
+| [`lead-state-unportable`](#lead-state-unportable) | lead-state | 1 | live | The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree |
+| [`lead-state-manifest-invalid`](#lead-state-manifest-invalid) | lead-state | 1 | live | An import reads a bundle only through a manifest that is a valid document of the kind qargi-lead-state |
+| [`lead-state-project-mismatch`](#lead-state-project-mismatch) | lead-state | 1 | live | A bundle is imported only into a repository of the project it was exported from |
+| [`lead-state-digest-mismatch`](#lead-state-digest-mismatch) | lead-state | 1 | live | Every file of a bundle has the length and the sha256 its manifest says |
+| [`lead-state-entry-refused`](#lead-state-entry-refused) | lead-state | 1 | live | An import takes in only the regular files its manifest lists, each at a place of the closed list of its class, never through a link |
+| [`lead-state-conflict`](#lead-state-conflict) | lead-state | 1 | live | An import never writes over what this seat holds: it moves a ref only forward, never under a work tree that has it checked out and never to a commit unrelated to the remote-tracking branch of its name, and it keeps the answers' repo.path |
+| [`lead-state-secret`](#lead-state-secret) | lead-state | 1 | live | A bundle of the lead's state holds no secret: the secret scan of its files passes before it is written |
+| [`lead-state-bundle-invalid`](#lead-state-bundle-invalid) | lead-state | 1 | live | repo.bundle is verified by git, holds exactly the refs the manifest names, and every ref's commit is in the repository before a ref is made |
+| [`lead-state-library-refused`](#lead-state-library-refused) | lead-state | 1 | live | An import takes a bundle's pack library only as qargi import takes an archive's: every pack name unique across the kinds, every pack record and the acceptances readable, the library locked at one published generation |
 | [`origin-none`](#origin-none) | library | 1 | live | An update or an origin check needs a pack whose origin can be fetched again |
 | [`origin-unconfirmed`](#origin-unconfirmed) | library | 1 | live | The origin of a pack is contacted only once the owner confirmed it |
 | [`origin-unreachable`](#origin-unreachable) | library | 1 | live | An origin that does not answer changes nothing and is reported as not known |
@@ -218,6 +230,7 @@ compares them with that page.
 | [`caretaker-not-vacant`](#caretaker-not-vacant) | seat-door | 1 | planned | A caretaker order waits for a vacant seat (R75) |
 | [`host-in-sandbox`](#host-in-sandbox) | seat-door | 1 | planned | qargi host runs only outside every sandbox, with a passed proof (R33, R103) |
 | [`member-sandbox-off`](#member-sandbox-off) | seat-door | 1 | planned | A member is dispatched only into a sandbox (dispatch) |
+| [`push-refused`](#push-refused) | seat-door | 1 | planned | A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107) |
 | [`seat-record-invalid`](#seat-record-invalid) | seat-gate | 77 | planned | The answers file of a seated project is readable and its marker valid (R54) |
 | [`seat-record-missing`](#seat-record-missing) | seat-gate | 77 | planned | A seated project has its assignment file and its projection (R55) |
 | [`records-disagree`](#records-disagree) | seat-gate | 77 | planned | The assignment file and the projection agree on the holder (R56) |
@@ -229,6 +242,7 @@ compares them with that page.
 | [`not-assigned`](#not-assigned) | seat-gate | 77 | planned | A verb of class owner is not run by an assigned lead (R59) |
 | [`caretaker-denied`](#caretaker-denied) | seat-gate | 77 | planned | A caretaker runs no lead verb that writes (R63) |
 | [`gate-error`](#gate-error) | seat-gate | 77 | planned | A gate that cannot answer refuses (R67) |
+| [`push-remote-unreachable`](#push-remote-unreachable) | seat-push | 3 | planned | A push request whose remote the relay could not ask changed nothing and may be tried again (R107) |
 | [`runtime-drift`](#runtime-drift) | state | 1 | live | A run starts on the runtime it was prepared for |
 | [`runtime-signin-expiring`](#runtime-signin-expiring) | state | 1 | live | A member run starts only when its private copy of the sign-in outlasts the run |
 | [`lane-busy`](#lane-busy) | state | 1 | live | A member run that asked for a bounded wait starts only when the lane of its sign-in is free by then |
@@ -631,6 +645,107 @@ compares them with that page.
 - Message: `a member may not write this run record`
 - Next, for a lead: write your outputs in OUT and report; the lead's registry records the run
 - Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+
+## Class lead-state
+
+### lead-state-member-run
+
+- Rule: The lead's state is exported and imported by the lead, never in a member's run.
+- Why: a bundle holds the lead's records, answers and unpushed work, and an import writes into the lead's state and repository; a member returns its findings in its task output.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `{verb} is not available in a member run`
+- Next, for a lead: run it in the lead's own session, outside every run directory of qargi local prepare
+
+### lead-state-out-invalid
+
+- Rule: A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories.
+- Why: a bundle holds goals, plans, records and unpushed work that must not end up in a repository or among the state it was made from, and an export never writes over a file.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path), `why` (enum:link,not-a-directory,not-empty,no-parent,not-writable,inside-qargi,inside-repository).
+- Message: `{verb}: the directory {path} cannot take the bundle ({why}); nothing was written`
+- Next, for a lead: name a new or empty directory in a scratch place outside every repository and outside the qargi directories, then export again
+
+### lead-state-unportable
+
+- Rule: The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree.
+- Why: a bundle resolves inside any sandbox that sets the three roots; a path of this machine outside them would point nowhere, or somewhere else, in the new seat.
+- Exit 1, live.
+- Fields: `verb` (verb), `answer` (name), `path` (path).
+- Message: `{verb}: the answer {answer} names {path}, outside QARGI_HOME, the repository and the work tree; nothing was written`
+- Next, for a lead: move what it names below one of the three roots, or change the answer (qargi project set, with the owner's words where the answer is gated), then export again
+
+### lead-state-manifest-invalid
+
+- Rule: An import reads a bundle only through a manifest that is a valid document of the kind qargi-lead-state.
+- Why: the manifest says what the bundle holds and where each file goes; a bundle without a valid one is untrusted data that names nothing an import may write.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:no-bundle,unreadable,too-large,not-json,kind,steps,duplicate,refs,placeholders).
+- Message: `{verb}: the bundle's manifest is not valid ({why}); nothing was written`
+- Next, for a lead: export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one
+
+### lead-state-project-mismatch
+
+- Rule: A bundle is imported only into a repository of the project it was exported from.
+- Why: the root commit names the project's history; refs, records and answers of one project imported into another repository would describe work that is not there.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:no-repository,root-commit).
+- Message: `{verb}: the repository is not one of the bundle's project ({why}); nothing was written`
+- Next, for a lead: run the import in a clone of the project (or name it with --repo DIR), one that holds the bundle's root commit
+
+### lead-state-digest-mismatch
+
+- Rule: Every file of a bundle has the length and the sha256 its manifest says.
+- Why: a file that differs from the manifest was changed or cut after the export, and an import takes in nothing it cannot verify.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path).
+- Message: `{verb}: {path} of the bundle is missing or is not what the manifest says`
+- Next, for a lead: copy the whole bundle again from the seat it comes from, or export it again, then import
+
+### lead-state-entry-refused
+
+- Rule: An import takes in only the regular files its manifest lists, each at a place of the closed list of its class, never through a link.
+- Why: a bundle is data: a path that leaves its root, a link, a file the manifest does not name or a place no class may write could make an import write where the lead's state does not live.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path), `why` (enum:path,outside-class,link,not-a-file,unlisted,ref,not-json,answer-path).
+- Message: `{verb}: {path} is refused ({why}); nothing was written by this step`
+- Next, for a lead: export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target
+
+### lead-state-conflict
+
+- Rule: An import never writes over what this seat holds: it moves a ref only forward, never under a work tree that has it checked out and never to a commit unrelated to the remote-tracking branch of its name, and it keeps the answers' repo.path.
+- Why: a different ref, a stored repo.path that names another repository, or a file that appeared or cannot be read at the target holds work or state of this seat that the import would destroy.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path).
+- Message: `{verb}: {path} is there and differs from the bundle's; nothing was written over it`
+- Next, for a lead: compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped
+
+### lead-state-secret
+
+- Rule: A bundle of the lead's state holds no secret: the secret scan of its files passes before it is written.
+- Why: a bundle is copied to another seat and may be read by whoever holds it; a token or key in a note, a record or the library would travel with it, and a scan that did not run proves nothing.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:finding,not-run).
+- Message: `{verb}: the secret scan of the bundle did not pass ({why}); nothing was written`
+- Next, for a lead: remove the secret from the file the verdict line names (and rotate it), or make the scan run (gitleaks on PATH, every file readable), then export again
+
+### lead-state-bundle-invalid
+
+- Rule: repo.bundle is verified by git, holds exactly the refs the manifest names, and every ref's commit is in the repository before a ref is made.
+- Why: unverified objects or refs that differ from the manifest would put commits in the repository that nobody exported.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:verify,heads,fetch,commit-absent).
+- Message: `{verb}: repo.bundle cannot be taken in ({why}); no ref was made`
+- Next, for a lead: fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again
+
+### lead-state-library-refused
+
+- Rule: An import takes a bundle's pack library only as qargi import takes an archive's: every pack name unique across the kinds, every pack record and the acceptances readable, the library locked at one published generation.
+- Why: a pack name another kind holds, a record or an acceptances file the import cannot read could carry an approval or count where it should not, and a library half replaced would mix two generations.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:name-clash,record-invalid,acceptances-invalid,lock).
+- Message: `{verb}: the bundle's pack library cannot be taken in ({why}); nothing was written`
+- Next, for a lead: read the line above it: remove or rename one of each clashing pair (qargi skill|tool remove NAME), or export the bundle again from a library that is whole, or finish the library's stopped verb, then run the import again
 
 ## Class library
 
@@ -1923,6 +2038,15 @@ compares them with that page.
 - Message: `{verb} is refused: the sandbox of the member is off, so the dispatch is refused`
 - Next, for a lead: report it to the owner; do not work round it
 
+### push-refused
+
+- Rule: A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107).
+- Why: the relay pushes for the lead outside every sandbox, so its checks decide what the remote takes; a verb that went on after a refusal would move local branches for a push that never happened.
+- Exit 1, planned.
+- Fields: `verb` (verb), `relay_code` (enum:intake-refused,policy-ref-closed,policy-delete-closed,develop-needs-owner-finish,lease-stale,objects-unavailable,objects-too-large,objects-fsck,objects-not-commit,policy-not-fast-forward,policy-develop-shape,secret-scan-found,secret-scan-unavailable,gate-no-pass,grant-refused,seat-moved,remote-rejected), `intake_code` (enum:null,content-too-large,content-invalid), `checks` (label-list).
+- Message: `the relay refused the push request from {verb} ({relay_code}, intake {intake_code}, failed checks {checks}). Nothing local moved`
+- Next, for a lead: read the relay's code and the failed checks in R106 of the lead seat contract. Do not push another way
+
 ## Class seat-gate
 
 ### seat-record-invalid
@@ -2023,6 +2147,17 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `{verb} is refused: the gate of the seat could not answer, so the verb was refused`
 - Next, for a lead: tell the owner: run the verb again, and if it is refused again the gate itself needs a look
+
+## Class seat-push
+
+### push-remote-unreachable
+
+- Rule: A push request whose remote the relay could not ask changed nothing and may be tried again (R107).
+- Why: the relay could not reach the remote, so nothing was pushed; the same command run again writes the same request.
+- Exit 3, planned.
+- Fields: `verb` (verb).
+- Message: `{verb} is refused: the relay could not ask the remote, so nothing was pushed and nothing local moved`
+- Next, for a lead: run the same command again once the remote is reachable; it writes the same request and reads its result
 
 ## Class state
 

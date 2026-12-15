@@ -65,6 +65,8 @@ The targets are a closed vocabulary (`WRITE_TARGETS` of `lib/jsonkind.py`):
 | `artifact-store` | an object of the artifact store $QARGI_STATE/artifacts (mode 400, linked into place, never over a file) and one line appended to its index, index.jsonl |
 | `render-gate` | the render gate's state: its key $QARGI_STATE/render-gate/gate_ed25519 (made on first use, mode 600) and, under $QARGI_STATE/render-gate/envelopes, an envelope's directory, its intent journal and its held receipts (mode 600, in directories of mode 700) |
 | `render-files` | the pointer DIR/SLOT.EXT.pointer.json and the production record DIR/SLOT.EXT.production.json of a fetched output, never written over another file |
+| `lead-state-bundle` | the bundle of the lead's state in DIR (made new or empty, outside every repository and the qargi directories): manifest.json, the handoff note, config/, records/, memory/ and repo.bundle, mode 600 in directories of mode 700 |
+| `lead-state-import` | the record of an import $QARGI_STATE/lead-state/import-DIGEST.json and its lock, the files of the bundle's manifest at their places below QARGI_HOME (written where none is, merged as the plan says, never over another file), the records of the releases below $QARGI_STATE/lead-state/imported/, the lines of the history this seat lacks, and the refs of repo.bundle in the repository (created, or moved forward) |
 
 The forms of every kind, pinned and draft, with what each may write (`qargi help json KIND` prints the same with the `when` of each target):
 
@@ -121,6 +123,9 @@ The forms of every kind, pinned and draft, with what each may write (`qargi help
 | `qargi-artifact-pointer` | `artifact check POINTER_FILE` | nothing |
 | `qargi-artifact-check` | `artifact check POINTER_FILE --json` | nothing |
 | `qargi-render-production` | `render fetch ENVELOPE ATTEMPT SLOT --to DIR` | `audit-log`, `artifact-store`, `render-gate`, `render-files` |
+| `qargi-paths` | `paths --json` | nothing |
+| `qargi-lead-state` | `lead state export --out DIR --json` | `qargi-setup`, `lead-state-bundle` |
+| `qargi-lead-state` | `lead state import DIR --json` | `audit-log`, `qargi-setup`, `lead-state-import` |
 
 `qargi-setup` is on every form whose script loads `lib/lib.sh` without `DA_NOSETUP`, or runs the project load of the flow without `QARGI_DRY=1`: that is every form above but the `--no-write` ones, which set both, the refusal line, and the verbs that run natively in Python (`flow plan check`, `history`). A marshal handoff reads the shared records like a dry run does, from the cache this machine holds: it makes no lock file, no observation cache and no acceptance marks, so on a machine whose cache no `marshal status` has touched it leaves nothing behind but what the setup makes. That includes the packs library, which the render check of the packs in the note (`qargi packs check`) makes when it is missing, as any packs verb does.
 
@@ -202,6 +207,8 @@ The draft is not pinned: it has no fixtures, and its integer may be raised witho
 | `qargi-artifact-pointer` | 1 | `artifact check POINTER_FILE` reads it; nothing prints it | none (read, never printed) |
 | `qargi-artifact-check` | 1 | `artifact check POINTER_FILE [--medium NAME] --json` | standard output |
 | `qargi-render-production` | 1 | `render fetch ENVELOPE ATTEMPT SLOT --to DIR` writes it beside a pointer; nothing prints it | none (written, never printed) |
+| `qargi-paths` | 1 | `paths --json` | standard output |
+| `qargi-lead-state` | 1 | `lead state export --out DIR --json`, `lead state import DIR --json`; DIR/manifest.json of the bundle and the record of an import in STATE/lead-state | standard output |
 
 Six draft kinds of 0.3.21 are printed by the verbs of the table above: `qargi-capability` and `qargi-capability-list` (the capabilities of a project, `capability show` and `list`), `qargi-research-report` (the signals of research on one candidate, with no text a source wrote, `discover research ID --json` from the stored report), `qargi-packs-outdated` (`packs outdated`, offline from the last online check), `qargi-skill-check` (`skill lint DIR --json`, the check of a skill's front matter alone on standard output) and `qargi-checkout-inventory` (`packs check PROJECT --json`, what the runtimes read in a checkout). A verb that describes `--json` for itself in `lib/commands.py` prints its own document; the others of the research and pack verbs take the flag as any verb does and give the wrapper's object. Like every draft they have no fixtures until they are pinned.
 

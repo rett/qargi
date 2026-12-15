@@ -1212,6 +1212,31 @@
       "message": "{verb} is refused: the sandbox of the member is off, so the dispatch is refused",
       "next": {"lead": "report it to the owner; do not work round it", "host": "report it to the owner; do not work round it"}
     },
+    "push-refused": {
+      "rule": "A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107)",
+      "why": "the relay pushes for the lead outside every sandbox, so its checks decide what the remote takes; a verb that went on after a refusal would move local branches for a push that never happened",
+      "class": "seat-door",
+      "exit": 1,
+      "status": "planned",
+      "fields": {
+        "verb": "verb",
+        "relay_code": "enum:intake-refused,policy-ref-closed,policy-delete-closed,develop-needs-owner-finish,lease-stale,objects-unavailable,objects-too-large,objects-fsck,objects-not-commit,policy-not-fast-forward,policy-develop-shape,secret-scan-found,secret-scan-unavailable,gate-no-pass,grant-refused,seat-moved,remote-rejected",
+        "intake_code": "enum:null,content-too-large,content-invalid",
+        "checks": "label-list"
+      },
+      "message": "the relay refused the push request from {verb} ({relay_code}, intake {intake_code}, failed checks {checks}). Nothing local moved",
+      "next": {"lead": "read the relay's code and the failed checks in R106 of the lead seat contract. Do not push another way", "host": "read the relay's code and the failed checks in R106 of the lead seat contract. Do not push another way"}
+    },
+    "push-remote-unreachable": {
+      "rule": "A push request whose remote the relay could not ask changed nothing and may be tried again (R107)",
+      "why": "the relay could not reach the remote, so nothing was pushed; the same command run again writes the same request",
+      "class": "seat-push",
+      "exit": 3,
+      "status": "planned",
+      "fields": {"verb": "verb"},
+      "message": "{verb} is refused: the relay could not ask the remote, so nothing was pushed and nothing local moved",
+      "next": {"lead": "run the same command again once the remote is reachable; it writes the same request and reads its result", "host": "run the same command again once the remote is reachable; it writes the same request and reads its result"}
+    },
     "project-remove-unknown": {
       "rule": "qargi project remove, set, unset and id name a project with stored answers",
       "why": "a name that has no answers has nothing to remove, change or read, and a misspelt name must not look like a removal; a project that a removal took away while the verb waited on the lock of the answers does not come back",
@@ -2507,6 +2532,116 @@
       "sites": [
         {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-trust]: REASON"}
       ]
+    },
+    "lead-state-member-run": {
+      "rule": "The lead's state is exported and imported by the lead, never in a member's run",
+      "why": "a bundle holds the lead's records, answers and unpushed work, and an import writes into the lead's state and repository; a member returns its findings in its task output",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "{verb} is not available in a member run",
+      "next": {"lead": "run it in the lead's own session, outside every run directory of qargi local prepare", "host": "run it in the lead's own session, outside every run directory of qargi local prepare"}
+    },
+    "lead-state-out-invalid": {
+      "rule": "A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories",
+      "why": "a bundle holds goals, plans, records and unpushed work that must not end up in a repository or among the state it was made from, and an export never writes over a file",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path", "why": "enum:link,not-a-directory,not-empty,no-parent,not-writable,inside-qargi,inside-repository"},
+      "message": "{verb}: the directory {path} cannot take the bundle ({why}); nothing was written",
+      "next": {"lead": "name a new or empty directory in a scratch place outside every repository and outside the qargi directories, then export again", "host": "name a new or empty directory in a scratch place outside every repository and outside the qargi directories, then export again"}
+    },
+    "lead-state-unportable": {
+      "rule": "The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree",
+      "why": "a bundle resolves inside any sandbox that sets the three roots; a path of this machine outside them would point nowhere, or somewhere else, in the new seat",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "answer": "name", "path": "path"},
+      "message": "{verb}: the answer {answer} names {path}, outside QARGI_HOME, the repository and the work tree; nothing was written",
+      "next": {"lead": "move what it names below one of the three roots, or change the answer (qargi project set, with the owner's words where the answer is gated), then export again", "host": "move what it names below one of the three roots, or change the answer (qargi project set, with the owner's words where the answer is gated), then export again"}
+    },
+    "lead-state-manifest-invalid": {
+      "rule": "An import reads a bundle only through a manifest that is a valid document of the kind qargi-lead-state",
+      "why": "the manifest says what the bundle holds and where each file goes; a bundle without a valid one is untrusted data that names nothing an import may write",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:no-bundle,unreadable,too-large,not-json,kind,steps,duplicate,refs,placeholders"},
+      "message": "{verb}: the bundle's manifest is not valid ({why}); nothing was written",
+      "next": {"lead": "export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one", "host": "export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one"}
+    },
+    "lead-state-project-mismatch": {
+      "rule": "A bundle is imported only into a repository of the project it was exported from",
+      "why": "the root commit names the project's history; refs, records and answers of one project imported into another repository would describe work that is not there",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:no-repository,root-commit"},
+      "message": "{verb}: the repository is not one of the bundle's project ({why}); nothing was written",
+      "next": {"lead": "run the import in a clone of the project (or name it with --repo DIR), one that holds the bundle's root commit", "host": "run the import in a clone of the project (or name it with --repo DIR), one that holds the bundle's root commit"}
+    },
+    "lead-state-digest-mismatch": {
+      "rule": "Every file of a bundle has the length and the sha256 its manifest says",
+      "why": "a file that differs from the manifest was changed or cut after the export, and an import takes in nothing it cannot verify",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path"},
+      "message": "{verb}: {path} of the bundle is missing or is not what the manifest says",
+      "next": {"lead": "copy the whole bundle again from the seat it comes from, or export it again, then import", "host": "copy the whole bundle again from the seat it comes from, or export it again, then import"}
+    },
+    "lead-state-entry-refused": {
+      "rule": "An import takes in only the regular files its manifest lists, each at a place of the closed list of its class, never through a link",
+      "why": "a bundle is data: a path that leaves its root, a link, a file the manifest does not name or a place no class may write could make an import write where the lead's state does not live",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path", "why": "enum:path,outside-class,link,not-a-file,unlisted,ref,not-json,answer-path"},
+      "message": "{verb}: {path} is refused ({why}); nothing was written by this step",
+      "next": {"lead": "export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target", "host": "export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target"}
+    },
+    "lead-state-conflict": {
+      "rule": "An import never writes over what this seat holds: it moves a ref only forward, never under a work tree that has it checked out and never to a commit unrelated to the remote-tracking branch of its name, and it keeps the answers' repo.path",
+      "why": "a different ref, a stored repo.path that names another repository, or a file that appeared or cannot be read at the target holds work or state of this seat that the import would destroy",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path"},
+      "message": "{verb}: {path} is there and differs from the bundle's; nothing was written over it",
+      "next": {"lead": "compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped", "host": "compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped"}
+    },
+    "lead-state-secret": {
+      "rule": "A bundle of the lead's state holds no secret: the secret scan of its files passes before it is written",
+      "why": "a bundle is copied to another seat and may be read by whoever holds it; a token or key in a note, a record or the library would travel with it, and a scan that did not run proves nothing",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:finding,not-run"},
+      "message": "{verb}: the secret scan of the bundle did not pass ({why}); nothing was written",
+      "next": {"lead": "remove the secret from the file the verdict line names (and rotate it), or make the scan run (gitleaks on PATH, every file readable), then export again", "host": "remove the secret from the file the verdict line names (and rotate it), or make the scan run (gitleaks on PATH, every file readable), then export again"}
+    },
+    "lead-state-bundle-invalid": {
+      "rule": "repo.bundle is verified by git, holds exactly the refs the manifest names, and every ref's commit is in the repository before a ref is made",
+      "why": "unverified objects or refs that differ from the manifest would put commits in the repository that nobody exported",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:verify,heads,fetch,commit-absent"},
+      "message": "{verb}: repo.bundle cannot be taken in ({why}); no ref was made",
+      "next": {"lead": "fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again", "host": "fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again"}
+    },
+    "lead-state-library-refused": {
+      "rule": "An import takes a bundle's pack library only as qargi import takes an archive's: every pack name unique across the kinds, every pack record and the acceptances readable, the library locked at one published generation",
+      "why": "a pack name another kind holds, a record or an acceptances file the import cannot read could carry an approval or count where it should not, and a library half replaced would mix two generations",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:name-clash,record-invalid,acceptances-invalid,lock"},
+      "message": "{verb}: the bundle's pack library cannot be taken in ({why}); nothing was written",
+      "next": {"lead": "read the line above it: remove or rename one of each clashing pair (qargi skill|tool remove NAME), or export the bundle again from a library that is whole, or finish the library's stopped verb, then run the import again", "host": "read the line above it: remove or rename one of each clashing pair (qargi skill|tool remove NAME), or export the bundle again from a library that is whole, or finish the library's stopped verb, then run the import again"}
     },
     "owner-answer-unapproved": {
       "rule": "A change of an owner answer takes a plan token and the owner's words",

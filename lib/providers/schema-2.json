@@ -53,6 +53,7 @@
             "memory": {"$ref": "#/$defs/res_memory"},
             "transcripts": {"$ref": "#/$defs/res_transcripts"},
             "shell": {"$ref": "#/$defs/res_shell"},
+            "logins": {"$ref": "#/$defs/res_logins"},
             "checkout": {"$ref": "#/$defs/res_checkout"},
             "contract_addenda": {
               "description": "Text files in the definition's own directory that are added to the member contract of a cloud agent's prompt, in this order (a cloud runtime's rules about its own surface). Each is a relative file name inside the directory, plain text (UTF-8, no control, format, private-use or unassigned characters), at most 16384 bytes; `provider check` fails on one that is missing or is not. Not available to an extension.",
@@ -561,6 +562,14 @@
           "source": {"type": "string", "minLength": 1},
           "note": {"type": "string"}
         }
+      }
+    },
+    "res_logins": {
+      "description": "where the runtime's own client keeps its logins and profiles, so that nothing reads them where they must not be reachable (qargi paths lists them under forbidden, qargi doctor --managed checks them). config_dirs: names of directories directly below the user's configuration directory (XDG_CONFIG_HOME when it is an absolute path, else ~/.config); a name is one plain component, never a path.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "config_dirs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"}}
       }
     },
     "res_shell": {

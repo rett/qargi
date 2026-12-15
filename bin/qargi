@@ -161,6 +161,7 @@ case $area in
   provider) exec python3 -I -c "$PYMOD_SRC" "$lib" provider "$@";;
   env) exec python3 -I "$lib/env.py" "$@";;
   doctor) exec python3 -I "$lib/doctor.py" "$@";;
+  paths) exec python3 -I "$lib/paths_doc.py" "$@";;
   upgrade) exec "$lib/upgrade.sh" "$@";;
   watch) exec "$lib/watch.sh" "$@";;
   collect) exec "$lib/collect.sh" "$@";;

@@ -2150,9 +2150,12 @@ class ShippedClaude(unittest.TestCase):
         self.assertEqual(P.launch_line("claude-code", "/r"), "claude --add-dir /r")
         self.assertEqual(P.definition("claude-code")["session"]["render_target"], "claude-code")
 
-    def test_claude_platform_has_no_local_resources_only_its_contract_addendum(self):
+    def test_claude_platform_has_no_local_resources_only_its_contract_addendum_and_its_clients_login_directory(self):
         doc = P.definition("claude-platform")
-        self.assertEqual((doc["resources"], doc["agents"]), ({"contract_addenda": ["cloud-run.md"], "checkout": []}, None))   # no checkout read: an empty list
+        # no local resource (skills, agents, settings, memory, transcripts, mcp) and no checkout read (an empty list); the one other entry is
+        # resources.logins, the configuration directory of its cloud client that qargi doctor --managed keeps unreadable
+        self.assertEqual((doc["resources"], doc["agents"]),
+                         ({"contract_addenda": ["cloud-run.md"], "checkout": [], "logins": {"config_dirs": ["anthropic"]}}, None))
         texts = P.contract_addenda("claude-platform", "cloud")
         self.assertEqual(len(texts), 1)
         self.assertTrue(texts[0].startswith("# In a cloud run\n"))

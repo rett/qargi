@@ -3011,6 +3011,24 @@ class Marshal(HookCase):
         self.refused(["qargi marshal claim f --as-successor-of old", "qargi marshal claim f --project proj --as-successor-of old",
                       "bash -c 'qargi marshal claim f --as-successor-of old'", "bash lib/marshal.sh claim f --as-successor-of old"])
 
+    def test_the_records_of_the_lead_state_imports_are_protected(self):
+        """$STATE/lead-state holds the record of each import of a lead's state bundle (the steps done, which a resumed import skips), its lock and the
+        release records it archived: a member does not write them, by a tool or by a command; a read stays allowed."""
+        p = os.path.join(self.state, "lead-state")
+        os.makedirs(p)
+        rec = "import-0000000000000000.json"
+        for tool, key in (("Edit", "file_path"), ("Write", "file_path")):
+            for cls in ((), ("--class", "read-only")):
+                res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: os.path.join(p, rec)}, "cwd": self.clone}, self.env())
+                self.assertEqual(res.returncode, 2, (tool, cls, res.stderr))
+                self.assertIn("records of the imports of a lead's state", res.stderr)
+        for c in ("echo '{}' > %s/%s" % (p, rec), "rm -rf %s" % p, "echo 1 > $QARGI_STATE/lead-state/%s" % rec, "touch %s/.lock" % p):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("qargi guard:", res.stderr, c)
+        res = self.bash("ls %s" % p)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
     def test_the_switch_directory_is_found_like_the_other_qargi_paths(self):
         for st, env in ((os.path.join(self.home, ".qargi/state"), dict(QARGI_STATE=None)),
                         (os.path.join(self.t, "qh/state"), dict(QARGI_STATE=None, QARGI_HOME=os.path.join(self.t, "qh"))),
@@ -10383,6 +10401,43 @@ class LeadScriptsDirect(HookCase):
             self.assertIn("[member-lead-verb]", r.stderr, c)
         for c in ("bash lib/review.sh check ../out", "lib/review.sh check ../out --lead", "/opt/q/lib/review.sh check ../out", "qargi review check ../out",
                   "python3 lib/transfer.py export b.tgz", "cat lib/review.sh", "grep -n apply lib/review.sh"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
+class LeadStateIsTheLeads(HookCase):
+    """`qargi lead state export` writes the lead's state and its handoff note into a bundle, `import` takes one into the lead's configuration, state and
+    repository (from a plan and the owner's words): both are the lead's. lib/lead.sh and lib/lead_state.py, the scripts behind them, are judged as the verb,
+    and a verb a variable builds after `qargi lead` is refused. `lead move-check`, `usage` and `compact-check` only read and stay open."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_export_and_import_are_refused_and_the_reads_stay_open(self):
+        bad = ("qargi lead state export --out /tmp/b --project p", "qargi lead state import /tmp/b", "qargi lead state import /tmp/b --plan 0123456789ab --approved go",
+               "qargi lead state", "bash -c 'qargi lead state import /tmp/b'", "qargi lead $V", "qargi lead state $V /tmp/b",
+               "bash lib/lead.sh state import /tmp/b", "/opt/q/lib/lead.sh state export --out /tmp/b", "echo x | xargs bash lib/lead.sh state import",
+               "python3 lib/lead_state.py import /tmp/b --state s --conf c", "python3 -I /opt/q/lib/lead_state.py export --state s --conf c --project p --out /tmp/b",
+               "cd lib && python3 lead_state.py import /tmp/b", "python3 lib/lead_state.py $V", "echo x | xargs python3 lib/lead_state.py",
+               # through xargs the verb comes from the input: both spellings, with no verb on the line, are refused
+               "echo state export --out /tmp/b | xargs qargi lead", "echo state import /tmp/b | xargs bash lib/lead.sh",
+               "printf 'state\\nimport\\n' | xargs -n 9 qargi lead", "echo state import /tmp/b | xargs /opt/q/lib/lead.sh",
+               # N4: a replacement string that may stand in the verb, or one the guard cannot read, brings the verb from the input too
+               "echo state | xargs -I{} qargi lead {} import /tmp/b", "echo state | xargs -I @ bash lib/lead.sh @ export --out /tmp/b",
+               "echo state | xargs -i qargi lead {} import /tmp/b", "echo state | xargs --replace=R qargi lead R import /tmp/b",
+               "echo state | xargs -ri qargi lead move-check", "echo state | xargs -I{} qargi lead x{}y import /tmp/b",
+               # and qargi through xargs with no area on the line, or a replacement string that may stand in it, takes the area from the input
+               "echo lead state import x | xargs qargi", "echo lead state import x | xargs -n 9 qargi", "echo lead | xargs -I{} qargi {} state import x",
+               "echo lead state export --out /tmp/b | xargs /opt/q/bin/qargi", "echo lead | xargs -ri qargi lead",
+               "echo lead state import x | xargs python3 lib/jsonplan.py")
+        for c in bad:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-lead-verb]", r.stderr, c)
+        for c in ("qargi lead move-check", "qargi lead move-check --project p --json", "qargi lead usage", "qargi lead compact-check",
+                  "python3 lib/lead_state.py move-check --state s --conf c --project p", "bash lib/lead.sh move-check --project p",
+                  "echo --json | xargs qargi lead move-check --project p", "echo --json | xargs bash lib/lead.sh move-check",
+                  "echo p | xargs -I{} qargi lead move-check --project {}", "echo p | xargs -I@ bash lib/lead.sh move-check --project @",
+                  "cat lib/lead_state.py", "grep -n import lib/lead_state.py"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 

@@ -1093,6 +1093,32 @@ class LedgerChain(unittest.TestCase):
         with self.assertRaises(C.LedgerError):              # two records above HEAD: not the one repair
             self.w.run('pending', private=self.w.checks(b'b true\n'))
 
+    def test_a_lock_unlinked_before_its_flock_is_taken_again(self):
+        """N6: lead state import may unlink a ledger directory's locks (it holds them, a gate run does not yet); a taker that opened the lock
+        before the unlink and took its flock after holds a file no path names: it sees that (device and inode) and opens the path again, so the
+        descriptor it returns is the lock file the path names."""
+        real = C.fcntl.flock
+        for take, path in ((lambda: C.try_key_lock(self.L.keydir(self.w.key())), os.path.join(self.L.keydir(self.w.key()), 'lock')),
+                           (lambda: self.L.append_lock(5), os.path.join(self.L.base, 'append.lock'))):
+            with self.subTest(path=os.path.basename(path)):
+                calls = []
+
+                def flock(fd, op, path=path, calls=calls):
+                    calls.append(fd)
+                    if len(calls) == 1:                 # between the open and the flock: the import unlinks the lock it held
+                        os.unlink(path)
+                    return real(fd, op)
+                with mock.patch.object(C.fcntl, 'flock', flock):
+                    fd = take()
+                try:
+                    self.assertEqual(len(calls), 2, 'the lock was taken again once')
+                    st, have = os.stat(path), os.fstat(fd)
+                    self.assertEqual((st.st_dev, st.st_ino), (have.st_dev, have.st_ino), 'the descriptor is the file the path names')
+                    if path.endswith('/lock'):
+                        self.assertIsNone(C.try_key_lock(os.path.dirname(path)), 'and it is held')
+                finally:
+                    os.close(fd)
+
     def test_append_lock_bounded(self):
         """9.2: the wait is bounded (60 s at most); N09: a run waits for a held lock and goes on once it is free."""
         fd = self.L.append_lock()

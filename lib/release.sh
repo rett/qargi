@@ -120,7 +120,8 @@
 #                                           sign-request-expired), made for the tag object as it is now and every listed file still as listed
 #                                           (sign-request-stale), the list rebuilt from the record is the one requested (sign-request-mismatch),
 #                                           lib/owner_sig.py accept(); taken in once (the same FILE again verifies and changes nothing; another is
-#                                           sign-request-used). With the owner answer owner.signing request, signing here without an option is refused (sign-on-host-off,
+#                                           sign-request-used), and the request's directory under STATE/sign-requests/ is then removed (the record
+#                                           keeps used_at). With the owner answer owner.signing request, signing here without an option is refused (sign-on-host-off,
 #                                           exit 1, before the key or the terminal is looked at); --request and --signature FILE are unaffected.
 #                                           After a signature release.sign.verify_command runs confined (release_sign.py verify-run) and the result is
 #                                           recorded under STATE/release/. Only from the tag, because the release files are built from the tagged commit:
@@ -3289,8 +3290,10 @@ case $verb in
       --sign-rc "$signrc" --verify-rc "$vrc" --signed "$ftmp/signed") || true
     audit_log "release:sign" "$PROJ $VER ${res:-failed}$([ "$origin" = key ] || echo " by request")"
     case ${res:-} in
-      ok) if [ "$origin" = request ]; then   # the request is used once: taken in again, only this signature verifies (list-accept)
+      ok) if [ "$origin" = request ]; then   # the request is used once: taken in again, only this signature verifies (list-accept, from the record alone)
             jq --arg t "$(now)" '.used_at = $t' "$LISTREQ" > "$LISTREQ.tmp" && chmod 600 "$LISTREQ.tmp" && mv "$LISTREQ.tmp" "$LISTREQ" || fail "the signature is recorded, and the request could not be marked used ($LISTREQ)"
+            # its directory is for the signing machine only: once used nothing reads it, and a move of the lead (lead move-check) must not see it as open
+            [ ! -e "$LISTREQDIR" ] || rm -rf -- "$LISTREQDIR" || echo "qargi: warning: could not remove the used signature request $LISTREQDIR" >&2
           else rm -rf "$LISTREQ" "$LISTREQDIR"; fi   # a list signed here has its own time: an open request fits nothing any more
           echo "signed$([ "$vrc" = none ] && echo " (release.sign.verify_command is not set, so nothing verified it)" || echo " and verified"): the list $LISTNAME of $VER of $PROJ is recorded (${SIGNREC#"$DA_STATE/"})"
           echo "release publish attaches $LISTNAME and $LISTNAME.sig with the files the list names, and nothing else; then: qargi release publish $VER";;
