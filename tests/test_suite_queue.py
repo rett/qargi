@@ -125,7 +125,11 @@ class Base(unittest.TestCase):
         return h
 
     def waits(self, helper):
-        return [n for n in os.listdir(self.dir) if n.startswith("wait.%d." % helper.p.pid)] if os.path.isdir(self.dir) else []
+        """The waiter file of helper once it is whole: wait.PID.START, never the NAME.tmp.PID its first write is renamed from (lib/lane.py _atomic). Until the
+        rename the queue has no file of the helper, so a listing, a status or a run that comes next would not find it in line."""
+        if not os.path.isdir(self.dir):
+            return []
+        return [n for n in os.listdir(self.dir) if re.fullmatch(r"wait\.%d\.[0-9]+" % helper.p.pid, n)]
 
     def run_cli(self, *args, **kw):
         return subprocess.run([sys.executable, "-I", SQ] + list(args), capture_output=True, text=True, **kw)
@@ -602,17 +606,25 @@ class Status(Base):
         self.assertEqual((doc["state"], doc["holder"], doc["waiting"]), ("free", None, []))
         self.assertFalse(os.path.exists(self.dir), "status made the directory")
 
-    def entries(self):
-        """The names in the queue directory, sorted, without the temporary file of a write in flight: a waiter rewrites its file as NAME.tmp.PID and renames it
-        (lib/lane.py _atomic), so a listing taken at that moment may hold it. Any other new or missing name still shows."""
-        return sorted(n for n in os.listdir(self.dir) if not re.search(r"\.tmp\.[0-9]+$", n))
+    def snapshot(self):
+        """The queue directory as a write would change it: the directory's own modification time (a name made, removed or renamed in it moves it, even when the
+        name is gone again) and each name with its inode, modification time and size."""
+        def look(path):
+            st = os.lstat(path)
+            return (st.st_ino, st.st_mtime_ns, st.st_size)
+        return look(self.dir), {n: look(os.path.join(self.dir, n)) for n in sorted(os.listdir(self.dir))}
 
     def test_status_json_lists_the_holder_and_the_waiters(self):
+        """Status writes and removes nothing. The waiter is settled before the first snapshot: its file is whole (waits) and it has printed the line of its
+        wait, so it has polled once and writes nothing more while the holder holds. Before, the waiter file was looked for by a prefix that the temporary name of
+        its first write also has, so the first listing could be taken before the rename. At the end the waiter is asserted to be alive and still waiting, so a
+        waiter that left is told apart from a status that wrote."""
         a = self.helper("running")
         a.taken()
         b = self.helper("next", "auto")
         until(lambda: self.waits(b), "the waiter file")
-        before = self.entries()
+        until(lambda: any("position 1, holder is app feature verify running" in l for l in b.err), "the line of the wait (have %r)" % b.err)
+        before = self.snapshot()
         doc = self.status()
         self.assertEqual(doc["state"], "held")
         self.assertEqual({k: doc["holder"][k] for k in ("pid", "project", "verb", "name", "head")}, {"pid": a.p.pid, "project": "app", "verb": "feature verify", "name": "running", "head": "a" * 40})
@@ -621,7 +633,10 @@ class Status(Base):
         self.assertIn("suite queue: held", text)
         self.assertRegex(text, r"holder\s+app\s+feature verify\s+running\s+a{8}\s+\d+s\s+%d" % a.p.pid)
         self.assertRegex(text, r"1\s+app\s+feature verify\s+next\s+a{8}\s+\d+s\s+%d" % b.p.pid)
-        self.assertEqual(self.entries(), before, "status changed the directory")
+        after = self.snapshot()
+        self.assertIsNone(b.p.poll(), "the waiter ended during the test: out %r, err %r" % (b.out, b.err))
+        self.assertEqual(b.out, [], "the waiter stopped waiting during the test (err %r)" % b.err)
+        self.assertEqual(after, before, "status changed the directory")
 
     def test_a_document_that_breaks_its_registry_file_is_70_with_nothing_printed(self):
         with mock.patch.object(Q, "status_data", lambda state: {"schema": 1, "kind": "qargi-suite-queue", "state": "free", "holder": None, "waiting": [{"position": "one"}]}):
