@@ -705,7 +705,7 @@
       "rule": "A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned",
       "why": "a script or a wrapper in front of a runtime can start anything, and what it starts is neither hashed nor the one file bound into the member sandbox; a plain launcher that only executes one absolute program is read and never run, and its target is what runs",
       "class": "runtime-lookup",
-      "exit": 1,
+      "exit": 3,
       "status": "live",
       "fields": {"verb": "verb", "exe": "name", "runtime": "label", "passed": "path-list"},
       "message": "{verb}: no native program for '{exe}' of runtime {runtime}; passed over: {passed}. A run starts a native program, the target of a plain launcher (exec /ABS ... \"$@\") or the program the owner named",

@@ -2131,10 +2131,10 @@ out=$(PATH="$T/wrap:$HOME/review:$PATH" $DA local run "$RUN" 2>&1); rc=$?
   && ok "a run starts the native program by its absolute path (recorded as command in dispatch.json), never the wrapper; the member's PATH is the lead's, wrapper first" \
   || no "wrapper run: rc=$rc $out $(cat "$T/wrapper-ran" 2>/dev/null) $(head -3 "$OUT/transcript" 2>/dev/null)"
 out=$(PATH="$T/wrap:$nofake" $DA local run "$RUN" --dry-run 2>&1); rc=$?
-{ [ "$rc" = 1 ] && grep -qF '[runtime-program-unresolved]' <<<"$out" && grep -qF "no native program for 'fakellm' of runtime fakecmd" <<<"$out" \
+{ [ "$rc" = 3 ] && grep -qF '[runtime-program-unresolved]' <<<"$out" && grep -q '^qargi-refusal/1 {"code":"runtime-program-unresolved","exit":3,' <<<"$out" && grep -qF "no native program for 'fakellm' of runtime fakecmd" <<<"$out" \
   && grep -qxF "qargi: note: $T/wrap/fakellm on PATH is passed over (it resolves to $(realpath "$T/vm/vmgr"), a program named vmgr, not fakellm: a wrapper or a shim, which under the run's home would look for the tool there)" <<<"$out" \
   && grep -qF -- '--executable PATH' <<<"$out" && ! grep -q '^COMMAND=' <<<"$out" && [ ! -e "$T/wrapper-ran" ]; } \
-  && ok "a wrapper alone on PATH is refused (runtime-program-unresolved), naming the entry and why, and the pin that would do" || no "wrapper only: rc=$rc $out"
+  && ok "a wrapper alone on PATH is refused (runtime-program-unresolved, exit 3), naming the entry and why, and the pin that would do" || no "wrapper only: rc=$rc $out"
 out=$(PATH="$T/same:$nofake" $DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qxF "COMMAND=$(realpath "$T/real/fakellm")" <<<"$out" && ! grep -q 'passed over' <<<"$out"; } \
   && ok "a link to a program of the same name is accepted and its real path is the command" || no "same-name link: rc=$rc $out"
