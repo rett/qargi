@@ -13,7 +13,8 @@
 #   --stub DIR the provider's test directory, default tests/providers/NAME. It holds `stub` (an executable that stands in
 #              for the vendor, exported to the adapter as $QARGI_TRANSPORT, and run by qargi local run in place of the command
 #              of a command runtime; see tests/providers/lib/stub.py), fixtures/
-#              (what the stub replays), for case 9 definition.json and, for a provider whose start-session builds the body of a
+#              (what the stub replays; the directory, and a lib directory beside it, are copied to where the member box shows them,
+#              so the stub finds what it needs relative to itself), for case 9 definition.json and, for a provider whose start-session builds the body of a
 #              session request, start-session/worker.request.json (the request the sample of cases 1, 5 and 10 uses).
 #   --tool DIR a tool root (a directory with lib/providers/) other than this checkout; the suite of a fixture uses it.
 # Output: one line per case, `ok`, `FAIL` (with the problems indented below) or `skip` (with the reason). Exit 1 when any
@@ -40,8 +41,10 @@
 #      lacks a model, an effort or a system prompt, or has a system over 100000 characters, is exit 2 with an error body; a
 #      read-only role is exit 2 where the barrier is effectively no, unless the request accepts that
 # The command cases, for a runtime whose dispatch.mode is command (qargi local run, lib/local_run.py, starts the stub in place of
-# the command argv[0] names, through a wrapper first on PATH that records the environment the command gets; each run is made by qargi
-# local prepare in a hermetic stored project, so the lead's registry and private lifecycle record authorise it as they do every run):
+# the command argv[0] names: the project pins the real python3 as the runtime's program with lib/conformance/command_stub.py as its script,
+# which records the environment the command gets in the run's TMP and runs the stub, all of it where the member box shows it; each run is
+# made by qargi local prepare in a hermetic stored project, so the lead's registry and private lifecycle record authorise it as they do every
+# run; a read-only run on a host that cannot box is skipped by name, and is a failure under QARGI_TEST_REQUIRE_SANDBOX=1):
 #  11  barrier sandbox-args: the argv of a read-only run carries the read-only arguments, sets their flags nowhere else and carries no
 #      flag with its value of the write class's arguments, such as a writable directory (the case
 #      barrier-sandbox-args of lib/conformance/cases.py, which `qargi provider check` runs on a library pack)
@@ -513,7 +516,7 @@ HOMEENV=$(jq -r '.dispatch.home.env // empty | strings' "$DESC")
 HOMEREL=$(jq -r '.dispatch.home.dir // empty | strings' "$DESC")
 CFGIN=$(jq -r '.dispatch.run_config.in // empty | strings' "$DESC")
 CFGFILE=$(jq -r '.dispatch.run_config.file // empty | strings' "$DESC")
-CBIN=$W/cbin
+CSTUB=""; CREC=$W/no-records   # CSTUB: the directory of the stub the box shows (stub_ready); CREC: where the last run's stub recorded (cmdgo)
 CRUN=""; CRC=0; COUT=""; CPROFILE=""; CPREP=""     # CPROFILE: the profile of the next run (--profile), CPREP: what the last prepare printed
 pycases() {   # PYTHON-CODE ARG...: the code with sys.argv[1] the lib of this suite (lib/conformance/cases.py is `cases`) and the descriptor as doc
   python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1])
@@ -522,45 +525,32 @@ with open(sys.argv[2]) as f:
     doc = json.load(f)
 '"$1" "$ROOT/lib" "$DESC" "${@:2}"
 }
-stub_ready() {   # the wrapper named argv[0] first on PATH: it records its environment and the links of the run home, then runs the stub
+# A run starts a native program only (lib/runtime_exec.py), and in the member box, which hides this suite's directory (under TMPDIR or /tmp). So the
+# stub is not put first on PATH: stub_ready copies lib/conformance/command_stub.py, the stub directory and a lib directory beside it into W/cstub
+# (CSTUB, its real path), which the scratch project lists in sandbox.member.binds (read only in the box), and cmd_fixture pins the real python3
+# as the runtime's program with that copy of command_stub.py as its script (models.runtime_exec.local.NAME, flag -I). command_stub.py records
+# the environment, the links and copies of the run home, the private copies' placeholders and the run's configuration file in the run's TMP
+# (TMPDIR/conformance/cmd.*, read and write in the box), then runs the stub, whose log goes there too (cmd.log); cmdgo reads them from there.
+PYREAL=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.executable))')
+stub_ready() {   # once: CSTUB with command_stub.py, its command.json and a copy of the stub directory
   [[ $CMD0 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
-  mkdir -p "$CBIN"
-  { printf '#!/bin/sh\n'
-    printf "env > '%s'\n" "$W/cmd.env"
-    if [[ $HOMEENV =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-      printf 'd=$(printenv %s)\n' "$HOMEENV"
-      printf "for f in \"\$d\"/* \"\$d\"/.[!.]*; do [ ! -L \"\$f\" ] || echo \"\${f##*/}\"; done > '%s'\n" "$W/cmd.home"
-      printf "for f in \"\$d\"/* \"\$d\"/.[!.]*; do [ ! -f \"\$f\" ] || [ -L \"\$f\" ] || echo \"\${f##*/}\"; done > '%s'\n" "$W/cmd.copies"
-      # each private file of the run home: whether any path the definition sets still holds the sentinel (a placeholder was not put in), one line NAME ok|leak|unreadable
-      cat > "$W/sentcheck.py" <<'PY'
-import json, sys
-path, sent, name = sys.argv[1:4]
-try:
-    with open(path, encoding="utf-8") as f:
-        doc = json.load(f)
-except (OSError, ValueError):
-    print(name, "unreadable")
-    sys.exit(0)
-leak = False
-for dotted in sys.argv[4:]:
-    cur = doc
-    for part in dotted.split("."):
-        cur = cur.get(part) if isinstance(cur, dict) else None
-    if isinstance(cur, str) and sent in cur:
-        leak = True
-print(name, "leak" if leak else "ok")
-PY
-      local ptn pset
-      while IFS=$'\t' read -r ptn pset; do
-        [[ $ptn =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [[ $pset =~ ^[A-Za-z0-9_.\ -]+$ ]] || continue
-        printf "'%s' -I '%s' \"\$d/%s\" '%s' '%s' %s >> '%s'\n" "$(command -v python3)" "$W/sentcheck.py" "$ptn" "$SENT" "$ptn" "$pset" "$W/cmd.sent"
-      done < <(jq -r '.dispatch.home.link[]? | select(.private != null) | [.to, (.private.set | keys | join(" "))] | @tsv' "$DESC")
-      if [ "$CFGIN" = home ] && [[ $CFGFILE =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then   # the run's configuration file as the command finds it
-        printf "[ ! -f \"\$d/%s\" ] || cp \"\$d/%s\" '%s'\n" "$CFGFILE" "$CFGFILE" "$W/cmd.cfg"
-      fi
-    fi
-    printf "QARGI_STUB_LOG='%s' exec '%s' \"\$@\"\n" "$W/cmd.log" "$STUB"
-  } > "$CBIN/$CMD0" && chmod 755 "$CBIN/$CMD0"
+  if [ -z "$CSTUB" ]; then
+    local d sdir priv cfg=""
+    d=$(cd "$W" && pwd -P)/cstub
+    sdir=$d/stub/${STUBDIR##*/}
+    rm -rf "$d"; mkdir -p "$d/stub" || return 1
+    cp -R "$STUBDIR" "$sdir" || return 1
+    if [ -d "${STUBDIR%/*}/lib" ]; then cp -R "${STUBDIR%/*}/lib" "$d/stub/lib" || return 1; fi
+    cp "$HERE/command_stub.py" "$d/command_stub.py" || return 1
+    priv=$(jq -c '[.dispatch.home.link[]? | select(.private != null) | select(.to | strings | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))
+                   | [.to, (.private.set | keys)]]' "$DESC") || return 1
+    if [ "$CFGIN" = home ] && [[ $CFGFILE =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then cfg=$CFGFILE; fi   # the run's configuration file as the command finds it
+    jq -n --arg stub "$sdir/stub" --arg sent "$SENT" --arg cfg "$cfg" --argjson priv "$priv" \
+      --arg henv "$([[ $HOMEENV =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && printf '%s' "$HOMEENV")" \
+      '{stub: $stub, sentinel: $sent, home_env: (if $henv == "" then null else $henv end), private: $priv, config: (if $cfg == "" then null else $cfg end)}' > "$d/command.json" || return 1
+    [ -x "$sdir/stub" ] || return 1
+    CSTUB=$d
+  fi
   local from to rel priv
   while IFS=$'\t' read -r from to priv; do   # each source of the run home's links (~/PATH), a file of this run's home holding the sentinel
     rel=${from#\~/}
@@ -616,6 +606,42 @@ print(json.dumps({n: P.option_digest(d[n]) for n in sorted(d)}))' "$ROOT/lib" "$
       + (if ($ro | length) > 0 then {profiles: (([range(0; $ro | length)] | map({key: ("optw" + tostring), value: {base: "worker", tier: "balanced", options: [$ro[.]]}}) | from_entries)
                                                + (($ro - $rr) as $wo | if ($wo | length) > 0 then {optro: {base: "reviewer", tier: "balanced", options: $wo}} else {} end)
                                                + (if ($rr | length) > 0 then {optrr: {base: "reviewer", tier: "balanced", options: $rr}} else {} end))} else {} end)' > "$QARGI_CONF/projects/conformance.json"
+
+  # the stub the runs start (stub_ready): the owner's pin of the runtime's program, the real python3, with command_stub.py in CSTUB as its script
+  # (models.runtime_exec.local.NAME, as qargi provider accept NAME --surface local --executable PYTHON --script FILE --flag -I stores it), and CSTUB a
+  # member bind (sandbox.member.binds), read only in the box. On a host that cannot box, unless the box is required, the write runs go on under the
+  # owner's write-class exception (models.accept_no_sandbox) and the read-only runs are skipped by name (box_skip)
+  local pin='null' nobox='null'
+  if [ -n "$CSTUB" ]; then
+    pin=$(jq -n --arg p "$PYREAL" --arg ph "$(sha256sum < "$PYREAL" | cut -c1-64)" --arg s "$CSTUB/command_stub.py" \
+      --arg sh "$(sha256sum < "$CSTUB/command_stub.py" | cut -c1-64)" \
+      '{program: $p, sha256: $ph, script: {path: $s, sha256: $sh, flags: ["-I"]}, by: "conformance", at: "2026-01-01T00:00:00Z"}') || return 1
+  fi
+  box_probe
+  if [ -n "$BOXWHY" ] && [ "$REQUIRE_SANDBOX" != 1 ]; then
+    nobox='{"by": "conformance", "at": "2026-01-01T00:00:00Z", "reason": "the conformance suite on a host that cannot box"}'
+  fi
+  jq --arg v "$NAME" --arg c "$CSTUB" --argjson pin "$pin" --argjson nobox "$nobox" \
+    '(if $pin != null then .models.runtime_exec.local[$v] = $pin | .sandbox.member.binds = [$c] else . end)
+     | (if $nobox != null then .models.accept_no_sandbox.local[$v] = $nobox else . end)' \
+    "$QARGI_CONF/projects/conformance.json" > "$QARGI_CONF/projects/conformance.json.new" \
+    && mv "$QARGI_CONF/projects/conformance.json.new" "$QARGI_CONF/projects/conformance.json"
+}
+BOXWHY=""; BOXED=""
+box_probe() {   # once: BOXWHY, why the host cannot start a run in the member box (lib/member_sandbox.py probe with the definition's dispatch.sandbox), or empty
+  [ -z "$BOXED" ] || return 0
+  BOXWHY=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import member_sandbox as S
+modes = json.load(open(sys.argv[2])).get("dispatch", {}).get("sandbox")
+ok, why = S.probe("process", modes) if modes else (False, "the definition has no dispatch.sandbox")
+print("" if ok else (why or "the probe failed"))' "$ROOT/lib" "$DESC" 2>/dev/null) || BOXWHY=${BOXWHY:-the probe of the member box did not run}
+  BOXED=1
+}
+box_skip() {   # CLASS: 0 when a run of the class cannot be made here: a read-only run on a host that cannot box, named in a note (a problem when the box is required)
+  box_probe
+  [ "$1" = read-only ] && [ -n "$BOXWHY" ] || return 1
+  if [ "$REQUIRE_SANDBOX" = 1 ]; then problem "read-only: the host cannot start a run in the member box, which QARGI_TEST_REQUIRE_SANDBOX=1 requires: $BOXWHY"
+  else note "read-only run skipped: the host cannot start a run in the member box ($BOXWHY)"; fi
+  return 0
 }
 cmdregistry() {   # Read authority through the same trusted Store reader for marker, request and TMP; never RUN/tmpdir.
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import attempts as A
@@ -661,9 +687,13 @@ cmdprep() {   # CLASS [SCRATCH [TMP-PARENT]]: a run of the class made by qargi l
   cmdregistry >/dev/null 2>>"$W/cmd.err" || { CRC=1; return; }
   printf 'TASK: conformance task\nDONE: true\n' > "$CRUN/task.md"
 }
-cmdgo() {   # qargi local run of CRUN with the stub in place of the command (the project, the runtime and the class are the lead's record's); COUT, CRC
-  : > "$W/cmd.log"; rm -f "$W/cmd.env" "$W/cmd.home" "$W/cmd.copies" "$W/cmd.cfg" "$W/cmd.sent"
-  COUT=$(CONFORMANCE_CALLER_SECRET=caller-$$ PATH="$CBIN:$PATH" "$CTOOL/bin/qargi" local run "$CRUN" 2>"$W/cmd.err"); CRC=$?
+cmdgo() {   # the run of CRUN, which starts the stub the project pins (stub_ready, cmd_fixture; the project, the runtime and the class are the lead's
+            # record's); COUT, CRC, and CREC: the directory of the run's TMP where the stub recorded (TMPDIR/conformance), read back from there
+  local tmp
+  rm -f "$W/cmd.run"
+  tmp=$(cmdregistry 2>/dev/null) && CREC=$tmp/conformance || CREC=$W/no-records
+  rm -rf "$CREC"
+  COUT=$(CONFORMANCE_CALLER_SECRET=caller-$$ "$CTOOL/bin/qargi" local run "$CRUN" 2>"$W/cmd.err"); CRC=$?
 }
 cmdrun() {   # CLASS [SCRATCH [TMP-PARENT]]: cmdprep, then cmdgo unless the run could not be made
   cmdprep "$@"; [ "$CRC" != 0 ] || cmdgo
@@ -718,7 +748,7 @@ run_call() {   # LOG VA OUT: the run's own call of the stub, written to OUT, fro
   # so exactly two calls: the first with exactly the arguments VA, the second the run (not VA). Any other count, order or extra call: the
   # reason on standard output, status 1.
   local log=$1 va=$2 out=$3 n nv
-  n=$(grep -c . "$log")
+  n=$(grep -c . "$log" 2>/dev/null); n=${n:-0}
   if [ -z "$va" ]; then
     [ "$n" = 1 ] || { echo "the stub was called $n times, not once"; return 1; }
     grep . "$log" > "$out"
@@ -741,10 +771,11 @@ case12() {
   va=$(jq -c '.dispatch.version_argv | select(type == "array")' "$DESC")   # a run asks the client its version once with exactly these
   for cls in write read-only; do
     if [ "$cls" = read-only ] && [ "$(jq -r '.capabilities.read_only_barrier.value // "no"' "$DESC")" = no ]; then note "no read-only run: read_only_barrier is no"; continue; fi
+    box_skip "$cls" && continue
     cmdrun "$cls"; ran
     if [ "$CRC" != 0 ]; then problem "$cls: qargi local run exited $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; continue; fi
     grep -qx 'OUTCOME=ok' <<<"$COUT" || problem "$cls: the outcome is not ok: $(grep '^OUTCOME=' <<<"$COUT")"
-    m=$(run_call "$W/cmd.log" "$va" "$W/cmd.run") || { problem "$cls: $m"; continue; }
+    m=$(run_call "$CREC/cmd.log" "$va" "$W/cmd.run") || { problem "$cls: $m"; continue; }
     [ "$(jq -c .argv "$W/cmd.run")" = "$(jq -c '.argv[1:]' "$CRUN/dispatch.json")" ] || problem "$cls: the stub got other arguments than RUN/dispatch.json records"
     pf=$(find "$CRUN/prompt" -maxdepth 1 -type f | head -1)
     { [ -n "$pf" ] && grep -q '^TASK: conformance task$' "$pf" && grep -qx "CLASS=$cls" "$pf"; } || problem "$cls: the prompt lacks the task block or the class qargi recorded"
@@ -788,29 +819,29 @@ case13() {
   # the run is compared with the home as the lead's prepare left it; the lock file (.qargi-run.lock) a run makes beside a link's source is qargi's own and empty
   s0=$(find "$HOME" -type f ! -name .qargi-run.lock -exec sha256sum {} + | sort)
   cmdgo
-  if [ "$CRC" != 0 ] || [ ! -s "$W/cmd.env" ]; then problem "qargi local run exited $CRC or the stub recorded no environment: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; finish 13 "$title"; return; fi
+  if [ "$CRC" != 0 ] || [ ! -s "$CREC/cmd.env" ]; then problem "qargi local run exited $CRC or the stub recorded no environment: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; finish 13 "$title"; return; fi
   if ! jq -e '.dispatch.env_pass // [] | index(["CONFORMANCE_CALLER_SECRET"])' "$DESC" >/dev/null 2>&1; then
-    grep -q '^CONFORMANCE_CALLER_SECRET=' "$W/cmd.env" && problem "a variable of the caller that dispatch.env_pass does not name reached the command"
+    grep -q '^CONFORMANCE_CALLER_SECRET=' "$CREC/cmd.env" && problem "a variable of the caller that dispatch.env_pass does not name reached the command"
   fi
-  grep -Fqx "HOME=$CRUN/home" "$W/cmd.env" || problem "HOME of the command is not the run's own home"
-  for f in "$W/cmd.env" "$W/cmd.log" "$W/cmd.err" "$CRUN/dispatch.json" "$CRUN/out/transcript"; do
+  grep -Fqx "HOME=$CRUN/home" "$CREC/cmd.env" || problem "HOME of the command is not the run's own home"
+  for f in "$CREC/cmd.env" "$CREC/cmd.log" "$W/cmd.err" "$CRUN/dispatch.json" "$CRUN/out/transcript"; do
     grep -qF -- "$SENT" "$f" && problem "the content of a linked file is in ${f##*/}"
   done
   grep -qF -- "$SENT" <<<"$COUT" && problem "the content of a linked file is in the output of qargi local run"
   if [ -n "$HOMEENV" ]; then
     hd=$CRUN/home/$HOMEREL
-    grep -Fqx "$HOMEENV=$hd" "$W/cmd.env" || problem "$HOMEENV is not RUN/home/$HOMEREL"
+    grep -Fqx "$HOMEENV=$hd" "$CREC/cmd.env" || problem "$HOMEENV is not RUN/home/$HOMEREL"
     while IFS=$'\t' read -r from to priv; do
       src=$HOME/${from#\~/}
       [ -f "$src" ] || continue
       links="$links $to"
       if [ -n "$priv" ]; then   # a private link is a regular file of the run home, a copy that is made for the run and is not a link
-        grep -qx -- "$to" "$W/cmd.copies" 2>/dev/null || problem "$to was not a regular file (a private copy) in the run home while the command ran"
-        grep -qx -- "$to" "$W/cmd.home" 2>/dev/null && problem "$to was a link in the run home, and its definition declares it private"
-        if grep -qx -- "$to leak" "$W/cmd.sent" 2>/dev/null; then problem "the private copy $to still held the content of its source at a path its definition sets (no placeholder was put in)"
-        elif ! grep -qx -- "$to ok" "$W/cmd.sent" 2>/dev/null; then problem "the private copy $to was not checked for the placeholder while the command ran (the stub recorded no line for it)"; fi
+        grep -qx -- "$to" "$CREC/cmd.copies" 2>/dev/null || problem "$to was not a regular file (a private copy) in the run home while the command ran"
+        grep -qx -- "$to" "$CREC/cmd.home" 2>/dev/null && problem "$to was a link in the run home, and its definition declares it private"
+        if grep -qx -- "$to leak" "$CREC/cmd.sent" 2>/dev/null; then problem "the private copy $to still held the content of its source at a path its definition sets (no placeholder was put in)"
+        elif ! grep -qx -- "$to ok" "$CREC/cmd.sent" 2>/dev/null; then problem "the private copy $to was not checked for the placeholder while the command ran (the stub recorded no line for it)"; fi
       else
-        grep -qx -- "$to" "$W/cmd.home" 2>/dev/null || problem "$to was not a link in the run home while the command ran"
+        grep -qx -- "$to" "$CREC/cmd.home" 2>/dev/null || problem "$to was not a link in the run home while the command ran"
       fi
       { [ ! -e "$hd/$to" ] && [ ! -L "$hd/$to" ]; } || problem "$to is still in the run home after the run"
     done < <(jq -r '.dispatch.home.link[]? | [(.from | strings), (.to | strings), (.private // empty | tojson)] | @tsv' "$DESC")
@@ -835,6 +866,7 @@ case14() {
   want=$(jq -cS .dispatch.run_config.baseline "$DESC"); fmt=$(jq -r '.resources.mcp.format // "json"' "$DESC")
   for cls in write read-only; do
     if [ "$cls" = read-only ] && [ "$(jq -r '.capabilities.read_only_barrier.value // "no"' "$DESC")" = no ]; then note "no read-only run: read_only_barrier is no"; continue; fi
+    box_skip "$cls" && continue
     cmdrun "$cls"; ran
     if [ "$CRC" != 0 ]; then problem "$cls: qargi local run exited $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; continue; fi
     if [ "$CFGIN" = home ]; then f=$CRUN/home/$HOMEREL/$CFGFILE; else f=$CRUN/config/$CFGFILE; fi
@@ -846,7 +878,7 @@ print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json
     fi
     [ "$got" = "$want" ] || problem "$cls: the run's configuration file is not the baseline alone: $(cut -c1-200 <<<"$got")"
     jq -e --argjson b "$want" '.run_config.baseline == $b' "$CRUN/dispatch.json" >/dev/null 2>&1 || problem "$cls: RUN/dispatch.json does not record the baseline (run_config.baseline)"
-    if [ "$CFGIN" = home ] && ! cmp -s "$f" "$W/cmd.cfg"; then problem "$cls: the command did not find the file in its run home while it ran"; fi
+    if [ "$CFGIN" = home ] && ! cmp -s "$f" "$CREC/cmd.cfg"; then problem "$cls: the command did not find the file in its run home while it ran"; fi
     runs="$runs $cls"
   done
   [ -z "$runs" ] || note "runs:$runs; each got the baseline, $(jq -r 'keys | length' <<<"$want") top-level keys"
@@ -883,7 +915,7 @@ print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json
         { [ "$CRC" = 1 ] && [ -z "$CRUN" ] && grep -q '"code":"runtime-option-class"' "$W/cmd.err"; } \
           || problem "a read-only run whose profile selects an option for write runs only: prepare did not refuse it with runtime-option-class (exit $CRC): $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"
       fi
-      if jq -e '.profiles.optrr' "$QARGI_CONF/projects/conformance.json" >/dev/null 2>&1; then
+      if jq -e '.profiles.optrr' "$QARGI_CONF/projects/conformance.json" >/dev/null 2>&1 && ! box_skip read-only; then
         local rr al0 al1
         rr=$(jq -c '.profiles.optrr.options' "$QARGI_CONF/projects/conformance.json")
         al0=$(grep -c '"verb":"local:read-only-option"' "$QARGI_STATE/audit.log" 2>/dev/null); al0=${al0:-0}
@@ -920,6 +952,7 @@ case15() {
   mkdir -p "$HIDDEN"
   for cls in write read-only; do
     if [ "$cls" = read-only ] && [ "$(jq -r '.capabilities.read_only_barrier.value // "no"' "$DESC")" = no ]; then note "no read-only run: read_only_barrier is no"; continue; fi
+    box_skip "$cls" && continue
     for where in run tmp; do
       # the run paths the member of the class works with (qargi's own rule, lib/provider.py MEMBER_NEEDS) that its class does not show and that
       # lie in the hidden place: all of them with the run there (its TMP is RUN/tmp). With the run elsewhere and TMP alone in the hidden place,
@@ -930,7 +963,6 @@ shown = (hp.get("shown") or {}).get(sys.argv[3]) or []
 print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4] == "run" and n not in shown))' "$ROOT/lib" "$DESC" "$cls" "$where") \
         || { ran; problem "internal: the run paths of the class could not be read"; continue; }
       ran
-      : > "$W/cmd.log"
       cmd_fixture || { problem "internal: could not make the fixture of the run"; continue; }
       before=$(cmdparents)
       if [ "$where" = run ]; then cmdprep "$cls" "$HIDDEN" "$W/no-shm"; else cmdprep "$cls" "$CSCR" "$HIDDEN"; fi
@@ -966,7 +998,7 @@ print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4
         runs="$runs $cls/$where:$([ "$where" = tmp ] && echo tmp-on-disk || echo ran)"; continue
       fi
       [ "$CRC" = 2 ] || { problem "$cls, $where hidden: qargi local run exited $CRC, not 2 (refused)"; continue; }
-      [ ! -s "$W/cmd.log" ] || problem "$cls, $where hidden: the stub was started"
+      [ ! -s "$CREC/cmd.log" ] || problem "$cls, $where hidden: the stub was started"
       [ ! -e "$CRUN/dispatch.json" ] || problem "$cls, $where hidden: RUN/dispatch.json was written"
       for lbl in $want; do awk -v label="$lbl" -v suffix=" lies under $HIDDEN" '$1 == label && substr($0, length($0)-length(suffix)+1) == suffix {found=1} END {exit !found}' "$W/cmd.err" || problem "$cls, $where hidden: the refusal does not name $lbl under the hidden place"; done
       got=$(sed -n 's/^  \([A-Z_]*\) .* lies under .*/\1/p' "$W/cmd.err" | paste -sd' ' -)
