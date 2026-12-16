@@ -701,6 +701,26 @@
       "message": "the sign-in {path} for {name} member runs ends in {left} s, less than the run's bound of {bound} s (set by {bound_from}) plus a margin of {margin} s ({cause}): no member is started",
       "next": {"lead": "sign in again for members with {login}, which makes a new sign-in, then start the run again (qargi local run); cause bound-exceeds: the bound alone is longer than the time left, and a new sign-in lasts only as long as the runtime gives one, so lower --timeout; the bound is --timeout, else the definition's timeout_s; cause refresh-failed: the runtime declares a refresh of the real sign-in, which qargi ran once (or could not run) and which did not make the token last, so sign in again as said", "host": "sign in again for members with {login}, which makes a new sign-in, then start the run again (qargi local run); cause bound-exceeds: the bound alone is longer than the time left, and a new sign-in lasts only as long as the runtime gives one, so lower --timeout; the bound is --timeout, else the definition's timeout_s; cause refresh-failed: the runtime declares a refresh of the real sign-in, which qargi ran once (or could not run) and which did not make the token last, so sign in again as said"}
     },
+    "runtime-program-unresolved": {
+      "rule": "A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned",
+      "why": "a script or a wrapper in front of a runtime can start anything, and what it starts is neither hashed nor the one file bound into the member sandbox; a plain launcher that only executes one absolute program is read and never run, and its target is what runs",
+      "class": "runtime-lookup",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "exe": "name", "runtime": "label", "passed": "path-list"},
+      "message": "{verb}: no native program for '{exe}' of runtime {runtime}; passed over: {passed}. A run starts a native program, the target of a plain launcher (exec /ABS ... \"$@\") or the program the owner named",
+      "next": {"lead": "the notes after this say why each entry was passed over; put the native program, or a plain launcher of it, named {exe} first on PATH, or ask the owner to pin the program for the project with qargi provider accept {runtime} --surface local --executable PATH (with --script PATH for a script run by a native interpreter)", "host": "the notes after this say why each entry was passed over; put the native program, or a plain launcher of it, named {exe} first on PATH, or ask the owner to pin the program for the project with qargi provider accept {runtime} --surface local --executable PATH (with --script PATH for a script run by a native interpreter)"}
+    },
+    "runtime-program-drift": {
+      "rule": "A runtime whose program the owner pinned starts only that file, as it was approved, and never falls back to PATH",
+      "why": "the pin (models.runtime_exec.local.RUNTIME) names the one program, and the one script, the owner approved by their sha256; a changed file is not the approved one, and a run that fell back to PATH would start a file nobody approved",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path", "runtime": "label", "have": "name", "want": "name", "by": "name", "at": "name"},
+      "message": "{path} is not the file approved for {runtime} (sha256 {have}; approved {want} by {by} at {at})",
+      "next": {"lead": "the note after this says why; find out why the file changed (an update, a replaced file); when it is the file to use, the owner approves it again with qargi provider accept {runtime} --surface local --executable PATH (and --script PATH when a script is pinned), or removes the pin with --clear", "host": "the note after this says why; find out why the file changed (an update, a replaced file); when it is the file to use, the owner approves it again with qargi provider accept {runtime} --surface local --executable PATH (and --script PATH when a script is pinned), or removes the pin with --clear"}
+    },
     "lane-busy": {
       "rule": "A member run that asked for a bounded wait starts only when the lane of its sign-in is free by then",
       "why": "the runs that share a plain sign-in link run one at a time, one holding the lock beside the sign-in for as long as its member runs (an hour for codex); a run started with --wait SECONDS has said how long it will queue (for that lock, and for the lock the refresh of a private sign-in takes before the run is recorded), and when the lane is still held at the bound it refuses before anything is recorded or made, so the lead can start it later or elsewhere without --again",

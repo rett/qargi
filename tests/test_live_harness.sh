@@ -207,6 +207,16 @@ PY
 }
 mkstub
 export PATH=$STUB:$PATH
+# A local run starts what the ladder of lib/runtime_exec.py resolves, which passes over scripts: this stub and the stub of tests/hermetic.sh.
+# The native stop of tests/fakeprov.sh (a copy of false named codex, after HERMETIC/bin) is what it finds instead of a codex of the host; this
+# is checked before anything starts, and the test stops when the ladder would reach outside its directories.
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
+rx=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import runtime_exec as R; print(R.resolve("codex")["program"])' "$SRC/lib" 2>&1)
+case $rx in
+  "$HERMETIC"/*) ok "the ladder of a local run finds the native stop for codex ($rx), never a codex of the host";;
+  *) no "the ladder of a local run would start $rx for codex: stopping before any run"; exit 1;;
+esac
 calls() { [ -f "$STUB/calls.log" ] && jq -c . "$STUB/calls.log" || true; }   # every call of the stub, one JSON argv a line
 value() { sed -n "s/^$1=//p" <<<"$2" | head -1; }                             # the value of a KEY= line
 lists() { # WORK: what qargi local list says of the runs of the harness's state (no run, no residue: empty)
