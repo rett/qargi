@@ -108,6 +108,7 @@ mkproj() { # NAME PROVIDER-JSON EXTRAS-JSON PROFILES-JSON [ACCEPT]: stored answe
       roles:{build:{base:"main",push:{mode:"none"}},review:{base:"main",push:{mode:"none"}}}, profiles:($pr // {}),
       models:({provider:$prov} + (if $ex == null then {} else {extra_runtimes:{local:$ex}} end) + (if $acc == null then {} else {accept_no_barrier:{local:$acc}} end)),
       memory:{},budget_cents:500}' > "$T/c/projects/$1.json"
+  pin_stubs "$TOOL" "$T/c/projects/$1.json"   # the stubs made so far: a script on PATH is passed over by a run, the owner's pin starts it with a native bash
   if [ "$(jq -r .local <<<"$2")" = claude-code ]; then
     "$DA" agent add worker --roles build,write,test --project "$1" >/dev/null 2>&1; "$DA" agent add reviewer --roles review --project "$1" >/dev/null 2>&1
   fi
