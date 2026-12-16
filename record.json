@@ -4,14 +4,19 @@
  "goal": "sync with develop; T4/T5 guard envelope + file tools, T11, T13",
  "plan": "",
  "note": "handoff note: /tmp/qargi-outgoing-handoff-2026-12-15.md",
- "status": "released",
- "lead": null,
- "renewed_at": "2026-12-16T03:39:36Z",
+ "status": "active",
+ "lead": {
+  "id": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-16T04:51:32Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-16T04:51:32Z",
  "finished_at": null,
- "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "updated_by": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
  "record": 2,
- "rev": 19,
- "updated_at": "2026-12-16T04:49:48Z",
+ "rev": 20,
+ "updated_at": "2026-12-16T04:51:32Z",
  "feature": "member-sandbox",
  "project": "qargi"
 }
