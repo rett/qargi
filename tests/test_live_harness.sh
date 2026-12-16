@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The live qualification harness of Codex member skills (tests/live/codex_qualify.sh and .py), proved offline: a stub `codex` first on PATH,
-# a scratch HOME whose members' sign-in is a made-up token (tests/dummy_signin.py), a copy of the tool whose codex definition hides a directory
+# given to the harness with --executable (a copy of the host's python3, a native program a run starts) and --script (the stub), which each
+# attempt's project pins (qargi provider accept codex --surface local --executable --script), a scratch HOME whose members' sign-in is a made-up token (tests/dummy_signin.py), a copy of the tool whose codex definition hides a directory
 # of this test (the stub's sandbox hides it, as the real one hides /dev) in place of /dev, and every root of the harness under this test's
 # directory. No real client, session, sign-in or spend.
 #
@@ -13,9 +14,13 @@
 # subcommand, the configuration a call sets, are taken off and kept in the call log) and `exec`, a member that lists its skills the same way, states
 # the probe before any command with its short path, as listed, reads SKILL.md and ref/part.txt with cat at the absolute path that short path
 # expands to through the roots table (never one it was not shown), computes the
-# digest with a command and reports it, as JSON lines of the shape the evidence rule of lib/providers/codex.json selects. Switches in stub.json
-# beside it: version, describe, hold (exec waits until a file release appears, having written its pid to held), selfupdate (exec changes the
-# stub's own file), rewrite_config (exec changes the run's config.toml, so the twin is not the run's), ignore_sandbox_mode (sandbox runs CMD
+# digest with a command and reports it, as JSON lines of the shape the evidence rule of lib/providers/codex.json selects. A run starts the stub in
+# the member box, which shows the pinned files alone and not their directory, so its switches are written into the stub itself (CONF_JSON),
+# and in a run (QARGI_MEMBER_RUN) it keeps its state in the run's TMP (TMPDIR): calls.log, held and release there, each call also printed on
+# standard error (`stub codex call: ARGV`, the run's transcript.err, which the bundle keeps); outside a run, calls.log beside it. The switches:
+# version, describe, hold (exec waits until a file release appears in the run's TMP, having written held there), selfupdate (the stub's own
+# file changes when it is asked its version after an attempt's capture, so between the readings before and after the run; the box keeps a run
+# from writing it), rewrite_config (exec changes the run's config.toml, so the twin is not the run's), ignore_sandbox_mode (sandbox runs CMD
 # without the read-only policy -c sandbox_mode gives, as a client that does not honour the key would), capture (an attempt's capture, made in
 # the run's clone, lists no skill: absent, or no skill roots table: no_roots; step zero's is unchanged) and checkout_paths: how a checkout skill
 # is listed, resolved (the default: the render path the link resolves to) or link (through the clone's .agents/skills). Which form the real
@@ -43,7 +48,7 @@ cd "$(dirname "$0")/.." || exit 1
 . tests/hermetic.sh
 SRC=$PWD
 T=$(mktemp -d); fail=0
-trap 'kill_bg; [ -z "${STUB:-}" ] || : > "$STUB/release"; rm -rf "$T" "$HERMETIC"' EXIT
+trap 'kill_bg; for r in "$T"/d*/work.*/runtmp/*/; do [ ! -d "$r" ] || : > "${r}release"; done 2>/dev/null; rm -rf "$T" "$HERMETIC"' EXIT
 ok() { echo "ok   $1"; }
 no() { echo "FAIL $1"; fail=1; }
 unset XDG_CACHE_HOME
@@ -61,22 +66,30 @@ mkdir -p "$TOOL/tests/live"
 cp tests/live/codex_qualify.sh tests/live/codex_qualify.py "$TOOL/tests/live/"
 jq --arg h "$HID" '.dispatch.hidden_paths.prefixes = [$h]' "$SRC/lib/providers/codex.json" > "$TOOL/lib/providers/codex.json"
 H=$TOOL/tests/live/codex_qualify.sh
-QA() { env QARGI_LIVE=1 bash "$1" "${@:2}"; }   # the harness of the tool copy $1, opted in
+QA() { env QARGI_LIVE=1 bash "$1" "${@:2}" --executable "$PY" --script "$STUB/codex"; }   # the harness of the tool copy $1, opted in, with the stub
+QR() { env QARGI_LIVE=1 bash "$1" "${@:2}"; }                                                  # the same, for --recover (which takes no client)
 
 # the stub client
 STUB=$T/stub
 mkdir -p "$STUB"
-mkstub() { # [JSON of switches]: the stub, fresh, with its switches and an empty call log
-  cat > "$STUB/codex" <<'PY'
-#!/usr/bin/env python3
+mkstub() { # [JSON of switches]: the stub, fresh, with its switches written into it and an empty call log
+  local more=${1:-} conf
+  [ -n "$more" ] || more='{}'
+  conf=$(jq -nc --arg h "$HID" --argjson more "$more" '{hidden: $h} + $more')
+  { printf '#!/usr/bin/env python3\n'
+    python3 -I -c 'import sys; print("CONF_JSON = %r" % sys.argv[1])' "$conf"
+    cat <<'PY'
 """A stub of the codex client for tests/test_live_harness.sh: never a model, a network or a sign-in."""
 import hashlib, json, os, re, shlex, subprocess, sys, time
+CONF = json.loads(CONF_JSON)
 HERE = os.path.dirname(os.path.realpath(__file__))
-with open(os.path.join(HERE, "stub.json")) as f:
-    CONF = json.load(f)
+IN_RUN = bool(os.environ.get("QARGI_MEMBER_RUN"))      # started by a member run, in the box: the directory beside it is hidden there
+STATE = os.environ["TMPDIR"] if IN_RUN else HERE        # the run's TMP, which the box shows (read and write)
 argv = sys.argv[1:]
-with open(os.path.join(HERE, "calls.log"), "a") as f:
+with open(os.path.join(STATE, "calls.log"), "a") as f:
     f.write(json.dumps(argv) + "\n")
+if IN_RUN:
+    print("stub codex call: " + json.dumps(argv), file=sys.stderr, flush=True)
 config = []
 while argv[:1] == ["-c"] and len(argv) > 1:      # -c KEY=VALUE before the subcommand: the configuration of the call
     config.append(argv[1])
@@ -107,6 +120,11 @@ def skills(home, cwd):
     return roots, found
 
 if argv[:1] == ["--version"]:
+    # selfupdate: the first reading after an attempt's capture finds the file changed (an update beside the run), once
+    if CONF.get("selfupdate") and not IN_RUN and os.path.exists(os.path.join(HERE, "captured")):
+        os.unlink(os.path.join(HERE, "captured"))
+        with open(os.path.realpath(__file__), "a") as f:
+            f.write("# updated beside the run\n")
     print(CONF.get("version", "codex-cli 0.177.4"))
     sys.exit(0)
 if argv[:2] == ["features", "list"]:
@@ -120,6 +138,8 @@ if argv[:2] == ["debug", "prompt-input"]:
     # capture: an attempt's capture (its twin runs in the run's clone; step zero's runs in its checkout) lists no skill (absent) or no
     # skill roots table (no_roots), so that the harness sees a capture that rules out a pass
     capture = CONF.get("capture") if os.path.basename(os.getcwd()) == "clone" else None
+    if os.path.basename(os.getcwd()) == "clone" and not IN_RUN:
+        open(os.path.join(HERE, "captured"), "w").close()
     if found and capture != "absent":
         table = "" if capture == "no_roots" else "### Skill roots\n" + "".join("- `%s` = `%s`\n" % r for r in roots)
         text = ("<skills_instructions>\n## Skills\nEach entry includes a name and a short path that can be expanded into an absolute path using the "
@@ -146,14 +166,11 @@ clone = argv[argv.index("-C") + 1]
 final = argv[argv.index("-o") + 1]
 prompt = sys.stdin.read()
 if CONF.get("hold"):
-    with open(os.path.join(HERE, "held"), "w") as f:
+    with open(os.path.join(STATE, "held"), "w") as f:
         f.write(str(os.getpid()))
     deadline = time.monotonic() + 120
-    while not os.path.exists(os.path.join(HERE, "release")) and time.monotonic() < deadline:
+    while not os.path.exists(os.path.join(STATE, "release")) and time.monotonic() < deadline:
         time.sleep(0.05)
-if CONF.get("selfupdate"):
-    with open(os.path.realpath(__file__), "a") as f:
-        f.write("# updated during the run\n")
 if CONF.get("rewrite_config"):
     with open(os.path.join(os.environ["CODEX_HOME"], "config.toml"), "a") as f:
         f.write("# changed during the run\n")
@@ -199,11 +216,9 @@ with open(final, "w") as f:
     f.write(report)
 emit({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}})
 PY
+  } > "$STUB/codex"
   chmod 755 "$STUB/codex"
-  local more=${1:-}
-  [ -n "$more" ] || more='{}'
-  jq -n --arg h "$HID" --argjson more "$more" '{hidden: $h} + $more' > "$STUB/stub.json"
-  rm -f "$STUB/calls.log" "$STUB/held" "$STUB/release"
+  rm -f "$STUB/calls.log" "$STUB/captured"
 }
 mkstub
 export PATH=$STUB:$PATH
@@ -217,7 +232,41 @@ case $rx in
   "$HERMETIC"/*) ok "the ladder of a local run finds the native stop for codex ($rx), never a codex of the host";;
   *) no "the ladder of a local run would start $rx for codex: stopping before any run"; exit 1;;
 esac
-calls() { [ -f "$STUB/calls.log" ] && jq -c . "$STUB/calls.log" || true; }   # every call of the stub, one JSON argv a line
+# the stub runs as a script of a native program: a copy of the host's python3 (tests/fakeprov.sh), given to the harness with --executable
+PY=$STUB/python3
+native_copy "$PY" python3 || { no "(setup) a copy of python3"; exit 1; }
+PY=$(realpath "$PY")
+# without --executable the harness qualifies the program the ladder finds on PATH, as a run with no pin starts it: through a plain launcher, the
+# native program it starts (its words not carried), whose sha256 is what the reading, and the record's executable_sha256, hold. Only a copy of
+# the host's true (named codex) is asked its version here
+LD=$T/ladder
+mkdir -p "$LD/bin" "$LD/real"
+cp "$(readlink -f "$(type -P true)")" "$LD/real/codex"
+printf '#!/bin/sh\n# a plain launcher\nexec %s/real/codex --launcher-word "$@"\n' "$LD" > "$LD/bin/codex"
+chmod 755 "$LD/bin/codex"
+got=$(PATH=$LD/bin:$PATH python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import codex_qualify as q
+c = q.resolve("codex")
+r = q.reading({"version_argv": ["--version"]}, c)
+print(json.dumps({"client": c, "reading": r}))' "$TOOL/tests/live" 2>&1)
+jq -e --arg p "$LD/real/codex" --arg h "$(sha256sum "$LD/real/codex" | cut -d' ' -f1)" '.client.program == $p and .client.prefix == []
+    and .client.source == "launcher" and (.client.notes | length) == 1 and (.client.notes[0] | contains("--launcher-word"))
+    and .reading.path == $p and .reading.sha256 == $h and (.reading | has("script") | not)' <<<"$got" >/dev/null \
+  && ok "without --executable the client is the native program the ladder reaches through a plain launcher, and its sha256 is the reading's" \
+  || no "the ladder's client: $got"
+got=$(PATH=$LD/bin:$PATH python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import codex_qualify as q
+for exe, script in ((sys.argv[2], None), (sys.argv[3], sys.argv[2]), (sys.argv[2], "relative/codex")):
+    try:
+        q.resolve("codex", exe, script)
+        print("taken")
+    except q.Stop as e:
+        print(e.code, str(e).split(" is ")[0])' "$TOOL/tests/live" "$STUB/codex" "$PY" 2>&1)
+[ "$got" = "$(printf '2 refused: --executable %s\ntaken\n2 refused: --script "relative/codex"' "$STUB/codex")" ] \
+  && ok "--executable must be a native program and --script an absolute path of a file (exit 2)" || no "--executable checks: $got"
+calls() { [ -f "$STUB/calls.log" ] && jq -c . "$STUB/calls.log" || true; }   # every call of the stub outside a run, one JSON argv a line
+sessions() { # OUT: each call of the stub in a member run the bundle keeps (transcript.err), one JSON argv a line
+  cat "$1"/bundle/*/*/transcript.err 2>/dev/null | sed -n 's/^stub codex call: //p' | jq -c . || true
+}
+runners() { jq -s '[.[] | select(.kind == "runner")] | length' "$1/journal.jsonl" 2>/dev/null || echo none; }   # WORK: the runs started
 value() { sed -n "s/^$1=//p" <<<"$2" | head -1; }                             # the value of a KEY= line
 lists() { # WORK: what qargi local list says of the runs of the harness's state (no run, no residue: empty)
   env QARGI_CONF="$T/emptyconf" QARGI_STATE="$1/state" "$TOOL/bin/qargi" local list --json | jq -c '.runs'
@@ -296,7 +345,7 @@ for form in resolved link; do
       and .sandbox == {home_file_readable: true, hidden_file_readable: false, mode: "read-only", write_refused: true}' "$sz" >/dev/null \
     && jq -s -e 'map(select(.[2] == "sandbox")) | length == 2 and all(.[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"])
         and any(.[6] | contains("write refused"))' "$STUB/calls.log" >/dev/null \
-    && grep -q 'secret-scan pass tree' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$WORK/step-zero" ]; } \
+    && grep -q 'secret-scan pass tree' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ "$(runners "$WORK")" = 0 ] && [ ! -e "$WORK/step-zero" ]; } \
     && ok "step zero ($form): features, the catalog of a home and of a checkout (roots table, the checkout's root a $form path), no recursion; the sandbox hides SHM and refuses a new file; no session" \
     || no "step zero ($form): rc=$rc $out $(cat "$sz" 2>/dev/null)"
 done
@@ -307,7 +356,7 @@ mkstub '{"ignore_sandbox_mode": true}'
 out=$(QA "$H" --arm all --disk "$T/d11" --shm "$HID" 2>&1); rc=$?
 OUT=$(ls -d "$T"/d11/result.* 2>/dev/null | head -1); WORK=$(value WORK "$out")
 { [ "$rc" = 3 ] && grep -q 'stop: codex sandbox with -c sandbox_mode="read-only" let a command make a file in its working directory' <<<"$out" \
-  && grep -q '"write_refused": false' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ "$(ls "$OUT")" = verdict.json ] \
+  && grep -q '"write_refused": false' <<<"$out" && ! grep -q '"exec"' "$STUB/calls.log" && [ "$(runners "$WORK")" = 0 ] && [ "$(ls "$OUT")" = verdict.json ] \
   && jq -e '.verdict == "stopped" and (.reason | contains("policy given did not take effect"))' "$OUT/verdict.json" >/dev/null \
   && [ "$(ls "$WORK")" = "$(printf 'journal.jsonl\nstate')" ] && [ -z "$(ls "$HID")" ]; } \
   && ok "a sandbox that ignores -c sandbox_mode: stopped at step zero (exit 3), no session, the result only the verdict stopped" \
@@ -343,7 +392,8 @@ check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
     and .features == {omit_skill_descriptions: true, compress_skill_paths: false}' "$B/A/1/catalog.json" \
   && jq -e --slurpfile e "$B/C/1/expected.json" '.aliases == {r0: $e[0].delivered_root}' "$B/C/1/catalog.json" \
   && jq -e '.entry == "absent"' "$B/B/1/catalog.json" \
-  && jq -e --arg s "$(realpath "$STUB/codex")" '.before == .after and .before.path == $s and .before.version == "codex-cli 0.177.4"' "$B/A/1/client.json" \
+  && jq -e --arg p "$PY" --arg s "$(realpath "$STUB/codex")" '.before == .after and .before.path == $p and .before.script.path == $s
+       and .before.version == "codex-cli 0.177.4"' "$B/A/1/client.json" \
   && jq -e '.schema == 2 and .delivery == "managed" and (.delivered_root | endswith("/home/.codex/skills")) and .link == null' "$B/A/1/expected.json" \
   && jq -e '.delivery == "checkout-link" and .link == ".agents/skills" and (.l1 | test("^qprobe-[a-z2-7]{24}$")) and (.nonce | startswith("qargi-test-nonce-c1-"))' "$B/C/1/expected.json" \
   && jq -e '.links == [{path: ".agents/skills", target: .links[0].target}] and (.files | map(.path)) == ["README.md", "src/main.c"]' "$B/C/1/clone-inventory.json" \
@@ -399,10 +449,15 @@ shm=$(jq -r 'select(.kind == "roots") | .shm' "$WORK/journal.jsonl")
   || no "random parts: token '$tok' $(grep -n 'plan token' "$OUT/harness/log.txt") $WORK $OUT $shm"
 { [ -f "$B/bundle.json" ] && [ -z "$(find "$OUT" \( -name auth.json -o -name config.toml -o -type l \) -print)" ] && ! grep -rqF "$TOKEN" "$OUT" \
   && ! grep -rqF 'dummy-refresh-token' "$OUT"; } && ok "no sign-in, no run home file and no link in the result" || no "the result holds a sign-in or a run home file"
-{ [ "$(grep -c '^\["exec"' "$STUB/calls.log")" = 3 ] && ! grep -q 'update' "$STUB/calls.log" \
-  && [ "$(grep '^\["exec"' "$STUB/calls.log" | jq -c '.[-2:]' | sort -u)" = '["--sandbox","read-only"]' ] \
-  && ! grep -qE 'omit_skill_descriptions|compress_skill_paths' "$STUB/calls.log"; } \
-  && ok "three member sessions, each read-only; never codex update; neither key in any argv" || no "calls: $(calls)"
+{ [ "$(sessions "$OUT" | grep -c '^\["exec"')" = 3 ] && [ "$(runners "$WORK")" = 3 ] && ! grep -q 'update' "$STUB/calls.log" \
+  && ! sessions "$OUT" | grep -q 'update' && [ "$(sessions "$OUT" | grep '^\["exec"' | jq -c '.[-2:]' | sort -u)" = '["--sandbox","read-only"]' ] \
+  && ! { calls; sessions "$OUT"; } | grep -qE 'omit_skill_descriptions|compress_skill_paths'; } \
+  && ok "three member sessions, each read-only; never codex update; neither key in any argv" || no "calls: $(calls) sessions: $(sessions "$OUT")"
+{ jq -e --arg h "$(sha256sum "$PY" | cut -d' ' -f1)" --arg s "$(sha256sum "$STUB/codex" | cut -d' ' -f1)" \
+    '.client.executable_sha256 == $h and .client.script_sha256 == $s and (.client | has("sha256") | not)' "$OUT/record.json" \
+  && grep -q "^  client: $PY $STUB/codex (codex-cli 0.177.4), executable sha256 " <<<"$out"; } >/dev/null \
+  && ok "the record holds the native program's sha256 as executable_sha256 (and the script's), the plan names both" \
+  || no "record client: $(jq -c .client "$OUT/record.json" 2>&1) $(grep '^  client:' <<<"$out")"
 pbad=''
 jq -s -e 'map(select(.[0] == "sandbox" or .[2] == "sandbox")) | length == 5 and all(.[0:4] == ["-c", "sandbox_mode=\"read-only\"", "sandbox", "--"])' \
   "$STUB/calls.log" >/dev/null || pbad=1
@@ -450,7 +505,7 @@ OUT=$(value OUT "$out")
 mkstub '{"selfupdate": true}'
 out=$(QA "$H" --arm B --disk "$T/d4" --shm "$HID" 2>&1); rc=$?
 OUT=$(value OUT "$out")
-{ [ "$rc" = 1 ] && jq -e '.verdict == "void" and (.reasons[0] | contains("changed across the run")) and .client.before.sha256 != .client.after.sha256' \
+{ [ "$rc" = 1 ] && jq -e '.verdict == "void" and (.reasons[0] | contains("changed across the run")) and .client.before.script.sha256 != .client.after.script.sha256' \
     "$OUT/bundle/B/1/verdict.json" >/dev/null; } && ok "a client changed during the run voids the attempt (exit 1)" || no "selfupdate: rc=$rc $out"
 
 # --- a twin whose config.toml is not the run's: its capture is not of the run, so the bundle holds no catalog.json and the bundle alone judges
@@ -477,7 +532,7 @@ for case in 'A|no_roots|the capture lists the probe at r0/qprobe-[a-z2-7]*/SKILL
   mkstub "{\"capture\": \"$capture\"}"
   out=$(QA "$H" --arm "$arm" --disk "$T/d12$arm" --shm "$HID" 2>&1); rc=$?
   OUT=$(value OUT "$out"); WORK=$(value WORK "$out")
-  { [ "$rc" = 1 ] && ! grep -q '"exec"' "$STUB/calls.log" && [ ! -e "$OUT/bundle" ] && [ ! -e "$OUT/harness/$arm/2" ] \
+  { [ "$rc" = 1 ] && [ "$(runners "$WORK")" = 0 ] && [ ! -e "$OUT/bundle" ] && [ ! -e "$OUT/harness/$arm/2" ] \
     && grep -qE "^$arm/1: void, no session: $why: no session was started$" <<<"$out" \
     && grep -qE "^stopped: $arm/1: the offline capture rules out a pass \($why\), so no session was started: it goes to the owner$" <<<"$out" \
     && [ -f "$OUT/harness/$arm/1/catalog.json" ] && [ -f "$OUT/harness/$arm/1/prompt-input.txt" ] \
@@ -487,7 +542,7 @@ for case in 'A|no_roots|the capture lists the probe at r0/qprobe-[a-z2-7]*/SKILL
         and (.stopped | contains("no session was started"))' "$OUT/record.json" >/dev/null \
     && [ "$(lists "$WORK")" = '[]' ] && [ -z "$(ls "$HID")" ] && [ "$(ls "$WORK")" = "$(printf 'journal.jsonl\nstate')" ]; } \
     && ok "a capture that rules out a pass ($arm, $capture): void with no session (no exec), the run cleaned, capture and verdict kept, the record holds it, stopped (exit 1)" \
-    || no "no session ($arm, $capture): rc=$rc $out $(calls | grep -c exec) $(cat "$OUT/record.json" 2>&1)"
+    || no "no session ($arm, $capture): rc=$rc $out runners $(runners "$WORK") $(cat "$OUT/record.json" 2>&1)"
 done
 
 # the rule itself, for each capture: only a capture that lists l1 at a locator that expands to a delivered copy (or at an absolute path, which
@@ -530,12 +585,12 @@ mkstub
 out=$(QA "$NC/tests/live/codex_qualify.sh" --arm all --disk "$T/d7" --shm "$HID" 2>&1); rc=$?
 OUT=$(value OUT "$out"); WORK=$(ls -d "$T"/d7/work.* 2>/dev/null | head -1)
 RUN=$(jq -r 'select(.kind == "run") | .run' "$WORK/journal.jsonl" 2>/dev/null)
-{ [ "$rc" = 1 ] && [ "$(grep -c '^\["exec"' "$STUB/calls.log")" = 1 ] && [ -d "$OUT/bundle/A/1" ] && [ ! -e "$OUT/bundle/C" ] && [ ! -e "$OUT/bundle/B" ] \
+{ [ "$rc" = 1 ] && [ "$(sessions "$OUT" | grep -c '^\["exec"')" = 1 ] && [ "$(runners "$WORK")" = 1 ] && [ -d "$OUT/bundle/A/1" ] && [ ! -e "$OUT/bundle/C" ] && [ ! -e "$OUT/bundle/B" ] \
   && grep -qF "stopped: A/1: the run $RUN could not be cleaned" <<<"$out" && grep -qF "left: $RUN; remove it with:" <<<"$out" \
   && jq -e --arg r "$RUN" '.stopped | contains("the run " + $r + " could not be cleaned")' "$OUT/record.json" >/dev/null; } \
   && ok "a run that cannot be cleaned: the qualification stops after A/1 (no C, no B, no sweep), exit 1, the run named" \
-  || no "clean fails: rc=$rc $out $(calls)"
-out=$(QA "$H" --recover "$WORK" 2>&1); rc=$?
+  || no "clean fails: rc=$rc $out $(sessions "$OUT")"
+out=$(QR "$H" --recover "$WORK" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$RUN" ] && [ "$(lists "$WORK")" = '[]' ] && [ -z "$(ls "$HID")" ] && [ -f "$OUT/record.json" ]; } \
   && ok "--recover with a tool that cleans: the run removed, SHM gone, the scanned result kept" || no "recover after a failed clean: rc=$rc $out"
 rm -rf "$NC"
@@ -558,17 +613,29 @@ jq -e --arg w "$SW/work" '.hits == [$w + "/x/note.txt"] and .opened == [$w + "/x
 
 # --- killed during a run: the member and the runner live on; --recover stops them, cleans the run and voids the unscanned result
 mkstub '{"hold": true}'
-spawn_bg env QARGI_LIVE=1 bash "$H" --arm A --disk "$T/d6" --shm "$HID" > "$T/killed.out" 2>&1
+spawn_bg env QARGI_LIVE=1 bash "$H" --arm A --disk "$T/d6" --shm "$HID" --executable "$PY" --script "$STUB/codex" > "$T/killed.out" 2>&1
 HPID=$SPAWNED_PID
 end=$((SECONDS + 120))
-until [ -s "$STUB/held" ] || [ "$SECONDS" -ge "$end" ] || ! kill -0 "$HPID" 2>/dev/null; do sleep 0.1; done
-SPID=$(cat "$STUB/held" 2>/dev/null)
+held() { compgen -G "$T/d6/work.*/runtmp/*/held" >/dev/null; }
+until held || [ "$SECONDS" -ge "$end" ] || ! kill -0 "$HPID" 2>/dev/null; do sleep 0.1; done
+# the member's process id on the host (in the box it has its own): the stub's process, the program with the stub and exec as its first arguments
+SPID=$(held && python3 -I -c 'import os, sys
+want = [sys.argv[1].encode(), b"exec"]
+for p in sorted(os.listdir("/proc")):
+    try:
+        with open("/proc/%s/cmdline" % p, "rb") as f:
+            argv = f.read().split(b"\0")
+    except OSError:
+        continue
+    if p.isdigit() and argv[1:3] == want:
+        print(p)
+        break' "$STUB/codex")
 kill -KILL "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
 WORK=$(ls -d "$T"/d6/work.* 2>/dev/null | head -1)
 RUN=$(jq -r 'select(.kind == "run") | .run' "$WORK/journal.jsonl" 2>/dev/null)
 { [ -n "$SPID" ] && kill -0 "$SPID" 2>/dev/null && [ -d "$RUN" ] && [ -n "$(env QARGI_CONF="$T/emptyconf" QARGI_STATE="$WORK/state" "$TOOL/bin/qargi" local list --json | jq -r '.runs[].run')" ]; } \
   && ok "killed during the run: its member is alive and qargi local list names the run" || no "kill: held=$SPID run=$RUN $(cat "$T/killed.out")"
-out=$(QA "$H" --recover --disk "$T/d6" 2>&1); rc=$?
+out=$(QR "$H" --recover --disk "$T/d6" 2>&1); rc=$?
 end=$((SECONDS + 30))
 while [ -n "$SPID" ] && kill -0 "$SPID" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done
 OUT=$(ls -d "$T"/d6/result.* 2>/dev/null | head -1)
@@ -577,7 +644,7 @@ OUT=$(ls -d "$T"/d6/result.* 2>/dev/null | head -1)
   && jq -e '.verdict == "interrupted"' "$OUT/verdict.json" >/dev/null && grep -q '^cleaned: no run and no residue is left' <<<"$out"; } \
   && ok "--recover: the member stopped, the run cleaned, qargi local list names no run and no residue, SHM gone, the result voided" \
   || no "recover: rc=$rc $out; member alive: $(kill -0 "$SPID" 2>/dev/null && echo yes); list: $(lists "$WORK"); $(ls "$HID" "$OUT" 2>&1)"
-out=$(QA "$H" --recover --disk "$T/d6" 2>&1); rc=$?
+out=$(QR "$H" --recover --disk "$T/d6" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q 'closed, nothing to recover' <<<"$out"; } && ok "--recover again: nothing to do" || no "recover twice: rc=$rc $out"
 
 # --- --recover removes nothing a journal names unless the harness made it: WORK itself, OUT a result.* beside it, SHM a qargi-qualify.* under a
@@ -597,7 +664,7 @@ for case in "out|$V" "out|$T/d8/result.link" "shm|$V" "shm|$HID/victim" "shm|$T/
   jq -nc --arg w "$w" --arg o "$o" --arg s "$s" '{kind: "roots", work: $w, out: $o, shm: $s}' > "$W/journal.jsonl"
   [ "$k" != twice ] || jq -nc --arg w "$W" --arg o "$V" --arg s "$V" '{kind: "roots", work: $w, out: $o, shm: $s}' >> "$W/journal.jsonl"
   jq -nc --arg r "$r" '{kind: "run", run: $r}' >> "$W/journal.jsonl"
-  out=$(QA "$H" --recover "$W" 2>&1); rc=$?
+  out=$(QR "$H" --recover "$W" 2>&1); rc=$?
   { [ "$rc" = 1 ] && grep -q '; nothing done$' <<<"$out" && [ -f "$V/file" ] && [ -f "$HID/victim/file" ] && [ -d "$W/scratch" ] && [ -L "$T/d8/result.link" ] \
     && [ "$(wc -l < "$W/journal.jsonl")" -le 3 ]; } || { rbad=1; no "recover with a journal whose $k is $v: rc=$rc $out"; }
 done

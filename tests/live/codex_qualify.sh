@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # LIVE qualification of Codex member skills, opt-in, NOT part of tests/run.sh (tests/test_live_harness.sh proves it with a stub client).
 #
-#   QARGI_LIVE=1 tests/live/codex_qualify.sh --arm A|B|C|all [--disk DIR] [--shm DIR] [--plan]
-#   QARGI_LIVE=1 tests/live/codex_qualify.sh --step-zero [--disk DIR] [--shm DIR]
+#   QARGI_LIVE=1 tests/live/codex_qualify.sh --arm A|B|C|all [--disk DIR] [--shm DIR] [--executable PATH [--script PATH]] [--plan]
+#   QARGI_LIVE=1 tests/live/codex_qualify.sh --step-zero [--disk DIR] [--shm DIR] [--executable PATH [--script PATH]]
 #   QARGI_LIVE=1 tests/live/codex_qualify.sh --recover [WORK_ROOT] [--disk DIR]
 #
 # What it does (tests/live/codex_qualify.py holds the code and says each step in full):
 #   - refuses before anything starts (exit 2) when the run configuration or the argv of the codex definition (lib/providers/codex.json) holds
-#     omit_skill_descriptions or compress_skill_paths, or when the client that dispatch resolves (`codex` on PATH, asked with version_argv)
-#     is not the pin, dispatch.qualify.client_version; it never runs `codex update`;
+#     omit_skill_descriptions or compress_skill_paths, or when the client is not the pin, dispatch.qualify.client_version (asked with
+#     version_argv); the client is the native program the ladder of lib/runtime_exec.py finds for `codex` on PATH (through a plain launcher:
+#     its target), or the one --executable names with the script --script names; each attempt's project pins it, so its runs start exactly
+#     it, and the record keeps its sha256 as executable_sha256; it never runs `codex update`;
 #   - step zero, offline (no model, no sign-in): `codex features list`, `codex debug prompt-input` and `codex sandbox` on a scratch home
 #     with probe skills; it stops (exit 3) when the prompt input no longer lists the catalog;
 #   - prints the plan (the pin, the model, the timeout, the number of member runs, the cleanup) and runs the arms: A managed delivery, C a
