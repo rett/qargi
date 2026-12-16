@@ -37,6 +37,7 @@ def dumps(request):
 
 class RunOptions(unittest.TestCase):
     setUp = C.PreparedRequests.setUp
+    pin = C.PreparedRequests.pin
     git = C.PreparedRequests.git
     save_answers = C.PreparedRequests.save_answers
     install = C.PreparedRequests.install

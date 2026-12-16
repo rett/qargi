@@ -19,10 +19,13 @@
 #       the owner's pin models.runtime_exec.local.RUNTIME in the project answers file ANSWERS, written as the fixture of a scratch
 #       project (by fixture), with the sha256 of PROGRAM and of SCRIPT as they are now: a run of RUNTIME starts PROGRAM SCRIPT ARGS...
 #       and never looks on PATH. unpin_program ANSWERS RUNTIME removes it.
-#   host_clients_unreachable
-#       run when sourced: the stubs of tests/hermetic.sh (ant, claude, codex) are scripts, which the ladder of a local run passes over,
-#       so a host client further down PATH (a plain launcher of the real codex) would be what a run starts. A native copy of false of each
-#       name, in a directory right after HERMETIC/bin, is what the ladder finds instead: it exits 1 and starts nothing.
+#   pin_stubs TOOL ANSWERS [NAME...]
+#       the stub of a fake command runtime (TOOL/stubs/NAME) is a script, which the ladder of a local run passes over: each NAME (every stub
+#       of TOOL/stubs when none is given) is pinned in the project answers file ANSWERS (pin_program) to TOOL/native/bash, a native copy of
+#       bash made once, with its stub as the pinned script. A run of NAME in that project starts bash STUB ARGS... and never looks on PATH;
+#       pin again after a stub is changed (a changed stub is drift).
+#   The host's clients are out of reach without anything here: tests/hermetic.sh puts a native stop of each runtime's client first on PATH,
+#   which the ladder of a local run finds before a host client further down PATH (a plain launcher of the real codex).
 
 # Stand-in for the process-box launcher. Record the public prefix, the command
 # and its argv (never the environment). A marker beside it can suppress the probe
@@ -131,23 +134,15 @@ pin_program() { # ANSWERS RUNTIME PROGRAM [SCRIPT]: the owner's pin of RUNTIME, 
   jq --arg r "$2" --argjson rec "$rec" '.models.runtime_exec.local[$r] = $rec' "$1" > "$1.pin" && mv "$1.pin" "$1"
 }
 
+pin_stubs() { # TOOL ANSWERS [NAME...]: the fake command runtimes of TOOL/stubs pinned in ANSWERS to a native bash and their stubs
+  local tool=$1 answers=$2 n
+  shift 2
+  [ $# -gt 0 ] || { for n in "$tool"/stubs/*; do [ -f "$n" ] && set -- "$@" "${n##*/}"; done; }
+  [ -x "$tool/native/bash" ] || native_copy "$tool/native/bash" || return 1
+  for n; do pin_program "$answers" "$n" "$tool/native/bash" "$tool/stubs/$n" || return 1; done
+}
+
 unpin_program() { # ANSWERS RUNTIME
   jq --arg r "$2" 'del(.models.runtime_exec.local[$r]) | if .models.runtime_exec.local == {} then del(.models.runtime_exec) else . end' "$1" > "$1.pin" \
     && mv "$1.pin" "$1"
 }
-
-host_clients_unreachable() {
-  local d t
-  { [ -n "${HERMETIC:-}" ] && [ -d "$HERMETIC/bin" ]; } || return 0
-  d=$HERMETIC/native-stop
-  mkdir -p "$d" || return 1
-  for t in ant claude codex; do
-    [ -x "$d/$t" ] || cp "$(readlink -f "$(type -P false)")" "$d/$t" || return 1
-  done
-  case ":$PATH:" in
-    *":$d:"*) ;;
-    *":$HERMETIC/bin:"*) PATH=${PATH/"$HERMETIC/bin:"/"$HERMETIC/bin:$d:"}; export PATH;;
-    *) PATH=$d:$PATH; export PATH;;
-  esac
-}
-host_clients_unreachable

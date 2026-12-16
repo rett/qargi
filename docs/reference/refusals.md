@@ -20,7 +20,8 @@ lines only; in `detail` it is a digest of 12 hex digits. A list prints three ite
 its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field
 after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not
 apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that
-could not be asked (the class `marshal-remote`) and for a push request whose remote the relay could not ask (the class `seat-push`),
+could not be asked (the class `marshal-remote`), for a push request whose remote the relay could not ask (the class `seat-push`)
+and for a local run that finds no native program to start for a runtime's command (the class `runtime-lookup`),
 77 for a refusal of the lead seat. `notice`
 prints `qargi: note [code] ...` and a `next:` line, with no contract line, and exits 0: the verb did its work and names a rule that
 will apply later.
@@ -214,7 +215,7 @@ compares them with that page.
 | [`research-budget`](#research-budget) | research | 1 | live | A research operation stays within its budget of requests, bytes and time |
 | [`research-entry-mismatch`](#research-entry-mismatch) | research | 1 | live | A research report, or the registry entry a draft was written for, describes the entry being imported |
 | [`research-source-unreachable`](#research-source-unreachable) | research | 1 | live | A source that does not answer leaves its sections unknown, never filled in |
-| [`runtime-program-unresolved`](#runtime-program-unresolved) | runtime-lookup | 1 | live | A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned |
+| [`runtime-program-unresolved`](#runtime-program-unresolved) | runtime-lookup | 3 | live | A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned |
 | [`seated-project`](#seated-project) | seat-door | 1 | planned | A marshal claim, take or release is not run on a seated project (R27) |
 | [`assignment-invalid`](#assignment-invalid) | seat-door | 1 | planned | An assignment is well formed and names nothing reserved or unsafe (R4, R5, R18, R19, R28, R89) |
 | [`transfer-open`](#transfer-open) | seat-door | 1 | planned | A new assignment waits while a transfer is open (R43) |
@@ -1908,7 +1909,7 @@ compares them with that page.
 
 - Rule: A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned.
 - Why: a script or a wrapper in front of a runtime can start anything, and what it starts is neither hashed nor the one file bound into the member sandbox; a plain launcher that only executes one absolute program is read and never run, and its target is what runs.
-- Exit 1, live.
+- Exit 3, live.
 - Fields: `verb` (verb), `exe` (name), `runtime` (label), `passed` (path-list).
 - Message: `{verb}: no native program for '{exe}' of runtime {runtime}; passed over: {passed}. A run starts a native program, the target of a plain launcher (exec /ABS ... "$@") or the program the owner named`
 - Next, for a lead: the notes after this say why each entry was passed over; put the native program, or a plain launcher of it, named {exe} first on PATH, or ask the owner to pin the program for the project with qargi provider accept {runtime} --surface local --executable PATH (with --script PATH for a script run by a native interpreter)

@@ -198,6 +198,14 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual([c for c, e in codes.items() if e["class"] == "seat-push"], ["push-remote-unreachable"])
         self.assertEqual(R.CLASS_EXITS["seat-push"], 3)
 
+    def test_runtime_lookup_exits_3(self):
+        codes = real()["codes"]
+        self.assertEqual(R.CLASS_EXITS["runtime-lookup"], 3)
+        self.assertEqual({c: e["exit"] for c, e in codes.items() if e["class"] == "runtime-lookup"}, {"runtime-program-unresolved": 3},
+                         "a local run with no native program for the runtime's command exits 3, as lib/runtime_exec.py raises it")
+        self.assertEqual(codes["runtime-program-drift"]["exit"], 1, "a pinned file that drifted stays a refusal of state, exit 1")
+        self.assertNotEqual(R.check_catalogue(demo(**{"class": "runtime-lookup", "exit": 1})), [], "a runtime-lookup code that exits 1 is a problem")
+
     def test_push_refused_distinguishes_relay_and_intake_codes(self):
         cat = real()
         push = cat["codes"]["push-refused"]

@@ -69,8 +69,9 @@ mkskill() { # NAME COMPATIBLE PROJECT: a sealed skill pack linked to the project
   "$DA" skill link "$1" --scope project --project "$3" >/dev/null
 }
 
-# a stand-in for the command of fakecli; nothing here runs it
-printf '#!/bin/sh\necho "fakecli-bin is not run by this test"\n' > "$T/bin/fakecli-bin"; chmod 755 "$T/bin/fakecli-bin"; export PATH=$T/bin:$PATH
+# a stand-in for the command of fakecli; nothing here runs it. A run (its dry run too) resolves a native program only (lib/runtime_exec.py),
+# and passes over a script: the stand-in is a copy of the host's false, which exits 1 if anything ever starts it
+cp "$(readlink -f "$(type -P false)")" "$T/bin/fakecli-bin"; chmod 755 "$T/bin/fakecli-bin"; export PATH=$T/bin:$PATH
 
 # --- a name that the shipped runtimes have is refused at the plan, and a library name cannot be taken twice ----------------------------
 CL=$T/clash; mkdir -p "$CL"

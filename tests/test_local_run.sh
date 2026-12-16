@@ -1466,10 +1466,10 @@ U='{"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}';
 [ "$got" = "[{\"compress_skill_paths\": true, \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": true, \"omit_skill_descriptions\": \"unparsed\"}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": false}, {\"compress_skill_paths\": false, \"omit_skill_descriptions\": true}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": \"unparsed\"}, {\"compress_skill_paths\": \"unparsed\", \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": \"unparsed\", \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": \"unparsed\"}, $N, $U, $U, $U, $U]" ] \
   && ok "catalog_settings: a -c features table gives what it names (what the file set and it leaves out is unparsed), and a profile's feature, or a selected profile, is unparsed" || no "catalog_settings edges: $got"
 rm -f "$T/bin/codex"
-# without the fake, the first codex on PATH is the stub of tests/hermetic.sh: a real codex installed on the machine never runs in a test
+# without the fake, the first codex on PATH is the native stop of tests/hermetic.sh: a real codex installed on the machine never runs in a test
 out=$(codex exec 2>&1); rc=$?
-{ [ "$(command -v codex)" = "$HERMETIC/bin/codex" ] && [ "$rc" = 127 ] && grep -q 'the real codex is not available' <<<"$out"; } \
-  && ok "with no fake, codex is the hermetic stub, which fails" || no "codex stub: $(command -v codex) rc=$rc $out"
+{ [ "$(command -v codex)" = "$HERMETIC/stop/codex" ] && [ "$rc" = 127 ] && grep -q 'the real codex is not available' <<<"$out"; } \
+  && ok "with no fake, codex is the hermetic native stop, which fails" || no "codex stop: $(command -v codex) rc=$rc $out"
 setprov fakecmd
 
 fi
@@ -1885,8 +1885,9 @@ import json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[2], "tool", "lib"))
 import local_run as L
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
-from attempt_fixture import wire
+from attempt_fixture import as_run, wire
 wire(L)
+as_run(L.PR)   # the prepared request is checked as local run checks it in its own process (this one is python3 -I -)
 earlier = json.load(open(os.path.join(sys.argv[1], "dispatch.json")))["member"]
 groups = L.group_left
 L.group_left = lambda pg: groups(pg) if pg == earlier else [pg]
@@ -2131,10 +2132,10 @@ out=$(PATH="$T/wrap:$HOME/review:$PATH" $DA local run "$RUN" 2>&1); rc=$?
   && ok "a run starts the native program by its absolute path (recorded as command in dispatch.json), never the wrapper; the member's PATH is the lead's, wrapper first" \
   || no "wrapper run: rc=$rc $out $(cat "$T/wrapper-ran" 2>/dev/null) $(head -3 "$OUT/transcript" 2>/dev/null)"
 out=$(PATH="$T/wrap:$nofake" $DA local run "$RUN" --dry-run 2>&1); rc=$?
-{ [ "$rc" = 1 ] && grep -qF '[runtime-program-unresolved]' <<<"$out" && grep -qF "no native program for 'fakellm' of runtime fakecmd" <<<"$out" \
+{ [ "$rc" = 3 ] && grep -qF '[runtime-program-unresolved]' <<<"$out" && grep -q '^qargi-refusal/1 {"code":"runtime-program-unresolved","exit":3,' <<<"$out" && grep -qF "no native program for 'fakellm' of runtime fakecmd" <<<"$out" \
   && grep -qxF "qargi: note: $T/wrap/fakellm on PATH is passed over (it resolves to $(realpath "$T/vm/vmgr"), a program named vmgr, not fakellm: a wrapper or a shim, which under the run's home would look for the tool there)" <<<"$out" \
   && grep -qF -- '--executable PATH' <<<"$out" && ! grep -q '^COMMAND=' <<<"$out" && [ ! -e "$T/wrapper-ran" ]; } \
-  && ok "a wrapper alone on PATH is refused (runtime-program-unresolved), naming the entry and why, and the pin that would do" || no "wrapper only: rc=$rc $out"
+  && ok "a wrapper alone on PATH is refused (runtime-program-unresolved, exit 3), naming the entry and why, and the pin that would do" || no "wrapper only: rc=$rc $out"
 out=$(PATH="$T/same:$nofake" $DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qxF "COMMAND=$(realpath "$T/real/fakellm")" <<<"$out" && ! grep -q 'passed over' <<<"$out"; } \
   && ok "a link to a program of the same name is accepted and its real path is the command" || no "same-name link: rc=$rc $out"
