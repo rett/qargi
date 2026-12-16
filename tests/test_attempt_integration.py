@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
-"""Public lifecycle wiring, offline fake runtime and disposable Git repositories."""
+"""Public lifecycle wiring, offline fake runtime and disposable Git repositories.
+
+The fake codex is a script, which a run passes over on PATH (lib/runtime_exec.py starts a native program): the project pins the runtime
+(models.runtime_exec.local.codex, Integration.pin_fake) to a native copy of python3 with the fake as its script, and pins it again after a
+test rewrites the fake. The pinned files lie outside the run's temporary parent, which a member box never binds: the fake is in a directory
+of its own (self.pins), not on PATH. A member runs in the member box, which shows it the run directory read-only: the fake writes what it
+tells the test into its TMPDIR, the run's temporary directory. A test of what the runner does with the process it starts itself (its start
+failing, a signal to it) has no box: no_box() takes the box away, and the owner accepts a write member without one. lib/prepared_request.py
+answers here as it does in a run (as_run of tests/attempt_fixture.py)."""
 import hermetic  # noqa: F401
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,8 +31,10 @@ sys.path.insert(0, str(ROOT / "lib"))
 import attempts as A
 import local_run as R
 import lead_usage
-from attempt_fixture import wire, ForkAfterEnumeration
+from attempt_fixture import as_run, wire, ForkAfterEnumeration
 from dummy_signin import signin
+
+as_run(R.PR)   # the tests call the runner in their own process, which is not the program a run checks its request from
 
 
 # The project of these tests runs members on the shipped codex definition, which says that its sandbox hides some places from a
@@ -76,6 +87,12 @@ class Integration(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(dir=SCRATCH)
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        pins = tempfile.TemporaryDirectory(dir=SCRATCH, prefix="pin.")   # the pinned files lie outside the run's temporary parent
+        self.addCleanup(pins.cleanup)
+        self.pins = Path(os.path.realpath(pins.name))
+        self.python = self.pins / "python3"
+        shutil.copyfile(os.path.realpath(sys.executable), self.python)
+        self.python.chmod(0o755)
         self.repo = self.root / "repo"
         self.state = self.root / "state"
         self.conf = self.root / "conf"
@@ -107,7 +124,7 @@ class Integration(unittest.TestCase):
                         "models": {"provider": {"local": "codex"}}, "roles": {"build": {"base": "develop", "push": {"mode": "none"}}},
                         "memory": {}, "review": {"scrub": "test ! -e /proc/self/fd/7"}}
         (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
-        self.fake = self.bin / "codex"
+        self.fake = self.pins / "codex"
         self.fake.write_text('''#!/usr/bin/env python3
 import os, subprocess, sys, time
 from pathlib import Path
@@ -118,7 +135,7 @@ assert not Path('/proc/self/fd/8').exists(), 'member inherited pending plan'
 if sys.argv[1:2] == ['exec'] and (run / 'wait-member').exists():
     if (run / 'spawn-child').exists():
         subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
-    (run / 'member-ready').write_text(str(os.getpid()))
+    (Path(os.environ['TMPDIR']) / 'member-ready').write_text(str(os.getpid()))   # the run directory is read-only in the member box
     while not (run / 'release-member').exists():
         time.sleep(.02)
 if '-o' in sys.argv:
@@ -126,6 +143,34 @@ if '-o' in sys.argv:
 print('fixture transcript')
 ''')
         self.fake.chmod(0o755)
+        self.pin_fake()
+
+    def pin(self, program, script=None):
+        """The owner's pin of the codex runtime (models.runtime_exec.local.codex) to the native program and the script, written with the answers."""
+        digest = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
+        record = {"program": str(program), "sha256": digest(program), "by": "fixture", "at": "2026-12-15T00:00:00Z"}
+        if script is not None:
+            record["script"] = {"path": str(script), "sha256": digest(script)}
+        self.answers["models"]["runtime_exec"] = {"local": {"codex": record}}
+        (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
+
+    def pin_fake(self):
+        """Pin the codex runtime to the native python3 copy with the fake as it is now as the script (a run refuses a fake changed after)."""
+        self.pin(self.python, os.path.realpath(self.fake))
+
+    def no_box(self):
+        """No member box for the runs of the test (QARGI_BWRAP names nothing), and the owner's acceptance of a write member of codex without
+        one (models.accept_no_sandbox.local.codex): the runner starts the member itself."""
+        self.answers["models"]["accept_no_sandbox"] = {"local": {"codex": {"by": "fixture", "at": "2026-12-15T00:00:00Z", "reason": "offline test"}}}
+        (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
+        self.env["QARGI_BWRAP"] = os.environ["QARGI_BWRAP"] = str(self.root / "no-box")   # os.environ is the test's patch of it
+
+    def pin_unrunnable(self):
+        """Pin the codex runtime to a program the ladder takes (it starts with the native magic) and the kernel cannot execute."""
+        bad = self.pins / "unrunnable"
+        bad.write_bytes(b"\x7fELF not an executable format\n")
+        bad.chmod(0o755)
+        self.pin(bad)
 
     def cmd(self, *args, ok=True, input=None):
         p = subprocess.run([str(ROOT / "bin/qargi"), *map(str, args)], cwd=self.repo,
@@ -529,13 +574,14 @@ class PrepareAndVerify(Integration):
     def test_active_public_verbs_refuse_and_member_fds_closed(self):
         self.prepare()
         (self.run / "wait-member").touch()
+        ready = Path((self.run / "tmpdir").read_text().strip()) / "member-ready"   # the fake member writes it into its TMPDIR
         p = subprocess.Popen([str(ROOT / "bin/qargi"), "local", "run", str(self.run)],
                              env=self.env, cwd=self.repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             deadline = time.monotonic() + 15
-            while not (self.run / "member-ready").exists() and p.poll() is None and time.monotonic() < deadline:
+            while not ready.exists() and p.poll() is None and time.monotonic() < deadline:
                 time.sleep(.02)
-            self.assertTrue((self.run / "member-ready").exists())
+            self.assertTrue(ready.exists())
             for args in [("local", "verify", self.run), ("review", "apply", self.run, "--project", "demo"),
                          ("local", "close", self.run, "--applied-by-am"), ("local", "clean", self.run, "--discard")]:
                 self.assertIn("lifecycle lock", self.cmd(*args, ok=False))
@@ -655,8 +701,10 @@ class ApplyAndSignals(Integration):
         self.verify()
         report = (self.saved / "out/report.md").read_bytes()
         transcript = (self.saved / "out/transcript").read_bytes()
-        # Valid executable selection, but the kernel cannot execute this format.
-        self.fake.write_text("not an executable format\n")
+        # Valid executable selection, but the kernel cannot execute this format. The runner starts it itself only without the member box (in the
+        # box the box starts and the program in it fails).
+        self.no_box()
+        self.pin_unrunnable()
         self.dispatch(ok=False)
         a = self.state_json()["attempts"][-1]
         self.assertIsNone(a["verified"])
@@ -669,7 +717,8 @@ class ApplyAndSignals(Integration):
             refs = (Path(self.store.path) / a["baseline"]).read_bytes()
             pending = self.store.gate_pending(refs, epoch=int(time.time()))
             plan = {"final": None, "package": None}
-            with mock.patch.object(R, "run_started", side_effect=OSError("setup failed")):
+            with mock.patch.object(R, "run_started", side_effect=OSError("setup failed")), \
+                    mock.patch.object(R, "prepare_sandbox", return_value=None):   # the probe of the box reads a whole plan: no box here
                 with self.assertRaises(OSError):
                     R.run_it(plan, str(self.run), {"pending": pending, "refs": refs.decode()})
         self.assertEqual(self.state_json()["attempts"][-1]["dispatch"]["outcome"], "not-started")
@@ -692,6 +741,7 @@ class ApplyAndSignals(Integration):
                         'timeout': 'import time; time.sleep(30)',
                         'unknown-probe': 'pass'}[mode]
                 self.fake.write_text('#!/usr/bin/env python3\n' + code + '\n')
+                self.pin_fake()
                 with mock.patch.object(R, 'main', R.main), mock.patch.object(R, 'run_it', R.run_it):
                     wire(R)
                     probe = (mock.patch.object(R, 'group_left', side_effect=PermissionError('unknown group'))
@@ -830,7 +880,7 @@ class ApplyAndSignals(Integration):
         self.prepare()
         (self.run / "out/report.md").write_text("C1")
         self.verify()
-        self.fake.write_text("not executable format\n")
+        self.pin_unrunnable()
         self.dispatch(ok=False)
         self.assertIn("cannot be attributed", self.cmd("local", "verify", self.run, ok=False))
         retained = Path(self.store.path) / "a1.saved.1/out/report.md"
@@ -881,7 +931,8 @@ class ApplyAndSignals(Integration):
                     result = original(store, *args)
                     os.kill(os.getpid(), signum)
                     return result
-                with mock.patch.object(A.Store, "begin", begin), mock.patch.object(R, "run_started") as started:
+                with mock.patch.object(A.Store, "begin", begin), mock.patch.object(R, "run_started") as started, \
+                        mock.patch.object(R, "prepare_sandbox", return_value=None):   # the probe of the box reads a whole plan: no box here
                     rc = R.run_it({"final": None, "package": None}, str(self.run),
                                   {"pending": pending, "refs": refs.decode()})
                 self.assertEqual(rc, 128 + signum)
@@ -915,9 +966,11 @@ class ApplyAndSignals(Integration):
                     self.fake.rename(target)
                     self.fake.symlink_to(target)
                     self.assertNotEqual(str(self.fake), os.path.realpath(self.fake))
+                    self.pin_fake()                      # a pinned script is its own real path
                 self.check_running_signal_cancels_attempt_and_stops_group()
 
     def check_running_signal_cancels_attempt_and_stops_group(self):
+        self.no_box()                                            # the signal reaches the member the runner started, not a box
         self.prepare()
         (self.run / "wait-member").touch()
         (self.run / "spawn-child").touch()
@@ -926,16 +979,16 @@ class ApplyAndSignals(Integration):
         def interrupt(proc, *args, **kwargs):
             # Profile resolution also waits for subprocesses before run_it. Target
             # only this runtime child, once, even if it is ready before wait starts.
-            if proc.args[1:2] == ["exec"] and kwargs.get("timeout") and not signalled:
+            if proc.args[2:3] == ["exec"] and kwargs.get("timeout") and not signalled:
                 # Fail immediately on a dispatch-path mismatch rather than waiting
                 # for the looping member's full run timeout without an injection.
-                self.assertEqual(proc.args[:2], [os.path.realpath(self.fake), "exec"])
+                self.assertEqual(proc.args[:3], [str(self.python), os.path.realpath(self.fake), "exec"])
                 deadline = time.monotonic() + 10
                 # The member creates member-ready before it writes its pid into it: wait for a whole integer.
                 ready = None
                 while ready is None and time.monotonic() < deadline:
                     try:
-                        ready = int((self.run / "member-ready").read_text())
+                        ready = int((Path((self.run / "tmpdir").read_text().strip()) / "member-ready").read_text())
                     except (FileNotFoundError, ValueError):
                         time.sleep(.01)
                 self.assertIsNotNone(ready, "member-ready never held a complete pid")
@@ -960,6 +1013,7 @@ class ApplyAndSignals(Integration):
         self.verify()
         original = self.bytes_tree(self.saved / "out")
         self.fake.write_text("#!/usr/bin/env python3\nraise SystemExit(1)\n")
+        self.pin_fake()
         self.dispatch(ok=False)
         self.assertEqual(self.state_json()["attempts"][-1]["dispatch"]["outcome"], "failed")
         check = self.cmd("review", "check", self.run / "out")
@@ -1128,7 +1182,8 @@ class Cleanup(Integration):
                 result = original(store, *args)
                 os.kill(os.getpid(), signal.SIGTERM)
                 return result
-            with mock.patch.object(A.Store, 'begin', begin), mock.patch.object(R, 'run_started') as started:
+            with mock.patch.object(A.Store, 'begin', begin), mock.patch.object(R, 'run_started') as started, \
+                    mock.patch.object(R, 'prepare_sandbox', return_value=None):   # the probe of the box reads a whole plan: no box here
                 rc = R.run_it({'final': None, 'package': None}, str(self.run),
                               {'pending': pending, 'refs': refs.decode()})
         self.assertEqual(rc, 128 + signal.SIGTERM)
