@@ -1885,8 +1885,9 @@ import json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[2], "tool", "lib"))
 import local_run as L
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
-from attempt_fixture import wire
+from attempt_fixture import as_run, wire
 wire(L)
+as_run(L.PR)   # the prepared request is checked as local run checks it in its own process (this one is python3 -I -)
 earlier = json.load(open(os.path.join(sys.argv[1], "dispatch.json")))["member"]
 groups = L.group_left
 L.group_left = lambda pg: groups(pg) if pg == earlier else [pg]

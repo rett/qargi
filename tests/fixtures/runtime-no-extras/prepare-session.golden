@@ -13,6 +13,8 @@ GIT=T/scr/qargi.XXXXXX/git
 BASE_SHA=SHA
 CONTRACT=T/scr/qargi.XXXXXX/contract
 
+SANDBOX=strong
+
 TASK-BLOCK PATHS
 RUN_DIR=T/scr/qargi.XXXXXX
 CLONE=T/scr/qargi.XXXXXX/clone
@@ -59,6 +61,8 @@ TMP=T/qargi-run.XXXXXX
 GIT=T/scr/qargi.XXXXXX/git
 BASE_SHA=SHA
 CONTRACT=T/scr/qargi.XXXXXX/contract
+
+SANDBOX=strong
 
 TASK-BLOCK PATHS
 RUN_DIR=T/scr/qargi.XXXXXX
