@@ -26,20 +26,25 @@ IDENT = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 
 
 def token():
-    """An AWS-style access key id made now (the rule aws-access-token), different on every call."""
-    return "AKIA" + "".join(random.SystemRandom().choice(string.ascii_uppercase + "234567") for _ in range(16))
+    """An AWS-style access key id made now (the rule aws-access-token), different on every call, that the rule reports (reported). About one in 6000
+    of AKIA and 16 random characters has an entropy at or under the rule's bound of 3 (a character repeated often), and gitleaks drops it."""
+    return made("aws-access-token", lambda: "AKIA" + "".join(random.SystemRandom().choice(string.ascii_uppercase + "234567") for _ in range(16)))
 
 
 @functools.lru_cache(maxsize=None)
-def _generic_rule():
-    """What generic-api-key of RULES drops a finding for: its entropy bound, its stopwords (lower case) and the regexes of its allowlists that are bound
-    to no path, compiled for Python's re (the scoped flag (?-i:...) reads the same; Go's \\z is Python's \\Z)."""
+def _rule(rule_id):
+    """What the rule rule_id of RULES drops a finding for: its entropy bound (0: none), its stopwords (lower case) and the regexes of its allowlists
+    that are bound to no path, compiled for Python's re (the scoped flag (?-i:...) reads the same; Go's \\z is Python's \\Z)."""
     import tomllib
     with open(S.RULES, "rb") as f:
-        rule = [r for r in tomllib.load(f)["rules"] if r["id"] == "generic-api-key"][0]
-    words = tuple(w.lower() for a in rule["allowlists"] for w in a.get("stopwords", []))
-    regexes = tuple(re.compile(x.replace(r"\z", r"\Z")) for a in rule["allowlists"] if not a.get("paths") for x in a.get("regexes", []))
-    return rule["entropy"], words, regexes
+        rule = [r for r in tomllib.load(f)["rules"] if r["id"] == rule_id][0]
+    words = tuple(w.lower() for a in rule.get("allowlists", []) for w in a.get("stopwords", []))
+    regexes = tuple(re.compile(x.replace(r"\z", r"\Z")) for a in rule.get("allowlists", []) if not a.get("paths") for x in a.get("regexes", []))
+    return rule.get("entropy", 0), words, regexes
+
+
+def _generic_rule():
+    return _rule("generic-api-key")
 
 
 def entropy(value):
@@ -47,24 +52,31 @@ def entropy(value):
     return -sum(c / len(value) * math.log2(c / len(value)) for c in collections.Counter(value).values())
 
 
-def reported(value):
-    """Does generic-api-key report value as the secret of a finding, by the rule's own criteria? The value of the rule starts with a letter or a digit;
-    gitleaks drops a finding whose entropy is not above the rule's bound; the rule's allowlists drop a secret that holds a stopword or that a regex of
-    theirs matches (^[a-zA-Z_.-]+$: letters only), and a match in which one of their regexes finds a word (rapid, author, keyup, ... inside a random
-    value). Each regex is tried on the value alone: the key names the tests write match none of them."""
-    bound, words, regexes = _generic_rule()
+def reported(value, rule_id="generic-api-key"):
+    """Does the rule rule_id (generic-api-key unless named) report value as the secret of a finding, by the rule's own criteria? The value starts with
+    a letter or a digit (the values of generic-api-key and of aws-access-token do); gitleaks drops a finding whose entropy is not above the rule's bound
+    when it has one; the rule's allowlists drop a secret that holds a stopword or that a regex of theirs matches (generic-api-key: ^[a-zA-Z_.-]+$,
+    letters only; aws-access-token: an id that ends in EXAMPLE), and a match in which one of their regexes finds a word (rapid, author, keyup, ...
+    inside a random value). Each regex is tried on the value alone: the key names the tests write match none of them."""
+    bound, words, regexes = _rule(rule_id)
     low = value.lower()
-    return value[:1].isalnum() and entropy(value) > bound and not any(w in low for w in words) and not any(r.search(value) for r in regexes)
+    return (value[:1].isalnum() and (not bound or entropy(value) > bound) and not any(w in low for w in words)
+            and not any(r.search(value) for r in regexes))
+
+
+def made(rule_id, make):
+    """A value made now by make() that the rule rule_id reports wherever it stands (reported): one that it would not is made again."""
+    while True:
+        v = make()
+        if reported(v, rule_id):
+            return v
 
 
 def generic(make):
     """A value made now by make() that generic-api-key reports wherever it stands (reported). Checking the stopwords alone let through a value of
     letters only, about one in 280 of 32 random letters and digits, which the rule's allowlist regex ^[a-zA-Z_.-]+$ drops: a test that expected its
     finding failed now and then."""
-    while True:
-        v = make()
-        if reported(v):
-            return v
+    return made("generic-api-key", make)
 
 
 def h1():
@@ -684,6 +696,22 @@ class Scan(Base):
         self.put("conf.txt", ('api_key = "%s"\napi_key = "%s"\n' % (only, good)).encode())
         r = self.run_cli("--tree", self.repo)
         self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (1, "secret-scan fail tree, 0 allowed, 1 not allowed: generic-api-key conf.txt - 2"), r.stderr)
+
+    def test_a_generated_access_key_id_is_one_its_rule_reports(self):
+        """token() is made through made(), which keeps only an id that aws-access-token reports (reported). An id of the rule's shape whose entropy is
+        at or under the rule's bound (one character repeated) is passed over by gitleaks: reported() refuses it, made() goes on to the next id, and the
+        scan reports only the line of token()."""
+        rnd = random.SystemRandom()
+        low = "AKIA" + rnd.choice(string.ascii_uppercase.replace("A", "") + "234567") * 16
+        good = token()
+        bound, _, _ = _rule("aws-access-token")
+        self.assertTrue(bound > 0 and entropy(low) <= bound < entropy(good), (bound, entropy(low), entropy(good)))
+        self.assertEqual([reported(v, "aws-access-token") for v in (low, good)], [False, True])
+        ids = iter([low, good])
+        self.assertEqual(made("aws-access-token", lambda: next(ids)), good)
+        self.put("ids.txt", ("%s\n%s\n" % (low, good)).encode())
+        r = self.run_cli("--tree", self.repo)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (1, "secret-scan fail tree, 0 allowed, 1 not allowed: aws-access-token ids.txt - 2"), r.stderr)
 
     def test_the_rules_are_the_pinned_default_without_its_allowlists(self):
         """RULES is the default configuration of GITLEAKS_VERSION with no global allowlist, no per-rule allowlist by path but the one go.sum
