@@ -11,7 +11,7 @@ pass), and the tests that need it are skipped with that reason.
 Run: python3 tests/test_secret_scan.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 from unittest import mock
-import hashlib, json, os, random, shutil, string, subprocess, sys, tempfile, unittest  # noqa: E401
+import collections, functools, hashlib, json, math, os, random, re, shutil, string, subprocess, sys, tempfile, unittest  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -30,20 +30,40 @@ def token():
     return "AKIA" + "".join(random.SystemRandom().choice(string.ascii_uppercase + "234567") for _ in range(16))
 
 
-def _stopwords():
+@functools.lru_cache(maxsize=None)
+def _generic_rule():
+    """What generic-api-key of RULES drops a finding for: its entropy bound, its stopwords (lower case) and the regexes of its allowlists that are bound
+    to no path, compiled for Python's re (the scoped flag (?-i:...) reads the same; Go's \\z is Python's \\Z)."""
     import tomllib
     with open(S.RULES, "rb") as f:
         rule = [r for r in tomllib.load(f)["rules"] if r["id"] == "generic-api-key"][0]
-    return [w for a in rule["allowlists"] for w in a.get("stopwords", [])]
+    words = tuple(w.lower() for a in rule["allowlists"] for w in a.get("stopwords", []))
+    regexes = tuple(re.compile(x.replace(r"\z", r"\Z")) for a in rule["allowlists"] if not a.get("paths") for x in a.get("regexes", []))
+    return rule["entropy"], words, regexes
+
+
+def entropy(value):
+    """The Shannon entropy of value in bits per character, as gitleaks computes it for the secret of a finding."""
+    return -sum(c / len(value) * math.log2(c / len(value)) for c in collections.Counter(value).values())
+
+
+def reported(value):
+    """Does generic-api-key report value as the secret of a finding, by the rule's own criteria? The value of the rule starts with a letter or a digit;
+    gitleaks drops a finding whose entropy is not above the rule's bound; the rule's allowlists drop a secret that holds a stopword or that a regex of
+    theirs matches (^[a-zA-Z_.-]+$: letters only), and a match in which one of their regexes finds a word (rapid, author, keyup, ... inside a random
+    value). Each regex is tried on the value alone: the key names the tests write match none of them."""
+    bound, words, regexes = _generic_rule()
+    low = value.lower()
+    return value[:1].isalnum() and entropy(value) > bound and not any(w in low for w in words) and not any(r.search(value) for r in regexes)
 
 
 def generic(make):
-    """A value made now by make() that starts with a letter or a digit (the value of generic-api-key does) and holds none of the rule's
-    stopwords, so the rule reports it wherever it stands."""
-    words = _stopwords()
+    """A value made now by make() that generic-api-key reports wherever it stands (reported). Checking the stopwords alone let through a value of
+    letters only, about one in 280 of 32 random letters and digits, which the rule's allowlist regex ^[a-zA-Z_.-]+$ drops: a test that expected its
+    finding failed now and then."""
     while True:
         v = make()
-        if v[:1].isalnum() and not any(w in v.lower() for w in words):
+        if reported(v):
             return v
 
 
@@ -643,6 +663,27 @@ class Scan(Base):
             self.assertIn(" 4 not allowed: ", last, args)
             for name in ("deps.txt", "notgo.sum", "go.sum.orig", "vendor/go.sums"):
                 self.assertIn("generic-api-key %s %s 1" % (name, commit), last, (args, name))
+
+    def test_a_generated_value_is_one_the_rule_reports(self):
+        """The values of api_value() and h1() are made through generic(), which keeps only one that generic-api-key reports (reported). A value of letters
+        only with no stopword and an entropy above the bound is passed over by gitleaks (the rule's allowlist regex of letters only): reported() refuses it,
+        generic() goes on to the next value, and the scan reports only the line of api_value()."""
+        rnd = random.SystemRandom()
+        bound, words, _ = _generic_rule()
+
+        def letters():
+            while True:
+                v = "".join(rnd.choice(string.ascii_letters) for _ in range(32))
+                if entropy(v) > bound and not any(w in v.lower() for w in words):
+                    return v
+
+        only, good = letters(), api_value()
+        self.assertEqual([reported(v) for v in (only, good, h1()[3:])], [False, True, True])
+        made = iter([only, good])
+        self.assertEqual(generic(lambda: next(made)), good)
+        self.put("conf.txt", ('api_key = "%s"\napi_key = "%s"\n' % (only, good)).encode())
+        r = self.run_cli("--tree", self.repo)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (1, "secret-scan fail tree, 0 allowed, 1 not allowed: generic-api-key conf.txt - 2"), r.stderr)
 
     def test_the_rules_are_the_pinned_default_without_its_allowlists(self):
         """RULES is the default configuration of GITLEAKS_VERSION with no global allowlist, no per-rule allowlist by path but the one go.sum
