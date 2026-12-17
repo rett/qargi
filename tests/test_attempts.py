@@ -1994,6 +1994,7 @@ if sys.argv[3] == 'member':
     def test_clean_outputs_lists_the_owned_run_where_cleanup_moved_it_and_never_a_replacement(self):
         with self.locked():
             retained = self.outputs_run()
+            self.assertEqual(self.store.clean_outputs()["inspect"], str(self.run))
             self.store.clean_begin()
             self.store.clean_stage()
             row = self.store.clean_pending()
@@ -2009,8 +2010,21 @@ if sys.argv[3] == 'member':
                     item["phase"] = phase
                     self.store._clean_commit(row)
                     self.assertEqual(self.store.clean_outputs()["live"], str(tomb))
+                    self.assertEqual(self.store.clean_outputs()["inspect"], None if phase == "staged" else str(tomb))
                     self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]][:1],
                                      [("live", str(tomb / "out"))])
+            # Only confirmed absence after the staging commit excuses inspection.
+            clone = tomb / "clone"
+            clone.symlink_to(self.root / "absent")
+            self.assertEqual(self.store.clean_outputs()["inspect"], str(tomb))
+            clone.unlink()
+            real_lstat = os.lstat
+            def inaccessible(path, *args, **kwargs):
+                if path == str(clone):
+                    raise PermissionError("cannot search tombstone")
+                return real_lstat(path, *args, **kwargs)
+            with mock.patch.object(A.os, "lstat", inaccessible), self.assertRaises(PermissionError):
+                self.store.clean_outputs()
             # A directory at the tombstone's name that the intent does not own is no generation either.
             tomb.rename(tomb.with_name(tomb.name + ".moved"))
             tomb.mkdir(mode=0o700)

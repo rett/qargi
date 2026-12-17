@@ -1344,7 +1344,31 @@ class Cleanup(Integration):
                 self.assertEqual(kept, snapshot())
                 self.assertTrue(self.run.exists())
 
-    def interrupted_work_cleanup(self, key, point):
+    def test_plain_resume_after_partial_run_deletion(self):
+        self.prepare('review')
+        (self.run / 'out/report.md').write_text('# Findings\nNone.\nverdict: accept\n')
+        self.verify()
+        clone = self.run / 'clone'
+        clone.rename(self.root / 'away')
+        self.assertIn('cannot inspect worktree', self.cmd('local', 'clean', self.run, ok=False))
+        (self.root / 'away').rename(clone)
+        source, tomb = self.interrupted_work_cleanup('run', 'staged', discard=False)
+        (tomb / 'out/late.diff').write_text('keep this')
+        residual = tomb / 'clone'
+        (residual / '.git/HEAD').unlink()
+        self.assertIn('cannot inspect worktree', self.cmd('local', 'clean', source, ok=False))
+        self.cmd('local', 'clean', source, '--discard', ok=False)
+        residual.rename(self.root / 'preserved')
+        residual.symlink_to(self.root / 'preserved')
+        self.assertIn('cannot inspect worktree', self.cmd('local', 'clean', source, ok=False))
+        residual.unlink()
+        self.assertIn('finished interrupted cleanup', self.cmd('local', 'clean', source))
+        self.assertFalse(tomb.exists())
+        self.assertTrue(self.registry_row().get('cleaned'))
+        self.assertEqual((self.state / 'runs-kept' / source.name / 'late.diff').read_text(), 'keep this')
+        self.assertTrue((self.root / 'preserved/.git').is_dir())
+
+    def interrupted_work_cleanup(self, key, point, *, discard=True):
         """Crash at rename, staged commit, deletion or removed commit of TMP/RUN."""
         item = json.loads((Path(self.store.path) / 'work.json').read_text())[key]
         source = Path(item['path'])
@@ -1370,7 +1394,7 @@ class Cleanup(Integration):
             if point in ('staged', 'removed') and row['work'][key]['phase'] == point:
                 raise OSError('interrupted after phase commit')
         with self.locked():
-            self.store.clean_begin(discard=True)
+            self.store.clean_begin(discard=discard)
             self.store.clean_stage()
             with mock.patch.object(A, 'sync_dir', sync), mock.patch.object(A.subprocess, 'run', remove), \
                     mock.patch.object(self.store, '_clean_commit', commit):

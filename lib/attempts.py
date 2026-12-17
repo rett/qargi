@@ -1383,7 +1383,15 @@ class Store:
         self.require_lock()
         row = self.clean_pending()
         live = self._cleanup_run(row)
-        return dict(live=live, pending=row is not None, discard=row.get("discard") if row is not None else None,
+        # Only a committed RUN staging phase permits partial recursive deletion.
+        # Even with clone gone, live/out can still hold files we must keep.
+        inspect = live
+        if live is not None and row is not None and row["work"]["run"]["phase"] == "staged":
+            try:
+                os.lstat(live + "/clone")
+            except FileNotFoundError:
+                inspect = None
+        return dict(live=live, inspect=inspect, pending=row is not None, discard=row.get("discard") if row is not None else None,
                     kept=row.get("kept") if row is not None else None,
                     kept_files=row.get("kept_files") if row is not None else None,
                     generations=[dict(label=label, out=out) for label, out in self.output_generations(row, live)])

@@ -680,10 +680,10 @@ kept_files_proved() {
 # deleted); a legacy run has the live OUT and the saved copy.
 run_generations() {
   local run=$1 j l o sv
-  RGENS=() RDISCARD=null RKEPT=null RKFILES=null RLIVE=''
+  RGENS=() RDISCARD=null RKEPT=null RKFILES=null RINSPECT=''
   if [ "$LC_SCHEMA" = true ]; then
     j=$(lc clean-outputs "$run") || return 1
-    RLIVE=$(jq -er 'select(has("live")) | if .live == null then "" else .live | strings | select(startswith("/")) end' <<<"$j") || return 1
+    RINSPECT=$(jq -er 'select(has("inspect")) | if .inspect == null then "" else .inspect | strings | select(startswith("/")) end' <<<"$j") || return 1
     RDISCARD=$(jq -r '.discard' <<<"$j"); RKEPT=$(jq -c '.kept' <<<"$j"); RKFILES=$(jq -c '.kept_files' <<<"$j")
     while IFS= read -r -d '' l && IFS= read -r -d '' o; do RGENS+=("$l" "$o"); done < <(jq -j '.generations[] | .label, "\u0000", .out, "\u0000"' <<<"$j")
   else
@@ -2315,7 +2315,7 @@ WRAP
           refuse clean-plain-resume-discard run="$RUN"
         fi
         [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
-        [ -z "$RLIVE" ] || clean_worktree "$RLIVE" "$DISCARD"
+        [ -z "$RINSPECT" ] || clean_worktree "$RINSPECT" "$DISCARD"
         # the generations hold what was kept of them, and runs-kept still holds what was kept there: nothing is kept again. When the generations are as the intent
         # saw them but a kept file was edited or removed in runs-kept since, what is missing is kept again (under the next free name, never over the lead's edit), by
         # the decision the intent recorded, which saw exactly these contents; anything else is kept again by this command's decision. A plain resume that keeps again by
