@@ -2596,7 +2596,18 @@ def inspection_copy(gfd, dest):
             f.write("[extensions]\n objectFormat = sha256\n")
 
 
-def clone_git(clone, args, reasons=None):
+def inspection_git(gd, clone, args, data=None):
+    env = dict(inspection_env(), GIT_DIR=gd, GIT_WORK_TREE=clone)
+    result = subprocess.run([INSPECTION_GIT] + args, cwd=gd, env=env,
+                            stdin=subprocess.DEVNULL if data is None else None, input=data,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WORKTREE_TIMEOUT, check=False)
+    # Even a successful status can warn about unreadable paths and omit them.
+    if result.returncode or result.stderr:
+        raise InspectionError("Git inspection failed (invalid or unsupported repository data)")
+    return result.stdout
+
+
+def inspect_clone(clone, operation, reasons):
     """Inspect through a private metadata copy and trusted config, or unknown.
 
     Trusted run ancestors may be links; clone and .git must be plain directories.
@@ -2619,12 +2630,7 @@ def clone_git(clone, args, reasons=None):
         try:
             with tempfile.TemporaryDirectory(prefix="inspect.", dir=private) as gd:
                 inspection_copy(gfd, gd)
-                env = dict(inspection_env(), GIT_DIR=gd, GIT_WORK_TREE=clone)
-                result = subprocess.run([INSPECTION_GIT] + args, cwd=gd, env=env, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=WORKTREE_TIMEOUT, check=False)
-                if result.returncode:
-                    inspection_unknown(reasons, "Git inspection failed (invalid or unsupported repository data)")
-                return result
+                return operation(gd, clone)
         finally:
             os.close(gfd)
     except InspectionError as e:
@@ -2637,23 +2643,55 @@ def clone_git(clone, args, reasons=None):
 
 def clone_commits(clone, branches=False, reasons=None):
     args = ["rev-list", "--count"] + (["--branches"] if branches else []) + ["HEAD", "--not", "--remotes=origin"]
-    r = clone_git(clone, args, reasons)
-    if r is None or r.returncode:
+    count = inspect_clone(clone, lambda gd, wt: inspection_git(gd, wt, args), reasons)
+    if count is None:
         return None
-    if not r.stdout.strip().isdigit():
+    if not count.strip().isdigit():
         return inspection_unknown(reasons, "Git inspection returned an invalid commit count")
-    return int(r.stdout.strip())
+    return int(count.strip())
+
+
+def inspect_index(gd, clone):
+    """Expose hidden tracked edits in this private copy, including odd pathnames."""
+    def flags():
+        assume, skip = [], []
+        for entry in inspection_git(gd, clone, ["ls-files", "-v", "-z"]).split(b"\0"):
+            if not entry:
+                continue
+            if entry[1:2] != b" " or not entry[2:]:
+                raise InspectionError("invalid index entry")
+            if entry[:1].islower():
+                assume.append(entry[2:])
+            if entry[:1].upper() == b"S":
+                skip.append(entry[2:])
+        return assume, skip
+
+    assume, skip = flags()
+    if not assume and not skip:
+        return
+    index = os.path.join(gd, "index")
+    before = os.stat(index)
+    for option, names in (("--no-assume-unchanged", assume), ("--no-skip-worktree", skip)):
+        if names:
+            inspection_git(gd, clone, ["update-index", option, "-z", "--stdin"], b"\0".join(names) + b"\0")
+    # Retain racy timestamp detection for every other entry as well.
+    os.utime(index, ns=(before.st_atime_ns, before.st_mtime_ns))
+    if any(flags()):
+        raise InspectionError("index flags can conceal tracked changes")
 
 
 def worktree_changes(clone, reasons=None):
     """None (it cannot be told), or (tracked, untracked): the paths of the clone with uncommitted changes to tracked files (staged or not, deleted
     included) and untracked files Git does not ignore. Only the private metadata
     copy and its minimal configuration reach Git; no member filter is defined."""
-    st = clone_git(clone, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"], reasons)
-    if st is None or st.returncode != 0:
-        return None
+    return inspect_clone(clone, inspect_worktree, reasons)
+
+
+def inspect_worktree(gd, clone):
+    inspect_index(gd, clone)
+    status = inspection_git(gd, clone, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"])
     tracked, untracked = [], []
-    for ent in st.stdout.split(b"\0"):
+    for ent in status.split(b"\0"):
         if len(ent) > 3:
             (untracked if ent[:2] == b"??" else tracked).append(ent[3:].decode("utf-8", "replace"))
     return tracked, untracked

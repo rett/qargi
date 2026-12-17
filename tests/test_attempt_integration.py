@@ -759,6 +759,17 @@ class ApplyAndSignals(Integration):
         (clone / "result.txt").rename(self.root / "saved-result")
         (clone / "result.txt").write_text("result\n")
         self.git("add", "result.txt", repo=clone)
+        for flag in ("assume-unchanged", "skip-worktree"):
+            with self.subTest(flag=flag):
+                self.git("update-index", "--" + flag, "result.txt", repo=clone)
+                (clone / "result.txt").write_text("hidden\n")
+                before = evidence()
+                for args in ((self.run,), ("--applied", "--scratch", self.root)):
+                    out = self.cmd("local", "clean", *args, ok=False)
+                    self.assertIn("0 untracked file(s) and 1 uncommitted change(s)", out)
+                    self.assertEqual(evidence(), before)
+                (clone / "result.txt").write_text("result\n")
+                self.git("update-index", "--no-" + flag, "result.txt", repo=clone)
         self.cmd("local", "clean", self.run)
         self.assertFalse(self.run.exists())
 
@@ -1343,6 +1354,28 @@ class Cleanup(Integration):
                 self.assertIn('ownership mismatch', out)
                 self.assertEqual(kept, snapshot())
                 self.assertTrue(self.run.exists())
+
+    def test_resume_detects_edits_hidden_by_index_flags(self):
+        name = 'file with\na newline'
+        (self.repo / name).write_text('base')
+        self.git('add', name)
+        self.git('commit', '-qm', 'base file')
+        for flag in ('assume-unchanged', 'skip-worktree'):
+            with self.subTest(flag=flag):
+                self.prepare()
+                source, tomb = self.interrupted_work_cleanup('run', 'staged')
+                clone = tomb / 'clone'
+                self.git('update-index', '--' + flag, name, repo=clone)
+                index = clone / '.git/index'
+                before = index.read_bytes(), index.stat().st_mtime_ns
+                self.assertEqual(R.worktree_changes(clone), ([], []))
+                (clone / name).write_text('edit')
+                out = self.cmd('local', 'clean', source, ok=False)
+                self.assertIn('0 untracked file(s) and 1 uncommitted change(s)', out)
+                self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
+                self.assertEqual((clone / name).read_text(), 'edit')
+                self.assertIn('--discard will drop this work', self.cmd('local', 'clean', source, '--discard'))
+                self.assertFalse(tomb.exists())
 
     def test_plain_resume_after_partial_run_deletion(self):
         self.prepare('review')
