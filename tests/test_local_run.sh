@@ -105,8 +105,8 @@ verify_controls fakecmd
 verify_controls fakever
 proj rproj "$T/r" fakecmd; proj cproj "$T/r2" claude-code
 
-prep() { # repo slug [ability] -> exports RUN CLONE OUT
-  eval "$($DA local prepare --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"} | sed '/^$/,$d' | sed 's/^/export /')"; }
+prep() { # repo slug [ability [prepare options...]] -> exports RUN CLONE OUT
+  eval "$($DA local prepare --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"} "${@:4}" | sed '/^$/,$d' | sed 's/^/export /')"; }
 old_request() { # Trusted fixture of a schema-1 lifecycle record from before command requests.
   # Only cases deliberately switching runtime after prepare use this fixture;
   # prepared_request_cases.py checks that current records refuse drift.
@@ -1446,7 +1446,11 @@ b=\$(awk '\$1 == "local" && \$2 == "refs/heads/main" {print \$3}' "\$r/refs.befo
 exec "$STUBX" "\${a[@]}"
 SH
 chmod 755 "$T/bin/codex"
-setprov codex; prep "$T/r" wx1; printf 'BASE: main\nSCOPE: CHANGED.txt\n\nTASK: add CHANGED.txt holding ok\n\nDONE: grep -qx ok CHANGED.txt\n' > "$RUN/task.md"
+setprov codex
+printf 'add CHANGED.txt holding ok\n' > "$T/write-task"
+prep "$T/r" wx1 build --task-file "$T/write-task" --scope CHANGED.txt --done 'grep -qx ok CHANGED.txt'
+grep -qF 'Untracked files alone allow success but block ordinary cleanup. Commit and collect them too.' "$RUN/task.md" \
+  && ok "the Codex task explains how to preserve untracked work" || no "untracked work guidance missing from the task"
 out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && [ -f "$OUT/patches/0001-Changed-the-file-the-task-asks-for.patch" ] && [ -f "$OUT/manifest.json" ] && [ -f "$OUT/report.md" ] \
   && [ "$(jq -c --arg g "$CLONE/.git" '.argv | index(["--add-dir", $g]) != null' "$RUN/dispatch.json")" = true ] \
