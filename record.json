@@ -1,0 +1,22 @@
+{
+ "purpose": "Protect dirty clones before cleanup and preserve verifiable report evidence and status across recovery",
+ "started": "2026-12-17T08:15:33Z",
+ "goal": "Protect dirty clones before cleanup and preserve verifiable report evidence and status across recovery",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-17T08:15:33Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-17T08:15:33Z",
+ "finished_at": null,
+ "updated_by": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-17T08:15:33Z",
+ "feature": "run-preservation",
+ "project": "qargi"
+}
