@@ -102,9 +102,23 @@ out=$(QARGI_MEMBER_RUN=$R6 $DA local report "$R7" < "$MSG" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "own run" <<<"$out" && [ ! -e "$R7/out/report.md" ]; } && ok "and refuses the run of another member" || no "member other: rc=$rc $out"
 
 # --- the guard: a read-only member may run it, the lead's report verb stays the lead's
-guard() { jq -n --arg c "$1" --arg d "$R7/clone" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d}' | $DA __guard --class read-only >/dev/null 2>&1; }
+guard() {
+  jq -n --arg c "$1" --arg d "$R7/clone" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d}' |
+    "$DA" __guard --project app --roles review --class read-only
+}
+# Send the envelope as hook input only. The guard judges its body in R7's clone.
+boxed() {
+  guard "$DA __box $R7 <<'QARGI_BOX'
+$1
+QARGI_BOX"
+}
 for c in "qargi local report $R7 < $R7/out/draft.md" "qargi local report $R7 --from draft.md" "qargi local report $R7 --findings --force" "$DA local report $R7 --from draft.md"; do
-  guard "$c"; [ $? = 0 ] && ok "the guard lets a read-only member run: $c" || no "guard refused: $c"
+  out=$(guard "$c" 2>&1); rc=$?
+  [[ $rc = 2 && $out = "[member-box-envelope] "* ]] && ok "the guard requires the envelope for: $c" || no "bare: $c rc=$rc $out"
+  out=$(boxed "$c" 2>&1); rc=$?
+  [[ $rc = 0 && -z $out ]] && ok "the guard lets a read-only member run inside the box: $c" || no "boxed: $c rc=$rc $out"
 done
-guard "qargi review save $R7 < $R7/out/draft.md"; [ $? = 2 ] && ok "and still refuses the lead's review save" || no "guard let review save through"
+out=$(boxed "qargi review save $R7 < $R7/out/draft.md" 2>&1); rc=$?
+[[ $rc = 2 && $out = "[member-lead-verb] "* && $out = *"qargi review save is the lead's"* ]] \
+  && ok "the guard still refuses the lead's review save inside the box" || no "boxed review save: rc=$rc $out"
 exit $fail
