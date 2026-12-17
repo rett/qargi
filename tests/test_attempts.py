@@ -2008,6 +2008,7 @@ if sys.argv[3] == 'member':
                 with self.subTest(phase=phase):
                     item["phase"] = phase
                     self.store._clean_commit(row)
+                    self.assertEqual(self.store.clean_outputs()["live"], str(tomb))
                     self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]][:1],
                                      [("live", str(tomb / "out"))])
             # A directory at the tombstone's name that the intent does not own is no generation either.
@@ -2015,6 +2016,11 @@ if sys.argv[3] == 'member':
             tomb.mkdir(mode=0o700)
             (tomb / "out").mkdir()
             self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
+            # Even a matching inode at the source after staging is no longer
+            # subject to deletion. Model reuse without relying on the filesystem.
+            item["inode"] = [self.run.stat().st_dev, self.run.stat().st_ino]
+            self.store._clean_commit(row)
+            self.assertIsNone(self.store.clean_outputs()["live"])
 
     def cli_clean(self, *args, data=None):
         """attempts.py ARGS under the lock this test holds, its standard input a pipe that is written DATA and closed, or left open."""

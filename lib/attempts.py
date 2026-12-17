@@ -73,7 +73,8 @@ lock-open is a shell-only handshake: prints /proc/PID/fd/N of a safely opened
 regular lock, then waits for one input byte so bash can duplicate that inode.
 lock-match checks fd identity; lock-check proves the inherited exclusive lock.
 clean-outputs (read-only, under the lock) names every generation of the run's output that cleanup deletes and that is
-still there, as {"pending", "discard", "kept", "generations": [{"label", "out"}]}: the live RUN/out (live), the copy of
+still there. The live field locates the owned RUN for clone inspection even without OUT. The generations list names
+the live RUN/out (live), the copy of
 a save of verify that was cut off while it copied (staged: the owned save.stage/out, which the gate of clean, ready-clean,
 leaves for clean to inventory and clean_begin recovers), the saved copy of verify (saved) and the retained copies of
 earlier attempts (a<n>.saved.<k>), each where cleanup has put it (with an intent, RUN only while it is the directory the
@@ -1268,7 +1269,30 @@ class Store:
             os.close(fd)
         return True
 
-    def output_generations(self, row=None):
+    def _cleanup_run(self, row):
+        """The original RUN still subject to deletion, even if it has no OUT."""
+        if row is None:
+            return self.run if os.path.lexists(self.run) and not os.path.islink(self.run) else None
+        item = row["work"]["run"]
+        if item["phase"] == "removed":
+            return None
+        # A crash may leave the tombstone before the phase change. Never
+        # inspect a replacement at the old name or treat a read error as gone.
+        paths = [self._work_tomb(item, row["identity"])]
+        if item["phase"] == "source":
+            paths.append(self.run)  # after staging even the same inode could be a replacement
+        for path in paths:
+            try:
+                parent = os.lstat(os.path.dirname(path))
+                st = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            if (stat.S_ISDIR(st.st_mode) and [st.st_dev, st.st_ino] == item["inode"]
+                    and [parent.st_dev, parent.st_ino] == item["parent"]):
+                return path
+        return None
+
+    def output_generations(self, row, live):
         """[(label, OUT directory)] of every generation of the run's output that cleanup deletes and that is still there.
 
         The live RUN/out (label live), the copy of a save of verify that was cut off while it copied (staged: the owned
@@ -1295,22 +1319,8 @@ class Store:
             if stat.S_ISDIR(st.st_mode):
                 gens.append((label, path))
 
-        if row is None:
-            if os.path.lexists(self.run) and not os.path.islink(self.run):
-                add("live", self.run + "/out")
-        else:
-            item = row["work"]["run"]
-            if item["phase"] in ("source", "staged"):
-                for path in (self.run, self._work_tomb(item, row["identity"])):
-                    try:
-                        parent = os.lstat(os.path.dirname(path))
-                        st = os.lstat(path)
-                    except OSError:
-                        continue
-                    if (stat.S_ISDIR(st.st_mode) and [st.st_dev, st.st_ino] == item["inode"]
-                            and [parent.st_dev, parent.st_ino] == item["parent"]):
-                        add("live", path + "/out")
-                        break
+        if live is not None:
+            add("live", live + "/out")
         if row is None:
             self._staged_generation(add)
         if row is not None and row["phase"] == "deleting":
@@ -1372,10 +1382,11 @@ class Store:
         """
         self.require_lock()
         row = self.clean_pending()
-        return dict(pending=row is not None, discard=row.get("discard") if row is not None else None,
+        live = self._cleanup_run(row)
+        return dict(live=live, pending=row is not None, discard=row.get("discard") if row is not None else None,
                     kept=row.get("kept") if row is not None else None,
                     kept_files=row.get("kept_files") if row is not None else None,
-                    generations=[dict(label=label, out=out) for label, out in self.output_generations(row)])
+                    generations=[dict(label=label, out=out) for label, out in self.output_generations(row, live)])
 
     def clean_begin(self, discard=False, kept=None, files=None):
         """Record the intent to clean, with the decision to discard or not, what local clean kept of each generation (kept_map) and the names

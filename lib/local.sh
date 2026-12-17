@@ -680,9 +680,10 @@ kept_files_proved() {
 # deleted); a legacy run has the live OUT and the saved copy.
 run_generations() {
   local run=$1 j l o sv
-  RGENS=() RDISCARD=null RKEPT=null RKFILES=null
+  RGENS=() RDISCARD=null RKEPT=null RKFILES=null RLIVE=''
   if [ "$LC_SCHEMA" = true ]; then
     j=$(lc clean-outputs "$run") || return 1
+    RLIVE=$(jq -er 'select(has("live")) | if .live == null then "" else .live | strings | select(startswith("/")) end' <<<"$j") || return 1
     RDISCARD=$(jq -r '.discard' <<<"$j"); RKEPT=$(jq -c '.kept' <<<"$j"); RKFILES=$(jq -c '.kept_files' <<<"$j")
     while IFS= read -r -d '' l && IFS= read -r -d '' o; do RGENS+=("$l" "$o"); done < <(jq -j '.generations[] | .label, "\u0000", .out, "\u0000"' <<<"$j")
   else
@@ -691,6 +692,33 @@ run_generations() {
   fi
   return 0
 }
+# Check the owned clone before cleanup starts or resumes. A bulk command's
+# internal --discard (legacy archive or gone record) cannot authorize loss of
+# clone work. Neither can a previous discard when resumed without the flag.
+clean_worktree() {
+  local live=$1 discard=$2 counts tracked untracked detail
+  [ -z "${QARGI_SNAP_CACHE:-}" ] || discard=''
+  if ! counts=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from local_run import worktree_changes
+why = []
+changes = worktree_changes(sys.argv[2], why)
+if changes is None:
+    sys.exit("inspection: " + "; ".join(why))
+print(len(changes[0]), len(changes[1]))' "$(dirname "$0")" "$live/clone" </dev/null) || ! [[ $counts =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+    [ -n "$discard" ] || die "cannot inspect worktree in $live/clone: state is unknown, so the run and all its artifacts are kept$(discard_hint '--discard drops them on purpose')"
+    echo "qargi: warning: worktree state is unknown; $live is dropped on purpose" >&2
+    return 0
+  fi
+  tracked=${BASH_REMATCH[1]} untracked=${BASH_REMATCH[2]}
+  [ "$counts" != "0 0" ] || return 0
+  detail="$live/clone holds $untracked untracked file(s) and $tracked uncommitted change(s) to tracked files"
+  [ -n "$discard" ] || die "$detail. Nothing was removed. Copy the work outside the run and TMP before restoring a clean clone, then retry clean. Never run git in a write member's clone$(discard_hint 'only use --discard to drop the work on purpose')"
+  audit_log "local:clean-discard" "$RUN: --discard requested, $detail" || die "could not record discard of $live, nothing was removed"
+  echo "qargi: warning: --discard will drop this work on purpose: $detail" >&2
+}
+
 # The released recovery contract uses the registry's TMP, never RUN/tmpdir.
 # It records no identity and cannot prove process quiescence. Keep its confinement
 # and one-filesystem deletion separate from current lifecycle ownership.
@@ -2287,6 +2315,7 @@ WRAP
           refuse clean-plain-resume-discard run="$RUN"
         fi
         [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
+        [ -z "$RLIVE" ] || clean_worktree "$RLIVE" "$DISCARD"
         # the generations hold what was kept of them, and runs-kept still holds what was kept there: nothing is kept again. When the generations are as the intent
         # saw them but a kept file was edited or removed in runs-kept since, what is missing is kept again (under the next free name, never over the lead's edit), by
         # the decision the intent recorded, which saw exactly these contents; anything else is kept again by this command's decision. A plain resume that keeps again by
@@ -2338,14 +2367,8 @@ WRAP
       die "$RUN is a read-only run and its output holds patches. A read-only run's product is a report, never patches; nothing was removed (--discard drops the run on purpose)"
     fi
     # Observe the worktree before clean changes state; commit inspection below also gates removal.
-    wt='unknown unknown'
     if [ -d "$RUN" ] && [ ! -L "$RUN" ]; then
-      wt=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from local_run import worktree_changes; why = []; c = worktree_changes(sys.argv[2], why); print("inspection: " + "; ".join(why), file=sys.stderr) if c is None else None; print("%d %d" % (len(c[0]), len(c[1])) if c is not None else "unknown unknown")' \
-        "$(dirname "$0")" "$RUN/clone" </dev/null) || wt='unknown unknown'
-      if [ "$wt" = 'unknown unknown' ]; then
-        [ -n "$DISCARD" ] || die "cannot inspect worktree in $RUN/clone: state is unknown, so the run and all its artifacts are kept (--discard drops them on purpose)"
-        echo "qargi: warning: worktree state is unknown; $RUN is dropped on purpose" >&2
-      fi
+      clean_worktree "$RUN" "$DISCARD"
     fi
     marshal_touch_run "$RUN"   # the lead's clean keeps its lease on the feature the run is based on
     # a run whose review apply is under way is not removed, --discard or not: the apply reads the run's files and its saved copy, and writes the branch and the record
@@ -2448,9 +2471,6 @@ WRAP
     reg_val rt "$RUN" tmpdir
     rrun=$(readlink -f -- "$RUN" 2>/dev/null) || rrun=$RUN   # the registry's name of the run, taken while the directory is there
     res=$(home_residue "$RUN")   # links a start of local run left in the run home: rm removes a link, never what it points to
-    # what the clone holds that no commit has (new files never added, changes to tracked files), read the way local run reads it (nothing the member put
-    # in the clone's git configuration runs): removed with the run, so it is said
-    read -r wtt wtu _ <<<"$wt"
     tm_lap checks
     # what the member left in OUT beside the standard set is copied to the state before OUT is removed, with what the saved generations of it hold (they go with the run)
     run_generations "$RUN" || exit 3
@@ -2465,11 +2485,7 @@ WRAP
       { [ -z "$rt" ] || rm -rf --one-file-system -- "$rt"; } && rm -rf --one-file-system -- "$RUN" || die "could not remove $RUN or its temporary directory completely; not recorded as cleaned: fix the mount or permission and rerun clean"
     fi
     tm_lap removal
-    [ "$wtt" != unknown ] || echo "qargi: warning: the removed clone's worktree state was unknown" >&2
     [ -z "$res" ] || echo "qargi: note: removed with the run what its run home held: $(paste -sd ';' - <<<"$res" | LC_ALL=C tr -d '\000-\037\177')" >&2
-    if [[ ${wtu:-0} =~ ^[1-9][0-9]*$ ]] || [[ ${wtt:-0} =~ ^[1-9][0-9]*$ ]]; then
-      echo "qargi: warning: removed with the run what no commit had: $RUN/clone held ${wtu:-0} untracked file(s) (new files never added) and ${wtt:-0} uncommitted change(s) to tracked files; to keep such work, copy the files out of the clone before clean (never run git in a write member's clone)" >&2
-    fi
     if [ "$LC_SCHEMA" != true ]; then
       sv=$(saved_of "$RUN")
       [ -z "$sv" ] || saved_stray_rm "$sv" || fail "removed $RUN, but could not remove its saved copy $sv completely; not recorded as cleaned: fix the mount or permission and rerun clean"

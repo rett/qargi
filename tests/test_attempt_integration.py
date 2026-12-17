@@ -728,6 +728,40 @@ class ApplyAndSignals(Integration):
         (self.run / "out/manifest.json").write_text(json.dumps(manifest))
         (self.run / "out/series.md").write_text("One fixture patch.\n")
 
+    def test_merged_run_with_dirty_clone_survives_bulk_cleanup(self):
+        self.prepare()
+        self.collect()
+        self.verify()
+        self.cmd("review", "apply", self.run, "--project", "demo")
+        self.git("merge", "--no-edit", "agent/example")
+        # The collected, verified and merged commit does not cover later edits.
+        clone = self.run / "clone"
+        (clone / "result.txt").write_bytes(b"staged change\x00")
+        self.git("add", "result.txt", repo=clone)
+        (clone / "notes").write_bytes(b"uncollected\x00")
+        marker = self.root / "fsmonitor-ran"
+        config = clone / ".git/config"
+        original = config.read_bytes()
+        with config.open("a") as f:
+            f.write("\n[core]\n fsmonitor = touch %s\n" % marker)
+        tmp = Path((self.run / "tmpdir").read_text().strip())
+        (tmp / "keep").write_text("evidence")
+        evidence = lambda: [self.bytes_tree(p) for p in (self.run, tmp, self.saved, self.state / "attempts", self.state / "apply")]
+        before = evidence()
+        for args in (("--applied",), ("--stale", "0", "--yes")):
+            out = self.cmd("local", "clean", *args, "--scratch", self.root, ok=False)
+            self.assertIn("1 untracked file(s) and 1 uncommitted change(s)", out)
+            self.assertFalse(marker.exists())
+            self.assertEqual(evidence(), before)
+            self.assertFalse(self.registry_row().get("cleaned"))
+        config.write_bytes(original)
+        (clone / "notes").rename(self.root / "saved-notes")
+        (clone / "result.txt").rename(self.root / "saved-result")
+        (clone / "result.txt").write_text("result\n")
+        self.git("add", "result.txt", repo=clone)
+        self.cmd("local", "clean", self.run)
+        self.assertFalse(self.run.exists())
+
     def test_apply_uses_prepared_base_nested_verify_scrub_and_clean(self):
         self.prepare()
         self.collect()
@@ -1186,6 +1220,92 @@ class Cleanup(Integration):
         self.assertFalse((kept / 'foreign.diff').exists())
         self.assertFalse(tomb.exists())
         self.assertEqual((source / 'out/foreign.diff').read_text(), 'not this run')
+
+    def test_dirty_clean_needs_explicit_logged_discard(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self.prepare()
+                if legacy:
+                    self.unmark()
+                (self.run / 'out/manifest.json').write_text('{}')
+                self.verify()
+                wanted = self.run / 'clone/new'
+                wanted.write_bytes(b'new\x00')
+                self.assertIn('1 untracked file(s)', self.cmd('local', 'clean', self.run, ok=False))
+                self.assertEqual(wanted.read_bytes(), b'new\x00')
+                self.assertFalse(self.registry_row().get('cleaned'))
+                self.verify()  # the refusal left the run usable
+                if legacy:
+                    # The bulk archive covers OUT alone. Its internal discard
+                    # cannot stand in for consent to lose the clone.
+                    (self.run / 'applied').write_text('agent/example %s now\n' % self.sha)
+                    args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
+                    plan = self.cmd(*args)
+                    token = plan.split('plan token: ')[1].split()[0]
+                    out = self.cmd(*args, '--plan', token, '--approved', 'archive fixture', ok=False)
+                    self.assertIn('1 untracked file(s)', out)
+                    self.assertEqual(wanted.read_bytes(), b'new\x00')
+                else:
+                    audit_path = self.state / 'audit.log'
+                    if audit_path.exists():
+                        audit_path.rename(self.root / 'previous-audit')
+                    audit_path.mkdir()
+                    self.assertIn('audit log', self.cmd('local', 'clean', self.run, '--discard', ok=False))
+                    self.assertEqual(wanted.read_bytes(), b'new\x00')
+                    self.assertFalse((Path(self.store.area) / self.store.clean_name).exists())
+                    audit_path.rmdir()
+                out = self.cmd('local', 'clean', self.run, '--discard')
+                self.assertIn('--discard will drop this work', out)
+                self.assertFalse(self.run.exists())
+                audit = [json.loads(line) for line in (self.state / 'audit.log').read_text().splitlines()]
+                self.assertTrue(any(a['verb'] == 'local:clean-discard' and str(self.run) in a['detail']
+                                    and '1 untracked file(s)' in a['detail'] for a in audit))
+                if not legacy:
+                    receipt, = (self.state / 'attempts/.receipts').glob(self.run.name + '.*.json')
+                    self.assertEqual(json.loads(receipt.read_text())['disposition'], 'discarded')
+
+    def test_resume_checks_owned_clone_before_staging_and_after_run_rename(self):
+        self.prepare('review')
+        tmp = Path((self.run / 'tmpdir').read_text().strip())
+        (tmp / 'keep').write_bytes(b'evidence')
+        (self.run / 'out/report.md').write_text('# Findings\nNone.\nverdict: accept\n')
+        self.verify()
+        with self.locked():
+            self.store.clean_begin()
+        wanted = self.run / 'clone/late'
+        wanted.write_bytes(b'late\x00')
+        evidence = lambda: [self.bytes_tree(p) for p in (self.run, tmp, self.saved, self.state / 'attempts')]
+        before = evidence()
+        out = self.cmd('local', 'clean', self.run, ok=False)
+        self.assertIn('1 untracked file(s)', out)
+        self.assertNotIn('--discard', out)
+        self.cmd('local', 'clean', self.run, '--discard', ok=False)
+        self.assertEqual(evidence(), before)
+        index = self.run / 'clone/.git/index'
+        saved_index = index.read_bytes()
+        index.write_bytes(b'corrupt index')
+        out = self.cmd('local', 'clean', self.run, ok=False)
+        self.assertIn('cannot inspect worktree', out)
+        self.assertNotIn('--discard', out)
+        index.write_bytes(saved_index)
+        self.assertEqual(evidence(), before)
+        wanted.rename(self.root / 'late')
+        self.cmd('local', 'clean', self.run)
+        self.assertFalse(self.run.exists())
+
+        self.prepare()
+        source, tomb = self.interrupted_work_cleanup('run', 'rename')
+        shutil.rmtree(tomb / 'out')  # inspection is independent of live OUT
+        (tomb / 'clone/late').write_bytes(b'tomb\x00')
+        source.mkdir(mode=0o700)
+        (source / 'replacement').write_text('keep')
+        out = self.cmd('local', 'clean', self.run, ok=False)
+        self.assertIn(str(tomb / 'clone') + ' holds 1 untracked file(s)', out)
+        self.assertEqual((tomb / 'clone/late').read_bytes(), b'tomb\x00')
+        self.assertFalse(self.registry_row().get('cleaned'))
+        self.assertIn('--discard will drop this work', self.cmd('local', 'clean', self.run, '--discard'))
+        self.assertFalse(tomb.exists())
+        self.assertEqual((source / 'replacement').read_text(), 'keep')
 
     def test_interrupted_clean_uses_owned_tmp_never_member_named_directory(self):
         self.prepare()
