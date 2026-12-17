@@ -844,14 +844,25 @@ out=$($DA review apply --from-saved "$id19r" 2>&1); rc=$?
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
 PATH=$T/shim:$PATH PAUSE_AFTER="worktree add -q -b agent/conc" PAUSE_FLAG=$T/p-flag PAUSE_GO=$T/p-go $DA review apply "$R12" > "$T/conc1.out" 2>&1 &
 cpid=$!
-for _ in $(seq 100); do [ -e "$T/p-flag" ] && break; sleep 0.1; done
-wt12=$(git -C "$A" worktree list --porcelain | sed -n 's/^worktree \(.*apply-wt.*\)/\1/p')
-rp=$(jq -r .pid "$rec12" 2>/dev/null)
-[ -e "$T/p-flag" ] && [[ $rp =~ ^[0-9]+$ ]] && kill -0 "$rp" 2>/dev/null && [ -n "$(jq -r .ptoken "$rec12")" ] && [ -n "$wt12" ] \
-  && ok "(setup) the first apply is held inside: its record says started and carries its pid and start token, its worktree exists" || no "setup conc: flag=$([ -e "$T/p-flag" ] && echo yes || echo no) pid=$rp $(cat "$rec12" 2>&1)"
-out=$($DA review apply "$R12" 2>&1); rc=$?
-[ $rc = 3 ] && grep -q "lifecycle lock busy" <<<"$out" && [ -d "$wt12" ] && git -C "$A" rev-parse -q --verify agent/conc >/dev/null && [ "$(jq -r .status "$rec12")" = started ] && [ "$(jq -r .pid "$rec12")" = "$rp" ] \
-  && ok "a second apply of the run is refused while the first is alive, and removes neither its worktree, its branch nor its record" || no "second apply: rc=$rc $out"
+# A slow start can delay the shim. Stop waiting early if the first apply exits.
+if ! wait_until '[ -e "$T/p-flag" ] || ! kill -0 "$cpid" 2>/dev/null' 60; then
+  no "setup conc: timed out waiting for the first apply to pause"
+elif [ ! -e "$T/p-flag" ] || ! kill -0 "$cpid" 2>/dev/null; then
+  no "setup conc: the first apply exited before the second could start: $(cat "$T/conc1.out")"
+else
+  wt12=$(git -C "$A" worktree list --porcelain | sed -n 's/^worktree \(.*apply-wt.*\)/\1/p')
+  rp=$(jq -r .pid "$rec12" 2>/dev/null)
+  if [ "$rp" = "$cpid" ] && kill -0 "$rp" 2>/dev/null && [ -d "$wt12" ] &&
+      jq -e '.status == "started" and (.ptoken | length > 0)' "$rec12" >/dev/null; then
+    ok "(setup) the first apply is held inside: its record says started and carries its pid and start token, its worktree exists"
+    out=$($DA review apply "$R12" 2>&1); rc=$?
+    [ $rc = 3 ] && grep -q "lifecycle lock busy" <<<"$out" && [ -d "$wt12" ] && git -C "$A" rev-parse -q --verify agent/conc >/dev/null && [ "$(jq -r .status "$rec12")" = started ] && [ "$(jq -r .pid "$rec12")" = "$rp" ] \
+      && ok "a second apply of the run is refused while the first is alive, and removes neither its worktree, its branch nor its record" || no "second apply: rc=$rc $out"
+  else
+    no "setup conc: expected live holder $cpid and its worktree, got [$wt12] $(cat "$rec12" 2>&1)"
+  fi
+fi
+# Release even on setup failure, including a shim that reaches the pause after the timeout.
 : > "$T/p-go"; wait "$cpid"; rc1=$?
 [ $rc1 = 0 ] && [ "$(jq -r .status "$rec12")" = "done" ] && [ "$(git -C "$A" rev-list --count "$dev..agent/conc")" = 2 ] && [ -f "$R12/applied" ] && [ ! -d "$rec12.run" ] \
   && ok "the first apply then finishes: two commits on the branch, the record done, its lock removed" || no "first apply: rc=$rc1 $(cat "$T/conc1.out")"
