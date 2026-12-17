@@ -264,11 +264,14 @@ def view(run_record, shape, runtime_sandbox=None, *, env_pass=(), home=None, exe
     return box
 
 
-def visible(path, run_record, write=False):
+def visible(path, run_record, write=False, *, search=False):
     """Can a host file tool access this resolved path? Synthetic files, private tmpfs and the lead's procfs have no host equivalent."""
     try:
         box = view(run_record, "per_call")
         target = os.path.realpath(os.path.join(box.clone, path))
+        # A host search walks the real tree without the shell's masking mounts.
+        if search and any(paths_doc.below(login, target) for login in box.logins):
+            return False
         if target in box.data or paths_doc.below(target, "/proc"):
             return False
         for root in sorted(box.binds, key=len, reverse=True):

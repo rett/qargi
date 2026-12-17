@@ -4202,6 +4202,9 @@ class HookProtocol(unittest.TestCase):
         """glob_pointers (optional) maps a read or search tool to the pointers of its glob pattern; any other shape is a problem of the data."""
         g = self.load()
         self.assertEqual(g.DEFAULT_HOOK["glob_pointers"], {"Glob": ["/tool_input/pattern"]})
+        hook = dict(g.DEFAULT_HOOK, glob_pointers={"Read": ["/tool_input/pattern"]})
+        call = g.parse_call(hook, {"tool_name": "Read", "tool_input": {"pattern": "tree/**"}})
+        self.assertEqual((call.kind, call.path), ("search", "tree"))
         for gp in ({"Bash": ["/tool_input/pattern"]}, {"Nosuch": ["/p"]}, {"Glob": "/tool_input/pattern"}, {"Glob": []}, {"Glob": ["pattern"]}, ["/p"]):
             h = dict(g.DEFAULT_HOOK, glob_pointers=gp)
             self.assertIn("barrier.hook.glob_pointers", g.hook_problem(h) or "", gp)
@@ -11795,6 +11798,10 @@ class SandboxPaths(HookCase):
     def setUp(self):
         self.w = box_world(self)
         self.clone = os.path.join(self.w.runs["build"], "clone")
+        # The fixture's scratch directory can itself be inside a member run.
+        # Discover the fixture's runs normally, stopping at its outer boundary.
+        is_run = self.J.m.is_run
+        self.enterContext(patch.object(self.J.m, "is_run", lambda p: p.startswith(self.w.t + "/") and is_run(p)))
 
     def call(self, tool, inp, args=MEMBER, cwd=None, **env):
         return self.hook(list(args), {"tool_name": tool, "tool_input": inp, "cwd": cwd or self.w.home}, self.w.env(**env))
@@ -11839,6 +11846,34 @@ class SandboxPaths(HookCase):
         writes = [("Write", {"file_path": os.path.join(w.home, ".bashrc")}), ("Write", {"file_path": "lead-home/x"}), ("Edit", {"file_path": os.path.join(w.runs["build"], "contract/x.md")}),
                   ("Write", {"file_path": os.path.join(w.tmps["beta"], "x")}), ("Write", {"file_path": "/usr/local/x"})]
         self.refused(writes, "does not let a member write", cwd=clone)
+
+    def test_search_cannot_start_above_a_relocated_login_or_its_target(self):
+        # Keep the scratch parent visible even on a host where TMP lies under HOME.
+        box = self.J.run(lambda: __import__("member_sandbox"))
+        self.enterContext(patch.dict(box.POLICY, hide=["{HOME}", "{PASSWD_HOME}"]))
+        self.enterContext(patch.object(box.gate, "SHARED_TMP", ()))
+        below = box.paths_doc.below
+        self.enterContext(patch.object(box.paths_doc, "below", lambda p, top: top != "/dev" and below(p, top)))
+        self.enterContext(patch.object(box.pwd, "getpwuid", return_value=types_ns(pw_dir=self.w.home)))
+        xdg, external, runtime = (os.path.join(self.w.t, d) for d in ("settings", "external", "runtime"))
+        put_text(external + "/linked/marker", "fixture")
+        put_text(runtime + "/private/marker", "fixture")
+        put_text(xdg + "/public/marker", "fixture")
+        os.symlink(external + "/linked", xdg + "/anthropic")
+        os.symlink(external + "/linked", self.clone + "/link")
+        env = dict(XDG_CONFIG_HOME=xdg, CODEX_HOME=runtime + "/private", QARGI_MEMBER_RUN=self.w.runs["build"])
+
+        def searches(path):
+            return [("Grep", {"path": path, "pattern": "fixture"}), ("Glob", {"pattern": path + "/**"}),
+                    ("Glob", {"path": path, "pattern": "**/marker"})]
+
+        for root in (xdg, external, runtime, "link/.."):
+            with self.subTest(root=root):
+                self.refused(searches(root), "[member-box-path]", cwd=self.clone, **env)
+        self.refused([("Grep", {"pattern": "fixture"}), ("Glob", {"pattern": "**"})],
+                     "[member-box-path]", cwd=xdg, **env)
+        self.allowed(searches(xdg + "/public") + searches(".") + [("Read", {"file_path": xdg + "/public/marker"})],
+                     cwd=self.clone, **env)
 
     def test_a_path_in_no_run_from_outside_a_run_is_refused(self):
         """An in-session member works from the lead's directory: the run is the one the path lies in, so a path in none has no box to be judged by."""

@@ -9234,6 +9234,10 @@ def parse_call(hook, data):
             if not isinstance(pattern, str) or not isinstance(path, str):
                 raise TypeError("%s: a glob pattern is a string" % gp)
             path = pattern_reach(path, pattern)
+            if path:
+                # A read tool with a glob can walk a tree too. Keep refusing
+                # a read that provides no starting path under the sandbox.
+                kind = "search"
             break
     cwd = (pointer(data, hook["cwd_pointer"]) if hook.get("cwd_pointer") else None) or os.getcwd()
     return Call(kind, name, command if kind == "shell" else "", path, cwd)
@@ -9711,7 +9715,7 @@ def file_refusal(call, need):
         return with_code("member-box-run", "qargi guard: %s, and %s." % (why, held))
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import member_sandbox
-    if not member_sandbox.visible(full, registered_run(run), write=write):
+    if not member_sandbox.visible(full, registered_run(run), write=write, search=call.kind == "search"):
         return with_code("member-box-path", "qargi guard: the box of the run %s does not %s %s (resolved: %s), and %s; %s the clone, OUT or TMP of your run."
                          % (run, "let a member write" if write else "show", call.path or full, full, held, "write in" if write else "read"))
     return None

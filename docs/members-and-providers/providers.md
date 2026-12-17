@@ -76,6 +76,8 @@ In each shipped local definition, `resources.logins.home_paths` lists private en
 
 Both the per-call shell and the runtime process hide these entries and their symlink targets. An existing file needs a hidden parent directory. If the sandbox cannot hide a target or a bind would expose it again, setup fails. The separate sign-in refresh still receives its one locked input file. The leak probe compares filesystem identities so an empty replacement mount passes. The escape corpus uses each local definition's `canary` ID and relative path to seed and attempt to read a separate file under a scratch home.
 
+Host file tools run outside those mounts. When the member sandbox applies, the guard refuses a search starting at or above a private login entry or its target (`member-box-path`). For a glob it checks the directory before the first wildcard. Narrow the search to a visible sibling directory or the clone.
+
 The index's `default_hook` identifies the shipped hook used when `qargi __guard` has no `--provider`. Its definition supplies the hook protocol, MCP naming rules and runtime name for sandbox exceptions. Other hook runtimes get an explicit `--provider` even when they share the protocol. A copy of the shipped hook adapter uses its directory name for both `dispatch-local` and `barrier-check`. Refresh existing members of such a runtime with `qargi agent refresh NAME --project PROJECT`.
 
 ## More than one local runtime in a project
