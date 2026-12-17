@@ -9414,10 +9414,8 @@ def shipped_defaults():
 try:
     DEFAULT_RUNTIME, DEFAULT_HOOK, DEFAULT_MCP = shipped_defaults()
 except Exception:
-    if __name__ != "__main__":
-        raise
-    print("qargi guard: cannot read the shipped member policy, refusing every call.", file=sys.stderr)
-    sys.exit(2)
+    # The dispatcher imports this module. Refuse at the common entry point.
+    DEFAULT_RUNTIME, DEFAULT_HOOK, DEFAULT_MCP = None, None, None
 
 _MCP = [DEFAULT_MCP]                                         # the MCP names of the runtime whose hook this is (main sets it for --provider NAME; None: the runtime has none, and no call is an MCP call)
 MEMBER = {"project": "", "roles": ()}                         # whose member the hook command says this is (--project P --roles a,b)
@@ -9866,6 +9864,9 @@ def decide(hook):
 
 def main():
     global CLASS
+    if DEFAULT_HOOK is None:
+        print("qargi guard: cannot read the shipped member policy, refusing every call.", file=sys.stderr)
+        return 2
     hook = DEFAULT_HOOK
     _MCP[0] = DEFAULT_MCP
     _RUNTIME[0] = DEFAULT_RUNTIME

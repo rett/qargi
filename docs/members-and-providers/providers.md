@@ -70,7 +70,7 @@ A runtime's adapter (`lib/providers/NAME/adapter`, or a file of the pack) is opt
 
 ## Shipped member sandbox policy
 
-The member sandbox protects all shipped runtimes together, including those the project never enabled. The index in `lib/providers/policy/member.json` lists the required definitions under `lib/providers/`. The sandbox reads their JSON directly. A missing or symlinked definition stops policy loading. Library packs, extensions and adapters have no part in choosing these exclusions or the default hook.
+The member sandbox protects all shipped runtimes together, including those the project never enabled. The index in `lib/providers/policy/member.json` lists the required definitions under `lib/providers/`. The sandbox reads their JSON directly. A missing, malformed or symlinked definition stops policy loading. In that case `qargi __guard` refuses every call with exit 2, even with an explicit provider. Library packs, extensions and adapters have no part in choosing these exclusions or the default hook.
 
 In each shipped local definition, `resources.logins.home_paths` lists private entries under both `HOME` and the account's home directory. `home_env` names the variable that can relocate a runtime home. The cloud client's `config_dirs` also protect its directories under `.config`. Tool directories and individual runtime files cannot be bound over, above or inside these paths. The escape corpus uses each local definition's `canary` ID and relative path to seed and attempt to read a separate file under a scratch home.
 

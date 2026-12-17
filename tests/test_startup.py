@@ -453,8 +453,32 @@ class Guard(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("qargi guard:", r.stderr)
 
+    def test_unreadable_shipped_policy_refuses_before_provider_selection(self):
+        expected = "qargi guard: cannot read the shipped member policy, refusing every call.\n"
+        for name in ("policy/member", "claude-code", "codex"):
+            path = os.path.join(self.tool.lib, "providers", name + ".json")
+            original = path + ".saved"
+            os.rename(path, original)
+            for case in ("missing", "malformed", "linked"):
+                if case == "malformed":
+                    with open(path, "w") as f:
+                        f.write("{")
+                if case == "linked":
+                    os.unlink(path)
+                    os.symlink(original, path)
+                for args in ((), ("--provider", "claude-code")):
+                    for invoke in (self.tool.guard, self.tool.script):
+                        with self.subTest(name=name, case=case, args=args, entry=invoke.__name__):
+                            r = invoke(call("true"), *args)
+                            self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", expected))
+            os.replace(original, path)
+
     def test_the_arguments_after_the_guard_reach_it(self):
         """sys.argv of the module is what the script had (the lib directory the dispatcher passes is taken off): a read-only member may not write."""
+        # Give the scratch home its own run. An enclosing member's TMP is writable even for read-only calls.
+        for marker in ("ability", "refs.before"):
+            with open(os.path.join(self.tool.t, marker), "w") as f:
+                f.write("build\n")
         stdin = json.dumps({"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.tool.home, "x"), "content": "a"}, "cwd": self.tool.home})
         plain, ro = self.tool.guard(stdin), self.tool.guard(stdin, "--class", "read-only")
         self.assertEqual(plain.returncode, 0, plain.stderr)
