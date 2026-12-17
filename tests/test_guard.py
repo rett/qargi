@@ -11867,6 +11867,7 @@ class SandboxPaths(HookCase):
         put_text(external + "/linked/marker", "fixture")
         put_text(runtime + "/private/marker", "fixture")
         put_text(xdg + "/public/marker", "fixture")
+        put_text(xdg + "/public/sub/marker", "fixture")
         os.symlink(external + "/linked", xdg + "/anthropic")
         os.symlink(external + "/linked", self.clone + "/link")
         env = dict(XDG_CONFIG_HOME=xdg, CODEX_HOME=runtime + "/private", QARGI_MEMBER_RUN=self.w.runs["build"])
@@ -11882,6 +11883,27 @@ class SandboxPaths(HookCase):
                      "[member-box-path]", cwd=xdg, **env)
         self.allowed(searches(xdg + "/public") + searches(".") + [("Read", {"file_path": xdg + "/public/marker"})],
                      cwd=self.clone, **env)
+        # Checking only the visible prefix misses a climb into the hidden sibling.
+        climb = "*/../../anthropic/marker"
+        self.refused([("Glob", {"pattern": "public/" + climb}),
+                      ("Glob", {"pattern": xdg + "/public/" + climb}),
+                      ("Glob", {"path": xdg + "/public", "pattern": climb}),
+                      ("Glob", {"pattern": "public/../anthropic/*"})], "[member-box-path]", cwd=xdg, **env)
+        self.allowed([("Glob", {"pattern": "public/sub/../*/marker"}),
+                      ("Glob", {"path": xdg + "/public/sub", "pattern": "../**/marker"})], cwd=xdg, **env)
+
+    def test_glob_parent_steps_after_a_wildcard_are_refused_for_any_glob_pointer(self):
+        pointers = {"Read": ["/tool_input/mask"], "Grep": ["/tool_input/filter"]}
+        self.enterContext(patch.dict(self.J.m.DEFAULT_HOOK["glob_pointers"], pointers))
+        for role, args in (("build", MEMBER), ("review", REVIEWER)):
+            clone = os.path.join(self.w.runs[role], "clone")
+            for tool, key in (("Glob", "pattern"), ("Read", "mask"), ("Grep", "filter")):
+                with self.subTest(role=role, tool=tool):
+                    self.refused([(tool, {"path": clone, key: pattern}) for pattern in
+                                  ("**/../marker", "src/?/..", "[ab]//../marker", "{a,b}/sub/../marker")],
+                                 "[member-box-path]", args, clone)
+                    self.allowed([(tool, {"path": clone, key: "src/../**/a..b"})], args, clone)
+            self.allowed([("Grep", {"path": clone, "pattern": "*/../marker"})], args, clone)
 
     def test_a_path_in_no_run_from_outside_a_run_is_refused(self):
         """An in-session member works from the lead's directory: the run is the one the path lies in, so a path in none has no box to be judged by."""

@@ -9246,12 +9246,20 @@ def parse_call(hook, data):
 GLOB_CHARS = re.compile(r"[*?\[\]{}()!+@]")                  # a character that may start a pattern in a glob (an extglob and a brace too)
 
 
+class GlobTraversal(ValueError):
+    """A glob can leave the tree rooted at its literal prefix."""
+
+
 def pattern_dir(pattern):
     """The directory a glob pattern starts in: its literal part up to the last / before the first character that may be a pattern ("" for one that starts
     with a pattern, / for one at the root); a pattern with no such character is the path it names."""
     m = GLOB_CHARS.search(pattern)
     if not m:
         return pattern
+    # A literal parent step is resolved with the starting path. After a
+    # wildcard its reach depends on the matches (and links) the tool follows.
+    if ".." in pattern[m.start():].split("/"):
+        raise GlobTraversal
     literal = pattern[:m.start()]
     if "/" not in literal:
         return ""
@@ -9872,7 +9880,11 @@ def decide(hook):
         # the hook is only ever run on a tool call, and every protocol it supports sends JSON
         what = "is empty" if not text.strip() else "is not valid JSON (%s)" % str(e).splitlines()[0][:100]
         return refuse(hook, "qargi guard: the hook input %s, so the guard cannot read the call; refusing it." % what)
-    why = screen(parse_call(hook, data))
+    try:
+        call = parse_call(hook, data)
+    except GlobTraversal:
+        return refuse(hook, with_code("member-box-path", "qargi guard: a glob with a .. path component after a wildcard can leave the search directory."))
+    why = screen(call)
     return refuse(hook, why) if why else hook["allow"]["exit"]
 
 
