@@ -99,9 +99,12 @@ def _projects(conf):
 
 
 def _roots(run):
-    home = paths_doc.home_dir()
-    if not home:
+    # The paths document normalises HOME lexically. A mount must follow
+    # links before processing a subsequent .. component.
+    home = os.path.expanduser("~")
+    if not os.path.isabs(home):
         raise Refused("cannot resolve HOME")
+    home = os.path.realpath(home, strict=True)
     try:
         passwd = pwd.getpwuid(os.getuid()).pw_dir
     except KeyError:
@@ -110,20 +113,33 @@ def _roots(run):
                 AUTH=paths_doc.auth_root() or "", SCR=os.path.dirname(run), XDG_RUNTIME_DIR=os.environ.get("XDG_RUNTIME_DIR", ""))
 
 
+def _config_logins(roots):
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    cfg = xdg if os.path.isabs(xdg) else os.path.join(roots["HOME"], ".config")
+    return [os.path.join(cfg, d) for d in SHIPPED.config_dirs]
+
+
 def _login_paths(roots):
     """Protect both default homes as well as the locations selected by the lead's environment."""
     entries = SHIPPED.homes + [".config/" + d for d in SHIPPED.config_dirs]
     homes = [os.path.join(roots[h], d) for h in ("HOME", "PASSWD_HOME") for d in entries]
     configured = [os.environ[n] for n in SHIPPED.home_env if os.environ.get(n)]
-    xdg = os.environ.get("XDG_CONFIG_HOME", "")
-    if os.path.isabs(xdg):
-        configured.extend(os.path.join(xdg, d) for d in SHIPPED.config_dirs)
-    return _login_forms(homes + configured)
+    return _login_forms(homes + configured + _config_logins(roots))
 
 
 def _login_forms(paths):
-    # Resolve before normalising: a link followed by .. can change its meaning.
-    return list(dict.fromkeys(p for path in paths for p in (paths_doc.norm(path), os.path.realpath(path))))
+    # Anchor relative paths without abspath, which would collapse link/..
+    # first. Keep the entry in its real parent even if it too is a link.
+    forms = []
+    for path in paths:
+        if not os.path.isabs(path):
+            path = os.path.join(os.getcwd(), path)
+        parent, entry = os.path.split(path.rstrip("/"))
+        forms.append(paths_doc.norm(path))
+        if entry not in ("", ".", ".."):
+            forms.append(os.path.join(os.path.realpath(parent), entry))
+        forms.append(os.path.realpath(path))
+    return list(dict.fromkeys(forms))
 
 
 def _base(roots, modes, checkouts, repo=None):
@@ -487,7 +503,7 @@ def _leaks(roots, checkouts):
             continue
         patterns, dirs = row["paths"], []
         if name == "cloud-keys":
-            patterns, dirs = [], _login_forms(patterns)
+            patterns, dirs = [], _login_forms(patterns + _config_logins(roots))
         if name == "authority-store":
             patterns, dirs = [], patterns
         if name == "trusted-signing-keys":

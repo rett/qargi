@@ -218,6 +218,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Both member sandbox shapes hide shipped login directories under an absolute `XDG_CONFIG_HOME` and the targets of linked login entries. Setup refuses targets it cannot hide and binds that would expose them again. The leak probe distinguishes empty replacement mounts from the original directories.
 - The member guard refuses host searches such as Grep and Glob starting above a shipped login entry or its symlink target, including relocated runtime homes and login directories under `XDG_CONFIG_HOME`.
 - The guard refuses every call when the shipped default MCP naming rule is unusable or overlaps a built-in hook tool. This prevents an MCP call from bypassing role authorization.
+- Member sandbox mounts, bind checks and leak probes follow symlinks before `..` in the lead's home and relocated login paths. This keeps the actual login targets private when the path crosses a link.
 
 ## [0.3.23] - 2026-12-10
 

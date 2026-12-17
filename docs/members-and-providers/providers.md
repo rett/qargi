@@ -74,6 +74,8 @@ The member sandbox protects all shipped runtimes together, including those the p
 
 In each shipped local definition, `resources.logins.home_paths` lists private entries under both `HOME` and the account's home directory. `home_env` names the variable that can relocate a runtime home. The directories in `config_dirs` are protected under both homes' `.config` directories and under an absolute `XDG_CONFIG_HOME`. Other XDG settings and state directories remain subject to the usual bind rules.
 
+The sandbox and leak probe resolve links before following `..` in these paths. A relative runtime home starts in the caller's working directory. The sandbox requires an absolute `HOME` that resolves on the host.
+
 Both the per-call shell and the runtime process hide these entries and their symlink targets. An existing file needs a hidden parent directory. If the sandbox cannot hide a target or a bind would expose it again, setup fails. The separate sign-in refresh still receives its one locked input file. The leak probe compares filesystem identities so an empty replacement mount passes. The escape corpus uses each local definition's `canary` ID and relative path to seed and attempt to read a separate file under a scratch home.
 
 Host file tools run outside those mounts. When the member sandbox applies, the guard refuses a search starting at or above a private login entry or its target (`member-box-path`). For a glob it checks the directory before the first wildcard. Narrow the search to a visible sibling directory or the clone.

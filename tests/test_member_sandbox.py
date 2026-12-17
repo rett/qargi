@@ -154,6 +154,52 @@ class Policy(Scratch):
                     with self.assertRaisesRegex(M.Refused, "protected path"):
                         M.argv(box, 5, 6, range(len(box.data)))
 
+    def test_home_traversal_masks_the_real_login_in_views_and_probes(self):
+        self.outside_hidden_roots()
+        (self.home / "child").mkdir()
+        (self.other / "link").symlink_to("../lead/child")
+        target = put(self.root / "outside/login/marker", "fixture").parent
+        (self.home / ".codex").symlink_to(target)
+        config = put(self.home / ".config/anthropic/marker", "fixture").parent
+        del os.environ["XDG_CONFIG_HOME"]
+        for home in (self.home, self.other / "link/.."):
+            with self.subTest(home=home), mock.patch.dict(os.environ, HOME=str(home)):
+                roots = M._roots(str(self.run_dir))
+                self.assertEqual(roots["HOME"], str(self.home))
+                self.assertEqual(roots["PASSWD_HOME"], str(self.passwd))
+                for shape, modes in (("per_call", None), ("process", PROCESS)):
+                    for box in (M.view(self.row, shape, modes), M._probe_view(shape, modes)):
+                        self.assertIn(str(target), M._expect(box)["tmpfs"])
+                    self.answers(binds=[str(target)])
+                    with self.assertRaises(M.Refused):
+                        M.view(self.row, shape, modes)
+                    self.answers()
+                ids = {key: rows for key, _, _, rows in M._leaks(roots, [])}
+                for key, directory in (("runtime-homes", target), ("cloud-keys", config)):
+                    st = directory.stat()
+                    self.assertIn((str(directory), st.st_dev, st.st_ino), ids[key])
+
+    def test_relative_runtime_home_and_xdg_traverse_links_before_dot_dot(self):
+        self.outside_hidden_roots()
+        (self.root / "actual/child").mkdir(parents=True)
+        (self.tools / "link").symlink_to("../../actual/child")
+        runtime = put(self.root / "actual/runtime/marker", "fixture").parent
+        config = put(self.root / "linked-config/marker", "fixture").parent
+        entry = self.root / "actual/anthropic"
+        entry.symlink_to(config)
+        os.environ.update(CODEX_HOME="../tools/link/../runtime", XDG_CONFIG_HOME=str(self.tools / "link/.."))
+        (self.home / ".config").mkdir()
+        with contextlib.chdir(self.home / ".config"):
+            roots = M._roots(str(self.run_dir))
+            ids = {key: [p for p, _, _ in rows] for key, _, _, rows in M._leaks(roots, [])}
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                for box in (M.view(self.row, shape, modes), M._probe_view(shape, modes)):
+                    self.assertIn(str(entry), box.logins)
+                    for path in (runtime, config):
+                        self.assertIn(str(path), M._expect(box)["tmpfs"])
+            self.assertIn(str(runtime), ids["runtime-homes"])
+            self.assertIn(str(config), ids["cloud-keys"])
+
     def test_xdg_siblings_and_linked_config(self):
         self.outside_hidden_roots()
         xdg = self.root / "xdg"
