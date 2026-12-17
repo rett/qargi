@@ -47,6 +47,46 @@ class Inspection(unittest.TestCase):
         self.assertEqual(L.clone_commits(str(self.clone)), 1)
         self.assertEqual(L.clone_commits(str(self.clone), branches=True), 1)
 
+    def test_case_collisions_use_both_ignore_views(self):
+        nested = self.clone / 'src/odd\nname'
+        nested.mkdir(parents=True)
+        (nested / '.gitignore').write_text('*.log\n!keep.log\n!notes.log\nkeep.tmp\n')
+        for name in ('keep.log', 'keep.tmp', 'drop.log'):
+            (nested / name).write_bytes(b'tracked')
+        self.git('-C', str(self.clone), 'add', '-f', 'src')
+        self.git('-C', str(self.clone), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                 'commit', '-qm', 'nested ignore rules')
+        self.git('-C', str(self.clone), 'config', 'core.ignoreCase', 'true')
+        # KEEP.log needs configured negation despite a tracked collision.
+        # KEEP.tmp is visible only with literal matching. DROP.log is ignored in both.
+        for name in ('KEEP.log', 'KEEP.tmp', 'NOTES.log', 'DROP.log', 'other.log', 'both'):
+            (nested / name).write_bytes(b'work')
+        tracked, new = L.worktree_changes(self.clone)
+        self.assertEqual(tracked, [])
+        self.assertCountEqual(new, ['src/odd\nname/' + name
+                                    for name in ('KEEP.log', 'KEEP.tmp', 'NOTES.log', 'both')])
+
+    def test_configured_ignore_records_must_match_the_candidates(self):
+        self.git('-C', str(self.clone), 'config', 'core.ignoreCase', 'true')
+        (self.clone / '.gitignore').write_text('*.log\n')
+        (self.clone / ':!odd.log').write_bytes(b'ignored')
+        self.assertEqual(L.worktree_changes(self.clone), ([], ['.gitignore']))
+        original = subprocess.run
+
+        def inspect(argv, **kwargs):
+            if 'check-ignore' in argv:
+                return subprocess.CompletedProcess(argv, code, data, b'')
+            return original(argv, **kwargs)
+
+        with patch.object(L.subprocess, 'run', inspect):
+            code = 0
+            for data in (b'\0\0\0./wrong.log\0', b'.gitignore\0bad\0*.log\0./:!odd.log\0'):
+                self.assertIsNone(L.worktree_changes(self.clone))
+            code, data = 1, b'.gitignore\0001\0*.log\0./:!odd.log\0'
+            self.assertIsNone(L.worktree_changes(self.clone))
+            data = b'\0\0\0./:!odd.log\0'
+            self.assertEqual(L.worktree_changes(self.clone), ([], ['.gitignore', ':!odd.log']))
+
     def test_new_filter_after_preflight_cannot_execute(self):
         marker = self.root / 'helper-ran'
         config = self.gd / 'config'

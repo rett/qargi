@@ -173,6 +173,7 @@ qargi local list reads the record and the process of the runner (its start token
 run this way, 4 transport, 128+N interrupted by signal N.
 """
 import base64
+import contextlib
 import errno
 import fcntl
 import io
@@ -2477,20 +2478,29 @@ def inspection_env():
             "GIT_SSH_COMMAND": "false", "GIT_ASKPASS": "false", "GIT_NO_REPLACE_OBJECTS": "1"}
 
 
-def inspection_copy(gfd, dest):
+class InspectionBudget:
+    """One traversal budget for the clone and all populated submodules."""
+    def __init__(self):
+        self.deadline = time.monotonic() + WORKTREE_TIMEOUT
+        self.entries = INSPECTION_ENTRIES_MAX
+        self.remaining = INSPECTION_BYTES_MAX
+
+    def tick(self):
+        self.entries -= 1
+        if self.entries < 0:
+            raise InspectionError("metadata traversal/read-step limit exceeded")
+        if time.monotonic() > self.deadline:
+            raise InspectionError("metadata copy time limit exceeded")
+
+
+def inspection_copy(gfd, dest, budget):
     """Copy bounded regular metadata through directory fds, never a source link.
 
+    Return whether the private configuration enables case folding.
     The copy can mix moments of a concurrent writer. It is not an immutable view
     of the source; importantly Git never opens the source metadata or its config.
     """
-    deadline = time.monotonic() + WORKTREE_TIMEOUT
-    budget = [INSPECTION_ENTRIES_MAX, INSPECTION_BYTES_MAX]
-    def tick():
-        budget[0] -= 1
-        if budget[0] < 0:
-            raise InspectionError("metadata traversal/read-step limit exceeded")
-        if time.monotonic() > deadline:
-            raise InspectionError("metadata copy time limit exceeded")
+    tick = budget.tick
     def copy(srcfd, name, target, depth=0):
         tick()
         if os.path.relpath(target, dest) in ("objects/info/alternates", "objects/info/http-alternates"):
@@ -2506,7 +2516,7 @@ def inspection_copy(gfd, dest):
                     for entry in it:
                         copy(fd, entry.name, os.path.join(target, entry.name), depth + 1)
             elif stat.S_ISREG(st.st_mode):
-                if st.st_size > budget[1]:
+                if st.st_size > budget.remaining:
                     raise InspectionError("metadata byte limit exceeded (512 MiB in 0.2.13)")
                 if target == os.path.join(dest, "config") and st.st_size > GIT_CONFIG_MAX:
                     raise InspectionError("Git config byte limit exceeded (1 MiB)")
@@ -2521,7 +2531,7 @@ def inspection_copy(gfd, dest):
                         remaining -= len(data)
                     if os.read(fd, 1):
                         raise InspectionError("metadata changed during copying")
-                budget[1] -= st.st_size
+                budget.remaining -= st.st_size
                 after = os.fstat(fd)
                 if (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
                     raise InspectionError("metadata changed during copying")
@@ -2580,6 +2590,7 @@ def inspection_copy(gfd, dest):
         raise InspectionError("unsupported object format")
     boolean = ("true", "false", "yes", "no", "on", "off", "0", "1", "")
     safe = ""
+    ignore_case = False
     for key, allowed in (("filemode", boolean), ("ignorecase", boolean), ("symlinks", boolean),
                          ("autocrlf", boolean + ("input",)), ("eol", ("lf", "crlf", "native"))):
         values = entries.get("core." + key)
@@ -2588,15 +2599,33 @@ def inspection_copy(gfd, dest):
             value = value.lower() if isinstance(value, str) else value
             if value not in allowed:
                 raise InspectionError("unsupported core configuration value")
+            if key == "ignorecase":
+                ignore_case = value in ("true", "yes", "on", "1")
             safe += " %s = %s\n" % (key, value or "false")
     with open(os.path.join(dest, "config"), "w") as f:
         f.write("[core]\n repositoryformatversion = " + ("1" if fmt[0] == "sha256" else "0") +
                 "\n bare = false\n fsmonitor = false\n hooksPath = /dev/null\n untrackedCache = false\n" + safe)
         if fmt[0] == "sha256":
             f.write("[extensions]\n objectFormat = sha256\n")
+    return ignore_case
 
 
-def clone_git(clone, args, reasons=None):
+def run_inspection_git(gd, clone, args, data=None, *, accepted=(0,)):
+    env = dict(inspection_env(), GIT_DIR=gd, GIT_WORK_TREE=clone)
+    result = subprocess.run([INSPECTION_GIT] + args, cwd=gd, env=env,
+                            stdin=subprocess.DEVNULL if data is None else None, input=data,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WORKTREE_TIMEOUT, check=False)
+    # Even a successful status can warn about unreadable paths and omit them.
+    if result.returncode not in accepted or result.stderr:
+        raise InspectionError("Git inspection failed (invalid or unsupported repository data)")
+    return result
+
+
+def inspection_git(gd, clone, args, data=None):
+    return run_inspection_git(gd, clone, args, data).stdout
+
+
+def inspect_clone(clone, operation, reasons):
     """Inspect through a private metadata copy and trusted config, or unknown.
 
     Trusted run ancestors may be links; clone and .git must be plain directories.
@@ -2611,22 +2640,15 @@ def clone_git(clone, args, reasons=None):
         if any(os.path.commonpath((private, p)) == p for p in (clone, os.path.join(os.path.dirname(clone), "out"))):
             return inspection_unknown(reasons, "inspection state directory is inside member output or clone")
         os.makedirs(private, mode=0o700, exist_ok=True)
-        cfd = os.open(clone, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            gfd = os.open(".git", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cfd)
-        finally:
-            os.close(cfd)
-        try:
+        with contextlib.ExitStack() as stack:
+            cfd = os.open(clone, O_DIR)
+            stack.callback(os.close, cfd)
+            gfd = os.open(".git", O_DIR, dir_fd=cfd)
+            stack.callback(os.close, gfd)
+            budget = InspectionBudget()
             with tempfile.TemporaryDirectory(prefix="inspect.", dir=private) as gd:
-                inspection_copy(gfd, gd)
-                env = dict(inspection_env(), GIT_DIR=gd, GIT_WORK_TREE=clone)
-                result = subprocess.run([INSPECTION_GIT] + args, cwd=gd, env=env, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=WORKTREE_TIMEOUT, check=False)
-                if result.returncode:
-                    inspection_unknown(reasons, "Git inspection failed (invalid or unsupported repository data)")
-                return result
-        finally:
-            os.close(gfd)
+                ignore_case = inspection_copy(gfd, gd, budget)
+                return operation(gd, clone, cfd, gfd, budget, ignore_case)
     except InspectionError as e:
         return inspection_unknown(reasons, str(e))
     except subprocess.TimeoutExpired:
@@ -2637,26 +2659,189 @@ def clone_git(clone, args, reasons=None):
 
 def clone_commits(clone, branches=False, reasons=None):
     args = ["rev-list", "--count"] + (["--branches"] if branches else []) + ["HEAD", "--not", "--remotes=origin"]
-    r = clone_git(clone, args, reasons)
-    if r is None or r.returncode:
+    count = inspect_clone(clone, lambda gd, wt, *_: inspection_git(gd, wt, args), reasons)
+    if count is None:
         return None
-    if not r.stdout.strip().isdigit():
+    if not count.strip().isdigit():
         return inspection_unknown(reasons, "Git inspection returned an invalid commit count")
-    return int(r.stdout.strip())
+    return int(count.strip())
+
+
+def inspect_index(gd, clone):
+    """Expose hidden tracked edits in this private copy, including odd pathnames."""
+    def entries():
+        assume, skip, links = [], [], {}
+        for entry in inspection_git(gd, clone, ["ls-files", "-v", "--stage", "-z"]).split(b"\0"):
+            if not entry:
+                continue
+            header, _, name = entry.partition(b"\t")
+            tag, mode, oid, stage = header.split()
+            if len(tag) != 1 or not name:
+                raise InspectionError("invalid index entry")
+            if tag.islower():
+                assume.append(name)
+            if tag.upper() == b"S":
+                skip.append(name)
+            if mode == b"160000":
+                if stage != b"0":
+                    raise InspectionError("unmerged submodule")
+                links[name] = oid
+        return assume, skip, links
+
+    assume, skip, links = entries()
+    if not assume and not skip:
+        return links
+    index = os.path.join(gd, "index")
+    before = os.stat(index)
+    for option, names in (("--no-assume-unchanged", assume), ("--no-skip-worktree", skip)):
+        if names:
+            inspection_git(gd, clone, ["update-index", option, "-z", "--stdin"], b"\0".join(names) + b"\0")
+    # Retain racy timestamp detection for every other entry as well.
+    os.utime(index, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assume, skip, after = entries()
+    if assume or skip or after != links:
+        raise InspectionError("index flags can conceal tracked changes")
+    return links
 
 
 def worktree_changes(clone, reasons=None):
     """None (it cannot be told), or (tracked, untracked): the paths of the clone with uncommitted changes to tracked files (staged or not, deleted
     included) and untracked files Git does not ignore. Only the private metadata
     copy and its minimal configuration reach Git; no member filter is defined."""
-    st = clone_git(clone, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"], reasons)
-    if st is None or st.returncode != 0:
+    changes = inspect_clone(clone, inspect_worktree, reasons)
+    if changes is None:
         return None
-    tracked, untracked = [], []
-    for ent in st.stdout.split(b"\0"):
-        if len(ent) > 3:
-            (untracked if ent[:2] == b"??" else tracked).append(ent[3:].decode("utf-8", "replace"))
-    return tracked, untracked
+    return tuple([path.decode("utf-8", "replace") for path in group] for group in changes)
+
+
+@contextlib.contextmanager
+def inspection_directory(parent, parts, budget):
+    """Open a Git-supplied relative path beneath an anchored directory."""
+    fd = os.dup(parent)
+    try:
+        for part in parts:
+            budget.tick()
+            if part in (b"", b".", b"..", b".git"):
+                raise InspectionError("invalid submodule path")
+            child = os.open(part, O_DIR, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def module_metadata(wt, root_git, depth, budget):
+    """Accept a plain .git or the relative gitfile produced by submodule update.
+
+    Never ask Git to discover the directory. Consume the exact ascent back
+    to the clone lexically, then open only below its anchored .git/modules.
+    """
+    st = os.stat(".git", dir_fd=wt, follow_symlinks=False)
+    if stat.S_ISDIR(st.st_mode):
+        fd = os.open(".git", O_DIR, dir_fd=wt)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+        return
+    if not stat.S_ISREG(st.st_mode) or st.st_size > min(4096, budget.remaining):
+        raise InspectionError("unsupported submodule gitfile")
+    fd = os.open(".git", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=wt)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise InspectionError("unsupported submodule gitfile")
+        data = os.read(fd, 4097)
+    finally:
+        os.close(fd)
+    budget.remaining -= len(data)
+    prefix = b"gitdir: " + b"../" * depth + b".git/"
+    if len(data) != st.st_size or not data.startswith(prefix + b"modules/") or data.count(b"\n") != 1 or not data.endswith(b"\n"):
+        raise InspectionError("unsupported submodule gitfile")
+    with inspection_directory(root_git, data[len(prefix):-1].split(b"/"), budget) as fd:
+        yield fd
+
+
+def case_sensitive_others(gd, clone):
+    """Keep literal untracked names visible under either set of ignore rules."""
+    def others(*options):
+        data = inspection_git(gd, clone, ["-c", "core.ignoreCase=false", "ls-files",
+                                          "--others", "-z", *options])
+        if not data:
+            return []
+        paths = data.split(b"\0")
+        if paths.pop() or any(not path or path.startswith(b"/") or b".." in path.split(b"/") for path in paths):
+            raise InspectionError("invalid untracked inventory")
+        return paths
+
+    # Preserve the ordinary case-sensitive view. For names it excludes,
+    # apply configured ignore rules without folding names against the index.
+    visible = others("--exclude-standard")
+    known = set(visible)
+    candidates = [path for path in others() if path not in known]
+    if candidates:
+        # One source/line/pattern/path record per input, even for no match
+        # (exit 1). A leading ! identifies a negation, e.g. !keep.log.
+        # Prefix paths so a leading colon cannot introduce pathspec magic.
+        query = b"".join(b"./" + path + b"\0" for path in candidates)
+        result = run_inspection_git(gd, clone, ["check-ignore", "--no-index", "--stdin", "-z",
+                                                "--verbose", "--non-matching"], query, accepted=(0, 1))
+        fields = result.stdout.split(b"\0")
+        if fields.pop() or len(fields) != 4 * len(candidates):
+            raise InspectionError("incomplete ignore inventory")
+        for i, path in enumerate(candidates):
+            source, line, pattern, name = fields[4 * i:4 * i + 4]
+            if name != b"./" + path:
+                raise InspectionError("unexpected path in ignore inventory")
+            if (source or line or pattern) and not (source and line.isdigit() and pattern):
+                raise InspectionError("invalid ignore record")
+            if not pattern or pattern.startswith(b"!"):
+                visible.append(path)
+            elif result.returncode:
+                raise InspectionError("inconsistent ignore result")
+    return visible
+
+
+def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0):
+    links = inspect_index(gd, clone)
+    # Parent status ignores even staged gitlink changes. Compare the index
+    # alone to HEAD, including removed gitlinks, without visiting checkouts.
+    cached = inspection_git(gd, clone, ["diff-index", "--cached", "--name-only", "-z", "--no-renames",
+                                        "--ignore-submodules=none", "HEAD", "--"])
+    tracked = [path for path in cached.split(b"\0") if path]
+    untracked = []
+    for name, oid in links.items():
+        parts = name.split(b"/")
+        level = depth + len(parts)
+        if level > 64:
+            raise InspectionError("submodule directory depth limit exceeded")
+        with inspection_directory(cfd, parts, budget) as wt:
+            with os.scandir(wt) as it:
+                if next(it, None) is None:
+                    continue  # uninitialized gitlink
+            sub = os.path.join(clone, os.fsdecode(name))
+            with module_metadata(wt, root_git, level, budget) as src, \
+                    tempfile.TemporaryDirectory(prefix="inspect.", dir=os.path.dirname(gd)) as private:
+                sub_ignore_case = inspection_copy(src, private, budget)
+                if inspection_git(private, sub, ["rev-parse", "--verify", "HEAD"]).strip() != oid:
+                    tracked.append(name)
+                changes, new = inspect_worktree(private, sub, wt, root_git, budget, sub_ignore_case, level)
+                tracked.extend(name + b"/" + path for path in changes)
+                untracked.extend(name + b"/" + path for path in new)
+    status = inspection_git(gd, clone, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"])
+    for ent in status.split(b"\0"):
+        if not ent:
+            continue
+        if len(ent) <= 3 or ent[2:3] != b" ":
+            raise InspectionError("invalid status entry")
+        if ent[:2] == b"??":
+            untracked.append(ent[3:])
+        else:
+            tracked.append(ent[3:])
+    if ignore_case:
+        untracked.extend(case_sensitive_others(gd, clone))
+    return list(dict.fromkeys(tracked)), list(dict.fromkeys(untracked))
 
 
 def worktree_line(work, run):
@@ -2667,8 +2852,8 @@ def worktree_line(work, run):
                 "in a write member's clone, whose .git it could set to run a program as you)"
                 % (clone, work["tracked"], " and %d untracked file(s)" % work["untracked"] if work["untracked"] else ""))
     return ("WORKTREE=untracked: %s holds %d untracked file(s) no commit has and OUT holds no patches: new files never added are reported, not a "
-            "refusal (the refusal covers changes to tracked files), and they are lost with the clone when the run is cleaned (qargi local clean warns): "
-            "if they are the task's work, send the run back to commit and collect them" % (clone, work["untracked"]))
+            "refusal (the refusal covers changes to tracked files). Ordinary cleanup preserves the run while these files remain. "
+            "If they are the task's work, send the run back to commit and collect them" % (clone, work["untracked"]))
 
 
 # ---- what git in the clone would run (the clone's .git) --------------------------------------------------------------------------------

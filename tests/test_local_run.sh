@@ -105,8 +105,8 @@ verify_controls fakecmd
 verify_controls fakever
 proj rproj "$T/r" fakecmd; proj cproj "$T/r2" claude-code
 
-prep() { # repo slug [ability] -> exports RUN CLONE OUT
-  eval "$($DA local prepare --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"} | sed '/^$/,$d' | sed 's/^/export /')"; }
+prep() { # repo slug [ability [prepare options...]] -> exports RUN CLONE OUT
+  eval "$($DA local prepare --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"} "${@:4}" | sed '/^$/,$d' | sed 's/^/export /')"; }
 old_request() { # Trusted fixture of a schema-1 lifecycle record from before command requests.
   # Only cases deliberately switching runtime after prepare use this fixture;
   # prepared_request_cases.py checks that current records refuse drift.
@@ -1446,7 +1446,11 @@ b=\$(awk '\$1 == "local" && \$2 == "refs/heads/main" {print \$3}' "\$r/refs.befo
 exec "$STUBX" "\${a[@]}"
 SH
 chmod 755 "$T/bin/codex"
-setprov codex; prep "$T/r" wx1; printf 'BASE: main\nSCOPE: CHANGED.txt\n\nTASK: add CHANGED.txt holding ok\n\nDONE: grep -qx ok CHANGED.txt\n' > "$RUN/task.md"
+setprov codex
+printf 'add CHANGED.txt holding ok\n' > "$T/write-task"
+prep "$T/r" wx1 build --task-file "$T/write-task" --scope CHANGED.txt --done 'grep -qx ok CHANGED.txt'
+grep -qF 'Untracked files alone allow success but block ordinary cleanup. Commit and collect them too.' "$RUN/task.md" \
+  && ok "the Codex task explains how to preserve untracked work" || no "untracked work guidance missing from the task"
 out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && [ -f "$OUT/patches/0001-Changed-the-file-the-task-asks-for.patch" ] && [ -f "$OUT/manifest.json" ] && [ -f "$OUT/report.md" ] \
   && [ "$(jq -c --arg g "$CLONE/.git" '.argv | index(["--add-dir", $g]) != null' "$RUN/dispatch.json")" = true ] \
@@ -1493,7 +1497,9 @@ out=$($DA review check "$OUT" 2>&1); rc=$?
 mv "$T/wu-report.keep" "$OUT/report.md"
 echo tracked untracked blocked > "$T/wu-mode"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
-out=$($DA review check "$OUT" 2>&1); rc2=$?
+# Exercise the fixture lead's lifecycle check even when the checkout and TMP
+# are both inside a member run. All inputs and state have absolute fixture paths.
+out=$(cd / && "$DA" review check "$OUT" 2>&1); rc2=$?
 { [ "$rc" = 2 ] && [ "$rc2" = 0 ] && grep -q '^OK no commits (status BLOCKED): the commit was refused$' <<<"$out" && grep -q '^NOTE .*holds 1 uncommitted change(s) to tracked files (tracked.txt); the run is BLOCKED' <<<"$out" \
   && grep -q '^WARN .*holds 1 untracked file(s) no commit has (new.txt)' <<<"$out" \
   && grep -q 'structural validation of unsuccessful-attempt output is not acceptance' <<<"$out"; } \
@@ -1505,6 +1511,7 @@ out=$($DA review apply "$RUN" 2>&1); rc=$?
 git -C "$CLONE" checkout -q tracked.txt; echo untracked > "$T/wu-mode"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^OUTCOME=ok$' <<<"$out" && grep -qF "WORKTREE=untracked: $CLONE holds 1 untracked file(s) no commit has and OUT holds no patches: new files never added are reported, not a refusal (the refusal covers changes to tracked files)" <<<"$out" \
+  && grep -qF 'Ordinary cleanup preserves the run while these files remain.' <<<"$out" \
   && [ "$(jq -c '.worktree.refused' "$RUN/dispatch.json")" = false ]; } && ok "untracked files alone are said (WORKTREE=untracked), not a refusal" || no "untracked only: rc=$rc $out"
 rm -f "$CLONE/new.txt"; : > "$T/wu-mode"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
@@ -1541,13 +1548,29 @@ printf '\n[filter "x=y"]\n clean = touch %s; cat\n' "$T/filter-ran" >> "$CLONE/.
 got=$(PATH="$T/fgit:$PATH" python3 -I -c 'import sys; sys.path.insert(0, "lib"); import local_run as L; print(L.worktree_changes(sys.argv[1]))' "$CLONE" 2>&1)
 [ "$got" = "(['tracked.txt'], [])" ] && [ ! -e "$T/filter-ran" ] \
   && ok "a driver name with equals is safely omitted from the private inspection config" || no "filter name with equals: $got $(cat "$T/fgit.log")"
+# Cleanup inspects the current clone, even when dispatch recorded something else.
+dirty_clean_refused() {
+  local tracked=$1 untracked=$2 before out rc tmp
+  tmp=$(cat "$RUN/tmpdir")
+  before=$(find "$RUN" "$tmp" "$QARGI_STATE" -type f -exec sha256sum {} + | sort)
+  out=$($DA local clean "$RUN" 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -qF "$CLONE holds $untracked untracked file(s) and $tracked uncommitted change(s) to tracked files" <<<"$out" \
+    && grep -qF 'Copy the work outside the run' <<<"$out" && grep -qF 'Never run git' <<<"$out" && grep -qF -- '--discard' <<<"$out" \
+    && [ ! -e "$T/filter-ran" ] && [ -d "$tmp" ] && [ -d "$RUN" ] \
+    && [ "$before" = "$(find "$RUN" "$tmp" "$QARGI_STATE" -type f -exec sha256sum {} + | sort)" ]; } \
+    && ok "clean preserves every byte with $tracked tracked and $untracked untracked, without running member configuration" || no "dirty clean: rc=$rc $out"
+}
+dirty_clean_refused 1 0
+printf 'new\n' > "$CLONE/new.txt"
+dirty_clean_refused 1 1
+cp "$CLONE/tracked.txt" "$T/preserved-tracked"
 git -C "$CLONE" config --remove-section filter.evil; git -C "$CLONE" config --remove-section filter.a.b; git -C "$CLONE" config --remove-section 'filter.x=y'
 git -C "$CLONE" checkout -q tracked.txt; rm -rf "$T/fgit" "$T/fgit.log" "$T/fgit.config" "$T/wu-mode" "$T/wu-final.md" "$T/bin/codex"
-# a new file never added is not a refusal, so a clean of such a run removes it: never silently
-printf 'new\n' > "$CLONE/new.txt"
+dirty_clean_refused 0 1
+mv "$CLONE/new.txt" "$T/preserved-new"
 out=$($DA local clean "$RUN" 2>&1); rc=$?
-{ [ "$rc" = 0 ] && [ ! -e "$RUN" ] && grep -qF "qargi: warning: removed with the run what no commit had: $RUN/clone held 1 untracked file(s) (new files never added) and 0 uncommitted change(s) to tracked files" <<<"$out"; } \
-  && ok "local clean warns that it removes a new file of the clone no commit has" || no "clean untracked: rc=$rc $out"
+{ [ "$rc" = 0 ] && [ ! -e "$RUN" ] && [ "$(cat "$T/preserved-new")" = new ] && [ "$(cat "$T/preserved-tracked")" = c ]; } \
+  && ok "clean succeeds on the same run after preserving the work and clearing the clone" || no "clean after preservation: rc=$rc $out"
 
 # --- what git in the clone would run: the clone's .git (config, hooks/, info/) is compared before and after a run whose member can write it ---
 # fakecmd gives its write class no sandbox arguments, so nothing of the runtime holds the .git (unsandboxed); its read-only class has its sandbox flags

@@ -260,6 +260,24 @@ class PrepareAndVerify(Integration):
                 self.assertEqual((decoy / 'keep').read_text(), 'another run')
                 self.assertTrue(named.is_symlink() if form == 'link' else named.is_dir())
 
+    def test_legacy_ref_warning_precedes_discard_advice(self):
+        self.prepare()
+        self.unmark()
+        (self.run / 'out/manifest.json').write_text('{}')
+        (self.run / 'applied').write_text(f'agent/example {self.sha} now\n')
+        with (self.run / 'refs.before').open('a') as f:
+            f.write('local refs/heads/gone ' + self.sha + '\n')
+        work = self.run / 'clone/notes'
+        work.write_bytes(b'wanted')
+        out = self.cmd('local', 'clean', '--applied', '--scratch', self.root, ok=False)
+        warning, command, _ = out.partition(f'qargi local clean {self.run} --discard')
+        self.assertTrue(command, out)
+        self.assertIn('its work is merged', warning)
+        self.assertIn('out/ excludes the clone', warning)
+        self.assertIn('preserve wanted clone work outside RUN and TMP', warning)
+        self.assertIn('only with authorization', warning)
+        self.assertEqual(work.read_bytes(), b'wanted')
+
     def test_legacy_stale_and_applied_batches_and_retained_evidence(self):
         for route in ('stale', 'applied', 'gone-kept', 'gone-empty'):
             with self.subTest(route=route):
@@ -728,6 +746,51 @@ class ApplyAndSignals(Integration):
         (self.run / "out/manifest.json").write_text(json.dumps(manifest))
         (self.run / "out/series.md").write_text("One fixture patch.\n")
 
+    def test_merged_run_with_dirty_clone_survives_bulk_cleanup(self):
+        self.prepare()
+        self.collect()
+        self.verify()
+        self.cmd("review", "apply", self.run, "--project", "demo")
+        self.git("merge", "--no-edit", "agent/example")
+        # The collected, verified and merged commit does not cover later edits.
+        clone = self.run / "clone"
+        (clone / "result.txt").write_bytes(b"staged change\x00")
+        self.git("add", "result.txt", repo=clone)
+        (clone / "notes").write_bytes(b"uncollected\x00")
+        marker = self.root / "fsmonitor-ran"
+        config = clone / ".git/config"
+        original = config.read_bytes()
+        with config.open("a") as f:
+            f.write("\n[core]\n fsmonitor = touch %s\n" % marker)
+        tmp = Path((self.run / "tmpdir").read_text().strip())
+        (tmp / "keep").write_text("evidence")
+        evidence = lambda: [self.bytes_tree(p) for p in (self.run, tmp, self.saved, self.state / "attempts", self.state / "apply")]
+        before = evidence()
+        for args in (("--applied",), ("--stale", "0", "--yes")):
+            out = self.cmd("local", "clean", *args, "--scratch", self.root, ok=False)
+            self.assertIn("1 untracked file(s) and 1 uncommitted change(s)", out)
+            self.assertFalse(marker.exists())
+            self.assertEqual(evidence(), before)
+            self.assertFalse(self.registry_row().get("cleaned"))
+        config.write_bytes(original)
+        (clone / "notes").rename(self.root / "saved-notes")
+        (clone / "result.txt").rename(self.root / "saved-result")
+        (clone / "result.txt").write_text("result\n")
+        self.git("add", "result.txt", repo=clone)
+        for flag in ("assume-unchanged", "skip-worktree"):
+            with self.subTest(flag=flag):
+                self.git("update-index", "--" + flag, "result.txt", repo=clone)
+                (clone / "result.txt").write_text("hidden\n")
+                before = evidence()
+                for args in ((self.run,), ("--applied", "--scratch", self.root)):
+                    out = self.cmd("local", "clean", *args, ok=False)
+                    self.assertIn("0 untracked file(s) and 1 uncommitted change(s)", out)
+                    self.assertEqual(evidence(), before)
+                (clone / "result.txt").write_text("result\n")
+                self.git("update-index", "--no-" + flag, "result.txt", repo=clone)
+        self.cmd("local", "clean", self.run)
+        self.assertFalse(self.run.exists())
+
     def test_apply_uses_prepared_base_nested_verify_scrub_and_clean(self):
         self.prepare()
         self.collect()
@@ -1187,6 +1250,92 @@ class Cleanup(Integration):
         self.assertFalse(tomb.exists())
         self.assertEqual((source / 'out/foreign.diff').read_text(), 'not this run')
 
+    def test_dirty_clean_needs_explicit_logged_discard(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self.prepare()
+                if legacy:
+                    self.unmark()
+                (self.run / 'out/manifest.json').write_text('{}')
+                self.verify()
+                wanted = self.run / 'clone/new'
+                wanted.write_bytes(b'new\x00')
+                self.assertIn('1 untracked file(s)', self.cmd('local', 'clean', self.run, ok=False))
+                self.assertEqual(wanted.read_bytes(), b'new\x00')
+                self.assertFalse(self.registry_row().get('cleaned'))
+                self.verify()  # the refusal left the run usable
+                if legacy:
+                    # The bulk archive covers OUT alone. Its internal discard
+                    # cannot stand in for consent to lose the clone.
+                    (self.run / 'applied').write_text('agent/example %s now\n' % self.sha)
+                    args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
+                    plan = self.cmd(*args)
+                    token = plan.split('plan token: ')[1].split()[0]
+                    out = self.cmd(*args, '--plan', token, '--approved', 'archive fixture', ok=False)
+                    self.assertIn('1 untracked file(s)', out)
+                    self.assertEqual(wanted.read_bytes(), b'new\x00')
+                else:
+                    audit_path = self.state / 'audit.log'
+                    if audit_path.exists():
+                        audit_path.rename(self.root / 'previous-audit')
+                    audit_path.mkdir()
+                    self.assertIn('audit log', self.cmd('local', 'clean', self.run, '--discard', ok=False))
+                    self.assertEqual(wanted.read_bytes(), b'new\x00')
+                    self.assertFalse((Path(self.store.area) / self.store.clean_name).exists())
+                    audit_path.rmdir()
+                out = self.cmd('local', 'clean', self.run, '--discard')
+                self.assertIn('--discard will drop this work', out)
+                self.assertFalse(self.run.exists())
+                audit = [json.loads(line) for line in (self.state / 'audit.log').read_text().splitlines()]
+                self.assertTrue(any(a['verb'] == 'local:clean-discard' and str(self.run) in a['detail']
+                                    and '1 untracked file(s)' in a['detail'] for a in audit))
+                if not legacy:
+                    receipt, = (self.state / 'attempts/.receipts').glob(self.run.name + '.*.json')
+                    self.assertEqual(json.loads(receipt.read_text())['disposition'], 'discarded')
+
+    def test_resume_checks_owned_clone_before_staging_and_after_run_rename(self):
+        self.prepare('review')
+        tmp = Path((self.run / 'tmpdir').read_text().strip())
+        (tmp / 'keep').write_bytes(b'evidence')
+        (self.run / 'out/report.md').write_text('# Findings\nNone.\nverdict: accept\n')
+        self.verify()
+        with self.locked():
+            self.store.clean_begin()
+        wanted = self.run / 'clone/late'
+        wanted.write_bytes(b'late\x00')
+        evidence = lambda: [self.bytes_tree(p) for p in (self.run, tmp, self.saved, self.state / 'attempts')]
+        before = evidence()
+        out = self.cmd('local', 'clean', self.run, ok=False)
+        self.assertIn('1 untracked file(s)', out)
+        self.assertNotIn('--discard', out)
+        self.cmd('local', 'clean', self.run, '--discard', ok=False)
+        self.assertEqual(evidence(), before)
+        index = self.run / 'clone/.git/index'
+        saved_index = index.read_bytes()
+        index.write_bytes(b'corrupt index')
+        out = self.cmd('local', 'clean', self.run, ok=False)
+        self.assertIn('cannot inspect worktree', out)
+        self.assertNotIn('--discard', out)
+        index.write_bytes(saved_index)
+        self.assertEqual(evidence(), before)
+        wanted.rename(self.root / 'late')
+        self.cmd('local', 'clean', self.run)
+        self.assertFalse(self.run.exists())
+
+        self.prepare()
+        source, tomb = self.interrupted_work_cleanup('run', 'rename')
+        shutil.rmtree(tomb / 'out')  # inspection is independent of live OUT
+        (tomb / 'clone/late').write_bytes(b'tomb\x00')
+        source.mkdir(mode=0o700)
+        (source / 'replacement').write_text('keep')
+        out = self.cmd('local', 'clean', self.run, ok=False)
+        self.assertIn(str(tomb / 'clone') + ' holds 1 untracked file(s)', out)
+        self.assertEqual((tomb / 'clone/late').read_bytes(), b'tomb\x00')
+        self.assertFalse(self.registry_row().get('cleaned'))
+        self.assertIn('--discard will drop this work', self.cmd('local', 'clean', self.run, '--discard'))
+        self.assertFalse(tomb.exists())
+        self.assertEqual((source / 'replacement').read_text(), 'keep')
+
     def test_interrupted_clean_uses_owned_tmp_never_member_named_directory(self):
         self.prepare()
         tmp = Path((self.run / 'tmpdir').read_text().strip())
@@ -1224,7 +1373,267 @@ class Cleanup(Integration):
                 self.assertEqual(kept, snapshot())
                 self.assertTrue(self.run.exists())
 
-    def interrupted_work_cleanup(self, key, point):
+    def test_prepared_submodule_cleanup(self):
+        dep = self.root / 'dep'
+        dep.mkdir()
+        self.git('init', '-q', repo=dep)
+        (dep / 'data').write_text('base')
+        (dep / 'keep.log').write_text('tracked')
+        (dep / '.gitignore').write_text('*.log\n!keep.log\n')
+        (dep / '.gitattributes').write_text('data filter=member\n')
+        self.git('add', '.', repo=dep)
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base', repo=dep)
+        path = 'vendor/lib'
+        self.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', '--name', 'lib', dep, path)
+        self.git('commit', '-qm', 'dependency')
+        self.prepare()
+        (self.run / 'out/manifest.json').write_text('{}')
+        clone = self.run / 'clone'
+        self.assertEqual(list((clone / path).iterdir()), [])
+        # No checkout HEAD can reveal this staged-only gitlink change.
+        self.git('update-index', '--cacheinfo', '160000,%s,%s' % (self.sha, path), repo=clone)
+        before = self.bytes_tree(clone)
+        self.assertEqual(R.worktree_changes(clone), ([path], []))
+        self.assertIn('1 uncommitted change(s)', self.cmd('local', 'clean', self.run, ok=False))
+        self.assertEqual(self.bytes_tree(clone), before)
+        self.git('restore', '--staged', '--', path, repo=clone)
+        self.cmd('local', 'clean', self.run)
+        self.assertFalse(self.run.exists())
+
+        self.answers['roles']['build']['tools'] = [dict(kind='submodule', name='lib', path=path)]
+        (self.conf / 'projects/demo.json').write_text(json.dumps(self.answers))
+        self.prepare()
+        (self.run / 'out/manifest.json').write_text('{}')
+        self.verify()
+        clone = self.run / 'clone'
+        sub = clone / path
+        metadata = clone / '.git/modules/lib'
+        marker = self.root / 'ran'
+        with (metadata / 'config').open('a') as f:
+            f.write('\n[core]\n fsmonitor = touch %s\n[filter "member"]\n clean = touch %s; cat\n' % (marker, marker))
+        self.assertEqual(R.worktree_changes(clone), ([], []))
+        (sub / 'data').write_text('edit')
+        for tracked in (True, False):
+            if not tracked:
+                (sub / 'data').write_text('base')
+                (sub / 'new').write_text('keep')
+            counts = '0 untracked file(s) and 1 uncommitted' if tracked else '1 untracked file(s) and 0 uncommitted'
+            before = self.bytes_tree(clone)
+            for args in ((self.run,), ('--stale', '0', '--yes', '--scratch', self.root)):
+                self.assertIn(counts, self.cmd('local', 'clean', *args, ok=False))
+                self.assertEqual(self.bytes_tree(clone), before)
+                self.assertFalse(marker.exists())
+        (sub / 'new').rename(self.root / 'kept')
+        # The populated checkout has its own case setting, independent of the parent.
+        with (metadata / 'config').open('a') as f:
+            f.write('\n[core]\n ignoreCase = yes\n')
+        with (sub / 'DATA').open('xb') as f:
+            f.write(b'nested work')
+        before = self.bytes_tree(clone)
+        self.assertEqual(R.worktree_changes(clone), ([], [path + '/DATA']))
+        self.assertIn('1 untracked file(s)', self.cmd('local', 'clean', self.run, ok=False))
+        self.assertEqual(self.bytes_tree(clone), before)
+        (sub / 'DATA').rename(self.root / 'nested')
+        (sub / 'ignored.log').write_bytes(b'ignored')
+        (sub / 'KEEP.log').write_bytes(b'nested work')
+        before = self.bytes_tree(clone)
+        self.assertEqual(R.worktree_changes(clone), ([], [path + '/KEEP.log']))
+        self.assertIn('1 untracked file(s)', self.cmd('local', 'clean', self.run, ok=False))
+        self.assertEqual(self.bytes_tree(clone), before)
+        (sub / 'KEEP.log').rename(self.root / 'nested-log')
+        gitfile = sub / '.git'
+        original = gitfile.read_bytes()
+        gitfile.write_text('gitdir: ' + str(dep / '.git') + '\n')
+        self.assertIn('cannot inspect worktree', self.cmd('local', 'clean', self.run, ok=False))
+        gitfile.write_bytes(original)
+        metadata.rename(self.root / 'metadata')
+        metadata.symlink_to(self.root / 'metadata')
+        self.assertIsNone(R.worktree_changes(clone))
+        metadata.unlink()
+        (self.root / 'metadata').rename(metadata)
+        self.cmd('local', 'clean', self.run)
+        self.assertFalse(self.run.exists() or marker.exists())
+
+        self.prepare()
+        clone = self.run / 'clone'
+        # Move only the checkout HEAD, leaving its tree and the parent index intact.
+        index = clone / '.git/index'
+        before = index.read_bytes()
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                 'commit', '--allow-empty', '-qm', 'checkout only', repo=clone / path)
+        self.assertEqual(R.worktree_changes(clone), ([path], []))
+        self.assertEqual(index.read_bytes(), before)
+        self.git('update-index', '--cacheinfo', '160000,%s,%s' % (self.sha, path), repo=clone)
+        self.assertIn(path, R.worktree_changes(clone)[0])
+        (clone / path / 'new').write_text('discard')
+        self.assertIn('--discard will drop this work', self.cmd('local', 'clean', self.run, '--discard'))
+        self.assertFalse(self.run.exists())
+
+        self.prepare()
+        (self.run / 'clone' / path / '.git').unlink()
+        audit = self.state / 'audit.log'
+        audit.rename(self.root / 'prior-audit')
+        audit.mkdir()
+        self.assertIn('audit log', self.cmd('local', 'clean', self.run, '--discard', ok=False))
+        self.assertEqual((self.run / 'clone' / path / 'data').read_text(), 'base')
+        audit.rmdir()
+        self.assertIn('worktree state is unknown', self.cmd('local', 'clean', self.run, '--discard'))
+        self.assertIn('worktree state is unknown', audit.read_text())
+        self.assertFalse(self.run.exists())
+
+    def test_case_collision_survives_ordinary_bulk_and_resumed_cleanup(self):
+        self.check_case_collision('DATA')
+
+    def test_negated_collision_survives_ordinary_bulk_and_resumed_cleanup(self):
+        self.check_case_collision('KEEP.log')
+
+    def check_case_collision(self, collision):
+        (self.repo / 'data').write_bytes(b'base')
+        (self.repo / 'keep.log').write_bytes(b'tracked')
+        (self.repo / '.gitignore').write_text('ignored\n*.log\n!keep.log\n')
+        self.git('add', 'data', 'keep.log', '.gitignore')
+        self.git('commit', '-qm', 'tracked data and ignore rules')
+        self.prepare()
+        (self.run / 'out/manifest.json').write_text('{}')
+        self.verify()
+        tmp = Path((self.run / 'tmpdir').read_text().strip())
+        (tmp / 'keep').write_bytes(b'evidence')
+        clone = self.run / 'clone'
+        with (clone / '.git/config').open('a') as f:
+            f.write('\n[core]\n ignoreCase = true\n untrackedCache = true\n')
+        (clone / 'ignored').write_bytes(b'ignored')
+        self.assertEqual(R.worktree_changes(clone), ([], []))
+        with (clone / 'DATA').open('xb') as f:
+            f.write(b'new work\x00')
+        # The negation matches only with case folding. Both views see the odd name.
+        for name in ('KEEP.log', 'new\nfile'):
+            (clone / name).write_bytes(b'notes')
+        tracked, new = R.worktree_changes(clone)
+        self.assertEqual(tracked, [])
+        self.assertCountEqual(new, ['DATA', 'KEEP.log', 'new\nfile'])
+        for name in new:
+            if name != collision:
+                (clone / name).unlink()
+        self.assertEqual(R.worktree_changes(clone), ([], [collision]))
+
+        def evidence(run):
+            index = run / 'clone/.git/index'
+            return index.stat().st_mtime_ns, [self.bytes_tree(p) for p in
+                                             (run, tmp, self.saved, self.state / 'attempts')]
+
+        before = evidence(self.run)
+        for args in ((self.run,), ('--stale', '0', '--yes', '--scratch', self.root)):
+            out = self.cmd('local', 'clean', *args, ok=False)
+            self.assertIn('1 untracked file(s) and 0 uncommitted change(s)', out)
+            self.assertEqual(evidence(self.run), before)
+            self.assertFalse(self.registry_row().get('cleaned'))
+
+        saved = (clone / collision).rename(self.root / 'saved')
+        source, tomb = self.interrupted_work_cleanup('run', 'staged')
+        saved.rename(tomb / 'clone' / collision)
+        before = evidence(tomb)
+        self.assertIn('1 untracked file(s)', self.cmd('local', 'clean', source, ok=False))
+        self.assertEqual(evidence(tomb), before)
+        self.assertIn('--discard will drop this work', self.cmd('local', 'clean', source, '--discard'))
+        self.assertFalse(tomb.exists())
+        audit = [json.loads(line) for line in (self.state / 'audit.log').read_text().splitlines()]
+        self.assertTrue(any(a['verb'] == 'local:clean-discard' and str(tomb / 'clone') in a['detail']
+                            and '1 untracked file(s)' in a['detail'] for a in audit))
+
+    def test_case_sensitive_inventory_failures_leave_state_unknown(self):
+        with (self.repo / '.git/config').open('a') as f:
+            f.write('\n[core]\n ignoreCase\n')
+        (self.repo / '.gitignore').write_text('*.log\n')
+        (self.repo / 'file.log').write_bytes(b'work')
+        before = self.bytes_tree(self.repo)
+        original = subprocess.run
+
+        def inspect(argv, **kwargs):
+            if command not in argv or ('--exclude-standard' in argv) != standard:
+                return original(argv, **kwargs)
+            if isinstance(failure, Exception):
+                raise failure
+            return subprocess.CompletedProcess(argv, *failure)
+
+        for command, standard in (('--others', True), ('--others', False), ('check-ignore', False)):
+            for failure in ((1, b'', b''), (128, b'', b''), (0, b'', b'unreadable directory'),
+                            (0, b'partial', b''), (0, b'\0', b''), subprocess.TimeoutExpired('git', 1)):
+                with self.subTest(command=command, standard=standard, failure=failure), \
+                        mock.patch.object(R.subprocess, 'run', inspect):
+                    reasons = []
+                    self.assertIsNone(R.worktree_changes(self.repo, reasons))
+                    self.assertTrue(reasons)
+                    self.assertEqual(self.bytes_tree(self.repo), before)
+
+    def test_ignore_query_failure_preserves_run(self):
+        (self.repo / '.gitignore').write_text('*.log\n')
+        self.git('add', '.gitignore')
+        self.git('commit', '-qm', 'ignore logs')
+        self.prepare()
+        (self.run / 'out/manifest.json').write_text('{}')
+        clone = self.run / 'clone'
+        with (clone / '.git/config').open('a') as f:
+            f.write('\n[core]\n ignoreCase = true\n')
+        (clone / 'file.log').write_bytes(b'work')
+        self.assertEqual(R.worktree_changes(clone), ([], []))
+        before = self.bytes_tree(clone)
+        shim = self.bin / 'git'
+        shim.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                        "if 'check-ignore' in sys.argv: sys.exit(128)\n"
+                        f"os.execv({R.INSPECTION_GIT!r}, sys.argv)\n")
+        shim.chmod(0o755)
+        out = self.cmd('local', 'clean', self.run, ok=False)
+        self.assertIn('state is unknown', out)
+        self.assertEqual(self.bytes_tree(clone), before)
+        self.assertFalse(self.registry_row().get('cleaned'))
+
+    def test_resume_detects_edits_hidden_by_index_flags(self):
+        name = 'file with\na newline'
+        (self.repo / name).write_text('base')
+        self.git('add', name)
+        self.git('commit', '-qm', 'base file')
+        for flag in ('assume-unchanged', 'skip-worktree'):
+            with self.subTest(flag=flag):
+                self.prepare()
+                source, tomb = self.interrupted_work_cleanup('run', 'staged')
+                clone = tomb / 'clone'
+                self.git('update-index', '--' + flag, name, repo=clone)
+                index = clone / '.git/index'
+                before = index.read_bytes(), index.stat().st_mtime_ns
+                self.assertEqual(R.worktree_changes(clone), ([], []))
+                (clone / name).write_text('edit')
+                out = self.cmd('local', 'clean', source, ok=False)
+                self.assertIn('0 untracked file(s) and 1 uncommitted change(s)', out)
+                self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
+                self.assertEqual((clone / name).read_text(), 'edit')
+                self.assertIn('--discard will drop this work', self.cmd('local', 'clean', source, '--discard'))
+                self.assertFalse(tomb.exists())
+
+    def test_plain_resume_after_partial_run_deletion(self):
+        self.prepare('review')
+        (self.run / 'out/report.md').write_text('# Findings\nNone.\nverdict: accept\n')
+        self.verify()
+        clone = self.run / 'clone'
+        clone.rename(self.root / 'away')
+        self.assertIn('cannot inspect worktree', self.cmd('local', 'clean', self.run, ok=False))
+        (self.root / 'away').rename(clone)
+        source, tomb = self.interrupted_work_cleanup('run', 'staged', discard=False)
+        (tomb / 'out/late.diff').write_text('keep this')
+        residual = tomb / 'clone'
+        (residual / '.git/HEAD').unlink()
+        self.assertIn('cannot inspect worktree', self.cmd('local', 'clean', source, ok=False))
+        self.cmd('local', 'clean', source, '--discard', ok=False)
+        residual.rename(self.root / 'preserved')
+        residual.symlink_to(self.root / 'preserved')
+        self.assertIn('cannot inspect worktree', self.cmd('local', 'clean', source, ok=False))
+        residual.unlink()
+        self.assertIn('finished interrupted cleanup', self.cmd('local', 'clean', source))
+        self.assertFalse(tomb.exists())
+        self.assertTrue(self.registry_row().get('cleaned'))
+        self.assertEqual((self.state / 'runs-kept' / source.name / 'late.diff').read_text(), 'keep this')
+        self.assertTrue((self.root / 'preserved/.git').is_dir())
+
+    def interrupted_work_cleanup(self, key, point, *, discard=True):
         """Crash at rename, staged commit, deletion or removed commit of TMP/RUN."""
         item = json.loads((Path(self.store.path) / 'work.json').read_text())[key]
         source = Path(item['path'])
@@ -1250,7 +1659,7 @@ class Cleanup(Integration):
             if point in ('staged', 'removed') and row['work'][key]['phase'] == point:
                 raise OSError('interrupted after phase commit')
         with self.locked():
-            self.store.clean_begin(discard=True)
+            self.store.clean_begin(discard=discard)
             self.store.clean_stage()
             with mock.patch.object(A, 'sync_dir', sync), mock.patch.object(A.subprocess, 'run', remove), \
                     mock.patch.object(self.store, '_clean_commit', commit):
