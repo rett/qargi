@@ -155,11 +155,11 @@ fast | par | 300 | 2 | python3 tests/test_keep_files.py | lib/keep_files.py
 full | par | 300 | 75 | bash tests/test_local_bulk.sh | lib/local.sh lib/local_list.py lib/lib.sh lib/merged.py lib/legacy_runs.py lib/commands.py tests/test_local_bulk.sh
 # Member sandbox measured with -j 1 on this host. Budgets are ceil(seconds x 1.1). Bubblewrap could not create the network namespace,
 # so the 8 s sandbox run skipped the live per-call test. The live process test passed.
-fast | par | 300 | 9 | python3 tests/test_member_sandbox.py | lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/local_run.py lib/paths.py lib/paths_doc.py lib/provider.py lib/conformance/review.py
+fast | par | 300 | 9 | python3 tests/test_member_sandbox.py | lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/local_run.py lib/paths.py lib/paths_doc.py lib/provider.py lib/conformance/review.py lib/member_policy.py lib/providers/*
 # Per-call box measured 15 s with the live per-call test skipped on the same probe.
 full | par | 300 | 17 | python3 tests/test_member_box.py | bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/attempts.py lib/local_run.py tests/test_member_sandbox.py
 # Escape corpus measured 3 s with live containment skipped on the same probe.
-full | par | 300 | 4 | python3 tests/test_escape_corpus.py | lib/conformance/* bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py
+full | par | 300 | 4 | python3 tests/test_escape_corpus.py | lib/conformance/* bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/member_policy.py lib/providers/*
 # Dispatch measured 114 s with fake helpers for both sandbox modes.
 full | par | 400 | 126 | bash tests/test_member_sandbox_dispatch.sh | bin/qargi lib/local.sh lib/agent.sh lib/rolecard.py lib/refusals.json lib/provider.py lib/providers/* lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py tests/fakeprov.sh tests/fixtures.sh
 fast | par | 60 | 4 | python3 tests/test_attempts.py | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/lib.sh lib/paths.py lib/procenv.py bin/qargi tests/attempt_fixture.py

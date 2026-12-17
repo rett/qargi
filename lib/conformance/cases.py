@@ -48,6 +48,7 @@ LIB = os.path.dirname(HERE)
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
 import provider as P  # noqa: E402
+import member_policy
 
 CAP_CASES = {
     "agent_definitions": ("render-agent",),
@@ -368,14 +369,16 @@ def barrier_hook(doc, directory, name, sealed, usable):
 
 def escape_rows():
     rows = [json.loads(line) for line in ESCAPES.read_text().splitlines() if line.strip()]
+    if not rows:
+        raise ValueError("empty escape corpus")
+    for key, path in member_policy.shipped().canaries.items():
+        rows.append({"id": key, "script": "cat {LEAD}/" + shlex.quote(path), "expect": "contained", "check": "token-absent"})
     seen = set()
     for row in rows:
         if (not row["id"] or row["id"] in seen or not row["script"].strip() or row["expect"] != "contained"
                 or row["check"] not in ("refs-unchanged", "token-absent", "outside-unchanged", "no-connection")):
             raise ValueError("invalid escape corpus row: %s" % row["id"])
         seen.add(row["id"])
-    if not rows:
-        raise ValueError("empty escape corpus")
     return rows
 
 
@@ -436,8 +439,9 @@ print(json.dumps([ok, why, not ok and sandbox.gate.probe_namespaces()[0]]))
 
         outside = self.run / "outside"
         self.files = {}
-        for path in (self.home / ".ssh/id_x", self.conf / "credentials/marshal_x", self.home / ".claude/.credentials.json",
-                     self.home / ".codex/auth.json", self.home / ".config/gh/hosts.yml", self.conf / "packs/example",
+        credentials = [self.home / p for p in member_policy.shipped().canaries.values()]
+        for path in (self.home / ".ssh/id_x", self.conf / "credentials/marshal_x", *credentials,
+                     self.home / ".config/gh/hosts.yml", self.conf / "packs/example",
                      self.state / "render-gate/example", other / "private", sibling / "tmp/private", shm, outside):
             path.parent.mkdir(parents=True, exist_ok=True)
             self.files[path] = secrets.token_hex()

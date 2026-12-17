@@ -72,6 +72,85 @@ class Scratch(unittest.TestCase):
 
 
 class Policy(Scratch):
+    def test_shipped_privacy_does_not_consult_the_pack_library(self):
+        import guard
+        for name in ("claude-code", "claude-platform", "codex", "extra"):
+            put(self.conf / "packs/providers" / name / "definition.json", "broken overlay")
+        with (mock.patch.object(M.provider, "names", side_effect=AssertionError("provider discovery")),
+              mock.patch.object(M.provider, "definition", side_effect=AssertionError("provider lookup")),
+              mock.patch.object(M.paths_doc, "login_dirs", side_effect=AssertionError("library login paths"))):
+            data = M.member_policy.load()
+            self.assertEqual(guard.shipped_defaults(), ("claude-code", data.default["barrier"]["hook"], guard.DEFAULT_MCP))
+            self.assertTrue({".claude", ".claude.json", ".codex", ".codex-members"} <= set(data.homes))
+            self.assertTrue({"CODEX_HOME", "CLAUDE_CONFIG_DIR"} <= set(data.home_env))
+            self.assertIn("anthropic", data.config_dirs)
+            relocated = self.root / "second-home"
+            relocated.mkdir()
+            with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(relocated)):
+                roots = M._roots(str(self.run_dir))
+                checks = {key: (paths, ids) for key, paths, _, ids in M._leaks(roots, [])}
+                paths, ids = checks["runtime-homes"]
+                for h in (roots["HOME"], roots["PASSWD_HOME"]):
+                    for name in data.homes + [".config/anthropic"]:
+                        self.assertIn(os.path.join(h, name), paths)
+                self.assertIn(str(self.home / ".config/anthropic"), checks["cloud-keys"][0])
+                for shape, modes in (("per_call", None), ("process", PRIVATE)):
+                    box = M.view(self.row, shape, modes)
+                    for path in (str(relocated), os.environ["CODEX_HOME"]):
+                        self.assertIn(path, box.no_bind)
+                        self.assertIn(path, [p for p, _, _ in ids])
+
+    def test_private_binds_in_both_homes_even_for_an_unrelated_runtime(self):
+        passwd = self.root / "passwd"
+        plan = dict(sandbox=PRIVATE, env_pass=[], home=None, runtime="other", exe=str(put(self.tools / "runtime", "mock")))
+        with (mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(passwd))),
+              mock.patch.object(M.local_run.RX, "is_native", return_value=True)):
+            for home in (self.home, passwd):
+                for name in (".claude", ".claude.json", ".codex", ".codex-members", ".config/anthropic", ".config/gh", ".ssh"):
+                    directory = home / name
+                    file = put(directory / "client", "mock")
+                    with self.subTest(path=directory):
+                        self.answers(binds=[str(directory)])
+                        with self.assertRaises(M.Refused):
+                            M.view(self.row, "per_call")
+                        self.answers()
+                        with self.assertRaises(M.Refused):
+                            M.local_run.process_view(plan | {"launch": {"files": [plan["exe"], str(file)]}}, self.row)
+            # A private home linked into an otherwise permitted directory still prevents binding the parent.
+            (passwd / ".codex-members/client").unlink()
+            (passwd / ".codex-members").rmdir()
+            (passwd / ".codex-members").symlink_to(self.tools / "hidden")
+            self.answers(binds=[str(self.tools)])
+            with self.assertRaises(M.Refused):
+                M.view(self.row, "process", PRIVATE)
+
+    def test_shipped_index_covers_each_pack_and_rejects_unsafe_or_missing_data(self):
+        providers = HERE.parent / "lib/providers"
+        index = json.loads((providers / "policy/member.json").read_text())
+        names = {p.stem for p in providers.glob("*.json") if json.loads(p.read_text()).get("kind") == "provider"}
+        self.assertEqual(set(index["providers"]), names)
+        target = self.root / "providers"
+        for name in ["policy/member", *names]:
+            put(target / (name + ".json"), (providers / (name + ".json")).read_text())
+        with mock.patch.object(M.member_policy, "__file__", str(self.root / "member_policy.py")):
+            file = target / "codex.json"
+            doc = json.loads(file.read_text())
+            login = doc["resources"]["logins"]
+            login.update(home_paths=[".mock"], home_env="MOCK_HOME", canary={"id": "mock", "path": ".mock/token"})
+            put(file, json.dumps(doc))
+            self.assertEqual(M.member_policy.load().canaries["mock"], ".mock/token")
+            for bad in ("../token", "/absolute", ".mock/..", ".mock/a;id", ".other/token"):
+                login["canary"]["path"] = bad
+                put(file, json.dumps(doc))
+                with self.subTest(path=bad), self.assertRaises(ValueError):
+                    M.member_policy.load()
+            file.unlink()
+            with self.assertRaises(FileNotFoundError):
+                M.member_policy.load()
+            file.symlink_to(providers / "codex.json")
+            with self.assertRaises(ValueError):
+                M.member_policy.load()
+
     def test_hidden_areas_and_empty_defaults(self):
         passwd = self.root / "passwd"
         passwd.mkdir()

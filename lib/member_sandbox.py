@@ -18,12 +18,16 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gate_sandbox as gate
 import local_run
+import member_policy
 import paths
 import paths_doc
 import provider
 from conformance.review import SECRET_NAME
 
 POLICY = json.loads((HERE / "member-sandbox.json").read_text())
+SHIPPED = member_policy.shipped()
+POLICY["runtime_homes"] = SHIPPED.homes + [".config/" + d for d in SHIPPED.config_dirs]
+POLICY["runtime_home_env"] = SHIPPED.home_env
 Refused = gate.Refused
 PROFILE = {"unshare": POLICY["unshare"]}
 ERRORS = (Refused, OSError, ValueError, TypeError, RuntimeError)
@@ -147,7 +151,7 @@ def _tools(box, roots, tools):
     """Protect both homes, including credentials even below an otherwise permitted tool directory."""
     homes = {roots["HOME"], roots["PASSWD_HOME"]}
     protected = box.no_bind + [roots["TMP"], "/proc"]
-    private = [os.path.join(os.path.realpath(h), d) for h in homes for d in POLICY["runtime_homes"] + POLICY["private"]]
+    protected.extend(os.path.join(h, d) for h in homes for d in POLICY["runtime_homes"] + POLICY["private"])
     for tool in tools:
         if not isinstance(tool, str):
             raise Refused("invalid member bind")
@@ -157,8 +161,6 @@ def _tools(box, roots, tools):
         profile = {"binds": [{"path": tool, "mode": POLICY["tool"]}]}
         for h in homes:
             gate.check_bind_paths(profile, h, protected)
-        if any(paths_doc.below(tool, p) or gate.inside(p, tool) for p in private):
-            raise Refused("a member bind overlaps a private directory")
         box.binds[_directory(tool)] = POLICY["tool"]
 
 
@@ -436,7 +438,7 @@ def _identities(dirs):
 
 def _leaks(roots, checkouts):
     checks = []
-    for row in paths_doc.forbidden(paths_doc.context(None)):
+    for row in paths_doc.forbidden(paths_doc.context(None), login_config_dirs=SHIPPED.config_dirs):
         name = row["id"]
         if name in ("broker-key-agent", "owner-signers-writable"):
             continue

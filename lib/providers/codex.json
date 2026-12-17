@@ -61,6 +61,11 @@
     }
   },
   "resources": {
+    "logins": {
+      "home_paths": [".codex", ".codex-members"],
+      "home_env": "CODEX_HOME",
+      "canary": {"id": "codex", "path": ".codex/auth.json"}
+    },
     "contract_addenda": ["local-run.md"],
     "checkout": [
       {"path": "AGENTS.md", "type": "instructions", "surface": "local", "reads": "yes", "verified_on": null, "source": "codex-cli 0.167.1, codex debug prompt-input with a scratch CODEX_HOME and HOME (offline), as the note of capabilities.headless_dispatch says: the checkout's AGENTS.md is in the prompt input, also in a checkout that is not trusted", "note": "the files of the directories between the checkout root and the working directory are read too"},

@@ -8,7 +8,7 @@ out of its way can still get around it, which is why verify exists.
 Two layers. The hook protocol (HOOK PROTOCOL below) is data: where in the hook's JSON the tool, the command, the paths and the working
 directory are, which tool names are a shell, a write or a read, and how a refusal is given back (exit status and stream, or JSON on
 standard output). It turns the hook's input into a neutral Call(kind, name, command, path, cwd) and a refusal into the hook's answer.
-The decisions (judge and everything it calls) see only the Call. The data of the runtime that qargi was built for is CLAUDE_HOOK, used
+The decisions (judge and everything it calls) see only the Call. The shipped default hook is used
 when the hook command names no provider; `--provider NAME` reads it from the barrier.hook of that provider's local definition instead
 (the shipped ones and the library's), and a provider whose definition has no usable hook data refuses every call, in the plain way (exit 2,
 reason on stderr), since it has no other. A refusal, a failure and an unknown class are given back in the provider's way.
@@ -244,8 +244,8 @@ Judge state: the lead's judge salt (STATE/media/judge/salt, mode 600), the pendi
   them are what the key of a judge's brief is rebuilt from, so lib/medium_judge.py writes the key nowhere while a judge works. A read below media/judge is refused
   as a read below research/quotes is, with its own reason: the same words, links, variables, recursive readers and searches, among them a search that starts at
   media/judge, at media/ above it or at any directory above that (the state, the home directory). ls, stat and test of it, and cd into it, stay allowed. This holds
-  a member on a runtime whose hook runs the guard; a member of a runtime without the hook (a Codex member) is held by its sandbox, which confines its writes, not
-  its reads (docs/skills-tools-and-memory/media.md).
+  a member on a runtime whose hook runs the guard. A hookless runtime relies on its sandbox, which may confine only writes
+  (docs/skills-tools-and-memory/media.md).
 Artifact store: the lead's artifact store (STATE/artifacts: the objects of a medium's binary items and the index of their imports) is written by qargi artifact
   import alone and read by the lead: a write into it is refused as a write into the history is, and a read below it is refused as a read below media/judge is,
   with its own reason (Stored), the same words, links, variables, recursive readers and searches, among them a search that starts at artifacts/ or at a directory
@@ -9186,15 +9186,6 @@ def tar_targets(rest):
 Call = collections.namedtuple("Call", "kind name command path cwd")    # kind: shell, write, read, search or None; name: the runtime's name of the tool
 KINDS = ("shell", "write", "read", "search")
 
-CLAUDE_HOOK = {
-    "input": "json-stdin", "tool_pointer": "/tool_name", "command_pointer": "/tool_input/command", "cwd_pointer": "/cwd",
-    "path_pointers": {"write": ["/tool_input/file_path", "/tool_input/notebook_path"],
-                      "read": ["/tool_input/file_path", "/tool_input/notebook_path", "/tool_input/path"]},
-    "tool_names": {"shell": ["Bash", "Monitor"], "write": ["Edit", "Write", "NotebookEdit"], "read": ["Read"], "search": ["Grep", "Glob"]},   # Monitor starts a shell command in the background: its `command` is judged as Bash's is
-    "glob_pointers": {"Glob": ["/tool_input/pattern"]},
-    "deny": {"exit": 2, "stream": "stderr"}, "allow": {"exit": 0},
-}
-
 
 def pointer(doc, ptr):
     """The value a JSON pointer names in doc, or None where it is missing, null or empty on the way. A step into a value that is neither
@@ -9408,7 +9399,26 @@ def hook_of(name):
 # those roles, each held to its class, since the guard cannot tell which of them the task is. With neither a run nor a hook command that names the
 # member the call is refused. Nothing of this reads a shell command.
 
-DEFAULT_MCP = {"permission_rule": "mcp__{server}__{tool}", "name_key": "nonword-underscore"}  # what resources.mcp of the definition whose hook data is the default above says of the names: used when the hook command names no provider (a test holds the two together)
+def shipped_defaults():
+    """The unqualified hook, its acceptance key and its MCP names come from the same shipped definition."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import member_policy
+    doc = member_policy.shipped().default
+    hook, mcp = doc["barrier"]["hook"], doc["resources"]["mcp"]
+    why = hook_problem(hook)
+    if why:
+        raise HookError(why)
+    return doc["provider"], hook, {k: mcp[k] for k in ("permission_rule", "name_key")}
+
+
+try:
+    DEFAULT_RUNTIME, DEFAULT_HOOK, DEFAULT_MCP = shipped_defaults()
+except Exception:
+    if __name__ != "__main__":
+        raise
+    print("qargi guard: cannot read the shipped member policy, refusing every call.", file=sys.stderr)
+    sys.exit(2)
+
 _MCP = [DEFAULT_MCP]                                         # the MCP names of the runtime whose hook this is (main sets it for --provider NAME; None: the runtime has none, and no call is an MCP call)
 MEMBER = {"project": "", "roles": ()}                         # whose member the hook command says this is (--project P --roles a,b)
 MEMBER_PROJECT = re.compile(r"[a-z][a-z0-9]{0,23}\Z")                 # a project name (valid_project of lib/lib.sh)
@@ -9524,7 +9534,6 @@ def mcp_refusal(call):
 # and then only for a member of the write class. The envelope is one anchored pattern, no parser: the shell runs the program at TOOL/bin/qargi with its
 # standard input from the quoted heredoc, so nothing of the body is expanded or run outside the box, and the body ends at the one line that equals the tag.
 
-DEFAULT_RUNTIME = "claude-code"                               # the runtime whose hook data CLAUDE_HOOK is (a test holds the two together)
 _RUNTIME = [DEFAULT_RUNTIME]                                  # the runtime of this hook (main sets it for --provider NAME): the key of the owner's acceptance
 BOX_TAG = r"QARGI_BOX[A-Za-z0-9_]{0,32}"
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+\Z")              # a path the shell reads as one word, unquoted
@@ -9857,7 +9866,7 @@ def decide(hook):
 
 def main():
     global CLASS
-    hook = CLAUDE_HOOK
+    hook = DEFAULT_HOOK
     _MCP[0] = DEFAULT_MCP
     _RUNTIME[0] = DEFAULT_RUNTIME
     name = read_provider(sys.argv[1:])

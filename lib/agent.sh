@@ -99,7 +99,7 @@ def render_runtime(prov, project=None):
 
 
 def guard_command(rt, cls, project=None, abilities=()):
-    """The hook command of a member: it names the runtime only when that runtime's hook protocol is not the one the guard assumes, and always the
+    """The hook command of a member: only the default runtime may omit its name, even if another uses the same protocol. Always name the
     project and the roles of the member (a member file is rendered for one project, so it carries that one). The guard reads from them whether the
     member sandbox holds the member, with no run to fall back on (a call that finds no run is refused), and holds an MCP call, which names no path
     the guard could find the run by, to the tool packs of those roles. A hook command that names no project is an older member file: in a member's
@@ -107,7 +107,7 @@ def guard_command(rt, cls, project=None, abilities=()):
     cmd = "qargi __guard"
     try:
         import guard
-        plain = guard.hook_of(rt) == guard.CLAUDE_HOOK
+        plain = rt == guard.DEFAULT_RUNTIME and guard.hook_of(rt) == guard.DEFAULT_HOOK
     except Exception:
         plain = False
     if not plain:
