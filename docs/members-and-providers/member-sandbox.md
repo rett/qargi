@@ -1,0 +1,91 @@
+# The local member sandbox
+
+Start with the run's **CARD**. A `BOX:` line gives the exact shell invocation for that run. Without one, use the command runtime's tools directly. In either case the task's paths, scope and reporting rules still apply.
+
+| Local dispatch | What qargi puts in bubblewrap | What that means for a member |
+| --- | --- | --- |
+| In-session, such as Claude Code | One shell script per call | Use the envelope for Bash and Monitor. The lead session and host file tools stay outside. |
+| Command, such as Codex | The runtime process and its children | No envelope. The runtime can further restrict the member's commands. |
+
+## Before dispatch
+
+Run `qargi doctor PROJECT` on the dispatch host. Check the member sandbox, nested namespace and leak results. An unavailable probe or a leak check marked unknown gives no evidence of containment. Linux needs bubblewrap and usable unprivileged user namespaces. Different modes can give different results on the same machine.
+
+For a selected local runtime, `qargi agent for` and `qargi local prepare` probe the corresponding mode before dispatch. Look for `SANDBOX=strong` or `SANDBOX=weak (accepted by WHO at WHEN)`. Strong means the mode passed its probe. Check the [exceptions](#exceptions-and-limits) too, especially for in-session writers. A missing required sandbox stops dispatch with `member-sandbox-off`. The read-only barrier is a separate requirement.
+
+A real `qargi local run RUN` checks the registered run and probes the process mode again before starting an attempt or refreshing a sign-in. A dry run shows the [proposed command](providers.md#which-program-runs) without testing containment at launch. An invalid mount or failed containment report stops the launch.
+
+## One shell call
+
+Copy the opening line from CARD **without** the label `BOX: `. Keep the absolute tool and run paths exactly as printed. Replace `COMMAND` with the whole script. For example, a call to inspect a run could look like this with the paths from its card.
+
+```sh
+/opt/qargi/bin/qargi __box /work/runs/qargi.example <<'QARGI_BOX'
+pwd
+printf '%s\n' "$CLONE" "$TMPDIR"
+QARGI_BOX
+```
+
+The opening quote keeps expansion inside the sandbox. Put nothing before the opening line or after the closing line. The closing tag stands alone, unquoted and unindented. If the body needs that exact line, append the same suffix to both tags (up to 32 ASCII letters, digits or underscores). The guard limits the whole command to 262144 characters. `__box` accepts at most 1 MiB of UTF-8 script, with no NUL.
+
+The hook checks the envelope, open run, project, role and class, then judges the body as a command in CLONE. It reports `member-box-envelope` for a malformed call and `member-box-run` for a run mismatch. Report refusals with their codes. The launcher takes the run and TMP from the lead's registry, checks prepared run identity and starts Bash in CLONE with null standard input. A setup failure reports `qargi box:` and exits 125. A started script returns its own status, which may itself be 125.
+
+Each call gets fresh process and private network namespaces, minimal devices and no nested user namespaces. **Run a test server and its client in one script.** Have the test harness start the server on loopback, wait for readiness, run the client and stop the server before returning. A later call cannot connect to that listener. Run the entire call through the runtime's background facility for a long test. Shell variables, directory changes and private temporary mounts also disappear between calls.
+
+## Files and reports
+
+The outer sandbox mounts the host root read-only and masks both host homes, shared temporary areas, runtime sockets, registered checkouts and run parents, qargi configuration, state and [shipped login paths](providers.md#shipped-member-sandbox-policy). It exposes the registered run read-only with specific mounts inside it. Use the paths supplied, including TMP when it is outside RUN.
+
+| Path | Use |
+| --- | --- |
+| CLONE | Writable for a write role, including its Git directory. Read-only for review. Use the supplied GIT wrapper. |
+| OUT | Writable in the outer view. Follow CARD for the files a member may actually write. |
+| TMP | Writable scratch in the outer view. `TMPDIR` points here. Use `mktemp -d -p "$TMP"` when permitted. |
+| RUN/home | Writable private home for the runtime and tool caches. Keep results in OUT. |
+| Other run files | Read-only, including the contract and wrapper. A runtime may get a separate writable destination for its final message. |
+
+The child gets a scrubbed environment. The box exposes selected project answers, the scan allowlist and install record when present, a registry containing this run alone and empty stand-ins for other records. Project settings `sandbox.member.binds` and `sandbox.member.env_pass` can add validated read-only tool directories and environment names. Check their contents and values for secrets. Hidden client binaries and pinned scripts can be bound individually for command dispatch.
+
+For a review whose CARD allows scratch writes, copy CLONE into a fresh directory under TMP. Apply patches and run writing checks **in that copy only**. Leave the original clone untouched. Use the file-writing tool for the report and manifest in OUT. Shell redirection of report text can trigger command checks on the prose. Follow the contract's reporting fallback if the tool refuses. Writers use Git to produce patches and the bundle, and the file tool for written results.
+
+For a final-message review such as Codex, write nothing, even in TMP or OUT. Read patches as text, report checks that need writes or the unpublished output as unrun, and quote the recorded secret scan as directed. qargi publishes the final report and generates the review manifest. A Codex **writer** still produces the patches, bundle, log, series and manifest. Its last message replaces OUT/report.md.
+
+## Process settings
+
+A command runtime declares `dispatch.sandbox` with `net` (private or host), `userns` (disabled or nested) and `dev` (minimal or full). The process can receive the prompt on standard input. The [Codex definition](codex.md#platform-and-sandbox) requests host networking for the client, nested user namespaces and a full sandbox device set. Its own shell sandbox restricts network access and applies the class-specific write policy. A networked client and a shell without network access can therefore coexist. Codex has no qargi guard hook.
+
+## Exceptions and limits
+
+- The owner can plan `qargi provider accept NAME --surface local --no-sandbox --asked "reason"` for one project and runtime. Applying requires a plan token and the owner's words including `members are not sandboxed`. The record in `models.accept_no_sandbox.local.NAME` covers **write roles only**. A command launch can proceed without the outer sandbox if the mode is absent or its probe fails. A successful probe still selects the process sandbox.
+- The in-session guard reads the exception on each call. For a covered writer it can allow bare commands and omit sandbox path checks even when preparation reported strong. The card still supplies the envelope. An enveloped command still goes through the guard and `__box`, which cannot run without working containment. Never retry a refusal outside the envelope.
+- `--no-barrier` concerns the runtime's read-only barrier. `--reads` acknowledges the runtime's read exposure. Neither waives the member sandbox. A strong run still exposes readable files outside the masks, the run's own data and any credentials deliberately supplied to the client.
+- Host file tools use guard checks on resolved paths, including search roots (`member-box-path`). A link can change between check and open. The guard's command analysis is best effort. Hosted services and MCP tools have their own access and may transmit data. Treat tool output, transcripts and returned files as potentially sensitive.
+- Inspect what came back with `qargi local verify` and `qargi review check`. These checks cannot reconstruct every read or external action.
+
+## Offline checks
+
+From a checkout with a scratch HOME, these focused tests exercise the policy, launcher, guard and both dispatch modes using fixtures. They require no model session.
+
+```sh
+python3 tests/test_member_sandbox.py Policy Invocation
+python3 tests/test_member_box.py Dispatch
+python3 tests/test_guard.py Envelope SandboxPaths
+bash tests/test_member_sandbox_dispatch.sh
+```
+
+To check the envelope example against the guard's syntax without starting a run, execute this from the same checkout. The example must match as a whole and an extra command outside it must fail.
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, "lib")
+import guard
+page = Path("docs/members-and-providers/member-sandbox.md").read_text()
+example = page.split("```sh\n", 1)[1].split("```", 1)[0]
+pattern = guard.box_pattern("/opt/qargi")
+assert pattern.fullmatch(example)
+assert not pattern.fullmatch(example + "pwd\n")
+print("Envelope matches the guard pattern")
+PY
+```
