@@ -2496,6 +2496,7 @@ class InspectionBudget:
 def inspection_copy(gfd, dest, budget):
     """Copy bounded regular metadata through directory fds, never a source link.
 
+    Return whether the private configuration enables case folding.
     The copy can mix moments of a concurrent writer. It is not an immutable view
     of the source; importantly Git never opens the source metadata or its config.
     """
@@ -2589,6 +2590,7 @@ def inspection_copy(gfd, dest, budget):
         raise InspectionError("unsupported object format")
     boolean = ("true", "false", "yes", "no", "on", "off", "0", "1", "")
     safe = ""
+    ignore_case = False
     for key, allowed in (("filemode", boolean), ("ignorecase", boolean), ("symlinks", boolean),
                          ("autocrlf", boolean + ("input",)), ("eol", ("lf", "crlf", "native"))):
         values = entries.get("core." + key)
@@ -2597,12 +2599,15 @@ def inspection_copy(gfd, dest, budget):
             value = value.lower() if isinstance(value, str) else value
             if value not in allowed:
                 raise InspectionError("unsupported core configuration value")
+            if key == "ignorecase":
+                ignore_case = value in ("true", "yes", "on", "1")
             safe += " %s = %s\n" % (key, value or "false")
     with open(os.path.join(dest, "config"), "w") as f:
         f.write("[core]\n repositoryformatversion = " + ("1" if fmt[0] == "sha256" else "0") +
                 "\n bare = false\n fsmonitor = false\n hooksPath = /dev/null\n untrackedCache = false\n" + safe)
         if fmt[0] == "sha256":
             f.write("[extensions]\n objectFormat = sha256\n")
+    return ignore_case
 
 
 def inspection_git(gd, clone, args, data=None):
@@ -2638,8 +2643,8 @@ def inspect_clone(clone, operation, reasons):
             stack.callback(os.close, gfd)
             budget = InspectionBudget()
             with tempfile.TemporaryDirectory(prefix="inspect.", dir=private) as gd:
-                inspection_copy(gfd, gd, budget)
-                return operation(gd, clone, cfd, gfd, budget)
+                ignore_case = inspection_copy(gfd, gd, budget)
+                return operation(gd, clone, cfd, gfd, budget, ignore_case)
     except InspectionError as e:
         return inspection_unknown(reasons, str(e))
     except subprocess.TimeoutExpired:
@@ -2754,7 +2759,7 @@ def module_metadata(wt, root_git, depth, budget):
         yield fd
 
 
-def inspect_worktree(gd, clone, cfd, root_git, budget, depth=0):
+def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0):
     links = inspect_index(gd, clone)
     # Parent status ignores even staged gitlink changes. Compare the index
     # alone to HEAD, including removed gitlinks, without visiting checkouts.
@@ -2774,10 +2779,10 @@ def inspect_worktree(gd, clone, cfd, root_git, budget, depth=0):
             sub = os.path.join(clone, os.fsdecode(name))
             with module_metadata(wt, root_git, level, budget) as src, \
                     tempfile.TemporaryDirectory(prefix="inspect.", dir=os.path.dirname(gd)) as private:
-                inspection_copy(src, private, budget)
+                sub_ignore_case = inspection_copy(src, private, budget)
                 if inspection_git(private, sub, ["rev-parse", "--verify", "HEAD"]).strip() != oid:
                     tracked.append(name)
-                changes, new = inspect_worktree(private, sub, wt, root_git, budget, level)
+                changes, new = inspect_worktree(private, sub, wt, root_git, budget, sub_ignore_case, level)
                 tracked.extend(name + b"/" + path for path in changes)
                 untracked.extend(name + b"/" + path for path in new)
     status = inspection_git(gd, clone, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"])
@@ -2790,7 +2795,15 @@ def inspect_worktree(gd, clone, cfd, root_git, budget, depth=0):
             untracked.append(ent[3:])
         else:
             tracked.append(ent[3:])
-    return list(dict.fromkeys(tracked)), untracked
+    if ignore_case:
+        # Case folding can hide DATA beside tracked data. Keep both views:
+        # negated ignore patterns can expose paths only in the configured one.
+        others = inspection_git(gd, clone, ["-c", "core.ignoreCase=false", "ls-files",
+                                           "--others", "--exclude-standard", "-z"])
+        if others and not others.endswith(b"\0"):
+            raise InspectionError("incomplete untracked inventory")
+        untracked.extend(path for path in others.split(b"\0") if path)
+    return list(dict.fromkeys(tracked)), list(dict.fromkeys(untracked))
 
 
 def worktree_line(work, run):

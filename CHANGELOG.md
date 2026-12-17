@@ -141,6 +141,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Worktree inspection now finds edits hidden by `assume-unchanged` and `skip-worktree` without changing the member's index.
 - `qargi local clean` protects changes inside populated submodules and staged gitlink changes. It logs explicit discard of uninspectable worktrees before removal.
 - The `WORKTREE=untracked` dispatch message now explains that ordinary cleanup keeps the run while untracked files remain.
+- `qargi local clean` now protects untracked files such as `DATA` beside tracked `data` when `core.ignoreCase` hides them from Git status, including in populated submodules.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
