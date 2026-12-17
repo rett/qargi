@@ -568,6 +568,37 @@ class NeedYaml(unittest.TestCase):
 
 
 class Manifest(unittest.TestCase):
+    def test_member_policy_changes_select_the_full_tier_regressions(self):
+        provider, adapter, startup, guard = ("python3 tests/test_%s.py" % name for name in
+                                             ("provider", "provider_adapter", "startup", "guard"))
+        policy = {provider, adapter, startup, guard}
+        cases = {
+            "lib/member_policy.py": policy,
+            "lib/providers/policy/member.json": policy,
+            "lib/providers/claude-code.json": policy,
+            "lib/providers/codex.json": policy,
+            "lib/providers/claude-platform.json": policy,
+            "lib/local_run.py": {provider},
+            "lib/agent.sh": {adapter},
+            "lib/guard.py": {adapter, startup, guard},
+            "lib/packs_mcp.py": {startup, guard},
+            "lib/member_sandbox.py": {guard},
+        }
+        manifest = text(os.path.join(ROOT, "tests/suite.txt"))
+        rows = [row for row in manifest.splitlines() if row.count("|") >= 4 and row.split("|")[4].strip() in policy]
+        with tempfile.TemporaryDirectory() as scratch:
+            os.mkdir(os.path.join(scratch, "tests"))
+            for name in ["tests/run.sh"] + [command.split()[1] for command in policy]:
+                shutil.copyfile(os.path.join(ROOT, name), os.path.join(scratch, name))
+            with open(os.path.join(scratch, "tests/suite.txt"), "w") as stream:
+                stream.write("\n".join(rows) + "\n")
+            for path, expected in cases.items():
+                with self.subTest(path=path):
+                    with open(os.path.join(scratch, "changed.txt"), "w") as stream:
+                        stream.write(path + "\n")
+                    _, steps = plan("--tier", "fast", "--changed-files", "changed.txt", root=scratch)
+                    self.assertFalse(expected.difference(c for _, c in steps))
+
     def test_member_snapshots_select_all_selection_review_provider_and_path_inputs(self):
         command = 'python3 tests/test_member_skills.py'
         row = next(line for line in text(os.path.join(ROOT, 'tests/suite.txt')).splitlines() if command in line)
