@@ -224,6 +224,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Member sandbox mounts, bind checks and leak probes follow symlinks before `..` in the lead's home and relocated login paths. This keeps the actual login targets private when the path crosses a link.
 - The guard now checks the MCP naming rule of an explicitly selected hook provider before accepting any call. Malformed rules and names that overlap built-in tools can no longer bypass role authorization.
 - The guard refuses glob searches with a `..` path component after a wildcard because they can reach outside the checked directory. A `..` before the first wildcard is allowed by this rule, but the protected-root check can still refuse the literal prefix.
+- When MCP tool names fail validation, the guard now uses the validated hook's denial status and output. A runtime that treats exit 2 as permission now receives the refusal it expects.
 
 ## [0.3.23] - 2026-12-10
 

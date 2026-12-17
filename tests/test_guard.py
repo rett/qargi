@@ -4356,6 +4356,13 @@ class ProviderHook(HookCase):
         self.assertEqual((r.returncode, r.stderr), (3, ""))
         self.assertIn("internal error", r.stdout)
 
+    def test_invalid_mcp_names_use_the_json_denial(self):
+        for rule, reason in (("mcp__{server}", "invalid MCP naming rule"), ("{server}_{tool}", "hook and MCP tool names overlap")):
+            with self.subTest(rule=rule):
+                self.define("fakemd", barrier={"kind": "hook", "hook": FAKEMD_HOOK},
+                            resources={"mcp": {"permission_rule": rule}})
+                self.assertIn(reason, self.denied_md(self.md("run_shell", {"cmd": "ls"})))
+
     def refused_before_judging(self, args, *words):
         r = self.run_guard(args, {"event": {"tool": "run_shell", "args": {"cmd": "ls"}}})
         self.assertEqual((r.returncode, r.stdout), (2, ""), r)

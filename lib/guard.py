@@ -9285,6 +9285,9 @@ def fill(node, reason):
 
 def refuse(hook, reason):
     """Give back a refusal in the hook's way; the exit status to end with."""
+    if hook is None:  # No validated protocol to answer in.
+        print(reason, file=sys.stderr)
+        return 2
     deny = hook["deny"]
     if "stdout" in deny:
         print(json.dumps(fill(deny["stdout"], reason)))
@@ -9378,8 +9381,8 @@ def _has_reason(node):
     return False
 
 
-def hook_and_mcp(name):
-    """Read the hook and its optional MCP names from the same local definition."""
+def provider_hook(name):
+    """Return the validated hook and its definition so even MCP errors can use the hook's denial."""
     provider = _provider()
     try:
         d = provider.definition(name, "local")
@@ -9392,14 +9395,19 @@ def hook_and_mcp(name):
     why = hook_problem(barrier.get("hook"))
     if why:
         raise HookError("the hook protocol of provider %s cannot be used: %s" % (name, why))
-    mcp = d.get("resources", {}).get("mcp")
-    hook = barrier["hook"]
-    return hook, checked_mcp(hook, mcp) if mcp is not None else None
+    return barrier["hook"], d
+
+
+def provider_mcp(hook, doc):
+    mcp = doc.get("resources", {}).get("mcp")
+    return checked_mcp(hook, mcp) if mcp is not None else None
 
 
 def hook_of(name):
     """The usable hook protocol of a local provider, for member rendering."""
-    return hook_and_mcp(name)[0]
+    hook, doc = provider_hook(name)
+    provider_mcp(hook, doc)
+    return hook
 
 
 # --- MCP TOOLS: a member calls only the tools its role's tool packs give it
@@ -9437,11 +9445,17 @@ def shipped_defaults():
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import member_policy
     doc = member_policy.shipped().default
-    hook, mcp = doc["barrier"]["hook"], doc["resources"]["mcp"]
+    hook = doc["barrier"]["hook"]
     why = hook_problem(hook)
     if why:
         raise HookError(why)
-    return doc["provider"], hook, checked_mcp(hook, {k: mcp[k] for k in ("permission_rule", "name_key")})
+    try:
+        mcp = doc["resources"]["mcp"]
+        names = checked_mcp(hook, {k: mcp[k] for k in ("permission_rule", "name_key")})
+    except Exception:
+        # The shipped default requires MCP names. Keep only the protocol to refuse every call.
+        return None, hook, None
+    return doc["provider"], hook, names
 
 
 try:
@@ -9890,23 +9904,24 @@ def decide(hook):
 
 def main():
     global CLASS
-    if DEFAULT_HOOK is None:
-        print("qargi guard: cannot read the shipped member policy, refusing every call.", file=sys.stderr)
-        return 2
-    hook = DEFAULT_HOOK
     _MCP[0] = DEFAULT_MCP
     _RUNTIME[0] = DEFAULT_RUNTIME
     name = read_provider(sys.argv[1:])
-    if name is not None:                                  # the provider's protocol; one that cannot be read refuses (in the plain way: there is no other)
+    hook = DEFAULT_HOOK
+    if name is not None and DEFAULT_HOOK is not None:
+        hook = None
         try:
             if not name:
                 raise HookError("--provider needs the name of a provider")
-            hook, _MCP[0] = hook_and_mcp(name)
-            _RUNTIME[0] = name
+            hook, doc = provider_hook(name)
+            if DEFAULT_MCP is not None:
+                _MCP[0] = provider_mcp(hook, doc)
+                _RUNTIME[0] = name
         except Exception as e:
-            print("qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed." % (name or "?", e),
-                  file=sys.stderr)
-            return 2
+            return refuse(hook, "qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed."
+                          % (name or "?", e))
+    if DEFAULT_MCP is None:
+        return refuse(hook, "qargi guard: cannot read the shipped member policy, refusing every call.")
     cls = read_class(sys.argv[1:])
     if cls not in CLASSES:
         return refuse(hook, "qargi guard: unknown class %r in the hook command; refusing every call until the member is refreshed." % cls)

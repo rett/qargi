@@ -547,6 +547,43 @@ class Guard(unittest.TestCase):
         del doc["resources"]["mcp"]
         check(doc, unlinked, 0)
 
+    def test_bad_mcp_names_use_the_validated_hooks_denial(self):
+        providers = os.path.join(self.tool.lib, "providers")
+        with open(os.path.join(providers, "claude-code.json")) as f:
+            original = json.load(f)
+
+        def install(doc):
+            with open(os.path.join(providers, doc["provider"] + ".json"), "w") as f:
+                json.dump(doc, f)
+
+        def check(args, status, reason=""):
+            for opts, role in (((), "build"), (("--class", "read-only"), "review")):
+                for invoke in (self.tool.guard, self.tool.script):
+                    with self.subTest(args=args, role=role, entry=invoke.__name__, reason=reason):
+                        r = invoke(call("", "ordinary"), *args, *opts, "--project", "alpha", "--roles", role)
+                        self.assertEqual((r.returncode, r.stderr), (status, ""), r)
+                        if reason:
+                            self.assertIn(reason, r.stdout)
+                        else:
+                            self.assertEqual(r.stdout, "")
+
+        explicit = ("--provider", "hook-copy")
+        doc = copy.deepcopy(original)
+        doc["barrier"]["hook"].update(allow={"exit": 2}, deny={"exit": 3, "stream": "stdout"})
+        valid_copy = copy.deepcopy(dict(doc, provider="hook-copy"))
+        install(valid_copy)
+        check(explicit, 2)
+        doc["resources"]["mcp"]["permission_rule"] = "mcp__{server}"
+        install(dict(doc, provider="hook-copy"))
+        check(explicit, 3, "invalid MCP naming rule")
+        install(doc)
+        check((), 3, "cannot read the shipped member policy")
+        # A broken default still blocks a copy whose protocol differs from the default's.
+        original["resources"]["mcp"]["permission_rule"] = None
+        install(original)
+        install(valid_copy)
+        check(explicit, 3, "cannot read the shipped member policy")
+
     def test_the_arguments_after_the_guard_reach_it(self):
         """sys.argv of the module is what the script had (the lib directory the dispatcher passes is taken off): a read-only member may not write."""
         # Give the scratch home its own run. An enclosing member's TMP is writable even for read-only calls.
