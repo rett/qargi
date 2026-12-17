@@ -501,6 +501,52 @@ class Guard(unittest.TestCase):
                         r = invoke(unlinked, *member, *args)
                         self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", expected))
 
+    def test_explicit_hook_checks_its_own_mcp_names_with_a_valid_default(self):
+        providers = os.path.join(self.tool.lib, "providers")
+        with open(os.path.join(providers, "claude-code.json")) as f:
+            original = json.load(f)
+        original["provider"] = "hook-copy"
+
+        def check(doc, tool, status, reason=""):
+            with open(os.path.join(providers, "hook-copy.json"), "w") as f:
+                json.dump(doc, f)
+            for opts, role in (((), "build"), (("--class", "read-only"), "review")):
+                for invoke in (self.tool.guard, self.tool.script):
+                    with self.subTest(role=role, entry=invoke.__name__, tool=tool):
+                        r = invoke(call("", tool), "--provider", "hook-copy", *opts, "--project", "alpha", "--roles", role)
+                        self.assertEqual((r.returncode, r.stdout), (status, ""), r)
+                        if reason:
+                            self.assertIn(reason, r.stderr)
+                        else:
+                            self.assertEqual(r.stderr, "")
+
+        unlinked = "mcp__unlinked__lookup"
+        refused = "cannot use the hook protocol of provider hook-copy"
+        for rule in (None, "mcp__{server}", "mcp__{tool}", "mcp__{other}__{server}__{tool}", "mcp__{{server}__{tool}"):
+            with self.subTest(rule=rule):
+                doc = copy.deepcopy(original)
+                doc["resources"]["mcp"]["permission_rule"] = rule
+                check(doc, unlinked, 2, refused)
+        doc = copy.deepcopy(original)
+        doc["resources"]["mcp"]["name_key"] = "unknown"
+        check(doc, unlinked, 2, refused)
+        for name in (unlinked, "mcp__partial"):
+            doc = copy.deepcopy(original)
+            doc["barrier"]["hook"]["tool_names"]["read"].append(name)
+            check(doc, name, 2, refused)
+
+        denied = "not a tool of a tool pack linked"
+        check(original, unlinked, 2, denied)
+        doc = copy.deepcopy(original)
+        doc["resources"]["mcp"]["permission_rule"] = "{server}.{tool}"
+        del doc["resources"]["mcp"]["name_key"]
+        check(doc, "unlinked.lookup", 2, denied)
+        check(doc, unlinked, 0)
+        doc["resources"]["mcp"] = None
+        check(doc, unlinked, 0)
+        del doc["resources"]["mcp"]
+        check(doc, unlinked, 0)
+
     def test_the_arguments_after_the_guard_reach_it(self):
         """sys.argv of the module is what the script had (the lib directory the dispatcher passes is taken off): a read-only member may not write."""
         # Give the scratch home its own run. An enclosing member's TMP is writable even for read-only calls.

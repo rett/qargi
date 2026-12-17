@@ -222,6 +222,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard refuses host searches such as Grep and Glob starting above a shipped login entry or its symlink target, including relocated runtime homes and login directories under `XDG_CONFIG_HOME`.
 - The guard refuses every call when the shipped default MCP naming rule is unusable or overlaps a built-in hook tool. This prevents an MCP call from bypassing role authorization.
 - Member sandbox mounts, bind checks and leak probes follow symlinks before `..` in the lead's home and relocated login paths. This keeps the actual login targets private when the path crosses a link.
+- The guard now checks the MCP naming rule of an explicitly selected hook provider before accepting any call. Malformed rules and names that overlap built-in tools can no longer bypass role authorization.
 
 ## [0.3.23] - 2026-12-10
 

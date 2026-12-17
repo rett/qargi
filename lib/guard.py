@@ -9370,8 +9370,8 @@ def _has_reason(node):
     return False
 
 
-def hook_of(name):
-    """The hook protocol data of the local definition of a provider. HookError when there is none or it is not usable."""
+def hook_and_mcp(name):
+    """Read the hook and its optional MCP names from the same local definition."""
     provider = _provider()
     try:
         d = provider.definition(name, "local")
@@ -9384,7 +9384,14 @@ def hook_of(name):
     why = hook_problem(barrier.get("hook"))
     if why:
         raise HookError("the hook protocol of provider %s cannot be used: %s" % (name, why))
-    return barrier["hook"]
+    mcp = d.get("resources", {}).get("mcp")
+    hook = barrier["hook"]
+    return hook, checked_mcp(hook, mcp) if mcp is not None else None
+
+
+def hook_of(name):
+    """The usable hook protocol of a local provider, for member rendering."""
+    return hook_and_mcp(name)[0]
 
 
 # --- MCP TOOLS: a member calls only the tools its role's tool packs give it
@@ -9403,25 +9410,30 @@ def hook_of(name):
 # those roles, each held to its class, since the guard cannot tell which of them the task is. With neither a run nor a hook command that names the
 # member the call is refused. Nothing of this reads a shell command.
 
+def checked_mcp(hook, mcp):
+    """Validate the names the hook must leave to pack authorization."""
+    import packs_mcp
+    # An unusable form would leave MCP calls unclaimed. A tool classified
+    # by the hook would bypass pack authorization even with a valid form.
+    form = packs_mcp.form_of(mcp)
+    if form is None or re.search(r"[{}]", packs_mcp.PLACEHOLDER.sub("", form["rule"])):
+        raise HookError("invalid MCP naming rule")
+    packs_mcp.part(form["name_key"], "probe")
+    if any(packs_mcp.is_claimed(form, name) for names in hook["tool_names"].values() for name in names):
+        raise HookError("hook and MCP tool names overlap")
+    return mcp
+
+
 def shipped_defaults():
     """The unqualified hook, its acceptance key and its MCP names come from the same shipped definition."""
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import member_policy
-    import packs_mcp
     doc = member_policy.shipped().default
     hook, mcp = doc["barrier"]["hook"], doc["resources"]["mcp"]
     why = hook_problem(hook)
     if why:
         raise HookError(why)
-    # An unusable form would leave MCP calls unclaimed. A tool classified
-    # by the hook would bypass pack authorization even with a valid form.
-    form = packs_mcp.form_of(mcp)
-    if form is None or re.search(r"[{}]", packs_mcp.PLACEHOLDER.sub("", form["rule"])):
-        raise HookError("invalid default MCP naming rule")
-    packs_mcp.part(form["name_key"], "probe")
-    if any(packs_mcp.is_claimed(form, name) for names in hook["tool_names"].values() for name in names):
-        raise HookError("default hook and MCP tool names overlap")
-    return doc["provider"], hook, {k: mcp[k] for k in ("permission_rule", "name_key")}
+    return doc["provider"], hook, checked_mcp(hook, {k: mcp[k] for k in ("permission_rule", "name_key")})
 
 
 try:
@@ -9457,17 +9469,6 @@ def read_member(argv):
     if len(got) != 2 or not MEMBER_PROJECT.match(got["--project"]) or not all(MEMBER_ROLE.match(r) for r in roles):
         return None
     return got["--project"], roles
-
-
-def mcp_of(name):
-    """What the local definition of a provider says of its MCP tool names (its resources.mcp), or None when it says nothing."""
-    provider = _provider()
-    try:
-        d = provider.definition(name, "local")
-    except provider.ProviderError as e:
-        raise HookError(str(e))
-    res = d.get("resources") if isinstance(d.get("resources"), dict) else {}
-    return res["mcp"] if isinstance(res.get("mcp"), dict) else None
 
 
 def registered_run(run):
@@ -9888,8 +9889,7 @@ def main():
         try:
             if not name:
                 raise HookError("--provider needs the name of a provider")
-            hook = hook_of(name)
-            _MCP[0] = mcp_of(name)
+            hook, _MCP[0] = hook_and_mcp(name)
             _RUNTIME[0] = name
         except Exception as e:
             print("qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed." % (name or "?", e),

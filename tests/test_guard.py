@@ -4253,6 +4253,9 @@ class ProviderHook(HookCase):
                 f.write(text)
         self.define("fakemd", barrier={"kind": "hook", "hook": FAKEMD_HOOK})
         self.define("fakecli", barrier={"kind": "hook", "hook": FAKECLI_HOOK})
+        # A surrounding member run would make every fixture path part of its writable TMP.
+        is_run = self.J.m.is_run
+        self.enterContext(patch.object(self.J.m, "is_run", lambda p: p.startswith(self.t + "/") and is_run(p)))
 
     def tearDown(self):
         shutil.rmtree(self.t, ignore_errors=True)
@@ -9466,7 +9469,8 @@ class McpTools(HookCase):
 
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())
-        self.home, self.conf, self.state, self.outside = (os.path.join(self.t, d) for d in ("home", "conf", "state", "outside"))
+        self.home, self.conf, self.state, repo = (os.path.join(self.t, d) for d in ("home", "conf", "state", "outside"))
+        self.outside = "/"  # hook payload only, outside every run even when the test's scratch parent is a member run
         for d in ("home", "conf/packs/tools", "conf/projects", "state", "outside"):
             os.makedirs(os.path.join(self.t, d))
         self.runs, registry = {}, []
@@ -9477,10 +9481,10 @@ class McpTools(HookCase):
             for name, text in (("ability", role + "\n"), ("class", cls + "\n"), ("refs.before", "")):
                 self.put(os.path.join(run, name), text)
             self.runs[role] = run
-            registry.append({"run": run, "slug": "x", "ability": role, "class": cls, "project": "alpha", "tmpdir": os.path.join(run, "tmp"), "repo": self.outside})
+            registry.append({"run": run, "slug": "x", "ability": role, "class": cls, "project": "alpha", "tmpdir": os.path.join(run, "tmp"), "repo": repo})
         self.put(os.path.join(self.state, "local-runs.jsonl"), "".join(json.dumps(r) + "\n" for r in registry))
         self.put(os.path.join(self.conf, "projects", "alpha.json"), json.dumps(
-            {"schema": 1, "project": "alpha", "repo": {"url": "https://github.com/example/x", "path": self.outside, "long_lived": ["main"]},
+            {"schema": 1, "project": "alpha", "repo": {"url": "https://github.com/example/x", "path": repo, "long_lived": ["main"]},
              "roles": {"build": {}, "review": {}, "write": {"packs_off": ["tool:kb"]}}, "models": {"provider": {"local": "claude-code"}}}))
         self.links = []
         self.pack("kb", self.KB, write_ok=True)
@@ -9712,7 +9716,11 @@ class McpTools(HookCase):
         self.refused("build", (("kb.issue-close", "is always_ask"), ("kb.nosuch", "is not a tool of a tool pack linked"), ("kb.platform_list_items", "is not a tool of a tool pack linked")), "--provider", "dotted")
         self.allowed("build", ("twin.a.b", "twin.a_b", "kb.platform.list_items"), "--provider", "dotted")          # as written, the two tools of twin have two names
         self.refused("review", (("kb.repo/push", "its policy is auto"),), "--provider", "dotted")
-        self.refused("build", (("t:kb:search", "writes MCP tool names by a rule this version does not know (resources.mcp.name_key \"rot13\")"),), "--provider", "oddkey")
+        # An unknown key invalidates the protocol before any call reaches pack policy.
+        for tool in ("t:kb:search", "Other"):
+            self.assertEqual(self.call(tool, "build", "--provider", "oddkey"), Verdict(2, "",
+                "qargi guard: cannot use the hook protocol of provider oddkey (the runtime's definition writes MCP tool names by a rule "
+                "this version does not know (resources.mcp.name_key \"rot13\")); refusing every call until the hook command or the definition is fixed.\n"))
         self.refused("build", (("mcp__kb__issue-close", "is always_ask"),))                 # the next call without --provider is Claude Code's again
 
     def test_the_names_the_guard_assumes_are_the_definitions(self):
