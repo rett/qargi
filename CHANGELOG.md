@@ -215,6 +215,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member sandbox protects the login paths of every shipped provider, whichever runtime runs the task. Tool binds also reject overlaps through a symlink to a private directory. The guard gets its default hook and sandbox exception key from the same shipped definition. A different runtime that uses the same hook protocol now gets its own name in the rendered hook command.
 - If the shipped member policy cannot load, `qargi __guard` refuses every call with exit 2 and a short diagnostic, including calls that name a provider.
 - The shipped hook adapter now names a copied runtime in both its rendered member hook and its barrier check. A write-class sandbox exception for the default runtime no longer applies to a copy.
+- Both member sandbox shapes hide shipped login directories under an absolute `XDG_CONFIG_HOME` and the targets of linked login entries. Setup refuses targets it cannot hide and binds that would expose them again. The leak probe distinguishes empty replacement mounts from the original directories.
 
 ## [0.3.23] - 2026-12-10
 

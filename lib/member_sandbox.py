@@ -26,8 +26,6 @@ from conformance.review import SECRET_NAME
 
 POLICY = json.loads((HERE / "member-sandbox.json").read_text())
 SHIPPED = member_policy.shipped()
-POLICY["runtime_homes"] = SHIPPED.homes + [".config/" + d for d in SHIPPED.config_dirs]
-POLICY["runtime_home_env"] = SHIPPED.home_env
 Refused = gate.Refused
 PROFILE = {"unshare": POLICY["unshare"]}
 ERRORS = (Refused, OSError, ValueError, TypeError, RuntimeError)
@@ -40,6 +38,7 @@ class View:
     hidden: list
     no_bind: list
     modes: dict
+    logins: list
     clone: str = "/"
     binds: dict = field(default_factory=dict)
     data: dict = field(default_factory=dict)
@@ -49,6 +48,10 @@ class View:
     def protected(self):
         """The gate hides both sets. Only the first admits tool directories below it."""
         return self.hidden + self.no_bind
+
+    def check_logins(self, paths):
+        """No host bind may undo a login mask, even inside an otherwise allowed root."""
+        gate.check_bind_paths({"binds": [{"path": p} for p in paths]}, None, self.logins)
 
 
 def _modes(shape, runtime):
@@ -107,20 +110,49 @@ def _roots(run):
                 AUTH=paths_doc.auth_root() or "", SCR=os.path.dirname(run), XDG_RUNTIME_DIR=os.environ.get("XDG_RUNTIME_DIR", ""))
 
 
+def _login_paths(roots):
+    """Protect both default homes as well as the locations selected by the lead's environment."""
+    entries = SHIPPED.homes + [".config/" + d for d in SHIPPED.config_dirs]
+    homes = [os.path.join(roots[h], d) for h in ("HOME", "PASSWD_HOME") for d in entries]
+    configured = [os.environ[n] for n in SHIPPED.home_env if os.environ.get(n)]
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    if os.path.isabs(xdg):
+        configured.extend(os.path.join(xdg, d) for d in SHIPPED.config_dirs)
+    return _login_forms(homes + configured)
+
+
+def _login_forms(paths):
+    # Resolve before normalising: a link followed by .. can change its meaning.
+    return list(dict.fromkeys(p for path in paths for p in (paths_doc.norm(path), os.path.realpath(path))))
+
+
 def _base(roots, modes, checkouts, repo=None):
     hidden = [p.format(**roots) for p in POLICY["hide"]]
     private = [p.format(**roots) for p in POLICY["protect"]]
-    private += [os.environ.get(n) for n in POLICY["runtime_home_env"]]
+    logins = _login_paths(roots)
+    private += logins
     protected = gate.protected_paths(key_file=os.environ.get("CHECK_RECORD_KEY"), ledger=os.environ.get("GATE_LEDGER"),
                                      repo_worktree=repo, state_dirs=private + checkouts + paths_doc.registered_run_parents())
     if any(os.path.realpath(p) == "/" for p in hidden + protected):
         raise Refused("cannot hide the filesystem root")
-    box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden, protected, modes)
+    box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden, protected, modes, logins)
+    masks = gate._tmpfs_targets(box)
+    for path in logins:
+        try:
+            target = os.path.realpath(path, strict=True)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            raise Refused("cannot resolve a shipped login path") from e
+        # The gate masks directories. A file needs a masked ancestor.
+        if not any(paths_doc.below(target, mask) for mask in masks):
+            raise Refused("cannot hide a shipped login path")
     for p in POLICY["empty"]:
         box.data[p.format(**roots)] = "{}"
     if modes["net"] == "host":
         resolver = os.path.realpath(POLICY["resolver"])
         if gate.inside(resolver, "/run"):
+            box.check_logins([resolver])
             box.binds[resolver] = "ro"
     return box
 
@@ -151,7 +183,7 @@ def _tools(box, roots, tools):
     """Protect both homes, including credentials even below an otherwise permitted tool directory."""
     homes = {roots["HOME"], roots["PASSWD_HOME"]}
     protected = box.no_bind + [roots["TMP"], "/proc"]
-    protected.extend(os.path.join(h, d) for h in homes for d in POLICY["runtime_homes"] + POLICY["private"])
+    protected.extend(os.path.join(h, d) for h in homes for d in POLICY["private"])
     for tool in tools:
         if not isinstance(tool, str):
             raise Refused("invalid member bind")
@@ -222,10 +254,13 @@ def view(run_record, shape, runtime_sandbox=None, *, env_pass=(), home=None, exe
         if any(paths_doc.below(installed, p) for p in gate.hidden_areas(box)):
             tools.append(installed)
     if executable:
-        directory = os.path.dirname(os.path.realpath(executable))
+        executable = os.path.realpath(executable)
+        box.check_logins([executable])
+        directory = os.path.dirname(executable)
         if any(gate.inside(directory, roots[h]) or directory == roots[h] for h in ("HOME", "PASSWD_HOME")):
             tools.append(directory)
     _tools(box, roots, tools)
+    box.check_logins(box.binds)
     return box
 
 
@@ -281,8 +316,13 @@ def _helper(box, exp):
     return cmd
 
 
-def argv(box, report_fd, spec_fd, data_fds, *, expect=None):
+def argv(box, report_fd, spec_fd, data_fds, *, expect=None, refresh_source=None):
     """bwrap argv. data_fds is a descriptor per destination, in box.data order."""
+    # Recheck after launch-specific mounts. Only the separate sign-in refresh
+    # gets its locked input file, never its parent or a directory.
+    if refresh_source is not None and (box.binds.get(refresh_source) != "rw" or not os.path.isfile(refresh_source)):
+        raise Refused("invalid refresh source")
+    box.check_logins(p for p in box.binds if p != refresh_source)
     binary = gate.find_bwrap()
     if not binary:
         raise Refused("bwrap is not installed")
@@ -443,15 +483,15 @@ def _leaks(roots, checkouts):
         if name in ("broker-key-agent", "owner-signers-writable"):
             continue
         patterns, dirs = row["paths"], []
+        if name == "cloud-keys":
+            patterns, dirs = [], _login_forms(patterns)
         if name == "authority-store":
             patterns, dirs = [], patterns
         if name == "trusted-signing-keys":
             dirs = [roots["STATE"] + "/credentials", roots["CONF"] + "/credentials", os.environ.get("CHECK_RECORD_KEY")]
         checks.append((name, patterns, row["env"], _identities(dirs)))
-    runtime = [os.path.join(roots[h], d) for h in ("HOME", "PASSWD_HOME") for d in POLICY["runtime_homes"]]
-    configured = [os.environ.get(n) for n in POLICY["runtime_home_env"]]
     checks += [
-        ("runtime-homes", runtime, POLICY["never"], _identities(configured)),
+        ("runtime-homes", [], POLICY["never"], _identities(_login_paths(roots))),
         ("pack-library", [roots["CONF"] + "/packs"], [], []),
         ("state", [], [], _identities([roots["STATE"]])),
         ("registered-checkout", [], [], _identities(checkouts + [roots["STATE"] + "/worktrees"])),

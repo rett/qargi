@@ -9,6 +9,7 @@ import fcntl
 import io
 import json
 import secrets
+import shlex
 import socket
 import subprocess
 import sys
@@ -70,8 +71,22 @@ class Scratch(unittest.TestCase):
     def answers(self, **settings):
         put(self.project, json.dumps({"repo": {"path": str(self.repo)}, "sandbox": {"member": settings}}))
 
+    def login_markers(self, second_home):
+        xdg = self.root / "config"
+        os.environ["XDG_CONFIG_HOME"] = str(xdg)
+        external = self.root / "external"
+        (self.home / ".claude").symlink_to(external / "first")
+        (second_home / ".codex").symlink_to(external / "second")
+        return [put(p / "marker", "fixture") for p in (xdg / "anthropic", external / "first", external / "second")]
+
 
 class Policy(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.passwd = self.root / "account"
+        self.passwd.mkdir()
+        self.enterContext(mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.passwd))))
+
     def test_shipped_privacy_does_not_consult_the_pack_library(self):
         import guard
         for name in ("claude-code", "claude-platform", "codex", "extra"):
@@ -86,19 +101,130 @@ class Policy(Scratch):
             self.assertIn("anthropic", data.config_dirs)
             relocated = self.root / "second-home"
             relocated.mkdir()
+            for home in (self.home, self.passwd):
+                for name in data.homes + [".config/anthropic"]:
+                    put(home / name / "marker", "fixture")
             with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(relocated)):
                 roots = M._roots(str(self.run_dir))
                 checks = {key: (paths, ids) for key, paths, _, ids in M._leaks(roots, [])}
-                paths, ids = checks["runtime-homes"]
+                _, ids = checks["runtime-homes"]
                 for h in (roots["HOME"], roots["PASSWD_HOME"]):
                     for name in data.homes + [".config/anthropic"]:
-                        self.assertIn(os.path.join(h, name), paths)
-                self.assertIn(str(self.home / ".config/anthropic"), checks["cloud-keys"][0])
+                        self.assertIn(os.path.join(h, name), [p for p, _, _ in ids])
+                self.assertIn(str(self.home / ".config/anthropic"), [p for p, _, _ in checks["cloud-keys"][1]])
                 for shape, modes in (("per_call", None), ("process", PRIVATE)):
                     box = M.view(self.row, shape, modes)
                     for path in (str(relocated), os.environ["CODEX_HOME"]):
                         self.assertIn(path, box.no_bind)
                         self.assertIn(path, [p for p, _, _ in ids])
+
+    def outside_hidden_roots(self):
+        # Model scratch on an ordinary filesystem even under a suite's private tmpfs.
+        self.enterContext(mock.patch.dict(M.POLICY, hide=["{HOME}", "{PASSWD_HOME}"]))
+        self.enterContext(mock.patch.object(M.gate, "SHARED_TMP", ()))
+        self.enterContext(mock.patch.object(M.gate, "_tmpfs_targets", M.gate.hidden_areas))
+
+    def test_login_mounts_and_later_binds(self):
+        self.outside_hidden_roots()
+        markers = self.login_markers(self.passwd)
+        other = put(self.root / "config/sibling/settings", "public")
+        masks = M._expect(M.view(self.row, "per_call"))["tmpfs"]
+        self.assertFalse(any(M.paths_doc.below(str(other), mask) for mask in masks))
+        self.answers(binds=[str(other.parent)])
+        self.assertTrue(M.visible(other, self.row))
+        self.answers()
+        plan = dict(sandbox=PRIVATE, env_pass=[], home=None, runtime="other", exe=str(put(self.tools / "client", "mock")))
+        with mock.patch.object(M.local_run.RX, "is_native", return_value=True):
+            for marker in markers:
+                with self.subTest(marker=marker):
+                    self.assertFalse(M.visible(marker, self.row))
+                    for shape, modes in (("per_call", None), ("process", PROCESS)):
+                        for box in (M.view(self.row, shape, modes), M._probe_view(shape, modes)):
+                            self.assertIn(str(marker.parent), M._expect(box)["tmpfs"])
+                        self.answers(binds=[str(marker.parent.parent)])
+                        with self.assertRaises(M.Refused):
+                            M.view(self.row, shape, modes)
+                        self.answers()
+                    with self.assertRaises(M.Refused):
+                        M.local_run.process_view(plan | {"launch": {"files": [plan["exe"], str(marker)]}}, self.row)
+                    with self.assertRaises(M.Refused):
+                        M.view(self.row, "process", PRIVATE, executable=str(marker))
+                    box = M.view(self.row, "process", PRIVATE)
+                    box.binds[str(marker.parent)] = "rw"
+                    with self.assertRaisesRegex(M.Refused, "protected path"):
+                        M.argv(box, 5, 6, range(len(box.data)))
+
+    def test_xdg_siblings_and_linked_config(self):
+        self.outside_hidden_roots()
+        xdg = self.root / "xdg"
+        xdg.mkdir()
+        login = xdg / "anthropic"
+        target = put(self.root / "relocated/marker", "fixture")
+        login.symlink_to(target.parent)
+        os.environ.update(XDG_CONFIG_HOME=str(xdg), XDG_STATE_HOME=str(xdg / "state"))
+        tools = xdg / "state/tools"
+        tools.mkdir(parents=True)
+        self.answers(binds=[str(tools)])
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            self.assertEqual(box.binds[str(tools)], "ro")
+            self.assertIn(str(target.parent), M._expect(box)["tmpfs"])
+        self.assertFalse(M.visible(target, self.row))
+        os.environ["XDG_CONFIG_HOME"] = "relative"
+        self.assertNotIn(str(target.parent), M._expect(M.view(self.row, "per_call"))["tmpfs"])
+        self.answers(binds=[str(target.parent)])
+        self.assertTrue(M.visible(target, self.row))
+
+    def test_private_file_and_reexposed_targets_fail_closed(self):
+        self.outside_hidden_roots()
+        link = self.home / ".claude.json"
+        for target in (put(self.root / "external/file", "fixture"), self.project, self.allow, self.run_dir.parent,
+                       self.out, self.tmp, self.tool):
+            link.symlink_to(target)
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                with self.subTest(target=target, shape=shape), self.assertRaises(M.Refused):
+                    M.view(self.row, shape, modes)
+            link.unlink()
+        link.symlink_to(put(self.passwd / "hidden", "fixture"))
+        self.assertFalse(M.visible(link, self.row))
+        M.view(self.row, "per_call")
+
+    def test_only_the_refresh_gets_its_one_source_file(self):
+        source = str(put(self.home / ".codex-members/marker", "fixture"))
+        box = M.view(self.row, "process", PRIVATE)
+        box.binds[source] = "rw"
+        fds = range(len(box.data))
+        with self.assertRaises(M.Refused):
+            M.argv(box, 5, 6, fds)
+        self.assertIn(source, M.argv(box, 5, 6, fds, refresh_source=source))
+        directory = os.path.dirname(source)
+        box.binds[directory] = "rw"
+        for path in (directory, source):
+            with self.assertRaises(M.Refused):
+                M.argv(box, 5, 6, fds, refresh_source=path)
+
+    def test_login_probe_uses_host_identity(self):
+        markers = self.login_markers(self.passwd)
+        roots = M._roots(str(self.run_dir))
+        checks = [c for c in M._leaks(roots, []) if c[0] in ("cloud-keys", "runtime-homes")]
+        env = M.view(self.row, "per_call").env
+
+        def detected():
+            return json.loads(subprocess.check_output([sys.executable, "-I", "-c", M._LEAK_TEST, json.dumps(checks)], env=env))
+
+        self.assertEqual(detected(), ["cloud-keys", "runtime-homes"])
+        for marker in markers:
+            marker.parent.rename(marker.parent.with_suffix(".original"))
+            marker.parent.mkdir()
+        for link in (self.home / ".claude", self.passwd / ".codex"):
+            link.unlink()
+        Path(os.environ["CODEX_HOME"]).rename(self.root / "saved")
+        self.assertEqual(detected(), [])
+        # Only the direct target remains visible, with its original identity.
+        target = markers[1].parent
+        target.rmdir()
+        target.with_suffix(".original").rename(target)
+        self.assertEqual(detected(), ["runtime-homes"])
 
     def test_private_binds_in_both_homes_even_for_an_unrelated_runtime(self):
         passwd = self.root / "passwd"
@@ -357,6 +483,7 @@ class Invocation(Scratch):
             return realpath(path, *args, **kwargs)
 
         with (mock.patch.object(M.gate, "hidden_areas", return_value=[str(self.root)]),
+              mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.home))),
               mock.patch.object(M.gate, "inside", fixture_inside),
               mock.patch.object(os.path, "realpath", fixture_realpath)):
             self.assertEqual(M.run(self.row, command, kind, PROCESS if process else None), 23)
@@ -390,6 +517,21 @@ class Invocation(Scratch):
 
 
 class Live(Scratch):
+    def test_login_targets(self):
+        markers = self.login_markers(self.home)
+        markers.append(put(self.home / "private-file", "fixture"))
+        (self.home / ".claude.json").symlink_to(markers[-1])
+        control = put(self.clone / "control", "fixture")
+        script = 'test "$(cat "$1")" = fixture || exit 1; shift; for p do if cat "$p" >/dev/null 2>&1; then exit 2; fi; done'
+        command = ["/bin/bash", "-c", script, "probe", str(control), *map(str, markers)]
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            with self.subTest(shape=shape):
+                self.require_box(shape)
+                self.assertEqual(M.leak_check(self.row, shape, modes), (True, ""))
+                self.assertEqual(M.run(self.row, command if modes else shlex.join(command), shape, modes), 0)
+                for marker in markers:
+                    self.assertEqual(marker.read_text(), "fixture")
+
     def require_box(self, shape):
         ok, why = M.probe(shape)
         if not ok:
