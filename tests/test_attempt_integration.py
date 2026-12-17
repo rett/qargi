@@ -1360,6 +1360,8 @@ class Cleanup(Integration):
         dep.mkdir()
         self.git('init', '-q', repo=dep)
         (dep / 'data').write_text('base')
+        (dep / 'keep.log').write_text('tracked')
+        (dep / '.gitignore').write_text('*.log\n!keep.log\n')
         (dep / '.gitattributes').write_text('data filter=member\n')
         self.git('add', '.', repo=dep)
         self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base', repo=dep)
@@ -1414,6 +1416,13 @@ class Cleanup(Integration):
         self.assertIn('1 untracked file(s)', self.cmd('local', 'clean', self.run, ok=False))
         self.assertEqual(self.bytes_tree(clone), before)
         (sub / 'DATA').rename(self.root / 'nested')
+        (sub / 'ignored.log').write_bytes(b'ignored')
+        (sub / 'KEEP.log').write_bytes(b'nested work')
+        before = self.bytes_tree(clone)
+        self.assertEqual(R.worktree_changes(clone), ([], [path + '/KEEP.log']))
+        self.assertIn('1 untracked file(s)', self.cmd('local', 'clean', self.run, ok=False))
+        self.assertEqual(self.bytes_tree(clone), before)
+        (sub / 'KEEP.log').rename(self.root / 'nested-log')
         gitfile = sub / '.git'
         original = gitfile.read_bytes()
         gitfile.write_text('gitdir: ' + str(dep / '.git') + '\n')
@@ -1455,9 +1464,16 @@ class Cleanup(Integration):
         self.assertFalse(self.run.exists())
 
     def test_case_collision_survives_ordinary_bulk_and_resumed_cleanup(self):
+        self.check_case_collision('DATA')
+
+    def test_negated_collision_survives_ordinary_bulk_and_resumed_cleanup(self):
+        self.check_case_collision('KEEP.log')
+
+    def check_case_collision(self, collision):
         (self.repo / 'data').write_bytes(b'base')
+        (self.repo / 'keep.log').write_bytes(b'tracked')
         (self.repo / '.gitignore').write_text('ignored\n*.log\n!keep.log\n')
-        self.git('add', 'data', '.gitignore')
+        self.git('add', 'data', 'keep.log', '.gitignore')
         self.git('commit', '-qm', 'tracked data and ignore rules')
         self.prepare()
         (self.run / 'out/manifest.json').write_text('{}')
@@ -1477,8 +1493,10 @@ class Cleanup(Integration):
         tracked, new = R.worktree_changes(clone)
         self.assertEqual(tracked, [])
         self.assertCountEqual(new, ['DATA', 'KEEP.log', 'new\nfile'])
-        for name in ('KEEP.log', 'new\nfile'):
-            (clone / name).unlink()
+        for name in new:
+            if name != collision:
+                (clone / name).unlink()
+        self.assertEqual(R.worktree_changes(clone), ([], [collision]))
 
         def evidence(run):
             index = run / 'clone/.git/index'
@@ -1492,9 +1510,9 @@ class Cleanup(Integration):
             self.assertEqual(evidence(self.run), before)
             self.assertFalse(self.registry_row().get('cleaned'))
 
-        saved = (clone / 'DATA').rename(self.root / 'saved')
+        saved = (clone / collision).rename(self.root / 'saved')
         source, tomb = self.interrupted_work_cleanup('run', 'staged')
-        saved.rename(tomb / 'clone/DATA')
+        saved.rename(tomb / 'clone' / collision)
         before = evidence(tomb)
         self.assertIn('1 untracked file(s)', self.cmd('local', 'clean', source, ok=False))
         self.assertEqual(evidence(tomb), before)
@@ -1507,23 +1525,49 @@ class Cleanup(Integration):
     def test_case_sensitive_inventory_failures_leave_state_unknown(self):
         with (self.repo / '.git/config').open('a') as f:
             f.write('\n[core]\n ignoreCase\n')
+        (self.repo / '.gitignore').write_text('*.log\n')
+        (self.repo / 'file.log').write_bytes(b'work')
         before = self.bytes_tree(self.repo)
         original = subprocess.run
 
         def inspect(argv, **kwargs):
-            if '--others' not in argv:
+            if command not in argv or ('--exclude-standard' in argv) != standard:
                 return original(argv, **kwargs)
             if isinstance(failure, Exception):
                 raise failure
             return subprocess.CompletedProcess(argv, *failure)
 
-        for failure in ((1, b'', b''), (0, b'', b'unreadable directory'), (0, b'partial', b''),
-                        subprocess.TimeoutExpired('git', 1)):
-            with self.subTest(failure=failure), mock.patch.object(R.subprocess, 'run', inspect):
-                reasons = []
-                self.assertIsNone(R.worktree_changes(self.repo, reasons))
-                self.assertTrue(reasons)
-                self.assertEqual(self.bytes_tree(self.repo), before)
+        for command, standard in (('--others', True), ('--others', False), ('check-ignore', False)):
+            for failure in ((1, b'', b''), (128, b'', b''), (0, b'', b'unreadable directory'),
+                            (0, b'partial', b''), (0, b'\0', b''), subprocess.TimeoutExpired('git', 1)):
+                with self.subTest(command=command, standard=standard, failure=failure), \
+                        mock.patch.object(R.subprocess, 'run', inspect):
+                    reasons = []
+                    self.assertIsNone(R.worktree_changes(self.repo, reasons))
+                    self.assertTrue(reasons)
+                    self.assertEqual(self.bytes_tree(self.repo), before)
+
+    def test_ignore_query_failure_preserves_run(self):
+        (self.repo / '.gitignore').write_text('*.log\n')
+        self.git('add', '.gitignore')
+        self.git('commit', '-qm', 'ignore logs')
+        self.prepare()
+        (self.run / 'out/manifest.json').write_text('{}')
+        clone = self.run / 'clone'
+        with (clone / '.git/config').open('a') as f:
+            f.write('\n[core]\n ignoreCase = true\n')
+        (clone / 'file.log').write_bytes(b'work')
+        self.assertEqual(R.worktree_changes(clone), ([], []))
+        before = self.bytes_tree(clone)
+        shim = self.bin / 'git'
+        shim.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                        "if 'check-ignore' in sys.argv: sys.exit(128)\n"
+                        f"os.execv({R.INSPECTION_GIT!r}, sys.argv)\n")
+        shim.chmod(0o755)
+        out = self.cmd('local', 'clean', self.run, ok=False)
+        self.assertIn('state is unknown', out)
+        self.assertEqual(self.bytes_tree(clone), before)
+        self.assertFalse(self.registry_row().get('cleaned'))
 
     def test_resume_detects_edits_hidden_by_index_flags(self):
         name = 'file with\na newline'

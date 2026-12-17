@@ -143,6 +143,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The `WORKTREE=untracked` dispatch message now explains that ordinary cleanup keeps the run while untracked files remain.
 - `qargi local clean` now protects untracked files such as `DATA` beside tracked `data` when `core.ignoreCase` hides them from Git status, including in populated submodules.
 - Codex member instructions now explain that untracked files alone allow a successful run and block ordinary cleanup.
+- Worktree inspection now protects case collisions such as `KEEP.log` beside tracked `keep.log` even when only a case-insensitive ignore exception makes the new file visible.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

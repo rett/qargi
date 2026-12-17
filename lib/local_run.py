@@ -2610,15 +2610,19 @@ def inspection_copy(gfd, dest, budget):
     return ignore_case
 
 
-def inspection_git(gd, clone, args, data=None):
+def run_inspection_git(gd, clone, args, data=None, *, accepted=(0,)):
     env = dict(inspection_env(), GIT_DIR=gd, GIT_WORK_TREE=clone)
     result = subprocess.run([INSPECTION_GIT] + args, cwd=gd, env=env,
                             stdin=subprocess.DEVNULL if data is None else None, input=data,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WORKTREE_TIMEOUT, check=False)
     # Even a successful status can warn about unreadable paths and omit them.
-    if result.returncode or result.stderr:
+    if result.returncode not in accepted or result.stderr:
         raise InspectionError("Git inspection failed (invalid or unsupported repository data)")
-    return result.stdout
+    return result
+
+
+def inspection_git(gd, clone, args, data=None):
+    return run_inspection_git(gd, clone, args, data).stdout
 
 
 def inspect_clone(clone, operation, reasons):
@@ -2759,6 +2763,46 @@ def module_metadata(wt, root_git, depth, budget):
         yield fd
 
 
+def case_sensitive_others(gd, clone):
+    """Keep literal untracked names visible under either set of ignore rules."""
+    def others(*options):
+        data = inspection_git(gd, clone, ["-c", "core.ignoreCase=false", "ls-files",
+                                          "--others", "-z", *options])
+        if not data:
+            return []
+        paths = data.split(b"\0")
+        if paths.pop() or any(not path or path.startswith(b"/") or b".." in path.split(b"/") for path in paths):
+            raise InspectionError("invalid untracked inventory")
+        return paths
+
+    # Preserve the ordinary case-sensitive view. For names it excludes,
+    # apply configured ignore rules without folding names against the index.
+    visible = others("--exclude-standard")
+    known = set(visible)
+    candidates = [path for path in others() if path not in known]
+    if candidates:
+        # One source/line/pattern/path record per input, even for no match
+        # (exit 1). A leading ! identifies a negation, e.g. !keep.log.
+        # Prefix paths so a leading colon cannot introduce pathspec magic.
+        query = b"".join(b"./" + path + b"\0" for path in candidates)
+        result = run_inspection_git(gd, clone, ["check-ignore", "--no-index", "--stdin", "-z",
+                                                "--verbose", "--non-matching"], query, accepted=(0, 1))
+        fields = result.stdout.split(b"\0")
+        if fields.pop() or len(fields) != 4 * len(candidates):
+            raise InspectionError("incomplete ignore inventory")
+        for i, path in enumerate(candidates):
+            source, line, pattern, name = fields[4 * i:4 * i + 4]
+            if name != b"./" + path:
+                raise InspectionError("unexpected path in ignore inventory")
+            if (source or line or pattern) and not (source and line.isdigit() and pattern):
+                raise InspectionError("invalid ignore record")
+            if not pattern or pattern.startswith(b"!"):
+                visible.append(path)
+            elif result.returncode:
+                raise InspectionError("inconsistent ignore result")
+    return visible
+
+
 def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0):
     links = inspect_index(gd, clone)
     # Parent status ignores even staged gitlink changes. Compare the index
@@ -2796,13 +2840,7 @@ def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0):
         else:
             tracked.append(ent[3:])
     if ignore_case:
-        # Case folding can hide DATA beside tracked data. Keep both views:
-        # negated ignore patterns can expose paths only in the configured one.
-        others = inspection_git(gd, clone, ["-c", "core.ignoreCase=false", "ls-files",
-                                           "--others", "--exclude-standard", "-z"])
-        if others and not others.endswith(b"\0"):
-            raise InspectionError("incomplete untracked inventory")
-        untracked.extend(path for path in others.split(b"\0") if path)
+        untracked.extend(case_sensitive_others(gd, clone))
     return list(dict.fromkeys(tracked)), list(dict.fromkeys(untracked))
 
 
