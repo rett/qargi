@@ -1368,7 +1368,15 @@ class Cleanup(Integration):
         self.git('commit', '-qm', 'dependency')
         self.prepare()
         (self.run / 'out/manifest.json').write_text('{}')
-        self.assertEqual(list((self.run / 'clone' / path).iterdir()), [])
+        clone = self.run / 'clone'
+        self.assertEqual(list((clone / path).iterdir()), [])
+        # No checkout HEAD can reveal this staged-only gitlink change.
+        self.git('update-index', '--cacheinfo', '160000,%s,%s' % (self.sha, path), repo=clone)
+        before = self.bytes_tree(clone)
+        self.assertEqual(R.worktree_changes(clone), ([path], []))
+        self.assertIn('1 uncommitted change(s)', self.cmd('local', 'clean', self.run, ok=False))
+        self.assertEqual(self.bytes_tree(clone), before)
+        self.git('restore', '--staged', '--', path, repo=clone)
         self.cmd('local', 'clean', self.run)
         self.assertFalse(self.run.exists())
 
@@ -1411,6 +1419,13 @@ class Cleanup(Integration):
 
         self.prepare()
         clone = self.run / 'clone'
+        # Move only the checkout HEAD, leaving its tree and the parent index intact.
+        index = clone / '.git/index'
+        before = index.read_bytes()
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                 'commit', '--allow-empty', '-qm', 'checkout only', repo=clone / path)
+        self.assertEqual(R.worktree_changes(clone), ([path], []))
+        self.assertEqual(index.read_bytes(), before)
         self.git('update-index', '--cacheinfo', '160000,%s,%s' % (self.sha, path), repo=clone)
         self.assertIn(path, R.worktree_changes(clone)[0])
         (clone / path / 'new').write_text('discard')
