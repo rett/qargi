@@ -473,7 +473,7 @@ class Guard(unittest.TestCase):
                             self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", expected))
             os.replace(original, path)
 
-    def test_unusable_default_mcp_refuses_before_provider_selection(self):
+    def test_unusable_default_mcp_refuses_with_or_without_an_explicit_provider(self):
         path = os.path.join(self.tool.lib, "providers", "claude-code.json")
         with open(path) as f:
             original = json.load(f)

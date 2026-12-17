@@ -96,7 +96,7 @@ Host file tools run outside those mounts. When the member sandbox applies, the g
 
 The index's `default_hook` identifies the shipped hook used when `qargi __guard` has no `--provider`. Its definition supplies the hook protocol, MCP naming rules and runtime name for sandbox exceptions. Other hook runtimes get an explicit `--provider` even when they share the protocol. A copy of the shipped hook adapter uses its directory name for both `dispatch-local` and `barrier-check`. Refresh existing members of such a runtime with `qargi agent refresh NAME --project PROJECT`.
 
-The default MCP rule must include both `{server}` and `{tool}`, use only those placeholders and specify a supported name transformation. The hook's built-in tool names must fall outside the names reserved for MCP. Invalid defaults trigger the shipped policy refusal before provider selection.
+The default MCP rule must include both `{server}` and `{tool}`, use only those placeholders and specify a supported name transformation. The hook's built-in tool names must fall outside the names reserved for MCP. If MCP naming is invalid, `qargi __guard` uses the selected hook's validated denial protocol for the exit status and output. Invalid shipped MCP defaults still cause the guard to refuse every call, even with an explicit `--provider`.
 
 ## More than one local runtime in a project
 
