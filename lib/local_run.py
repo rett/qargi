@@ -2801,8 +2801,8 @@ def worktree_line(work, run):
                 "in a write member's clone, whose .git it could set to run a program as you)"
                 % (clone, work["tracked"], " and %d untracked file(s)" % work["untracked"] if work["untracked"] else ""))
     return ("WORKTREE=untracked: %s holds %d untracked file(s) no commit has and OUT holds no patches: new files never added are reported, not a "
-            "refusal (the refusal covers changes to tracked files), and they are lost with the clone when the run is cleaned (qargi local clean warns): "
-            "if they are the task's work, send the run back to commit and collect them" % (clone, work["untracked"]))
+            "refusal (the refusal covers changes to tracked files). Ordinary cleanup preserves the run while these files remain. "
+            "If they are the task's work, send the run back to commit and collect them" % (clone, work["untracked"]))
 
 
 # ---- what git in the clone would run (the clone's .git) --------------------------------------------------------------------------------
