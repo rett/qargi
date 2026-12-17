@@ -456,7 +456,7 @@ stage15=$(cat "$T/stage15.path")
   && [ ! -e "$stage15" ] && [ "$(stat -c %a "$R15/refs.before")" = 600 ] \
   && ok "the retry stages the snapshot in the lock directory of the apply and publishes it in the run, leaving no temporary file" || no "snapshot staged at $stage15 for $R15/refs.before"
 out=$(jq -n --arg cwd "$R15/clone" --arg f "$stage15" '{cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}' | $DA __guard 2>&1); rc=$?
-[ $rc = 2 ] && grep -qF "finish-intent/ and apply/" <<<"$out" \
+[ $rc = 2 ] && [[ -n $stage15 && $out = "[member-box-path] "*" $stage15 (resolved: "* ]] \
   && ok "the member guard refuses a write to the snapshot staging name" || no "snapshot staging write: rc=$rc $out"
 git -C "$A" for-each-ref --format='delete %(refname)' refs/bulk | git -C "$A" update-ref --stdin || no "(teardown) the bulk refs"
 # (3d) an apply killed with SIGKILL while it stages the new snapshot (its whole process group, so no trap runs) leaves the staged file in its own lock directory in
@@ -482,7 +482,8 @@ stage16=$(snapkill "$R16" snapkill)
   && ok "an apply killed while it stages the snapshot leaves the staged file in its lock directory in the lead's state, mode 600, and a record that says built" \
   || no "killed at the snapshot: staged at '$stage16'; record: $(jq -r .status "$T/s/apply/$id16.json" 2>&1); $(find "$T/s" "$R16" -name 'refs.before.tmp.*')"
 out=$(jq -n --arg cwd "$R16/clone" --arg f "${stage16:-$T/s/apply/$id16.json.run/refs.before.tmp.x}" '{cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}' | $DA __guard 2>&1); rc=$?
-[ $rc = 2 ] && grep -qF "finish-intent/ and apply/" <<<"$out" && ok "the member guard refuses a write to the staged file a killed apply left" || no "killed staging write: rc=$rc $out"
+[ $rc = 2 ] && [[ -n $stage16 && $out = "[member-box-path] "*" $stage16 (resolved: "* ]] \
+  && ok "the member guard refuses a write to the staged file a killed apply left" || no "killed staging write: rc=$rc $out"
 out=$($DA review apply "$R16" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && [ "$(jq -r .status "$T/s/apply/$id16.json")" = "done" ] && [ -n "$stage16" ] && [ ! -e "$stage16" ] \
   && [ -z "$(find "$T/s" "$R16" -name 'refs.before.tmp.*')" ] && grep -q "^local refs/heads/agent/snapkill " "$R16/refs.before"; } \
