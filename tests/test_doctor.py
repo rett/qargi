@@ -11,6 +11,7 @@ BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import doctor as D  # noqa: E402
 import member_sandbox as MS  # noqa: E402
+import owner_sig as OS  # noqa: E402
 
 BUSCTL = """#!/bin/sh
 echo "busctl $*" >> "$FAKE_LOG"
@@ -27,6 +28,47 @@ case "$FAKE_LINGER" in
   garbage) echo "Linger=perhaps";;
   *) echo "Linger=$FAKE_LINGER";;
 esac
+"""
+GITLEAKS = '#!/bin/sh\necho "gitleaks version 8.30.1"\n'
+WORKING_BWRAP = r"""#!/usr/bin/env python3
+import os, sys
+if sys.argv[1:] == ["--version"]:
+    print("bubblewrap 0.9.0")
+elif "--overlay" in sys.argv:
+    # The overlay probe expects its new file in the upper directory only.
+    upper = sys.argv[sys.argv.index("--overlay") + 1]
+    with open(os.path.join(upper, "new"), "w") as f:
+        f.write("new\n")
+else:
+    # Member leak checks also consume a JSON list of leaked ids on stdout.
+    import json
+    with os.fdopen(int(sys.argv[-1])) as source:
+        command = json.load(source).get("argv") or []
+    if command[1:4] == ["-I", "-S", "-c"]:
+        print("[]")
+    # The namespace probe passes the helper's report and spec descriptors last.
+    os.write(int(sys.argv[-2]), b'{"phase":"contained"}\n{"phase":"done","exit":0,"left":false}\n')
+"""
+SYSTEMD_RUN = """#!/bin/sh
+echo "systemd-run $*" >> "$FAKE_LOG"
+echo "systemd $FAKE_SYSTEMD ($FAKE_SYSTEMD.4-1)"
+echo "+PAM +AUDIT"
+"""
+# A user namespace can make root's key tool look unsafe. Only OwnerSk needs the
+# host's verdict. The key tool ignores PATH, so give the doctor an empty list
+# of candidates at its Python entry point, leaving other commands alone.
+NO_KEYGEN = """#!/bin/sh
+if [ "$2" = "$DOCTOR_ENTRY" ]; then
+    shift
+    exec "$TEST_PYTHON" -B -I -c '
+import functools, os, runpy, sys
+sys.argv.pop(0)
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+import owner_sig
+owner_sig.system_keygen = functools.partial(owner_sig.system_keygen, candidates=())
+runpy.run_path(sys.argv[0], run_name="__main__")' "$@"
+fi
+exec "$TEST_PYTHON" -B "$@"
 """
 ALLOW_ALL_GUARD = "#!/bin/sh\ncat >/dev/null\nexit 0\n"
 ROW = "app  worker  build,write  m/high  /x/worker.md (STALE, DRIFT: qargi agent refresh worker --project app)\napp  reviewer  review  m/high  /x/reviewer.md\n"
@@ -64,26 +106,34 @@ def snapshot(*paths):
     return out
 
 
-def member_unavailable():
-    """Adds one warning without a project and one failure for the default test project."""
-    return int(not MS.probe("per_call")[0])
-
-
 class Base(unittest.TestCase):
+    default_gitleaks = True
+    real_owner_probe = False
+
     def setUp(self):
         self.t = tempfile.mkdtemp(prefix="doctor.")
         self.fakes = os.path.join(self.t, "fakes")
         self.shm = os.path.join(self.t, "shm")
-        for d in (self.fakes, self.shm, os.environ["QARGI_CONF"] + "/projects"):
+        self.sd = os.path.join(self.t, "sd")
+        for d in (self.fakes, self.shm, self.sd, os.environ["QARGI_CONF"] + "/projects"):
             os.makedirs(d, exist_ok=True)
         self.log = os.path.join(self.t, "calls.log")
         open(self.log, "w").close()
         script(os.path.join(self.fakes, "busctl"), BUSCTL)
         script(os.path.join(self.fakes, "loginctl"), LOGINCTL)
+        bwrap = script(os.path.join(self.fakes, "bwrap"), WORKING_BWRAP)
+        script(os.path.join(self.sd, "systemd-run"), SYSTEMD_RUN)
+        if self.default_gitleaks:
+            # The restricted PATHs below omit tools installed in /usr/local/bin.
+            script(os.path.join(self.fakes, "gitleaks"), GITLEAKS)
         os.symlink(BIN, os.path.join(self.fakes, "qargi"))                    # the guard a member calls from PATH is this checkout's
-        self.env = dict(os.environ, PATH=self.fakes + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log, FAKE_IPC="false", FAKE_LINGER="no",
+        self.env = dict(os.environ, PATH=os.pathsep.join((self.fakes, self.sd, os.environ["PATH"])), FAKE_LOG=self.log, FAKE_IPC="false", FAKE_LINGER="no",
+                        QARGI_BWRAP=bwrap, FAKE_SYSTEMD="255",
                         QARGI_BUSCTL=os.path.join(self.fakes, "busctl"), QARGI_LOGINCTL=os.path.join(self.fakes, "loginctl"),
                         QARGI_RUN_TMP=self.shm, QARGI_DOCTOR_MIN_FREE="0")
+        if OS.KEYGEN_REFUSAL and not self.real_owner_probe:
+            script(os.path.join(self.fakes, "python3"), NO_KEYGEN)
+            self.env.update(TEST_PYTHON=sys.executable, DOCTOR_ENTRY=D.__file__)
 
     def tearDown(self):
         shutil.rmtree(self.t, ignore_errors=True)
@@ -167,7 +217,7 @@ class RemoveIpc(Base):
         for env in cases:
             rc, out, _ = self.doctor("--strict", **env)
             self.assertEqual(self.lines(out)["remove-ipc"][0], "unknown", "%s: %s" % (env, out))
-            self.assertEqual(rc, member_unavailable(), "%s: an unknown check does not make --strict fail: %s" % (env, out))
+            self.assertEqual(rc, 0, "%s: an unknown check does not make --strict fail: %s" % (env, out))
 
 
 class Guard(Base):
@@ -200,7 +250,7 @@ class Guard(Base):
                 self.assertEqual(argv[-3:], ["list", "--project", "app"])
                 return 0, ROW, ""
             return real(argv, **kw)
-        with mock.patch.dict(os.environ, {"PATH": self.fakes + os.pathsep + os.environ["PATH"]}), mock.patch.object(D, "run", fake):
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(D, "members_recorded", return_value=True), mock.patch.object(D, "run", fake):
             c = D.check_guard("app")
         self.assertEqual(c["status"], "warn", c)
         self.assertIn("worker STALE+DRIFT", c["detail"])
@@ -210,7 +260,7 @@ class Guard(Base):
     def test_members_that_are_current_are_ok(self):
         real = D.run
         fake = lambda argv, **kw: (0, "app  worker  build  m/high  /x/w.md\n", "") if "agent" in argv else real(argv, **kw)  # noqa: E731
-        with mock.patch.dict(os.environ, {"PATH": self.fakes + os.pathsep + os.environ["PATH"]}), mock.patch.object(D, "run", fake):
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(D, "members_recorded", return_value=True), mock.patch.object(D, "run", fake):
             c = D.check_guard("app")
         self.assertEqual(c["status"], "ok", c)
         self.assertIn("are current", c["detail"])
@@ -249,7 +299,7 @@ class UserAgents(Base):
 
     def check(self, *args):
         rc, out, err = self.doctor(*args)
-        self.assertEqual(rc, member_unavailable() if args else 0, out + err)
+        self.assertEqual(rc, 0, out + err)
         return self.lines(out)["user-agents"]
 
     def test_no_file_is_ok(self):
@@ -298,7 +348,7 @@ class UserAgents(Base):
     def test_json_lists_each_file_with_what_it_was_compared_to(self):
         path = self.user_file("x")
         rc, out, err = self.doctor("app", "--json")
-        self.assertEqual(rc, member_unavailable(), out + err)
+        self.assertEqual(rc, 0, out + err)
         c = next(c for c in json.loads(out)["checks"] if c["name"] == "user-agents")
         self.assertEqual(c["files"], [{"path": path, "member": "worker", "runtime": "claude-code",
                                        "against": [{"project": "app", "file": self.mfile, "state": "differs"}]}])
@@ -401,7 +451,7 @@ class WindowSource(Base):
         self.project(roles={"build": {"model": "model-a-1m"}, "write": {"model": "plain-model"}, "test": {"model": None}})
         rc, out, _ = self.doctor("app")
         st, text = self.lines(out)["window-source"]
-        self.assertEqual((rc, st), (member_unavailable(), "warn"), out)
+        self.assertEqual((rc, st), (0, "warn"), out)
         self.assertIn("not in the table: plain-model", text)
         self.assertIn("the runtime may cap it lower on some plans; the answer lead.context_window overrides it", text)
         self.assertNotIn("model-a-1m (", text)
@@ -429,7 +479,7 @@ class WindowSource(Base):
         self.lead_session("claude-plain-9")
         rc, out, _ = self.doctor("app")
         st, text = self.lines(out)["window-source"]
-        self.assertEqual((rc, st), (member_unavailable(), "warn"), out)
+        self.assertEqual((rc, st), (0, "warn"), out)
         self.assertIn("the lead's own model is not in the table: claude-plain-9", text)
         self.assertNotIn("not in the table: model-a-1m", text)
         self.assertIn("fix: set the answer lead.context_window", text)
@@ -455,7 +505,7 @@ class WindowSource(Base):
         self.project(roles={"build": {"model": None}})                                                   # nothing at all to check: unknown, not ok
         rc, out, _ = self.doctor("app", "--strict")
         st, text = self.lines(out)["window-source"]
-        self.assertEqual((rc, st), (member_unavailable(), "unknown"), out)
+        self.assertEqual((rc, st), (0, "unknown"), out)
         self.assertIn("the lead's own model cannot be determined (no transcript of its session)", text)
 
     def test_what_was_found_of_the_leads_session_is_said(self):
@@ -513,7 +563,7 @@ class ProjectEnv(Base):
         self.project()
         rc, out, _ = self.doctor("app")
         status, text = self.lines(out)["project-env"]
-        self.assertEqual((rc, status), (member_unavailable(), "unknown"), out)
+        self.assertEqual((rc, status), (0, "unknown"), out)
         self.assertIn("project-env: never run", text)
         self.assertIn("qargi env check --project app", text)
 
@@ -544,7 +594,7 @@ class ProjectEnv(Base):
         with open(os.path.join(d, "app.json"), "w") as f:
             f.write("{not json")
         rc, out, _ = self.doctor("app")
-        self.assertEqual((rc, self.lines(out)["project-env"][0]), (member_unavailable(), "unknown"), out)
+        self.assertEqual((rc, self.lines(out)["project-env"][0]), (0, "unknown"), out)
 
     def test_the_projects_code_is_never_run_and_nothing_is_written(self):
         """The project's doctor command is a script that would leave a file; doctor reads the record and runs none of it."""
@@ -593,12 +643,12 @@ class Gitleaks(Base):
     """gitleaks, the secret scanner: a missing one fails (exit 1 without --strict, never a warning or expected), a build that does not know its version is still found,
     and its version is the package manager's, else `present, version unknown`. PATH is a farm of the system bin directories without the programs a
     case leaves out, in front of it a directory of fakes."""
+    default_gitleaks = False
     PKG = ("pacman", "dpkg-query", "rpm")
 
     def run_doctor(self, gone, *args):
-        e = dict(self.env, PATH=self.fakes + os.pathsep + self.farm(set(gone)))
-        r = subprocess.run([BIN, "doctor", *args], capture_output=True, text=True, env=e, stdin=subprocess.DEVNULL)
-        return r.returncode, r.stdout
+        rc, out, _ = self.doctor(*args, PATH=self.fakes + os.pathsep + self.farm(set(gone)))
+        return rc, out
 
     def found(self, gone, **fakes):
         """The gitleaks check of a run in which the programs `gone` are not there and each fake (name -> script text) is."""
@@ -608,7 +658,7 @@ class Gitleaks(Base):
         return [c for c in json.loads(out)["checks"] if c["name"] == "gitleaks"][0]
 
     def test_found_with_its_version(self):
-        c = self.found(("gitleaks",) + self.PKG, gitleaks='#!/bin/sh\necho "gitleaks version 8.30.1"\n')
+        c = self.found(("gitleaks",) + self.PKG, gitleaks=GITLEAKS)
         self.assertEqual((c["status"], c["fix"]), ("ok", []), c)
         self.assertRegex(c["detail"], r"^8\.30\.1 \(/")
 
@@ -638,6 +688,7 @@ class Gitleaks(Base):
         rc, out = self.run_doctor(("gitleaks",), "--json")
         doc = json.loads(out)
         self.assertEqual((rc, doc["exit"], doc["failures"]), (1, 1, 1))
+        script(os.path.join(self.fakes, "gitleaks"), GITLEAKS)
         rc, out = self.run_doctor(self.PKG, "--json")                  # with it: no failure, and the exit status of the other checks
         self.assertEqual(json.loads(out)["failures"], 0)
 
@@ -751,10 +802,14 @@ class Sandbox(Base):
         self.assertEqual([c["name"] for c in doc["checks"] if c["status"] == "warn"], ["member-sandbox"])
         self.assertEqual([c["status"] for c in doc["checks"] if c["name"] == "sandbox"], ["expected"])
 
+    def test_the_default_bwrap_passes_both_probes(self):
+        rc, out, _ = self.doctor("--strict")
+        found = self.lines(out)
+        self.assertEqual(found["bwrap"], ("ok", "ok  bwrap: 0.9.0 (%s)" % self.env["QARGI_BWRAP"]), out)
+        self.assertEqual((found["sandbox"][0], found["sandbox-overlay"][0]), ("ok", "ok"), out)
+        self.assertEqual(rc, 0, out)
+
     def test_overlay_forced_off_is_expected(self):
-        ok, why = sandbox_works()
-        if not ok:
-            self.skipTest("the sandbox cannot be set up here (probe: %s)" % why)
         rc, out, _ = self.doctor("--strict", QARGI_GATE_TEST_NO_OVERLAY="1")
         found = self.lines(out)
         self.assertEqual(found["bwrap"][0], "ok")
@@ -771,7 +826,7 @@ class Sandbox(Base):
             self.skipTest("the sandbox cannot be set up here (probe: %s)" % why)
         tmp = os.path.join(self.t, "tmp")
         os.makedirs(tmp)
-        rc, out, _ = self.doctor(TMPDIR=tmp)
+        rc, out, _ = self.doctor(TMPDIR=tmp, QARGI_BWRAP=GS.find_bwrap())
         found = self.lines(out)
         self.assertRegex(found["bwrap"][1], r"^ok  bwrap: [0-9]+(\.[0-9]+)+ \(/")
         self.assertEqual(found["sandbox"][0], "ok", out)
@@ -909,9 +964,6 @@ class VerifyEnvironment(Base):
 
     def setUp(self):
         super().setUp()
-        self.sd = os.path.join(self.t, "sd")
-        os.makedirs(self.sd)
-        script(os.path.join(self.sd, "systemd-run"), SYSTEMD_RUN)
         self.state = os.environ["QARGI_STATE"]
         os.makedirs(self.state, exist_ok=True)
         self.addCleanup(self.forget)
@@ -929,25 +981,14 @@ class VerifyEnvironment(Base):
             import suite_env as SE
             SE.approved_set("app", decl, "test", state=self.state)
 
-    def farm(self, leave_out):
-        leave_out = leave_out | {"codex"}
-        d = os.path.join(self.t, "farm")
-        os.makedirs(d, exist_ok=True)
-        for bindir in ("/usr/bin", "/bin"):
-            if os.path.isdir(bindir):
-                for n in os.listdir(bindir):
-                    if n not in leave_out and not os.path.lexists(os.path.join(d, n)):
-                        os.symlink(os.path.join(bindir, n), os.path.join(d, n))
-        return d
-
     def path(self, with_systemd=True):
         if with_systemd:
-            return self.fakes + os.pathsep + self.sd + os.pathsep + os.environ["PATH"]
+            return self.env["PATH"]
         return self.fakes + os.pathsep + self.farm({"systemd-run"})
 
     def check(self, version="255", with_systemd=True):
         rc, out, err = self.doctor("app", FAKE_SYSTEMD=version, PATH=self.path(with_systemd))
-        self.assertEqual(rc, member_unavailable(), out + err)
+        self.assertEqual(rc, 0, out + err)
         return self.lines(out)["verify-environment"]
 
     def asked(self):
@@ -1080,30 +1121,32 @@ class OwnerSk(Base):
     """owner-sk: whether the ssh-keygen that verifies the owner's signatures verifies a security-key signature, with its version, by probe against the two fixed
     vectors (lib/owner_sig.py sk_probe). The key tool is the fixed one of the module (never from PATH), so a case that needs another is driven in process."""
 
+    real_owner_probe = True
+
     def check(self, probes, keygen="/usr/bin/ssh-keygen", version="9.9p1"):
-        import owner_sig as OS
         with mock.patch.object(OS, "keygen_version", return_value=version), mock.patch.object(OS, "sk_probe", return_value=probes), \
                 mock.patch.object(OS, "system_keygen", return_value=keygen):
             return D.check_owner_sk()
 
-    def test_the_line_of_the_command_is_ok_or_expected_by_what_the_probe_finds(self):
-        import owner_sig as OS
+    def test_the_line_of_the_command_matches_the_key_tool_and_probe(self):
         rc, out, err = self.doctor()
         self.assertEqual(rc, 0, err)
         status, text = self.lines(out)["owner-sk"]
+        if OS.KEYGEN_REFUSAL:
+            self.assertEqual(status, "unknown" if OS.KEYGEN_REFUSAL.code == "keygen-missing" else "warn", text)
+            self.assertIn(OS.KEYGEN_REFUSAL.code, text)
+            return
         works = all(why is None for _, why in OS.sk_probe())
         self.assertEqual(status, "ok" if works else "expected", text)
         if works:
             self.assertRegex(text, r"^ok  owner-sk: ssh-keygen \S+ \(/\S*ssh-keygen\) verifies an sk-ssh-ed25519 and an sk-ecdsa-sha2-nistp256 signature \(the fixed vectors of tests/fixtures/owner-sig\)$")
 
     def test_both_verify_is_ok_with_the_version(self):
-        import owner_sig as OS
         c = self.check([(OS.SK_ED, None), (OS.SK_EC, None)])
         self.assertEqual((c["name"], c["status"], c["fix"]), ("owner-sk", "ok", []))
         self.assertEqual(c["detail"], "ssh-keygen 9.9p1 (/usr/bin/ssh-keygen) verifies an sk-ssh-ed25519 and an sk-ecdsa-sha2-nistp256 signature (the fixed vectors of tests/fixtures/owner-sig)")
 
     def test_a_type_that_does_not_verify_is_expected_not_a_warning(self):
-        import owner_sig as OS
         for probes, named in (([(OS.SK_ED, "sig-invalid: no"), (OS.SK_EC, None)], OS.SK_ED), ([(OS.SK_ED, None), (OS.SK_EC, "sig-invalid: no")], OS.SK_EC),
                               ([(OS.SK_ED, "sig-invalid: no"), (OS.SK_EC, "sig-invalid: no")], OS.SK_ED + " or " + OS.SK_EC)):
             c = self.check(probes, version="7.9p1")
@@ -1116,13 +1159,11 @@ class OwnerSk(Base):
         self.assertIn("\n    fix: install OpenSSH 8.2 or newer", text)
 
     def test_a_version_that_cannot_be_read_is_still_found(self):
-        import owner_sig as OS
         c = self.check([(OS.SK_ED, None), (OS.SK_EC, None)], version=None)
         self.assertEqual(c["status"], "ok")
         self.assertIn("ssh-keygen of an unknown version (/usr/bin/ssh-keygen)", c["detail"])
 
     def test_no_key_tool_is_unknown_and_an_unsafe_one_warns(self):
-        import owner_sig as OS
         with mock.patch.object(OS, "system_keygen", side_effect=OS.OwnerSigError("keygen-missing", "no ssh-keygen at /usr/bin/ssh-keygen or /bin/ssh-keygen")):
             c = D.check_owner_sk()
         self.assertEqual((c["status"], c["name"]), ("unknown", "owner-sk"))
@@ -1135,8 +1176,8 @@ class OwnerSk(Base):
         self.assertTrue(c["fix"])
 
     def test_a_probe_that_fails_is_unknown_never_an_error(self):
-        import owner_sig as OS
-        with mock.patch.object(OS, "sk_probe", side_effect=RuntimeError("boom")), mock.patch.object(OS, "keygen_version", return_value="9.9p1"):
+        with mock.patch.object(OS, "system_keygen", return_value="/x/ssh-keygen"), mock.patch.object(OS, "sk_probe", side_effect=RuntimeError("boom")), \
+                mock.patch.object(OS, "keygen_version", return_value="9.9p1"):
             c = D.check_owner_sk()
         self.assertEqual(c["status"], "unknown")
         self.assertIn("the probe failed: RuntimeError", c["detail"])
@@ -1347,13 +1388,13 @@ class Checkout(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("make"), "make is not installed")
     def test_make_doctor_says_whether_ssh_keygen_verifies_a_security_key_signature(self):
-        import owner_sig as OS
         r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        works = all(why is None for _, why in OS.sk_probe())
-        want = (r"(?m)^ok: ssh-keygen \S+ verifies an sk-ssh-ed25519 and an sk-ecdsa signature \(the fixed vectors of tests/fixtures/owner-sig\)$" if works
-                else r"(?m)^expected: ssh-keygen \S+ does not verify ")
-        self.assertRegex(r.stdout, want)
-        if not works:
+        if OS.KEYGEN_REFUSAL:
+            self.assertIn("expected: no ssh-keygen to verify an sk signature with (%s)" % OS.KEYGEN_REFUSAL, r.stdout.splitlines())
+        elif all(why is None for _, why in OS.sk_probe()):
+            self.assertRegex(r.stdout, r"(?m)^ok: ssh-keygen \S+ verifies an sk-ssh-ed25519 and an sk-ecdsa signature \(the fixed vectors of tests/fixtures/owner-sig\)$")
+        else:
+            self.assertRegex(r.stdout, r"(?m)^expected: ssh-keygen \S+ does not verify ")
             self.assertNotRegex(r.stdout, r"(?m)^(missing|fail): .*sk")
         with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
             self.assertIn("lib/owner_sig.py sk-probe", f.read())
@@ -1428,31 +1469,133 @@ class Checkout(unittest.TestCase):
 class FakeAgent:
     """An ssh agent on a Unix socket that answers SSH2_AGENTC_REQUEST_IDENTITIES with the given key blobs, and nothing else."""
 
-    def __init__(self, path, blobs):
+    CONN_SECS = 5       # how long one connection may stay silent before its thread gives up on it
+
+    def __init__(self, path, blobs, *, in_memory=False):
         import socket as S, struct as T, threading
-        self.path, self.T = path, T
         self.srv = S.socket(S.AF_UNIX, S.SOCK_STREAM)
-        self.srv.bind(path)
-        self.srv.listen(8)
-        self.answer = T.pack(">BI", 12, len(blobs)) + b"".join(T.pack(">I", len(b)) + b + T.pack(">I", 4) + b"test" for b in blobs)
-        self.thread = threading.Thread(target=self.serve, daemon=True)
-        self.thread.start()
+        self.request = T.pack(">IB", 1, 11)
+        answer = T.pack(">BI", 12, len(blobs)) + b"".join(T.pack(">I", len(b)) + b + T.pack(">I", 4) + b"test" for b in blobs)
+        self.answer = T.pack(">I", len(answer)) + answer
+        self.patcher = None
+        try:
+            if not in_memory and len(os.fsencode(path)) < 108:  # Linux sockaddr_un.sun_path includes the terminating NUL
+                self.srv.bind(path)
+                self.srv.listen(8)
+                self.thread = threading.Thread(target=self.serve, daemon=True)
+                self.thread.start()
+                return
+        except PermissionError:
+            pass
+
+        # Some sandboxes deny bind and send. Keep a socket at the path for
+        # discovery and model the same exchange in memory for doctor only.
+        os.symlink("/proc/self/fd/%d" % self.srv.fileno(), path)
+
+        def client(family, kind):
+            import io
+            reply = io.BytesIO()
+            connected = False
+
+            def connect(address):
+                nonlocal connected
+                if address != path or (family, kind) != (S.AF_UNIX, S.SOCK_STREAM):
+                    raise FileNotFoundError(address)
+                connected = True
+
+            def sendall(data):
+                if connected and data == self.request:
+                    reply.write(self.answer)
+                    reply.seek(0)
+
+            return mock.Mock(spec=S.socket, connect=connect, sendall=sendall, recv=reply.read)
+
+        self.patcher = mock.patch.object(D, "socket", mock.Mock(AF_UNIX=S.AF_UNIX, SOCK_STREAM=S.SOCK_STREAM, socket=client))
+        self.patcher.start()
 
     def serve(self):
+        """Accept until the server is closed; every connection is answered in a thread of its own, so a client that connects and says nothing
+        (the doctor's agent-sockets check connects and closes) cannot hold up the next one."""
+        import threading
         while True:
             try:
                 c, _ = self.srv.accept()
             except OSError:
                 return
-            with c:
-                try:
-                    if c.recv(5) == self.T.pack(">IB", 1, 11):
-                        c.sendall(self.T.pack(">I", len(self.answer)) + self.answer)
-                except OSError:
-                    pass
+            threading.Thread(target=self.answer_one, args=(c,), daemon=True).start()
+
+    def answer_one(self, c):
+        """Read the request until it is complete or the client closes or goes quiet for CONN_SECS, answer a complete one, close."""
+        with c:
+            try:
+                c.settimeout(self.CONN_SECS)
+                got = b""
+                while len(got) < len(self.request):
+                    chunk = c.recv(len(self.request) - len(got))
+                    if not chunk:
+                        break
+                    got += chunk
+                if got == self.request:
+                    c.sendall(self.answer)
+            except OSError:
+                pass
 
     def close(self):
+        if self.patcher:
+            self.patcher.stop()
+            self.patcher = None
+        try:
+            self.srv.shutdown(2)      # wakes an accept() that blocks in the server thread; close() alone may not
+        except OSError:
+            pass
         self.srv.close()
+        if getattr(self, "thread", None):
+            self.thread.join(2)       # bounded: the thread is a daemon and leaves as soon as accept() fails
+
+
+class FakeAgentServes(unittest.TestCase):
+    """The fake agent itself: a silent or slow client must not keep it from answering the next one."""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="fa.")
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.sock = os.path.join(self.t, "a.sock")
+        self.agent = FakeAgent(self.sock, [b"blob"])
+        self.addCleanup(self.agent.close)
+        if os.path.islink(self.sock):
+            self.skipTest("this host denies bind: the agent is in memory only")
+
+    def connect(self):
+        import socket
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.settimeout(2)
+        c.connect(self.sock)
+        self.addCleanup(c.close)
+        return c
+
+    def test_a_connection_that_sends_nothing_does_not_block_the_next(self):
+        silent = [self.connect() for _ in range(3)]
+        self.assertEqual(D.agent_keys(self.sock), [b"blob"])
+        self.assertEqual(len(silent), 3)
+
+    def test_a_request_that_arrives_in_pieces_is_answered(self):
+        import time
+        c = self.connect()
+        for byte in self.agent.request:
+            c.send(bytes([byte]))
+            time.sleep(0.02)
+        want = len(self.agent.answer)
+        got = b""
+        while len(got) < want:
+            chunk = c.recv(want - len(got))
+            self.assertTrue(chunk, "the agent closed before it answered")
+            got += chunk
+        self.assertEqual(got, self.agent.answer)
+
+    def test_close_returns_with_a_silent_connection_open(self):
+        self.connect()
+        self.agent.close()
+        self.assertFalse(self.agent.thread.is_alive())
 
 
 class Managed(unittest.TestCase):
@@ -1833,8 +1976,6 @@ class Managed(unittest.TestCase):
         d = os.path.join(self.sys, "run", "user", "1000", "gnupg")
         os.makedirs(d)
         sock = os.path.join(d, "S.gpg-agent")
-        if len(sock) > 100:
-            self.skipTest("the scratch path is too long for a socket")
         agent = FakeAgent(sock, [])
         self.addCleanup(agent.close)
         bad, checks, _ = self.failing()
@@ -1853,9 +1994,8 @@ class Managed(unittest.TestCase):
         for rel in ("bus", os.path.join("keyring", "control"), os.path.join("keyring", "pkcs11")):
             with self.subTest(rel=rel):
                 sock = os.path.join(d, rel)
-                if len(sock) > 100:
-                    self.skipTest("the scratch path is too long for a socket")
                 agent = FakeAgent(sock, [])
+                self.addCleanup(agent.close)
                 bad, checks, _ = self.failing()
                 agent.close()
                 self.assertEqual(bad, ["agent-sockets"])
@@ -1867,8 +2007,6 @@ class Managed(unittest.TestCase):
     def test_an_agent_that_offers_a_key_of_a_trust_set_fails_broker_key_agent(self):
         line = self.keypair(os.path.join(self.t, "k", "owner"))
         sock = os.path.join(self.t, "a.sock")
-        if len(sock) > 100:
-            self.skipTest("the scratch path is too long for a socket")
         agent = FakeAgent(sock, [self.blob(line)])
         self.addCleanup(agent.close)
         os.environ["SSH_AUTH_SOCK"] = sock
@@ -1892,8 +2030,6 @@ class Managed(unittest.TestCase):
         with open(os.path.join(self.q, "config", "projects", "demo.json"), "w") as f:
             json.dump({"repo": {"path": self.repo}, "marshal": {"seat": {"mode": "managed", "assignment_dir": a, "projection_dir": p}}}, f)
         sock = os.path.join(self.t, "b.sock")
-        if len(sock) > 100:
-            self.skipTest("the scratch path is too long for a socket")
         agent = FakeAgent(sock, [self.blob(line)])
         self.addCleanup(agent.close)
         os.environ["SSH_AUTH_SOCK"] = sock
@@ -2062,10 +2198,9 @@ class Managed(unittest.TestCase):
         for rel in (".cache/git/credential/socket", ".git-credential-cache/socket"):
             with self.subTest(rel=rel):
                 sock = os.path.join(self.home, rel)
-                if len(sock) > 100:
-                    self.skipTest("the scratch path is too long for a socket")
                 os.makedirs(os.path.dirname(sock), exist_ok=True)
                 agent = FakeAgent(sock, [])
+                self.addCleanup(agent.close)
                 bad, checks, _ = self.failing()
                 agent.close()
                 os.remove(sock)
@@ -2081,9 +2216,8 @@ class Managed(unittest.TestCase):
         for name in ("S.gpg-agent", "S.gpg-agent.extra", "S.gpg-agent.ssh"):
             with self.subTest(name=name):
                 sock = os.path.join(d, name)
-                if len(sock) > 100:
-                    self.skipTest("the scratch path is too long for a socket")
                 agent = FakeAgent(sock, [])
+                self.addCleanup(agent.close)
                 bad, checks, _ = self.failing()
                 agent.close()
                 os.remove(sock)
@@ -2093,11 +2227,15 @@ class Managed(unittest.TestCase):
         with open(self.signers, "w") as f:
             f.write('qargi-owner namespaces="git" %s\n' % line)
         sock = os.path.join(d, "S.gpg-agent.ssh")
-        agent = FakeAgent(sock, [self.blob(line)])
+        # Both doctor runs must get the same reply, independent of whether
+        # this long path fits a Unix socket and a server thread answers in time.
+        agent = FakeAgent(sock, [self.blob(line)], in_memory=True)
         self.addCleanup(agent.close)
-        bad, checks, _ = self.failing()
+        bad, checks, text = self.failing()
         self.assertEqual(bad, ["agent-sockets", "broker-key-agent"])
-        self.assertIn("the agent %s offers a key that %s lists" % (sock, self.signers), checks["broker-key-agent"]["detail"])
+        detail = "the agent %s offers a key that %s lists" % (sock, self.signers)
+        self.assertIn(detail, checks["broker-key-agent"]["detail"])
+        self.assertIn(detail, text)
 
     def test_a_hosting_login_fails_whatever_it_can_do(self):
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
@@ -2389,7 +2527,7 @@ class Command(Base):
         self.assertIn("0.177.4", line)
         rc, out, _ = self.doctor("--json", "--strict", PATH=path, VERSION_STUB="0.176.0")
         doc = json.loads(out)
-        self.assertEqual((rc, doc["warnings"], doc["failures"]), (1, 1 + member_unavailable(), 0))
+        self.assertEqual((rc, doc["warnings"], doc["failures"]), (1, 1, 0))
         self.assertIn("0.176.0", next(c["detail"] for c in doc["checks"] if c["name"] == "codex-version"))
 
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
@@ -2402,14 +2540,14 @@ class Command(Base):
                 self.assertRegex(line, r"^(ok|warn|unknown|expected)  [a-z-]+: ")
 
     def test_strict_exits_one_on_a_warning_only(self):
-        self.assertEqual(self.doctor("--strict")[0], member_unavailable())
+        self.assertEqual(self.doctor("--strict")[0], 0)
         self.assertEqual(self.doctor("--strict", FAKE_IPC="true")[0], 1)
         self.assertEqual(self.doctor(FAKE_IPC="true")[0], 0)
 
     def test_json(self):
         rc, out, _ = self.doctor("--json", "--strict", FAKE_IPC="true")
         doc = json.loads(out)
-        self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1 + member_unavailable(), True))
+        self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1, True))
         self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "owner-sk", "bwrap", "sandbox", "sandbox-overlay",
                                                              "member-sandbox", "member-sandbox-nested", "member-sandbox-leaks", "lead-sandbox", "install", "window-source",
                                                              "verify-environment", "project-env"])
@@ -2472,7 +2610,7 @@ class Command(Base):
         before = snapshot(conf, state, os.environ["HOME"])
         for args in (("app",), ("app", "--json")):
             rc, out, err = self.doctor(*args)
-            self.assertEqual(rc, member_unavailable(), out + err)
+            self.assertEqual(rc, 0, out + err)
             if "--json" not in args:
                 self.assertEqual(self.lines(out)["guard"][0], "ok", out)    # the members were read (none)
             self.assertEqual(snapshot(conf, state, os.environ["HOME"]), before, args)
@@ -2483,13 +2621,13 @@ class Command(Base):
         conf = os.environ["QARGI_CONF"]
         self.assertFalse(os.path.exists(os.path.join(conf, "agents.json")))
         rc, out, err = self.doctor("app")
-        self.assertEqual(rc, member_unavailable(), out + err)
+        self.assertEqual(rc, 0, out + err)
         status, text = self.lines(out)["guard"]
         self.assertEqual(status, "ok", out)
         self.assertIn("no member is recorded on this host", text, out)
         self.assertNotIn("could not be read", out)
         rc, out, err = self.doctor("app", "--json")
-        self.assertEqual(rc, member_unavailable(), out + err)
+        self.assertEqual(rc, 0, out + err)
         self.assertIn("no member is recorded on this host", out)
         self.assertNotIn("could not be read", out)
         self.assertFalse(os.path.exists(os.path.join(conf, "agents.json")))

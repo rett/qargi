@@ -541,10 +541,39 @@ class Pins(unittest.TestCase):
         need_yaml()
         a = yaml.safe_load(text(ACTIONS[1]))
         self.assertEqual(a["runs"]["using"], "composite")
-        cache = [s for s in a["runs"]["steps"] if str(s.get("uses", "")).startswith("actions/cache@")]
-        self.assertEqual(len(cache), 1)
-        self.assertIn("inputs.packages", cache[0]["with"]["key"])
+        steps = a["runs"]["steps"]
+        apt, release = [s for s in steps if s.get("uses", "").startswith("actions/cache@")]
+        self.assertEqual(apt["uses"], release["uses"])
+        self.assertEqual(apt["with"]["key"], "apt-ubuntu-24.04-${{ inputs.packages }}-v1")
         self.assertEqual(sorted(a["inputs"]["packages"]["default"].split()), ["jq", "python3-yaml", "shellcheck"])   # python3-yaml: the tests that parse the workflow fail in CI without it
+        install, = [s for s in steps if "apt-get install" in s.get("run", "")]
+        self.assertEqual(install["env"]["PACKAGES"], "${{ inputs.packages }}")
+        self.assertNotIn("gitleaks", install["run"])
+
+    def test_gitleaks_release_matches_the_secret_scan(self):
+        need_yaml()
+        steps = yaml.safe_load(text(ACTIONS[1]))["runs"]["steps"]
+        release, = [s for s in steps if s.get("id") == "release"]
+        scan = text(os.path.join(ROOT, "lib", "secret_scan.py"))
+        required, = re.findall(r'^GITLEAKS_VERSION\s*=\s*"([^"]+)"', scan, re.M)
+        self.assertEqual(release["env"]["GITLEAKS_VERSION"], required)
+        self.assertRegex(release["env"]["GITLEAKS_SHA256"], r"^[0-9a-f]{64}$")
+
+    def test_gitleaks_tarball_is_verified_even_on_a_cache_hit(self):
+        need_yaml()
+        steps = yaml.safe_load(text(ACTIONS[1]))["runs"]["steps"]
+        cache, = [s for s in steps if s.get("with", {}).get("path") == "${{ runner.temp }}/gitleaks/gitleaks.tar.gz"]
+        install, = [s for s in steps if "gitleaks version" in s.get("run", "")]
+        for name in ("version", "sha256"):
+            pin = "${{ steps.release.outputs.%s }}" % name
+            self.assertIn(pin, cache["with"]["key"])
+            self.assertEqual(install["env"]["GITLEAKS_" + name.upper()], pin)
+        run = install["run"]
+        download = run.index("curl --fail --location --proto '=https' --tlsv1.2")
+        verify = run.index('"$GITLEAKS_SHA256" | sha256sum -c -')
+        self.assertLess(run.index("\nfi\n", download), verify)
+        self.assertLess(verify, run.index("tar -xzf gitleaks.tar.gz gitleaks\n"))
+        self.assertIn("install -m 0755 gitleaks /usr/local/bin/gitleaks", run)
 
 
 class NeedYaml(unittest.TestCase):

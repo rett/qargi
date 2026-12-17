@@ -415,8 +415,8 @@ class Identity(Base):
         self.git(self.r, "update-ref", "refs/tags/1.0", self.genuine)
         r = self.verify(self.r, self.genuine, target=self.c)
         self.git(self.r, "update-ref", "refs/tags/1.0", self.forged)
-        self.assertEqual(self.verify(self.r, self.genuine, target=self.c), dict(r, verified_at=self.verify(
-            self.r, self.genuine, target=self.c)["verified_at"]))
+        again = self.verify(self.r, self.genuine, target=self.c)
+        self.assertEqual(again, dict(r, verified_at=again["verified_at"]))
         self.refused("object-sig", self.verify, self.r, self.git(self.r, "rev-parse", "refs/tags/1.0"), target=self.c)
 
     def test_trust_inputs_are_outside_the_subject_repository(self):
