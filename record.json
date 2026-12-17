@@ -4,19 +4,14 @@
  "goal": "whole suite at 775b449a; CI trial on PR #31",
  "plan": "",
  "note": "handoff note: /tmp/qargi-outgoing-handoff-2026-12-15.md",
- "status": "active",
- "lead": {
-  "id": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-16T04:51:13Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-17T07:36:30Z",
- "finished_at": null,
+ "finished_at": "2026-12-17T07:36:52Z",
  "updated_by": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
  "record": 2,
- "rev": 26,
- "updated_at": "2026-12-17T07:36:30Z",
+ "rev": 27,
+ "updated_at": "2026-12-17T07:36:52Z",
  "feature": "ci-gitleaks",
  "project": "qargi"
 }
