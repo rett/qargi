@@ -214,6 +214,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi import` cannot add, change or remove the program the owner pinned for a runtime (`models.runtime_exec`): the stored value stays whatever the archive's answers hold, also where they lack the key, none is added, and a note names `qargi provider accept NAME --surface local --executable PATH` or `--clear` as the way to change it. Without the pin a member would be started with what `PATH` finds, which is wider than the one file the owner approved.
 - The member sandbox protects the login paths of every shipped provider, whichever runtime runs the task. Tool binds also reject overlaps through a symlink to a private directory. The guard gets its default hook and sandbox exception key from the same shipped definition. A different runtime that uses the same hook protocol now gets its own name in the rendered hook command.
 - If the shipped member policy cannot load, `qargi __guard` refuses every call with exit 2 and a short diagnostic, including calls that name a provider.
+- The shipped hook adapter now names a copied runtime in both its rendered member hook and its barrier check. A write-class sandbox exception for the default runtime no longer applies to a copy.
 
 ## [0.3.23] - 2026-12-10
 

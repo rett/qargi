@@ -33,6 +33,7 @@ LIB = os.path.dirname(os.path.dirname(HERE))
 ROOT = os.path.dirname(LIB)
 NAME = os.path.basename(HERE)                    # the runtime this adapter serves: its directory name
 sys.path.insert(0, LIB)
+import member_policy  # noqa: E402
 import provider as P  # noqa: E402
 
 TEMPLATE = os.path.join(ROOT, "agents", "member.md")
@@ -131,18 +132,23 @@ def resolve(req):
 
 # ---- dispatch-local ---------------------------------------------------------------------------------------------------
 
-def guard_args(cls, project, abilities):
-    """What follows `qargi __guard` in the hook command of the member: what guard_command of lib/agent.sh gives a member of a runtime
-    of the Claude Code hook protocol, the one the template is written in (so no --provider): the project and the roles when the request
-    names a project, then the class when it is read-only. In a member's run the guard refuses every call of a hook command that names no
-    project, so a request without one renders the hook of an older member file."""
-    args = " --project %s --roles %s" % (project, ",".join(abilities)) if project and abilities else ""
-    return args + (" --class read-only" if cls == "read-only" else "")
+def guard_args(cls, project=None, abilities=()):
+    """Match guard_command in lib/agent.sh. Only the shipped default can omit its name, even for identical protocols."""
+    try:
+        default = member_policy.shipped().default["provider"]
+    except Exception:
+        raise bad("cannot read the shipped member policy")
+    args = [] if NAME == default else ["--provider", NAME]
+    if project and abilities:
+        args.extend(["--project", project, "--roles", ",".join(abilities)])
+    if cls == "read-only":
+        args.extend(["--class", cls])
+    return args
 
 
 def render(text, name, abilities, cls, model, effort, project=None):
     """The member definition: what lib/agent.sh rendered with sed before the adapter did, with the hook command qargi agent add writes."""
-    ga = guard_args(cls, project, abilities)
+    ga = "".join(" " + word for word in guard_args(cls, project, abilities))
     out = []
     for line in text.split("\n"):
         if line == "{{EFFORT_LINE}}":
@@ -213,7 +219,7 @@ def barrier_check(req):
     cwd = call.get("cwd") or os.getcwd()
     if not isinstance(cwd, str):
         raise bad("tool_call.cwd: a directory path")
-    cmd = [sys.executable, "-I"] + (["-B"] if sys.dont_write_bytecode else []) + [GUARD] + (["--class", "read-only"] if cls == "read-only" else [])
+    cmd = [sys.executable, "-I"] + (["-B"] if sys.dont_write_bytecode else []) + [GUARD] + guard_args(cls)
     r = subprocess.run(cmd, input=json.dumps({"tool_name": tool, "tool_input": inp, "cwd": cwd}), capture_output=True, text=True)
     if r.returncode == 0:
         return {"decision": "allow", "reason": ""}

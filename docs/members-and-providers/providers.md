@@ -74,7 +74,7 @@ The member sandbox protects all shipped runtimes together, including those the p
 
 In each shipped local definition, `resources.logins.home_paths` lists private entries under both `HOME` and the account's home directory. `home_env` names the variable that can relocate a runtime home. The cloud client's `config_dirs` also protect its directories under `.config`. Tool directories and individual runtime files cannot be bound over, above or inside these paths. The escape corpus uses each local definition's `canary` ID and relative path to seed and attempt to read a separate file under a scratch home.
 
-The index's `default_hook` identifies the shipped hook used when `qargi __guard` has no `--provider`. Its definition supplies the hook protocol, MCP naming rules and runtime name for sandbox exceptions. Other hook runtimes get an explicit `--provider` even when they share the protocol. Refresh existing members of such a runtime with `qargi agent refresh NAME --project PROJECT`.
+The index's `default_hook` identifies the shipped hook used when `qargi __guard` has no `--provider`. Its definition supplies the hook protocol, MCP naming rules and runtime name for sandbox exceptions. Other hook runtimes get an explicit `--provider` even when they share the protocol. A copy of the shipped hook adapter uses its directory name for both `dispatch-local` and `barrier-check`. Refresh existing members of such a runtime with `qargi agent refresh NAME --project PROJECT`.
 
 ## More than one local runtime in a project
 
