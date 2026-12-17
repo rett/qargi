@@ -19,7 +19,8 @@ case ${1:-} in
   # source, which every install.sh (--user and --project) and qargi upgrade fill (compileall); where the tool is read-only and nothing filled it, python skips the
   # write and the guard compiles as before, only slower. sys.argv is what the script had: the lib directory taken off the front.
   __guard) shift; exec python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); import guard; sys.exit(guard.main())' "$lib" "$@";;
-  __box) shift; exec python3 -I -c "$PYMOD_SRC" "$lib" member_box "$@";;
+  # The escape corpus uses a fixed PATH, bypassing the test wrapper that adds -B.
+  __box) shift; exec python3 -I -B -c "$PYMOD_SRC" "$lib" member_box "$@";;
 esac
 
 area=${1:-}; [ -n "$area" ] || usage; shift
