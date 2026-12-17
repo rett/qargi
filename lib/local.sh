@@ -2259,7 +2259,7 @@ WRAP
       [ -d "$SCR" ] || usage_die "clean --applied needs --scratch DIR, the directory the runs were prepared in"
       [ -z "$APPROVED$PLAN_ARG" ] || [ -n "$LEGACY" ] || usage_die "clean: --plan and --approved are for --orphans and --applied --legacy"
       if [ -n "$LEGACY" ]; then bulk_begin; clean_legacy "$SCR"; fi
-      scr=$(readlink -f "$SCR"); done_n=0; kept_n=0; bad_n=0; leg_n=0; REG_BULK=1 reg_load
+      scr=$(readlink -f "$SCR"); done_n=0; kept_n=0; bad_n=0; leg_n=0; legacy_warned=; REG_BULK=1 reg_load
       bulk_begin   # the refs of the repository are asked once for all the runs below (QARGI_SNAP_CACHE), and the registry read once by this process
       tm_lap registry
       cand=(); mp=()
@@ -2274,7 +2274,16 @@ WRAP
         if [ ! -f "$d/applied" ] && [ -z "$cl" ]; then echo "kept $d: its work is not recorded applied"; kept_n=$((kept_n + 1)); continue; fi
         if [ -z "$rp" ] && [ -z "$cl" ]; then echo "kept $d: whether it is merged cannot be checked for a run of a repository URL"; kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue; fi
         # a legacy run whose refs comparison fails is kept whatever else is true of it: said here, in one line and with the one command to run, instead of by a clean of its own
-        if legacy_refs_verdict "$d"; then legacy_kept_line "$d"; kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); [ ! -f "$d/applied" ] || leg_n=$((leg_n + 1)); continue; fi
+        if legacy_refs_verdict "$d"; then
+          # State the prerequisites once, before any of the per-run discard commands.
+          if [ -z "$legacy_warned" ]; then
+            echo "For every legacy run below, archiving out/ excludes the clone. Before any --discard, confirm all processes have stopped and preserve wanted clone work outside RUN and TMP. Discard only with authorization to lose the remaining work and evidence."
+            legacy_warned=1
+          fi
+          legacy_kept_line "$d"
+          kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); [ ! -f "$d/applied" ] || leg_n=$((leg_n + 1))
+          continue
+        fi
         if ! why=$("$0" clean "$d" 2>&1 </dev/null); then echo "kept $d: ${why#qargi: }"; kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue; fi
         echo "$why"; done_n=$((done_n + 1))
       done

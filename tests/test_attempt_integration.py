@@ -260,6 +260,24 @@ class PrepareAndVerify(Integration):
                 self.assertEqual((decoy / 'keep').read_text(), 'another run')
                 self.assertTrue(named.is_symlink() if form == 'link' else named.is_dir())
 
+    def test_legacy_ref_warning_precedes_discard_advice(self):
+        self.prepare()
+        self.unmark()
+        (self.run / 'out/manifest.json').write_text('{}')
+        (self.run / 'applied').write_text(f'agent/example {self.sha} now\n')
+        with (self.run / 'refs.before').open('a') as f:
+            f.write('local refs/heads/gone ' + self.sha + '\n')
+        work = self.run / 'clone/notes'
+        work.write_bytes(b'wanted')
+        out = self.cmd('local', 'clean', '--applied', '--scratch', self.root, ok=False)
+        warning, command, _ = out.partition(f'qargi local clean {self.run} --discard')
+        self.assertTrue(command, out)
+        self.assertIn('its work is merged', warning)
+        self.assertIn('out/ excludes the clone', warning)
+        self.assertIn('preserve wanted clone work outside RUN and TMP', warning)
+        self.assertIn('only with authorization', warning)
+        self.assertEqual(work.read_bytes(), b'wanted')
+
     def test_legacy_stale_and_applied_batches_and_retained_evidence(self):
         for route in ('stale', 'applied', 'gone-kept', 'gone-empty'):
             with self.subTest(route=route):
