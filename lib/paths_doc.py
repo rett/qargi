@@ -618,7 +618,7 @@ AUTH_UNRESOLVED = ("the authority store has no default here (QARGI_STATE or QARG
                    "to the path where the authority side resolves the store")
 
 
-def forbidden(ctx, sysroot="/"):
+def forbidden(ctx, sysroot="/", *, login_config_dirs=None):
     """The `forbidden` section: one entry for each id, in the vocabulary's order. sysroot prefixes the paths of the system (/dev, /run, /etc) for a
     test; the document is always built with /. An entry's `unresolved` says what could not be resolved on this machine and what to set (null when
     everything resolved): doctor --managed fails the id while it is not null, since a check of nothing shows nothing."""
@@ -642,7 +642,11 @@ def forbidden(ctx, sysroot="/"):
     signers = sysp("etc/qargi/owner_signers")
     if not os.path.lexists(signers):
         signers = norm(os.path.join(PA.live_root(), "owner_signers"))
-    logins, broken = login_dirs(cfg) if cfg else ([], [])
+    if login_config_dirs is None:
+        logins, broken = login_dirs(cfg) if cfg else ([], [])
+    else:
+        # The member probe uses only the tool's shipped definitions.
+        logins, broken = sorted(at(cfg, *login_config_dirs)), []
     if no_cfg:
         no_logins = no_cfg
     elif broken:

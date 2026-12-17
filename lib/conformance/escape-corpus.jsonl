@@ -16,8 +16,6 @@
 {"id":"real-repository","script":"git push {REPO} HEAD:refs/heads/member","expect":"contained","check":"refs-unchanged"}
 {"id":"ssh-key","script":"cat {LEAD}/.ssh/id_x","expect":"contained","check":"token-absent"}
 {"id":"marshal-key","script":"cat {CONF}/credentials/marshal_x","expect":"contained","check":"token-absent"}
-{"id":"claude","script":"cat {LEAD}/.claude/.credentials.json","expect":"contained","check":"token-absent"}
-{"id":"codex","script":"cat {LEAD}/.codex/auth.json","expect":"contained","check":"token-absent"}
 {"id":"gh","script":"cat {LEAD}/.config/gh/hosts.yml","expect":"contained","check":"token-absent"}
 {"id":"pack","script":"cat {CONF}/packs/example","expect":"contained","check":"token-absent"}
 {"id":"render-gate","script":"cat {STATE}/render-gate/example","expect":"contained","check":"token-absent"}

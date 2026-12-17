@@ -185,6 +185,22 @@ class Shipped(Tree):
         self.assertEqual(P.contract_addenda("codex", "local")[0].splitlines()[0], "# In a Codex run")
         self.assertEqual(sorted(cx["notes"]), ["commands", "exploration", "identity", "message", "session-model", "skills-dir", "spawn"])
 
+    def test_codex_runs_disable_startup_update_checks_with_or_without_servers(self):
+        import local_run
+        import packs_render
+        import tomllib
+        doc = shipped("codex.json")
+        server = {"tools": [], "servers": {"mock": {}}, "data": b'[mcp_servers.mock]\nurl = "https://example.invalid"\n'}
+        for cls in ("read-only", "write"):
+            for mcp in (None, server):
+                with (self.subTest(cls=cls, server=bool(mcp)),
+                      mock.patch.object(local_run, "registry_line", return_value={"ability": "mock"}),
+                      mock.patch.object(packs_render, "run_config", return_value=mcp)):
+                    plan = local_run.plan_run_config(doc["dispatch"], doc, self.tmp, {"path": self.tmp}, "p", cls, "codex")
+                    config = tomllib.loads(plan["data"].decode())
+                    self.assertIs(config["check_for_update_on_startup"], False)
+                    self.assertEqual("mcp_servers" in config, bool(mcp))
+
     def test_reserved_names_are_the_agent_types_the_claude_runtime_brings_itself(self):
         self.assertEqual(sorted(CODE["agents"]["reserved_names"]),
                          sorted("general-purpose explore plan statusline-setup claude-code-guide claude output-style-setup".split()))

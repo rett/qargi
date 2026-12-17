@@ -18,7 +18,7 @@ fast | par | 300 | 5 | bash tests/test_canon_reach.sh | lib/canon.sh lib/canon.p
 full | par | 300 | 21 | python3 tests/test_tiers.py | lib/tiers.py
 full | par | 300 | 33 | bash tests/test_models.sh
 full | par | 366 | 158 | bash tests/test_no_default_provider.sh
-full | par | 654 | 244 | python3 tests/test_provider.py | lib/provider.sh lib/provider.py tests/dummy_signin.py lib/gated_answers.py lib/answers_lock.py
+full | par | 654 | 244 | python3 tests/test_provider.py | lib/provider.sh lib/provider.py tests/dummy_signin.py lib/gated_answers.py lib/answers_lock.py lib/providers/* lib/member_policy.py lib/local_run.py
 # Member snapshots: 48 snapshot/ownership cases measured 198.246s by the native lead; ceil = 199s, budget ceil(199 * 1.10) = 219s, timeout 480s.
 full | par | 1000 | 219 | python3 tests/test_member_skills.py | lib/member_skills.py lib/attempts.py lib/local_run.py lib/local.sh lib/gated_answers.py lib/packs.sh lib/project.sh lib/provider.py lib/providers/* lib/packs_check.py lib/packs_compat.py lib/packs_mcp.py lib/packs_render.py lib/conformance/review.py lib/skill_meta.py lib/prepared_request.py lib/paths.py lib/linker.py lib/role.py lib/agent.sh lib/lib.sh lib/model-defaults.json lib/project_profile.py lib/render.py lib/procenv.py roles/*/* agents/member* contract/*.md tests/prepared_request_cases.py tests/member_skills_fixture.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh tests/dummy_signin.py
 # The checker of a run's evidence (lib/run_evidence.py): synthetic event streams and the fixture bundle, offline. Measured 3.7s; budget ceil(3.7 * 1.1).
@@ -31,7 +31,7 @@ fast | par | 300 | 9 | python3 tests/test_codex_qualify_names.py | tests/live/* 
 # 133s beside other work on the reference machine; budget ceil(133 * 1.1) = 147s, the timeout about three times that.
 full | par | 450 | 147 | bash tests/test_live_harness.sh | tests/live/* lib/run_evidence.py lib/providers/codex.json lib/local_run.py lib/local.sh lib/member_skills.py lib/attempts.py lib/secret_scan.py lib/packs_render.py lib/packs_check.py tests/dummy_signin.py
 fast | par | 300 | 8 | python3 tests/test_render.py | lib/render.py
-full | par | 300 | 68 | python3 tests/test_provider_adapter.py | lib/provider*.sh lib/provider*.py
+full | par | 300 | 68 | python3 tests/test_provider_adapter.py | lib/provider*.sh lib/provider*.py lib/providers/* lib/member_policy.py lib/guard.py lib/agent.sh
 full | par | 400 | 59 | bash tests/test_provider_degrade.sh | lib/provider*.sh lib/provider*.py
 fast | par | 300 | 19 | bash tests/test_provider_notes.sh | lib/provider*.sh lib/provider*.py
 fast | par | 300 | 38 | bash tests/test_runtime_enable.sh | lib/provider*.sh lib/provider*.py lib/providers/* lib/gated_answers.py lib/project.sh lib/lib.sh lib/guard.py tests/fakeprov.sh tests/fixtures/runtime-no-extras/*
@@ -59,7 +59,7 @@ fast | par | 300 | 22 | bash tests/test_tier_hook.sh
 full | par | 300 | 17 | bash tests/test_tier_packet.sh
 fast | par | 300 | 10 | python3 tests/test_help.py | bin/qargi lib/commands.py lib/help.py lib/refusals.json lib/rolecard.py man/qargi.1 completions/* skills/qargi-verify/SKILL.md lib/release_layout.py
 fast | par | 300 | 3 | python3 tests/test_completions.py | bin/qargi lib/commands.py lib/help.py completions/*
-full | par | 360 | 130 | python3 tests/test_startup.py | bin/qargi lib/help.py lib/commands.py lib/cloud.py lib/paths.py
+full | par | 360 | 130 | python3 tests/test_startup.py | bin/qargi lib/help.py lib/commands.py lib/cloud.py lib/paths.py lib/guard.py lib/packs_mcp.py lib/member_policy.py lib/providers/*
 full | par | 300 | 46 | python3 tests/test_startup_modules.py | bin/qargi lib/lib.sh lib/provider.py lib/marshal_store.py lib/help.py lib/gates.py lib/lead_usage.py
 full | par | 300 | 2 | python3 tests/test_site.py Converter.test_the_changelog_converts_with_the_literal_option | CHANGELOG.md
 full | par | 600 | 140 | python3 tests/test_site.py | lib/site.py lib/site_md.py lib/site/*
@@ -88,7 +88,7 @@ full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/s
 full | par | 300 | 17 | bash tests/test_prompt.sh
 # Checkpoint1 e77c682: two guard long-chain cases hit the 5s runtime budget with eight jobs;
 # reduced-concurrency TrimmedExpansions passed in 5.18s. Isolate both guard selections from the pool.
-full | serial | 390 | 127 | python3 tests/test_guard.py | lib/guard.py lib/packs_mcp.py
+full | serial | 390 | 127 | python3 tests/test_guard.py | lib/guard.py lib/packs_mcp.py lib/member_sandbox.py lib/member-sandbox.json lib/member_policy.py lib/providers/*
 fast | serial | 300 | 15 | python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts SubprocessContract McpTools | lib/guard.py lib/packs_mcp.py lib/packs_check.py
 fast | par | 300 | 8 | python3 tests/test_guard_grant.py | lib/guard.py tests/test_guard.py tests/hermetic.py
 # Checkpoint2 8a7a675: agent alone timed out at 678s without assertion failures (137 steps passed);
@@ -155,11 +155,11 @@ fast | par | 300 | 2 | python3 tests/test_keep_files.py | lib/keep_files.py
 full | par | 300 | 75 | bash tests/test_local_bulk.sh | lib/local.sh lib/local_list.py lib/lib.sh lib/merged.py lib/legacy_runs.py lib/commands.py tests/test_local_bulk.sh
 # Member sandbox measured with -j 1 on this host. Budgets are ceil(seconds x 1.1). Bubblewrap could not create the network namespace,
 # so the 8 s sandbox run skipped the live per-call test. The live process test passed.
-fast | par | 300 | 9 | python3 tests/test_member_sandbox.py | lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/local_run.py lib/paths.py lib/paths_doc.py lib/provider.py lib/conformance/review.py
+fast | par | 300 | 9 | python3 tests/test_member_sandbox.py | lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/local_run.py lib/paths.py lib/paths_doc.py lib/provider.py lib/conformance/review.py lib/member_policy.py lib/providers/*
 # Per-call box measured 15 s with the live per-call test skipped on the same probe.
 full | par | 300 | 17 | python3 tests/test_member_box.py | bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/attempts.py lib/local_run.py tests/test_member_sandbox.py
 # Escape corpus measured 3 s with live containment skipped on the same probe.
-full | par | 300 | 4 | python3 tests/test_escape_corpus.py | lib/conformance/* bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py
+full | par | 300 | 4 | python3 tests/test_escape_corpus.py | lib/conformance/* bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/member_policy.py lib/providers/*
 # Dispatch measured 114 s with fake helpers for both sandbox modes.
 full | par | 400 | 126 | bash tests/test_member_sandbox_dispatch.sh | bin/qargi lib/local.sh lib/agent.sh lib/rolecard.py lib/refusals.json lib/provider.py lib/providers/* lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py tests/fakeprov.sh tests/fixtures.sh
 fast | par | 60 | 4 | python3 tests/test_attempts.py | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/lib.sh lib/paths.py lib/procenv.py bin/qargi tests/attempt_fixture.py

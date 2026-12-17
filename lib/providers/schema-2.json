@@ -580,7 +580,17 @@
       "type": ["object", "null"],
       "additionalProperties": false,
       "properties": {
-        "config_dirs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"}}
+        "config_dirs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"}},
+        "home_paths": {"description": "Private entries directly under both home directories. Only shipped definitions supply member sandbox policy.", "type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[.]?[A-Za-z0-9_][A-Za-z0-9._-]*$"}},
+        "home_env": {"description": "The variable that relocates the client's home.", "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+        "canary": {
+          "description": "One escape corpus read of a scratch file under a private home entry. Only shipped definitions contribute cases.",
+          "type": "object", "additionalProperties": false, "required": ["id", "path"],
+          "properties": {
+            "id": {"$ref": "#/$defs/name"},
+            "path": {"type": "string", "pattern": "^[.]?[A-Za-z0-9_][A-Za-z0-9._-]*/[.]?[A-Za-z0-9_][A-Za-z0-9._-]*$"}
+          }
+        }
       }
     },
     "res_shell": {

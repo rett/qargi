@@ -2997,6 +2997,8 @@ def process_view(plan, row):
     record the one that was resolved (launch_problem)."""
     box = sandbox.view(row, "process", plan["sandbox"], env_pass=plan["env_pass"], home=plan["home"])
     exe = plan["exe"]
+    files = (plan.get("launch") or {}).get("files") or [exe]
+    box.check_logins([exe, *files])
     why = launch_problem(plan)
     if why:
         sandbox_off(why)
@@ -3007,14 +3009,13 @@ def process_view(plan, row):
     if not native:
         sandbox_off("cannot resolve a script or wrapper's exec chain safely. Put the real runtime binary first on PATH, or pin the program with "
                     "qargi provider accept %s --surface local --executable PATH" % plan["runtime"])
-    files = (plan.get("launch") or {}).get("files") or [exe]
     hidden = sandbox.gate.hidden_areas(box)
     for f in files:
         if any(sandbox.gate.inside(f, d) for d in hidden):
             roots = sandbox._roots(row["run"])
             protected = box.no_bind + [row["tmpdir"], "/proc"]
             for h in (roots["HOME"], roots["PASSWD_HOME"]):
-                protected.extend(os.path.join(h, p) for p in sandbox.POLICY["runtime_homes"] + sandbox.POLICY["private"])
+                protected.extend(os.path.join(h, p) for p in sandbox.POLICY["private"])
             sandbox.gate.check_bind_paths({"binds": [{"path": f}]}, box.home, protected)
             box.binds[f] = "ro"
     return box
@@ -3083,7 +3084,7 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
             reader, writer = os.pipe()
             files.callback(os.close, writer)
             try:
-                args = sandbox.argv(box, writer, spec_fd, data, expect=expect)
+                args = sandbox.argv(box, writer, spec_fd, data, expect=expect, refresh_source=source)
                 proc = subprocess.Popen(args, env={"QARGI_MEMBER_RUN": row["run"]},
                                         pass_fds=(*locks, writer, spec_fd, *data), **options)
             except BaseException:

@@ -11,9 +11,7 @@
   "hide": ["{HOME}", "{PASSWD_HOME}", "/tmp", "/var/tmp", "/dev/shm"],
   "protect": ["{CONF}", "{STATE}", "{STATE}/worktrees", "{AUTH}", "{SCR}", "{XDG_RUNTIME_DIR}", "/run", "/var/run", "/run/user"],
   "checkouts": ["repo.path", "worktrees.root"],
-  "runtime_homes": [".claude", ".claude.json", ".codex", ".codex-members"],
-  "runtime_home_env": ["CODEX_HOME", "CLAUDE_CONFIG_DIR"],
-  "private": [".ssh", ".gnupg", ".config/gh", ".config/git", ".config/anthropic", ".gitconfig", ".netrc", ".git-credentials"],
+  "private": [".ssh", ".gnupg", ".config/gh", ".config/git", ".gitconfig", ".netrc", ".git-credentials"],
   "bind": {
     "{RUN}": "ro",
     "{RUN}/clone": {"write": "rw", "read-only": "ro"},

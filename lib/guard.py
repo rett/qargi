@@ -8,7 +8,7 @@ out of its way can still get around it, which is why verify exists.
 Two layers. The hook protocol (HOOK PROTOCOL below) is data: where in the hook's JSON the tool, the command, the paths and the working
 directory are, which tool names are a shell, a write or a read, and how a refusal is given back (exit status and stream, or JSON on
 standard output). It turns the hook's input into a neutral Call(kind, name, command, path, cwd) and a refusal into the hook's answer.
-The decisions (judge and everything it calls) see only the Call. The data of the runtime that qargi was built for is CLAUDE_HOOK, used
+The decisions (judge and everything it calls) see only the Call. The shipped default hook is used
 when the hook command names no provider; `--provider NAME` reads it from the barrier.hook of that provider's local definition instead
 (the shipped ones and the library's), and a provider whose definition has no usable hook data refuses every call, in the plain way (exit 2,
 reason on stderr), since it has no other. A refusal, a failure and an unknown class are given back in the provider's way.
@@ -244,8 +244,8 @@ Judge state: the lead's judge salt (STATE/media/judge/salt, mode 600), the pendi
   them are what the key of a judge's brief is rebuilt from, so lib/medium_judge.py writes the key nowhere while a judge works. A read below media/judge is refused
   as a read below research/quotes is, with its own reason: the same words, links, variables, recursive readers and searches, among them a search that starts at
   media/judge, at media/ above it or at any directory above that (the state, the home directory). ls, stat and test of it, and cd into it, stay allowed. This holds
-  a member on a runtime whose hook runs the guard; a member of a runtime without the hook (a Codex member) is held by its sandbox, which confines its writes, not
-  its reads (docs/skills-tools-and-memory/media.md).
+  a member on a runtime whose hook runs the guard. A hookless runtime relies on its sandbox, which may confine only writes
+  (docs/skills-tools-and-memory/media.md).
 Artifact store: the lead's artifact store (STATE/artifacts: the objects of a medium's binary items and the index of their imports) is written by qargi artifact
   import alone and read by the lead: a write into it is refused as a write into the history is, and a read below it is refused as a read below media/judge is,
   with its own reason (Stored), the same words, links, variables, recursive readers and searches, among them a search that starts at artifacts/ or at a directory
@@ -9186,15 +9186,6 @@ def tar_targets(rest):
 Call = collections.namedtuple("Call", "kind name command path cwd")    # kind: shell, write, read, search or None; name: the runtime's name of the tool
 KINDS = ("shell", "write", "read", "search")
 
-CLAUDE_HOOK = {
-    "input": "json-stdin", "tool_pointer": "/tool_name", "command_pointer": "/tool_input/command", "cwd_pointer": "/cwd",
-    "path_pointers": {"write": ["/tool_input/file_path", "/tool_input/notebook_path"],
-                      "read": ["/tool_input/file_path", "/tool_input/notebook_path", "/tool_input/path"]},
-    "tool_names": {"shell": ["Bash", "Monitor"], "write": ["Edit", "Write", "NotebookEdit"], "read": ["Read"], "search": ["Grep", "Glob"]},   # Monitor starts a shell command in the background: its `command` is judged as Bash's is
-    "glob_pointers": {"Glob": ["/tool_input/pattern"]},
-    "deny": {"exit": 2, "stream": "stderr"}, "allow": {"exit": 0},
-}
-
 
 def pointer(doc, ptr):
     """The value a JSON pointer names in doc, or None where it is missing, null or empty on the way. A step into a value that is neither
@@ -9243,6 +9234,10 @@ def parse_call(hook, data):
             if not isinstance(pattern, str) or not isinstance(path, str):
                 raise TypeError("%s: a glob pattern is a string" % gp)
             path = pattern_reach(path, pattern)
+            if path:
+                # A read tool with a glob can walk a tree too. Keep refusing
+                # a read that provides no starting path under the sandbox.
+                kind = "search"
             break
     cwd = (pointer(data, hook["cwd_pointer"]) if hook.get("cwd_pointer") else None) or os.getcwd()
     return Call(kind, name, command if kind == "shell" else "", path, cwd)
@@ -9251,12 +9246,20 @@ def parse_call(hook, data):
 GLOB_CHARS = re.compile(r"[*?\[\]{}()!+@]")                  # a character that may start a pattern in a glob (an extglob and a brace too)
 
 
+class GlobTraversal(ValueError):
+    """A glob can leave the tree rooted at its literal prefix."""
+
+
 def pattern_dir(pattern):
     """The directory a glob pattern starts in: its literal part up to the last / before the first character that may be a pattern ("" for one that starts
     with a pattern, / for one at the root); a pattern with no such character is the path it names."""
     m = GLOB_CHARS.search(pattern)
     if not m:
         return pattern
+    # A literal parent step is resolved with the starting path. After a
+    # wildcard its reach depends on the matches (and links) the tool follows.
+    if ".." in pattern[m.start():].split("/"):
+        raise GlobTraversal
     literal = pattern[:m.start()]
     if "/" not in literal:
         return ""
@@ -9282,6 +9285,9 @@ def fill(node, reason):
 
 def refuse(hook, reason):
     """Give back a refusal in the hook's way; the exit status to end with."""
+    if hook is None:  # No validated protocol to answer in.
+        print(reason, file=sys.stderr)
+        return 2
     deny = hook["deny"]
     if "stdout" in deny:
         print(json.dumps(fill(deny["stdout"], reason)))
@@ -9375,8 +9381,8 @@ def _has_reason(node):
     return False
 
 
-def hook_of(name):
-    """The hook protocol data of the local definition of a provider. HookError when there is none or it is not usable."""
+def provider_hook(name):
+    """Return the validated hook and its definition so even MCP errors can use the hook's denial."""
     provider = _provider()
     try:
         d = provider.definition(name, "local")
@@ -9389,7 +9395,19 @@ def hook_of(name):
     why = hook_problem(barrier.get("hook"))
     if why:
         raise HookError("the hook protocol of provider %s cannot be used: %s" % (name, why))
-    return barrier["hook"]
+    return barrier["hook"], d
+
+
+def provider_mcp(hook, doc):
+    mcp = doc.get("resources", {}).get("mcp")
+    return checked_mcp(hook, mcp) if mcp is not None else None
+
+
+def hook_of(name):
+    """The usable hook protocol of a local provider, for member rendering."""
+    hook, doc = provider_hook(name)
+    provider_mcp(hook, doc)
+    return hook
 
 
 # --- MCP TOOLS: a member calls only the tools its role's tool packs give it
@@ -9408,7 +9426,44 @@ def hook_of(name):
 # those roles, each held to its class, since the guard cannot tell which of them the task is. With neither a run nor a hook command that names the
 # member the call is refused. Nothing of this reads a shell command.
 
-DEFAULT_MCP = {"permission_rule": "mcp__{server}__{tool}", "name_key": "nonword-underscore"}  # what resources.mcp of the definition whose hook data is the default above says of the names: used when the hook command names no provider (a test holds the two together)
+def checked_mcp(hook, mcp):
+    """Validate the names the hook must leave to pack authorization."""
+    import packs_mcp
+    # An unusable form would leave MCP calls unclaimed. A tool classified
+    # by the hook would bypass pack authorization even with a valid form.
+    form = packs_mcp.form_of(mcp)
+    if form is None or re.search(r"[{}]", packs_mcp.PLACEHOLDER.sub("", form["rule"])):
+        raise HookError("invalid MCP naming rule")
+    packs_mcp.part(form["name_key"], "probe")
+    if any(packs_mcp.is_claimed(form, name) for names in hook["tool_names"].values() for name in names):
+        raise HookError("hook and MCP tool names overlap")
+    return mcp
+
+
+def shipped_defaults():
+    """The unqualified hook, its acceptance key and its MCP names come from the same shipped definition."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import member_policy
+    doc = member_policy.shipped().default
+    hook = doc["barrier"]["hook"]
+    why = hook_problem(hook)
+    if why:
+        raise HookError(why)
+    try:
+        mcp = doc["resources"]["mcp"]
+        names = checked_mcp(hook, {k: mcp[k] for k in ("permission_rule", "name_key")})
+    except Exception:
+        # The shipped default requires MCP names. Keep only the protocol to refuse every call.
+        return None, hook, None
+    return doc["provider"], hook, names
+
+
+try:
+    DEFAULT_RUNTIME, DEFAULT_HOOK, DEFAULT_MCP = shipped_defaults()
+except Exception:
+    # The dispatcher imports this module. Refuse at the common entry point.
+    DEFAULT_RUNTIME, DEFAULT_HOOK, DEFAULT_MCP = None, None, None
+
 _MCP = [DEFAULT_MCP]                                         # the MCP names of the runtime whose hook this is (main sets it for --provider NAME; None: the runtime has none, and no call is an MCP call)
 MEMBER = {"project": "", "roles": ()}                         # whose member the hook command says this is (--project P --roles a,b)
 MEMBER_PROJECT = re.compile(r"[a-z][a-z0-9]{0,23}\Z")                 # a project name (valid_project of lib/lib.sh)
@@ -9436,17 +9491,6 @@ def read_member(argv):
     if len(got) != 2 or not MEMBER_PROJECT.match(got["--project"]) or not all(MEMBER_ROLE.match(r) for r in roles):
         return None
     return got["--project"], roles
-
-
-def mcp_of(name):
-    """What the local definition of a provider says of its MCP tool names (its resources.mcp), or None when it says nothing."""
-    provider = _provider()
-    try:
-        d = provider.definition(name, "local")
-    except provider.ProviderError as e:
-        raise HookError(str(e))
-    res = d.get("resources") if isinstance(d.get("resources"), dict) else {}
-    return res["mcp"] if isinstance(res.get("mcp"), dict) else None
 
 
 def registered_run(run):
@@ -9524,7 +9568,6 @@ def mcp_refusal(call):
 # and then only for a member of the write class. The envelope is one anchored pattern, no parser: the shell runs the program at TOOL/bin/qargi with its
 # standard input from the quoted heredoc, so nothing of the body is expanded or run outside the box, and the body ends at the one line that equals the tag.
 
-DEFAULT_RUNTIME = "claude-code"                               # the runtime whose hook data CLAUDE_HOOK is (a test holds the two together)
 _RUNTIME = [DEFAULT_RUNTIME]                                  # the runtime of this hook (main sets it for --provider NAME): the key of the owner's acceptance
 BOX_TAG = r"QARGI_BOX[A-Za-z0-9_]{0,32}"
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+\Z")              # a path the shell reads as one word, unquoted
@@ -9704,7 +9747,7 @@ def file_refusal(call, need):
         return with_code("member-box-run", "qargi guard: %s, and %s." % (why, held))
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import member_sandbox
-    if not member_sandbox.visible(full, registered_run(run), write=write):
+    if not member_sandbox.visible(full, registered_run(run), write=write, search=call.kind == "search"):
         return with_code("member-box-path", "qargi guard: the box of the run %s does not %s %s (resolved: %s), and %s; %s the clone, OUT or TMP of your run."
                          % (run, "let a member write" if write else "show", call.path or full, full, held, "write in" if write else "read"))
     return None
@@ -9851,27 +9894,34 @@ def decide(hook):
         # the hook is only ever run on a tool call, and every protocol it supports sends JSON
         what = "is empty" if not text.strip() else "is not valid JSON (%s)" % str(e).splitlines()[0][:100]
         return refuse(hook, "qargi guard: the hook input %s, so the guard cannot read the call; refusing it." % what)
-    why = screen(parse_call(hook, data))
+    try:
+        call = parse_call(hook, data)
+    except GlobTraversal:
+        return refuse(hook, with_code("member-box-path", "qargi guard: a glob with a .. path component after a wildcard can leave the search directory."))
+    why = screen(call)
     return refuse(hook, why) if why else hook["allow"]["exit"]
 
 
 def main():
     global CLASS
-    hook = CLAUDE_HOOK
     _MCP[0] = DEFAULT_MCP
     _RUNTIME[0] = DEFAULT_RUNTIME
     name = read_provider(sys.argv[1:])
-    if name is not None:                                  # the provider's protocol; one that cannot be read refuses (in the plain way: there is no other)
+    hook = DEFAULT_HOOK
+    if name is not None and DEFAULT_HOOK is not None:
+        hook = None
         try:
             if not name:
                 raise HookError("--provider needs the name of a provider")
-            hook = hook_of(name)
-            _MCP[0] = mcp_of(name)
-            _RUNTIME[0] = name
+            hook, doc = provider_hook(name)
+            if DEFAULT_MCP is not None:
+                _MCP[0] = provider_mcp(hook, doc)
+                _RUNTIME[0] = name
         except Exception as e:
-            print("qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed." % (name or "?", e),
-                  file=sys.stderr)
-            return 2
+            return refuse(hook, "qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed."
+                          % (name or "?", e))
+    if DEFAULT_MCP is None:
+        return refuse(hook, "qargi guard: cannot read the shipped member policy, refusing every call.")
     cls = read_class(sys.argv[1:])
     if cls not in CLASSES:
         return refuse(hook, "qargi guard: unknown class %r in the hook command; refusing every call until the member is refreshed." % cls)

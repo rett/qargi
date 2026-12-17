@@ -225,6 +225,28 @@ class Protocol(Tree):
 
 
 class Dispatch(Tree):
+    def test_copied_barrier_uses_its_own_sandbox_exception(self):
+        self.runtime("copied", lambda d: None)
+        conf, state, cwd = (os.path.join(self.tmp, n) for n in ("conf", "state", "work"))
+        os.makedirs(os.path.join(conf, "projects"))
+        os.mkdir(state)
+        os.mkdir(cwd)
+        env = dict(os.environ, QARGI_CONF=conf, QARGI_STATE=state)
+        for marker in ("ability", "refs.before"):
+            with open(os.path.join(cwd, marker), "w") as f:
+                f.write("build\n")
+        with open(os.path.join(state, "local-runs.jsonl"), "w") as f:
+            json.dump({"run": cwd, "class": "write", "project": "alpha"}, f)
+        accepted = {"by": "owner", "at": "2026-01-01T00:00:00Z", "reason": "fixture"}
+        with open(os.path.join(conf, "projects", "alpha.json"), "w") as f:
+            json.dump({"models": {"accept_no_sandbox": {"local": {"claude-code": accepted}}}}, f)
+        req = {"surface": "local", "class": "write", "tool_call": {"tool": "Bash", "command": "true", "cwd": cwd}}
+        self.assertEqual(run(self.code, "barrier-check", req, env), (0, {"decision": "allow", "reason": ""}))
+        copied = os.path.join(self.tool, "lib", "providers", "copied", "adapter")
+        rc, out = run(copied, "barrier-check", req, env)
+        self.assertEqual((rc, out["decision"]), (0, "deny"))
+        self.assertIn("[member-box-envelope]", out["reason"])
+
     def test_the_definition_is_what_sed_rendered_for_a_worker(self):
         req = {"member": "forge", "abilities": ["build", "write", "test"], "class": "write", "model": "claude-sonnet-5-5", "effort": "high",
                "project": "alpha"}
@@ -305,7 +327,8 @@ class Barrier(unittest.TestCase):
         rc, out = self.check("read-only", "Edit", path=os.path.join(self.clone, "src", "a.go"))
         self.assertEqual((rc, out["decision"]), (0, "deny"))
         self.assertIn("review", out["reason"])
-        self.assertEqual(self.check("read-only", "Write", path=os.path.join(self.t, "elsewhere.txt"))[1]["decision"], "deny")
+        # A synthetic path outside every run. The test directory can itself be a member's writable TMP.
+        self.assertEqual(self.check("read-only", "Write", path="/nonexistent/elsewhere.txt")[1]["decision"], "deny")
 
     def test_a_read_only_member_may_not_redirect_into_the_clone_or_change_the_history(self):
         for command in ("echo x > src/a.go", "printf y >> %s/README" % self.clone, "sed -i s/a/b/ src/a.go", "git commit -am fix", "git checkout -- ."):
@@ -391,6 +414,22 @@ class AgentAdd(Tree):
         if os.path.exists(conf):
             with open(conf) as f:
                 self.assertNotIn("forge", json.load(f).get("projects", {}).get("alpha", {}))
+
+    def test_copied_hook_matches_the_member_renderer(self):
+        self.runtime("copied", lambda d: None)
+        self.project(dict(BOTH, local="copied"))
+        adapter = os.path.join(self.tool, "lib", "providers", "copied", "adapter")
+        for member, role, cls in (("forge", "build", "write"), ("judge", "review", "read-only")):
+            with self.subTest(cls=cls):
+                rc, out = self.qargi("agent", "add", member, "--roles", role, "--project", "alpha")
+                self.assertEqual(rc, 0, out)
+                with open(os.path.join(self.repo, ".claude", "agents", member + ".md")) as f:
+                    command = re.search(r'command: "?(qargi __guard[^"\n]+)', f.read()).group(1)
+                self.assertIn("--provider copied", command)
+                req = {"member": member, "abilities": [role], "class": cls, "model": "sonnet", "effort": "high", "project": "alpha"}
+                rc, out = run(adapter, "dispatch-local", req, self.env)
+                self.assertEqual(rc, 0, out)
+                self.assertIn('command: "' + command + '"', out["definition"]["text"])
 
     def test_the_file_written_says_what_the_adapters_template_says(self):
         """The member file is made from the renderers.agent data of claude-code, no longer by the adapter's dispatch-local; the template

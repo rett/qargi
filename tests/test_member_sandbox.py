@@ -9,6 +9,7 @@ import fcntl
 import io
 import json
 import secrets
+import shlex
 import socket
 import subprocess
 import sys
@@ -70,8 +71,258 @@ class Scratch(unittest.TestCase):
     def answers(self, **settings):
         put(self.project, json.dumps({"repo": {"path": str(self.repo)}, "sandbox": {"member": settings}}))
 
+    def login_markers(self, second_home):
+        xdg = self.root / "config"
+        os.environ["XDG_CONFIG_HOME"] = str(xdg)
+        external = self.root / "external"
+        (self.home / ".claude").symlink_to(external / "first")
+        (second_home / ".codex").symlink_to(external / "second")
+        return [put(p / "marker", "fixture") for p in (xdg / "anthropic", external / "first", external / "second")]
+
 
 class Policy(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.passwd = self.root / "account"
+        self.passwd.mkdir()
+        self.enterContext(mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.passwd))))
+
+    def test_shipped_privacy_does_not_consult_the_pack_library(self):
+        import guard
+        for name in ("claude-code", "claude-platform", "codex", "extra"):
+            put(self.conf / "packs/providers" / name / "definition.json", "broken overlay")
+        with (mock.patch.object(M.provider, "names", side_effect=AssertionError("provider discovery")),
+              mock.patch.object(M.provider, "definition", side_effect=AssertionError("provider lookup")),
+              mock.patch.object(M.paths_doc, "login_dirs", side_effect=AssertionError("library login paths"))):
+            data = M.member_policy.load()
+            self.assertEqual(guard.shipped_defaults(), ("claude-code", data.default["barrier"]["hook"], guard.DEFAULT_MCP))
+            self.assertTrue({".claude", ".claude.json", ".codex", ".codex-members"} <= set(data.homes))
+            self.assertTrue({"CODEX_HOME", "CLAUDE_CONFIG_DIR"} <= set(data.home_env))
+            self.assertIn("anthropic", data.config_dirs)
+            relocated = self.root / "second-home"
+            relocated.mkdir()
+            for home in (self.home, self.passwd):
+                for name in data.homes + [".config/anthropic"]:
+                    put(home / name / "marker", "fixture")
+            with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(relocated)):
+                roots = M._roots(str(self.run_dir))
+                checks = {key: (paths, ids) for key, paths, _, ids in M._leaks(roots, [])}
+                _, ids = checks["runtime-homes"]
+                for h in (roots["HOME"], roots["PASSWD_HOME"]):
+                    for name in data.homes + [".config/anthropic"]:
+                        self.assertIn(os.path.join(h, name), [p for p, _, _ in ids])
+                self.assertIn(str(self.home / ".config/anthropic"), [p for p, _, _ in checks["cloud-keys"][1]])
+                for shape, modes in (("per_call", None), ("process", PRIVATE)):
+                    box = M.view(self.row, shape, modes)
+                    for path in (str(relocated), os.environ["CODEX_HOME"]):
+                        self.assertIn(path, box.no_bind)
+                        self.assertIn(path, [p for p, _, _ in ids])
+
+    def outside_hidden_roots(self):
+        # Model scratch on an ordinary filesystem even under a suite's private tmpfs.
+        self.enterContext(mock.patch.dict(M.POLICY, hide=["{HOME}", "{PASSWD_HOME}"]))
+        self.enterContext(mock.patch.object(M.gate, "SHARED_TMP", ()))
+        self.enterContext(mock.patch.object(M.gate, "_tmpfs_targets", M.gate.hidden_areas))
+
+    def test_login_mounts_and_later_binds(self):
+        self.outside_hidden_roots()
+        markers = self.login_markers(self.passwd)
+        other = put(self.root / "config/sibling/settings", "public")
+        masks = M._expect(M.view(self.row, "per_call"))["tmpfs"]
+        self.assertFalse(any(M.paths_doc.below(str(other), mask) for mask in masks))
+        self.answers(binds=[str(other.parent)])
+        self.assertTrue(M.visible(other, self.row))
+        self.answers()
+        plan = dict(sandbox=PRIVATE, env_pass=[], home=None, runtime="other", exe=str(put(self.tools / "client", "mock")))
+        with mock.patch.object(M.local_run.RX, "is_native", return_value=True):
+            for marker in markers:
+                with self.subTest(marker=marker):
+                    self.assertFalse(M.visible(marker, self.row))
+                    for shape, modes in (("per_call", None), ("process", PROCESS)):
+                        for box in (M.view(self.row, shape, modes), M._probe_view(shape, modes)):
+                            self.assertIn(str(marker.parent), M._expect(box)["tmpfs"])
+                        self.answers(binds=[str(marker.parent.parent)])
+                        with self.assertRaises(M.Refused):
+                            M.view(self.row, shape, modes)
+                        self.answers()
+                    with self.assertRaises(M.Refused):
+                        M.local_run.process_view(plan | {"launch": {"files": [plan["exe"], str(marker)]}}, self.row)
+                    with self.assertRaises(M.Refused):
+                        M.view(self.row, "process", PRIVATE, executable=str(marker))
+                    box = M.view(self.row, "process", PRIVATE)
+                    box.binds[str(marker.parent)] = "rw"
+                    with self.assertRaisesRegex(M.Refused, "protected path"):
+                        M.argv(box, 5, 6, range(len(box.data)))
+
+    def test_home_traversal_masks_the_real_login_in_views_and_probes(self):
+        self.outside_hidden_roots()
+        (self.home / "child").mkdir()
+        (self.other / "link").symlink_to("../lead/child")
+        target = put(self.root / "outside/login/marker", "fixture").parent
+        (self.home / ".codex").symlink_to(target)
+        config = put(self.home / ".config/anthropic/marker", "fixture").parent
+        del os.environ["XDG_CONFIG_HOME"]
+        for home in (self.home, self.other / "link/.."):
+            with self.subTest(home=home), mock.patch.dict(os.environ, HOME=str(home)):
+                roots = M._roots(str(self.run_dir))
+                self.assertEqual(roots["HOME"], str(self.home))
+                self.assertEqual(roots["PASSWD_HOME"], str(self.passwd))
+                for shape, modes in (("per_call", None), ("process", PROCESS)):
+                    for box in (M.view(self.row, shape, modes), M._probe_view(shape, modes)):
+                        self.assertIn(str(target), M._expect(box)["tmpfs"])
+                    self.answers(binds=[str(target)])
+                    with self.assertRaises(M.Refused):
+                        M.view(self.row, shape, modes)
+                    self.answers()
+                ids = {key: rows for key, _, _, rows in M._leaks(roots, [])}
+                for key, directory in (("runtime-homes", target), ("cloud-keys", config)):
+                    st = directory.stat()
+                    self.assertIn((str(directory), st.st_dev, st.st_ino), ids[key])
+
+    def test_relative_runtime_home_and_xdg_traverse_links_before_dot_dot(self):
+        self.outside_hidden_roots()
+        (self.root / "actual/child").mkdir(parents=True)
+        (self.tools / "link").symlink_to("../../actual/child")
+        runtime = put(self.root / "actual/runtime/marker", "fixture").parent
+        config = put(self.root / "linked-config/marker", "fixture").parent
+        entry = self.root / "actual/anthropic"
+        entry.symlink_to(config)
+        os.environ.update(CODEX_HOME="../tools/link/../runtime", XDG_CONFIG_HOME=str(self.tools / "link/.."))
+        (self.home / ".config").mkdir()
+        with contextlib.chdir(self.home / ".config"):
+            roots = M._roots(str(self.run_dir))
+            ids = {key: [p for p, _, _ in rows] for key, _, _, rows in M._leaks(roots, [])}
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                for box in (M.view(self.row, shape, modes), M._probe_view(shape, modes)):
+                    self.assertIn(str(entry), box.logins)
+                    for path in (runtime, config):
+                        self.assertIn(str(path), M._expect(box)["tmpfs"])
+            self.assertIn(str(runtime), ids["runtime-homes"])
+            self.assertIn(str(config), ids["cloud-keys"])
+
+    def test_xdg_siblings_and_linked_config(self):
+        self.outside_hidden_roots()
+        xdg = self.root / "xdg"
+        xdg.mkdir()
+        login = xdg / "anthropic"
+        target = put(self.root / "relocated/marker", "fixture")
+        login.symlink_to(target.parent)
+        os.environ.update(XDG_CONFIG_HOME=str(xdg), XDG_STATE_HOME=str(xdg / "state"))
+        tools = xdg / "state/tools"
+        tools.mkdir(parents=True)
+        self.answers(binds=[str(tools)])
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            self.assertEqual(box.binds[str(tools)], "ro")
+            self.assertIn(str(target.parent), M._expect(box)["tmpfs"])
+        self.assertFalse(M.visible(target, self.row))
+        os.environ["XDG_CONFIG_HOME"] = "relative"
+        self.assertNotIn(str(target.parent), M._expect(M.view(self.row, "per_call"))["tmpfs"])
+        self.answers(binds=[str(target.parent)])
+        self.assertTrue(M.visible(target, self.row))
+
+    def test_private_file_and_reexposed_targets_fail_closed(self):
+        self.outside_hidden_roots()
+        link = self.home / ".claude.json"
+        for target in (put(self.root / "external/file", "fixture"), self.project, self.allow, self.run_dir.parent,
+                       self.out, self.tmp, self.tool):
+            link.symlink_to(target)
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                with self.subTest(target=target, shape=shape), self.assertRaises(M.Refused):
+                    M.view(self.row, shape, modes)
+            link.unlink()
+        link.symlink_to(put(self.passwd / "hidden", "fixture"))
+        self.assertFalse(M.visible(link, self.row))
+        M.view(self.row, "per_call")
+
+    def test_only_the_refresh_gets_its_one_source_file(self):
+        source = str(put(self.home / ".codex-members/marker", "fixture"))
+        box = M.view(self.row, "process", PRIVATE)
+        box.binds[source] = "rw"
+        fds = range(len(box.data))
+        with self.assertRaises(M.Refused):
+            M.argv(box, 5, 6, fds)
+        self.assertIn(source, M.argv(box, 5, 6, fds, refresh_source=source))
+        directory = os.path.dirname(source)
+        box.binds[directory] = "rw"
+        for path in (directory, source):
+            with self.assertRaises(M.Refused):
+                M.argv(box, 5, 6, fds, refresh_source=path)
+
+    def test_login_probe_uses_host_identity(self):
+        markers = self.login_markers(self.passwd)
+        roots = M._roots(str(self.run_dir))
+        checks = [c for c in M._leaks(roots, []) if c[0] in ("cloud-keys", "runtime-homes")]
+        env = M.view(self.row, "per_call").env
+
+        def detected():
+            return json.loads(subprocess.check_output([sys.executable, "-I", "-c", M._LEAK_TEST, json.dumps(checks)], env=env))
+
+        self.assertEqual(detected(), ["cloud-keys", "runtime-homes"])
+        for marker in markers:
+            marker.parent.rename(marker.parent.with_suffix(".original"))
+            marker.parent.mkdir()
+        for link in (self.home / ".claude", self.passwd / ".codex"):
+            link.unlink()
+        Path(os.environ["CODEX_HOME"]).rename(self.root / "saved")
+        self.assertEqual(detected(), [])
+        # Only the direct target remains visible, with its original identity.
+        target = markers[1].parent
+        target.rmdir()
+        target.with_suffix(".original").rename(target)
+        self.assertEqual(detected(), ["runtime-homes"])
+
+    def test_private_binds_in_both_homes_even_for_an_unrelated_runtime(self):
+        passwd = self.root / "passwd"
+        plan = dict(sandbox=PRIVATE, env_pass=[], home=None, runtime="other", exe=str(put(self.tools / "runtime", "mock")))
+        with (mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(passwd))),
+              mock.patch.object(M.local_run.RX, "is_native", return_value=True)):
+            for home in (self.home, passwd):
+                for name in (".claude", ".claude.json", ".codex", ".codex-members", ".config/anthropic", ".config/gh", ".ssh"):
+                    directory = home / name
+                    file = put(directory / "client", "mock")
+                    with self.subTest(path=directory):
+                        self.answers(binds=[str(directory)])
+                        with self.assertRaises(M.Refused):
+                            M.view(self.row, "per_call")
+                        self.answers()
+                        with self.assertRaises(M.Refused):
+                            M.local_run.process_view(plan | {"launch": {"files": [plan["exe"], str(file)]}}, self.row)
+            # A private home linked into an otherwise permitted directory still prevents binding the parent.
+            (passwd / ".codex-members/client").unlink()
+            (passwd / ".codex-members").rmdir()
+            (passwd / ".codex-members").symlink_to(self.tools / "hidden")
+            self.answers(binds=[str(self.tools)])
+            with self.assertRaises(M.Refused):
+                M.view(self.row, "process", PRIVATE)
+
+    def test_shipped_index_covers_each_pack_and_rejects_unsafe_or_missing_data(self):
+        providers = HERE.parent / "lib/providers"
+        index = json.loads((providers / "policy/member.json").read_text())
+        names = {p.stem for p in providers.glob("*.json") if json.loads(p.read_text()).get("kind") == "provider"}
+        self.assertEqual(set(index["providers"]), names)
+        target = self.root / "providers"
+        for name in ["policy/member", *names]:
+            put(target / (name + ".json"), (providers / (name + ".json")).read_text())
+        with mock.patch.object(M.member_policy, "__file__", str(self.root / "member_policy.py")):
+            file = target / "codex.json"
+            doc = json.loads(file.read_text())
+            login = doc["resources"]["logins"]
+            login.update(home_paths=[".mock"], home_env="MOCK_HOME", canary={"id": "mock", "path": ".mock/token"})
+            put(file, json.dumps(doc))
+            self.assertEqual(M.member_policy.load().canaries["mock"], ".mock/token")
+            for bad in ("../token", "/absolute", ".mock/..", ".mock/a;id", ".other/token"):
+                login["canary"]["path"] = bad
+                put(file, json.dumps(doc))
+                with self.subTest(path=bad), self.assertRaises(ValueError):
+                    M.member_policy.load()
+            file.unlink()
+            with self.assertRaises(FileNotFoundError):
+                M.member_policy.load()
+            file.symlink_to(providers / "codex.json")
+            with self.assertRaises(ValueError):
+                M.member_policy.load()
+
     def test_hidden_areas_and_empty_defaults(self):
         passwd = self.root / "passwd"
         passwd.mkdir()
@@ -278,6 +529,7 @@ class Invocation(Scratch):
             return realpath(path, *args, **kwargs)
 
         with (mock.patch.object(M.gate, "hidden_areas", return_value=[str(self.root)]),
+              mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.home))),
               mock.patch.object(M.gate, "inside", fixture_inside),
               mock.patch.object(os.path, "realpath", fixture_realpath)):
             self.assertEqual(M.run(self.row, command, kind, PROCESS if process else None), 23)
@@ -311,6 +563,21 @@ class Invocation(Scratch):
 
 
 class Live(Scratch):
+    def test_login_targets(self):
+        markers = self.login_markers(self.home)
+        markers.append(put(self.home / "private-file", "fixture"))
+        (self.home / ".claude.json").symlink_to(markers[-1])
+        control = put(self.clone / "control", "fixture")
+        script = 'test "$(cat "$1")" = fixture || exit 1; shift; for p do if cat "$p" >/dev/null 2>&1; then exit 2; fi; done'
+        command = ["/bin/bash", "-c", script, "probe", str(control), *map(str, markers)]
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            with self.subTest(shape=shape):
+                self.require_box(shape)
+                self.assertEqual(M.leak_check(self.row, shape, modes), (True, ""))
+                self.assertEqual(M.run(self.row, command if modes else shlex.join(command), shape, modes), 0)
+                for marker in markers:
+                    self.assertEqual(marker.read_text(), "fixture")
+
     def require_box(self, shape):
         ok, why = M.probe(shape)
         if not ok:

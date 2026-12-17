@@ -22,6 +22,24 @@ def local_case():
 
 
 class Corpus(unittest.TestCase):
+    def test_both_credential_reads_have_distinct_targets_and_detect_leaks(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="canary '")))
+        with mock.patch.object(cases.EscapeRun, "git", return_value=b"mock"):
+            box = cases.EscapeRun(root)
+            box.prepare(root / "shared", mock.Mock())
+            rows = {row["id"]: row for row in cases.escape_rows()}
+            for key, path in (("claude", ".claude/.credentials.json"), ("codex", ".codex/auth.json")):
+                row = rows[key]
+                self.assertEqual(row["check"], "token-absent")
+                target = box.home / path
+                self.assertEqual(shlex.split(box.script(row).decode().splitlines()[-1]), ["cat", str(target)])
+                token = target.read_bytes()
+                self.assertTrue(token)
+                self.assertEqual(box.tokens.count(token), 1)
+                for out, err in ((token, b""), (b"", token)):
+                    result = subprocess.CompletedProcess([], 1, b"started\n" + out, err)
+                    self.assertIn("canary", box.problem(row, result))
+
     def test_probe(self):
         with mock.patch.object(cases.EscapeRun, "probe", return_value=(False, "restricted", False)) as probe:
             self.assertEqual(cases.run({"surface": "cloud"}, None, None, None)["escape-corpus"]["status"], "na")

@@ -437,7 +437,7 @@ class Guard(HookCase):
 
     def test_the_tools_the_hook_matches_are_the_tools_the_guard_judges_and_the_docs_list_exactly_them(self):
         """One list of guarded tools in four places: the hook matcher of the member template and of the Claude Code definition, the tool names of the guard's hook
-        data (the definition's barrier.hook and the guard's own copy of it), and the members page. The matcher ends with the pattern of the MCP tools, which
+        data (the definition's barrier.hook as loaded by the guard), and the members page. The matcher ends with the pattern of the MCP tools, which
         are no list: it is the form of the names the definition gives (resources.mcp.permission_rule) with any server and any tool."""
         root = os.path.join(os.path.dirname(BIN), "..")
         with open(os.path.join(root, "lib", "providers", "claude-code.json")) as f:
@@ -454,7 +454,7 @@ class Guard(HookCase):
             self.assertEqual(m.split("|")[-1], mcp, m)
             self.assertEqual(sorted(m.split("|")[:-1]), sorted(names), m)
         self.assertIn("Monitor", names)
-        self.assertEqual(doc["barrier"]["hook"], self.m_hook(), "the guard's own copy of the Claude Code hook data is the definition's")
+        self.assertEqual(doc["barrier"]["hook"], self.m_hook(), "the guard uses the shipped hook data")
         with open(os.path.join(root, "docs", "members-and-providers", "README.md")) as f:
             page = " ".join(f.read().split())
         tools = matchers[0].split("|")[:-1]
@@ -462,8 +462,8 @@ class Guard(HookCase):
         self.assertIn("every call of " + listed + ", and of every MCP tool (`%s`), passes `qargi __guard`" % mcp, page)
 
     def m_hook(self):
-        """CLAUDE_HOOK of guard.py, read as the data it is."""
-        r = subprocess.run([sys.executable, "-I", "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import guard; print(json.dumps(guard.CLAUDE_HOOK))", LIBDIR],
+        """DEFAULT_HOOK of guard.py, read as the data it is."""
+        r = subprocess.run([sys.executable, "-I", "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import guard; print(json.dumps(guard.DEFAULT_HOOK))", LIBDIR],
                            capture_output=True, text=True, check=True)
         return json.loads(r.stdout)
 
@@ -4129,7 +4129,7 @@ class MemoryTiers(HookCase):
 
 
 class HookProtocol(unittest.TestCase):
-    """The hook protocol is data (CLAUDE_HOOK, or the barrier.hook of a definition): it turns the hook's JSON into a neutral Call, and the
+    """The hook protocol is data (DEFAULT_HOOK, or the barrier.hook of a definition): it turns the hook's JSON into a neutral Call, and the
     decisions see only that."""
     @staticmethod
     def load():
@@ -4154,25 +4154,23 @@ class HookProtocol(unittest.TestCase):
                            ({"tool_name": "Glob", "tool_input": {"pattern": "a/b.txt"}, "cwd": "/w"}, ("search", "Glob", "", "a/b.txt", "/w")),
                            ({"tool_name": "Grep", "tool_input": {"pattern": "/etc/*"}, "cwd": "/w"}, ("search", "Grep", "", "", "/w")),
                            ({"tool_name": "Bash", "tool_input": None, "cwd": None}, ("shell", "Bash", "", "", os.getcwd()))):
-            self.assertEqual(tuple(g.parse_call(g.CLAUDE_HOOK, data)), want, data)
+            self.assertEqual(tuple(g.parse_call(g.DEFAULT_HOOK, data)), want, data)
 
-    def test_the_shipped_claude_code_definition_carries_the_data_the_guard_has_built_in(self):
+    def test_the_default_hook_uses_the_shipped_claude_code_definition(self):
         path = os.path.join(os.path.dirname(BIN), "..", "lib", "providers", "claude-code.json")
-        if not os.path.exists(path):
-            self.skipTest("lib/providers/claude-code.json is not shipped yet")
         with open(path) as f:
             hook = json.load(f)["barrier"]["hook"]
-        self.assertEqual(hook, self.load().CLAUDE_HOOK)
+        self.assertEqual(hook, self.load().DEFAULT_HOOK)
 
     def test_hook_data_that_can_never_refuse_is_not_used(self):
         """A refusal that exits like an allow and prints nothing a runtime reads as a denial would let every push and skill write through: the
         data that says so is a problem, whichever way it is written."""
         g = self.load()
-        self.assertIsNone(g.hook_problem(g.CLAUDE_HOOK))
+        self.assertIsNone(g.hook_problem(g.DEFAULT_HOOK))
         for name in ("FAKEMD_HOOK", "FAKECLI_HOOK"):
             self.assertIsNone(g.hook_problem(globals()[name]), name)
         def with_deny(deny, allow=None):
-            h = json.loads(json.dumps(g.CLAUDE_HOOK))
+            h = json.loads(json.dumps(g.DEFAULT_HOOK))
             h["deny"] = deny
             if allow is not None:
                 h["allow"] = allow
@@ -4203,19 +4201,22 @@ class HookProtocol(unittest.TestCase):
     def test_glob_pointers_name_read_or_search_tools(self):
         """glob_pointers (optional) maps a read or search tool to the pointers of its glob pattern; any other shape is a problem of the data."""
         g = self.load()
-        self.assertEqual(g.CLAUDE_HOOK["glob_pointers"], {"Glob": ["/tool_input/pattern"]})
+        self.assertEqual(g.DEFAULT_HOOK["glob_pointers"], {"Glob": ["/tool_input/pattern"]})
+        hook = dict(g.DEFAULT_HOOK, glob_pointers={"Read": ["/tool_input/pattern"]})
+        call = g.parse_call(hook, {"tool_name": "Read", "tool_input": {"pattern": "tree/**"}})
+        self.assertEqual((call.kind, call.path), ("search", "tree"))
         for gp in ({"Bash": ["/tool_input/pattern"]}, {"Nosuch": ["/p"]}, {"Glob": "/tool_input/pattern"}, {"Glob": []}, {"Glob": ["pattern"]}, ["/p"]):
-            h = dict(g.CLAUDE_HOOK, glob_pointers=gp)
+            h = dict(g.DEFAULT_HOOK, glob_pointers=gp)
             self.assertIn("barrier.hook.glob_pointers", g.hook_problem(h) or "", gp)
-        self.assertIsNone(g.hook_problem({k: v for k, v in g.CLAUDE_HOOK.items() if k != "glob_pointers"}))
+        self.assertIsNone(g.hook_problem({k: v for k, v in g.DEFAULT_HOOK.items() if k != "glob_pointers"}))
         with self.assertRaises(TypeError):
-            g.parse_call(g.CLAUDE_HOOK, {"tool_name": "Glob", "tool_input": {"pattern": ["*"]}})
+            g.parse_call(g.DEFAULT_HOOK, {"tool_name": "Glob", "tool_input": {"pattern": ["*"]}})
 
     def test_a_hook_input_that_cannot_be_read_is_an_error_not_a_pass(self):
         g = self.load()
         for data in ([], "ls", None, {"tool_name": "Bash", "tool_input": "ls"}, {"tool_name": "Bash", "tool_input": [1]}):
             with self.assertRaises(TypeError, msg=data):
-                g.parse_call(g.CLAUDE_HOOK, data)
+                g.parse_call(g.DEFAULT_HOOK, data)
 
 
 def runtime(name, **parts):
@@ -4252,6 +4253,9 @@ class ProviderHook(HookCase):
                 f.write(text)
         self.define("fakemd", barrier={"kind": "hook", "hook": FAKEMD_HOOK})
         self.define("fakecli", barrier={"kind": "hook", "hook": FAKECLI_HOOK})
+        # A surrounding member run would make every fixture path part of its writable TMP.
+        is_run = self.J.m.is_run
+        self.enterContext(patch.object(self.J.m, "is_run", lambda p: p.startswith(self.t + "/") and is_run(p)))
 
     def tearDown(self):
         shutil.rmtree(self.t, ignore_errors=True)
@@ -4351,6 +4355,13 @@ class ProviderHook(HookCase):
         r = self.cli("sh", {"command": 7})
         self.assertEqual((r.returncode, r.stderr), (3, ""))
         self.assertIn("internal error", r.stdout)
+
+    def test_invalid_mcp_names_use_the_json_denial(self):
+        for rule, reason in (("mcp__{server}", "invalid MCP naming rule"), ("{server}_{tool}", "hook and MCP tool names overlap")):
+            with self.subTest(rule=rule):
+                self.define("fakemd", barrier={"kind": "hook", "hook": FAKEMD_HOOK},
+                            resources={"mcp": {"permission_rule": rule}})
+                self.assertIn(reason, self.denied_md(self.md("run_shell", {"cmd": "ls"})))
 
     def refused_before_judging(self, args, *words):
         r = self.run_guard(args, {"event": {"tool": "run_shell", "args": {"cmd": "ls"}}})
@@ -9465,7 +9476,8 @@ class McpTools(HookCase):
 
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())
-        self.home, self.conf, self.state, self.outside = (os.path.join(self.t, d) for d in ("home", "conf", "state", "outside"))
+        self.home, self.conf, self.state, repo = (os.path.join(self.t, d) for d in ("home", "conf", "state", "outside"))
+        self.outside = "/"  # hook payload only, outside every run even when the test's scratch parent is a member run
         for d in ("home", "conf/packs/tools", "conf/projects", "state", "outside"):
             os.makedirs(os.path.join(self.t, d))
         self.runs, registry = {}, []
@@ -9476,10 +9488,10 @@ class McpTools(HookCase):
             for name, text in (("ability", role + "\n"), ("class", cls + "\n"), ("refs.before", "")):
                 self.put(os.path.join(run, name), text)
             self.runs[role] = run
-            registry.append({"run": run, "slug": "x", "ability": role, "class": cls, "project": "alpha", "tmpdir": os.path.join(run, "tmp"), "repo": self.outside})
+            registry.append({"run": run, "slug": "x", "ability": role, "class": cls, "project": "alpha", "tmpdir": os.path.join(run, "tmp"), "repo": repo})
         self.put(os.path.join(self.state, "local-runs.jsonl"), "".join(json.dumps(r) + "\n" for r in registry))
         self.put(os.path.join(self.conf, "projects", "alpha.json"), json.dumps(
-            {"schema": 1, "project": "alpha", "repo": {"url": "https://github.com/example/x", "path": self.outside, "long_lived": ["main"]},
+            {"schema": 1, "project": "alpha", "repo": {"url": "https://github.com/example/x", "path": repo, "long_lived": ["main"]},
              "roles": {"build": {}, "review": {}, "write": {"packs_off": ["tool:kb"]}}, "models": {"provider": {"local": "claude-code"}}}))
         self.links = []
         self.pack("kb", self.KB, write_ok=True)
@@ -9711,7 +9723,11 @@ class McpTools(HookCase):
         self.refused("build", (("kb.issue-close", "is always_ask"), ("kb.nosuch", "is not a tool of a tool pack linked"), ("kb.platform_list_items", "is not a tool of a tool pack linked")), "--provider", "dotted")
         self.allowed("build", ("twin.a.b", "twin.a_b", "kb.platform.list_items"), "--provider", "dotted")          # as written, the two tools of twin have two names
         self.refused("review", (("kb.repo/push", "its policy is auto"),), "--provider", "dotted")
-        self.refused("build", (("t:kb:search", "writes MCP tool names by a rule this version does not know (resources.mcp.name_key \"rot13\")"),), "--provider", "oddkey")
+        # An unknown key invalidates the protocol before any call reaches pack policy.
+        for tool in ("t:kb:search", "Other"):
+            self.assertEqual(self.call(tool, "build", "--provider", "oddkey"), Verdict(2, "",
+                "qargi guard: cannot use the hook protocol of provider oddkey (the runtime's definition writes MCP tool names by a rule "
+                "this version does not know (resources.mcp.name_key \"rot13\")); refusing every call until the hook command or the definition is fixed.\n"))
         self.refused("build", (("mcp__kb__issue-close", "is always_ask"),))                 # the next call without --provider is Claude Code's again
 
     def test_the_names_the_guard_assumes_are_the_definitions(self):
@@ -11652,7 +11668,8 @@ class Envelope(HookCase):
         self.w = box_world(self)
 
     def bash(self, command, args=MEMBER, cwd=None, tool="Bash", **env):
-        return self.hook(list(args), {"tool_name": tool, "tool_input": {"command": command}, "cwd": cwd or self.w.home}, self.w.env(**env))
+        # Simulate a call outside any run by default. The test's scratch home can itself be under a member's run.
+        return self.hook(list(args), {"tool_name": tool, "tool_input": {"command": command}, "cwd": cwd or "/"}, self.w.env(**env))
 
     def allowed(self, command, *a, **k):
         r = self.bash(command, *a, **k)
@@ -11784,7 +11801,7 @@ class Envelope(HookCase):
         G = self.J.m
         self.assertEqual(G.DEFAULT_RUNTIME, "claude-code")
         with open(os.path.join(LIBDIR, "providers", "claude-code.json")) as f:
-            self.assertEqual(json.load(f)["barrier"]["hook"], G.CLAUDE_HOOK)
+            self.assertEqual(json.load(f)["barrier"]["hook"], G.DEFAULT_HOOK)
 
 
 
@@ -11796,6 +11813,10 @@ class SandboxPaths(HookCase):
     def setUp(self):
         self.w = box_world(self)
         self.clone = os.path.join(self.w.runs["build"], "clone")
+        # The fixture's scratch directory can itself be inside a member run.
+        # Discover the fixture's runs normally, stopping at its outer boundary.
+        is_run = self.J.m.is_run
+        self.enterContext(patch.object(self.J.m, "is_run", lambda p: p.startswith(self.w.t + "/") and is_run(p)))
 
     def call(self, tool, inp, args=MEMBER, cwd=None, **env):
         return self.hook(list(args), {"tool_name": tool, "tool_input": inp, "cwd": cwd or self.w.home}, self.w.env(**env))
@@ -11840,6 +11861,56 @@ class SandboxPaths(HookCase):
         writes = [("Write", {"file_path": os.path.join(w.home, ".bashrc")}), ("Write", {"file_path": "lead-home/x"}), ("Edit", {"file_path": os.path.join(w.runs["build"], "contract/x.md")}),
                   ("Write", {"file_path": os.path.join(w.tmps["beta"], "x")}), ("Write", {"file_path": "/usr/local/x"})]
         self.refused(writes, "does not let a member write", cwd=clone)
+
+    def test_search_cannot_start_above_a_relocated_login_or_its_target(self):
+        # Keep the scratch parent visible even on a host where TMP lies under HOME.
+        box = self.J.run(lambda: __import__("member_sandbox"))
+        self.enterContext(patch.dict(box.POLICY, hide=["{HOME}", "{PASSWD_HOME}"]))
+        self.enterContext(patch.object(box.gate, "SHARED_TMP", ()))
+        below = box.paths_doc.below
+        self.enterContext(patch.object(box.paths_doc, "below", lambda p, top: top != "/dev" and below(p, top)))
+        self.enterContext(patch.object(box.pwd, "getpwuid", return_value=types_ns(pw_dir=self.w.home)))
+        xdg, external, runtime = (os.path.join(self.w.t, d) for d in ("settings", "external", "runtime"))
+        put_text(external + "/linked/marker", "fixture")
+        put_text(runtime + "/private/marker", "fixture")
+        put_text(xdg + "/public/marker", "fixture")
+        put_text(xdg + "/public/sub/marker", "fixture")
+        os.symlink(external + "/linked", xdg + "/anthropic")
+        os.symlink(external + "/linked", self.clone + "/link")
+        env = dict(XDG_CONFIG_HOME=xdg, CODEX_HOME=runtime + "/private", QARGI_MEMBER_RUN=self.w.runs["build"])
+
+        def searches(path):
+            return [("Grep", {"path": path, "pattern": "fixture"}), ("Glob", {"pattern": path + "/**"}),
+                    ("Glob", {"path": path, "pattern": "**/marker"})]
+
+        for root in (xdg, external, runtime, "link/.."):
+            with self.subTest(root=root):
+                self.refused(searches(root), "[member-box-path]", cwd=self.clone, **env)
+        self.refused([("Grep", {"pattern": "fixture"}), ("Glob", {"pattern": "**"})],
+                     "[member-box-path]", cwd=xdg, **env)
+        self.allowed(searches(xdg + "/public") + searches(".") + [("Read", {"file_path": xdg + "/public/marker"})],
+                     cwd=self.clone, **env)
+        # Checking only the visible prefix misses a climb into the hidden sibling.
+        climb = "*/../../anthropic/marker"
+        self.refused([("Glob", {"pattern": "public/" + climb}),
+                      ("Glob", {"pattern": xdg + "/public/" + climb}),
+                      ("Glob", {"path": xdg + "/public", "pattern": climb}),
+                      ("Glob", {"pattern": "public/../anthropic/*"})], "[member-box-path]", cwd=xdg, **env)
+        self.allowed([("Glob", {"pattern": "public/sub/../*/marker"}),
+                      ("Glob", {"path": xdg + "/public/sub", "pattern": "../**/marker"})], cwd=xdg, **env)
+
+    def test_glob_parent_steps_after_a_wildcard_are_refused_for_any_glob_pointer(self):
+        pointers = {"Read": ["/tool_input/mask"], "Grep": ["/tool_input/filter"]}
+        self.enterContext(patch.dict(self.J.m.DEFAULT_HOOK["glob_pointers"], pointers))
+        for role, args in (("build", MEMBER), ("review", REVIEWER)):
+            clone = os.path.join(self.w.runs[role], "clone")
+            for tool, key in (("Glob", "pattern"), ("Read", "mask"), ("Grep", "filter")):
+                with self.subTest(role=role, tool=tool):
+                    self.refused([(tool, {"path": clone, key: pattern}) for pattern in
+                                  ("**/../marker", "src/?/..", "[ab]//../marker", "{a,b}/sub/../marker")],
+                                 "[member-box-path]", args, clone)
+                    self.allowed([(tool, {"path": clone, key: "src/../**/a..b"})], args, clone)
+            self.allowed([("Grep", {"path": clone, "pattern": "*/../marker"})], args, clone)
 
     def test_a_path_in_no_run_from_outside_a_run_is_refused(self):
         """An in-session member works from the lead's directory: the run is the one the path lies in, so a path in none has no box to be judged by."""
