@@ -831,6 +831,9 @@ class Sandbox(Base):
         self.assertRegex(found["bwrap"][1], r"^ok  bwrap: [0-9]+(\.[0-9]+)+ \(/")
         self.assertEqual(found["sandbox"][0], "ok", out)
         self.assertEqual(found["sandbox-overlay"][0], "ok" if GS.probe_overlay(self.t)[0] else "expected", out)
+        per_call, _ = MS.probe("per_call")
+        self.assertEqual(found["member-sandbox"][0], "ok" if per_call else "warn", out)
+        self.assertEqual(found["member-sandbox-leaks"][0], "ok" if per_call else "unknown", out)
         self.assertEqual(os.listdir(tmp), [], "the overlay probe removes its directory")
 
 
@@ -949,13 +952,6 @@ class MemberSandbox(Base):
                            env=dict(os.environ, QARGI_BWRAP=fake))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertRegex(r.stdout, r"expected: bwrap cannot make the step sandbox.*\nexpected: member-sandbox: bwrap: setting up uid map: Permission denied")
-
-
-SYSTEMD_RUN = """#!/bin/sh
-echo "systemd-run $*" >> "$FAKE_LOG"
-echo "systemd $FAKE_SYSTEMD ($FAKE_SYSTEMD.4-1)"
-echo "+PAM +AUDIT"
-"""
 
 
 class VerifyEnvironment(Base):
