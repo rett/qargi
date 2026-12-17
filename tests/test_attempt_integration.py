@@ -1355,6 +1355,80 @@ class Cleanup(Integration):
                 self.assertEqual(kept, snapshot())
                 self.assertTrue(self.run.exists())
 
+    def test_prepared_submodule_cleanup(self):
+        dep = self.root / 'dep'
+        dep.mkdir()
+        self.git('init', '-q', repo=dep)
+        (dep / 'data').write_text('base')
+        (dep / '.gitattributes').write_text('data filter=member\n')
+        self.git('add', '.', repo=dep)
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base', repo=dep)
+        path = 'vendor/lib'
+        self.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', '--name', 'lib', dep, path)
+        self.git('commit', '-qm', 'dependency')
+        self.prepare()
+        (self.run / 'out/manifest.json').write_text('{}')
+        self.assertEqual(list((self.run / 'clone' / path).iterdir()), [])
+        self.cmd('local', 'clean', self.run)
+        self.assertFalse(self.run.exists())
+
+        self.answers['roles']['build']['tools'] = [dict(kind='submodule', name='lib', path=path)]
+        (self.conf / 'projects/demo.json').write_text(json.dumps(self.answers))
+        self.prepare()
+        (self.run / 'out/manifest.json').write_text('{}')
+        self.verify()
+        clone = self.run / 'clone'
+        sub = clone / path
+        metadata = clone / '.git/modules/lib'
+        marker = self.root / 'ran'
+        with (metadata / 'config').open('a') as f:
+            f.write('\n[core]\n fsmonitor = touch %s\n[filter "member"]\n clean = touch %s; cat\n' % (marker, marker))
+        self.assertEqual(R.worktree_changes(clone), ([], []))
+        (sub / 'data').write_text('edit')
+        for tracked in (True, False):
+            if not tracked:
+                (sub / 'data').write_text('base')
+                (sub / 'new').write_text('keep')
+            counts = '0 untracked file(s) and 1 uncommitted' if tracked else '1 untracked file(s) and 0 uncommitted'
+            before = self.bytes_tree(clone)
+            for args in ((self.run,), ('--stale', '0', '--yes', '--scratch', self.root)):
+                self.assertIn(counts, self.cmd('local', 'clean', *args, ok=False))
+                self.assertEqual(self.bytes_tree(clone), before)
+                self.assertFalse(marker.exists())
+        (sub / 'new').rename(self.root / 'kept')
+        gitfile = sub / '.git'
+        original = gitfile.read_bytes()
+        gitfile.write_text('gitdir: ' + str(dep / '.git') + '\n')
+        self.assertIn('cannot inspect worktree', self.cmd('local', 'clean', self.run, ok=False))
+        gitfile.write_bytes(original)
+        metadata.rename(self.root / 'metadata')
+        metadata.symlink_to(self.root / 'metadata')
+        self.assertIsNone(R.worktree_changes(clone))
+        metadata.unlink()
+        (self.root / 'metadata').rename(metadata)
+        self.cmd('local', 'clean', self.run)
+        self.assertFalse(self.run.exists() or marker.exists())
+
+        self.prepare()
+        clone = self.run / 'clone'
+        self.git('update-index', '--cacheinfo', '160000,%s,%s' % (self.sha, path), repo=clone)
+        self.assertIn(path, R.worktree_changes(clone)[0])
+        (clone / path / 'new').write_text('discard')
+        self.assertIn('--discard will drop this work', self.cmd('local', 'clean', self.run, '--discard'))
+        self.assertFalse(self.run.exists())
+
+        self.prepare()
+        (self.run / 'clone' / path / '.git').unlink()
+        audit = self.state / 'audit.log'
+        audit.rename(self.root / 'prior-audit')
+        audit.mkdir()
+        self.assertIn('audit log', self.cmd('local', 'clean', self.run, '--discard', ok=False))
+        self.assertEqual((self.run / 'clone' / path / 'data').read_text(), 'base')
+        audit.rmdir()
+        self.assertIn('worktree state is unknown', self.cmd('local', 'clean', self.run, '--discard'))
+        self.assertIn('worktree state is unknown', audit.read_text())
+        self.assertFalse(self.run.exists())
+
     def test_resume_detects_edits_hidden_by_index_flags(self):
         name = 'file with\na newline'
         (self.repo / name).write_text('base')

@@ -42,7 +42,9 @@ Prepare records RUN and TMP device/inode identities and their parent identities 
 
 Before cleanup starts, `qargi local clean RUN` checks the clone using the same [isolated Git inspection](providers.md) as dispatch. It reports counts and stops if it finds untracked files that Git does not ignore or changes to tracked files, including staged edits and deletions. This applies to read-only, verified, applied, merged and manually closed runs, including bulk cleanup. Neither the patches nor a saved or archived OUT covers these edits.
 
-Have the member commit and collect wanted changes while the run is usable, or copy the work outside RUN and TMP and verify the copy. Preserve any staged versions and record deletions too. Never run Git in a write member's clone. Retry ordinary cleanup once the clone is clean. Only use `qargi local clean RUN --discard` when authorized to lose the work. It warns and records the discard request and counts in the audit log before removal. The lifecycle receipt records the disposition as described below.
+Counts include changes inside populated submodules, changes to staged gitlinks and checkouts at a different commit. Empty, uninitialized submodule directories do not block cleanup. If inspection cannot determine the state of a populated checkout, ordinary cleanup keeps the run.
+
+Have the member commit and collect wanted changes while the run is usable, or copy the work outside RUN and TMP and verify the copy. Preserve any staged versions and record deletions too. Never run Git in a write member's clone. Retry ordinary cleanup once the clone is clean. Only use `qargi local clean RUN --discard` when authorized to lose the work. It warns and records the discard request and counts or unknown worktree state in the audit log before removal. The lifecycle receipt records the disposition as described below.
 
 On resume, clean inspects the owned clone wherever cleanup left it, even if OUT is gone. Preserve changes at the path it reports. A cleanup begun without `--discard` cannot switch to discard. Even if the first command used `--discard`, dropping dirty work on resume requires the flag again.
 

@@ -139,6 +139,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local clean` now keeps runs with untracked files or uncommitted tracked changes, even after merge and on resume. It reports both counts and logs explicit requests to discard that work.
 - Interrupted cleanup can finish after removing the clone from a staged RUN tombstone, while still preserving side files left in OUT.
 - Worktree inspection now finds edits hidden by `assume-unchanged` and `skip-worktree` without changing the member's index.
+- `qargi local clean` protects changes inside populated submodules and staged gitlink changes. It logs explicit discard of uninspectable worktrees before removal.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

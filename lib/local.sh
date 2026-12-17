@@ -708,6 +708,7 @@ if changes is None:
     sys.exit("inspection: " + "; ".join(why))
 print(len(changes[0]), len(changes[1]))' "$(dirname "$0")" "$live/clone" </dev/null) || ! [[ $counts =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
     [ -n "$discard" ] || die "cannot inspect worktree in $live/clone: state is unknown, so the run and all its artifacts are kept$(discard_hint '--discard drops them on purpose')"
+    audit_log "local:clean-discard" "$RUN: --discard requested, worktree state is unknown in $live/clone" || die "could not record discard of $live, nothing was removed"
     echo "qargi: warning: worktree state is unknown; $live is dropped on purpose" >&2
     return 0
   fi
