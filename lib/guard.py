@@ -9407,11 +9407,20 @@ def shipped_defaults():
     """The unqualified hook, its acceptance key and its MCP names come from the same shipped definition."""
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import member_policy
+    import packs_mcp
     doc = member_policy.shipped().default
     hook, mcp = doc["barrier"]["hook"], doc["resources"]["mcp"]
     why = hook_problem(hook)
     if why:
         raise HookError(why)
+    # An unusable form would leave MCP calls unclaimed. A tool classified
+    # by the hook would bypass pack authorization even with a valid form.
+    form = packs_mcp.form_of(mcp)
+    if form is None or re.search(r"[{}]", packs_mcp.PLACEHOLDER.sub("", form["rule"])):
+        raise HookError("invalid default MCP naming rule")
+    packs_mcp.part(form["name_key"], "probe")
+    if any(packs_mcp.is_claimed(form, name) for names in hook["tool_names"].values() for name in names):
+        raise HookError("default hook and MCP tool names overlap")
     return doc["provider"], hook, {k: mcp[k] for k in ("permission_rule", "name_key")}
 
 

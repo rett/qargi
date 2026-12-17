@@ -80,6 +80,8 @@ Host file tools run outside those mounts. When the member sandbox applies, the g
 
 The index's `default_hook` identifies the shipped hook used when `qargi __guard` has no `--provider`. Its definition supplies the hook protocol, MCP naming rules and runtime name for sandbox exceptions. Other hook runtimes get an explicit `--provider` even when they share the protocol. A copy of the shipped hook adapter uses its directory name for both `dispatch-local` and `barrier-check`. Refresh existing members of such a runtime with `qargi agent refresh NAME --project PROJECT`.
 
+The default MCP rule must include both `{server}` and `{tool}`, use only those placeholders and specify a supported name transformation. The hook's built-in tool names must fall outside the names reserved for MCP. Invalid defaults trigger the shipped policy refusal before provider selection.
+
 ## More than one local runtime in a project
 
 A project has one **own** local runtime, `models.provider.local`, and the owner may enable more beside it: `models.extra_runtimes.local`, a list of runtime names. The **enabled set** of a project is its own runtime plus that list, each once, the own runtime never in the list. `qargi provider runtimes PROJECT` prints it (`primary NAME`, then `extra NAME` for each), read-only and open to a member. A project without the list, or with an empty one, has no extra runtime and sees no change anywhere: no new word, key, line or digest, and no run prepared before an upgrade goes stale. The step-by-step use is in [Sending tasks to a second runtime](several-runtimes.md).

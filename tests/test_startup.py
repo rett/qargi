@@ -13,7 +13,7 @@ Run: python3 tests/test_startup.py
      python3 tests/test_startup.py --dump BIN     the goldens as BIN (a bin/qargi) prints them, as JSON: regenerate the fixture
                                                   with the repository's own, or compare two checkouts"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, re, shutil, stat, subprocess, sys, tempfile, time, unittest
+import copy, json, os, re, shutil, stat, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -472,6 +472,34 @@ class Guard(unittest.TestCase):
                             r = invoke(call("true"), *args)
                             self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", expected))
             os.replace(original, path)
+
+    def test_unusable_default_mcp_refuses_before_provider_selection(self):
+        path = os.path.join(self.tool.lib, "providers", "claude-code.json")
+        with open(path) as f:
+            original = json.load(f)
+        expected = "qargi guard: cannot read the shipped member policy, refusing every call.\n"
+        unlinked = call("", "mcp__unlinked__lookup")
+        member = ("--project", "alpha", "--roles", "build")
+        for args in ((), ("--provider", "claude-code")):
+            for invoke in (self.tool.guard, self.tool.script):
+                r = invoke(unlinked, *member, *args)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r)
+                self.assertIn("not a tool of a tool pack linked", r.stderr)
+        for change in ({"permission_rule": None}, {"permission_rule": "mcp__{server}"},
+                       {"permission_rule": "mcp__{tool}"}, {"permission_rule": "mcp__{other}__{server}__{tool}"},
+                       {"name_key": "unknown"}, {"name_key": ["nonword-underscore", 1]}, "overlap"):
+            doc = copy.deepcopy(original)
+            if change == "overlap":
+                doc["barrier"]["hook"]["tool_names"]["read"].append("mcp__unlinked__lookup")
+            else:
+                doc["resources"]["mcp"].update(change)
+            with open(path, "w") as f:
+                json.dump(doc, f)
+            for args in ((), ("--provider", "claude-code")):
+                for invoke in (self.tool.guard, self.tool.script):
+                    with self.subTest(change=change, args=args, entry=invoke.__name__):
+                        r = invoke(unlinked, *member, *args)
+                        self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", expected))
 
     def test_the_arguments_after_the_guard_reach_it(self):
         """sys.argv of the module is what the script had (the lib directory the dispatcher passes is taken off): a read-only member may not write."""
