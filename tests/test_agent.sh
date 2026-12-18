@@ -380,6 +380,10 @@ $DA agent add builder --project pbase --roles build,test >/dev/null 2>&1
 out=$($DA agent for build 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'qargi agent add worker --project pbase' <<<"$out"; } && ok "for: a member of another name serves nobody, and the hint names the base to add" || no "builder served: rc=$rc $out"
 $DA agent add worker --project pbase --roles build,write,test >/dev/null 2>&1
+out=$($DA agent for tw --json 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'include tw in --roles' <<<"$out"; } && ok "a write profile cannot grant tw" || no "unregistered tw: $rc $out"
+$DA agent remove worker --project pbase >/dev/null 2>&1 || no "remove worker"
+$DA agent add worker --project pbase --roles build,write,test,tw >/dev/null 2>&1 || no "register tw"
 [ "$($DA agent for build)" = "worker sonnet high build$STRONG" ] && [ "$($DA agent for test)" = "worker sonnet low test$STRONG" ] && [ "$($DA agent for write)" = "worker sonnet medium write$STRONG" ] && ok "for: one line, MEMBER MODEL EFFORT PROFILE, from the base member" || no "worker: $($DA agent for build)"
 jq -e . <<<"$($DA agent for build --json)" >/dev/null && $DA agent for build --json | jq -e '.member == "worker" and (has("legacy") | not) and (has("member_scope") | not) and .role == "build" and .class == "write" and .profile == "build" and .profile_source == "shipped" and .base == "worker"
   and .tier == "balanced" and .model == "sonnet" and .model_id == "claude-sonnet-5-5" and .effort == "high" and .opt_in == false and (.purpose | length > 0)' >/dev/null && ok "for --json: the whole answer" || no "json: $($DA agent for build --json)"
@@ -393,6 +397,10 @@ $DA agent remove judge >/dev/null 2>&1
 $DA agent for review >/dev/null 2>&1 && no "mixed member returned for review: $($DA agent for review)" || ok "a mixed member is write class and never serves review"
 $DA agent for build --json | jq -e '.member == "worker"' >/dev/null && ok "a mixed member still serves its write abilities" || no "mix build"
 $DA agent add reviewer --project pbase --roles review >/dev/null 2>&1
+out=$($DA agent for ro --profile auditor 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'include ro in --roles' <<<"$out"; } && ok "an explicit profile cannot grant ro" || no "unregistered ro: $rc $out"
+$DA agent remove reviewer --project pbase >/dev/null 2>&1 || no "remove reviewer"
+$DA agent add reviewer --project pbase --roles review,ro >/dev/null 2>&1 || no "register ro"
 [ "$($DA agent for ro)" = "reviewer opus high review$STRONG" ] && $DA agent for ro --json | jq -e '.profile_source == "class-fallback" and .profile == "review"' >/dev/null && ok "a custom read-only role uses the review row" || no "custom ro"
 [ "$($DA agent for review)" = "reviewer opus high review$STRONG" ] && [ "$($DA agent for review --profile auditor)" = "reviewer haiku low auditor$STRONG" ] && ok "for --profile auditor: the reviewer at haiku low" || no "auditor: $($DA agent for review --profile auditor)"
 [ "$($DA agent for review --profile advisor)" = "reviewer opus high advisor$STRONG" ] && $DA agent for review --profile researcher --json | jq -e '.model == "fable" and .opt_in == true and .effort == "high"' >/dev/null && ok "advisor and researcher" || no "advisor/researcher"
@@ -406,7 +414,7 @@ $DA agent for build --profile 'Bad Name' >/dev/null 2>&1 && no "a bad profile na
 # a member named like the base but of the wrong class is not the base member
 jq '.projects.pbase.reviewer.roles = ["build","review"]' "$T/c/agents.json" > "$T/a.json" && mv "$T/a.json" "$T/c/agents.json"
 $DA agent for review >/dev/null 2>&1 && no "a mixed reviewer served review" || ok "a member named reviewer that can write is not used for review"
-jq '.projects.pbase.reviewer.roles = ["review"]' "$T/c/agents.json" > "$T/a.json" && mv "$T/a.json" "$T/c/agents.json"
+jq '.projects.pbase.reviewer.roles = ["review","ro"]' "$T/c/agents.json" > "$T/a.json" && mv "$T/a.json" "$T/c/agents.json"
 
 # a project's profiles
 jq -n --arg p "$T/repo" '{schema:1,project:"alpha",repo:{url:"https://github.com/example/alpha",path:$p,long_lived:["main"]},

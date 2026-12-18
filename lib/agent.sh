@@ -706,9 +706,9 @@ RESOLVEJQ="$RESOLVE_HEAD"'
   def mclass: if ((.roles // []) | length) > 0 and all((.roles // [])[]; $rc[.] == "read-only") then "read-only" else "write" end;
   (if $proj == "" then [] else (($m[0].projects // {})[$proj] // {}) | to_entries | sort_by(.value.seq // 0) end) as $E
   | refusal // (
-      # only the base the profile names serves, and only when it belongs to the project and is of the right class
-      ([$E[] | select(.key == $p.base and (.value | (any((.roles // [])[]; $rc[.] == $rclass)) and mclass == $p.class))][0]) as $sel
-      | if $sel == null then {code: 1, err: "no member of project \($proj) serves the \($role) role: the \($p.base) base is not registered for it (qargi agent add \($p.base) --project \($proj))"}
+      # Class fallback selects a profile. The registered member must still serve this role.
+      ([$E[] | select(.key == $p.base and (.value | any((.roles // [])[]; . == $role and $rc[.] == $rclass) and mclass == $p.class))][0]) as $sel
+      | if $sel == null then {code: 1, err: "no member of project \($proj) serves the \($role) role: the \($p.base) base is not registered for it (include \($role) in --roles when registering with qargi agent add \($p.base) --project \($proj))"}
         else {code: 0, out: {role: $role, class: $rclass, profile: $pn,
           profile_source: (if $want == null then "class-fallback" elif $p.source == "project" then "project" else "shipped" end),
           base: $p.base, member: $sel.key,
