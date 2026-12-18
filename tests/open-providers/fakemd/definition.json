@@ -56,7 +56,13 @@
         {"from": "model", "to": "model", "refuse_if_missing": true},
         {"from": "effort", "to": "effort", "resolve": "effort"},
         {"from": "tools", "to": "tools", "tool_map": {"shell": "run_shell", "read": "open_file", "edit": "patch_file", "write": "create_file", "search_text": "grep_tree"}, "transform": [{"join": ", "}], "guarantee_for": ["read-only"]},
-        {"to": "hooks", "refuse_if_missing": true, "value": {"before_tool": "{barrier.guard_command}"}}
+        {"to": "hooks", "refuse_if_missing": true, "value": {
+          "before_tool": "{barrier.guard_command}",
+          "PreToolUse": [{
+            "matcher": "run_shell|open_file|patch_file|create_file|grep_tree",
+            "hooks": [{"type": "command", "command": "{barrier.guard_command}", "onFailure": "block"}]
+          }]
+        }}
       ]
     }
   },

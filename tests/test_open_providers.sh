@@ -28,28 +28,23 @@ LIB=$T/c/packs/providers
 cd "$T" || exit 1
 
 toml() { python3 -I -c 'import tomllib,sys,json; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))' "$1" 2>&1; }
-mdfm() { # front matter of a markdown member as JSON: top-level keys, one level of nesting, the body
+mdfm() { # Parse the nested hook groups independently of the renderer.
   python3 -I - "$1" <<'PY' 2>&1
-import json, sys
+import json, sys, yaml
 lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
 assert lines[0] == "---", "no front matter"
 end = lines.index("---", 1)
-doc, cur = {}, None
-for ln in lines[1:end]:
-    if ln.startswith("  "):
-        k, _, v = ln.strip().partition(": ")
-        doc[cur][k] = v
-    else:
-        k, _, v = ln.partition(":")
-        v = v.strip()
-        if v == "":
-            cur = k
-            doc[k] = {}
-        else:
-            doc[k] = json.loads(v) if v.startswith('"') else v
+doc = yaml.safe_load("\n".join(lines[1:end]))
 doc["body"] = "\n".join(lines[end + 1:]).strip("\n")
 print(json.dumps(doc))
 PY
+}
+mdhooks() {
+  jq -e --arg command "qargi __guard --provider fakemd --project $1 --roles $2" '
+    .hooks.before_tool == $command and .hooks.PreToolUse == [{
+      matcher: "run_shell|open_file|patch_file|create_file|grep_tree",
+      hooks: [{type: "command", command: $command, onFailure: "block"}]
+    }]' >/dev/null
 }
 imp() { # DIR [more args]: import a pack through its plan, a token and an approval
   local d=$1 t; shift
@@ -149,7 +144,8 @@ flow() {   # (the 6th argument is the name of the member made: member names are 
       ;;
     .md)
       d=$(mdfm "$f")
-      jq -e '.name == "'"$mem"'" and .model == "md-large" and (has("effort") | not) and .tools == "run_shell, open_file, patch_file, create_file, grep_tree" and (.description | startswith("A qargi member")) and (.body | startswith("You are a qargi member")) and .hooks.before_tool == "qargi __guard --provider fakemd --project '"$p"' --roles build,test"' <<<"$d" >/dev/null \
+      jq -e '.name == "'"$mem"'" and .model == "md-large" and (has("effort") | not) and .tools == "run_shell, open_file, patch_file, create_file, grep_tree" and (.description | startswith("A qargi member")) and (.body | startswith("You are a qargi member"))' <<<"$d" >/dev/null \
+        && mdhooks "$p" build,test <<<"$d" \
         && ok "$rt: the file parses as markdown with front matter; the balanced tier is the model, effort is dropped (no control), tools are renamed, the hook is the guard" || no "$rt md fields: $d"
       ;;
   esac
@@ -206,9 +202,24 @@ flow fakemd fakemd-render .fakemd/skills .fakemd/agents .md forge-md
 # --- dispatch of fakecli: the command line is made from the data ----------------------------------------------------------------------
 echo "# fakecli dispatch"
 P=pfakecli; REPO=$T/r-fakecli
-prep() { eval "$("$DA" local prepare --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"} | sed '/^$/,$d' | sed 's/^/export /')"; printf 'TASK: change the thing\nDONE: it is changed\n' > "$RUN/task.md"; }
+prep() {
+  local prepared key value run=''
+  RUN='' CLONE='' MODEL='' EFFORT=''
+  prepared=$("$DA" local prepare --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"}) || return $?
+  while IFS='=' read -r key value && [ -n "$key" ]; do
+    case $key in
+      RUN) run=$value;;
+      CLONE) CLONE=$value;;
+      MODEL) MODEL=$value;;
+      EFFORT) EFFORT=$value;;
+    esac
+  done <<<"$prepared"
+  [ -n "$run" ] && [ "$CLONE" = "$run/clone" ] && [ -d "$CLONE" ] || return 1
+  printf 'TASK: change the thing\nDONE: it is changed\n' > "$run/task.md" || return 1
+  RUN=$run
+}
 argv() { sed -n 's/^ARGV=//p'; }
-prep "$REPO" w1
+prep "$REPO" w1 || { no "fakecli prepare w1 failed"; exit 1; }
 [ "$EFFORT" = high ] && [ "$MODEL" = fc-main ] && ok "fakecli: implicit build preparation requests high effort and fc-main, independently of rendered medium effort" || no "fakecli implicit request: model=$MODEL effort=$EFFORT"
 out=$("$DA" local run "$RUN" --dry-run 2>&1); rc=$?
 want=$(jq -nc --arg c "$CLONE" '["fakecli-bin","run","--model","fc-main","--effort","h","--cd",$c]')
@@ -234,7 +245,7 @@ for cap in per_dispatch_model_override per_dispatch_effort_override; do
 done
 out=$("$DA" local run "$RUN" --dry-run --model fast --effort low 2>&1); rc=$?
 { [ $rc = 2 ] && [ -z "$(argv <<<"$out")" ] && grep -q 'prepared command request runtime/mode/catalog/profile/policy drift' <<<"$out"; } && ok "fakecli: changed capability policy still requires reprepare, even with explicit overrides" || no "fakecli policy drift: rc=$rc $out"
-prep "$REPO" w2
+prep "$REPO" w2 || { no "fakecli prepare w2 failed"; exit 1; }
 out=$("$DA" local run "$RUN" --dry-run --model fast --effort high 2>&1); rc=$?
 want=$(jq -nc --arg c "$CLONE" '["fakecli-bin","run","--model","fc-mini","--effort","h","--cd",$c]')
 { [ $rc = 0 ] && [ "$(argv <<<"$out")" = "$want" ]; } && ok "fakecli: supported --model fast selects fc-mini and --effort high becomes h" || no "fakecli tier argv: rc=$rc $out"
@@ -252,7 +263,7 @@ out=$("$DA" provider accept "${ACC[@]}" 2>&1); tok=$(tokp <<<"$out")
 { [ -n "$tok" ] && ! jq -e '.models.accept_no_barrier' "$T/c/projects/$P.json" >/dev/null 2>&1; } && ok "fakecli: provider accept plans first and records nothing" || no "fakecli accept plan: $out"
 "$DA" provider accept "${ACC[@]}" --plan "$tok" --approved "my call" >/dev/null 2>&1
 jq -e '.models.accept_no_barrier.local.reason == "the fixture runtime has no barrier"' "$T/c/projects/$P.json" >/dev/null && ok "fakecli: applied, the acceptance is in the project's answers" || no "fakecli accept record"
-prep "$REPO" r1 review
+prep "$REPO" r1 review || { no "fakecli prepare r1 failed"; exit 1; }
 out=$("$DA" local run "$RUN" --dry-run 2>&1); rc=$?
 want=$(jq -nc --arg c "$CLONE" '["fakecli-bin","run","--model","fc-main","--effort","h","--cd",$c,"--sandbox","read-only"]')
 { [ $rc = 0 ] && [ "$(argv <<<"$out")" = "$want" ] && grep -q '^CLASS=read-only' <<<"$out"; } && ok "fakecli: after the acceptance the read-only run adds the class arguments (--sandbox read-only)" || no "fakecli ro argv: rc=$rc [$(argv <<<"$out")] want [$want]"
@@ -262,14 +273,15 @@ out=$("$DA" agent add judge --roles review --project "$P" 2>&1); rc=$?
 # --- dispatch of fakemd: in the lead's session, and the hook that holds a read-only member ---------------------------------------------
 echo "# fakemd dispatch and barrier"
 P=pfakemd; REPO=$T/r-fakemd
-prep "$REPO" m1
+prep "$REPO" m1 || { no "fakemd prepare m1 failed"; exit 1; }
 out=$("$DA" local run "$RUN" --dry-run 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q "dispatches in the lead's own session" <<<"$out" && grep -q "dispatch the member with the Agent tool" <<<"$out"; } && ok "fakemd: local run refuses a runtime that works in the session, and says to use the Agent tool" || no "fakemd local run: rc=$rc $out"
 "$DA" agent add worker --roles build,test --project "$P" >/dev/null 2>&1
-"$DA" agent for build --project "$P" --json | jq -e '.member == "worker" and .model_id == "md-large" and .model == "large"' >/dev/null && ok "fakemd: agent for names the member and its model for the session to dispatch" || no "fakemd agent for: $("$DA" agent for build --project "$P" --json 2>&1)"
+out=$("$DA" agent for build --project "$P" --json); rc=$?
+{ [ "$rc" = 0 ] && jq -e '.member == "worker" and .model_id == "md-large" and .model == "large" and .sandbox == "strong"' <<<"$out" >/dev/null; } && ok "fakemd: agent for names the member and its model with a strong sandbox" || no "fakemd agent for: rc=$rc $out"
 out=$("$DA" agent add judge-md --roles review --project "$P" 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$("$DA" provider effective fakemd local read_only_barrier)" = yes ]; } && ok "fakemd: its hook barrier was verified by check, so a read-only member needs no acceptance" || no "fakemd review: rc=$rc $out"
-jq -e '.hooks.before_tool == "qargi __guard --provider fakemd --project '"$P"' --roles review --class read-only"' <<<"$(mdfm "$T/s/render/$P/fakemd.agents/judge-md.md")" >/dev/null && ok "fakemd: and its hook line carries the class" || no "fakemd hook line: $(cat "$T/s/render/$P/fakemd.agents/judge-md.md")"
+mdhooks "$P" "review --class read-only" <<<"$(mdfm "$T/s/render/$P/fakemd.agents/judge-md.md")" && ok "fakemd: both hooks carry the read-only class" || no "fakemd hook lines: $(cat "$T/s/render/$P/fakemd.agents/judge-md.md")"
 out=$("$DA" provider check fakemd 2>&1)
 grep -q "^ok   barrier-hook: [0-9]* corpus calls" <<<"$out" && ok "fakemd: check ran the shipped barrier corpus through __guard --provider fakemd" || no "fakemd barrier-hook: $out"
 
@@ -298,6 +310,21 @@ pass read-only create_file target "$GR/out/report.md" && ok "fakemd guard: but t
 pass read-only open_file target "$GR/clone/src/a.go" && ok "fakemd guard: and reading is allowed" || no "guard ro read"
 printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$GR/clone" | (cd "$GR/clone" && env HOME="$T/ghome" "$DA" __guard --provider fakemd) | grep -q . \
   && no "guard read another runtime's payload" || ok "fakemd guard: another runtime's payload shape means nothing to it (the definition's pointers are the only ones read)"
+
+# Leave just the alternate attachment. The guard protocol still works, but before_tool alone cannot hold a strong sandbox.
+mddef=$LIB/fakemd/definition.json
+jq 'del(.renderers.agent.fields[] | select(.to == "hooks") | .value.PreToolUse)' "$mddef" > "$T/d.json" \
+  && cp "$T/d.json" "$mddef" && seal fakemd && "$DA" provider check fakemd >/dev/null \
+  && "$DA" agent refresh worker >/dev/null && [ "$("$DA" provider effective fakemd local read_only_barrier)" = yes ] \
+  && jq -e --arg cmd "qargi __guard --provider fakemd --project $P --roles build,test" '.hooks == {before_tool: $cmd}' \
+    <<<"$(mdfm "$T/s/render/$P/fakemd.agents/worker.md")" >/dev/null \
+  && ok "fakemd: before_tool alone still renders and the hook protocol verifies" || no "fakemd before_tool alone"
+out=$("$DA" agent for build --project "$P" --json 2>"$T/agent.err"); rc=$?
+{ [ "$rc" = 1 ] && [ -z "$out" ] && grep -Fq 'refused [member-sandbox-off] agent for' "$T/agent.err"; } \
+  && ok "fakemd: before_tool alone cannot qualify for agent for" || no "fakemd agent for before_tool: rc=$rc $out $(cat "$T/agent.err")"
+prep "$REPO" m2 2>"$T/prep.err"; rc=$?
+{ [ "$rc" = 1 ] && [ -z "$RUN" ] && grep -Fq 'refused [member-sandbox-off] local prepare' "$T/prep.err"; } \
+  && ok "fakemd: before_tool alone refuses prepare and clears the previous run" || no "fakemd prepare before_tool: rc=$rc RUN=$RUN $(cat "$T/prep.err")"
 
 # --- an extension that gives fakecli a read-only barrier; a second one conflicts; it counts only when verified -----------------------------
 echo "# extensions"
