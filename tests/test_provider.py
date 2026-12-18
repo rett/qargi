@@ -3,7 +3,7 @@
 """Provider definitions: lib/provider.py (definition, validate2, cap, effective, require_barrier, layout, the verbs) against
 lib/providers/schema-2.json. The shipped claude-code, claude-platform and the claude catalog are the real examples; every changed
 definition is a copy in a temporary directory, never the user's data.
-Run: python3 tests/test_provider.py (all), or select Cases or ExceptCases for one suite step."""
+Run: python3 tests/test_provider.py (all), Cases (CasesPackHook, CasesShippedHook and CasesSealedAdapter together) or ExceptCases."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
@@ -6039,6 +6039,41 @@ class Review(unittest.TestCase):
     def test_a_control_character_in_a_run_home_name_is_shown_escaped(self):
         rv, got = self.home_lines({"dispatch": {"home": {"env": "F\x1b[2K", "dir": ".f‮", "link": [{"from": "~/.f/a\x07", "to": "a"}]}}})
         self.assertEqual(got, ["run home (dispatch.home): F\\x1b[2K is RUN/home/.f\\u202e; files of your home linked into it for each run: ~/.f/a\\x07 as a"])
+
+
+# Each step gets one real guard corpus run, one adapter harness and five local
+# provider checks (each can run the escape corpus). The bad and spy adapters
+# answer directly, so only the sealed pack's working adapter invokes the guard.
+_PACK_HOOK = {
+    Cases.test_a_hook_barrier_is_judged_through_the_guard_in_the_hooks_own_protocol,
+    Cases.test_hook_data_that_can_never_refuse_fails_the_check,
+    Cases.test_a_guard_that_lets_a_call_through_fails_the_corpus,
+    Cases.test_an_adapter_that_fails_the_harness_fails_the_check_and_verifies_nothing,
+}
+_SHIPPED_HOOK = {
+    Cases.test_the_shipped_claude_code_hook_data_passes_its_own_corpus,
+    Cases.test_the_harness_runs_the_adapter_with_a_scrubbed_environment_not_the_callers,
+    Cases.test_the_link_case_covers_the_three_modes,
+    Cases.test_without_a_conformance_stub_the_adapter_is_not_run,
+}
+
+
+def _cases(include):
+    return unittest.TestSuite(Cases(name) for name in unittest.defaultTestLoader.getTestCaseNames(Cases)
+                              if include(getattr(Cases, name)))
+
+
+def CasesPackHook():
+    return _cases(lambda method: method in _PACK_HOOK)
+
+
+def CasesShippedHook():
+    return _cases(lambda method: method in _SHIPPED_HOOK)
+
+
+def CasesSealedAdapter():
+    """The working adapter, renderers and any new Cases methods."""
+    return _cases(lambda method: method not in _PACK_HOOK and method not in _SHIPPED_HOOK)
 
 
 def ExceptCases():
