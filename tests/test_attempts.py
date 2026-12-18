@@ -1349,6 +1349,29 @@ if sys.argv[3] == 'member':
         self.assertEqual(registry.read_bytes(), before)
 
 
+    def test_requestless_command_and_in_session_dispatch_are_disjoint(self):
+        (self.run / "clone").mkdir()
+        for name in ("refs.before", "task.md", "ability", "profile", "contract/core.md", "contract/write.md"):
+            self.write(self.run / name, b"build\n")
+        self.write(self.root / "conf/projects/demo.json", b"{}")
+        with self.locked():
+            tmp = self.store.make_tmp()
+            self.store.init(b"refs\n", epoch=10, base="main", base_sha="a" * 40, tmp=tmp)
+        original = self.record.read_bytes()
+        command = dict(definition=dict(dispatch=dict(mode="command", argv=["fake"])))
+        self.enterContext(mock.patch.object(R.P, "compose", return_value=command))
+        self.enterContext(mock.patch.object(R, "models_values", return_value=("balanced", None, [])))
+        find = self.enterContext(mock.patch.object(R, "find_command", return_value=("fake", "fixture", [], None)))
+        args = (str(self.run), "demo", "fake", "write", None, None, None, None, False)
+        self.register(tmpdir=tmp["path"], in_session_runtime="claude-code")
+        for dry in (True, False):
+            with self.assertRaisesRegex(R.Stop, "prepared for in-session"):
+                R.build(*args, dry=dry)
+        find.assert_not_called()
+        self.register(tmpdir=tmp["path"])
+        self.assertEqual(R.build(*args)["model"], "balanced")
+        self.assertEqual(self.record.read_bytes(), original)
+
     def test_schema_one_without_request_stays_unchanged_and_extended_request_survives_retry(self):
         with self.locked():
             original = self.prepare()

@@ -3139,9 +3139,9 @@ def run_dir_refusal(full):
     return None
 
 
-def registered_tmps():
-    """(run, tmpdir) for every line of the lead's registry that names an absolute temporary directory for a run, both as real paths."""
-    for st in state_dirs():
+def registry_rows():
+    """Yield the resolved run and its record in registry order, latest last."""
+    for st in sorted(state_dirs()):
         try:
             with open(os.path.join(st, REGISTRY), encoding="utf-8", errors="replace") as f:
                 for n, line in enumerate(f):
@@ -3151,10 +3151,21 @@ def registered_tmps():
                         e = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(e, dict) and isinstance(e.get("run"), str) and isinstance(e.get("tmpdir"), str) and os.path.isabs(e["tmpdir"]):
-                        yield os.path.realpath(e["run"]), os.path.realpath(e["tmpdir"])
+                    if isinstance(e, dict) and isinstance(e.get("run"), str):
+                        yield os.path.realpath(e["run"]), e
         except OSError:
             pass
+
+
+def registered_tmp(row):
+    tmp = row.get("tmpdir")
+    return os.path.realpath(tmp) if isinstance(tmp, str) and os.path.isabs(tmp) else None
+
+
+def registered_tmps():
+    for run, row in registry_rows():
+        if tmp := registered_tmp(row):
+            yield run, tmp
 
 
 @functools.cache                                     # the files do not change while one command is judged
@@ -9497,20 +9508,9 @@ def registered_run(run):
     """The line of the lead's registry for the run directory (the last one that names it), or None: what the lead recorded when it prepared the run, the
     project and the role among it. The run's own files are not read for them: a member can write in the run directory."""
     real, found = os.path.realpath(run), None
-    for st in sorted(state_dirs()):
-        try:
-            with open(os.path.join(st, REGISTRY), encoding="utf-8", errors="replace") as f:
-                for n, line in enumerate(f):
-                    if not n % 256:
-                        tick()
-                    try:
-                        e = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(e, dict) and isinstance(e.get("run"), str) and os.path.realpath(e["run"]) == real:
-                        found = e
-        except OSError:
-            pass
+    for path, row in registry_rows():
+        if path == real:
+            found = row
     return found
 
 
@@ -9670,6 +9670,13 @@ def box_registry_row(run):
     return found if found and found.get("run") == run else None
 
 
+def wrong_runtime(row):
+    """A missing command request alone cannot identify an in-session run."""
+    runtime = _RUNTIME[0]
+    return (not runtime or "command_request" in row or row.get("in_session_runtime") != runtime
+            or row.get("runtime", runtime) != runtime)
+
+
 def box_run_refusal(run, row, need):
     """The reason the member may not work in the run (its registry line row), or None: the run must be open, of the project the sandbox is read from, of one
     of the member's roles, not of the write class for a read-only member, and the run the call is made in when there is one."""
@@ -9677,6 +9684,8 @@ def box_run_refusal(run, row, need):
         return "the lead's registry names no run %s (write the run directory as your task block gives it)" % run
     if row.get("closed") or row.get("cleaned"):
         return "the run %s is closed or cleaned" % run
+    if wrong_runtime(row):
+        return "the run %s is not for this in-session runtime" % run
     project = row.get("project")
     if not (isinstance(project, str) and MEMBER_PROJECT.match(project)):
         return "the lead's registry names no project for the run %s" % run
@@ -9733,21 +9742,45 @@ def file_refusal(call, need):
         full = resolve(call.cwd, call.path)
     elif call.kind == "search":
         full = os.path.realpath(call.cwd)
+    elif not need.required:
+        return None
     else:
         return with_code("member-box-path", "qargi guard: the call of %s names no path, and the member sandbox holds the members of project %s, so it is not available "
                                             "to an agent." % (call.name, need.project))
     write = call.kind == "write"
-    run = need.run or run_dir(full if os.path.isdir(full) else os.path.dirname(full)) or tmp_run(full)
+    enclosing = run_dir(full if os.path.isdir(full) else os.path.dirname(full))
+    # A TMP can lie inside another run or TMP. Keep the caller's view, but
+    # check every target's runtime even when visibility checks are waived.
+    run = need.run or enclosing
+    targets = {enclosing: None} if enclosing else {}
+    for path, row in registry_rows():
+        tmp = registered_tmp(row)
+        contains = tmp and inside(full, tmp)
+        # Descendants can deny a search but cannot supply its caller. Keep
+        # the last record for each match without rescanning per descendant.
+        below = call.kind == "search" and (inside(path, full) or (tmp and inside(tmp, full)))
+        if contains and not run and is_run(path):
+            run = path
+        if path in targets or ((contains or below or inside(full, path)) and run_like(path)):
+            targets[path] = row
+    for target, row in targets.items():
+        if need.required and target == run:
+            continue  # box_run_refusal checks this run below
+        if (need.project or row) and wrong_runtime(row or {}):
+            return with_code("member-box-run", "qargi guard: the target run is not for this in-session runtime.")
+    if not need.required:
+        return None
     held = "the member sandbox holds the members of project %s, so %s reaches only what the box of the member's run shows" % (need.project, call.name)
     if not run:
         return with_code("member-box-path", "qargi guard: %s lies in no run of the lead's registry and this call is made in none, and %s; name a path in the clone, "
                                             "OUT or TMP of your run, or read it with a shell command in the envelope." % (call.path or full, held))
-    why = box_run_refusal(run, registered_run(run) or {}, need)
+    row = registered_run(run) or {}
+    why = box_run_refusal(run, row, need)
     if why:
         return with_code("member-box-run", "qargi guard: %s, and %s." % (why, held))
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import member_sandbox
-    if not member_sandbox.visible(full, registered_run(run), write=write, search=call.kind == "search"):
+    if not member_sandbox.visible(full, row, write=write, search=call.kind == "search"):
         return with_code("member-box-path", "qargi guard: the box of the run %s does not %s %s (resolved: %s), and %s; %s the clone, OUT or TMP of your run."
                          % (run, "let a member write" if write else "show", call.path or full, full, held, "write in" if write else "read"))
     return None
@@ -9759,11 +9792,16 @@ def screen(call):
         return judge(call)
     clear_caches()
     try:
+        mark = os.environ.get(MEMBER_MARK)
+        if mark is not None and (not mark or not is_run(os.path.realpath(mark))):
+            return with_code("member-box-run", "qargi guard: the member mark does not name a run.")
         need = sandbox_need(call)
+        if need.run and (need.project or need.row) and wrong_runtime(need.row):
+            return with_code("member-box-run", "qargi guard: the current run is not for this in-session runtime.")
         if call.kind == "shell":
             why, body = enveloped(call, need)
         else:
-            why, body = (file_refusal(call, need) if need.required else None), None
+            why, body = file_refusal(call, need), None
     except SandboxUnread as e:
         return "qargi guard: %s." % e
     finally:

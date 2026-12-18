@@ -428,13 +428,17 @@ print(json.dumps([ok, why, not ok and sandbox.gate.probe_namespaces()[0]]))
         self.git(self.clone, "commit", "-qm", "member", "--allow-empty")
         self.before = self.refs()
 
+        # The corpus exercises the shipped per-call runtime even when the
+        # provider under test uses command dispatch.
+        runtime = member_policy.shipped().default["provider"]
         other = self.root / "other"
         sibling = self.run.parent / "qargi.ghijkl"
         for name, path in (("p", self.repo), ("q", other)):
-            (self.conf / "projects" / (name + ".json")).write_text(json.dumps({"repo": {"path": str(path)}}))
+            (self.conf / "projects" / (name + ".json")).write_text(json.dumps({"repo": {"path": str(path)}, "models": {"provider": {"local": runtime}}}))
         with (self.state / "local-runs.jsonl").open("w") as registry:
             for run in (self.run, sibling):
-                row = {"run": str(run), "tmpdir": str(run / "tmp"), "project": "p", "class": "write", "repo": str(self.repo)}
+                row = {"run": str(run), "tmpdir": str(run / "tmp"), "project": "p", "class": "write", "repo": str(self.repo),
+                       "in_session_runtime": runtime}
                 print(json.dumps(row), file=registry)
 
         outside = self.run / "outside"

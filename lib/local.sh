@@ -1850,7 +1850,9 @@ WRAP
       die "cannot initialize prepared authority"
     fi
     jq -nc --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg rt "$RTREC" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
+      --arg mode "$CMODE" --arg selected "$R" \
       '{lifecycle:1, run:$r, slug:$s, ability:$a, profile:$p, base:$b, started:$t, lead:(if $l == "" then null else $l end), tmpdir:$d, class:$cl, project:$pj, answers:$ans}
+       + (if $mode == "in-session" then {in_session_runtime:$selected} else {} end)
        + (if $actor == "" then {} else {actor:$actor, feature:$afeat} end)
        + (if $med == "" then {} else {medium:$med, medium_content:$medh} end)
        + (if $request == null then {} else {command_request:1} end)

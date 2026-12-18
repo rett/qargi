@@ -244,6 +244,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local run` now reports only the count of discarded plain launcher arguments in dry runs, actual runs and notes. This supersedes the launcher output described above. To avoid exposing sensitive values, `RUN/dispatch.json` replaces `client.chain[].words` with `discarded_arg_count` and retains each launcher's path and whole-file SHA-256.
 - In-session members qualify for a strong sandbox and its effective read confinement only when the runtime has a usable hook protocol and its agent renderer attaches a blocking guard to every shell tool.
 - A strong in-session sandbox now also requires blocking hooks for every declared host file tool and the runtime's MCP namespace. Each mapped shell or file tool must reach the guard under the correct kind.
+- `qargi local prepare` records `in_session_runtime` for in-session runs. A provider change can no longer launch these runs as commands.
+- The guard and `qargi __box` require an in-session registration for per-call access and honor `QARGI_MEMBER_RUN`. The guard checks the hook runtime for shell and file calls. Prepare a fresh run if the registration lacks the runtime.
+- The guard checks overlapping TMPs and refuses searches above a command run or its external TMP, including searches by writers with a sandbox exception.
 
 ## [0.3.23] - 2026-12-10
 

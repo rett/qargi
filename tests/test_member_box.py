@@ -20,6 +20,10 @@ QARGI = Path(__file__).resolve().parents[1] / "bin/qargi"
 
 
 class Box(fixtures.Scratch):
+    def setUp(self):
+        super().setUp()
+        self.register(in_session_runtime="claude-code")
+
     def call(self, script=b"echo unboxed", run=None):
         return subprocess.run([QARGI, "__box", run or self.run_dir], cwd=self.clone, input=script,
                               capture_output=True, timeout=20)
@@ -43,6 +47,22 @@ class Dispatch(Box):
         self.assertEqual(result.stdout, b"")
         self.assertRegex(result.stderr.decode(), r"\Aqargi box: .*" + reason + r".*\n\Z")
         self.assertEqual(self.capture.exists(), launched)
+
+    def test_command_dispatch_and_other_run_never_launch(self):
+        os.environ["QARGI_MEMBER_RUN"] = str(self.sibling)
+        self.refused("QARGI_MEMBER_RUN")
+        os.environ["QARGI_MEMBER_RUN"] = str(self.run_dir)
+        for value in (1, None):
+            self.register(command_request=value)
+            self.refused("command runtime")
+
+    def test_requestless_or_inconsistent_identity_never_launches(self):
+        del self.row["in_session_runtime"]
+        self.register(lifecycle=1, runtime="claude-code")
+        self.refused("in-session runtime")
+        for runtime in (None, "", True, " ", "other"):
+            self.register(in_session_runtime=runtime)
+            self.refused("in-session runtime")
 
     def test_registry(self):
         self.refused("unknown run", run=self.root)

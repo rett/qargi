@@ -1825,6 +1825,10 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
              "(qargi agent for ROLE --json gives the member, model and effort)" % runtime)
     if mode != "command":
         fail("the runtime %s dispatches by mode '%s'; qargi local run starts mode 'command' only" % (runtime, mode), 3)
+    # A single-runtime project can change providers after prepare. Keep
+    # requestless command runs usable without reassigning a session.
+    if row and "in_session_runtime" in row:
+        fail("run prepared for in-session dispatch; re-prepare for command dispatch")
     argv_t = disp.get("argv")
     check_items(argv_t, "dispatch.argv", runtime)
     if not argv_t:
@@ -3025,6 +3029,8 @@ def process_view(plan, row):
 def prepare_sandbox(plan, run):
     """Probe before a refresh or an attempt. A refused bind never selects the weak path."""
     row = A.Store(run).authority(active=True)
+    if "in_session_runtime" in row:
+        sandbox_off("run prepared for in-session dispatch")
     if (row.get("run"), row.get("project"), row.get("class"), row.get("tmpdir")) != (
             run, plan["project"], plan["class"], plan["env"]["TMPDIR"]):
         sandbox_off("the run does not match the registry")

@@ -3999,15 +3999,17 @@ class FailsClosed(HookCase):
     def test_answers_that_cannot_be_read_refuse_the_call(self):
         """The member sandbox is read from the project's answers at each call: answers the guard cannot read refuse every shell call, an envelope too."""
         w = box_world(self)
+        # Use a hook cwd outside every run even when scratch is in a member TMP.
+        cwd = "/"
         for text in ("{nope", "", "7", json.dumps({"models": {"accept_no_sandbox": {"local": {"claude-code": "yes"}}}})):
             w.answers(text=text)
             for c in ("ls", w.box(w.runs["build"], "ls")):
-                r = self.hook(list(MEMBER), {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": w.home}, w.env())
+                r = self.hook(list(MEMBER), {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": cwd}, w.env())
                 self.assertEqual((r.returncode, r.stdout), (2, ""), (text, c))
                 self.assertIn("the answers of project alpha cannot be read", r.stderr)
                 self.assertTrue(guard_shaped(r.stderr), r.stderr)
         w.answers()
-        r = self.hook(list(MEMBER), {"tool_name": "Bash", "tool_input": {"command": w.box(w.runs["build"], "ls")}, "cwd": w.home}, w.env())
+        r = self.hook(list(MEMBER), {"tool_name": "Bash", "tool_input": {"command": w.box(w.runs["build"], "ls")}, "cwd": cwd}, w.env())
         self.assertEqual(r, Verdict(0, "", ""))
 
     def test_input_the_guard_cannot_read_is_exit_2_end_to_end(self):
@@ -8886,6 +8888,9 @@ class FifthReview(HookCase):
 
     def setUp(self):
         ThirdReview.setUp(self)
+        # The scratch directory may itself be under an enclosing run's TMP.
+        is_run = self.J.m.is_run
+        self.enterContext(patch.object(self.J.m, "is_run", lambda p: p.startswith(self.t + "/") and is_run(p)))
         for d in ("home/.config/git", "home/.ssh", "home/.claude/commands", "home/.claude/hooks"):
             os.makedirs(os.path.join(self.t, d), exist_ok=True)
         for name in ("home/.gitconfig", "home/.config/git/config", "home/.claude/settings.json", "home/.claude.json", "home/.claude/CLAUDE.md", "home/.bashrc", "home/.ssh/config"):
@@ -9010,7 +9015,7 @@ class FifthReview(HookCase):
         tmp = os.path.join(self.t, "shm-tmp")
         os.makedirs(tmp)
         with open(os.path.join(self.state, "local-runs.jsonl"), "w") as f:
-            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp}) + "\n")
+            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp, "in_session_runtime": "claude-code"}) + "\n")
         runtmp = os.path.join(self.run_dir, "tmp")
         os.makedirs(runtmp)
         allowed = ["echo x > %s/report.md" % self.out, "echo x > %s/n" % tmp, "echo x > %s/n" % runtmp, "cp r %s/" % tmp, "git log > %s/l" % tmp, "echo x > /dev/null", "echo x > /dev/stderr",
@@ -9044,7 +9049,7 @@ class FifthReview(HookCase):
         away = os.path.join(self.t, "plain")                               # the working directory of the call: in no run
         cmds = ["echo x > %s/n" % tmp, "cp r %s/" % tmp, "git log > %s/l" % tmp, "mkdir %s/d" % tmp, "touch %s/n" % tmp, "sort -o %s/s f" % tmp]
         with open(reg, "w") as f:
-            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp}) + "\n")
+            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp, "in_session_runtime": "claude-code"}) + "\n")
         self.assertEqual(self.not_allowed(cmds, away, "read-only"), [])
         for tool in ("Write", "Edit"):
             self.assertEqual(self.call(tool, {"file_path": os.path.join(tmp, "n")}, away, "read-only").returncode, 0, tool)
@@ -9069,7 +9074,7 @@ class FifthReview(HookCase):
         self.assertEqual(r.returncode, 2)
         # a member of another run, called from inside it, is held to its own OUT and TMP as before
         with open(reg, "w") as f:
-            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp}) + "\n")
+            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp, "in_session_runtime": "claude-code"}) + "\n")
         other = os.path.join(self.t, "run2")
         for d in ("clone", "out"):
             os.makedirs(os.path.join(other, d))
@@ -9412,7 +9417,8 @@ class SubprocessContract(unittest.TestCase):
         """Under the member sandbox the process refuses a bare command (2 and one line on stderr), passes the envelope (0 and silence) and refuses on
         answers it cannot read."""
         w = box_world(self)
-        call = lambda c, args=MEMBER: self.verdict(list(args), {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": w.home}, w.env())
+        # The lead calls from outside any run, including one enclosing scratch.
+        call = lambda c, args=MEMBER: self.verdict(list(args), {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": "/"}, w.env())
         self.refusal(call("ls"), "bare", "this command is not the envelope")
         self.assertEqual(call(w.box(w.runs["build"], "git status")), Verdict(0, "", ""))
         self.refusal(call(w.box(w.runs["build"], "git push origin HEAD")), "body", "Agents never push")
@@ -11616,7 +11622,8 @@ def box_world(tc):
         for f, text in (("ability", role + "\n"), ("class", cls + "\n"), ("refs.before", ""), ("clone/src/a.py", "x = 1\n")):
             put_text(os.path.join(run, f), text)
         w.runs[name], w.tmps[name] = run, tmp
-        rows.append({"run": run, "slug": name, "ability": role, "class": cls, "project": project, "tmpdir": tmp, "repo": w.repo})
+        rows.append({"run": run, "slug": name, "ability": role, "class": cls, "project": project, "tmpdir": tmp, "repo": w.repo,
+                     "lifecycle": 1, "in_session_runtime": "claude-code"})
     rows.append(dict(rows[-1], closed=True))
     put_text(os.path.join(w.state, "local-runs.jsonl"), "".join(json.dumps(r) + "\n" for r in rows))
     put_text(os.path.join(w.conf, "projects", "beta.json"), json.dumps({"repo": {"path": w.repo}}))
@@ -11637,7 +11644,14 @@ def box_world(tc):
     def box(run, body, tag="QARGI_BOX", tool=None, closer=None, end="\n"):
         return "%s/bin/qargi __box %s <<'%s'\n%s\n%s%s" % (tool or w.tool, run, tag, body, tag if closer is None else closer, end)
 
-    w.answers, w.env, w.box = answers, env, box
+    def register_build(*, requestless=False, **fields):
+        row = dict(rows[0], **fields)
+        if requestless:
+            del row["in_session_runtime"]
+        with open(os.path.join(w.state, "local-runs.jsonl"), "a") as stream:
+            stream.write(json.dumps(row) + "\n")
+
+    w.answers, w.env, w.box, w.register_build = answers, env, box, register_build
     answers()
     return w
 
@@ -11681,6 +11695,23 @@ class Envelope(HookCase):
         self.assertTrue(guard_shaped(r.stderr), r.stderr)
         self.assertIn(words, r.stderr, command)
         return r
+
+    def test_dispatch_and_member_mark(self):
+        w = self.w
+        run = w.runs["build"]
+        command = w.box(run, "ls")
+        w.register_build(runtime="claude-code")
+        self.allowed(command, QARGI_MEMBER_RUN=run)
+        for mark in (w.runs["review"], w.t, ""):
+            self.refused(command, "[member-box-run]", QARGI_MEMBER_RUN=mark)
+        for fields in (dict(requestless=True), dict(requestless=True, runtime="claude-code"), dict(in_session_runtime="other"),
+                       dict(runtime="other"), dict(command_request=1), dict(command_request=None, runtime="claude-code")):
+            w.register_build(**fields)
+            self.refused(command, "in-session runtime")
+            w.answers(accept={"claude-code": ACCEPTED})
+            self.refused("ls", "in-session runtime", QARGI_MEMBER_RUN=run)
+            self.refused(command, "in-session runtime")
+            w.answers()
 
     def test_the_exact_envelope_of_the_members_run_passes(self):
         w = self.w
@@ -11832,6 +11863,84 @@ class SandboxPaths(HookCase):
             self.assertTrue(guard_starts(r.stderr), r.stderr)
             self.assertIn(words, r.stderr, (tool, inp))
 
+    def test_host_tools_require_an_in_session_run_on_this_runtime(self):
+        cases = [("Read", {"file_path": self.clone + "/src/a.py"}), ("Write", {"file_path": self.clone + "/src/b.py"}),
+                 ("Grep", {"path": self.clone, "pattern": "x"})]
+        self.w.register_build(runtime="claude-code")
+        self.allowed(cases)
+        for fields in (dict(requestless=True), dict(in_session_runtime="other"), dict(runtime="other"), dict(command_request=1)):
+            self.w.register_build(**fields)
+            for accept in (None, {"claude-code": ACCEPTED}):
+                self.w.answers(accept=accept)
+                self.refused(cases, "in-session runtime")
+                self.refused(cases, "in-session runtime", cwd=self.clone)
+
+    def test_accepted_writer_mark_does_not_hide_foreign_command_tmp(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        mark = w.runs["build"]
+        self.allowed([("Read", {"file_path": w.tmps["build"] + "/mine"})], QARGI_MEMBER_RUN=mark)
+        with open(os.path.join(w.state, "local-runs.jsonl"), "a") as stream:
+            stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=w.tmps["beta"], lifecycle=1, command_request=1)) + "\n")
+        self.refused([("Read", {"file_path": w.tmps["beta"] + "/other"})], "target run", QARGI_MEMBER_RUN=mark)
+
+    def test_strong_caller_cannot_read_a_visible_command_tmp(self):
+        self.visible_scratch_parent()
+        w = self.w
+        mark = w.runs["build"]
+        foreign = w.t + "/external/command"
+        put_text(foreign + "/file", "fixture")
+        os.symlink(foreign, self.clone + "/linked")
+        with open(w.state + "/local-runs.jsonl", "a") as stream:
+            stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=foreign, command_request=1)) + "\n")
+        self.allowed([("Read", {"file_path": w.tmps["build"] + "/mine"}),
+                      ("Read", {"file_path": foreign + "-sibling/file"})], QARGI_MEMBER_RUN=mark)
+        cases = [("Read", {"file_path": foreign + "/file"}), ("Read", {"file_path": self.clone + "/linked/file"}),
+                 ("Grep", {"path": foreign, "pattern": "fixture"})]
+        self.refused(cases, "[member-box-run]", QARGI_MEMBER_RUN=mark)
+        self.refused(cases, "[member-box-run]", cwd=self.clone)
+
+    def test_nested_command_tmp_is_checked_even_inside_a_matching_run_or_tmp(self):
+        w = self.w
+        for root in (self.clone, w.tmps["build"]):
+            foreign = root + "/command"
+            put_text(foreign + "/file", "fixture")
+            with open(w.state + "/local-runs.jsonl", "a") as stream:
+                stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=foreign, command_request=1)) + "\n")
+            for accept in (None, {"claude-code": ACCEPTED}):
+                w.answers(accept=accept)
+                cases = [("Read", {"file_path": foreign + "/file"}), ("Write", {"file_path": foreign + "/new"})]
+                self.refused(cases, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])
+                self.refused(cases, "[member-box-run]")
+                searches = [("Grep", {"path": root, "pattern": "fixture"}), ("Glob", {"path": root, "pattern": "**"})]
+                self.refused(searches, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])
+                self.refused(searches, "[member-box-run]")
+                self.allowed([("Glob", {"path": root, "pattern": "command-sibling/**"})], QARGI_MEMBER_RUN=w.runs["build"])
+
+    def test_search_above_a_registered_run_with_separate_tmp(self):
+        w = self.w
+        parent = os.path.dirname(w.runs["beta"])
+        searches = [("Grep", {"path": parent, "pattern": "x"}), ("Glob", {"pattern": parent + "/**"})]
+        # Descendants never identify the caller.
+        self.refused(searches, "[member-box-path]")
+        with open(w.state + "/local-runs.jsonl", "a") as stream:
+            stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=w.tmps["beta"], command_request=1)) + "\n")
+        for accept in (None, {"claude-code": ACCEPTED}):
+            w.answers(accept=accept)
+            self.refused(searches, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])
+            self.refused(searches, "[member-box-run]")
+
+    def test_registered_run_nested_in_clone_can_deny_but_never_authorize(self):
+        w = self.w
+        nested = self.clone + "/nested"
+        os.rename(w.runs["beta"], nested)
+        with open(w.state + "/local-runs.jsonl", "a") as stream:
+            stream.write(json.dumps(dict(run=nested, tmpdir=w.tmps["beta"], command_request=1)) + "\n")
+        for accept in (None, {"claude-code": ACCEPTED}):
+            w.answers(accept=accept)
+            self.refused([("Glob", {"pattern": "**"}), ("Grep", {"path": "nested/clone", "pattern": "x"}),
+                          ("Read", {"file_path": "nested/clone/src/a.py"})], "[member-box-run]", cwd=self.clone)
+
     def test_the_write_class_reads_its_view_and_writes_clone_out_and_tmp(self):
         w, run, clone = self.w, self.w.runs["build"], self.clone
         cases = [("Read", {"file_path": os.path.join(clone, "src/a.py")}), ("Grep", {"pattern": "x", "path": clone}), ("Glob", {"pattern": "src/*.py", "path": clone}),
@@ -11862,7 +11971,7 @@ class SandboxPaths(HookCase):
                   ("Write", {"file_path": os.path.join(w.tmps["beta"], "x")}), ("Write", {"file_path": "/usr/local/x"})]
         self.refused(writes, "does not let a member write", cwd=clone)
 
-    def test_search_cannot_start_above_a_relocated_login_or_its_target(self):
+    def visible_scratch_parent(self):
         # Keep the scratch parent visible even on a host where TMP lies under HOME.
         box = self.J.run(lambda: __import__("member_sandbox"))
         self.enterContext(patch.dict(box.POLICY, hide=["{HOME}", "{PASSWD_HOME}"]))
@@ -11870,6 +11979,9 @@ class SandboxPaths(HookCase):
         below = box.paths_doc.below
         self.enterContext(patch.object(box.paths_doc, "below", lambda p, top: top != "/dev" and below(p, top)))
         self.enterContext(patch.object(box.pwd, "getpwuid", return_value=types_ns(pw_dir=self.w.home)))
+
+    def test_search_cannot_start_above_a_relocated_login_or_its_target(self):
+        self.visible_scratch_parent()
         xdg, external, runtime = (os.path.join(self.w.t, d) for d in ("settings", "external", "runtime"))
         put_text(external + "/linked/marker", "fixture")
         put_text(runtime + "/private/marker", "fixture")

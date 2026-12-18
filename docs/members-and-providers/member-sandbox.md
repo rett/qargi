@@ -35,6 +35,12 @@ A real `qargi local run RUN` checks the registered run and probes the process mo
 
 ## One shell call
 
+Only in-session runs can use the envelope. `qargi local prepare` records `in_session_runtime` in the lead's registry even for a single runtime. Both the guard and `__box` require this field and reject a conflicting `runtime` or any `command_request`. Prepare a new run if the field is missing. Changing the project's provider cannot turn an in-session run into a command launch.
+
+When `QARGI_MEMBER_RUN` is set, the envelope must name that run. The guard checks the hook runtime for shell and host file calls. For a host file call it follows links and checks every registered TMP containing the target, even inside the caller's clone or TMP. Searches also check registered runs and TMPs beneath the search root. A command run's files are off limits to in-session members, including accepted writers.
+
+A hook can run in the lead's directory without a run marker. In that case the guard uses the run named in the envelope or identified by the file path or registered TMP. Project and role alone cannot distinguish tasks that share both.
+
 Copy the opening line from CARD **without** the label `BOX: `. Keep the absolute tool and run paths exactly as printed. Replace `COMMAND` with the whole script. For example, a call to inspect a run could look like this with the paths from its card.
 
 ```sh

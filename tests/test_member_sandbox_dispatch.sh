@@ -72,6 +72,7 @@ grep -Fxq SANDBOX=strong "$T/o"
 # One per-call probe exercises the namespace helper and then the member view.
 test "$(wc -l < "$T/pass/calls")" = 2
 run=$(sed -n 's/^RUN=//p' "$T/o")
+jq -es 'all(.[]; .in_session_runtime == "claude-code" and (has("runtime") or has("command_request") | not))' "$QARGI_STATE/local-runs.jsonl" >/dev/null
 grep -Fxq "BOX: $DA __box $run <<'QARGI_BOX'" "$run/task.md"
 "$DA" agent for review > "$T/o"
 grep -Fxq SANDBOX=strong "$T/o"
@@ -79,6 +80,14 @@ test "$(wc -l < "$T/pass/calls")" = 4
 ok "in-session dispatch probes once and prints the envelope even with an acceptance on file"
 
 update_answers '.models.provider.local = "fakecmd"'
+for arg in --dry-run ""; do
+  rc=0
+  "$DA" local run "$run" ${arg:+"$arg"} > "$T/o" 2> "$T/e" || rc=$?
+  test "$rc" = 2
+  grep -Fq 'prepared for in-session dispatch' "$T/e"
+  test ! -e "$run/dispatch.json"
+done
+ok "changing the provider cannot turn an in-session run into a command run"
 export QARGI_BWRAP=$T/fail/bwrap
 refused prepare different build
 DA_NOSETUP=1 refused "$DA" agent for build --json
@@ -88,6 +97,7 @@ grep -Fxq SANDBOX=strong "$T/o"
 test "$(wc -l < "$T/pass/calls")" = 5
 run=$(sed -n 's/^RUN=//p' "$T/o")
 test -s "$run/task.md"
+jq -es 'last | .command_request == 1 and (has("in_session_runtime") | not)' "$QARGI_STATE/local-runs.jsonl" >/dev/null
 if grep -q '^BOX:' "$run/task.md" || grep -q '^READS=not acknowledged' "$T/o"; then exit 1; fi
 "$DA" agent for build --json > "$T/o"
 jq -e '.sandbox == "strong"' "$T/o" >/dev/null
