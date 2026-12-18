@@ -3,7 +3,7 @@
 """Provider definitions: lib/provider.py (definition, validate2, cap, effective, require_barrier, layout, the verbs) against
 lib/providers/schema-2.json. The shipped claude-code, claude-platform and the claude catalog are the real examples; every changed
 definition is a copy in a temporary directory, never the user's data.
-Run: python3 tests/test_provider.py"""
+Run: python3 tests/test_provider.py (all), or select Cases or ExceptCases for one suite step."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
@@ -5814,6 +5814,12 @@ class Review(unittest.TestCase):
     def test_a_control_character_in_a_run_home_name_is_shown_escaped(self):
         rv, got = self.home_lines({"dispatch": {"home": {"env": "F\x1b[2K", "dir": ".f‮", "link": [{"from": "~/.f/a\x07", "to": "a"}]}}})
         self.assertEqual(got, ["run home (dispatch.home): F\\x1b[2K is RUN/home/.f\\u202e; files of your home linked into it for each run: ~/.f/a\\x07 as a"])
+
+
+def ExceptCases():
+    """Collect every other test, including new classes, in unittest's discovery order."""
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    return unittest.TestSuite(test for group in suite for test in group if type(test) is not Cases)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ ACTIONS = [WF, os.path.join(ROOT, ".github", "actions", "tools", "action.yml")]
 SLOW = 1.5      # the runner reports a step over 1.5 x its budget
 SETUP = 600     # seconds for checkout, packages and the git identity
 SHARDS = 5
+PROVIDER_PARTS = ("Cases", "ExceptCases")
 SANDBOX_TESTS = ["python3 tests/test_member_sandbox.py", "python3 tests/test_member_box.py",
                  "python3 tests/test_escape_corpus.py", "bash tests/test_local_run.sh fake"]
 
@@ -96,7 +97,7 @@ def shell_parts(source):
 
 def split_problems(manifest, read):
     """What is wrong with the test files tests/suite.txt runs in parts. A file is run in parts when the manifest names it only with
-    arguments, never alone: a python unittest file with the names of TestCase classes (each step a group of classes), a shell file with
+    arguments, never alone: a python unittest file with the names of TestCase classes (or the provider selectors), a shell file with
     one part name (each step one part). Every class of the file that has tests, or every part its `PARTS="..."` line declares, is named by
     exactly one step, and a step names nothing else, so a class or a part added to the file cannot be left out of the suite silently. The
     part names a shell file selects code by (shell_parts) are the parts PARTS declares, so a block under a misspelt or undeclared name,
@@ -118,7 +119,10 @@ def split_problems(manifest, read):
         if path in alone:
             continue   # the whole file is a step: a step with arguments runs a selection of it again (as the fast tier's does)
         named = [w for s in steps for w in s]
-        if path.endswith(".py"):
+        if path == "tests/test_provider.py":
+            # ExceptCases is a suite factory. Check the individual IDs in Manifest below.
+            want, what = PROVIDER_PARTS, "selector"
+        elif path.endswith(".py"):
             want, what = case_classes(read(path)), "class"
         else:
             m = re.search(r'^PARTS="([^"]*)"', read(path), re.M)
@@ -597,17 +601,53 @@ class NeedYaml(unittest.TestCase):
 
 
 class Manifest(unittest.TestCase):
+    def test_provider_steps_collect_each_test_id_exactly_once(self):
+        import test_provider
+
+        def ids(suite):
+            for test in suite:
+                if isinstance(test, unittest.TestSuite):
+                    yield from ids(test)
+                else:
+                    yield test.id()
+
+        manifest = text(os.path.join(ROOT, "tests/suite.txt"))
+        steps = []
+        for line in manifest.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            row = [field.strip() for field in line.split("|")]
+            command = row[4].split()
+            if command[:2] == ["python3", "tests/test_provider.py"]:
+                self.assertEqual(row[:2], ["full", "par"])
+                steps.append(command[2:])
+        self.assertCountEqual(steps, [[name] for name in PROVIDER_PARTS])
+        loader = unittest.TestLoader()
+        whole = list(ids(loader.loadTestsFromModule(test_provider)))
+        self.assertEqual(len(whole), len(set(whole)))
+        selected = []
+        for names in steps:
+            part = list(ids(loader.loadTestsFromNames(names, test_provider)))
+            self.assertTrue(part, names)
+            selected.extend(part)
+        self.assertCountEqual(selected, whole)
+
     def test_member_policy_changes_select_the_full_tier_regressions(self):
-        provider, adapter, startup, guard = ("python3 tests/test_%s.py" % name for name in
-                                             ("provider", "provider_adapter", "startup", "guard"))
-        policy = {provider, adapter, startup, guard}
+        provider = {"python3 tests/test_provider.py " + name for name in PROVIDER_PARTS}
+        adapter, startup, guard = ("python3 tests/test_%s.py" % name for name in ("provider_adapter", "startup", "guard"))
+        policy = provider | {adapter, startup, guard}
         cases = {
             "lib/member_policy.py": policy,
             "lib/providers/policy/member.json": policy,
             "lib/providers/claude-code.json": policy,
             "lib/providers/codex.json": policy,
             "lib/providers/claude-platform.json": policy,
-            "lib/local_run.py": {provider},
+            "lib/local_run.py": provider,
+            "lib/conformance/cases.py": provider,
+            "lib/conformance/run.sh": provider,
+            "tests/providers/claude-code/stub": provider,
+            "tests/providers/claude-code/fixtures/default.json": provider,
+            "tests/test_provider.py": provider,
             "lib/agent.sh": {adapter},
             "lib/guard.py": {adapter, startup, guard},
             "lib/packs_mcp.py": {startup, guard},

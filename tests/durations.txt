@@ -2,7 +2,8 @@
 199 python3 tests/test_member_skills.py
 98 bash tests/test_packs_claude_hostile.sh
 179 bash tests/test_marshal_refs.sh
-221 python3 tests/test_provider.py
+41 python3 tests/test_provider.py Cases
+180 python3 tests/test_provider.py ExceptCases
 194 bash tests/test_packs_link.sh
 185 bash tests/test_packs_render.sh
 284 bash tests/test_packs_audit.sh
