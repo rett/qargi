@@ -11,6 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/lib")
 import runtime_exec as RX  # noqa: E402
 import codex_version  # noqa: E402
+import local_run  # noqa: E402
 
 TRUE = os.path.realpath(shutil.which("true") or "/bin/true")
 
@@ -54,12 +55,11 @@ class Pattern(Base):
     """What launcher() reads as a plain launcher: the whole file, never run."""
 
     ACCEPTED = [
-        ('#!/bin/sh\nexec /opt/t/tool "$@"\n', "/opt/t/tool", []),
-        ('#!/bin/bash\nexec /opt/t/tool "$@"\n', "/opt/t/tool", []),
-        ('#!/bin/sh\nexec /opt/t/tool "$@"', "/opt/t/tool", []),
-        ('#!/bin/sh\n# a comment\n\n#another\nexec /opt/t/tool "$@"\n\n\n', "/opt/t/tool", []),
-        ('#!/bin/sh\nexec /opt/t/v1.2+x/tool_x-64 --profile=work a,b:c @x 5% "$@"\n', "/opt/t/v1.2+x/tool_x-64",
-         ["--profile=work", "a,b:c", "@x", "5%"]),
+        ('#!/bin/sh\nexec /opt/t/tool "$@"\n', "/opt/t/tool", 0),
+        ('#!/bin/bash\nexec /opt/t/tool "$@"\n', "/opt/t/tool", 0),
+        ('#!/bin/sh\nexec /opt/t/tool "$@"', "/opt/t/tool", 0),
+        ('#!/bin/sh\n# a comment\n\n#another\nexec /opt/t/tool "$@"\n\n\n', "/opt/t/tool", 0),
+        ('#!/bin/sh\nexec /opt/t/v1.2+x/tool_x-64 --profile=work a,b:c @x 5% "$@"\n', "/opt/t/v1.2+x/tool_x-64", 4),
     ]
     REFUSED = {
         "quoted target": '#!/bin/sh\nexec "/opt/t/tool" "$@"\n',
@@ -101,9 +101,9 @@ class Pattern(Base):
     }
 
     def test_the_accepted_forms(self):
-        for i, (body, target, words) in enumerate(self.ACCEPTED):
+        for i, (body, target, count) in enumerate(self.ACCEPTED):
             path = text(self.d + "/ok%d" % i, body)
-            self.assertEqual(RX.launcher(path), (target, words), body)
+            self.assertEqual(RX.launcher(path), (target, {"path": path, "sha256": sha(path), "discarded_arg_count": count}), body)
 
     def test_the_refused_forms(self):
         for i, (name, body) in enumerate(self.REFUSED.items()):
@@ -160,19 +160,46 @@ class Ladder(Base):
         self.assertEqual(rec["program"], target)
         self.assertEqual(rec["sha256"], sha(target))
         self.assertEqual(rec["source"], "launcher")
-        self.assertEqual(rec["chain"], [{"path": launch, "sha256": sha(launch), "words": []}])
+        self.assertEqual(rec["chain"], [{"path": launch, "sha256": sha(launch), "discarded_arg_count": 0}])
         self.assertEqual((rec["prefix"], rec["passed"], rec["notes"]), ([], [], []))
+        self.assertEqual(local_run.launcher_lines({"launch": rec}), [])
         self.assertEqual(RX.argv(rec, ["--version"]), [target, "--version"])
 
-    def test_launcher_words_are_not_carried_but_reported_and_recorded(self):
+    def test_launcher_arguments_are_only_counted_in_records_and_diagnostics(self):
         target = native(self.d + "/opt/tool")
-        launch = text(self.d + "/a/tool", plain(target, " --profile=work -q"))
+        inner = text(self.d + "/b/inner", plain(target, " --inner=joined-canary"))
+        launch = text(self.d + "/a/tool", plain(inner, " --outer separate-canary"))
         rec = self.resolve(self.d + "/a")
         self.assertEqual(rec["program"], target)
         self.assertEqual(rec["prefix"], [])
         self.assertEqual(RX.argv(rec, ["run"]), [target, "run"])
-        self.assertEqual(rec["chain"][0]["words"], ["--profile=work", "-q"])
-        self.assertEqual(rec["notes"], ["launcher %s: arguments not carried: --profile=work -q" % launch])
+        self.assertEqual(rec["chain"], [{"path": launch, "sha256": sha(launch), "discarded_arg_count": 2},
+                                        {"path": inner, "sha256": sha(inner), "discarded_arg_count": 1}])
+        self.assertEqual(rec["notes"], ["launcher %s: arguments not carried: 2" % launch,
+                                        "launcher %s: arguments not carried: 1" % inner])
+        plan = {"launch": rec, "exe": target}
+        self.assertEqual(local_run.launcher_lines(plan), ["LAUNCHER=%s arguments not carried: 2" % launch,
+                                                          "LAUNCHER=%s arguments not carried: 1" % inner])
+        client = local_run.client_record(plan)
+        self.assertEqual(client["chain"], rec["chain"])
+        self.assertEqual(client["notes"], rec["notes"])
+        self.assertNotRegex(json.dumps([rec, client]), "--inner|--outer|joined-canary|separate-canary")
+
+        text(inner, plain(target, " --inner=changed-canary"))
+        changed = self.resolve(self.d + "/a")
+        self.assertNotEqual(changed["chain"][1]["sha256"], rec["chain"][1]["sha256"])
+        self.assertEqual(changed["notes"], rec["notes"])
+
+    def test_failed_launcher_keeps_arguments_out_of_fallback_and_refusal(self):
+        launch = text(self.d + "/a/tool", plain(self.d + "/missing", " --unused=fallback-canary"))
+        later = native(self.d + "/b/tool")
+        rec = self.resolve(self.d + "/a", self.d + "/b")
+        self.assertEqual(rec["program"], later)
+        self.assertEqual(rec["passed"][0][0], launch)
+        with self.assertRaises(RX.RuntimeExecError) as e:
+            self.resolve(self.d + "/a")
+        self.assertEqual(e.exception.fields["passed"], rec["passed"])
+        self.assertNotRegex(json.dumps([rec, e.exception.fields, str(e.exception)]), "--unused|fallback-canary")
 
     def test_a_link_on_path_and_a_link_as_target_are_followed_to_their_real_paths(self):
         target = native(self.d + "/opt/real/tool")

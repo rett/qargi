@@ -232,6 +232,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The guard now checks the MCP naming rule of an explicitly selected hook provider before accepting any call. Malformed rules and names that overlap built-in tools can no longer bypass role authorization.
 - The guard refuses glob searches with a `..` path component after a wildcard because they can reach outside the checked directory. A `..` before the first wildcard is allowed by this rule, but the protected-root check can still refuse the literal prefix.
 - When MCP tool names fail validation, the guard now uses the validated hook's denial status and output. A runtime that treats exit 2 as permission now receives the refusal it expects.
+- `qargi local run` now reports only the count of discarded plain launcher arguments in dry runs, actual runs and notes. This supersedes the launcher output described above. To avoid exposing sensitive values, `RUN/dispatch.json` replaces `client.chain[].words` with `discarded_arg_count` and retains each launcher's path and whole-file SHA-256.
 
 ## [0.3.23] - 2026-12-10
 

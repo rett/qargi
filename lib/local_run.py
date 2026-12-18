@@ -20,7 +20,7 @@ made of comes from the definition's `dispatch` (schema 2, mode `command`); nothi
                        extension, a launcher NAME.js, or with a suffix after a dash, a release binary NAME-x86_64-unknown-linux-musl), or to
                        the native target of a plain launcher (`exec /ABS [WORDS] "$@"`, read and never run, at most two deep). That program
                        runs (COMMAND=, `command` in dispatch.json) with the pinned script and its flags after it (COMMAND_PREFIX=), then
-                       argv[1:]; a launcher's WORDS are never carried (LAUNCHER=PATH arguments not carried: WORDS). A wrapper or a shim
+                       argv[1:]; a launcher's WORDS are never carried (LAUNCHER=PATH arguments not carried: COUNT). A wrapper or a shim
                        linked to a program of another name (a version manager's), a script that is not a plain launcher and a launcher
                        loop are passed over with a note; with none left the run is refused (runtime-program-unresolved), naming each entry
                        and why, and a word nothing on PATH names is refused as not on PATH (exit 3). dispatch.json records the launch in
@@ -1968,9 +1968,10 @@ def launch_argv(plan, args):
 
 
 def launcher_lines(plan):
-    """LAUNCHER=PATH arguments not carried: WORDS for each plain launcher the ladder followed whose words it did not carry into the argv."""
+    """Report only the count of discarded arguments for each launcher with extra words."""
     chain = (plan.get("launch") or {}).get("chain", [])
-    return ["LAUNCHER=%s arguments not carried: %s" % (c["path"], " ".join(c["words"])) for c in chain if c["words"]]
+    return ["LAUNCHER=%s arguments not carried: %d" % (c["path"], c["discarded_arg_count"])
+            for c in chain if c["discarded_arg_count"]]
 
 
 def home_notes(home):
@@ -3215,7 +3216,7 @@ def skills_record(plan, run):
 def client_record(plan):
     """What dispatch.json says of the runtime's client: {executable, sha256, version, argv} once the runtime's own command (plan["exe"], the resolution the
     run starts) has been asked its version with dispatch.version_argv; for a command resolved by the ladder (plan["launch"]) also source (path, launcher
-    or answer), prefix (the pinned script and its flags), chain ([{path, sha256, words}] of the plain launchers followed, whose words are not carried)
+    or answer), prefix (the pinned script and its flags), chain ([{path, sha256, discarded_arg_count}] of the plain launchers followed)
     and notes, with or without a version_argv. None when there is neither. sha256 is that of the executable file (its real path), taken before the
     client is started for the request (null when the file cannot be read). A failure of any kind records version null and the reason (reason): asking
     never fails the run. Run once, in the member's environment and directory, with no standard input and a bound, with the launch record's prefix."""

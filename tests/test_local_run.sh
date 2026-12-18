@@ -222,17 +222,22 @@ out=$(PATH=$T/wrapper:$PATH FAKE_MODE=record $DA local run "$RUN" --again 2>&1);
   jq -se --arg w "$T/wrapper" --arg p "$HOME/native/boxcli" 'last | .command == $p and (.prefix | index($w) == null and index($w + "/boxcli") == null)' "$T/box/calls" >/dev/null; } \
   && ok "a script that is not a plain launcher is passed over with a note; the native program after it on PATH runs, and the script is never bound" \
   || no "script passed over: rc=$rc $out $(tail -1 "$T/box/calls")"
-printf '#!/bin/sh\n# a plain launcher: the words before "$@" are not carried\nexec %s --version "$@"\n' "$HOME/native/boxcli" > "$HOME/launch/boxcli"
+printf '#!/bin/sh\n# a plain launcher: the words before "$@" are not carried\nexec %s --version --extra=launcher-arg-canary "$@"\n' "$HOME/native/boxcli" > "$HOME/launch/boxcli"
 chmod 755 "$HOME/launch/boxcli"; printf '%s\n' "$RANDOM-launch-$RANDOM" > "$HOME/launch/canary"
 lsum=$(sha256sum < "$HOME/launch/boxcli" | cut -c1-64)
+out=$(PATH=$HOME/launch:$PATH $DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "LAUNCHER=$HOME/launch/boxcli arguments not carried: 2" <<<"$out" &&
+  ! grep -qF 'launcher-arg-canary' <<<"$out"; } \
+  && ok "dry run reports only the number of discarded launcher arguments" || no "launcher dry run: rc=$rc $out"
 out=$(PATH=$HOME/launch:$PATH FAKE_MODE=record $DA local run "$RUN" --again 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -qxF "LAUNCHER=$HOME/launch/boxcli arguments not carried: --version" <<<"$out" && grep -qx 'started record' "$OUT/transcript" &&
+{ [ "$rc" = 0 ] && grep -qxF "LAUNCHER=$HOME/launch/boxcli arguments not carried: 2" <<<"$out" && grep -qx 'started record' "$OUT/transcript" &&
+  ! grep -qF 'launcher-arg-canary' <<<"$out" && ! grep -qF 'launcher-arg-canary' "$RUN/dispatch.json" "$T/box/calls" "$OUT/transcript" "$OUT/transcript.err" &&
   ! grep -q 'GNU bash' "$OUT/transcript" &&
   jq -e --arg l "$HOME/launch/boxcli" --arg h "$lsum" --arg p "$HOME/native/boxcli" '.command == $p and .argv[0] == "boxcli" and .client.source == "launcher" and
-    .client.chain == [{path: $l, sha256: $h, words: ["--version"]}] and .client.notes == ["launcher \($l): arguments not carried: --version"]' "$RUN/dispatch.json" >/dev/null &&
+    .client.chain == [{path: $l, sha256: $h, discarded_arg_count: 2}] and .client.notes == ["launcher \($l): arguments not carried: 2"]' "$RUN/dispatch.json" >/dev/null &&
   jq -se --arg l "$HOME/launch" --arg p "$HOME/native/boxcli" 'last | .command == $p and .argv[1] == "-c" and (.argv | index("--version") == null) and
     (.prefix | index(["--ro-bind",$p,$p]) and index($l) == null and index($l + "/boxcli") == null and index($l + "/canary") == null)' "$T/box/calls" >/dev/null; } \
-  && ok "a plain launcher starts its native target, bound alone: its words are not carried (said and recorded in the client's chain) and the launcher is never bound" \
+  && ok "a plain launcher starts its native target, bound alone, and only the count of discarded arguments is reported and recorded" \
   || no "launcher: rc=$rc $out $(jq -c .client "$RUN/dispatch.json") $(tail -1 "$T/box/calls")"
 native_copy "$HOME/pinned/boxcli2"     # a native program of another name: the owner may pin any native program
 pin_program "$T/c/projects/rproj.json" fakebox "$HOME/pinned/boxcli2"
@@ -279,7 +284,8 @@ sys.exit(not ok)'); then
     || no "real process box: rc=$rc $out $(cat "$OUT/transcript.err")"
   rm -f "$OUT/ready" "$CLONE/inside"
   out=$(PATH=$HOME/launch:$PATH FAKE_MODE=live FAKE_KEY=$HOME/launch/canary $DA local run "$RUN" --again 2>&1); rc=$?
-  { [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && grep -qxF "LAUNCHER=$HOME/launch/boxcli arguments not carried: --version" <<<"$out" &&
+  { [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && grep -qxF "LAUNCHER=$HOME/launch/boxcli arguments not carried: 2" <<<"$out" &&
+    ! grep -qF 'launcher-arg-canary' <<<"$out" && ! grep -qF 'launcher-arg-canary' "$RUN/dispatch.json" &&
     [ "$(jq -r .client.source "$RUN/dispatch.json")" = launcher ] && [ -e "$CLONE/inside" ] && ! grep -qFf "$HOME/launch/canary" "$OUT/transcript"; } \
     && ok "real process box, through a plain launcher: its native target runs and the canary beside the launcher stays hidden" \
     || no "real box launcher: rc=$rc $out $(cat "$OUT/transcript.err")"
