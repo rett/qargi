@@ -454,6 +454,231 @@ class Barrier(Tree):
         self.answers("alpha", {"accept_no_sandbox": {"local": {"plain": self.ACC}}})
         self.assertEqual(P.sandbox_level("alpha", "plain", True, **kw), "weak")
 
+    def test_per_call_needs_a_usable_hook_and_an_unconditional_guard(self):
+        import rolecard
+        kw = dict(conf=self.conf, root=self.root)
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"copy": self.ACC}}})
+        for target, key, value in (
+                ("doc", "barrier", None), ("barrier", "kind", "none"), ("deny", "exit", 0),
+                ("mcp", "name_key", "unknown"), ("mcp", "permission_rule", "Bash{server}{tool}"),
+                ("resources", "agents", None), ("renderers", "agent", None), ("spec", "engine", "command"),
+                ("spec", "fields", []), ("field", "to", "notes"), ("field", "refuse_if_missing", None),
+                ("field", "when", {"class": "write"}), ("field", "transform", "upper"),
+                ("value", "PreToolUse", None), ("group", "matcher", "Bash|NotMonitor"),
+                ("names", "shell", ["Bash", "Monitor", "Run"]), ("names", "shell", ["Bash"]),
+                ("tools", "to", "notes"), ("map", "shell", ["Bash", "Run"]), ("map", "shell", ["Bash", ""]),
+                ("map", "read", None), ("map", "edit", []), ("map", "write", None),
+                ("map", "read", "Grep"), ("map", "edit", "Read"), ("map", "write", ["Write", "Bash"]),
+                ("map", "search_text", "Read"), ("map", "search_files", "Edit"), ("map", "monitor", "Write"),
+                ("command", "command", "echo {barrier.guard_command}"), ("command", "type", "prompt"),
+                ("command", "onFailure", None), ("command", "onFailure", "continue"), ("command", "async", True)):
+            with self.subTest(target=target, key=key, value=value):
+                d = dict(descriptor(), provider="copy")
+                hook = d["barrier"]["hook"]
+                spec = d["renderers"]["agent"]
+                tools, field = spec["fields"][-2:]
+                group = field["value"]["PreToolUse"][0]
+                node = {"doc": d, "barrier": d["barrier"], "deny": hook["deny"], "names": hook["tool_names"],
+                        "resources": d["resources"], "mcp": d["resources"]["mcp"], "renderers": d["renderers"],
+                        "spec": spec, "tools": tools, "map": tools["tool_map"], "field": field, "value": field["value"],
+                        "group": group, "command": group["hooks"][0]}[target]
+                if value is None:
+                    del node[key]
+                else:
+                    node[key] = value
+                self.put("copy", d)
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+                self.assertNotIn("reads", P.definition("copy", root=self.root, probe_ok=True)["dispatch"])
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, **kw), "weak")
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, cls="read-only", **kw), "none")
+                with (mock.patch.object(P, "PROVIDERS", self.root),
+                      mock.patch("member_sandbox.probe", return_value=(True, ""))):
+                    self.assertIsNone(rolecard.dispatch_sandbox("beta", "copy", "write"))
+
+    def test_mandatory_literal_hooks_render_the_same_for_both_classes(self):
+        import render
+        with open(os.path.join(ROOT, "agents", "member.json")) as f:
+            member = json.load(f)
+        for flags in ({"guarantee_for": ["write", "read-only"]},
+                      {"guarantee_for": ["read-only", "write", "write"], "refuse_if_missing": False, "degrade": "omit"},
+                      {"refuse_if_missing": True, "degrade": "omit"},
+                      {"refuse_if_missing": True, "degrade": "refuse", "guarantee_for": ["read-only"]},
+                      {"refuse_if_missing": True, "transform": [], "default": {}}):
+            with self.subTest(flags=flags):
+                d = dict(descriptor(), provider="copy")
+                spec = d["renderers"]["agent"]
+                field = spec["fields"][-1]
+                field.pop("refuse_if_missing")
+                field.update(flags)
+                self.put("copy", d)
+                for cls in render.CLASSES:
+                    instance = {**member, "name": "worker", "class": cls, "model": "fixture",
+                                "barrier": {"guard_command": "qargi __guard --provider copy"}}
+                    self.assertEqual(render.render_map(instance, spec)["content"],
+                                     render.render_map(instance, CODE["renderers"]["agent"])["content"])
+                    self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root, cls=cls), "strong")
+                self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_hooks_need_a_literal_value_and_a_requirement_for_every_class(self):
+        both = ["write", "read-only"]
+        for flags in ({"degrade": "refuse"}, {"guarantee_for": ["write"]},
+                      {"guarantee_for": ["read-only", "read-only"], "degrade": "refuse"},
+                      {"guarantee_for": both, "when": {"class": "read-only"}},
+                      {"guarantee_for": both, "resolve": "model"},
+                      {"guarantee_for": both, "transform": ["strip"]},
+                      {"guarantee_for": both, "value": {}},
+                      {"guarantee_for": both, "from": "barrier"}):
+            with self.subTest(flags=flags):
+                d = descriptor()
+                field = d["renderers"]["agent"]["fields"][-1]
+                field.pop("refuse_if_missing")
+                if "from" in flags:
+                    field["default"] = field.pop("value")
+                field.update(flags)
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_every_declared_tool_and_the_mcp_namespace_need_blocking_coverage(self):
+        self.assertTrue(P.reads_claim(CODE, probe_ok=True)["confined"])
+        names = CODE["barrier"]["hook"]["tool_names"]
+        for omitted in [n for group in names.values() for n in group] + ["mcp__.*"]:
+            with self.subTest(omitted=omitted):
+                d = dict(descriptor(), provider="copy")
+                groups = d["renderers"]["agent"]["fields"][-1]["value"]["PreToolUse"]
+                group = groups[0]
+                group["matcher"] = "|".join(n for n in group["matcher"].split("|") if n != omitted)
+                self.put("copy", d)
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root), "none")
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+                cmd = group["hooks"][0]
+                groups.append({"matcher": omitted, "hooks": [dict(cmd, onFailure="continue")]})
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+                groups[-1]["hooks"] = [cmd]
+                self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_mcp_matcher_must_cover_the_validated_provider_prefix(self):
+        d = descriptor()
+        mcp = d["resources"]["mcp"]
+        mcp["permission_rule"] = "bridge_{tool}__{server}"
+        group = d["renderers"]["agent"]["fields"][-1]["value"]["PreToolUse"][0]
+        native = group["matcher"].removesuffix("mcp__.*")
+        for matcher in ("mcp__.*", "bridge_", "bridge_one.*", "bridge.*", ".*", "bridge_.*"):
+            with self.subTest(matcher=matcher):
+                group["matcher"] = native + matcher
+                self.assertEqual(P.reads_claim(d, probe_ok=True)["confined"], matcher == "bridge_.*")
+        mcp["permission_rule"] = "{server}__{tool}"
+        self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+        del d["resources"]["mcp"]
+        group["matcher"] = native.rstrip("|")
+        self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_per_call_uses_the_enabled_extension_renderer(self):
+        import rolecard
+        d = dict(descriptor(), provider="copy")
+        renderer = d["renderers"].pop("agent")
+        self.put("copy", d)
+        library = os.path.join(self.conf, "packs", "providers")
+        directory = os.path.join(library, "renderext")
+        os.makedirs(directory)
+        ext = cap_ext("renderext", "copy", ["agent_definitions"])
+        ext["adds"]["renderers"] = {"agent": renderer}
+        path = os.path.join(directory, "definition.json")
+        jwrite(path, ext)
+        hand_seal(directory, "extension")
+        self.answers("alpha", {"provider": "copy", "extensions": ["renderext"]})
+        self.answers("beta", {"provider": "copy"})
+        kw = dict(conf=self.conf, root=self.root, library=library)
+        self.assertEqual(P.sandbox_level("beta", "copy", True, **kw), "none")
+        self.assertNotIn("reads", P.definition("copy", root=self.root, probe_ok=True)["dispatch"])
+        with (mock.patch.object(P, "PROVIDERS", self.root), mock.patch.dict(os.environ, QARGI_CONF=self.conf),
+              mock.patch("member_sandbox.probe", return_value=(True, ""))):
+            for cls in ("write", "read-only"):
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, cls=cls, **kw), "strong")
+                self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
+        # The renderer sees composed resources. The guard reads its naming
+        # rule from the runtime itself, even when the matcher would fit.
+        ext["adds"]["resources"] = {"mcp": d["resources"].pop("mcp")}
+        self.put("copy", d)
+        jwrite(path, ext)
+        hand_seal(directory, "extension")
+        self.assertEqual(P.composed("copy", "local", "alpha", **kw)["resources"]["mcp"], CODE["resources"]["mcp"])
+        self.assertEqual(P.sandbox_level("alpha", "copy", True, **kw), "none")
+        d["resources"].update(ext["adds"].pop("resources"))
+        self.put("copy", d)
+        renderer["fields"][-1]["value"]["PreToolUse"][0]["matcher"] = "Bash|Monitor"
+        jwrite(path, ext)
+        self.assertEqual(P.sandbox_level("alpha", "copy", True, **kw), "none")
+        hand_seal(directory, "extension")
+        self.assertEqual(P.sandbox_level("alpha", "copy", True, **kw), "none")
+        renderer["fields"][-1] = CODE["renderers"]["agent"]["fields"][-1]
+        jwrite(path, ext)
+        hand_seal(directory, "extension")
+        self.assertEqual(P.sandbox_level("alpha", "copy", True, **kw), "strong")
+
+    def test_empty_tool_lists_drop_only_optional_tools(self):
+        import render
+        with open(os.path.join(ROOT, "agents", "member.json")) as f:
+            member = json.load(f)
+        instance = {**member, "name": "worker", "class": "write", "model": "fixture",
+                    "barrier": {"guard_command": "qargi __guard --provider copy"}}
+        for key in ("monitor", "search_text", "search_files"):
+            with self.subTest(optional=key):
+                d = descriptor()
+                spec = d["renderers"]["agent"]
+                mapping = spec["fields"][-2]["tool_map"]
+                del mapping[key]
+                omitted = render.render_map(instance, spec)["content"]
+                self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+                mapping[key] = []
+                self.assertEqual(render.render_map(instance, spec)["content"], omitted)
+                self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+                mapping[key] = ""
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+        for key in member["tools"]["required"]:
+            with self.subTest(required=key):
+                d = descriptor()
+                d["renderers"]["agent"]["fields"][-2]["tool_map"][key] = []
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_per_call_accepts_only_the_default_tools_join(self):
+        d = dict(descriptor(), provider="copy")
+        tools = d["renderers"]["agent"]["fields"][-2]
+        for transform in ([], "join", ["join"], {"join": None}, [{"join": None}], {"join": ", "}, [{"join": ", "}]):
+            with self.subTest(transform=transform):
+                tools["transform"] = transform
+                self.put("copy", d)
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root), "strong")
+        for transform in ({"join": ""}, [{"join": ","}], "lower", ["join", "upper"], ["join", "join"], {"join": 1}):
+            with self.subTest(transform=transform):
+                tools["transform"] = transform
+                self.put("copy", d)
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root), "none")
+
+    def test_copied_renderer_can_guard_renamed_shell_tools(self):
+        import render
+        import rolecard
+        d = dict(descriptor(), provider="copy")
+        d["barrier"]["hook"]["tool_names"]["shell"] = ["Run", "Watch"]
+        tools, field = d["renderers"]["agent"]["fields"][-2:]
+        tools["tool_map"].update(shell="Run", monitor="Watch", edit=["Edit", "NotebookEdit"])
+        field["value"]["PreToolUse"][0]["matcher"] = "Watch|Run|Edit|Write|NotebookEdit|Read|Grep|Glob|mcp__.*"
+        self.put("copy", d)
+        with open(os.path.join(ROOT, "agents", "member.json")) as f:
+            member = json.load(f)
+        spec = d["renderers"]["agent"]
+        for cls in ("write", "read-only"):
+            self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root, cls=cls), "strong")
+            with (mock.patch.object(P, "PROVIDERS", self.root),
+                  mock.patch("member_sandbox.probe", return_value=(True, "")) as probe):
+                self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
+                probe.assert_called_once_with("per_call")
+            command = "qargi __guard --provider copy --project alpha --roles build"
+            instance = {**member, "name": "worker", "class": cls, "model": "fixture", "barrier": {"guard_command": command}}
+            meta, _ = render.parse(spec["format"], render.render_map(instance, spec)["content"])
+            self.assertIn("Run", meta["tools"].split(", "))
+            self.assertIn("Watch", meta["tools"].split(", "))
+            self.assertEqual(meta["hooks"]["PreToolUse"][0]["hooks"][0]["command"], command)
+        self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+
     def test_strong_sandbox_confines_effective_reads_only(self):
         self.reads_tree()
         kw = dict(conf=self.conf, root=self.root)

@@ -149,6 +149,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `test_a_moved_ref_changes_nothing` in `tests/test_owner_object.py` calls `verify` once and compares that result with the earlier one, ignoring only its own `verified_at`; it called `verify` twice, so a second boundary between the calls failed a whole-suite run.
 - The provider guide now explains that the selected hook supplies the denial protocol when MCP naming is invalid. Invalid shipped MCP defaults still block every call.
 - `qargi __box` no longer writes Python bytecode under `lib/` when the conformance escape corpus runs with its fixed `PATH`.
+- `qargi doctor PROJECT` now checks sandbox availability against each enabled runtime's dispatch mode. A missing guard or unavailable process sandbox fails the check unless that runtime has a write exception. Command-only projects no longer require a working per-call sandbox.
+- `qargi doctor PROJECT` fails `member-sandbox` when it cannot resolve a configured local runtime, even when the host probe succeeds.
+- In-session sandbox checks now recognize a guarded agent renderer supplied by a project's enabled extension.
+- The agent extension tests now exercise model overrides and renderer selection with the shipped hook and tool map, so the sandbox check lets the tests reach their dispatch assertions.
+- `qargi doctor PROJECT` now confirms a cloud-only selection, including a family name, before reporting the host probe alone. A broken provider definition can no longer pass `member-sandbox` on that probe.
+- In-session sandbox checks now accept the renderer's shorthand forms of `join` for the `tools` field when they preserve the default comma and space.
+- In-session sandbox checks now recognize mandatory literal hooks with `guarantee_for` covering both member classes or `refuse_if_missing: true`, including redundant `degrade` settings.
+- In-session sandbox checks now accept empty lists for optional monitor and search tools. Required tools still need a native name.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
@@ -234,6 +242,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When MCP tool names fail validation, the guard now uses the validated hook's denial status and output. A runtime that treats exit 2 as permission now receives the refusal it expects.
 - `qargi project set` now refuses to replace `models` when that would drop a pinned executable, a sandbox exception or another gated answer. Use `qargi provider accept NAME --surface local --clear` to remove a pin.
 - `qargi local run` now reports only the count of discarded plain launcher arguments in dry runs, actual runs and notes. This supersedes the launcher output described above. To avoid exposing sensitive values, `RUN/dispatch.json` replaces `client.chain[].words` with `discarded_arg_count` and retains each launcher's path and whole-file SHA-256.
+- In-session members qualify for a strong sandbox and its effective read confinement only when the runtime has a usable hook protocol and its agent renderer attaches a blocking guard to every shell tool.
+- A strong in-session sandbox now also requires blocking hooks for every declared host file tool and the runtime's MCP namespace. Each mapped shell or file tool must reach the guard under the correct kind.
 
 ## [0.3.23] - 2026-12-10
 
