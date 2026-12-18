@@ -21,7 +21,7 @@ ACTIONS = [WF, os.path.join(ROOT, ".github", "actions", "tools", "action.yml")]
 SLOW = 1.5      # the runner reports a step over 1.5 x its budget
 SETUP = 600     # seconds for checkout, packages and the git identity
 SHARDS = 5
-PROVIDER_PARTS = ("Cases", "ExceptCases")
+PROVIDER_PARTS = ("CasesPackHook", "CasesShippedHook", "CasesSealedAdapter", "ExceptCases")
 SANDBOX_TESTS = ["python3 tests/test_member_sandbox.py", "python3 tests/test_member_box.py",
                  "python3 tests/test_escape_corpus.py", "bash tests/test_local_run.sh fake"]
 
@@ -120,7 +120,7 @@ def split_problems(manifest, read):
             continue   # the whole file is a step: a step with arguments runs a selection of it again (as the fast tier's does)
         named = [w for s in steps for w in s]
         if path == "tests/test_provider.py":
-            # ExceptCases is a suite factory. Check the individual IDs in Manifest below.
+            # Suite factories. Check the individual IDs in Manifest below.
             want, what = PROVIDER_PARTS, "selector"
         elif path.endswith(".py"):
             want, what = case_classes(read(path)), "class"
@@ -625,18 +625,27 @@ class Manifest(unittest.TestCase):
         loader = unittest.TestLoader()
         whole = list(ids(loader.loadTestsFromModule(test_provider)))
         self.assertEqual(len(whole), len(set(whole)))
-        selected = []
-        for names in steps:
-            part = list(ids(loader.loadTestsFromNames(names, test_provider)))
-            self.assertTrue(part, names)
+        selected, case_ids = [], []
+        for (name,) in steps:
+            part = list(ids(loader.loadTestsFromName(name, test_provider)))
+            self.assertTrue(part, name)
             selected.extend(part)
+            if name != "ExceptCases":
+                case_ids.extend(part)
+        self.assertCountEqual(case_ids, ids(loader.loadTestsFromName("Cases", test_provider)))
         self.assertCountEqual(selected, whole)
+        self.assertFalse(loader.errors)
 
     def test_member_policy_changes_select_the_full_tier_regressions(self):
         provider = {"python3 tests/test_provider.py " + name for name in PROVIDER_PARTS}
         adapter, startup, guard = ("python3 tests/test_%s.py" % name for name in ("provider_adapter", "startup", "guard"))
         policy = provider | {adapter, startup, guard}
         cases = {
+            "lib/provider.sh": provider,
+            "lib/provider.py": provider,
+            "tests/dummy_signin.py": provider,
+            "lib/gated_answers.py": provider,
+            "lib/answers_lock.py": provider,
             "lib/member_policy.py": policy,
             "lib/providers/policy/member.json": policy,
             "lib/providers/claude-code.json": policy,
