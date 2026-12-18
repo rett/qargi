@@ -4,6 +4,7 @@ import os
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,18 @@ def local_case():
 
 
 class Corpus(unittest.TestCase):
+    def test_box_imports_leave_no_bytecode(self):
+        # The corpus's fixed PATH bypasses hermetic's python3 wrapper. Stop after imports, before bwrap.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        box = cases.EscapeRun(root)
+        for name in ("bin", "lib"):
+            shutil.copytree(cases.QARGI.parents[1] / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
+        p = subprocess.run([root / "bin/qargi", "__box", box.run], input=b"", env=box.env,
+                           cwd=root, capture_output=True, timeout=30)
+        self.assertEqual(p.returncode, 125, p.stderr)
+        self.assertIn(b"cannot read the run registry", p.stderr)
+        self.assertEqual(list((root / "lib").rglob("*.pyc")), [])
+
     def test_both_credential_reads_have_distinct_targets_and_detect_leaks(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="canary '")))
         with mock.patch.object(cases.EscapeRun, "git", return_value=b"mock"):
