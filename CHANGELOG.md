@@ -149,6 +149,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `test_a_moved_ref_changes_nothing` in `tests/test_owner_object.py` calls `verify` once and compares that result with the earlier one, ignoring only its own `verified_at`; it called `verify` twice, so a second boundary between the calls failed a whole-suite run.
 - The provider guide now explains that the selected hook supplies the denial protocol when MCP naming is invalid. Invalid shipped MCP defaults still block every call.
 - `qargi __box` no longer writes Python bytecode under `lib/` when the conformance escape corpus runs with its fixed `PATH`.
+- In-session sandbox checks now recognize a guarded agent renderer supplied by a project's enabled extension.
+- The agent extension tests now exercise model overrides and renderer selection with the shipped hook and tool map, so the sandbox check lets the tests reach their dispatch assertions.
+- In-session sandbox checks now accept the renderer's shorthand forms of `join` for the `tools` field when they preserve the default comma and space.
+- In-session sandbox checks now recognize mandatory literal hooks with `guarantee_for` covering both member classes or `refuse_if_missing: true`, including redundant `degrade` settings.
+- In-session sandbox checks now accept empty lists for optional monitor and search tools. Required tools still need a native name.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
@@ -232,6 +237,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The guard now checks the MCP naming rule of an explicitly selected hook provider before accepting any call. Malformed rules and names that overlap built-in tools can no longer bypass role authorization.
 - The guard refuses glob searches with a `..` path component after a wildcard because they can reach outside the checked directory. A `..` before the first wildcard is allowed by this rule, but the protected-root check can still refuse the literal prefix.
 - When MCP tool names fail validation, the guard now uses the validated hook's denial status and output. A runtime that treats exit 2 as permission now receives the refusal it expects.
+- In-session members qualify for a strong sandbox and its effective read confinement only when the runtime has a usable hook protocol and its agent renderer attaches a blocking guard to every shell tool.
+- A strong in-session sandbox now also requires blocking hooks for every declared host file tool and the runtime's MCP namespace. Each mapped shell or file tool must reach the guard under the correct kind.
 
 ## [0.3.23] - 2026-12-10
 

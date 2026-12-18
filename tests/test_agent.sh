@@ -437,7 +437,12 @@ while read -r p m; do $DA agent remove "$m" --project "$p" >/dev/null 2>&1; done
 imp() { local t; t=$($DA provider import "$1" | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'); $DA provider import "$1" --plan "$t" --approved test >/dev/null 2>&1; }
 # locov: a runtime that cannot set the model per dispatch; ovl, an extension, provides the capability and counts once it is verified for locov
 LIBV=$T/c/packs/providers/locov; mkdir -p "$LIBV"
-jq '.provider = "locov" | .models.tiers = {fast: {model: "fake-s", alias: null, verified_on: null, source: "test"}, "*": {model: "fake-m", alias: null, verified_on: null, source: "test"}}' "$LIB/definition.json" > "$LIBV/definition.json"
+# Keep the synthetic models and TOML output, but dispatch through the shipped guard and its matching tool map.
+jq --slurpfile guarded lib/providers/claude-code.json '
+  .provider = "locov" | .models.tiers = {fast: {model: "fake-s", alias: "swift", verified_on: null, source: "test"}, "*": {model: "fake-m", alias: null, verified_on: null, source: "test"}}
+  | .barrier = $guarded[0].barrier | .resources.mcp = $guarded[0].resources.mcp
+  | .renderers.agent.fields |= (map(select(.to != "tools")) + [$guarded[0].renderers.agent.fields[] | select(.to == "tools" or .to == "hooks")])
+' "$LIB/definition.json" > "$LIBV/definition.json"
 python3 -I tests/handseal.py "$LIBV"
 OVL=$T/ext/ovl; mkdir -p "$OVL"
 jq -n '{schema:2,kind:"extension",extension:"ovl",description:"per-dispatch model override of locov",extends:"locov",provides:["per_dispatch_model_override"],
@@ -455,16 +460,20 @@ import provider as P
 P.record_verification("ovl", {"per_dispatch_model_override": {"hash": P.extension_hash("ovl", "locov", "local"), "by": "attest", "at": "2026-11-02", "note": "test"}})
 PY
 e=$($DA agent for build --profile quick --project locp 2>&1); rc=$?
-{ [ $rc = 0 ] && [ "${e%% *}" = worker ]; } && ok "extension verified: the profile's model is dispatched to the member (the project's capability, not the runtime's alone)" || no "ext verified: rc=$rc $e"
+quick_json=$($DA agent for build --profile quick --project locp --json); json_rc=$?
+{ [ $rc = 0 ] && [ "${e%% *}" = worker ] && grep -Fxq SANDBOX=strong <<<"$e" \
+  && [ $json_rc = 0 ] && jq -e '.member == "worker" and .model_id == "fake-s" and .model == "swift"' <<<"$quick_json" >/dev/null; } \
+  && ok "extension verified: the profile's model is dispatched to the member (the project's capability, not the runtime's alone)" \
+  || no "ext verified: rc=$rc $e json_rc=$json_rc $quick_json"
 jq 'del(.models.extensions)' "$T/c/projects/locp.json" > "$T/a.json" && mv "$T/a.json" "$T/c/projects/locp.json"
 $DA agent for build --profile quick --project locp >/dev/null 2>&1; [ $? = 2 ] && ok "and a project that did not enable it is refused again" || no "ext disabled"
 $DA agent remove worker --project locp >/dev/null 2>&1
 # rnl has no member renderer; rnext gives it one. The members of a project that enabled it are rendered from the composed definition
 LIBR=$T/c/packs/providers/rnl; mkdir -p "$LIBR"
-jq '.provider = "rnl" | del(.renderers)' "$LIB/definition.json" > "$LIBR/definition.json"
+jq '.provider = "rnl" | del(.renderers)' "$LIBV/definition.json" > "$LIBR/definition.json"
 python3 -I tests/handseal.py "$LIBR"
 RNX=$T/ext/rnext; mkdir -p "$RNX"
-jq -n --slurpfile d "$LIB/definition.json" '{schema:2,kind:"extension",extension:"rnext",description:"a member renderer for rnl",extends:"rnl",provides:["agent_definitions"],
+jq -n --slurpfile d "$LIBV/definition.json" '{schema:2,kind:"extension",extension:"rnext",description:"a member renderer for rnl",extends:"rnl",provides:["agent_definitions"],
   adds:{capabilities:{agent_definitions:{value:"yes",note:"n"}},renderers:{agent:$d[0].renderers.agent}}}' > "$RNX/definition.json"
 imp "$RNX" || no "could not import rnext"
 git init -q "$T/repo-r"
@@ -476,6 +485,11 @@ jq '.models.extensions = ["rnext"]' "$T/c/projects/rnp.json" > "$T/a.json" && mv
 out=$($DA agent add rn1 --roles build --project rnp 2>&1); RF=$T/s/render/rnp/rnl.agents/rn1.toml; [ -f "$RF" ] || RF=$T/repo-r/.fake/agents/rn1.toml
 { [ -f "$RF" ] && [ "$(toml "$RF" | jq -r .name)" = rn1 ]; } && ok "extension enabled: the member is rendered by the renderer the extension added" || no "rnl with extension: $out"
 $DA agent list | grep 'rn1 ' | grep -q '(' && no "rn1 flagged right after add: $($DA agent list | grep rn1)" || ok "and it is current"
+toml "$RF" | jq -e '.hooks.PreToolUse[0].hooks[0].command == "qargi __guard --provider rnl --project rnp --roles build"' >/dev/null \
+  && $DA agent add worker --roles build --project rnp >/dev/null 2>&1 \
+  && $DA agent for build --project rnp --json | jq -e '.member == "worker" and .sandbox == "strong"' >/dev/null \
+  && ok "dispatch uses the guarded renderer the extension supplied" || no "rnl guarded dispatch"
+$DA agent remove worker --project rnp >/dev/null 2>&1
 python3 -I - "$T/c/packs/providers/rnext" <<'PY'
 import json, os, sys
 p = os.path.join(sys.argv[1], "definition.json")

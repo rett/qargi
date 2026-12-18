@@ -11,7 +11,21 @@ Start with the run's **CARD**. A `BOX:` line gives the exact shell invocation fo
 
 Run `qargi doctor PROJECT` on the dispatch host. Check the member sandbox, nested namespace and leak results. An unavailable probe or a leak check marked unknown gives no evidence of containment. Linux needs bubblewrap and usable unprivileged user namespaces. Different modes can give different results on the same machine.
 
-For a selected local runtime, `qargi agent for` and `qargi local prepare` probe the corresponding mode before dispatch. Look for `SANDBOX=strong` or `SANDBOX=weak (accepted by WHO at WHEN)`. Strong means the mode passed its probe. Check the [exceptions](#exceptions-and-limits) too, especially for in-session writers. A missing required sandbox stops dispatch with `member-sandbox-off`. The read-only barrier is a separate requirement.
+For a selected local runtime, `qargi agent for` and `qargi local prepare` probe the corresponding mode before dispatch. Look for `SANDBOX=strong` or `SANDBOX=weak (accepted by WHO at WHEN)`. Strong means the runtime defines how to attach the sandbox and its mode passed the host probe. Check the [exceptions](#exceptions-and-limits) too, especially for in-session writers. A missing required sandbox stops dispatch with `member-sandbox-off`. The read-only barrier is a separate requirement.
+
+For in-session dispatch, the agent map must write one unconditional `hooks` field. Set `refuse_if_missing` to `true` or include both `write` and `read-only` in `guarantee_for`. Either requirement takes precedence over `degrade`. On its own, `degrade: refuse` still allows a missing field.
+
+The check requires a literal `value`. An unused `default` and an empty `transform` list leave it unchanged. Qargi cannot establish coverage from text templates, separate conditional fields, `from`, resolvers or any hook transform, even if a sample render looks identical.
+
+The `PreToolUse` matchers must explicitly list every shell, write, read and search tool declared by the hook, including host file tools. Each needs a synchronous command hook with the exact template `{barrier.guard_command}` and `onFailure: block`. Every native name in the tool map for `shell` or `monitor` must be a shell tool, `edit` and `write` must be write tools, `read` a read tool, and `search_text` and `search_files` search tools.
+
+Map each required tool (`shell`, `read`, `edit` and `write`) to at least one native name. To drop an optional tool such as `monitor`, `search_text` or `search_files`, omit its mapping or use `[]`. An empty string adds a blank name and fails the check.
+
+The `tools` field can keep the mapped list or apply a single `join` with the default comma and space. The renderer accepts `"join"`, `{"join": ", "}` and either form in a one-element list. Other separators and additional transforms fail the sandbox check.
+
+Qargi recognizes literal names separated by `|`. For MCP, it requires the literal prefix before the first placeholder in the validated `resources.mcp.permission_rule`, followed by `.*`. For example, `mcp__{server}__{tool}` requires `mcp__.*`. A rule with no prefix cannot establish coverage.
+
+An enabled extension can supply the project's agent renderer or agent directory. The hook protocol and any MCP naming rule must come from the runtime itself because the guard reads them directly from that definition. These checks cannot establish that a live session trusts the workspace, loads the member file or honors the hook.
 
 A real `qargi local run RUN` checks the registered run and probes the process mode again before starting an attempt or refreshing a sign-in. A dry run shows the [proposed command](providers.md#which-program-runs) without testing containment at launch. An invalid mount or failed containment report stops the launch.
 

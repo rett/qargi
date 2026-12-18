@@ -2965,13 +2965,107 @@ def launch_line(name, render, root=None, library=None, project=None, conf=None):
     return re.sub(r"\[([^\]]*)\]", group, tpl)
 
 
+def _guarded_matchers(groups):
+    """Recognize synchronous blocking PreToolUse commands and literal matcher alternatives.
+    Do not run a provider's regex or infer coverage from a substring of it."""
+    covered = set()
+    if not isinstance(groups, list):
+        return covered
+    for group in groups:
+        if not isinstance(group, dict) or set(group) != {"matcher", "hooks"} or not isinstance(group["hooks"], list):
+            continue
+        matcher = group["matcher"]
+        if not isinstance(matcher, str) or not all(re.fullmatch(r"[A-Za-z0-9_-]+(?:\.\*)?", s) for s in matcher.split("|")):
+            continue
+        for cmd in group["hooks"]:
+            if not isinstance(cmd, dict) or set(cmd) - {"type", "command", "onFailure", "timeout"}:
+                continue
+            if (cmd.get("type") == "command" and cmd.get("command") == "{barrier.guard_command}"
+                    and cmd.get("onFailure") == "block"
+                    and ("timeout" not in cmd or type(cmd["timeout"]) is int and cmd["timeout"] > 0)):
+                covered.update(matcher.split("|"))
+    return covered
+
+
+def _per_call_guard(doc):
+    """Check the protocol the guard reads and the map fields agent.sh uses for both member classes."""
+    import guard
+    import packs_mcp
+    import render
+
+    barrier = _dict(doc.get("barrier"))
+    hook = barrier.get("hook")
+    if guard.DEFAULT_MCP is None or barrier.get("kind") != "hook" or guard.hook_problem(hook):
+        return False
+    agents = _dict(_dict(doc.get("resources")).get("agents"))
+    if not isinstance(agents.get("project_dir"), str) or not agents["project_dir"].strip():
+        return False
+    spec = _dict(doc.get("renderers")).get("agent")
+    try:
+        mcp = guard.provider_mcp(hook, doc)
+        render._check_spec(spec)
+    except (guard.HookError, packs_mcp.McpError, render.RenderError):
+        return False
+
+    # Text templates can discard mapped fields. Require a direct, mandatory
+    # attachment, with no class filter, resolver or transform to change it.
+    hooks = [f for f in spec["fields"] if f["to"] == "hooks"]
+    tools = [f for f in spec["fields"] if f["to"] == "tools"]
+    if spec["format"] == "text" or len(hooks) != 1 or len(tools) != 1:
+        return False
+    field, tool_field = hooks[0], tools[0]
+    # Mirror render._map_fields: degrade alone cannot require a missing
+    # field. A nonempty literal with PreToolUse never uses its default.
+    mandatory = field.get("refuse_if_missing") or set(render.CLASSES).issubset(field.get("guarantee_for", []))
+    if not mandatory:
+        return False
+    if ("value" not in field or field.get("transform")
+            or set(field) - {"to", "value", "default", "transform", "refuse_if_missing", "guarantee_for", "degrade"}):
+        return False
+    covered = _guarded_matchers(_dict(field["value"]).get("PreToolUse"))
+    declared = hook["tool_names"]
+    if any(name not in covered or not re.fullmatch(r"[A-Za-z0-9_-]+", name)
+           for names in declared.values() for name in names):
+        return False
+    if mcp is not None:
+        # Match the whole namespace claimed by packs_mcp.is_claimed, including
+        # tools added to the member by its role after the map was defined.
+        prefix = packs_mcp.PLACEHOLDER.split(mcp["permission_rule"], 1)[0]
+        if not prefix or prefix + ".*" not in covered:
+            return False
+
+    # The guard must judge each native alias as the operation the neutral
+    # member requests. Optional tools may be absent from the map.
+    # _check_spec validated these transforms. A join without an argument
+    # uses the same comma and space as the explicit separator.
+    transforms = render._transform_list(tool_field.get("transform", []), "field tools")
+    if "when" in tool_field or "resolve" in tool_field or transforms not in ([], [("join", None)], [("join", ", ")]):
+        return False
+    mapping = tool_field.get("tool_map", {})
+    # An empty list contributes no native names, just like an omitted
+    # optional tool. Required tools must still contribute at least one.
+    if not all(mapping.get(key) for key in ("shell", "read", "edit", "write")):
+        return False
+    kinds = {"shell": "shell", "monitor": "shell", "read": "read", "edit": "write", "write": "write",
+             "search_text": "search", "search_files": "search"}
+    for key, kind in kinds.items():
+        if key not in mapping:
+            continue
+        names = mapping[key]
+        if isinstance(names, str):
+            names = [names]
+        if not set(names) <= set(declared.get(kind, ())):
+            return False
+    return True
+
+
 def _strong_sandbox(doc, probe_ok):
     """A probe alone cannot attach a sandbox. Check even definitions loaded without validate2."""
     if probe_ok is not True or _dict(doc).get("surface") != "local":
         return False
     disp = _dict(doc.get("dispatch"))
     if disp.get("mode") == "in-session":
-        return "sandbox" not in disp  # the envelope covers each shell call
+        return "sandbox" not in disp and _per_call_guard(doc)
     if disp.get("mode") != "command" or "sandbox" not in disp:
         return False
     schema = schema2()
@@ -2997,6 +3091,18 @@ def sandbox_level(project, runtime, probe_ok, conf=None, root=None, library=None
     try:
         name = resolve_runtime(runtime, "local", root, library)
         doc = definition(name, "local", root, library)
+        if project and probe_ok is True and _dict(doc.get("dispatch")).get("mode") == "in-session":
+            # Extensions only add keys. A complete member map needs no
+            # extension lookup. Otherwise use the same composition as agent.sh,
+            # here rather than in definition(), which compose itself calls.
+            resources = _dict(doc.get("resources"))
+            if ("agent" not in _dict(doc.get("renderers")) or resources.get("agents") is None
+                    or resources.get("mcp") is None):
+                comp = compose(name, "local", project, root=root, library=library, conf=conf)
+                # __guard reads the runtime's own protocol and MCP names.
+                if any(comp["provenance"].get(key, name) != name for key in ("barrier", "resources.mcp")):
+                    probe_ok = False
+                doc = comp["definition"]
     except ProviderError:
         return "none"
     if _strong_sandbox(doc, probe_ok):
