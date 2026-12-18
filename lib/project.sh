@@ -183,7 +183,7 @@ provision_reads() {
 }
 
 # gated_path PATH JSON -> prints, and succeeds, when PATH is an answer that only a plan token and an approval may change (the verb that does is
-# named); JSON is the value being stored there (set) or the one being removed (unset). A whole models object counts when it holds those keys.
+# named). Check both the incoming and the outgoing value when replacing a whole models or packs object.
 gated_path() {
   case $1 in
     packs.member_skills|packs.member_skills.*) echo "qargi packs member-skills PROJECT --enable|--disable"; return 0;;
@@ -197,7 +197,7 @@ gated_path() {
     models.reads_ack|models.reads_ack.*) echo "qargi provider accept NAME --surface local --reads (or qargi provider enable PROJECT --runtime NAME for an extra runtime)"; return 0;;
     models.runtime_exec|models.runtime_exec.*) echo "qargi provider accept NAME --surface local --executable PATH (or --clear)"; return 0;;
     models) if jq -e 'type == "object" and (has("extensions") or has("extra_runtimes") or has("run_options") or has("accept_no_barrier") or has("accept_no_sandbox") or has("reads_ack") or has("runtime_exec"))' >/dev/null 2>&1 <<<"$2"; then
-              echo "qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME [--option OPTION], qargi provider accept NAME --surface S --no-barrier, qargi provider accept NAME --surface local --no-sandbox|--reads|--executable PATH (models.extensions, models.extra_runtimes, models.run_options, models.accept_no_barrier, models.accept_no_sandbox, models.reads_ack and models.runtime_exec are set by them)"; return 0; fi;;
+              echo "qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME [--option OPTION], qargi provider accept NAME --surface S --no-barrier, qargi provider accept NAME --surface local --no-sandbox|--reads|--executable PATH|--clear (models.extensions, models.extra_runtimes, models.run_options, models.accept_no_barrier, models.accept_no_sandbox, models.reads_ack and models.runtime_exec are set by them)"; return 0; fi;;
   esac
   return 1
 }
@@ -1491,9 +1491,11 @@ PY
     # changed with a plan token and an approval, by their own verbs; this verb has neither, so it refuses them (also as keys of a whole models
     # object), for every caller and always. Those verbs store them through lib/gated_answers.py, which this verb never calls and nothing a
     # caller sets (an environment variable, an option) can reach from here
+    was=$(answer_was "$PROJ_DIR/$n.json" "$path") || fail "cannot read the stored answers of $n; nothing changed"
     gated=$(gated_path "$path" "$val") || gated=''
-    if [ -z "$gated" ] && [ "$path" = packs ]; then
-      gated=$(gated_path "$path" "$(answer_was "$PROJ_DIR/$n.json" packs)") || gated=''
+    if [ -z "$gated" ] && [[ $path = models || $path = packs ]]; then
+      # Omitting a stored key removes it too. Losing runtime_exec would return the launch to PATH.
+      gated=$(gated_path "$path" "$was") || gated=''
     fi
     [ -z "$gated" ] || { echo "qargi: $path is not set with project set: it changes what an agent may run on or accepts running without a read-only barrier or member sandbox, so it takes a plan token and an approval: $gated" >&2; exit 2; }
     # a runtime that exists but does not serve that surface cannot be what the project runs there: refused (exit 2), as attach and new refuse it,
@@ -1518,7 +1520,6 @@ PY
     # nothing else changes) or stays unset when there was none
     carry=''
     case $path in models.provider.*) jq -e '(try .models.provider catch null) | type == "string" and test("\\S")' "$PROJ_DIR/$n.json" >/dev/null 2>&1 && carry=$(jq -r '.models.provider | gsub("^\\s+|\\s+$"; "")' "$PROJ_DIR/$n.json");; esac
-    was=$(answer_was "$PROJ_DIR/$n.json" "$path")
     ans_stage
     jq --argjson v "$val" --arg p "$path" --arg carry "$carry" '
       (if ($p | startswith("models.provider.")) and ((try .models.provider catch null) | type) == "string"

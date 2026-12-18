@@ -232,6 +232,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The guard now checks the MCP naming rule of an explicitly selected hook provider before accepting any call. Malformed rules and names that overlap built-in tools can no longer bypass role authorization.
 - The guard refuses glob searches with a `..` path component after a wildcard because they can reach outside the checked directory. A `..` before the first wildcard is allowed by this rule, but the protected-root check can still refuse the literal prefix.
 - When MCP tool names fail validation, the guard now uses the validated hook's denial status and output. A runtime that treats exit 2 as permission now receives the refusal it expects.
+- `qargi project set` now refuses to replace `models` when that would drop a pinned executable, a sandbox exception or another gated answer. Use `qargi provider accept NAME --surface local --clear` to remove a pin.
 
 ## [0.3.23] - 2026-12-10
 

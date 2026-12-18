@@ -424,6 +424,37 @@ for kv in 'models.extensions|["x"]|provider enable' 'models.extensions.0|"x"|pro
   { [ $rc = 2 ] && grep -q "qargi $want" <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   set refuses $k ($v) with exit 2 and points to qargi $want" || { echo "FAIL set $k $v (rc=$rc): $msg"; fail=1; }
 done
 $DA project set demo models.provider.local claude-code >/dev/null 2>&1 && [ "$(jq -r .models.provider.local $T/c/projects/demo.json)" = claude-code ] && echo "ok   set still takes models.provider.local" || { echo "FAIL set models.provider.local"; fail=1; }
+# Replacing models must not drop a gated key by omission. Store each alone so one cannot hide a missing check for another.
+plain_models=$(jq -c .models "$T/before.json")
+refuse_models() { # stored key, replacement
+  local msg rc
+  cp "$T/gated.json" "$T/c/projects/demo.json"
+  msg=$($DA project set demo models "$2" 2>&1); rc=$?
+  { [ "$rc" = 2 ] && grep -qF 'qargi provider' <<<"$msg" && cmp -s "$T/gated.json" "$T/c/projects/demo.json"; } \
+    && echo "ok   set models $2 cannot drop $1" || { echo "FAIL set models dropped $1 (rc=$rc): $msg"; fail=1; }
+}
+for f in "$SBOX_KEY" ".models.reads_ack.local.fake=$RACK" ".models.accept_no_barrier.local=$ACC" \
+         '.models.extensions=["x"]' '.models.extra_runtimes.local=["fake"]' '.models.run_options.local={}'; do
+  jq "$f" "$T/before.json" > "$T/gated.json"
+  refuse_models "$f" "$plain_models"
+done
+runtime=$(jq -r .provider.local <<<"$plain_models")
+jq --arg rt "$runtime" --argjson pin "$REXE" '.models.runtime_exec.local[$rt]=$pin' "$T/before.json" > "$T/gated.json"
+for v in "$plain_models" '{}' null '[]' invalid '{"runtime_exec":null}'; do refuse_models runtime_exec "$v"; done
+$DA project set demo models.provider "$(jq -c '.provider | del(.cloud)' <<<"$plain_models")" >/dev/null 2>&1 \
+  && jq -e --arg rt "$runtime" --argjson pin "$REXE" '.models.provider == {local:$rt} and .models.runtime_exec.local[$rt] == $pin' "$T/c/projects/demo.json" >/dev/null \
+  && echo "ok   set models.provider keeps the pin" || { echo "FAIL set models.provider with pin"; fail=1; }
+rtok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
+clear_pin() { local tool=$PWD/bin/qargi; (cd "$T" && "$tool" provider accept "$runtime" --surface local --project demo --clear "$@"); }
+cp "$T/c/projects/demo.json" "$T/pinned.json"
+msg=$(clear_pin 2>&1); rc=$?
+tok=$(rtok <<<"$msg")
+{ [ "$rc" = 0 ] && [ -n "$tok" ] && cmp -s "$T/pinned.json" "$T/c/projects/demo.json" && clear_pin --plan "$tok" --approved "remove the pin" \
+    && jq -e '.models | has("runtime_exec") | not' "$T/c/projects/demo.json" >/dev/null; } \
+  && echo "ok   approved provider accept --clear removes the pin" || { echo "FAIL provider accept --clear: $msg"; fail=1; }
+$DA project set demo models "$plain_models" >/dev/null 2>&1 && [ "$(jq -c .models "$T/c/projects/demo.json")" = "$plain_models" ] \
+  && echo "ok   set models after clearing the pin" || { echo "FAIL set models after clear"; fail=1; }
+cp "$T/before.json" "$T/c/projects/demo.json"
 # render.owner (the key whose envelopes authorize spend) and render.broker (the broker's key and the program the lead's render gate runs): every change takes a plan
 # token and the owner's words; a set that leaves both as stored is plain, and a member run is refused
 ssh-keygen -q -t ed25519 -N '' -C owner -f "$T/rk-owner" && ssh-keygen -q -t ed25519 -N '' -C broker -f "$T/rk-broker" || { echo "FAIL (setup) ssh-keygen"; fail=1; }
@@ -431,7 +462,6 @@ rown=$(jq -nc --arg f "$(ssh-keygen -lf "$T/rk-owner.pub" | awk '{print $2}')" '
 rbrk=$(jq -nc --arg k "$(cat "$T/rk-broker.pub")" '{key: $k, command: ["/usr/bin/true"]}')
 # the callers of set belong to the scratch fixture even when this test runs from an active member clone (as vset below: a member run is refused)
 rset() { local tool=$PWD/bin/qargi; (cd "$T" && "$tool" project set "$@"); }
-rtok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
 cp $T/c/projects/demo.json $T/before.json
 for kv in "render.owner|$rown" "render.broker|$rbrk" "render|{\"owner\":$rown}"; do
   IFS='|' read -r k v <<<"$kv"
