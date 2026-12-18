@@ -3,7 +3,7 @@
 """Provider definitions: lib/provider.py (definition, validate2, cap, effective, require_barrier, layout, the verbs) against
 lib/providers/schema-2.json. The shipped claude-code, claude-platform and the claude catalog are the real examples; every changed
 definition is a copy in a temporary directory, never the user's data.
-Run: python3 tests/test_provider.py"""
+Run: python3 tests/test_provider.py (all), or select Cases or ExceptCases for one suite step."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
@@ -3592,23 +3592,24 @@ class Cases(LibraryBase):
         self.assertEqual(res["status"], "fail")                                  # a barrier that denies everything is not a read-only barrier either
 
     def adapter_pack(self, name, adapter_text=None):
-        """A pack with the claude-code adapter and its stand-in transport, as a library pack named `name`."""
-        d = P.definition("claude-code")
-        d["resources"].pop("contract_addenda", None)
-        d["provider"] = name
-        d["adapter"] = "adapter"
-        d["capabilities"] = {"read_only_barrier": {"value": "yes", "note": "n"}}
-        d["barrier"] = {"kind": "adapter"}
-        d["adapter_verbs"] = ["resolve", "dispatch-local", "barrier-check"]
-        d["family"] = None
-        d["models"] = {"catalog": "claude", "use": "alias"}
-        src = os.path.join(self.src, name)
-        os.makedirs(src)
-        jwrite(os.path.join(src, "definition.json"), d)
-        shutil.copy(os.path.join(LIB, "providers", "claude-code", "adapter"), os.path.join(src, "adapter"))
-        if adapter_text is not None:
-            fwrite(os.path.join(src, "adapter"), adapter_text)
-        os.chmod(os.path.join(src, "adapter"), 0o755)
+        """A sealed-pack example that renders agents and delegates its barrier to the shipped default guard."""
+        d = runtime(name, models=CODE["models"], dispatch=CODE["dispatch"], notes={"spawn": CODE["notes"]["spawn"]},
+                    agents=CODE["agents"], resources={"agents": CODE["resources"]["agents"]},
+                    renderers={"agent": CODE["renderers"]["agent"]},
+                    adapter="adapter", adapter_verbs=["resolve", "dispatch-local", "barrier-check"],
+                    capabilities={"read_only_barrier": {"value": "yes", "note": "n"}}, barrier={"kind": "adapter"})
+        if adapter_text is None:
+            # Give the harness's scratch tree its own run. Otherwise the corpus write outside
+            # its sample run can still be in an enclosing member's writable TMP.
+            for marker in ("ability", "refs.before"):
+                path = os.path.join(hermetic.ROOT, "tmp", marker)
+                with open(path, "x") as f:
+                    f.write("build\n")
+                self.addCleanup(os.unlink, path)
+            # Run the harness's sibling adapter in place. A copy would select this pack's name
+            # for both barrier-check and dispatch-local, but this pack has no hook of its own.
+            adapter_text = '#!/bin/sh\nexec "$(dirname "$0")/../claude-code/adapter" "$@"\n'
+        src = self.source(name, d, files={"adapter": adapter_text}, execs=("adapter",))
         shutil.copytree(os.path.join(HERE, "providers", "claude-code"), os.path.join(src, "conformance"), ignore=shutil.ignore_patterns("__pycache__"))
         return src
 
@@ -5813,6 +5814,12 @@ class Review(unittest.TestCase):
     def test_a_control_character_in_a_run_home_name_is_shown_escaped(self):
         rv, got = self.home_lines({"dispatch": {"home": {"env": "F\x1b[2K", "dir": ".f‮", "link": [{"from": "~/.f/a\x07", "to": "a"}]}}})
         self.assertEqual(got, ["run home (dispatch.home): F\\x1b[2K is RUN/home/.f\\u202e; files of your home linked into it for each run: ~/.f/a\\x07 as a"])
+
+
+def ExceptCases():
+    """Collect every other test, including new classes, in unittest's discovery order."""
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    return unittest.TestSuite(test for group in suite for test in group if type(test) is not Cases)
 
 
 if __name__ == "__main__":
