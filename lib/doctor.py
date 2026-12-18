@@ -46,8 +46,8 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
                  before the check returns. `expected` when it cannot: qargi gate then refuses a profile with an overlay bind. `unknown` when the
                  sandbox cannot be set up.
   member-sandbox
-                 the per-call member view and the helper's containment report. Failure warns without a project and fails for a project
-                 that requires it. An owner exception covers write runs of the named runtime only.
+                 availability of each enabled runtime's required sandbox, or the per-call host probe alone without local runtimes.
+                 An owner exception covers write runs of the named runtime only.
   member-sandbox-nested
                  an inner bwrap inside the process view. Failure warns for runtimes that request nested user namespaces.
   member-sandbox-leaks
@@ -427,23 +427,16 @@ def make_member_doctor():
     print("%s: member-sandbox: %s" % ("ok" if ok else "expected", detail))
 
 
-def member_requirement(project, runtimes, detail):
-    """A failed per-call probe. One runtime's exception can never cover another runtime."""
-    import provider as P
-    if not runtimes:
-        return check("member-sandbox", "warn", detail)
-    required, accepted = [], []
-    for runtime in runtimes:
-        record = P.sandbox_acceptance(project, runtime)
-        if record:
-            accepted.append("%s by %s at %s" % (clean(runtime), clean(record["by"]), record["at"]))
-        else:
-            required.append(clean(runtime))
-    if required:
-        detail += ". Dispatch will refuse for " + ", ".join(required)
-    if accepted:
-        detail += ". Accepted for write runs only on " + ", ".join(accepted)
-    return check("member-sandbox", "fail" if required else "expected", detail)
+def member_requirement(isolation, per_call):
+    """With no selected runtimes, report the host probe alone. Otherwise every required shape must work."""
+    if not isolation:
+        ok, detail = per_call
+        return check("member-sandbox", "ok" if ok else "warn", detail)
+    unavailable = [row for row in isolation if row["level"] != "strong"]
+    if unavailable:
+        status = "fail" if any(row["level"] == "none" for row in unavailable) else "expected"
+        return check("member-sandbox", status, "; ".join(row["detail"] for row in unavailable))
+    return check("member-sandbox", "ok", "; ".join(row["detail"] for row in isolation))
 
 
 def member_isolation(project, runtimes, per_call):
@@ -458,22 +451,34 @@ def member_isolation(project, runtimes, per_call):
             dispatch = P.definition(runtime, "local").get("dispatch", {})
         except P.ProviderError:
             dispatch = {}
-        sandbox = dispatch.get("sandbox") if isinstance(dispatch, dict) else None
-        available = per_call
-        if isinstance(sandbox, dict):
+        mode = dispatch.get("mode") if isinstance(dispatch, dict) else None
+        sandbox = dispatch.get("sandbox") if mode == "command" else None
+        if mode == "in-session":
+            available, why = per_call
+            why = "invalid per-call dispatch or guard hook" if available else "per-call sandbox: " + why
+        elif isinstance(sandbox, dict):
             needs_inner = sandbox.get("userns") == "nested"
             available, why = MS.probe("process", sandbox, nested=needs_inner)
             if needs_inner:
                 nested = True
                 if not available:
                     problems.append("%s: %s" % (clean(runtime), clean(why)))
+            why = "invalid dispatch.sandbox" if available else "process sandbox: " + clean(why, 1024)
+        else:
+            available = False
+            why = "missing or invalid dispatch.sandbox" if mode == "command" else "no usable local dispatch"
         level = P.sandbox_level(project, runtime, available)
-        status = {"strong": "ok", "weak": "expected", "none": "unknown"}[level]
+        record = P.sandbox_acceptance(project, runtime) if level == "weak" else None
+        if level == "weak" and not record:  # the exception disappeared between reads
+            level = "none"
+        status = {"strong": "ok", "weak": "expected", "none": "fail"}[level]
         detail = "%s: %s" % (clean(runtime), level)
         if level == "strong":
             detail += " (process sandbox, %s network)" % sandbox["net"] if sandbox else " (per-call shell sandbox, no network)"
-        elif level == "weak":
-            detail += " (write runs only)"
+        else:
+            detail += " (%s)" % why
+            if record:
+                detail += ". Accepted for write runs only on %s by %s at %s" % (clean(runtime), clean(record["by"]), record["at"])
         isolation.append(dict(check("isolation", status, detail), runtime=runtime, level=level))
 
     if not nested:
@@ -485,22 +490,49 @@ def member_isolation(project, runtimes, per_call):
     return check("member-sandbox-nested", status, detail), isolation
 
 
+def _cloud_only(answers, project, local_error):
+    """Only a resolved cloud runtime can justify falling back to the host probe."""
+    import provider as P
+    models = answers.get("models") if answers else None
+    selection = models.get("provider") if isinstance(models, dict) else None
+    if P.extra_runtimes_of(answers) or (isinstance(selection, dict) and "local" in selection):
+        return False
+    try:
+        # NoProvider for a single name can mean a broken definition. Check
+        # that runtime itself before a namesake family can hide the error.
+        if isinstance(selection, str) and isinstance(local_error, P.NoProvider):
+            runtime = selection.strip()
+        else:
+            runtime = P.provider_of(answers, "cloud", project)
+        P.definition(runtime, "cloud")
+    except P.ProviderError:
+        return False
+    return True
+
+
 def check_member_sandbox(project):
     import member_sandbox as MS
     import provider as P
     runtimes = []
+    resolution_error = None
     if project:
         try:
             primary, extras = P.local_runtimes_of(project)
             runtimes = [primary, *extras]
-        except P.ProviderError:
-            pass  # no local runtime to assess
+        except (P.NoProvider, P.NoRuntime) as e:
+            if not _cloud_only(P.project_answers(project), project, e):
+                resolution_error = e
+        except P.ProviderError as e:
+            resolution_error = e
 
-    ok, detail = member_probe()
-    member = check("member-sandbox", "ok", detail) if ok else member_requirement(project, runtimes, detail)
-    nested, isolation = member_isolation(project, runtimes, ok)
+    per_call = member_probe()
+    nested, isolation = member_isolation(project, runtimes, per_call)
+    if resolution_error:
+        member = check("member-sandbox", "fail", "cannot resolve local runtimes: " + clean(resolution_error))
+    else:
+        member = member_requirement(isolation, per_call)
 
-    if ok:
+    if per_call[0]:
         clear, ids = MS.leak_check()
         leaks = check("member-sandbox-leaks", "ok" if clear else "fail", "no forbidden resources visible" if clear else ids)
     else:

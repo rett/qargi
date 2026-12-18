@@ -11,6 +11,10 @@ Start with the run's **CARD**. A `BOX:` line gives the exact shell invocation fo
 
 Run `qargi doctor PROJECT` on the dispatch host. Check the member sandbox, nested namespace and leak results. An unavailable probe or a leak check marked unknown gives no evidence of containment. Linux needs bubblewrap and usable unprivileged user namespaces. Different modes can give different results on the same machine.
 
+The `member-sandbox` check summarizes the `isolation` rows for all enabled local runtimes. If doctor cannot resolve a configured local runtime, the check fails even when the host probe succeeds. It reports the host probe alone when there is no project or when the project's selection resolves only to a cloud runtime and there are no extra local runtimes. A missing or malformed provider definition cannot establish that a project is cloud-only.
+
+In-session runtimes need the per-call view and a usable guard. Doctor checks each command runtime's declared process view, including an inner bubblewrap probe when the runtime requests nested user namespaces. A missing or failed requirement gives `fail` unless the owner accepted that runtime for writes, in which case it gives `expected`. The exception never covers read-only runs. A command-only project can pass even when the per-call view is unavailable. The separate leak check uses that view and then reports `unknown`.
+
 For a selected local runtime, `qargi agent for` and `qargi local prepare` probe the corresponding mode before dispatch. Look for `SANDBOX=strong` or `SANDBOX=weak (accepted by WHO at WHEN)`. Strong means the runtime defines how to attach the sandbox and its mode passed the host probe. Check the [exceptions](#exceptions-and-limits) too, especially for in-session writers. A missing required sandbox stops dispatch with `member-sandbox-off`. The read-only barrier is a separate requirement.
 
 For in-session dispatch, the agent map must write one unconditional `hooks` field. Set `refuse_if_missing` to `true` or include both `write` and `read-only` in `guarantee_for`. Either requirement takes precedence over `degrade`. On its own, `degrade: refuse` still allows a missing field.

@@ -840,15 +840,19 @@ class Sandbox(Base):
 class MemberSandbox(Base):
     ACCEPT = {"by": "owner", "at": "2026-12-15T12:00:00Z", "reason": "test exception"}
 
-    def checks(self, project="app", *, per_call=(True, ""), nested=(True, ""), leaks=(True, "")):
-        with (mock.patch.object(MS, "probe", side_effect=[per_call, nested]) as probe,
+    def checks(self, project="app", *, per_call=(True, ""), nested=(True, ""), process=None, leaks=(True, "")):
+        results = [per_call, nested] if process is None else [per_call, process, nested]
+        with (mock.patch.object(MS, "probe", side_effect=results) as probe,
               mock.patch.object(MS, "leak_check", return_value=leaks) as leak):
             rows = D.check_member_sandbox(project)
         self.assertEqual(probe.call_args_list[0], mock.call("per_call"))
-        self.assertEqual(probe.call_count, 2)
+        self.assertEqual(probe.call_count, len(results))
         self.assertEqual(leak.call_count, int(per_call[0]))
-        self.process = probe.call_args
+        self.process = probe.call_args_list[1]
         self.isolation = [(c["runtime"], c["level"]) for c in rows if c["name"] == "isolation"]
+        for row in rows:
+            if row["name"] == "isolation":
+                self.assertEqual(row["status"], {"strong": "ok", "weak": "expected", "none": "fail"}[row["level"]])
         return {c["name"]: c for c in rows if c["name"] != "isolation"}
 
     def test_each_runtime_uses_its_own_shape(self):
@@ -862,10 +866,61 @@ class MemberSandbox(Base):
             self.assertEqual(rows[name]["status"], "ok")
         self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "strong")])
         rows = self.checks(nested=(False, "inner bwrap exited 1"))
-        self.assertEqual(rows["member-sandbox"]["status"], "ok")
+        self.assertEqual(rows["member-sandbox"]["status"], "fail")
+        self.assertIn("codex", rows["member-sandbox"]["detail"])
         self.assertEqual(rows["member-sandbox-nested"]["status"], "warn")
         self.assertIn("codex: inner bwrap exited 1", rows["member-sandbox-nested"]["detail"])
         self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "none")])
+        rows = self.checks(per_call=(False, "no per-call sandbox"))
+        self.assertEqual(rows["member-sandbox"]["status"], "fail")
+        self.assertIn("claude-code", rows["member-sandbox"]["detail"])
+        self.assertEqual(self.isolation, [("claude-code", "none"), ("codex", "strong")])
+
+    def test_command_only_requires_its_process_view_even_without_nesting(self):
+        import provider as P
+        models = {"provider": {"local": "codex"}}
+        self.project(models=models)
+        rows = self.checks(per_call=(False, "per-call unavailable"))
+        self.assertEqual(rows["member-sandbox"]["status"], "ok")
+        self.assertIn("process", rows["member-sandbox"]["detail"])
+        self.assertEqual(rows["member-sandbox-leaks"]["status"], "unknown")
+        self.assertEqual(self.isolation, [("codex", "strong")])
+        doc = P.definition("codex", "local")
+        sandbox = doc["dispatch"]["sandbox"]
+        sandbox["userns"] = "disabled"
+        with mock.patch.object(P, "definition", return_value=doc):
+            failure = (False, "process unavailable")
+            rows = self.checks(process=failure)
+            self.assertEqual(self.process, mock.call("process", sandbox, nested=False))
+            self.assertEqual(rows["member-sandbox"]["status"], "fail")
+            self.assertIn(failure[1], rows["member-sandbox"]["detail"])
+            self.assertEqual(rows["member-sandbox-nested"]["status"], "ok")
+            self.assertEqual(self.isolation, [("codex", "none")])
+            models["accept_no_sandbox"] = {"local": {"codex": self.ACCEPT}}
+            self.project(models=models)
+            row = self.checks(process=failure)["member-sandbox"]
+            self.assertEqual(row["status"], "expected")
+            self.assertIn("write runs only", row["detail"])
+            self.assertEqual(self.isolation, [("codex", "weak")])
+            self.assertEqual(P.sandbox_level("app", "codex", False, cls="read-only"), "none")
+            self.assertEqual(self.checks(process=(True, ""))["member-sandbox"]["status"], "ok")
+
+    def test_successful_probes_cannot_supply_a_missing_shape_or_hook(self):
+        import provider as P
+        for runtime, key in (("codex", "dispatch.sandbox"), ("claude-code", "hook")):
+            with self.subTest(runtime):
+                self.project(models={"provider": {"local": runtime}})
+                doc = P.definition(runtime, "local")
+                if runtime == "codex":
+                    del doc["dispatch"]["sandbox"]
+                else:
+                    del doc["barrier"]["hook"]
+                with mock.patch.object(P, "definition", return_value=doc):
+                    row = self.checks()["member-sandbox"]
+                self.assertEqual(row["status"], "fail")
+                self.assertIn(runtime, row["detail"])
+                self.assertIn(key, row["detail"])
+                self.assertEqual(self.isolation, [(runtime, "none")])
 
     def test_disabled_namespaces_keep_the_setting_and_fail_by_default(self):
         self.project()
@@ -893,6 +948,12 @@ class MemberSandbox(Base):
         self.assertEqual(self.isolation, [("claude-code", "weak")])
         models["extra_runtimes"] = {"local": ["codex"]}
         self.project(models=models)
+        row = self.checks(per_call=failure)["member-sandbox"]
+        self.assertEqual(row["status"], "expected")
+        self.assertEqual(self.isolation, [("claude-code", "weak"), ("codex", "strong")])
+        row = self.checks(nested=failure)["member-sandbox"]
+        self.assertEqual(row["status"], "fail")
+        self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "none")])
         row = self.checks(per_call=failure, nested=failure)["member-sandbox"]
         self.assertEqual(row["status"], "fail")
         self.assertIn("codex", row["detail"])
@@ -903,6 +964,62 @@ class MemberSandbox(Base):
         accepted["codex"] = dict(self.ACCEPT, at="invalid")
         self.project(models=models)
         self.assertEqual(self.checks(per_call=failure, nested=failure)["member-sandbox"]["status"], "fail")
+
+    def test_unresolved_runtime_cannot_pass_on_the_host_probe(self):
+        for name in ("missingruntime", "claude-platform", 42):
+            with self.subTest(name=name):
+                self.project(models={"provider": {"local": name}})
+                rows = self.checks()
+                self.assertEqual(rows["member-sandbox"]["status"], "fail")
+                self.assertIn("cannot resolve local runtimes", rows["member-sandbox"]["detail"])
+                if isinstance(name, str):
+                    self.assertIn(name, rows["member-sandbox"]["detail"])
+                self.assertEqual(rows["member-sandbox-leaks"]["status"], "ok")
+                self.assertEqual(self.isolation, [])
+
+    def test_invalid_provider_cannot_pass_as_cloud_only(self):
+        import provider as P
+        with open(os.path.join(self.t, "broken.json"), "w") as f:
+            json.dump(dict(P.definition("claude-code"), provider="broken", schema=1), f)
+        with mock.patch.object(P, "PROVIDERS", self.t):
+            for selection in ("broken", {"cloud": "broken"}, {}, ""):
+                with self.subTest(selection=selection):
+                    self.project(models={"provider": selection})
+                    row = self.checks()["member-sandbox"]
+                    self.assertEqual(row["status"], "fail")
+                    self.assertIn("cannot resolve local runtimes", row["detail"])
+
+    def test_cloud_only_family_must_have_no_ambiguous_local_choice(self):
+        import provider as P
+        cloud, local = P.definition("claude-platform"), P.definition("claude-code")
+        with open(os.path.join(self.t, "hosted.json"), "w") as f:
+            json.dump(dict(cloud, provider="hosted", family="family"), f)
+        self.project(models={"provider": "family"})
+        with mock.patch.object(P, "PROVIDERS", self.t):
+            self.assertEqual(self.checks()["member-sandbox"]["status"], "ok")
+            self.assertEqual(self.isolation, [])
+            with open(os.path.join(self.t, "family.json"), "w") as f:
+                json.dump(dict(local, provider="family", schema=1), f)
+            self.assertEqual(self.checks()["member-sandbox"]["status"], "fail")
+            for name in ("first", "second"):
+                with open(os.path.join(self.t, name + ".json"), "w") as f:
+                    json.dump(dict(local, provider=name, family="family"), f)
+            self.assertEqual(self.checks()["member-sandbox"]["status"], "fail")
+
+    def test_cloud_only_project_still_reports_the_host_probe(self):
+        for selection in ("claude-platform", {"cloud": "claude-platform"}, {"cloud": "claude"}):
+            self.project(models={"provider": selection})
+            self.assertEqual(self.checks()["member-sandbox"]["status"], "ok")
+            self.assertEqual(self.checks(per_call=(False, "no bwrap"))["member-sandbox"]["status"], "warn")
+            self.assertEqual(self.isolation, [])
+        self.project(models={"provider": "claude-platform", "extra_runtimes": {"local": ["codex"]}})
+        self.assertEqual(self.checks()["member-sandbox"]["status"], "fail")
+
+    def test_unreadable_answers_cannot_pass_on_the_host_probe(self):
+        self.project()
+        with open(os.path.join(os.environ["QARGI_CONF"], "projects", "app.json"), "w") as f:
+            f.write("{")
+        self.assertEqual(self.checks()["member-sandbox"]["status"], "fail")
 
     def test_no_project_warns_only_for_per_call_failure(self):
         rows = self.checks(None, per_call=(False, "no bwrap"), nested=(False, "cannot nest"))

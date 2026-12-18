@@ -254,6 +254,10 @@ class Ambiguous(Refused):
     """A family name that matches more than one runtime on a surface."""
 
 
+class NoRuntime(Refused):
+    """Neither a runtime of this name nor a family member on the requested surface was found."""
+
+
 class NotServed(Refused):
     """A runtime of that name exists but does not serve the surface (provider_of turns it into NoProvider for a single name)."""
 
@@ -2870,7 +2874,7 @@ def _resolve(name, surface, root, library):
     if own:
         raise NotServed("the provider %s does not serve the %s surface (it serves %s)" % (name, surface, ", ".join(served) or "none"))
     available = sorted(runtimes | {f for f in families if f})
-    raise Refused("no runtime or family '%s' for the %s surface; available: %s" % (name, surface, ", ".join(available) or "none"))
+    raise NoRuntime("no runtime or family '%s' for the %s surface; available: %s" % (name, surface, ", ".join(available) or "none"))
 
 
 def skills_dirs(name=None, root=None, library=None):
