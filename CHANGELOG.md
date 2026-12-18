@@ -247,6 +247,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local prepare` records `in_session_runtime` for in-session runs. A provider change can no longer launch these runs as commands.
 - The guard and `qargi __box` require an in-session registration for per-call access and honor `QARGI_MEMBER_RUN`. The guard checks the hook runtime for shell and file calls. Prepare a fresh run if the registration lacks the runtime.
 - The guard checks overlapping TMPs and refuses searches above a command run or its external TMP, including searches by writers with a sandbox exception.
+- When shipped member policy is unreadable, `qargi __guard` uses the explicitly selected hook’s denial protocol so the runtime recognizes the refusal.
 
 ## [0.3.23] - 2026-12-10
 

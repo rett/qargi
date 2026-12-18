@@ -9946,7 +9946,7 @@ def main():
     _RUNTIME[0] = DEFAULT_RUNTIME
     name = read_provider(sys.argv[1:])
     hook = DEFAULT_HOOK
-    if name is not None and DEFAULT_HOOK is not None:
+    if name is not None:
         hook = None
         try:
             if not name:
@@ -9956,8 +9956,11 @@ def main():
                 _MCP[0] = provider_mcp(hook, doc)
                 _RUNTIME[0] = name
         except Exception as e:
-            return refuse(hook, "qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed."
-                          % (name or "?", e))
+            # With broken defaults, report the policy failure below. Only
+            # a validated explicit hook can supply its denial protocol.
+            if DEFAULT_MCP is not None:
+                return refuse(hook, "qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed."
+                              % (name or "?", e))
     if DEFAULT_MCP is None:
         return refuse(hook, "qargi guard: cannot read the shipped member policy, refusing every call.")
     cls = read_class(sys.argv[1:])

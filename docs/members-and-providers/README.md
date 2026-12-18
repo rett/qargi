@@ -41,6 +41,8 @@ A `Monitor` command is judged exactly as a `Bash` command is, and a `Glob` call 
 search of the directory its pattern starts in (the hook data's `glob_pointers`); `TaskStop`,
 `ToolSearch` and `Skill` are not hooked, since they run no command and change no file.
 
+If the guard cannot load the shipped member policy, it refuses every call. A valid hook selected with `--provider` determines the denial status and output format. With no usable protocol the guard writes the reason to standard error and exits 2.
+
 ### MCP tools
 
 A member has no MCP tool unless a tool pack reaches one of its roles (`qargi tool link`, see
