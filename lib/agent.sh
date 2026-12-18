@@ -53,6 +53,7 @@ AGENT_PY=$(cat <<'PYEOF'
 #                                                     the member file the runtime of PROV renders: {runtime, path, content, sha256, inputs_hash, notes, agents}
 #                                                     With a PROJECT the runtime is the one composed with the extensions the project enabled (its
 #                                                     renderer and agents resource, and the extensions in the inputs hash); without, the runtime's own
+#   current PROJECT RUNTIME REPO COPIES_DIR           verify the selected member (resolution on stdin) in the active checkout
 #   put BASE FILE                                     standard input into FILE, below the directory BASE: every directory between them is
 #                                                     opened (or made) without following a link, the bytes go to a temporary name made
 #                                                     exclusively in FILE's directory and that is renamed onto FILE (a link at FILE is
@@ -63,6 +64,7 @@ AGENT_PY=$(cat <<'PYEOF'
 import hashlib
 import json
 import os
+import re
 import sys
 
 LIB = sys.argv[1]
@@ -193,6 +195,38 @@ def sha256_of(path):
         return hashlib.sha256(fh.read()).hexdigest()
 
 
+def current_member(project, runtime, repo, copies, selection):
+    """Check the selected registration and the file the session will load."""
+    import linker
+    import paths
+    import project_link
+
+    rec, out = selection["record"], selection["out"]
+    if rec.get("provider") != runtime:
+        return False
+    # Reproduce the installed definition before per-dispatch overrides.
+    now = render_member(runtime, out["member"], rec["roles"], out["class"],
+                        rec.get("model") or "", rec.get("effort") or "", project)
+    path, digest = now["path"], now["sha256"]
+    if now["runtime"] != runtime or rec.get("render") != dict(path=path, hash=digest, inputs_hash=now["inputs_hash"]):
+        return False
+    agents = now["agents"]
+    directory = os.path.join(repo, agents["project_dir"])
+    if (agents.get("link") or {}).get("project", "none") != "none":
+        directory = project_link.members_dir(paths.state(), project, runtime)
+    registered = os.path.join(directory, path)
+    # Shell concatenation in agents_dir can double a separator after repo.path.
+    # Keep every component literal, including .. across a possible link.
+    recorded = rec.get("file")
+    if (not isinstance(recorded, str) or re.sub(r"/+", "/", recorded) != re.sub(r"/+", "/", registered)
+            or os.path.islink(registered)):
+        return False
+    # Direct installations also need a matching file in a linked worktree.
+    active = os.path.join(linker.resolve_checkout(repo), agents["project_dir"], path)
+    files = {registered, os.path.join(copies, project, path), active}
+    return all(os.path.isfile(f) and sha256_of(f) == digest for f in files)
+
+
 def states(members_file, rc, copies):
     """MISSING: the runtime's file is not there. DRIFT: it is, but not as rendered (edited by hand). STALE: the copy in config is gone or is
     not the render on record, nothing is on record, or the runtime would render something else today."""
@@ -274,6 +308,11 @@ def main(argv):
             print((P.composed(a[0], "local", (a[1] if len(a) == 2 else "") or None).get("dispatch") or {}).get("mode") or "")
         elif verb == "render" and len(a) in (6, 7):
             print(json.dumps(render_member(a[0], a[1], [x for x in a[2].split(",") if x], a[3], a[4], a[5], (a[6] if len(a) == 7 else "") or None)))
+        elif verb == "current" and len(a) == 4:
+            try:
+                return 0 if current_member(*a, json.load(sys.stdin)) else 1
+            except (OSError, ValueError):
+                return 1
         elif verb == "put" and len(a) == 2:
             put(a[0], a[1], sys.stdin.buffer.read())
         elif verb == "states" and len(a) == 3:
@@ -709,7 +748,7 @@ RESOLVEJQ="$RESOLVE_HEAD"'
       # Class fallback selects a profile. The registered member must still serve this role.
       ([$E[] | select(.key == $p.base and (.value | any((.roles // [])[]; . == $role and $rc[.] == $rclass) and mclass == $p.class))][0]) as $sel
       | if $sel == null then {code: 1, err: "no member of project \($proj) serves the \($role) role: the \($p.base) base is not registered for it (include \($role) in --roles when registering with qargi agent add \($p.base) --project \($proj))"}
-        else {code: 0, out: {role: $role, class: $rclass, profile: $pn,
+        else {code: 0, record: $sel.value, out: {role: $role, class: $rclass, profile: $pn,
           profile_source: (if $want == null then "class-fallback" elif $p.source == "project" then "project" else "shipped" end),
           base: $p.base, member: $sel.key,
           tier: $p.tier, model: $p.model, model_id: $p.model_id, effort: $p.effort, opt_in: $p.opt_in, purpose: $p.purpose}} end
@@ -923,7 +962,7 @@ request_lookup() {
 }
 
 resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, or the reason on stderr (exit 1, or 2 for a refusal)
-  local role=$1 prof=$2 proj=$3 pf prov pd res code noeff=false mem mm want ov mode own bad
+  local role=$1 prof=$2 proj=$3 pf prov pd res code noeff=false mem mm want ov mode own bad repo
   # shellcheck disable=SC2034  # refuse (lib/lib.sh) names the verb and the project of its contract line from these
   PROJECT=$proj QARGI_VERB="agent for"
   pf=$(pf_json "$proj"); own=$(provider_for "$proj" local) || exit $?
@@ -950,11 +989,17 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
   # a provider that cannot set the model per dispatch runs the member's own model and no other
   ov=$(pymod provider effective "$prov" local per_dispatch_model_override ${proj:+--project "$proj"} 2>/dev/null) || ov=no
   if [ "$ov" = no ]; then
-    mem=$(jq -r .out.member <<<"$res"); mm=$(jq -r --arg p "$proj" --arg m "$mem" '.projects[$p][$m].model // ""' "$MEMBERS_FILE")
+    mem=$(jq -r .out.member <<<"$res"); mm=$(jq -r '.record.model // ""' <<<"$res")
     want=$(jq -r '.out.model // .out.model_id // ""' <<<"$res")
     if [ -n "$mm" ] && [ -n "$want" ] && [ "$mm" != "$want" ] && [ "$mm" != "$(jq -r '.out.model_id // ""' <<<"$res")" ]; then
       echo "qargi: the provider $prov cannot set the model per dispatch (per_dispatch_model_override is not supported on local), so member $mem (model $mm) cannot run the $(jq -r .out.profile <<<"$res") profile (model $want). Give the $mem base that model (qargi agent remove $mem --project $proj, then qargi agent add $mem --model $want --project $proj), or choose a profile with the model of the member" >&2
       exit 2
+    fi
+  fi
+  if [ "$sandbox" = strong ]; then
+    if ! repo=$(repo_path "$proj") || ! apy current "$proj" "$prov" "$repo" "$COPIES" <<<"$res"; then
+      echo "qargi: cannot verify the member file for $prov. Check the current checkout and refresh the selected member (qargi agent refresh $(jq -r .out.member <<<"$res") --project $proj) before dispatch" >&2
+      exit 1
     fi
   fi
   if [ -n "$JSON" ]; then local_answer "$res"; return; fi

@@ -276,7 +276,23 @@ P=pfakemd; REPO=$T/r-fakemd
 prep "$REPO" m1 || { no "fakemd prepare m1 failed"; exit 1; }
 out=$("$DA" local run "$RUN" --dry-run 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q "dispatches in the lead's own session" <<<"$out" && grep -q "dispatch the member with the Agent tool" <<<"$out"; } && ok "fakemd: local run refuses a runtime that works in the session, and says to use the Agent tool" || no "fakemd local run: rc=$rc $out"
-"$DA" agent add worker --roles build,test --project "$P" >/dev/null 2>&1
+"$DA" agent add worker --roles build,test --project "$P" >/dev/null 2>&1 || no "fakemd worker"
+link_workers() {
+  local plan token
+  plan=$(cd "$1" && "$DA" project link "$P" --resource agents 2>&1) || return 1
+  token=$(tokp <<<"$plan")
+  [ -n "$token" ] && (cd "$1" && "$DA" project link "$P" --resource agents --plan "$token" --approved test)
+}
+wt=$T/wt-fakemd
+link_workers "$wt" >/dev/null || no "fakemd worker attachment in the worktree"
+out=$(cd "$wt" && "$DA" agent for build --project "$P" --json); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$REPO/.fakemd/agents" ] && jq -e '.member == "worker" and .sandbox == "strong"' <<<"$out" >/dev/null; } \
+  && ok "fakemd: the linked worktree suffices without a main attachment" || no "worktree only: $rc $out"
+link_workers "$REPO" >/dev/null || no "fakemd worker attachment in the main checkout"
+rm "$wt/.fakemd/agents/worker.md" || no "remove the worktree link"
+out=$(cd "$wt" && "$DA" agent for build --project "$P" --json 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'refresh the selected member' <<<"$out"; } \
+  && ok "fakemd: a main attachment cannot serve an unlinked worktree" || no "main only: $rc $out"
 out=$("$DA" agent for build --project "$P" --json); rc=$?
 { [ "$rc" = 0 ] && jq -e '.member == "worker" and .model_id == "md-large" and .model == "large" and .sandbox == "strong"' <<<"$out" >/dev/null; } && ok "fakemd: agent for names the member and its model with a strong sandbox" || no "fakemd agent for: rc=$rc $out"
 out=$("$DA" agent add judge-md --roles review --project "$P" 2>&1); rc=$?

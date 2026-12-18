@@ -17,6 +17,12 @@ In-session runtimes need the per-call view and a usable guard. Doctor checks eac
 
 For a selected local runtime, `qargi agent for` and `qargi local prepare` probe the corresponding mode before dispatch. Look for `SANDBOX=strong` or `SANDBOX=weak (accepted by WHO at WHEN)`. Strong means the runtime defines how to attach the sandbox and its mode passed the host probe. Check the [exceptions](#exceptions-and-limits) too, especially for in-session writers. A missing required sandbox stops dispatch with `member-sandbox-off`. The read-only barrier is a separate requirement.
 
+Before returning a strong in-session selection, `qargi agent for` renders the selected member again using its registered settings and the project's enabled extensions. It checks the runtime, location, recorded hashes, configuration copy and registered file. A missing extension or a stale or missing file stops selection in both text and JSON mode.
+
+The member file in the current checkout must also match. As with `qargi project link`, a directory inside a worktree of the project's repository selects that worktree. Elsewhere qargi uses `repo.path`. A trailing slash in `repo.path` is valid for direct installations. This check covers direct installations, directory links, individual links and copies.
+
+Save any hand edits before running `qargi agent refresh NAME --project P`. Refresh writes the registered location. If the runtime changed its directory or file name, register the member again in the new layout. For linked agents, check `qargi project link P --resource agents` in the worktree. For direct installations, copy the current member file into the worktree or start the session in the registered checkout. Restart the session to load the updated file. Doctor checks the runtime definition and host independently of individual members.
+
 For in-session dispatch, the agent map must write one unconditional `hooks` field. Set `refuse_if_missing` to `true` or include both `write` and `read-only` in `guarantee_for`. Either requirement takes precedence over `degrade`. On its own, `degrade: refuse` still allows a missing field.
 
 The check requires a literal `value`. An unused `default` and an empty `transform` list leave it unchanged. Qargi cannot establish coverage from text templates, separate conditional fields, `from`, resolvers or any hook transform, even if a sample render looks identical.
