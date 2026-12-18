@@ -158,6 +158,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In-session sandbox checks now recognize mandatory literal hooks with `guarantee_for` covering both member classes or `refuse_if_missing: true`, including redundant `degrade` settings.
 - In-session sandbox checks now accept empty lists for optional monitor and search tools. Required tools still need a native name.
 - `qargi agent for` accepts a freshly installed direct member when `repo.path` ends in a slash, in both text and JSON mode.
+- `qargi doctor` checks the outer process sandbox separately after a failed nested bubblewrap probe. A nested warning alone no longer lowers the runtime’s isolation level.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
