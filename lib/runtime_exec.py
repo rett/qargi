@@ -9,16 +9,15 @@ status and its fields; the caller says it.
         program  the real path of the native program to start as argv[0]
         sha256   its sha256
         prefix   the words that go between program and the runtime's own arguments: the answer's script flags and script path, else []
-        chain    [{path, sha256, words}] of each plain launcher followed to reach program, in order (words: the launcher's words between
-                 its target and "$@", which are not carried into argv)
+        chain    [{path, sha256, discarded_arg_count}] of each plain launcher followed to reach program, in order
         passed   [(path, why)] of each PATH entry named exe that was passed over before program was found
         source   "answer", "path" (a native program on PATH) or "launcher" (a native program reached through plain launchers)
-        notes    lines for the caller to report: the launcher words that were not carried
+        notes    lines for the caller to report: how many arguments each launcher supplied that were not carried
   argv(record, args)   [program, *prefix, *args]
   answer_problems(answer)  the problems of the shape of an answer models.runtime_exec.local.RUNTIME, [] when there are none
   native_magic(platform=None)  the leading bytes of a native program on the platform (lib/member-sandbox.json "native")
   is_native(path, magic)  does the file at path start with one of magic?
-  launcher(path)       (target, words) of a plain launcher, else None
+  launcher(path)       (target, chain entry) of a plain launcher, else None
 
 The ladder:
   1. The project's answer models.runtime_exec.local.RUNTIME, when there is one, wins and never falls back to PATH:
@@ -106,7 +105,7 @@ def is_native(path, magic):
 
 
 def launcher(path):
-    """(target, words) of the plain launcher at path, read and matched, never run; None when it is not one (not a regular file, larger
+    """(target, chain entry) of the plain launcher at path, read and matched, never run; None when it is not one (not a regular file, larger
     than LAUNCHER_MAX bytes, or not of the form of LAUNCHER)."""
     data = _read_regular(path, LAUNCHER_MAX + 1)
     if data is None or len(data) > LAUNCHER_MAX:
@@ -114,7 +113,9 @@ def launcher(path):
     m = LAUNCHER.match(data)
     if not m:
         return None
-    return m.group(4).decode("ascii"), m.group(5).decode("ascii").split()
+    # Each extra word starts with exactly one space. Its contents may be sensitive.
+    return m.group(4).decode("ascii"), {"path": path, "sha256": hashlib.sha256(data).hexdigest(),
+                                       "discarded_arg_count": m.group(5).count(b" ")}
 
 
 def argv(record, args):
@@ -225,8 +226,8 @@ def _follow(real, exe, magic, platform):
             if chain:
                 return None, "the launcher %s starts %s, %s nor a plain launcher" % (chain[-1]["path"], cur, what)
             return None, "a script that is not a plain launcher, %s: it is not followed" % what
-        target, words = hit
-        chain.append({"path": cur, "sha256": sha256_file(cur), "words": words})
+        target, entry = hit
+        chain.append(entry)
         if len(chain) > MAX_LAUNCHERS:
             return None, "launchers more than %d deep: %s" % (MAX_LAUNCHERS, " -> ".join(c["path"] for c in chain))
         nxt = os.path.realpath(target)
@@ -268,7 +269,8 @@ def resolve(exe, answer=None, *, runtime=None, platform=None):
         if program is None:
             passed.append((cand, chain))
             continue
-        notes = ["launcher %s: arguments not carried: %s" % (c["path"], " ".join(c["words"])) for c in chain if c["words"]]
+        notes = ["launcher %s: arguments not carried: %d" % (c["path"], c["discarded_arg_count"])
+                 for c in chain if c["discarded_arg_count"]]
         return {"program": program, "sha256": sha256_file(program), "prefix": [], "chain": chain, "passed": passed,
                 "source": "launcher" if chain else "path", "notes": notes}
     raise RuntimeExecError(UNRESOLVED, 3, exe=exe, runtime=runtime, passed=passed)
