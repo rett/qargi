@@ -236,9 +236,9 @@ esac
 PY=$STUB/python3
 native_copy "$PY" python3 || { no "(setup) a copy of python3"; exit 1; }
 PY=$(realpath "$PY")
-# without --executable the harness qualifies the program the ladder finds on PATH, as a run with no pin starts it: through a plain launcher, the
-# native program it starts (its words not carried), whose sha256 is what the reading, and the record's executable_sha256, hold. Only a copy of
-# the host's true (named codex) is asked its version here
+# Without --executable the PATH ladder follows the plain launcher to its native target. The reading and the record's executable_sha256
+# use that target's sha256. The launcher note counts discarded arguments and their values must appear nowhere in the JSON.
+# Only a copy of the host's true (named codex) is asked its version here.
 LD=$T/ladder
 mkdir -p "$LD/bin" "$LD/real"
 cp "$(readlink -f "$(type -P true)")" "$LD/real/codex"
@@ -248,10 +248,12 @@ got=$(PATH=$LD/bin:$PATH python3 -I -c 'import json, sys; sys.path.insert(0, sys
 c = q.resolve("codex")
 r = q.reading({"version_argv": ["--version"]}, c)
 print(json.dumps({"client": c, "reading": r}))' "$TOOL/tests/live" 2>&1)
-jq -e --arg p "$LD/real/codex" --arg h "$(sha256sum "$LD/real/codex" | cut -d' ' -f1)" '.client.program == $p and .client.prefix == []
-    and .client.source == "launcher" and (.client.notes | length) == 1 and (.client.notes[0] | contains("--launcher-word"))
+jq -e --arg p "$LD/real/codex" --arg l "$LD/bin/codex" --arg h "$(sha256sum "$LD/real/codex" | cut -d' ' -f1)" '
+    .client.program == $p and .client.prefix == [] and .client.source == "launcher"
+    and .client.notes == ["launcher \($l): arguments not carried: 1"]
+    and (tojson | contains("--launcher-word") | not)
     and .reading.path == $p and .reading.sha256 == $h and (.reading | has("script") | not)' <<<"$got" >/dev/null \
-  && ok "without --executable the client is the native program the ladder reaches through a plain launcher, and its sha256 is the reading's" \
+  && ok "without --executable the reading identifies the native target and its sha256, and only the discarded argument count is reported" \
   || no "the ladder's client: $got"
 got=$(PATH=$LD/bin:$PATH python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import codex_qualify as q
 for exe, script in ((sys.argv[2], None), (sys.argv[3], sys.argv[2]), (sys.argv[2], "relative/codex")):
