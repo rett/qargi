@@ -296,6 +296,22 @@ def latest_runs(records):
     return {os.path.realpath(row["run"]): row for row in records}
 
 
+def _absent_pre_tmp_run(row):
+    """Only a vanished run in the pre-TMP registry format can contribute just its parent."""
+    required = {"run", "slug", "ability", "base", "started"}
+    if not required <= row.keys() <= required | {"lead", "profile"}:
+        return False
+    if not all(isinstance(row[k], str) and row[k] for k in required):
+        return False
+    if not isinstance(row.get("profile", ""), str) or not isinstance(row.get("lead"), str | None):
+        return False
+    try:
+        os.lstat(row["run"])  # A dangling link is still an entry. Other errors propagate.
+    except FileNotFoundError:
+        return True
+    return False
+
+
 def sandbox_run_paths(current):
     """Resolve both sets of masks from one bounded registry snapshot. Only a
     probe (no current run) can legitimately have no registry yet."""
@@ -318,21 +334,22 @@ def sandbox_run_paths(current):
     latest = latest_runs(records)
     if current is not None and current not in latest:
         raise ValueError("missing run registration")
-    tmps = []
+    tmps = {}
     for run, row in latest.items():
-        if run == current or row.get("cleaned"):
+        if run != current and "tmpdir" not in row and _absent_pre_tmp_run(row):
             continue
         tmp = row.get("tmpdir")
         if not is_abs_normal(tmp) or tmp == "/":
             raise ValueError("invalid registered TMP")
-        tmps.append(os.path.realpath(tmp))
-    return list(dict.fromkeys(os.path.dirname(r["run"]) for r in records)), tmps
+        if run != current and not row.get("cleaned"):
+            tmps[os.path.realpath(tmp)] = None
+    return list(dict.fromkeys(os.path.dirname(r["run"]) for r in records)), list(tmps)
 
 
 def registered_run_parents():
     """The directories the lead's registry of runs (STATE/local-runs.jsonl) prepared runs in: the parent of each run's directory, once each."""
     text = read_small(os.path.join(PA.state(), "local-runs.jsonl"), REGISTRY_MAX) or ""
-    out = []
+    out = {}
     for line in text.splitlines():
         try:
             rec = json.loads(line)
@@ -340,10 +357,8 @@ def registered_run_parents():
             continue
         run = rec.get("run") if isinstance(rec, dict) else None
         if is_abs_normal(run) and run != "/":
-            parent = os.path.dirname(run)
-            if parent not in out:
-                out.append(parent)
-    return out
+            out[os.path.dirname(run)] = None
+    return list(out)
 
 
 def owner_signers_path():

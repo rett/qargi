@@ -35,7 +35,7 @@ ERRORS = (Refused, OSError, ValueError, TypeError, RuntimeError)
 class View:
     home: str
     xdg_runtime_dir: str
-    hidden: list
+    protected: list  # Mount candidates. Bind and host checks still need every registered path.
     no_bind: list
     modes: dict
     logins: list
@@ -44,11 +44,6 @@ class View:
     binds: dict = field(default_factory=dict)
     data: dict = field(default_factory=dict)
     env: dict = field(default_factory=dict)
-
-    @property
-    def protected(self):
-        """The gate hides both sets. Only the first admits tool directories below it."""
-        return self.hidden + self.no_bind + self.foreign_tmps
 
     def check_tmps(self):
         """The mounts after the masks must not restore another run's TMP."""
@@ -147,6 +142,15 @@ def _login_forms(paths):
     return list(dict.fromkeys(forms))
 
 
+def _covered(path, masks):
+    """Look up ancestors instead of scanning the mask list for every registration."""
+    while path != "/":
+        if path in masks:
+            return True
+        path = os.path.dirname(path)
+    return False
+
+
 def _base(roots, modes, checkouts, repo=None):
     hidden = [p.format(**roots) for p in POLICY["hide"]]
     private = [p.format(**roots) for p in POLICY["protect"]]
@@ -157,11 +161,21 @@ def _base(roots, modes, checkouts, repo=None):
     except (OSError, ValueError) as e:
         raise Refused("cannot resolve the run registry for the member sandbox") from e
     protected = gate.protected_paths(key_file=os.environ.get("CHECK_RECORD_KEY"), ledger=os.environ.get("GATE_LEDGER"),
-                                     repo_worktree=repo, state_dirs=private + checkouts + parents)
-    if any(os.path.realpath(p) == "/" for p in hidden + protected + foreign):
+                                     repo_worktree=repo, state_dirs=private + checkouts)
+    no_bind = list(dict.fromkeys(protected + parents))
+    registered = {os.path.realpath(p) for p in parents + foreign}
+    if "/" in registered or any(os.path.realpath(p) == "/" for p in hidden + protected):
         raise Refused("cannot hide the filesystem root")
-    box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden, protected, modes, logins, foreign)
-    masks = gate._tmpfs_targets(box)
+    box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden + protected, no_bind, modes, logins, foreign)
+    # The gate compares mount candidates pairwise. Most runs share a scratch
+    # parent or keep TMP under an area the gate already hides.
+    masks = set(gate._tmpfs_targets(box))
+    for path in sorted(registered):  # ancestors before descendants
+        if not _covered(path, masks):
+            box.protected.append(path)
+            if os.path.isdir(path):
+                masks.add(path)
+    masks = set(gate._tmpfs_targets(box))
     for path in logins + foreign:
         try:
             target = os.path.realpath(path, strict=True)
@@ -170,7 +184,7 @@ def _base(roots, modes, checkouts, repo=None):
         except OSError as e:
             raise Refused("cannot resolve a shipped login or registered TMP path") from e
         # The gate masks directories. A file needs a masked ancestor.
-        if not any(paths_doc.below(target, mask) for mask in masks):
+        if not _covered(target, masks):
             raise Refused("cannot hide a shipped login or registered TMP path")
     for p in POLICY["empty"]:
         box.data[p.format(**roots)] = "{}"

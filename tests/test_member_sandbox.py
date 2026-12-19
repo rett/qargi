@@ -390,6 +390,80 @@ class Policy(Scratch):
             self.assertFalse(M.visible(tmp, self.row))
             self.assertTrue(M.visible(self.clone / "public", self.row))
 
+    def test_absent_pre_tmp_runs_only_hide_their_parents(self):
+        self.outside_hidden_roots()
+        parent = self.root / "history"
+        parent.mkdir()
+        row = dict(slug="sample", ability="build", base="develop", started="2025-01-01T00:00:00Z")
+        rows = [dict(row, run=str(parent / str(i)), **extra)
+                for i, extra in enumerate(({}, {"lead": None}, {"lead": "local", "profile": ""}))]
+        data = json.dumps(self.row) + "\n" + "\n".join(map(json.dumps, rows))
+        put(self.registry, data)
+        self.assertEqual(M.paths_doc.sandbox_run_paths(self.row["run"]), ([str(self.run_dir.parent), str(parent)], []))
+        with self.assertRaises(ValueError):
+            M.paths_doc.sandbox_run_paths(rows[0]["run"])
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            probe = M._probe_view(shape, modes)
+            box = M.view(self.row, shape, modes)
+            for view in (probe, box):
+                self.assertIn(str(parent), M._expect(view)["tmpfs"])
+                self.assertIn(str(parent), view.no_bind)
+                self.assertFalse(any(M.paths_doc.below(p, str(parent)) for p in view.binds))
+            self.assertEqual(json.loads(box.data[str(self.registry)]), self.row)
+        self.assertEqual(self.registry.read_text(), data)
+        self.answers(binds=[str(parent)])
+        with self.assertRaises(M.Refused):
+            M.view(self.row, "per_call")
+
+    def test_missing_or_invalid_registered_tmp_fails_closed(self):
+        run = self.root / "history" / "gone"
+        row = dict(run=str(run), slug="sample", ability="build", base="develop", started="2025-01-01T00:00:00Z")
+        for bad in ({"run": str(run)}, row | {"lifecycle": 1}, row | {"closed": True}, row | {"project": "p"},
+                    row | {"ability": None}, *(row | {"tmpdir": t} for t in (None, 1, "", "/", "relative", "/a/../b"))):
+            put(self.registry, json.dumps(self.row) + "\n" + json.dumps(bad))
+            with self.subTest(bad=bad), self.assertRaisesRegex(M.Refused, "registry"):
+                M._probe_view("per_call", None)
+            with self.subTest(bad=bad), self.assertRaisesRegex(M.Refused, "registry"):
+                M.view(self.row, "process", PROCESS)
+        put(self.registry, json.dumps(dict(row, run=self.row["run"], lifecycle=1)))
+        with self.assertRaisesRegex(M.Refused, "registry"):
+            M.view(self.row, "per_call")
+        put(self.registry, json.dumps(row))
+        run.parent.mkdir()
+        run.symlink_to(self.root / "missing")
+        with self.assertRaisesRegex(M.Refused, "registry"):
+            M._probe_view("per_call", None)
+        run.unlink()
+        put(run / "tmpdir", str(self.tmp))
+        with self.assertRaisesRegex(M.Refused, "registry"):
+            M._probe_view("per_call", None)
+
+    def test_many_hidden_tmps_still_block_binds_with_a_bounded_registry(self):
+        self.outside_hidden_roots()
+        rows = [self.row]
+        for i in range(512):
+            run = self.sibling.parent / ("gone%d" % i)
+            rows.append(dict(run=str(run), slug="sample", ability="build", base="develop", started="2025-01-01T00:00:00Z"))
+            tmp = self.tools / str(i)
+            tmp.mkdir()
+            rows.append(dict(run=str(self.sibling.parent / str(i)), tmpdir=str(tmp)))
+        put(self.registry, "\n".join(map(json.dumps, rows)))
+        size = self.registry.stat().st_size
+        with mock.patch.object(M.paths_doc, "REGISTRY_MAX", size):
+            box = M.view(self.row, "per_call")
+            self.assertEqual(len(box.foreign_tmps), 512)
+            self.assertTrue(set(box.foreign_tmps).isdisjoint(box.protected))
+            masks = M._expect(box)["tmpfs"]
+            self.assertIn(str(self.home), masks)
+            self.assertTrue(set(box.foreign_tmps).isdisjoint(masks))
+            box.binds[str(self.tools)] = "ro"
+            with self.assertRaises(M.Refused):
+                box.check_tmps()
+            with self.registry.open("a") as stream:
+                stream.write("\n")
+            with self.assertRaisesRegex(ValueError, "oversized"):
+                M.paths_doc.sandbox_run_paths(None)
+
     def test_only_probes_can_lack_registry(self):
         self.registry.unlink()
         for shape, modes in (("per_call", None), ("process", PROCESS)):

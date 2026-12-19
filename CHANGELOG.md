@@ -161,6 +161,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi doctor` checks the outer process sandbox separately after a failed nested bubblewrap probe. A nested warning alone no longer lowers the runtime’s isolation level.
 - Strong command dispatch refuses plain runtime home links before starting an attempt or handling sign-in data. Use a supported private copy.
 - In-session preparation rejects tool and scratch paths the guard cannot accept in a shell envelope before creating the run.
+- Historical registry entries from before qargi recorded TMP no longer block member sandbox probes or launches when the run directory is gone. The sandbox still hides the run parent and cannot infer an unrecorded external TMP.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
