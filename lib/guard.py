@@ -3139,8 +3139,8 @@ def run_dir_refusal(full):
     return None
 
 
-def registry_rows():
-    """Yield the resolved run and its record in registry order, latest last."""
+def registry_records():
+    """Yield records in registry order, latest last."""
     for st in sorted(state_dirs()):
         try:
             with open(os.path.join(st, REGISTRY), encoding="utf-8", errors="replace") as f:
@@ -3152,9 +3152,14 @@ def registry_rows():
                     except ValueError:
                         continue
                     if isinstance(e, dict) and isinstance(e.get("run"), str):
-                        yield os.path.realpath(e["run"]), e
+                        yield e
         except OSError:
             pass
+
+
+def registry_rows():
+    for row in registry_records():
+        yield os.path.realpath(row["run"]), row
 
 
 def registered_tmp(row):
@@ -9570,8 +9575,8 @@ def mcp_refusal(call):
 
 _RUNTIME = [DEFAULT_RUNTIME]                                  # the runtime of this hook (main sets it for --provider NAME): the key of the owner's acceptance
 BOX_TAG = r"QARGI_BOX[A-Za-z0-9_]{0,32}"
-PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+\Z")              # a path the shell reads as one word, unquoted
 BOX_RUN = r"(/[A-Za-z0-9._/-]+)"
+PLAIN_PATH = re.compile(BOX_RUN + r"\Z")                    # a path the shell reads as one word, unquoted
 Need = collections.namedtuple("Need", "required project run row")   # run: the run the call is made in (the member mark or the cwd), row: its registry line
 
 
@@ -9754,20 +9759,19 @@ def file_refusal(call, need):
     # can move or release a TMP, so it must also retire an earlier match.
     search = call.kind == "search"
     targets = {path: (None, False) for path in (run, enclosing) if path}
-    for path, row in registry_rows():
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paths_doc
+    for path, row in paths_doc.latest_runs(registry_records()).items():
         if path == run or path == enclosing:
             targets[path] = (row, False)  # check these runs even if closed or cleaned
             continue
         if row.get("cleaned"):
-            targets.pop(path, None)
             continue
         tmp = registered_tmp(row)
         contains = tmp is not None and inside(full, tmp)
         touches_run = inside(full, path) or (search and inside(path, full))
         if contains or (search and tmp and inside(tmp, full)) or (touches_run and run_like(path)):
             targets[path] = (row, contains)
-        else:
-            targets.pop(path, None)
     # An external TMP can survive RUN until cleanup. It can deny access
     # even inside another run's view or for an accepted writer. Only a live
     # run containing the target (never a search descendant) can supply a box.

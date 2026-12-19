@@ -9,6 +9,7 @@ tells the test into its TMPDIR, the run's temporary directory. A test of what th
 failing, a signal to it) has no box: no_box() takes the box away, and the owner accepts a write member without one. lib/prepared_request.py
 answers here as it does in a run (as_run of tests/attempt_fixture.py)."""
 import hermetic  # noqa: F401
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import fcntl
 import hashlib
@@ -54,18 +55,21 @@ def hidden(path):
 def scratch_parent():
     """(directory, note): where the tests make their repositories, state and runs.
 
-    The temporary directory of the test when a member's sandbox would show it. Otherwise the first of FALLBACK that is a
+    The temporary directory of the test when it is safe for allocation and the runtime would show it. Otherwise the first of FALLBACK that is a
     writable directory outside HIDDEN, with a note that says so (setUpModule prints it): the test leaves the temporary root
     its caller gave it only then, only for these directories, and removes them itself. (None, reason) when there is none.
     """
     own = tempfile.gettempdir()
     prefix = hidden(own)
-    if prefix is None:
+    if prefix is None and any(R.sandbox.paths_doc.below(os.path.realpath(own), p) for p in R.sandbox.allocation_roots()):
         return own, ""
-    why = "the temporary directory %s lies under %s, which the sandbox of the codex runtime hides from a member" % (own, prefix)
+    why = ("the temporary directory %s lies under %s, which the sandbox of the codex runtime hides from a member" % (own, prefix)
+           if prefix else "the temporary directory %s is outside the permanent member masks" % own)
     for candidate in FALLBACK:
         if os.path.isdir(candidate) and os.access(candidate, os.W_OK | os.X_OK) and hidden(candidate) is None:
             return candidate, "%s; the tests make their runs under %s instead" % (why, candidate)
+    if prefix is None:
+        raise RuntimeError(why + ", and no safe fixture directory is writable")
     return None, "%s, and none of %s is a writable directory outside it: set TMPDIR to a directory outside %s" % (
         why, ", ".join(FALLBACK), prefix)
 
@@ -242,6 +246,195 @@ print('fixture transcript')
 
 class PrepareAndVerify(Integration):
     """Prepare, the temporary directory of a run, retry and verification, and the runs of an earlier layout."""
+
+    def test_prepare_refuses_nested_allocations_before_creating_a_run(self):
+        self.prepare()
+        tmp = Path(self.registry_row()["tmpdir"])
+        alias = self.root / "alias"
+        alias.symlink_to(self.run / "clone")
+        registry = self.state / "local-runs.jsonl"
+        before = registry.read_bytes()
+        for unsafe in (alias, self.run, self.run / "out", tmp):
+            for fallback in (False, True):
+                with self.subTest(path=unsafe, fallback=fallback):
+                    scratch = unsafe if fallback else self.root
+                    parent = self.root / "missing" if fallback else unsafe
+                    self.env["QARGI_RUN_TMP"] = str(parent)
+                    entries = set(scratch.iterdir()), set(unsafe.iterdir())
+                    out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                                   "--slug", "nested", "--scratch", scratch, ok=False)
+                    self.assertIn("unsafe --scratch" if fallback else "unsafe QARGI_RUN_TMP", out)
+                    self.assertEqual(registry.read_bytes(), before)
+                    self.assertEqual((set(scratch.iterdir()), set(unsafe.iterdir())), entries)
+
+    def test_launch_during_clone_cannot_restore_pending_tmp(self):
+        first, later, external = (self.root / name for name in ("first", "later", "external"))
+        for path in (first, later, external):
+            path.mkdir()
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                       "--slug", "first", "--scratch", first)
+        self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
+        row = self.registry_row()
+        ready, release = self.root / "ready", self.root / "release"
+        self.env.update(REAL_GIT=shutil.which("git"), QARGI_RUN_TMP=str(external),
+                        READY=str(ready), RELEASE=str(release))
+        wrapper = self.bin / "git"
+        wrapper.write_text("""#!/usr/bin/env bash
+if [[ $1 == clone && $3 == --bare ]]; then
+    for fd in /proc/self/fd/*; do
+        if [[ $fd -ef $QARGI_STATE ]]; then exit 87; fi
+    done
+    touch "$READY"
+    while [[ ! -f $RELEASE ]]; do
+        (( SECONDS < 20 )) || exit 88
+        sleep .02
+    done
+    if [[ -s $RELEASE ]]; then exit 89; fi
+fi
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o700)
+        project = self.conf / "projects/demo.json"
+        for rollback in (True, False):
+            project.write_text(json.dumps(self.answers))
+            ready.unlink(missing_ok=True)
+            release.unlink(missing_ok=True)
+            with self.subTest(rollback=rollback), ThreadPoolExecutor(1) as pool:
+                prepare = pool.submit(self.cmd, "local", "prepare", "--repo", self.repo, "--base", "develop",
+                                      "--slug", "later", "--scratch", later, ok=not rollback)
+                try:
+                    deadline = time.monotonic() + 20
+                    while not ready.exists() and not prepare.done() and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.assertTrue(ready.exists(), "bare clone never reached the pause")
+                    self.assertEqual(len(list(external.glob("qargi-run.*"))), 1)
+                    project.write_text(json.dumps(self.answers | {"sandbox": {"member": {"binds": [str(external)]}}}))
+                    box = R.sandbox.view(row, "per_call")
+                    # Other prepares can share the lock. A launch has a bounded wait.
+                    state = os.open(self.state, os.O_DIRECTORY)
+                    try:
+                        fcntl.flock(state, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    finally:
+                        os.close(state)
+                    with mock.patch.object(R.sandbox, "ALLOCATION_WAIT", 0), contextlib.ExitStack() as locks:
+                        with self.assertRaisesRegex(R.sandbox.Refused, "allocation busy"):
+                            box.hold_directories(locks)
+                finally:
+                    marker = release.with_suffix(".new")
+                    marker.write_text("fail" if rollback else "")
+                    marker.rename(release)
+                output = prepare.result(timeout=20)
+                with contextlib.ExitStack() as locks:
+                    if rollback:
+                        self.assertIn("bare copy failed", output)
+                        self.assertFalse(list(later.iterdir()) or list(external.iterdir()))
+                        box.hold_directories(locks)
+                    else:
+                        with self.assertRaisesRegex(R.sandbox.Refused, "protected path"):
+                            box.hold_directories(locks)
+
+    def test_running_member_cannot_see_later_allocations(self):
+        # Distinct scratch parents. Neither B's scratch nor its TMP is in the
+        # registry when A starts. The adjacent tool bind is a positive control.
+        first, public = self.root / "first", self.root / "public"
+        for path in (first, public):
+            path.mkdir()
+        self.answers["sandbox"] = {"member": {"binds": [str(public)]}}
+        (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                       "--slug", "first", "--scratch", first)
+        self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
+        row = self.registry_row()
+        script = """
+import json, sys, time
+from pathlib import Path
+ready, release = map(Path, sys.argv[1:])
+ready.touch()
+deadline = time.monotonic() + 90
+while not release.exists():
+    if time.monotonic() >= deadline:
+        sys.exit("no marker paths")
+    time.sleep(.02)
+control, *hidden = map(Path, json.loads(release.read_text()))
+assert control.read_text() == "visible"
+for path in hidden:
+    try:
+        path.read_bytes()
+    except FileNotFoundError:
+        continue
+    sys.exit("foreign marker visible")
+"""
+        for shape, modes in (("per_call", None), ("process", dict(net="host", dev="full", userns="nested"))):
+            with self.subTest(shape=shape), ThreadPoolExecutor(max_workers=1) as pool:
+                later, external = self.root / ("later-" + shape), self.root / ("temporary-" + shape)
+                later.mkdir()
+                external.mkdir()
+                ready = self.run / "out" / (shape + ".ready")
+                release = self.run / "out" / (shape + ".paths")
+                command = ["/usr/bin/python3", "-I", "-c", script, str(ready), str(release)]
+                result = pool.submit(R.sandbox.run, row, command if modes else shlex.join(command),
+                                     shape, modes, timeout=110)
+                try:
+                    deadline = time.monotonic() + 20
+                    while not ready.exists() and not result.done() and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.assertTrue(ready.exists(), "member never reported ready")
+                    markers = []
+                    for name, parent in (("external", external), ("internal", self.root / "unavailable")):
+                        self.env["QARGI_RUN_TMP"] = str(parent)
+                        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                                       "--slug", name, "--scratch", later)
+                        run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
+                        tmp = Path(next(l[4:] for l in out.splitlines() if l.startswith("TMP=")))
+                        if name == "internal":
+                            self.assertEqual(tmp, run / "tmp")
+                        else:
+                            self.assertEqual(tmp.parent, external)
+                        for directory in (run / "clone", run / "home", tmp):
+                            markers.append(directory / "marker")
+                            markers[-1].write_text("private")
+                    control = public / shape
+                    control.write_text("visible")
+                    staged = release.with_suffix(".new")
+                    staged.write_text(json.dumps([str(control), *map(str, markers)]))
+                    staged.rename(release)
+                    self.assertEqual(result.result(timeout=20), 0)
+                    for marker in markers:
+                        self.assertEqual(marker.read_text(), "private")
+                finally:
+                    release.touch()
+
+    def test_default_temporary_parent_hidden_by_codex(self):
+        self.env.pop("QARGI_RUN_TMP")
+        self.prepare()
+        self.assertEqual(self.registry_row()["tmpdir"], str(self.run / "tmp"))
+
+    def test_default_prepare_with_cleaned_pre_lifecycle_snapshot(self):
+        # Use the CLI's normal config, state and temporary parent selection.
+        for key in ("QARGI_HOME", "QARGI_CONF", "QARGI_STATE", "QARGI_RUN_TMP"):
+            self.env.pop(key, None)
+        root = self.home / ".qargi"
+        state = root / "state"
+        state.mkdir(parents=True)
+        self.conf.rename(root / "config")
+        scratch = self.home / ".cache/qargi-runs"
+        scratch.mkdir(parents=True)
+        old = {"run": str(scratch / "qargi.Old123"), "slug": "old", "ability": "build", "profile": "",
+               "base": "develop", "started": "2025-01-01T00:00:00Z", "lead": None,
+               "tmpdir": f"{self.root}/./qargi-run.Old456", "repo": str(self.repo),
+               "class": "write", "project": "demo", "answers": {"repo": {"long_lived": ["develop"]}},
+               "cleaned": "2025-01-02T00:00:00Z"}
+        registry = state / "local-runs.jsonl"
+        original = json.dumps(old) + "\n"
+        registry.write_text(original)
+        registry.chmod(0o600)  # prepare and the cleanup rewrite keep the registry private
+        output = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                          "--slug", "new", "--scratch", scratch)
+        run = Path(next(line[4:] for line in output.splitlines() if line.startswith("RUN=")))
+        self.assertTrue(registry.read_text().startswith(original))
+        self.assertEqual(run.parent, scratch)
+        self.assertTrue((run / "tmp").is_dir())
+        self.assertFalse((state / "attempts/qargi.Old123").exists())
 
     def test_runs_are_made_where_a_member_of_the_runtime_sees_them(self):
         self.prepare()

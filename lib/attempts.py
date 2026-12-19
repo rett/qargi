@@ -63,8 +63,8 @@ printed (init exits 3 when TMP is no longer that directory); gate-pending:
 refs/epoch; begin: pending/refs; member: pid; end: outcome; verified: refs.
 make-tmp: {parent} (a directory, or null for RUN/tmp) makes TMP and prints its
 evidence {path, inode, parent, generation}; tmp-drop: that evidence, removes TMP
-while it is still that directory and prints true, else false. Other verbs take
-no input.
+while it is still that directory and prints true, else false. check-tmp SCRATCH
+reads the proposed parent (JSON string or null) before RUN exists.
 CLI gate-pending defaults to its parent; in a pipeline/command substitution pass
 owner_pid=$$ explicitly in the JSON so the shell can exec the Python runtime
 which imports begin/member/end. Those owner-sensitive APIs must execute in the
@@ -164,6 +164,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths
+import paths_doc
 import packs_mcp
 import provider
 from procenv import now, clean_path
@@ -433,6 +434,18 @@ def identity(value):
          and re.fullmatch(r"[0-9]{1,24}", value["token"]), "invalid process identity")
 
 
+def check_allocation(scratch, parent):
+    """New allocations only. Recovery and cleanup use the recorded evidence."""
+    import member_sandbox as sandbox
+    canonical(scratch)
+    if parent is not None:
+        canonical(parent)
+    try:
+        return sandbox.allocation_exclusions(scratch, parent)
+    except sandbox.Refused as e:
+        raise Refuse(str(e)) from e
+
+
 class Store:
     def __init__(self, run, *, cleanup=False):
         # Recovery selects private authority by the recorded name, even if that
@@ -700,17 +713,23 @@ class Store:
         and opened through the descriptor of its parent without following a link, its identity read from those two descriptors, and
         the generation token written into the directory just opened. init compares the directory it finds with this evidence, so a
         directory put in TMP's place between the two is refused rather than adopted. On a failure nothing made here is left."""
+        excluded = check_allocation(os.path.dirname(self.run), parent)
+        need(not any(paths_doc.below(self.run, p) or paths_doc.below(p, self.run) for p in excluded),
+             "new RUN overlaps a member RUN, TMP or tool bind")
         if parent is None:
             parent, names = self.run, iter(('tmp',))
         else:
-            canonical(parent)
+            need(not paths_doc.below(parent, self.run), "QARGI_RUN_TMP inside the new RUN")
             alphabet = string.ascii_letters + string.digits
             names = ('qargi-run.' + ''.join(secrets.choice(alphabet) for _ in range(6)) for _ in range(100))
         pfd = directory(parent, private_leaf=False)
         try:
             pst = os.fstat(pfd)
             for name in names:
-                self._tmp_place(parent + '/' + name)
+                candidate = parent + '/' + name
+                self._tmp_place(candidate)
+                if name != 'tmp' and any(paths_doc.below(p, candidate) for p in excluded):
+                    continue  # even an absent registered path is reserved until cleanup
                 try:
                     os.mkdir(name, 0o700, dir_fd=pfd)
                     break
@@ -2062,6 +2081,11 @@ def main(argv=None):
         need(len(argv) == 2 or (len(argv) == 3 and argv[0] in ("clean-begin", "clean-discard") and argv[2] == "--kept-stdin"),
              "attempts requires COMMAND RUN")
         cmd, run = argv[:2]
+        if cmd == "check-tmp":
+            data = sys.stdin.buffer.read(MAX_RECORD + 1)
+            need(len(data) <= MAX_RECORD, "oversized TMP parent")
+            check_allocation(run, decode(data))
+            return 0
         store = Store(run, cleanup=cmd in ('lock-open', 'lock-match', 'lock-check', 'ready-clean')
                       or cmd.startswith('clean-'))
         if cmd == "lock-open":

@@ -33,6 +33,8 @@ Not verified, and so counted as not supported:
 
 ## Headless skill qualification
 
+The live qualification harness puts both scratch and the external TMP parent under `--disk`. If the cache directory is outside the [permanent sandbox masks](member-sandbox.md), pass `--disk` a directory in the account home, such as `~/.cache/qargi-qualify`.
+
 The `skills` claim of `codex` is verified on 2026-12-13, from one live run of the qualification harness (`tests/live/codex_qualify.sh`) that exited 0: arms A, C and B each passed their one attempt, and the offline evidence check (`python3 lib/run_evidence.py check`) passed on the bundle. The client was codex-cli 0.177.4 (the pin, `dispatch.qualify.client_version`), the requested model `gpt-6.1-terra` (the balanced tier) and the effort `low`. What the claim covers:
 
 - **Managed delivery into the member's private home (arm A)** and **the checkout link (arm C)**, each against **the no-delivery control (arm B)**, for headless members that `qargi local run` starts. In both delivery arms the member read `SKILL.md` and `ref/part.txt` by commands of its own and reported the digest; in the control it listed and read nothing. In arm A the member listed the skill by path from the hinted name, and the evidence check did not exclude a layout guess.

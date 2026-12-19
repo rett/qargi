@@ -83,15 +83,17 @@ fake_family() {
 #       sign-in source is a scratch file, ~/.NAME-members/auth.json of the test's HOME (the test makes it: the directory is not under ~/.codex),
 #       and the variable of its run home is NAME_HOME in capitals, the dashes made underscores. FILTER (jq, run on the whole definition)
 #       changes what the test is about: the barrier claim (.capabilities.read_only_barrier.value: yes, partial or no), the reads claim
-#       (.dispatch.reads), the links, the override claims.
+#       (.dispatch.reads), the links, the override claims. For stubs invoked by name, keep the shipped private copy without
+#       a refresh command (use dummy_signin.py). Absolute-path definition fixtures exercise the plain-link plan.
 fake_command_runtime() {
   local src=$1 tool=$2 name=$3 filter=${4:-.} var
   var=$(tr 'a-z-' 'A-Z_' <<<"$name")_HOME
   mkdir -p "$tool/lib/providers" "$tool/stubs"
   jq --arg n "$name" --arg stub "$tool/stubs/$name" --arg v "$var" --arg from '~'"/.$name-members/auth.json" \
     ".provider = \$n | .family = null | .dispatch.argv[0] = \$stub | .dispatch.home.env = \$v
-     | .dispatch.home.link = [{from: \$from, to: \"auth.json\"}] | .resources.skills.user_dir = \"~/.\(\$n)/skills\"
-     | .resources.skills.exclusion.file = \"~/.\(\$n)/config.toml\" | .resources.instructions.user_file = \"~/.\(\$n)/AGENTS.md\" | ($filter)" \
+     | .dispatch.home.link[0].from = \$from | del(.dispatch.home.link[0].private.refresh) | .resources.skills.user_dir = \"~/.\(\$n)/skills\"
+     | .resources.skills.exclusion.file = \"~/.\(\$n)/config.toml\" | .resources.instructions.user_file = \"~/.\(\$n)/AGENTS.md\" | ($filter)
+     | if .dispatch.argv[0] == \$stub then del(.dispatch.home.link[]?.private) else . end" \
     "$src/lib/providers/codex.json" > "$tool/lib/providers/$name.json.new" || { rm -f "$tool/lib/providers/$name.json.new"; return 1; }
   mv "$tool/lib/providers/$name.json.new" "$tool/lib/providers/$name.json"
   rm -rf "${tool:?}/lib/providers/$name"

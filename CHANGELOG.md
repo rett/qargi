@@ -159,6 +159,19 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In-session sandbox checks now accept empty lists for optional monitor and search tools. Required tools still need a native name.
 - `qargi agent for` accepts a freshly installed direct member when `repo.path` ends in a slash, in both text and JSON mode.
 - `qargi doctor` checks the outer process sandbox separately after a failed nested bubblewrap probe. A nested warning alone no longer lowers the runtime’s isolation level.
+- Strong command dispatch refuses plain runtime home links before starting an attempt or handling sign-in data. Use a supported private copy.
+- In-session preparation rejects tool and scratch paths the guard cannot accept in a shell envelope before creating the run.
+- Historical registry entries from before qargi recorded TMP no longer block member sandbox probes or launches when the run directory is gone. The sandbox still hides the run parent and cannot infer an unrecorded external TMP.
+- Member sandbox setup also recognizes the timestamp and optional timings that legacy cleanup leaves on these historical entries.
+- Vanished runs from before TMP registration still hide their scratch parent when the recorded absolute name contains interior `./` or repeated slashes.
+- Provider conformance failures now show the reason for a member sandbox refusal even after a long diagnostic note.
+- `qargi local prepare` keeps new temporary directories hidden from members already running. It checks the resolved `QARGI_RUN_TMP` parent or the scratch directory for `RUN/tmp` and refuses locations outside permanent sandbox masks or inside another run, its TMP or a member tool bind. Existing runs keep their recovery and cleanup rules.
+- Prepare checks for live member mounts above the scratch directory even when TMP is on a separate filesystem.
+- A sandboxed command run can refresh an expiring private sign-in before the first attempt without crashing on missing directory locks.
+- Cleaned pre-lifecycle runs with interior `./` or repeated slashes in an external TMP name no longer block unrelated preparations or launches when both directories are gone.
+- Member launches now wait for pending preparations and check the newly registered run and TMP paths before restoring directory mounts.
+- Sandbox setup now recognizes cleaned external TMP records from before prepare stored the repository and from versions that recorded project answers and the role class. Both generated directories must be gone.
+- Interior `./` or repeated slashes in a cleaned historical run's scratch path no longer block sandbox setup once the run and its TMP are gone. The sandbox still hides the scratch parent.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
@@ -253,6 +266,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi agent for` requires the requested in-session role on the registered base member. Registered custom roles can still use their class’s default profile.
 - Before reporting strong in-session isolation, `qargi agent for` verifies the selected member’s runtime, current render, configuration copy, registered file and file in the active checkout.
 - The guard blocks host file access and searches reaching a command run’s registered TMP even when RUN has disappeared. Only the latest registration counts, and cleanup releases the TMP path for reuse.
+- Both member sandbox modes hide other runs’ registered TMP directories until cleanup and refuse mounts that would expose them.
+- `qargi local prepare` requires both `--scratch` and any external TMP parent to be under permanent sandbox masks so an already running member cannot see a later run’s clone, private home or TMP.
 
 ## [0.3.23] - 2026-12-10
 

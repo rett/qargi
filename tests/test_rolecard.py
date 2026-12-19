@@ -169,6 +169,23 @@ class Cards(unittest.TestCase):
             with mock.patch.object(RC, "runtime_doc", return_value={"dispatch": {"mode": "command"}}):
                 self.assertEqual(RC.card("build", runtime="other", run=self.t)["card"], RC.card("build", run=self.t)["card"])
 
+    def test_envelope_requires_plain_paths_only_for_in_session_runs(self):
+        import guard
+        for bad in ("space here", "quote'", "dollar$", "line\nbreak", "é"):
+            path = os.path.join(self.t, bad)
+            os.mkdir(path)
+            for tool, run_dir, reason in ((self.t, path, "--scratch"), (path, self.t, "install qargi")):
+                with self.subTest(tool=tool, run=run_dir), mock.patch.object(guard, "box_tool", return_value=tool):
+                    for check in (lambda: RC.main(["check-envelope", run_dir]),
+                                  lambda: RC.card("review", runtime="claude-code", run=run_dir)):
+                        with self.assertRaises(RC.Exit) as error:
+                            check()
+                        self.assertEqual(error.exception.code, 2)
+                        self.assertIn(reason, error.exception.message)
+                    self.assertNotIn("BOX:", RC.card("build", runtime="codex", run=run_dir)["card"])
+        opening = RC.envelope(self.t)
+        self.assertIsNotNone(guard.box_pattern(guard.box_tool()).fullmatch(opening + "\npwd\nQARGI_BOX"))
+
     def test_a_runtime_that_cannot_be_read_is_an_error_not_the_card_of_the_class(self):
         with self.assertRaises(RC.Exit) as e:
             RC.card("review", runtime="nosuch")

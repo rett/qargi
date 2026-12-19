@@ -582,7 +582,8 @@ def private_problems(ln, at, command=None):
 
 def home_problems(home, env_pass=(), shape=True, command=None):
     """The findings of a runtime's dispatch.home, as messages: {env, dir, link: [{from, to}]} gives the member a home directory of its own,
-    RUN/home/DIR, named by the variable env, with the files of link linked into it for the length of the run. env must be a variable a
+    RUN/home/DIR, named by the variable env. Strong process dispatch requires private copies for the files in link.
+    Plain links work only for accepted unboxed writes. env must be a variable a
     runtime may set (env_pass_problem, not one qargi local run sets, not one of env_pass); dir a relative path inside the run home; from a file
     under the user's home (home_link_problem); to a plain file name, each once. shape: also the types and keys (the schema states them too;
     qargi local run, which reads a definition without the schema, asks for them). command: the runtime's own command (dispatch.argv[0]), which a

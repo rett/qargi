@@ -39,7 +39,7 @@ Qargi recognizes literal names separated by `|`. For MCP, it requires the litera
 
 An enabled extension can supply the project's agent renderer or agent directory. The hook protocol and any MCP naming rule must come from the runtime itself because the guard reads them directly from that definition. These checks cannot establish that a live session trusts the workspace, loads the member file or honors the hook.
 
-A real `qargi local run RUN` checks the registered run and probes the process mode again before starting an attempt or refreshing a sign-in. A dry run shows the [proposed command](providers.md#which-program-runs) without testing containment at launch. An invalid mount or failed containment report stops the launch.
+A real `qargi local run RUN` checks the registered run and probes the process mode again before starting an attempt or refreshing a sign-in. The launcher holds directory locks from the first refresh through dispatch. A dry run shows the [proposed command](providers.md#which-program-runs) without testing containment at launch. An invalid mount or failed containment report stops the launch.
 
 ## One shell call
 
@@ -49,7 +49,29 @@ When `QARGI_MEMBER_RUN` is set, the envelope must name that run. The guard check
 
 An external TMP can survive a missing RUN during [cleanup recovery](verification-lifecycle.md). The guard uses the last registry entry for each resolved RUN. Until that entry records `cleaned`, a command run's TMP stays off limits even if the run is closed or its directory is gone. A missing RUN can never grant access through its TMP. After cleanup the old TMP registration no longer restricts reuse of the path.
 
+Both the per-call and process sandboxes hide every other run's registered TMP until cleanup, including directories under a custom `QARGI_RUN_TMP`. They leave unrelated siblings alone. Launch fails if qargi cannot read the registry or if a bind would expose another run's TMP.
+
+A running sandbox cannot pick up new registry entries. To keep a later run's clone, private home and TMP hidden, `qargi local prepare` checks the resolved `--scratch` directory and any external TMP parent independently. Each must be at or below a directory both sandbox shapes always hide. These are the account home, `/tmp`, `/var/tmp` and `/dev/shm`. Changing `HOME` alone cannot add a safe location.
+
+For example, use `~/.cache/qargi-runs` in the account home for scratch and leave TMP at its default under `/dev/shm`. When the runtime hides the temporary parent or it is unavailable, TMP goes in `RUN/tmp`. The scratch check applies in either case. Codex also requires scratch outside `/dev`.
+
+Runs can share a parent. Keep both `--scratch` and `QARGI_RUN_TMP` outside other runs, their temporary directories and tool directories exposed to members. Prepare checks both paths even when TMP is external. A mount above scratch can expose the clone and the run's private home. The sandbox mounts those directories back into view, even when access is read-only. A closed run still reserves its paths until cleanup. Launchers hold shared locks on mounted directories so a rename or a change to the tool settings cannot hide a live mount from prepare. If prepare reports a locked directory, choose a separate parent or wait for the member to finish.
+
+Concurrent preparations share a lock on the state directory from the allocation check until registration or rollback. Before starting a member, the launcher takes that lock exclusively, rereads the registry, checks all binds against foreign run and TMP paths, and locks the directories it will mount. It releases the state lock before starting the command. If the state lock stays busy for ten seconds, retry after preparation finishes. If a new registration conflicts with a bind, choose separate paths.
+
+Some historical registry entries predate the `tmpdir` field. If the run directory is gone, the sandbox still hides its parent. The entry grants no access. Qargi cannot infer or hide a separate external TMP from that entry alone. It never consults files in the run directory to fill the gap. Sandbox setup fails if that historical run still exists, a lifecycle entry lacks `tmpdir` or an explicit TMP is invalid outside the exception below. A doctor probe can run before the registry exists.
+
+Before lifecycle registration, prepare could preserve interior `./` or repeated slashes in the scratch path, the TMP path or both. TMP could be an external `qargi-run.XXXXXX` directory or the `tmp` child of the same `qargi.XXXXXX` run. The sandbox accepts these spellings only for a historical entry with a valid `cleaned` timestamp when both paths are absent. A dangling link at either name blocks the exception. Both paths must be absolute, with no `..` component, leading double slash, trailing slash or trailing `/.`.
+
+This covers entries from before prepare recorded the repository, entries with a repository or URL, and entries that also carry a project and answers snapshot, with or without the role class. The sandbox masks only the normalized scratch parent. It leaves the registry untouched and grants no access from those fields. Entries with lifecycle or runtime launch fields cannot use this exception.
+
+Legacy cleanup can leave a `cleaned` timestamp and optional `clean_timings` on such an entry. The sandbox still checks that the run is absent. A dangling link at the run name also blocks setup.
+
+For a vanished run from before `tmpdir`, the sandbox accepts an absolute run name with interior `.` components or repeated interior slashes. It normalizes the parent mask in memory and leaves the registry unchanged. Relative paths, `..` components and trailing slashes remain invalid.
+
 A hook can run in the lead's directory without a run marker. In that case the guard uses the run named in the envelope or identified by the file path or registered TMP. Project and role alone cannot distinguish tasks that share both.
+
+For in-session runs, the absolute tool and run paths must contain only ASCII letters, digits, slashes, dots, underscores and hyphens. `qargi local prepare` checks the tool root and resolved `--scratch` path before creating the run. Command runtimes do not use this envelope.
 
 Copy the opening line from CARD **without** the label `BOX: `. Keep the absolute tool and run paths exactly as printed. Replace `COMMAND` with the whole script. For example, a call to inspect a run could look like this with the paths from its card.
 
