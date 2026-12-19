@@ -267,6 +267,72 @@ class PrepareAndVerify(Integration):
                     self.assertEqual(registry.read_bytes(), before)
                     self.assertEqual((set(scratch.iterdir()), set(unsafe.iterdir())), entries)
 
+    def test_launch_during_clone_cannot_restore_pending_tmp(self):
+        first, later, external = (self.root / name for name in ("first", "later", "external"))
+        for path in (first, later, external):
+            path.mkdir()
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                       "--slug", "first", "--scratch", first)
+        self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
+        row = self.registry_row()
+        ready, release = self.root / "ready", self.root / "release"
+        self.env.update(REAL_GIT=shutil.which("git"), QARGI_RUN_TMP=str(external),
+                        READY=str(ready), RELEASE=str(release))
+        wrapper = self.bin / "git"
+        wrapper.write_text("""#!/usr/bin/env bash
+if [[ $1 == clone && $3 == --bare ]]; then
+    for fd in /proc/self/fd/*; do
+        if [[ $fd -ef $QARGI_STATE ]]; then exit 87; fi
+    done
+    touch "$READY"
+    while [[ ! -f $RELEASE ]]; do
+        (( SECONDS < 20 )) || exit 88
+        sleep .02
+    done
+    if [[ -s $RELEASE ]]; then exit 89; fi
+fi
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o700)
+        project = self.conf / "projects/demo.json"
+        for rollback in (True, False):
+            project.write_text(json.dumps(self.answers))
+            ready.unlink(missing_ok=True)
+            release.unlink(missing_ok=True)
+            with self.subTest(rollback=rollback), ThreadPoolExecutor(1) as pool:
+                prepare = pool.submit(self.cmd, "local", "prepare", "--repo", self.repo, "--base", "develop",
+                                      "--slug", "later", "--scratch", later, ok=not rollback)
+                try:
+                    deadline = time.monotonic() + 20
+                    while not ready.exists() and not prepare.done() and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.assertTrue(ready.exists(), "bare clone never reached the pause")
+                    self.assertEqual(len(list(external.glob("qargi-run.*"))), 1)
+                    project.write_text(json.dumps(self.answers | {"sandbox": {"member": {"binds": [str(external)]}}}))
+                    box = R.sandbox.view(row, "per_call")
+                    # Other prepares can share the lock. A launch has a bounded wait.
+                    state = os.open(self.state, os.O_DIRECTORY)
+                    try:
+                        fcntl.flock(state, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    finally:
+                        os.close(state)
+                    with mock.patch.object(R.sandbox, "ALLOCATION_WAIT", 0), contextlib.ExitStack() as locks:
+                        with self.assertRaisesRegex(R.sandbox.Refused, "allocation busy"):
+                            box.hold_directories(locks)
+                finally:
+                    marker = release.with_suffix(".new")
+                    marker.write_text("fail" if rollback else "")
+                    marker.rename(release)
+                output = prepare.result(timeout=20)
+                with contextlib.ExitStack() as locks:
+                    if rollback:
+                        self.assertIn("bare copy failed", output)
+                        self.assertFalse(list(later.iterdir()) or list(external.iterdir()))
+                        box.hold_directories(locks)
+                    else:
+                        with self.assertRaisesRegex(R.sandbox.Refused, "protected path"):
+                            box.hold_directories(locks)
+
     def test_running_member_cannot_see_later_allocations(self):
         # Distinct scratch parents. Neither B's scratch nor its TMP is in the
         # registry when A starts. The adjacent tool bind is a positive control.

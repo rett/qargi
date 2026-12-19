@@ -696,7 +696,7 @@ run_generations() {
 prepare_tmp() (
   local lock=$DA_STATE/local-runs.jsonl.lock
   umask 077
-  lock_open9 "$lock" && flock -s 9 && lock_ok 9 "$lock" && lc "$@"
+  lock_open9 "$lock" && flock -s -w 10 9 && lock_ok 9 "$lock" && lc "$@"
 )
 
 # The released recovery contract uses the registry's TMP, never RUN/tmpdir.
@@ -1706,8 +1706,6 @@ case $verb in
       SHM=$(readlink -f -- "$SHM" 2>/dev/null) && [ -n "$SHM" ] && [ -d "$SHM" ] && [ -w "$SHM" ] || die "cannot resolve the run temporary parent ${QARGI_RUN_TMP:-/dev/shm}; nothing was made"
       TMPAT=$(jq -nc --arg p "$SHM" '$p')
     fi
-    # Keep this choice through make-tmp. Never switch to an unchecked fallback.
-    prepare_tmp check-tmp "$SCR" <<<"$TMPAT" || die "cannot allocate a private TMP for the run; nothing was made"
     LEAD=''
     case $BASE in
       feature/?*)
@@ -1735,8 +1733,18 @@ case $verb in
     # the task file was read once, by taskblock_check above, before anything was made: the task block is written from that text (TASK_TEXT), the bytes
     # every check of the file read, and nothing opens the file again
     [ -z "$TASKF" ] || taskblock_contract_check "$CLASS"
-    RUN=$(mktemp -d "$SCR/qargi.XXXXXX")
-    mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract"
+    # Prepare shares a flock on the state directory until registration or
+    # rollback. Launch takes it exclusively before locking its mounts. Take
+    # this before the registry lock, which stays free during cloning.
+    [ -d "$DA_STATE" ] && [ ! -L "$DA_STATE" ] && exec 6<"$DA_STATE" || fail "cannot open the run state"
+    flock -s -w 10 6 && [ /proc/self/fd/6 -ef "$DA_STATE" ] || fail "cannot lock member allocation; retry prepare"
+    # Bash saves fd 6 close-on-exec for this group. Neither Git nor any
+    # other helper can inherit the state directory or prolong the lock.
+    {
+    prepare_tmp check-tmp "$SCR" <<<"$TMPAT" || die "cannot allocate a private TMP for the run; nothing was made"
+    RUN=$(mktemp -d "$SCR/qargi.XXXXXX") || fail "cannot create the run directory"
+    trap 'rm -rf --one-file-system -- "$RUN"' EXIT
+    mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract" || fail "cannot initialize the run directory"
     # the contract of the run (CONTRACT below): the core, the part of the run's class, the runtime's addenda as one more file, and manifest.example.json
     # that the write part points at; the task block carries the texts (taskblock_write), the directory keeps the run's copy of them
     { printf '%s' "$CT_CORE" > "$RUN/contract/core.md" && printf '%s' "$CT_CLASS" > "$RUN/contract/$CLASS.md" && cp "$CT/manifest.example.json" "$RUN/contract/"; } \
@@ -1747,16 +1755,18 @@ case $verb in
     # TMP is made, its identity read and its generation token written in one step (lib/attempts.py make_tmp): TMPEV is that evidence, and lifecycle
     # initialization below refuses a directory that took TMP's place since (while the repository is cloned) instead of recording whatever is there
     TMPEV=$(printf '{"parent":%s}' "$TMPAT" | prepare_tmp make-tmp "$RUN") && TMPD=$(jq -er .path <<<"$TMPEV") \
-      || { rm -rf --one-file-system -- "$RUN"; fail "could not make the run's TMP (the line above says why); the run directory was removed and nothing was registered"; }
+      || fail "could not make the run's TMP (the line above says why); the run directory was removed and nothing was registered"
     # prep_undo: what prepare made, removed when it cannot record the run: RUN, and TMP only while it is still the directory it made (a directory
     # that took its place is left as it is, and so is a RUN that holds one as RUN/tmp, emptied of everything else)
     prep_undo() {
       local gone
+      trap - EXIT
       gone=$(lc tmp-drop "$RUN" <<<"$TMPEV" 2>/dev/null) || gone=false
       if [ "$gone" = true ] || [ "$TMPD" != "$RUN/tmp" ]; then rm -rf --one-file-system -- "$RUN"
       else find "$RUN" -mindepth 1 -maxdepth 1 ! -name tmp -exec rm -rf --one-file-system -- {} +; fi
       [ "$gone" = true ] || echo "qargi: $TMPD is not the directory prepare made: it is left as it is" >&2
     }
+    trap prep_undo EXIT
     printf '%s\n' "$TMPD" > "$RUN/tmpdir"
     [ -z "$TMPDISK" ] || echo "qargi: note: TMP is $TMPD, on disk in the run and not under ${QARGI_RUN_TMP:-/dev/shm}: the sandbox of $R hides $TMPDISK from the member (dispatch.hidden_paths)" >&2
     printf '%s\n' "$ROLE" > "$RUN/ability"
@@ -1863,7 +1873,7 @@ WRAP
       [ "$irc" != 3 ] || refuse prepare-tmp-replaced path="$TMPD"   # lc init said what it found there
       die "cannot initialize prepared authority"
     fi
-    jq -nc --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg rt "$RTREC" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
+    REGROW=$(jq -nec --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg rt "$RTREC" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
       --arg mode "$CMODE" --arg selected "$R" \
       '{lifecycle:1, run:$r, slug:$s, ability:$a, profile:$p, base:$b, started:$t, lead:(if $l == "" then null else $l end), tmpdir:$d, class:$cl, project:$pj, answers:$ans}
        + (if $mode == "in-session" then {in_session_runtime:$selected} else {} end)
@@ -1871,8 +1881,15 @@ WRAP
        + (if $med == "" then {} else {medium:$med, medium_content:$medh} end)
        + (if $request == null then {} else {command_request:1} end)
        + (if $rt == "" then {} else {runtime:$rt, model_confirmed:($mc == "true")} + (if $md == "" or $md == "-" then {} else {model:$md} end) end)
-       + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)' | ( umask 077; lock_open9 "$DA_STATE/local-runs.jsonl.lock"; flock 9 && lock_ok 9 "$DA_STATE/local-runs.jsonl.lock" && cat >> "$DA_STATE/local-runs.jsonl" ) \
-      || fail "could not add the run $RUN to the lead's registry of runs $DA_STATE/local-runs.jsonl (its lock, or the append, failed); the run directory is there but not recorded"
+       + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)') || fail "could not build the registration for $RUN"
+    ( umask 077
+      lock_open9 "$DA_STATE/local-runs.jsonl.lock" && flock -w 10 9 && lock_ok 9 "$DA_STATE/local-runs.jsonl.lock" &&
+        printf '%s\n' "$REGROW" >> "$DA_STATE/local-runs.jsonl"
+    ) \
+      || fail "could not add the run $RUN to the lead's registry of runs $DA_STATE/local-runs.jsonl (its lock, or the append, failed)"
+    trap - EXIT
+    } 6>&-
+    exec 6>&-
     chmod 600 "$DA_STATE/local-runs.jsonl" 2>/dev/null || true
     render_warning "$REPO" "$URL"
     echo "RUN=$RUN"

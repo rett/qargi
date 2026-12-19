@@ -14,7 +14,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -443,6 +445,70 @@ class Policy(Scratch):
                     moved.rename(self.tmp)
                 M.allocation_exclusions(str(self.root), str(child))
                 M.allocation_exclusions(str(child), str(self.root))
+
+    def test_prepare_publishes_before_a_waiting_launch_checks_binds(self):
+        # Pause after real allocation. Configure a bind and build the view
+        # while the new TMP is still absent from the registry.
+        staging = self.passwd / "staging"
+        staging.mkdir()
+        run = self.passwd / "qargi.Abc123"
+        run.mkdir()
+        state = os.open(self.state, os.O_DIRECTORY)
+        self.addCleanup(os.close, state)
+        fcntl.flock(state, fcntl.LOCK_SH)
+        os.environ["QARGI_RUN_TMP"] = str(staging)
+        tmp = M.local_run.A.Store(run).make_tmp(str(staging))
+        self.answers(binds=[str(staging)])
+        box = M.view(self.row, "per_call")
+        with mock.patch.object(M, "ALLOCATION_WAIT", 0), contextlib.ExitStack() as locks:
+            with self.assertRaisesRegex(M.Refused, "allocation busy"):
+                box.hold_directories(locks)
+        waiting = threading.Event()
+        flock = fcntl.flock
+
+        def observe(fd, mode):
+            try:
+                flock(fd, mode)
+            except BlockingIOError:
+                waiting.set()
+                raise
+
+        with contextlib.ExitStack() as locks, ThreadPoolExecutor(1) as pool, mock.patch.object(fcntl, "flock", observe):
+            launch = pool.submit(box.hold_directories, locks)
+            try:
+                self.assertTrue(waiting.wait(2))
+                self.assertFalse(launch.done())
+                with self.registry.open("a") as stream:
+                    stream.write(json.dumps(dict(run=str(run), tmpdir=tmp["path"])) + "\n")
+            finally:
+                flock(state, fcntl.LOCK_UN)
+            with self.assertRaisesRegex(M.Refused, "protected path"):
+                launch.result(timeout=5)
+
+    def test_launch_rechecks_foreign_run_and_releases_coordination_before_child(self):
+        self.answers(binds=[str(self.tools)])
+        box = M.view(self.row, "process", PROCESS)
+        with contextlib.ExitStack() as locks:
+            box.hold_directories(locks)
+            state = os.open(self.state, os.O_DIRECTORY)
+            locks.callback(os.close, state)
+            fcntl.flock(state, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        with self.registry.open("a") as stream:
+            stream.write(json.dumps(dict(run=str(self.tools / "new"), tmpdir=str(self.passwd / "external"))) + "\n")
+        with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "protected path"):
+            box.hold_directories(locks)
+
+    def test_stale_view_missing_a_scratch_mask_must_be_rebuilt(self):
+        self.outside_hidden_roots()
+        box = M.view(self.row, "per_call")
+        later = self.root / "later/qargi.Abc123"
+        later.mkdir(parents=True)
+        with self.registry.open("a") as stream:
+            stream.write(json.dumps(dict(run=str(later), tmpdir=str(self.passwd / "external"))) + "\n")
+        with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "masks changed"):
+            box.hold_directories(locks)
+        with contextlib.ExitStack() as locks:
+            M.view(self.row, "per_call").hold_directories(locks)
 
     def test_foreign_tmp_masks_follow_latest_resolved_run_until_cleanup(self):
         self.outside_hidden_roots()

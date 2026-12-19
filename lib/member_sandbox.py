@@ -13,6 +13,7 @@ import pwd
 import struct
 import subprocess
 import sys
+import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +33,7 @@ SHIPPED = member_policy.shipped()
 Refused = gate.Refused
 PROFILE = {"unshare": POLICY["unshare"]}
 ERRORS = (Refused, OSError, ValueError, TypeError, RuntimeError)
+ALLOCATION_WAIT = 10
 
 
 def _directory_lock(fd, command, kind):
@@ -55,12 +57,43 @@ class View:
     binds: dict = field(default_factory=dict)
     data: dict = field(default_factory=dict)
     env: dict = field(default_factory=dict)
+    run: str | None = None
 
     def hold_directories(self, stack):
-        """A live mount survives a rename or a change to the tool settings.
-        Hold a shared lock on the actual directory until the child exits.
-        No directory descriptor goes to the child.
-        """
+        """Hand off from prepare's shared flock to live directory locks."""
+        if self.run is None:
+            # A doctor probe can precede the state directory. It restores
+            # no member directories and must not block concurrent prepares.
+            if any(os.path.isdir(p) for p in self.binds):
+                raise Refused("unexpected directory bind in sandbox probe")
+            return
+        state = os.open(paths.state(), os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            deadline = time.monotonic() + ALLOCATION_WAIT
+            while True:
+                try:
+                    fcntl.flock(state, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise Refused("member allocation busy; retry after preparation finishes") from None
+                    time.sleep(0.05)
+            # A prepare can register after view() and before this point.
+            # Check the final binds, including any added by the launcher.
+            if not os.path.samestat(os.fstat(state), os.lstat(paths.state())):
+                raise Refused("member state changed during launch")
+            _, runs, tmps = paths_doc.sandbox_run_roots(self.run)
+            gate.check_bind_paths({"binds": [{"path": p} for p in self.binds]}, None, runs + tmps)
+            masks = set(gate._tmpfs_targets(self))
+            if any(not _covered(p, masks) and os.path.exists(p) for p in runs + tmps):
+                raise Refused("member sandbox masks changed during preparation; retry launch")
+            self._lock_mounts(stack)
+        finally:
+            os.close(state)
+
+    def _lock_mounts(self, stack):
+        # A live mount survives a rename or a change to the tool settings.
+        # Hold the actual directories through child exit, never in the child.
         for path in self.binds:
             if not os.path.isdir(path):
                 continue
@@ -257,7 +290,8 @@ def _base(roots, modes, checkouts, repo=None):
     registered = {os.path.realpath(p) for p in parents + foreign}
     if "/" in registered or any(os.path.realpath(p) == "/" for p in hidden + protected):
         raise Refused("cannot hide the filesystem root")
-    box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden + protected, no_bind, modes, logins, foreign)
+    box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden + protected, no_bind, modes, logins, foreign,
+               run=roots.get("RUN"))
     # The gate compares mount candidates pairwise. Most runs share a scratch
     # parent or keep TMP under an area the gate already hides.
     masks = set(gate._tmpfs_targets(box))
