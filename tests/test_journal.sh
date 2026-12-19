@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
 export QARGI_LEAD=lead HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr" "$T/bin"
@@ -880,8 +882,12 @@ jl "$T/bare-link" refs/heads/agent/shared "$old" "$new" feature:finish ''
   && ok "a bare repository is keyed by its resolved directory" || no "bare journal key: $(tail -n 1 "$J")"
 
 # --- the guard protects the journal from a member
-RG=$(mkrun guard-run)
+# Prepare this run for the same in-session runtime that supplies the hook.
+jq '.models.provider.local = "claude-code"' "$T/c/projects/app.json" > "$T/app.json" && mv "$T/app.json" "$T/c/projects/app.json" || exit 1
+fake_process_bwrap "$T/bwrap" || exit 1
+RG=$(QARGI_BWRAP=$T/bwrap mkrun guard-run)
 [[ -n $RG && -d $RG/clone && -d $RG/out ]] || { no "(setup) prepare guard-run"; exit 1; }
+jq -es --arg run "$RG" 'last | .run == $run and .in_session_runtime == "claude-code" and (has("command_request") | not)' "$QARGI_STATE/local-runs.jsonl" >/dev/null || exit 1
 cd "$RG/clone" || exit 1
 guard_check() { # expected decision, tool, JSON input
   local expected=$1 tool=$2 input=$3 msg rc

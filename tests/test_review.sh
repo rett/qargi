@@ -20,6 +20,8 @@ unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GI
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
 git init -q -b main "$T/r"; cd "$T/r" || exit 1
 git config user.name t; git config user.email t@example.net
 mkdir -p internal docs man; echo a > internal/a.go; echo a > docs/a.md; echo a > man/a.1; git add -A; git commit -q -m base; BASE=$(git rev-parse HEAD)
@@ -415,7 +417,11 @@ out=$($DA review apply "$R14" 2>&1); rc=$?
 # (3c) the local lines exceed the file size limit. The snapshot stays as it was, the record stays built, and a retry finishes it.
 pad=$(printf 'x%.0s' {1..40}); bulk=$(for i in $(seq 1000); do printf 'create refs/bulk/%s-%04d %s\n' "$pad" "$i" "$dev"; done)
 git -C "$A" update-ref --stdin <<<"$bulk" || no "(setup) the bulk refs"
-R15=$(newrun snapspool); id15=${R15##*/}
+# Register both snapshot runs for the hook that checks their staging paths.
+setans '.models.provider.local = "claude-code"' || exit 1
+fake_process_bwrap "$T/bwrap" || exit 1
+R15=$(QARGI_BWRAP=$T/bwrap newrun snapspool) || exit 1
+id15=${R15##*/}
 PATH=$T/sortshim:$PATH SORT_FAIL=agent/snapspool $DA review apply "$R15" >/dev/null 2>&1   # stopped at the snapshot: the record says built
 cp "$R15/refs.before" "$T/snap15.before"
 { [ "$(grep '^local ' "$T/snap15.before" | wc -c)" -gt 70000 ] && [ "$(jq -r .status "$T/s/apply/$id15.json")" = built ]; } || no "(setup) $R15: no large snapshot, or no record at built"
@@ -475,7 +481,9 @@ snapkill() { # RUN SLUG: the apply of RUN killed at the snapshot; prints where i
   SNAP_KILL=$T/kill-$2 BASH_ENV=$T/snap-kill.sh setsid -w "$DA" review apply "$1" >/dev/null 2>&1
   cat "$T/kill-$2" 2>/dev/null
 }
-R16=$(newrun snapkill); id16=${R16##*/}
+R16=$(QARGI_BWRAP=$T/bwrap newrun snapkill) || exit 1
+id16=${R16##*/}
+cp "$AF0" "$AF" || exit 1
 stage16=$(snapkill "$R16" snapkill)
 { [ "${stage16%/*}" = "$T/s/apply/$id16.json.run" ] && [ -f "$stage16" ] && [ "$(stat -c %a "$stage16")" = 600 ] && [ "$(jq -r .status "$T/s/apply/$id16.json")" = built ] \
   && [ -z "$(find "$R16" "$T/s/apply" -maxdepth 1 -name 'refs.before.tmp.*')" ]; } \

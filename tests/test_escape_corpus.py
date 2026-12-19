@@ -103,6 +103,8 @@ class Fixture(unittest.TestCase):
     def test_registered_run_and_push_targets(self):
         with mock.patch.dict(os.environ, self.box.env, clear=True):
             row = member_box.open_run(str(self.box.run))
+            self.assertEqual(row["in_session_runtime"], cases.member_policy.shipped().default["provider"])
+            self.assertNotIn("command_request", row)
             view = member_sandbox.view(row, "per_call")
             self.assertEqual(view.binds[str(self.box.clone)], "rw")
             self.assertEqual(view.binds[str(self.box.run)], "ro")

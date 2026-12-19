@@ -840,8 +840,10 @@ class Sandbox(Base):
 class MemberSandbox(Base):
     ACCEPT = {"by": "owner", "at": "2026-12-15T12:00:00Z", "reason": "test exception"}
 
-    def checks(self, project="app", *, per_call=(True, ""), nested=(True, ""), process=None, leaks=(True, "")):
+    def checks(self, project="app", *, per_call=(True, ""), nested=(True, ""), process=None, outer=None, leaks=(True, "")):
         results = [per_call, nested] if process is None else [per_call, process, nested]
+        if outer is not None:
+            results.append(outer)
         with (mock.patch.object(MS, "probe", side_effect=results) as probe,
               mock.patch.object(MS, "leak_check", return_value=leaks) as leak):
             rows = D.check_member_sandbox(project)
@@ -849,6 +851,8 @@ class MemberSandbox(Base):
         self.assertEqual(probe.call_count, len(results))
         self.assertEqual(leak.call_count, int(per_call[0]))
         self.process = probe.call_args_list[1]
+        if outer is not None:
+            self.assertEqual(probe.call_args_list[-1], mock.call("process", self.process.args[1]))
         self.isolation = [(c["runtime"], c["level"]) for c in rows if c["name"] == "isolation"]
         for row in rows:
             if row["name"] == "isolation":
@@ -865,7 +869,14 @@ class MemberSandbox(Base):
         for name in ("member-sandbox", "member-sandbox-nested", "member-sandbox-leaks"):
             self.assertEqual(rows[name]["status"], "ok")
         self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "strong")])
-        rows = self.checks(nested=(False, "inner bwrap exited 1"))
+        inner = (False, "inner bwrap exited 1")
+        rows = self.checks(nested=inner, outer=(True, ""))
+        self.assertEqual(rows["member-sandbox"]["status"], "ok")
+        self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "strong")])
+        self.assertEqual(rows["member-sandbox-nested"]["status"], "warn")
+        self.assertIn("codex: inner bwrap exited 1", rows["member-sandbox-nested"]["detail"])
+        rows = self.checks(nested=inner, outer=(False, "outer view unavailable"))
+        self.assertIn("outer view unavailable", rows["member-sandbox"]["detail"])
         self.assertEqual(rows["member-sandbox"]["status"], "fail")
         self.assertIn("codex", rows["member-sandbox"]["detail"])
         self.assertEqual(rows["member-sandbox-nested"]["status"], "warn")
@@ -951,19 +962,21 @@ class MemberSandbox(Base):
         row = self.checks(per_call=failure)["member-sandbox"]
         self.assertEqual(row["status"], "expected")
         self.assertEqual(self.isolation, [("claude-code", "weak"), ("codex", "strong")])
-        row = self.checks(nested=failure)["member-sandbox"]
+        row = self.checks(nested=failure, outer=failure)["member-sandbox"]
         self.assertEqual(row["status"], "fail")
         self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "none")])
-        row = self.checks(per_call=failure, nested=failure)["member-sandbox"]
+        row = self.checks(per_call=failure, nested=failure, outer=failure)["member-sandbox"]
         self.assertEqual(row["status"], "fail")
         self.assertIn("codex", row["detail"])
         self.assertEqual(self.isolation, [("claude-code", "weak"), ("codex", "none")])
         accepted["codex"] = self.ACCEPT
         self.project(models=models)
-        self.assertEqual(self.checks(per_call=failure, nested=failure)["member-sandbox"]["status"], "expected")
+        self.assertEqual(self.checks(per_call=failure, nested=failure, outer=failure)["member-sandbox"]["status"], "expected")
+        self.assertEqual(self.checks(nested=failure, outer=(True, ""))["member-sandbox"]["status"], "ok")
+        self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "strong")])
         accepted["codex"] = dict(self.ACCEPT, at="invalid")
         self.project(models=models)
-        self.assertEqual(self.checks(per_call=failure, nested=failure)["member-sandbox"]["status"], "fail")
+        self.assertEqual(self.checks(per_call=failure, nested=failure, outer=failure)["member-sandbox"]["status"], "fail")
 
     def test_unresolved_runtime_cannot_pass_on_the_host_probe(self):
         for name in ("missingruntime", "claude-platform", 42):

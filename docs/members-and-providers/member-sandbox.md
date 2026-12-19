@@ -13,9 +13,17 @@ Run `qargi doctor PROJECT` on the dispatch host. Check the member sandbox, neste
 
 The `member-sandbox` check summarizes the `isolation` rows for all enabled local runtimes. If doctor cannot resolve a configured local runtime, the check fails even when the host probe succeeds. It reports the host probe alone when there is no project or when the project's selection resolves only to a cloud runtime and there are no extra local runtimes. A missing or malformed provider definition cannot establish that a project is cloud-only.
 
-In-session runtimes need the per-call view and a usable guard. Doctor checks each command runtime's declared process view, including an inner bubblewrap probe when the runtime requests nested user namespaces. A missing or failed requirement gives `fail` unless the owner accepted that runtime for writes, in which case it gives `expected`. The exception never covers read-only runs. A command-only project can pass even when the per-call view is unavailable. The separate leak check uses that view and then reports `unknown`.
+In-session runtimes need the per-call view and a usable guard. Command runtimes need their declared process view. A missing or failed requirement gives `fail` unless the owner accepted that runtime for writes, in which case it gives `expected`. The exception never covers read-only runs. A command-only project can pass even when the per-call view is unavailable. The separate leak check uses that view and then reports `unknown`.
+
+For a runtime requesting nested user namespaces, doctor also tries to launch bubblewrap inside the process sandbox. If that probe fails, `member-sandbox-nested` warns and doctor checks the outer process view on its own using the same settings as dispatch. A working outer sandbox can still give `strong` isolation. The warning means the client's own sandbox may have trouble starting.
 
 For a selected local runtime, `qargi agent for` and `qargi local prepare` probe the corresponding mode before dispatch. Look for `SANDBOX=strong` or `SANDBOX=weak (accepted by WHO at WHEN)`. Strong means the runtime defines how to attach the sandbox and its mode passed the host probe. Check the [exceptions](#exceptions-and-limits) too, especially for in-session writers. A missing required sandbox stops dispatch with `member-sandbox-off`. The read-only barrier is a separate requirement.
+
+Before returning a strong in-session selection, `qargi agent for` renders the selected member again using its registered settings and the project's enabled extensions. It checks the runtime, location, recorded hashes, configuration copy and registered file. A missing extension or a stale or missing file stops selection in both text and JSON mode.
+
+The member file in the current checkout must also match. As with `qargi project link`, a directory inside a worktree of the project's repository selects that worktree. Elsewhere qargi uses `repo.path`. A trailing slash in `repo.path` is valid for direct installations. This check covers direct installations, directory links, individual links and copies.
+
+Save any hand edits before running `qargi agent refresh NAME --project P`. Refresh writes the registered location. If the runtime changed its directory or file name, register the member again in the new layout. For linked agents, check `qargi project link P --resource agents` in the worktree. For direct installations, copy the current member file into the worktree or start the session in the registered checkout. Restart the session to load the updated file. Doctor checks the runtime definition and host independently of individual members.
 
 For in-session dispatch, the agent map must write one unconditional `hooks` field. Set `refuse_if_missing` to `true` or include both `write` and `read-only` in `guarantee_for`. Either requirement takes precedence over `degrade`. On its own, `degrade: refuse` still allows a missing field.
 
@@ -34,6 +42,14 @@ An enabled extension can supply the project's agent renderer or agent directory.
 A real `qargi local run RUN` checks the registered run and probes the process mode again before starting an attempt or refreshing a sign-in. A dry run shows the [proposed command](providers.md#which-program-runs) without testing containment at launch. An invalid mount or failed containment report stops the launch.
 
 ## One shell call
+
+Only in-session runs can use the envelope. `qargi local prepare` records `in_session_runtime` in the lead's registry even for a single runtime. Both the guard and `__box` require this field and reject a conflicting `runtime` or any `command_request`. Prepare a new run if the field is missing. Changing the project's provider cannot turn an in-session run into a command launch.
+
+When `QARGI_MEMBER_RUN` is set, the envelope must name that run. The guard checks the hook runtime for shell and host file calls. For a host file call it follows links and checks every registered TMP containing the target, even inside the caller's clone or TMP. Searches also check registered runs and TMPs beneath the search root. A command run's files are off limits to in-session members, including accepted writers.
+
+An external TMP can survive a missing RUN during [cleanup recovery](verification-lifecycle.md). The guard uses the last registry entry for each resolved RUN. Until that entry records `cleaned`, a command run's TMP stays off limits even if the run is closed or its directory is gone. A missing RUN can never grant access through its TMP. After cleanup the old TMP registration no longer restricts reuse of the path.
+
+A hook can run in the lead's directory without a run marker. In that case the guard uses the run named in the envelope or identified by the file path or registered TMP. Project and role alone cannot distinguish tasks that share both.
 
 Copy the opening line from CARD **without** the label `BOX: `. Keep the absolute tool and run paths exactly as printed. Replace `COMMAND` with the whole script. For example, a call to inspect a run could look like this with the paths from its card.
 

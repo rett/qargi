@@ -10,6 +10,7 @@ import attempts
 import local_run
 import member_sandbox
 import paths
+import provider
 
 SCRIPT_LIMIT = 1 << 20
 
@@ -25,6 +26,14 @@ def open_run(run):
         raise ValueError("unknown run or unreadable registry")
     if row.get("closed") or row.get("cleaned"):
         raise ValueError("run is closed or cleaned")
+    if "command_request" in row:
+        raise ValueError("command runtime cannot use the per-call sandbox")
+    runtime = row.get("in_session_runtime")
+    if not isinstance(runtime, str) or not provider.NAME_RE.fullmatch(runtime) or row.get("runtime", runtime) != runtime:
+        raise ValueError("no consistent in-session runtime in the registry; re-prepare the run")
+    mark = os.environ.get("QARGI_MEMBER_RUN")
+    if mark is not None and (not mark or os.path.realpath(mark) != run):
+        raise ValueError("run differs from QARGI_MEMBER_RUN")
     tmp = row.get("tmpdir")
     if not isinstance(tmp, str) or os.path.realpath(tmp) != tmp or not os.path.isdir(tmp):
         raise ValueError("missing or redirected registry TMP")

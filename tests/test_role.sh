@@ -78,10 +78,14 @@ $DA agent add reviewer --project pbase --roles audit >/dev/null 2>&1
 [ "$($DA agent for audit | sed -n 1p | cut -d" " -f1)" = reviewer ] && ok "agent for finds the reviewer base for a role of yours" || no "for audit: $($DA agent for audit 2>&1)"
 $DA agent add forge --project pbase --roles build >/dev/null 2>&1; $DA agent add judge --project pbase --roles review >/dev/null 2>&1
 mkdir -p "$T/c/roles/lint"; printf '{"class":"read-only"}\n' > "$T/c/roles/lint/role.json"; echo "# Role: lint" > "$T/c/roles/lint/ROLE.md"
+out=$($DA agent for lint 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'include lint in --roles' <<<"$out"; } && ok "audit does not grant lint" || no "unregistered lint: $rc $out"
+$DA agent remove reviewer --project pbase >/dev/null 2>&1 || no "remove reviewer"
+$DA agent add reviewer --project pbase --roles audit,lint >/dev/null 2>&1 || no "register lint"
 [ "$($DA agent for lint | sed -n 1p | cut -d" " -f1)" = reviewer ] && ok "a read-only role with no profile of its own uses the review row, served by the reviewer base" || no "for lint: $($DA agent for lint 2>&1)"
 mkdir -p "$T/c/roles/gen"; printf '{"class":"write"}\n' > "$T/c/roles/gen/role.json"; echo "# Role: gen" > "$T/c/roles/gen/ROLE.md"
 $DA agent for gen >/dev/null 2>&1 && no "forge served a write role: $($DA agent for gen)" || ok "a write role is served by the worker base only (forge is not one)"
-$DA agent add worker --project pbase --roles build >/dev/null 2>&1
+$DA agent add worker --project pbase --roles build,gen >/dev/null 2>&1 || no "register gen"
 [ "$($DA agent for gen | sed -n 1p | cut -d" " -f1)" = worker ] && ok "and once the worker exists it serves the write role through the build row" || no "for gen: $($DA agent for gen 2>&1)"
 $DA agent for lead >/dev/null 2>&1 && no "agent for lead answered" || ok "lead is not a local role"
 

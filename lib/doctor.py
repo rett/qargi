@@ -463,6 +463,9 @@ def member_isolation(project, runtimes, per_call):
                 nested = True
                 if not available:
                     problems.append("%s: %s" % (clean(runtime), clean(why)))
+                    # The inner client probe can fail inside a working
+                    # sandbox. Check the same outer view dispatch uses.
+                    available, why = MS.probe("process", sandbox)
             why = "invalid dispatch.sandbox" if available else "process sandbox: " + clean(why, 1024)
         else:
             available = False

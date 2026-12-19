@@ -380,6 +380,10 @@ $DA agent add builder --project pbase --roles build,test >/dev/null 2>&1
 out=$($DA agent for build 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'qargi agent add worker --project pbase' <<<"$out"; } && ok "for: a member of another name serves nobody, and the hint names the base to add" || no "builder served: rc=$rc $out"
 $DA agent add worker --project pbase --roles build,write,test >/dev/null 2>&1
+out=$($DA agent for tw --json 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'include tw in --roles' <<<"$out"; } && ok "a write profile cannot grant tw" || no "unregistered tw: $rc $out"
+$DA agent remove worker --project pbase >/dev/null 2>&1 || no "remove worker"
+$DA agent add worker --project pbase --roles build,write,test,tw >/dev/null 2>&1 || no "register tw"
 [ "$($DA agent for build)" = "worker sonnet high build$STRONG" ] && [ "$($DA agent for test)" = "worker sonnet low test$STRONG" ] && [ "$($DA agent for write)" = "worker sonnet medium write$STRONG" ] && ok "for: one line, MEMBER MODEL EFFORT PROFILE, from the base member" || no "worker: $($DA agent for build)"
 jq -e . <<<"$($DA agent for build --json)" >/dev/null && $DA agent for build --json | jq -e '.member == "worker" and (has("legacy") | not) and (has("member_scope") | not) and .role == "build" and .class == "write" and .profile == "build" and .profile_source == "shipped" and .base == "worker"
   and .tier == "balanced" and .model == "sonnet" and .model_id == "claude-sonnet-5-5" and .effort == "high" and .opt_in == false and (.purpose | length > 0)' >/dev/null && ok "for --json: the whole answer" || no "json: $($DA agent for build --json)"
@@ -393,6 +397,10 @@ $DA agent remove judge >/dev/null 2>&1
 $DA agent for review >/dev/null 2>&1 && no "mixed member returned for review: $($DA agent for review)" || ok "a mixed member is write class and never serves review"
 $DA agent for build --json | jq -e '.member == "worker"' >/dev/null && ok "a mixed member still serves its write abilities" || no "mix build"
 $DA agent add reviewer --project pbase --roles review >/dev/null 2>&1
+out=$($DA agent for ro --profile auditor 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'include ro in --roles' <<<"$out"; } && ok "an explicit profile cannot grant ro" || no "unregistered ro: $rc $out"
+$DA agent remove reviewer --project pbase >/dev/null 2>&1 || no "remove reviewer"
+$DA agent add reviewer --project pbase --roles review,ro >/dev/null 2>&1 || no "register ro"
 [ "$($DA agent for ro)" = "reviewer opus high review$STRONG" ] && $DA agent for ro --json | jq -e '.profile_source == "class-fallback" and .profile == "review"' >/dev/null && ok "a custom read-only role uses the review row" || no "custom ro"
 [ "$($DA agent for review)" = "reviewer opus high review$STRONG" ] && [ "$($DA agent for review --profile auditor)" = "reviewer haiku low auditor$STRONG" ] && ok "for --profile auditor: the reviewer at haiku low" || no "auditor: $($DA agent for review --profile auditor)"
 [ "$($DA agent for review --profile advisor)" = "reviewer opus high advisor$STRONG" ] && $DA agent for review --profile researcher --json | jq -e '.model == "fable" and .opt_in == true and .effort == "high"' >/dev/null && ok "advisor and researcher" || no "advisor/researcher"
@@ -406,7 +414,7 @@ $DA agent for build --profile 'Bad Name' >/dev/null 2>&1 && no "a bad profile na
 # a member named like the base but of the wrong class is not the base member
 jq '.projects.pbase.reviewer.roles = ["build","review"]' "$T/c/agents.json" > "$T/a.json" && mv "$T/a.json" "$T/c/agents.json"
 $DA agent for review >/dev/null 2>&1 && no "a mixed reviewer served review" || ok "a member named reviewer that can write is not used for review"
-jq '.projects.pbase.reviewer.roles = ["review"]' "$T/c/agents.json" > "$T/a.json" && mv "$T/a.json" "$T/c/agents.json"
+jq '.projects.pbase.reviewer.roles = ["review","ro"]' "$T/c/agents.json" > "$T/a.json" && mv "$T/a.json" "$T/c/agents.json"
 
 # a project's profiles
 jq -n --arg p "$T/repo" '{schema:1,project:"alpha",repo:{url:"https://github.com/example/alpha",path:$p,long_lived:["main"]},
@@ -468,9 +476,34 @@ quick_json=$($DA agent for build --profile quick --project locp --json); json_rc
 jq 'del(.models.extensions)' "$T/c/projects/locp.json" > "$T/a.json" && mv "$T/a.json" "$T/c/projects/locp.json"
 $DA agent for build --profile quick --project locp >/dev/null 2>&1; [ $? = 2 ] && ok "and a project that did not enable it is refused again" || no "ext disabled"
 $DA agent remove worker --project locp >/dev/null 2>&1
+# Linked and copied installations need both the registered render and its checkout entry.
+for mode in dir-symlink copy; do
+  rt=linked${mode//-/}
+  pack=$T/c/packs/providers/$rt
+  repo=$T/repo-$rt
+  mkdir -p "$pack" "$repo/.fake"
+  git init -q "$repo"
+  jq --arg rt "$rt" --arg mode "$mode" '.provider = $rt | .resources.agents.link = {project:$mode,user:"none"}' "$LIBV/definition.json" > "$pack/definition.json"
+  python3 -I tests/handseal.py "$pack"
+  jq --arg rt "$rt" --arg repo "$repo" '.project = $rt | .models = {provider:$rt} | .repo.path = $repo' "$T/c/projects/locp.json" > "$T/c/projects/$rt.json"
+  $DA agent add worker --roles build --project "$rt" >/dev/null 2>&1 || no "$mode worker"
+  render=$T/s/render/$rt/$rt.agents
+  if [ "$mode" = copy ]; then
+    mkdir "$repo/.fake/agents"
+    cp "$render/worker.toml" "$repo/.fake/agents/"
+  else
+    ln -s "$render" "$repo/.fake/agents"
+  fi
+  $DA agent for build --project "$rt" --json | jq -e '.member == "worker" and .sandbox == "strong"' >/dev/null \
+    && ok "$mode exposes the selected member" || no "$mode worker selection"
+  mv "$repo/.fake/agents" "$repo/.fake/saved"
+  out=$($DA agent for build --project "$rt" 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -q 'refresh the selected member' <<<"$out"; } && ok "$mode requires an attachment" || no "$mode detached: $rc $out"
+  $DA agent remove worker --project "$rt" >/dev/null 2>&1 || no "remove $mode worker"
+done
 # rnl has no member renderer; rnext gives it one. The members of a project that enabled it are rendered from the composed definition
 LIBR=$T/c/packs/providers/rnl; mkdir -p "$LIBR"
-jq '.provider = "rnl" | del(.renderers)' "$LIBV/definition.json" > "$LIBR/definition.json"
+jq '.provider = "rnl" | del(.renderers) | .resources.agents.link = {project:"entry-symlinks",user:"none"}' "$LIBV/definition.json" > "$LIBR/definition.json"
 python3 -I tests/handseal.py "$LIBR"
 RNX=$T/ext/rnext; mkdir -p "$RNX"
 jq -n --slurpfile d "$LIBV/definition.json" '{schema:2,kind:"extension",extension:"rnext",description:"a member renderer for rnl",extends:"rnl",provides:["agent_definitions"],
@@ -487,7 +520,12 @@ out=$($DA agent add rn1 --roles build --project rnp 2>&1); RF=$T/s/render/rnp/rn
 $DA agent list | grep 'rn1 ' | grep -q '(' && no "rn1 flagged right after add: $($DA agent list | grep rn1)" || ok "and it is current"
 toml "$RF" | jq -e '.hooks.PreToolUse[0].hooks[0].command == "qargi __guard --provider rnl --project rnp --roles build"' >/dev/null \
   && $DA agent add worker --roles build --project rnp >/dev/null 2>&1 \
-  && $DA agent for build --project rnp --json | jq -e '.member == "worker" and .sandbox == "strong"' >/dev/null \
+  || no "guarded extension renderer"
+out=$($DA agent for build --project rnp --json 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'refresh the selected member' <<<"$out"; } && ok "unlinked render cannot serve the checkout" || no "missing link: $rc $out"
+mkdir -p "$T/repo-r/.fake/agents"
+ln -s "$T/s/render/rnp/rnl.agents/worker.toml" "$T/repo-r/.fake/agents/worker.toml"
+$DA agent for build --project rnp --json | jq -e '.member == "worker" and .sandbox == "strong"' >/dev/null \
   && ok "dispatch uses the guarded renderer the extension supplied" || no "rnl guarded dispatch"
 $DA agent remove worker --project rnp >/dev/null 2>&1
 python3 -I - "$T/c/packs/providers/rnext" <<'PY'
@@ -845,7 +883,7 @@ out=$($DA agent models --project cmdxp --json 2>"$T/cmd.err"); rc=$?
 [ "$(snap)" = "$s0" ] && ok "command-mode resolution wrote nothing: agents.json, the answers, the config copies and the checkouts are as they were" || no "command-mode resolution changed state"
 out=$($DA agent for build --project pbase 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'qargi agent add worker --project pbase' <<<"$out"; } && ok "an in-session runtime (claude-code) is unchanged: it still needs its registered base member" || no "in-session regression: rc=$rc $out"
-# Mode selection must not add composition failures to the existing in-session path.
+# A strong selection needs a fresh render with all enabled extensions.
 mkproj sessionxp claude-code
 $DA agent add worker --roles build --project sessionxp >/dev/null 2>&1 || no "in-session extension fixture: add worker"
 before=$($DA agent for build --project sessionxp 2>&1); before_rc=$?
@@ -853,8 +891,9 @@ before_json=$(fcj build --project sessionxp); before_json_rc=$?
 jq '.models.extensions = ["missingext"]' "$T/c/projects/sessionxp.json" > "$T/a.json" && mv "$T/a.json" "$T/c/projects/sessionxp.json"
 out=$($DA agent for build --project sessionxp 2>&1); rc=$?
 after_json=$(fcj build --project sessionxp); after_json_rc=$?
-{ [ "$before_rc" = 0 ] && [ "$before_json_rc" = 0 ] && [ "$rc" = 0 ] && [ "$after_json_rc" = 0 ] && [ "${out%% *}" = worker ] && [ "$out" = "$before" ] && [ "$after_json" = "$before_json" ]; } \
-  && ok "in-session resolution keeps the same text and JSON with a missing extension; command mode refuses it" || no "in-session broken extension: rc=$rc $out (before: $before)"
+{ [ "$before_rc" = 0 ] && [ "$before_json_rc" = 0 ] && [ "${before%% *}" = worker ] && jq -e '.member == "worker" and .sandbox == "strong"' <<<"$before_json" >/dev/null \
+  && [ "$rc" = 1 ] && [ "$after_json_rc" = 1 ] && grep -q 'refresh the selected member' <<<"$out" && grep -q 'refresh the selected member' <<<"$after_json"; } \
+  && ok "a missing extension prevents strong dispatch in text and JSON" || no "in-session broken extension: rc=$rc $out (before: $before)"
 # A user-level agent file that bears a member's name (what the old flat registry left behind), and a git worktree with no project agents: list says so on
 # standard error and doctor has a check for the file; nothing is written. The user-level directory is the scratch home's, never the real one.
 git init -q "$T/repocp"
@@ -899,6 +938,18 @@ out=$(lerr --project cpyp)
   && ok "worktrees: a worktree with no agents is flagged and nothing is made in it" || no "bare worktree: $out"
 mkdir -p "$T/wtcopyproj/.claude/agents"
 out=$(lerr --project cpyp); ! grep -q 'worktree' <<<"$out" && ok "worktrees: one that has the agents directory is not flagged" || no "worktree with agents: $out"
+$DA agent add worker --project cpyp --roles build >/dev/null 2>&1 || no "worktree worker"
+wt_worker=$T/wtcopyproj/.claude/agents/worker.md
+wt_for() { (cd "$T/wtcopyproj" && "$DA" agent for build --project cpyp --json); }
+out=$(wt_for 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'refresh the selected member' <<<"$out"; } && ok "direct installation in main does not cover an empty worktree" || no "missing direct worker: $rc $out"
+cp "$T/repocp/.claude/agents/worker.md" "$wt_worker"
+wt_for | jq -e '.member == "worker" and .sandbox == "strong"' >/dev/null && ok "matching direct worktree copy" || no "matching direct worker"
+printf '# stale\n' >> "$wt_worker"
+out=$(wt_for 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'refresh the selected member' <<<"$out"; } && ok "stale direct worktree copy blocks selection" || no "stale direct worker: $rc $out"
+rm -f "$wt_worker"
+$DA agent remove worker --project cpyp >/dev/null 2>&1 || no "remove worktree worker"
 rmdir "$T/wtcopyproj/.claude/agents" "$T/wtcopyproj/.claude"
 out=$(lerr --project alpha); ! grep -q 'wtcopyproj' <<<"$out" && ok "worktrees: another project's list does not name it" || no "other project worktree: $out"
 $DA agent remove copymember --project cpyp >/dev/null 2>&1; out=$(lerr --project cpyp); ! grep -q 'worktree' <<<"$out" && ok "worktrees: a project with no members has nothing to load, so none is flagged" || no "no members: $out"
@@ -927,6 +978,14 @@ rm -f "$U/twinmember.md"; $DA agent remove twinmember --project alpha >/dev/null
 git init -q "$T/repo-box"
 jq -n --arg p "$T/repo-box" '{schema:1,project:"boxp",repo:{url:"https://github.com/example/boxp",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/boxp.json"
 $DA agent add worker --project boxp --roles build >/dev/null 2>&1 && $DA agent add reviewer --project boxp >/dev/null 2>&1 || no "sandbox: add the boxp members"
+git init -q "$T/repo-slash"
+jq --arg p "$T/repo-slash/" '.project = "slashp" | .repo.path = $p' "$T/c/projects/boxp.json" > "$T/c/projects/slashp.json"
+$DA agent add worker --project slashp --roles build >/dev/null 2>&1 || no "add a direct member with a trailing slash in repo.path"
+out=$($DA agent for build --project slashp); rc=$?
+json=$($DA agent for build --project slashp --json); json_rc=$?
+{ [ "$rc" = 0 ] && [ "$out" = "worker sonnet high build$STRONG" ] && [ "$json_rc" = 0 ] \
+  && jq -e '.member == "worker" and .sandbox == "strong"' <<<"$json" >/dev/null; } \
+  && ok "fresh direct member with a trailing slash in repo.path serves text and JSON" || no "trailing slash: $rc $out / $json_rc $json"
 mkcmd cmdn '^cmdn-[a-z0-9.-]+$' cmdn-s cmdn-m 'null' null
 mkproj cmdnp cmdn
 refused_box() { # ARGS...: agent for is refused [member-sandbox-off] (exit 1), says how to accept, and prints nothing on standard output
@@ -941,6 +1000,33 @@ WEAK=$'\nSANDBOX=weak (accepted by fixture at 2026-12-15T00:00:00Z)'
 [ "$($DA agent for build --project boxp)" = "worker sonnet high build$STRONG" ] && [ "$($DA agent for review --project boxp)" = "reviewer opus high review$STRONG" ] \
   && $DA agent for review --project boxp --json | jq -e '.member == "reviewer" and .sandbox == "strong"' >/dev/null \
   && ok "sandbox: a box that holds the member gives SANDBOX=strong, and --json says so in sandbox" || no "sandbox strong: $($DA agent for build --project boxp 2>&1)"
+refused_member() {
+  local out rc=0
+  out=$($DA agent for build --project boxp "$@" 2>"$T/member.err") || rc=$?
+  [ "$rc" = 1 ] && [ -z "$out" ] && grep -Fq 'qargi agent refresh worker --project boxp' "$T/member.err"
+}
+worker_file=$T/repo-box/.claude/agents/worker.md
+worker_copy=$T/c/agents/boxp/worker.md
+mv "$worker_file" "$T/worker.saved"
+refused_member && refused_member --json && ok "missing worker file blocks strong dispatch" || no "missing worker"
+$DA agent for review --project boxp --json | jq -e '.member == "reviewer" and .sandbox == "strong"' >/dev/null \
+  && ok "only the selected file is required" || no "missing worker blocked review"
+sed '/onFailure/d' "$T/worker.saved" > "$worker_file"
+refused_member && ok "edited hooks block strong dispatch" || no "drifted worker"
+cp "$worker_file" "$worker_copy"
+cp "$T/c/agents.json" "$T/registry.saved"
+jq --arg sha "$(sha256sum < "$worker_file" | cut -d' ' -f1)" '.projects.boxp.worker.render.hash = $sha' "$T/registry.saved" > "$T/c/agents.json"
+refused_member --json && ok "matching stale copies cannot replace a fresh render" || no "stale worker bytes"
+cp "$T/worker.saved" "$worker_file"
+cp "$worker_file" "$worker_copy"
+for change in '.provider = "other"' '.render.inputs_hash = "stale"' '.file = $copy' '.file |= sub("/worker.md$"; "/other/../worker.md")'; do
+  jq --arg copy "$worker_copy" ".projects.boxp.worker |= ($change)" "$T/registry.saved" > "$T/c/agents.json"
+  refused_member && ok "strong dispatch checks the selected record: $change" || no "worker record: $change"
+done
+mv "$T/registry.saved" "$T/c/agents.json"
+mv "$worker_copy" "$T/copy.saved"
+refused_member && ok "missing configuration copy blocks strong dispatch" || no "missing copy"
+mv "$T/copy.saved" "$worker_copy"
 export QARGI_BWRAP=$T/box/fail/bwrap
 refused_box build --project boxp && refused_box review --project boxp --json \
   && ok "sandbox: with no box and no acceptance agent for refuses [member-sandbox-off] for either class, text or JSON" || no "sandbox off: $(cat "$T/box.err")"

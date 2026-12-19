@@ -453,7 +453,7 @@ class Guard(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("qargi guard:", r.stderr)
 
-    def test_unreadable_shipped_policy_refuses_before_provider_selection(self):
+    def test_unreadable_shipped_policy_always_refuses(self):
         expected = "qargi guard: cannot read the shipped member policy, refusing every call.\n"
         for name in ("policy/member", "claude-code", "codex"):
             path = os.path.join(self.tool.lib, "providers", name + ".json")
@@ -573,6 +573,14 @@ class Guard(unittest.TestCase):
         valid_copy = copy.deepcopy(dict(doc, provider="hook-copy"))
         install(valid_copy)
         check(explicit, 2)
+        # This provider reads exit 2 as permission, even when the shipped
+        # defaults are completely unavailable.
+        path = os.path.join(providers, "codex.json")
+        os.rename(path, path + ".saved")
+        try:
+            check(explicit, 3, "cannot read the shipped member policy")
+        finally:
+            os.replace(path + ".saved", path)
         doc["resources"]["mcp"]["permission_rule"] = "mcp__{server}"
         install(dict(doc, provider="hook-copy"))
         check(explicit, 3, "invalid MCP naming rule")
