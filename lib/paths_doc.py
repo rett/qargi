@@ -348,14 +348,20 @@ def _scope_records(records):
                 for k in ("old", "added", "new")) for r in records)
 
 
-def _cleaned_external_tmp(row):
-    """Before lifecycle registration, mktemp preserved interior ./ and //
-    in the external parent. Only release both vanished, generated names."""
+def _historical_path(path):
+    # Prepare passed both parents to mktemp verbatim. Never collapse link/..
+    # or strip a suffix that would make lstat follow a link at the last name.
+    return (isinstance(path, str) and path.startswith("/") and not path.startswith("//")
+            and "\0" not in path and ".." not in path.split("/") and os.path.basename(path) not in ("", "."))
+
+
+def _cleaned_historical_tmp(row):
+    """A vanished pre-lifecycle RUN with an external TMP or its RUN/tmp fallback."""
     tmp = row.get("tmpdir")
-    if (not isinstance(tmp, str) or not tmp.startswith("/") or tmp.startswith("//")
-            or "\0" in tmp or ".." in tmp.split("/")
-            or not re.fullmatch(r"qargi-run\.[A-Za-z0-9]{6}", os.path.basename(tmp))
-            or not re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", os.path.basename(row["run"]))):
+    run = row["run"]  # Already checked by _sandbox_run_parent.
+    if not _historical_path(tmp) or not re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", os.path.basename(run)):
+        return False
+    if not re.fullmatch(r"qargi-run\.[A-Za-z0-9]{6}", os.path.basename(tmp)) and norm(tmp) != norm(run) + "/tmp":
         return False
     if not {"profile", "lead", "cleaned"} <= row.keys():
         return False
@@ -389,13 +395,10 @@ def _sandbox_run_parent(row):
     run = row.get("run") if isinstance(row, dict) else None
     if is_abs_normal(run) and run != "/":
         return os.path.dirname(run)
-    # Prepare used the scratch spelling verbatim. Only interior . and
-    # empty components are harmless. Never collapse link/.. or strip a
-    # suffix that would make lstat follow a link at the run name.
-    if (isinstance(run, str) and run.startswith("/") and not run.startswith("//")
-            and "\0" not in run and ".." not in run.split("/") and os.path.basename(run) not in ("", ".")
-            and _absent_historical_run(row)):
-        return os.path.dirname(norm(run))
+    if _historical_path(run):
+        check = _cleaned_historical_tmp if "tmpdir" in row else _absent_historical_run
+        if check(row):
+            return os.path.dirname(norm(run))
     raise ValueError("invalid run registry row")
 
 
@@ -422,11 +425,17 @@ def sandbox_run_roots(current=None):
         raise ValueError("missing run registration")
     runs, tmps = [], {}
     for run, row in latest.items():
+        # A noncanonical RUN passed the historical checks above. It can
+        # supply only a parent mask, even when its TMP spelling is normal.
+        if not is_abs_normal(row["run"]):
+            if run == current:
+                raise ValueError("invalid current run")
+            continue
         if run != current and "tmpdir" not in row and _absent_historical_run(row):
             continue
         tmp = row.get("tmpdir")
         if not is_abs_normal(tmp) or tmp == "/":
-            if run != current and _cleaned_external_tmp(row):
+            if run != current and _cleaned_historical_tmp(row):
                 continue
             raise ValueError("invalid registered TMP")
         if run != current and not row.get("cleaned"):

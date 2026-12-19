@@ -61,9 +61,9 @@ Concurrent preparations share a lock on the state directory from the allocation 
 
 Some historical registry entries predate the `tmpdir` field. If the run directory is gone, the sandbox still hides its parent. The entry grants no access. Qargi cannot infer or hide a separate external TMP from that entry alone. It never consults files in the run directory to fill the gap. Sandbox setup fails if that historical run still exists, a lifecycle entry lacks `tmpdir` or an explicit TMP is invalid outside the exception below. A doctor probe can run before the registry exists.
 
-Before lifecycle registration, prepare could record an external TMP with interior `./` or repeated slashes. The sandbox accepts that spelling on a cleaned historical entry only when both generated names are absent. A dangling link at either name blocks the exception.
+Before lifecycle registration, prepare could preserve interior `./` or repeated slashes in the scratch path, the TMP path or both. TMP could be an external `qargi-run.XXXXXX` directory or the `tmp` child of the same `qargi.XXXXXX` run. The sandbox accepts these spellings only for a historical entry with a valid `cleaned` timestamp when both paths are absent. A dangling link at either name blocks the exception. Both paths must be absolute, with no `..` component, leading double slash, trailing slash or trailing `/.`.
 
-This covers entries from before prepare recorded the repository, entries with a repository or URL, and entries that also carry a project and answers snapshot, with or without the role class. Only the scratch parent contributes a mask. The sandbox leaves the registry untouched and grants no access from those fields. Entries with lifecycle or runtime launch fields cannot use this exception.
+This covers entries from before prepare recorded the repository, entries with a repository or URL, and entries that also carry a project and answers snapshot, with or without the role class. The sandbox masks only the normalized scratch parent. It leaves the registry untouched and grants no access from those fields. Entries with lifecycle or runtime launch fields cannot use this exception.
 
 Legacy cleanup can leave a `cleaned` timestamp and optional `clean_timings` on such an entry. The sandbox still checks that the run is absent. A dangling link at the run name also blocks setup.
 

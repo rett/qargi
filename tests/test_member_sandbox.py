@@ -629,6 +629,13 @@ class Policy(Scratch):
         for record in (first, first | {"url": "fixture"}, snapshot, classified, widened, closed,
                        remote | {"project": "", "answers": {}, "class": "read-only"}):
             with self.subTest(record=record):
+                scratch = f"{run.parent}/.//{run.name}"
+                for name in (str(tmp), row["tmpdir"], f"{scratch}/tmp"):
+                    with self.subTest(tmpdir=name):
+                        register(record | {"run": scratch, "tmpdir": name})
+                        self.assertEqual(M.paths_doc.sandbox_run_roots(self.row["run"]), (parents, [], []))
+                        with self.assertRaises(ValueError):
+                            M.paths_doc.sandbox_run_roots(str(run))
                 register(record)
                 data = self.registry.read_bytes()
                 self.assertEqual(M.paths_doc.sandbox_run_roots(self.row["run"]), (parents, [], []))
@@ -655,6 +662,77 @@ class Policy(Scratch):
         for bad in ("/" + row["tmpdir"], row["tmpdir"][1:], row["tmpdir"] + "/", row["tmpdir"] + "/.",
                     f"{tmp.parent}/../{tmp.name}", f"{tmp.parent}/./other", f"{tmp.parent}/\0/{tmp.name}"):
             invalid(cleaned | {"tmpdir": bad})
+
+    def test_cleaned_scratch_and_tmp_spellings_only_mask_the_parent(self):
+        self.outside_hidden_roots()
+        parent = self.root / "history"
+        parent.mkdir()
+        run, tmp = parent / "qargi.Abc123", parent / "qargi-run.Def456"
+        row = dict(slug="sample", ability="build", profile="", lead=None, base="develop",
+                   started="2025-01-01T00:00:00Z", cleaned="2025-01-02T00:00:00Z")
+        parents = [str(self.run_dir.parent), str(parent)]
+        for sep in ("/", "/./", "//"):
+            scratch = f"{parent}{sep}{run.name}"
+            for other in ("/", "/./", "//"):
+                for name in (f"{parent}{other}{tmp.name}", f"{parent}{other}{run.name}/tmp"):
+                    with self.subTest(run=scratch, tmpdir=name):
+                        record = row | {"run": scratch, "tmpdir": name}
+                        data = json.dumps(self.row) + "\n" + json.dumps(record)
+                        put(self.registry, data)
+                        self.assertEqual(M.paths_doc.sandbox_run_roots(self.row["run"]), (parents, [], []))
+                        self.assertEqual(M.paths_doc.sandbox_run_roots(), (parents, [self.row["run"]], [str(self.tmp)]))
+                        self.assertEqual(self.registry.read_text(), data)
+
+        record = row | {"run": f"{parent}/./{run.name}", "tmpdir": f"{parent}//{tmp.name}"}
+        data = json.dumps(self.row) + "\n" + json.dumps(record)
+        put(self.registry, data)
+        M.allocation_exclusions(str(self.passwd), None)
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            for view in (M._probe_view(shape, modes), box):
+                self.assertIn(str(parent), M._expect(view)["tmpfs"])
+                self.assertIn(str(parent), view.no_bind)
+                self.assertFalse(any(M.paths_doc.below(p, str(parent)) for p in view.binds))
+            self.assertEqual(json.loads(box.data[str(self.registry)]), self.row)
+        self.assertEqual(self.registry.read_text(), data)
+        self.answers(binds=[str(parent)])
+        with self.assertRaises(M.Refused):
+            M.view(self.row, "per_call")
+
+    def test_noncanonical_scratch_requires_a_vanished_cleaned_pair(self):
+        parent = self.root / "history"
+        parent.mkdir()
+        run, tmp = parent / "qargi.Abc123", parent / "qargi-run.Def456"
+        scratch = f"{parent}/./{run.name}"
+        row = dict(run=scratch, slug="sample", ability="build", profile="", lead=None,
+                   base="develop", started="2025-01-01T00:00:00Z", cleaned="2025-01-02T00:00:00Z")
+
+        def invalid(record):
+            put(self.registry, json.dumps(self.row) + "\n" + json.dumps(record))
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                M.paths_doc.sandbox_run_roots(self.row["run"])
+
+        for name, paths in ((str(tmp), (run, tmp)), (f"{parent}//{tmp.name}", (run, tmp)), (f"{scratch}/tmp", (run,))):
+            pair = row | {"tmpdir": name}
+            for key in ("cleaned", "profile", "lead", "started"):
+                invalid({k: v for k, v in pair.items() if k != key})
+            for change in ({"cleaned": True}, {"cleaned": "2025-02-30T00:00:00Z"}, {"lifecycle": None},
+                           {"command_request": 1}, {"runtime": "fixture"}, {"answers": {}}, {"cred": "fixture"},
+                           {"scope_widened": []}, {"clean_timings": "invalid"}):
+                invalid(pair | change)
+            for bad in ("/" + scratch, scratch[1:], scratch + "/", scratch + "/.", f"{parent}/./other",
+                        f"{parent}/../{run.name}", f"{parent}/\0/{run.name}"):
+                invalid(pair | {"run": bad})
+            for path in paths:
+                path.mkdir()
+                invalid(pair)
+                path.rmdir()
+                path.symlink_to(self.root / "missing")
+                invalid(pair)
+                path.unlink()
+        for bad in (None, "/", str(parent / "other"), str(parent / "qargi.XYZ789/tmp"),
+                    f"{scratch}/../{run.name}/tmp", f"{scratch}/tmp/", f"{scratch}/tmp/."):
+            invalid(row | {"tmpdir": bad})
 
     def test_missing_or_invalid_registered_tmp_fails_closed(self):
         run = self.root / "history" / "gone"
