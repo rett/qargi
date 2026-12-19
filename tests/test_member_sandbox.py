@@ -252,6 +252,38 @@ class Policy(Scratch):
             for step in (signin, lock, attempt, weak):
                 step.assert_not_called()
 
+    def test_early_refresh_holds_mounts_through_dispatch(self):
+        runner = M.local_run
+        source = str(put(self.home / ".codex-members/marker", "fixture"))
+        work = self.tmp / "refresh/work"
+        work.mkdir(parents=True)
+        home = dict(copies=[("auth", source)], expires={}, refresh_tried=set(),
+                    private={"auth": {"expiry": {}, "refresh": {}}})
+        plan = dict(home=home, timeout_s=60)
+
+        def refresh(*args):
+            _, reader = runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None,
+                                             refresh=(str(work), {}, source))
+            os.close(reader)
+            return b"fresh", 9000
+
+        fd = os.open(work.parent, os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+
+        def dispatch(*args):
+            self.assertEqual(M._directory_lock(fd, fcntl.F_OFD_GETLK, fcntl.F_WRLCK), fcntl.F_RDLCK)
+
+        with (mock.patch.object(runner, "prepare_sandbox", return_value=self.row),
+              mock.patch.object(runner, "process_view", return_value=M.view(self.row, "process", PRIVATE)),
+              mock.patch.object(runner, "load_copy", return_value=(b"expiring", 1)),
+              mock.patch.object(runner, "refresh_signin", side_effect=refresh),
+              mock.patch.object(subprocess, "Popen") as launch,
+              mock.patch.object(runner, "run_owned_lane", side_effect=dispatch) as lane):
+            runner.run_owned(plan, self.row["run"], None, runner.Signals())
+            launch.assert_called_once()
+            lane.assert_called_once()
+            self.assertEqual(M._directory_lock(fd, fcntl.F_OFD_GETLK, fcntl.F_WRLCK), fcntl.F_UNLCK)
+
     def test_only_the_refresh_gets_its_one_source_file(self):
         source = str(put(self.home / ".codex-members/marker", "fixture"))
         box = M.view(self.row, "process", PRIVATE)

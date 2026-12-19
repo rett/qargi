@@ -3143,15 +3143,20 @@ def check_signin_early(plan, sig):
 
 
 def run_owned(plan, run, pending, sig):
+    # The early sign-in check can itself launch a sandboxed refresh.
+    with ExitStack() as locks:
+        plan["bind_locks"] = locks
+        return run_with_bind_locks(plan, run, pending, sig)
+
+
+def run_with_bind_locks(plan, run, pending, sig):
     plan["box_row"] = prepare_sandbox(plan, run)
     check_signin_early(plan, sig)
     home, pre = plan.get("home"), None
     if home and home.get("wait") is not None:            # --wait: the lane is taken, or refused as lane-busy, before the attempt is recorded and before anything is made
         pre = take_lock(home, plan["runtime"], sig)
     try:
-        with ExitStack() as locks:
-            plan["bind_locks"] = locks
-            return run_owned_lane(plan, run, pending, sig, pre)
+        return run_owned_lane(plan, run, pending, sig, pre)
     finally:
         if pre is not None:                              # run_started lets them go when it was reached (and then the list is empty)
             lane_clear(home)

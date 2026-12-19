@@ -39,7 +39,7 @@ Qargi recognizes literal names separated by `|`. For MCP, it requires the litera
 
 An enabled extension can supply the project's agent renderer or agent directory. The hook protocol and any MCP naming rule must come from the runtime itself because the guard reads them directly from that definition. These checks cannot establish that a live session trusts the workspace, loads the member file or honors the hook.
 
-A real `qargi local run RUN` checks the registered run and probes the process mode again before starting an attempt or refreshing a sign-in. A dry run shows the [proposed command](providers.md#which-program-runs) without testing containment at launch. An invalid mount or failed containment report stops the launch.
+A real `qargi local run RUN` checks the registered run and probes the process mode again before starting an attempt or refreshing a sign-in. The launcher holds directory locks from the first refresh through dispatch. A dry run shows the [proposed command](providers.md#which-program-runs) without testing containment at launch. An invalid mount or failed containment report stops the launch.
 
 ## One shell call
 
