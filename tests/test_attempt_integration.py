@@ -390,8 +390,9 @@ for path in hidden:
                             self.assertEqual(tmp, run / "tmp")
                         else:
                             self.assertEqual(tmp.parent, external)
-                        markers.append(tmp / "marker")
-                        markers[-1].write_text("private")
+                        for directory in (run / "clone", run / "home", tmp):
+                            markers.append(directory / "marker")
+                            markers[-1].write_text("private")
                     control = public / shape
                     control.write_text("visible")
                     staged = release.with_suffix(".new")
@@ -402,6 +403,11 @@ for path in hidden:
                         self.assertEqual(marker.read_text(), "private")
                 finally:
                     release.touch()
+
+    def test_default_temporary_parent_hidden_by_codex(self):
+        self.env.pop("QARGI_RUN_TMP")
+        self.prepare()
+        self.assertEqual(self.registry_row()["tmpdir"], str(self.run / "tmp"))
 
     def test_runs_are_made_where_a_member_of_the_runtime_sees_them(self):
         self.prepare()

@@ -193,16 +193,18 @@ def allocation_exclusions(scratch, parent):
     """Check existing parents before mktemp and again at allocation. A shared
     parent is fine. Only the new children must be disjoint from every bind.
     """
-    place = parent or scratch
-    masks = [root for root in allocation_roots() if paths_doc.below(place, root)]
-    if not masks:
-        option = "QARGI_RUN_TMP" if parent else "--scratch for RUN/tmp"
-        raise Refused(f"unsafe {option} {place}: outside permanent member sandbox masks. "
-                      "Use /dev/shm, /tmp, /var/tmp or the account home")
+    locations = [("--scratch", scratch)]
+    if parent is not None:
+        locations.append(("QARGI_RUN_TMP", parent))
+    masks = tuple(allocation_roots())
+    for option, directory in locations:
+        if not any(paths_doc.below(directory, root) for root in masks):
+            raise Refused(f"unsafe {option} {directory}: outside permanent member sandbox masks. "
+                          "Use the account home, /tmp, /var/tmp or /dev/shm where the runtime permits it")
     try:
         _, runs, tmps = paths_doc.sandbox_run_roots()
     except (OSError, ValueError) as e:
-        raise Refused("cannot check TMP allocation against the run registry") from e
+        raise Refused("cannot check RUN and TMP allocation against the run registry") from e
     # Every run directory is restored whole, even for a read-only member.
     # A tool bind restored after the masks also exposes any new descendants.
     excluded = set(runs + tmps)
@@ -218,14 +220,14 @@ def allocation_exclusions(scratch, parent):
             raise Refused("invalid sandbox.member.binds")
         excluded.update(os.path.realpath(os.path.expanduser(p)) for p in tools)
     for path in excluded:
-        for option, directory in (("--scratch", scratch), ("QARGI_RUN_TMP", parent)):
-            if directory and paths_doc.below(directory, path):
+        for option, directory in locations:
+            if paths_doc.below(directory, path):
                 raise Refused(f"unsafe {option} {directory}: inside a member RUN, TMP or tool bind {path}")
     # Check the actual directories too, including renamed mounts. Query
     # without taking a write lock so concurrent prepares never contend.
     checked = set()
-    for directory in (scratch, parent):
-        while directory and directory != "/" and directory not in checked:
+    for _, directory in locations:
+        while directory != "/" and directory not in checked:
             checked.add(directory)
             fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
             try:

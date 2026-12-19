@@ -265,6 +265,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Before reporting strong in-session isolation, `qargi agent for` verifies the selected member’s runtime, current render, configuration copy, registered file and file in the active checkout.
 - The guard blocks host file access and searches reaching a command run’s registered TMP even when RUN has disappeared. Only the latest registration counts, and cleanup releases the TMP path for reuse.
 - Both member sandbox modes hide other runs’ registered TMP directories until cleanup and refuse mounts that would expose them.
+- `qargi local prepare` requires both `--scratch` and any external TMP parent to be under permanent sandbox masks so an already running member cannot see a later run’s clone, private home or TMP.
 
 ## [0.3.23] - 2026-12-10
 

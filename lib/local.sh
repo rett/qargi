@@ -1741,7 +1741,7 @@ case $verb in
     # Bash saves fd 6 close-on-exec for this group. Neither Git nor any
     # other helper can inherit the state directory or prolong the lock.
     {
-    prepare_tmp check-tmp "$SCR" <<<"$TMPAT" || die "cannot allocate a private TMP for the run; nothing was made"
+    prepare_tmp check-tmp "$SCR" <<<"$TMPAT" || die "cannot allocate private RUN and TMP directories; nothing was made"
     RUN=$(mktemp -d "$SCR/qargi.XXXXXX") || fail "cannot create the run directory"
     trap 'rm -rf --one-file-system -- "$RUN"' EXIT
     mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract" || fail "cannot initialize the run directory"

@@ -399,8 +399,11 @@ class Attempts(unittest.TestCase):
             if parent is None or os.path.isdir(parent):
                 result = check(parent)
                 self.assertEqual(result.returncode, 0, result.stderr)
-        for place, option in (("/", b"unsafe QARGI_RUN_TMP"), (None, b"unsafe --scratch")):
-            result = check(place, "/")
+        for scratch, place, option in ((self.root, "/", b"unsafe QARGI_RUN_TMP"),
+                                       ("/", None, b"unsafe --scratch"),
+                                       ("/", str(self.root), b"unsafe --scratch"),
+                                       ("/", "/", b"unsafe --scratch")):
+            result = check(place, scratch)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(option, result.stderr)
         self.assertFalse(self.state.exists())

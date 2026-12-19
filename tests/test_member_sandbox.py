@@ -388,7 +388,7 @@ class Policy(Scratch):
             with self.assertRaises(M.Refused):
                 M.view(self.row, "per_call")
 
-    def test_new_tmp_needs_a_permanent_mask_in_both_shapes(self):
+    def test_new_run_and_tmp_need_permanent_masks_in_both_shapes(self):
         # Check the real defaults without allocating anything in a shared directory.
         roots = set(M.allocation_roots())
         for root in ("/dev/shm", "/tmp", "/var/tmp", str(self.passwd)):  # hermetic: allow tmp (policy constants only)
@@ -402,12 +402,14 @@ class Policy(Scratch):
         scratch = str(self.passwd / ".cache/runs")
         Path(scratch).mkdir(parents=True)
         M.allocation_exclusions(scratch, None)
-        M.allocation_exclusions(str(self.root), scratch)
+        M.allocation_exclusions(scratch, scratch)
+        M.allocation_exclusions(scratch, str(self.passwd))
         for unsafe in (self.home, self.run_dir.parent, self.root / "account-other", self.root / "custom"):
             with self.subTest(place=unsafe), self.assertRaisesRegex(M.Refused, "unsafe QARGI_RUN_TMP"):
                 M.allocation_exclusions(scratch, str(unsafe))
-            with self.assertRaisesRegex(M.Refused, "unsafe --scratch for RUN/tmp"):
-                M.allocation_exclusions(str(unsafe), None)
+            for parent in (None, scratch):
+                with self.subTest(place=unsafe, parent=parent), self.assertRaisesRegex(M.Refused, "unsafe --scratch"):
+                    M.allocation_exclusions(str(unsafe), parent)
 
     def test_new_tmp_cannot_land_under_a_restored_directory(self):
         self.answers(binds=[str(self.tools)])
