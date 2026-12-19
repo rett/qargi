@@ -27,7 +27,7 @@ Exit: 0 printed; 1 a stored project whose answers, seat marker, assignment or ru
 is not stored; 70 a document that does not validate (a defect).
 
 Library: context(project) -> Ctx, document(ctx) -> dict, forbidden(ctx, sysroot="/") -> [dict], OWNER_WRITES, NOT_WRITERS."""
-import glob, json, os, re, shutil, stat, subprocess, sys
+import datetime, glob, json, os, re, shutil, stat, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -299,12 +299,28 @@ def latest_runs(records):
 def _absent_pre_tmp_run(row):
     """Only a vanished run in the pre-TMP registry format can contribute just its parent."""
     required = {"run", "slug", "ability", "base", "started"}
-    if not required <= row.keys() <= required | {"lead", "profile"}:
+    if not required <= row.keys() <= required | {"lead", "profile", "cleaned", "clean_timings"}:
         return False
     if not all(isinstance(row[k], str) and row[k] for k in required):
         return False
     if not isinstance(row.get("profile", ""), str) or not isinstance(row.get("lead"), str | None):
         return False
+    # Legacy clean --discard can remove a run without repository authority.
+    # reg_edit records the UTC time before tm_done adds the optional phases.
+    if "cleaned" in row:
+        stamp = row["cleaned"]
+        if not isinstance(stamp, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp):
+            return False
+        try:
+            datetime.datetime.fromisoformat(stamp)
+        except ValueError:
+            return False
+    if "clean_timings" in row:
+        timings = row["clean_timings"]
+        seconds = r"[0-9]+\.[0-9]{3}s"
+        if "cleaned" not in row or not isinstance(timings, str) or not re.fullmatch(
+                rf"checks={seconds} removal={seconds} prune={seconds}", timings):
+            return False
     try:
         os.lstat(row["run"])  # A dangling link is still an entry. Other errors propagate.
     except FileNotFoundError:

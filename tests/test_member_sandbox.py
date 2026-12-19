@@ -395,13 +395,16 @@ class Policy(Scratch):
         parent = self.root / "history"
         parent.mkdir()
         row = dict(slug="sample", ability="build", base="develop", started="2025-01-01T00:00:00Z")
+        cleaned = {"cleaned": "2025-01-02T00:00:00Z", "lead": None, "profile": ""}
+        timings = {"clean_timings": "checks=1.234s removal=0.002s prune=0.000s"}
         rows = [dict(row, run=str(parent / str(i)), **extra)
-                for i, extra in enumerate(({}, {"lead": None}, {"lead": "local", "profile": ""}))]
+                for i, extra in enumerate(({}, {"lead": None}, {"lead": "local", "profile": ""}, cleaned, cleaned | timings))]
         data = json.dumps(self.row) + "\n" + "\n".join(map(json.dumps, rows))
         put(self.registry, data)
         self.assertEqual(M.paths_doc.sandbox_run_paths(self.row["run"]), ([str(self.run_dir.parent), str(parent)], []))
-        with self.assertRaises(ValueError):
-            M.paths_doc.sandbox_run_paths(rows[0]["run"])
+        for record in rows:
+            with self.assertRaises(ValueError):
+                M.paths_doc.sandbox_run_paths(record["run"])
         for shape, modes in (("per_call", None), ("process", PROCESS)):
             probe = M._probe_view(shape, modes)
             box = M.view(self.row, shape, modes)
@@ -418,7 +421,12 @@ class Policy(Scratch):
     def test_missing_or_invalid_registered_tmp_fails_closed(self):
         run = self.root / "history" / "gone"
         row = dict(run=str(run), slug="sample", ability="build", base="develop", started="2025-01-01T00:00:00Z")
+        cleaned = row | {"cleaned": "2025-01-02T00:00:00Z"}
         for bad in ({"run": str(run)}, row | {"lifecycle": 1}, row | {"closed": True}, row | {"project": "p"},
+                    cleaned | {"lifecycle": None}, cleaned | {"command_request": 1}, cleaned | {"tmpdir": None},
+                    row | {"clean_timings": "checks=1.234s removal=0.002s prune=0.000s"},
+                    *(row | {"cleaned": v} for v in (True, None, "", "yesterday", "2025-02-30T00:00:00Z")),
+                    *(cleaned | {"clean_timings": v} for v in (1, None, "", "checks=1.234s")),
                     row | {"ability": None}, *(row | {"tmpdir": t} for t in (None, 1, "", "/", "relative", "/a/../b"))):
             put(self.registry, json.dumps(self.row) + "\n" + json.dumps(bad))
             with self.subTest(bad=bad), self.assertRaisesRegex(M.Refused, "registry"):
@@ -428,15 +436,18 @@ class Policy(Scratch):
         put(self.registry, json.dumps(dict(row, run=self.row["run"], lifecycle=1)))
         with self.assertRaisesRegex(M.Refused, "registry"):
             M.view(self.row, "per_call")
-        put(self.registry, json.dumps(row))
         run.parent.mkdir()
-        run.symlink_to(self.root / "missing")
-        with self.assertRaisesRegex(M.Refused, "registry"):
-            M._probe_view("per_call", None)
-        run.unlink()
-        put(run / "tmpdir", str(self.tmp))
-        with self.assertRaisesRegex(M.Refused, "registry"):
-            M._probe_view("per_call", None)
+        for record in (row, cleaned):
+            put(self.registry, json.dumps(record))
+            run.symlink_to(self.root / "missing")
+            with self.assertRaisesRegex(M.Refused, "registry"):
+                M._probe_view("per_call", None)
+            run.unlink()
+            put(run / "tmpdir", str(self.tmp))
+            with self.assertRaisesRegex(M.Refused, "registry"):
+                M._probe_view("per_call", None)
+            (run / "tmpdir").unlink()
+            run.rmdir()
 
     def test_many_hidden_tmps_still_block_binds_with_a_bounded_registry(self):
         self.outside_hidden_roots()

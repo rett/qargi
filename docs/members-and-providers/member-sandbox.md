@@ -53,6 +53,8 @@ Both the per-call and process sandboxes hide every other run's registered TMP un
 
 Some historical registry entries predate the `tmpdir` field. If the run directory is gone, the sandbox still hides its parent. The entry grants no access. Qargi cannot infer or hide a separate external TMP from that entry alone. It never consults files in the run directory to fill the gap. Sandbox setup fails if that historical run still exists, a lifecycle entry lacks `tmpdir` or an explicit TMP is invalid. A doctor probe can run before the registry exists.
 
+Legacy cleanup can leave a `cleaned` timestamp and optional `clean_timings` on such an entry. The sandbox still checks that the run is absent. A dangling link at the run name also blocks setup.
+
 A hook can run in the lead's directory without a run marker. In that case the guard uses the run named in the envelope or identified by the file path or registered TMP. Project and role alone cannot distinguish tasks that share both.
 
 For in-session runs, the absolute tool and run paths must contain only ASCII letters, digits, slashes, dots, underscores and hyphens. `qargi local prepare` checks the tool root and resolved `--scratch` path before creating the run. Command runtimes do not use this envelope.
