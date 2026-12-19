@@ -328,6 +328,20 @@ def _absent_pre_tmp_run(row):
     return False
 
 
+def _sandbox_run_parent(row):
+    run = row.get("run") if isinstance(row, dict) else None
+    if is_abs_normal(run) and run != "/":
+        return os.path.dirname(run)
+    # Prepare used the scratch spelling verbatim. Only interior . and
+    # empty components are harmless. Never collapse link/.. or strip a
+    # suffix that would make lstat follow a link at the run name.
+    if (isinstance(run, str) and run.startswith("/") and not run.startswith("//")
+            and "\0" not in run and ".." not in run.split("/") and os.path.basename(run) not in ("", ".")
+            and _absent_pre_tmp_run(row)):
+        return os.path.dirname(norm(run))
+    raise ValueError("invalid run registry row")
+
+
 def sandbox_run_paths(current):
     """Resolve both sets of masks from one bounded registry snapshot. Only a
     probe (no current run) can legitimately have no registry yet."""
@@ -345,8 +359,7 @@ def sandbox_run_paths(current):
     if len(data) > REGISTRY_MAX:
         raise ValueError("oversized run registry")
     records = [json.loads(line) for line in data.decode("utf-8").split("\n") if line.strip()]
-    if any(not isinstance(r, dict) or not is_abs_normal(r.get("run")) or r["run"] == "/" for r in records):
-        raise ValueError("invalid run registry row")
+    parents = dict.fromkeys(_sandbox_run_parent(row) for row in records)
     latest = latest_runs(records)
     if current is not None and current not in latest:
         raise ValueError("missing run registration")
@@ -359,7 +372,7 @@ def sandbox_run_paths(current):
             raise ValueError("invalid registered TMP")
         if run != current and not row.get("cleaned"):
             tmps[os.path.realpath(tmp)] = None
-    return list(dict.fromkeys(os.path.dirname(r["run"]) for r in records)), list(tmps)
+    return list(parents), list(tmps)
 
 
 def registered_run_parents():

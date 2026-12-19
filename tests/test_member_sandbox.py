@@ -449,6 +449,36 @@ class Policy(Scratch):
             (run / "tmpdir").unlink()
             run.rmdir()
 
+    def test_pre_tmp_scratch_spelling_only_normalizes_parent_masks(self):
+        self.outside_hidden_roots()
+        parent = self.root / "history"
+        parent.mkdir()
+        row = dict(slug="old", ability="build", base="develop", started="2025-01-01T00:00:00Z")
+        rows = [row | {"run": f"{parent}/./qargi.abcdef"},
+                row | {"run": f"{self.root}//history///qargi.ghijkl", "cleaned": "2025-01-02T00:00:00Z"}]
+        data = "\n".join(map(json.dumps, [self.row, *rows]))
+        put(self.registry, data)
+        parents = [str(self.run_dir.parent), str(parent)]
+        self.assertEqual(M.paths_doc.sandbox_run_paths(None), (parents, [str(self.tmp)]))
+        self.assertEqual(M.paths_doc.sandbox_run_paths(self.row["run"]), (parents, []))
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            self.assertIn(str(parent), M._expect(box)["tmpfs"])
+            self.assertIn(str(parent), box.no_bind)
+            self.assertEqual(json.loads(box.data[str(self.registry)]), self.row)
+        self.assertEqual(self.registry.read_text(), data)
+        with self.assertRaises(ValueError):
+            M.paths_doc.sandbox_run_paths(str(parent / "qargi.abcdef"))
+
+        link = parent / "qargi.abcdef"
+        link.symlink_to(self.root / "missing")
+        for bad in (rows[0], rows[1] | {"lifecycle": 1}, rows[1] | {"tmpdir": str(self.tmp)},
+                    *(row | {"run": name} for name in ("relative//gone", "//history/gone", "/./", f"{link}/",
+                                                       f"{link}/.", f"{link}/../gone", f"{parent}/./bad\0name"))):
+            put(self.registry, json.dumps(self.row) + "\n" + json.dumps(bad))
+            with self.subTest(bad=bad), self.assertRaisesRegex(M.Refused, "registry"):
+                M.view(self.row, "per_call")
+
     def test_many_hidden_tmps_still_block_binds_with_a_bounded_registry(self):
         self.outside_hidden_roots()
         rows = [self.row]

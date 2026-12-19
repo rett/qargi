@@ -55,6 +55,8 @@ Some historical registry entries predate the `tmpdir` field. If the run director
 
 Legacy cleanup can leave a `cleaned` timestamp and optional `clean_timings` on such an entry. The sandbox still checks that the run is absent. A dangling link at the run name also blocks setup.
 
+For a vanished run from before `tmpdir`, the sandbox accepts an absolute run name with interior `.` components or repeated interior slashes. It normalizes the parent mask in memory and leaves the registry unchanged. Relative paths, `..` components and trailing slashes remain invalid.
+
 A hook can run in the lead's directory without a run marker. In that case the guard uses the run named in the envelope or identified by the file path or registered TMP. Project and role alone cannot distinguish tasks that share both.
 
 For in-session runs, the absolute tool and run paths must contain only ASCII letters, digits, slashes, dots, underscores and hyphens. `qargi local prepare` checks the tool root and resolved `--scratch` path before creating the run. Command runtimes do not use this envelope.
