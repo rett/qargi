@@ -6,10 +6,10 @@ Load when verifying, attesting or enabling a runtime or extension.
 
 `dispatch.home.skills_dir` declares a destination. Managed delivery requires owner opt-in on the project's own command runtime. Verify loading separately with approved marker calls. Inspect the runtime's contract addenda. Hookless runtimes have no qargi guard. Codex members can read whatever the account can read.
 
-The review of a pack with executables gives each one's path, sha256, interpreter, first lines, the URLs and network commands it mentions and the commands the argv would run. qargi runs an approved executable only from a private copy, after its hash and the pack's were checked against the sealed record.
+Pack review lists each executable's path, SHA-256, interpreter, opening lines, URLs, network commands and commands its argv would run. qargi runs approved executables only from private copies after checking the executable and pack hashes against the sealed record.
 
-- A shipped definition is verified by the `verified_on` date and `source` of each cell.
-- A library definition is verified by `qargi provider check NAME` on the sealed pack, which records every capability whose hermetic cases all pass in `state/providers/NAME/verified.json`, bound to the content hash. An edit and a reseal, or a reseal of the runtime an extension extends, make the record stale until `check` is run again. The hermetic cases are the agent render twice and read back, the skills link planned, applied and undone in a temporary repository, the read-only corpus through the guard, an adapter's stub, and the read-only arguments of a `sandbox-args` barrier (that case can only hold the claim back).
+- For shipped definitions, check each cell's `verified_on` date and `source`.
+- For library definitions, `qargi provider check NAME` on the sealed pack records capabilities passing all their hermetic cases in `state/providers/NAME/verified.json`, bound to the content hash. Editing and resealing the pack or resealing an extension's runtime invalidates the record. Rerun `check`. The cases cover rendering the agent twice and reading it back, planning, applying and undoing the skills link in a temporary repository, running the read-only corpus through the guard, testing adapters with stubs and checking a `sandbox-args` barrier's read-only arguments. That check can only block the claim.
 
 ## Attest
 
