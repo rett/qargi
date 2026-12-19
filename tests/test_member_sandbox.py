@@ -403,11 +403,14 @@ class Policy(Scratch):
                         M.allocation_exclusions(str(self.root), str(child))
                     with self.assertRaisesRegex(M.Refused, "active member bind"):
                         M.allocation_exclusions(str(child), None)
+                    with self.assertRaisesRegex(M.Refused, "active member bind"):
+                        M.allocation_exclusions(str(child), str(self.root))
                     moved = self.tmp.rename(self.root / "moved")
                     with self.assertRaisesRegex(M.Refused, "active member bind"):
                         M.allocation_exclusions(str(self.root), str(moved))
                     moved.rename(self.tmp)
                 M.allocation_exclusions(str(self.root), str(child))
+                M.allocation_exclusions(str(child), str(self.root))
 
     def test_foreign_tmp_masks_follow_latest_resolved_run_until_cleanup(self):
         self.outside_hidden_roots()

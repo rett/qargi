@@ -190,15 +190,17 @@ def allocation_exclusions(scratch, parent):
                 raise Refused(f"unsafe {option} {directory}: inside a member RUN, TMP or tool bind {path}")
     # Check the actual directories too, including renamed mounts. Query
     # without taking a write lock so concurrent prepares never contend.
-    top = min(masks, key=len)
-    while place != top:
-        fd = os.open(place, os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            if _directory_lock(fd, fcntl.F_OFD_GETLK, fcntl.F_WRLCK) != fcntl.F_UNLCK:
-                raise Refused(f"unsafe TMP under a locked directory (possible active member bind) {place}")
-        finally:
-            os.close(fd)
-        place = os.path.dirname(place)
+    checked = set()
+    for directory in (scratch, parent):
+        while directory and directory != "/" and directory not in checked:
+            checked.add(directory)
+            fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                if _directory_lock(fd, fcntl.F_OFD_GETLK, fcntl.F_WRLCK) != fcntl.F_UNLCK:
+                    raise Refused(f"unsafe allocation under a locked directory (possible active member bind) {directory}")
+            finally:
+                os.close(fd)
+            directory = os.path.dirname(directory)
     return excluded
 
 
