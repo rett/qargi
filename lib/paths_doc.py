@@ -296,6 +296,24 @@ def latest_runs(records):
     return {os.path.realpath(row["run"]): row for row in records}
 
 
+def _utc_stamp(stamp):
+    if not isinstance(stamp, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp):
+        return False
+    try:
+        datetime.datetime.fromisoformat(stamp)
+    except ValueError:
+        return False
+    return True
+
+
+def _absent(path):
+    try:
+        os.lstat(path)  # A dangling link is still an entry. Other errors propagate.
+    except FileNotFoundError:
+        return True
+    return False
+
+
 def _absent_pre_tmp_run(row):
     """Only a vanished run in the pre-TMP registry format can contribute just its parent."""
     required = {"run", "slug", "ability", "base", "started"}
@@ -307,25 +325,39 @@ def _absent_pre_tmp_run(row):
         return False
     # Legacy clean --discard can remove a run without repository authority.
     # reg_edit records the UTC time before tm_done adds the optional phases.
-    if "cleaned" in row:
-        stamp = row["cleaned"]
-        if not isinstance(stamp, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp):
-            return False
-        try:
-            datetime.datetime.fromisoformat(stamp)
-        except ValueError:
-            return False
+    if "cleaned" in row and not _utc_stamp(row["cleaned"]):
+        return False
     if "clean_timings" in row:
         timings = row["clean_timings"]
         seconds = r"[0-9]+\.[0-9]{3}s"
         if "cleaned" not in row or not isinstance(timings, str) or not re.fullmatch(
                 rf"checks={seconds} removal={seconds} prune={seconds}", timings):
             return False
-    try:
-        os.lstat(row["run"])  # A dangling link is still an entry. Other errors propagate.
-    except FileNotFoundError:
-        return True
-    return False
+    return _absent(row["run"])
+
+
+def _cleaned_external_tmp(row):
+    """Before lifecycle registration, mktemp preserved interior ./ and //
+    in the external parent. Only release both vanished, generated names."""
+    tmp = row.get("tmpdir")
+    if (not isinstance(tmp, str) or not tmp.startswith("/") or tmp.startswith("//")
+            or "\0" in tmp or ".." in tmp.split("/")
+            or not re.fullmatch(r"qargi-run\.[A-Za-z0-9]{6}", os.path.basename(tmp))
+            or not re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", os.path.basename(row["run"]))):
+        return False
+    # The writer added profile, lead and either repo or url (optionally
+    # cred) to the original schema. Verify could stamp the row before clean.
+    if not {"profile", "lead", "cleaned"} <= row.keys() or not _utc_stamp(row.get("started")):
+        return False
+    if "verified" in row and not _utc_stamp(row["verified"]):
+        return False
+    source = row.keys() & {"repo", "url", "cred"}
+    if source not in ({"repo"}, {"url"}, {"url", "cred"}):
+        return False
+    if not all(isinstance(row[k], str) and row[k] for k in source):
+        return False
+    original = {k: row[k] for k in row.keys() - source - {"tmpdir", "verified"}}
+    return _absent_pre_tmp_run(original) and _absent(tmp)
 
 
 def _sandbox_run_parent(row):
@@ -369,6 +401,8 @@ def sandbox_run_roots(current=None):
             continue
         tmp = row.get("tmpdir")
         if not is_abs_normal(tmp) or tmp == "/":
+            if run != current and _cleaned_external_tmp(row):
+                continue
             raise ValueError("invalid registered TMP")
         if run != current and not row.get("cleaned"):
             runs.append(run)

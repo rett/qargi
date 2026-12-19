@@ -55,7 +55,9 @@ A running sandbox cannot pick up new registry entries. To keep a later run's TMP
 
 Runs can share a parent. Keep both `--scratch` and `QARGI_RUN_TMP` outside other runs, their temporary directories and tool directories exposed to members. Prepare checks both paths even when TMP is external. A mount above scratch can expose the clone and the run's private home. The sandbox mounts those directories back into view, even when access is read-only. A closed run still reserves its paths until cleanup. Launchers hold shared locks on mounted directories so a rename or a change to the tool settings cannot hide a live mount from prepare. If prepare reports a locked directory, choose a separate parent or wait for the member to finish.
 
-Some historical registry entries predate the `tmpdir` field. If the run directory is gone, the sandbox still hides its parent. The entry grants no access. Qargi cannot infer or hide a separate external TMP from that entry alone. It never consults files in the run directory to fill the gap. Sandbox setup fails if that historical run still exists, a lifecycle entry lacks `tmpdir` or an explicit TMP is invalid. A doctor probe can run before the registry exists.
+Some historical registry entries predate the `tmpdir` field. If the run directory is gone, the sandbox still hides its parent. The entry grants no access. Qargi cannot infer or hide a separate external TMP from that entry alone. It never consults files in the run directory to fill the gap. Sandbox setup fails if that historical run still exists, a lifecycle entry lacks `tmpdir` or an explicit TMP is invalid outside the exception below. A doctor probe can run before the registry exists.
+
+Before lifecycle registration, prepare could record an external TMP with interior `./` or repeated slashes. The sandbox accepts that spelling on a cleaned historical entry only when both generated names are absent. A dangling link at either name blocks the exception.
 
 Legacy cleanup can leave a `cleaned` timestamp and optional `clean_timings` on such an entry. The sandbox still checks that the run is absent. A dangling link at the run name also blocks setup.
 

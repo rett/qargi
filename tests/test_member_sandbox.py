@@ -508,6 +508,56 @@ class Policy(Scratch):
         with self.assertRaises(M.Refused):
             M.view(self.row, "per_call")
 
+    def test_cleaned_external_tmp_with_interior_dots(self):
+        # The pre-lifecycle writer resolved SCR but passed the external
+        # parent to mktemp verbatim. Clean added a timestamp in place.
+        run = self.root / "history/qargi.abc123"
+        tmp = self.root / "external/qargi-run.DEF456"
+        for path in (run, tmp):
+            path.mkdir(parents=True)
+        row = dict(run=str(run), slug="sample", ability="build", profile="", base="develop",
+                   started="2025-01-01T00:00:00Z", lead=None, repo=str(self.repo),
+                   tmpdir=f"{tmp.parent}/.//{tmp.name}")
+
+        def register(record):
+            put(self.registry, json.dumps(self.row) + "\n" + json.dumps(record))
+
+        def invalid(record):
+            register(record)
+            with self.assertRaisesRegex(ValueError, "invalid registered TMP"):
+                M.paths_doc.sandbox_run_roots(self.row["run"])
+
+        invalid(row)
+        cleaned = row | {"cleaned": "2025-01-02T00:00:00Z"}
+        invalid(cleaned)
+        run.rmdir()
+        invalid(cleaned)
+        tmp.rmdir()
+        for path in (run, tmp):
+            path.symlink_to(self.root / "missing")
+            invalid(cleaned)
+            path.unlink()
+        register(cleaned)
+        parents, runs, tmps = M.paths_doc.sandbox_run_roots(self.row["run"])
+        self.assertIn(str(run.parent), parents)
+        self.assertEqual((runs, tmps), ([], []))
+        M.view(self.row, "process", PROCESS)
+        M.allocation_exclusions(str(self.passwd), None)
+        remote = cleaned | {"url": "fixture", "cred": "fixture", "verified": row["started"]}
+        del remote["repo"]
+        register(remote)
+        self.assertEqual(M.paths_doc.sandbox_run_roots(self.row["run"]), (parents, [], []))
+        with self.assertRaises(ValueError):
+            M.paths_doc.sandbox_run_roots(str(run))
+        invalid(row)
+        for change in ({"lifecycle": None}, {"command_request": 1}, {"cleaned": True},
+                       {"cleaned": "2025-02-30T00:00:00Z"}, {"clean_timings": "invalid"},
+                       {"repo": None}, {"url": "fixture"}, {"run": str(run.parent / "other")}):
+            invalid(cleaned | change)
+        for bad in ("/" + row["tmpdir"], row["tmpdir"][1:], row["tmpdir"] + "/", row["tmpdir"] + "/.",
+                    f"{tmp.parent}/../{tmp.name}", f"{tmp.parent}/./other", f"{tmp.parent}/\0/{tmp.name}"):
+            invalid(cleaned | {"tmpdir": bad})
+
     def test_missing_or_invalid_registered_tmp_fails_closed(self):
         run = self.root / "history" / "gone"
         row = dict(run=str(run), slug="sample", ability="build", base="develop", started="2025-01-01T00:00:00Z")
