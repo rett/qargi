@@ -355,10 +355,34 @@ def _historical_path(path):
             and "\0" not in path and ".." not in path.split("/") and os.path.basename(path) not in ("", "."))
 
 
-def _cleaned_historical_tmp(row):
-    """A vanished pre-lifecycle RUN with an external TMP or its RUN/tmp fallback."""
+def _parents_without_links(path):
+    """Every existing parent of this normal absolute path must be a real directory."""
+    parent = "/"
+    for part in path.split("/")[1:-1]:
+        parent = os.path.join(parent, part)
+        try:
+            if not stat.S_ISDIR(os.lstat(parent).st_mode):
+                return False
+        except FileNotFoundError:
+            break
+    return True
+
+
+def _cleaned_tmp(row):
+    """A vanished RUN and TMP pair that can supply only a scratch parent mask."""
     tmp = row.get("tmpdir")
-    run = row["run"]  # Already checked by _sandbox_run_parent.
+    run = row["run"]
+    lifecycle = "lifecycle" in row
+    if lifecycle:
+        # clean_check compares the claim without trailing slashes to private
+        # ownership. Check absence at that same name so lstat sees a final link.
+        if type(row["lifecycle"]) is not int or row["lifecycle"] != 1 or "class" not in row:
+            return False
+        if not isinstance(tmp, str) or not tmp.endswith("/"):
+            return False
+        tmp = tmp.rstrip("/")
+        if not is_abs_normal(run) or not is_abs_normal(tmp):
+            return False
     if not _historical_path(tmp) or not re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", os.path.basename(run)):
         return False
     if not re.fullmatch(r"qargi-run\.[A-Za-z0-9]{6}", os.path.basename(tmp)) and norm(tmp) != norm(run) + "/tmp":
@@ -373,7 +397,7 @@ def _cleaned_historical_tmp(row):
         return False
     # TMP preceded the source fields. Prepare then added project and answers
     # together, followed by class. The snapshot contents varied and have no
-    # authority here. Keep the field list closed to lifecycle and launch data.
+    # authority here. Launch fields are confined to the lifecycle case.
     source = row.keys() & {"repo", "url", "cred"}
     if source and source not in ({"repo"}, {"url"}, {"url", "cred"}):
         return False
@@ -388,6 +412,11 @@ def _cleaned_historical_tmp(row):
     if "scope_widened" in row and (row.get("class") != "write" or not _scope_records(row["scope_widened"])):
         return False
     extra = source | snapshot | {"tmpdir", "verified", "verify_timings", "closed", "closed_by", "scope_widened"}
+    if lifecycle:
+        if not _parents_without_links(run) or not _parents_without_links(tmp):
+            return False
+        extra |= {"lifecycle", "in_session_runtime", "actor", "feature", "medium", "medium_content",
+                  "command_request", "runtime", "model_confirmed", "model"}
     return _absent_historical_run(row, extra) and _absent(tmp)
 
 
@@ -396,7 +425,7 @@ def _sandbox_run_parent(row):
     if is_abs_normal(run) and run != "/":
         return os.path.dirname(run)
     if _historical_path(run):
-        check = _cleaned_historical_tmp if "tmpdir" in row else _absent_historical_run
+        check = _cleaned_tmp if "tmpdir" in row else _absent_historical_run
         if check(row):
             return os.path.dirname(norm(run))
     raise ValueError("invalid run registry row")
@@ -435,7 +464,7 @@ def sandbox_run_roots(current=None):
             continue
         tmp = row.get("tmpdir")
         if not is_abs_normal(tmp) or tmp == "/":
-            if run != current and _cleaned_historical_tmp(row):
+            if run != current and _cleaned_tmp(row):
                 continue
             raise ValueError("invalid registered TMP")
         if run != current and not row.get("cleaned"):
