@@ -291,6 +291,44 @@ def runtimes_of(ctx):
     return out
 
 
+def latest_runs(records):
+    """The last registration for each resolved RUN, including closed and cleaned runs."""
+    return {os.path.realpath(row["run"]): row for row in records}
+
+
+def sandbox_run_paths(current):
+    """Resolve both sets of masks from one bounded registry snapshot. Only a
+    probe (no current run) can legitimately have no registry yet."""
+    path = os.path.join(PA.state(), "local-runs.jsonl")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        if current is None:
+            return [], []
+        raise
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("invalid run registry")
+        data = stream.read(REGISTRY_MAX + 1)
+    if len(data) > REGISTRY_MAX:
+        raise ValueError("oversized run registry")
+    records = [json.loads(line) for line in data.decode("utf-8").split("\n") if line.strip()]
+    if any(not isinstance(r, dict) or not is_abs_normal(r.get("run")) or r["run"] == "/" for r in records):
+        raise ValueError("invalid run registry row")
+    latest = latest_runs(records)
+    if current is not None and current not in latest:
+        raise ValueError("missing run registration")
+    tmps = []
+    for run, row in latest.items():
+        if run == current or row.get("cleaned"):
+            continue
+        tmp = row.get("tmpdir")
+        if not is_abs_normal(tmp) or tmp == "/":
+            raise ValueError("invalid registered TMP")
+        tmps.append(os.path.realpath(tmp))
+    return list(dict.fromkeys(os.path.dirname(r["run"]) for r in records)), tmps
+
+
 def registered_run_parents():
     """The directories the lead's registry of runs (STATE/local-runs.jsonl) prepared runs in: the parent of each run's directory, once each."""
     text = read_small(os.path.join(PA.state(), "local-runs.jsonl"), REGISTRY_MAX) or ""

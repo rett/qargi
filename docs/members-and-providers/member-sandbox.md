@@ -49,6 +49,8 @@ When `QARGI_MEMBER_RUN` is set, the envelope must name that run. The guard check
 
 An external TMP can survive a missing RUN during [cleanup recovery](verification-lifecycle.md). The guard uses the last registry entry for each resolved RUN. Until that entry records `cleaned`, a command run's TMP stays off limits even if the run is closed or its directory is gone. A missing RUN can never grant access through its TMP. After cleanup the old TMP registration no longer restricts reuse of the path.
 
+Both the per-call and process sandboxes hide every other run's registered TMP until cleanup, including directories under a custom `QARGI_RUN_TMP`. They leave unrelated siblings alone. Launch fails if qargi cannot read the registry or if a bind would expose another run's TMP.
+
 A hook can run in the lead's directory without a run marker. In that case the guard uses the run named in the envelope or identified by the file path or registered TMP. Project and role alone cannot distinguish tasks that share both.
 
 Copy the opening line from CARD **without** the label `BOX: `. Keep the absolute tool and run paths exactly as printed. Replace `COMMAND` with the whole script. For example, a call to inspect a run could look like this with the paths from its card.

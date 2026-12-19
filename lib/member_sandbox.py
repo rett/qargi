@@ -39,6 +39,7 @@ class View:
     no_bind: list
     modes: dict
     logins: list
+    foreign_tmps: list
     clone: str = "/"
     binds: dict = field(default_factory=dict)
     data: dict = field(default_factory=dict)
@@ -47,7 +48,11 @@ class View:
     @property
     def protected(self):
         """The gate hides both sets. Only the first admits tool directories below it."""
-        return self.hidden + self.no_bind
+        return self.hidden + self.no_bind + self.foreign_tmps
+
+    def check_tmps(self):
+        """The mounts after the masks must not restore another run's TMP."""
+        gate.check_bind_paths({"binds": [{"path": p} for p in self.binds]}, None, self.foreign_tmps)
 
     def check_logins(self, paths):
         """No host bind may undo a login mask, even inside an otherwise allowed root."""
@@ -147,22 +152,26 @@ def _base(roots, modes, checkouts, repo=None):
     private = [p.format(**roots) for p in POLICY["protect"]]
     logins = _login_paths(roots)
     private += logins
+    try:
+        parents, foreign = paths_doc.sandbox_run_paths(roots.get("RUN"))
+    except (OSError, ValueError) as e:
+        raise Refused("cannot resolve the run registry for the member sandbox") from e
     protected = gate.protected_paths(key_file=os.environ.get("CHECK_RECORD_KEY"), ledger=os.environ.get("GATE_LEDGER"),
-                                     repo_worktree=repo, state_dirs=private + checkouts + paths_doc.registered_run_parents())
-    if any(os.path.realpath(p) == "/" for p in hidden + protected):
+                                     repo_worktree=repo, state_dirs=private + checkouts + parents)
+    if any(os.path.realpath(p) == "/" for p in hidden + protected + foreign):
         raise Refused("cannot hide the filesystem root")
-    box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden, protected, modes, logins)
+    box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden, protected, modes, logins, foreign)
     masks = gate._tmpfs_targets(box)
-    for path in logins:
+    for path in logins + foreign:
         try:
             target = os.path.realpath(path, strict=True)
         except FileNotFoundError:
             continue
         except OSError as e:
-            raise Refused("cannot resolve a shipped login path") from e
+            raise Refused("cannot resolve a shipped login or registered TMP path") from e
         # The gate masks directories. A file needs a masked ancestor.
         if not any(paths_doc.below(target, mask) for mask in masks):
-            raise Refused("cannot hide a shipped login path")
+            raise Refused("cannot hide a shipped login or registered TMP path")
     for p in POLICY["empty"]:
         box.data[p.format(**roots)] = "{}"
     if modes["net"] == "host":
@@ -214,6 +223,12 @@ def _tools(box, roots, tools):
 
 def view(run_record, shape, runtime_sandbox=None, *, env_pass=(), home=None, executable=None):
     """Resolve mounts and the child environment. No fallback to the run's own files."""
+    box = _view(run_record, shape, runtime_sandbox, env_pass, home, executable)
+    box.check_tmps()
+    return box
+
+
+def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, executable=None):
     if not isinstance(run_record, dict) or run_record.get("closed"):
         raise Refused("expected an open registry row")
     run = _directory(run_record.get("run"))
@@ -283,8 +298,11 @@ def view(run_record, shape, runtime_sandbox=None, *, env_pass=(), home=None, exe
 def visible(path, run_record, write=False, *, search=False):
     """Can a host file tool access this resolved path? Synthetic files, private tmpfs and the lead's procfs have no host equivalent."""
     try:
-        box = view(run_record, "per_call")
+        box = _view(run_record, "per_call")
         target = os.path.realpath(os.path.join(box.clone, path))
+        # A host tool accesses just its target. No wider bind is mounted.
+        if any(paths_doc.below(target, tmp) or (search and paths_doc.below(tmp, target)) for tmp in box.foreign_tmps):
+            return False
         # A host search walks the real tree without the shell's masking mounts.
         if search and any(paths_doc.below(login, target) for login in box.logins):
             return False
@@ -342,6 +360,7 @@ def argv(box, report_fd, spec_fd, data_fds, *, expect=None, refresh_source=None)
     if refresh_source is not None and (box.binds.get(refresh_source) != "rw" or not os.path.isfile(refresh_source)):
         raise Refused("invalid refresh source")
     box.check_logins(p for p in box.binds if p != refresh_source)
+    box.check_tmps()
     binary = gate.find_bwrap()
     if not binary:
         raise Refused("bwrap is not installed")

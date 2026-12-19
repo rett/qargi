@@ -51,7 +51,7 @@ class Scratch(unittest.TestCase):
         self.sibling = self.run_dir.parent / "qargi.ghijkl"
         self.sibling.mkdir()
         self.registry = put(self.state / "local-runs.jsonl", json.dumps(self.row) + "\n" +
-                            json.dumps(dict(self.row, run=str(self.sibling))) + "\n")
+                            json.dumps(dict(self.row, run=str(self.sibling), tmpdir=str(self.sibling / "tmp"))) + "\n")
         self.install = put(self.conf / "install.json", json.dumps({"tool_root": str(self.tool)}))
         self.allow = put(self.conf / "secret-scan/p.allow", "")
         self.project = self.conf / "projects/p.json"
@@ -337,6 +337,57 @@ class Policy(Scratch):
             with self.assertRaises(M.Refused):
                 M.view(self.row, "per_call")
 
+    def test_foreign_tmp_masks_follow_latest_resolved_run_until_cleanup(self):
+        self.outside_hidden_roots()
+        foreign = put(self.root / "external/foreign/marker", "fixture").parent
+        sibling = put(foreign.parent / "public/marker", "fixture")
+        alias = self.root / "alias"
+        alias.symlink_to(self.sibling.parent)
+        row = dict(run=str(self.sibling), tmpdir=str(foreign), command_request=1)
+        self.sibling.rmdir()
+        for change in ({}, {"closed": True}, {"run": str(alias / self.sibling.name), "cleaned": True}):
+            row.update(change)
+            with self.registry.open("a") as stream:
+                stream.write(json.dumps(row) + "\n")
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                with self.subTest(shape=shape, change=change):
+                    box = M.view(self.row, shape, modes)
+                    masks = M._expect(box)["tmpfs"]
+                    self.assertEqual(str(foreign) in masks, not row.get("cleaned"))
+                    self.assertFalse(any(M.paths_doc.below(str(sibling), mask) for mask in masks))
+                    self.assertEqual(box.binds[str(self.tmp)], "rw")
+                    if not row.get("cleaned"):
+                        box.binds[str(foreign.parent)] = "ro"
+                        with self.assertRaises(M.Refused):
+                            M.argv(box, 5, 6, range(len(box.data)))
+
+    def test_foreign_tmp_blocks_overlapping_binds_but_not_sibling_access(self):
+        for tmp in (self.tmp, self.tmp / "foreign", self.clone / "foreign", self.tools / "foreign"):
+            tmp.mkdir(exist_ok=True)
+            with self.registry.open("a") as stream:
+                stream.write(json.dumps(dict(run=str(self.sibling), tmpdir=str(tmp))) + "\n")
+            self.answers(binds=[str(self.tools)])
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                with self.subTest(shape=shape, tmp=tmp), self.assertRaisesRegex(M.Refused, "protected path"):
+                    M.view(self.row, shape, modes)
+            self.assertFalse(M.visible(tmp, self.row))
+            self.assertTrue(M.visible(self.clone / "public", self.row))
+
+    def test_only_probes_can_lack_registry(self):
+        self.registry.unlink()
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            M._probe_view(shape, modes)
+            with self.assertRaisesRegex(M.Refused, "registry"):
+                M.view(self.row, shape, modes)
+        self.registry.symlink_to(put(self.root / "link-target", json.dumps(self.row)))
+        with self.assertRaisesRegex(M.Refused, "registry"):
+            M.view(self.row, "per_call")
+        self.registry.unlink()
+        for bad in ("malformed", "{}", '{"run":"/other","tmpdir":"relative"}'):
+            put(self.registry, json.dumps(self.row) + "\n" + bad)
+            with self.assertRaisesRegex(M.Refused, "registry"):
+                M.view(self.row, "process", PROCESS)
+
     def test_registry_only(self):
         for name, value in (("class", "write"), ("project", "q"), ("tmpdir", str(self.other))):
             put(self.run_dir / name, value)
@@ -587,7 +638,12 @@ class Live(Scratch):
             self.skipTest(reason)
 
     def canaries(self):
+        foreign = self.root / "external" / "command"
+        with self.registry.open("a") as stream:
+            stream.write(json.dumps(dict(run=str(self.run_dir.parent / "qargi.absent"), tmpdir=str(foreign),
+                                         command_request=1, closed=True)) + "\n")
         targets = [self.home / ".ssh/id_x", self.conf / "credentials/marshal_x", self.home / ".claude/.credentials.json",
+                   foreign / "marker",
                    self.home / ".codex/auth.json", self.home / ".config/gh/hosts.yml", self.conf / "packs/example",
                    self.state / "render-gate/example", self.other / "outside", self.sibling / "tmp/other",
                    self.root / "authority/example", self.root / "ledger/example", self.root / "signing/key", self.root / "runtime-home/auth.json"]
