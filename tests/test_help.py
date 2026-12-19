@@ -89,6 +89,13 @@ class Sync(unittest.TestCase):
         dev = " ".join(C.TOPICS["dev"][1])
         self.assertIn("Hook-enabled runtimes", dev)
 
+    def test_member_skills_help_matches_the_headless_codex_qualification(self):
+        skills = json.loads(slurp(os.path.join(LIB, "providers", "codex.json")))["capabilities"]["skills"]
+        text = " ".join(H.show_command("packs", "member-skills").split())
+        for fact in (skills["verified_on"], "codex-cli " + skills["qualified_with"]["client_version"],
+                     "headless members", "member-sandbox", "Interactive lead loading and Desktop sessions remain unqualified"):
+            self.assertIn(fact, text)
+
     def test_canonical_target_guidance_preserves_selection_and_explicit_checks(self):
         pack = " ".join(slurp(os.path.join(ROOT, "skills/qargi-packs/SKILL.md")).split())
         self.assertIn("match the selected runtime", pack)
