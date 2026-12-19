@@ -170,6 +170,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A sandboxed command run can refresh an expiring private sign-in before the first attempt without crashing on missing directory locks.
 - Cleaned pre-lifecycle runs with interior `./` or repeated slashes in an external TMP name no longer block unrelated preparations or launches when both directories are gone.
 - Member launches now wait for pending preparations and check the newly registered run and TMP paths before restoring directory mounts.
+- Sandbox setup now recognizes cleaned external TMP records from before prepare stored the repository and from versions that recorded project answers and the role class. Both generated directories must be gone.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

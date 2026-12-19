@@ -577,8 +577,8 @@ class Policy(Scratch):
             M.view(self.row, "per_call")
 
     def test_cleaned_external_tmp_with_interior_dots(self):
-        # The pre-lifecycle writer resolved SCR but passed the external
-        # parent to mktemp verbatim. Clean added a timestamp in place.
+        # Prepare passed the external parent to mktemp verbatim. Clean
+        # added a timestamp in place.
         run = self.root / "history/qargi.abc123"
         tmp = self.root / "external/qargi-run.DEF456"
         for path in (run, tmp):
@@ -615,8 +615,38 @@ class Policy(Scratch):
         del remote["repo"]
         register(remote)
         self.assertEqual(M.paths_doc.sandbox_run_roots(self.row["run"]), (parents, [], []))
+        # Successive prepare writers recorded TMP first, then source,
+        # project with answers, and finally class. No snapshot grants a bind.
+        first = cleaned.copy()
+        del first["repo"]
+        snapshot = cleaned | {"project": "p", "answers": {"repo": {"long_lived": ["develop"]}}}
+        classified = snapshot | {"class": "write"}
+        widened = classified | {"scope_widened": [{"at": row["started"], "by": "lead", "user": "fixture",
+                                                   "old": ["a"], "added": ["b"], "new": ["a", "b"], "why": "test"}]}
+        closed = classified | {"verified": row["started"], "closed": row["started"], "closed_by": "applied-by-am",
+                               "verify_timings": "checks=0.001s registry=0.020s snapshot=0.200s compare=0.003s save=0.007s",
+                               "clean_timings": "checks=1.234s removal=0.002s prune=0.000s"}
+        for record in (first, first | {"url": "fixture"}, snapshot, classified, widened, closed,
+                       remote | {"project": "", "answers": {}, "class": "read-only"}):
+            with self.subTest(record=record):
+                register(record)
+                data = self.registry.read_bytes()
+                self.assertEqual(M.paths_doc.sandbox_run_roots(self.row["run"]), (parents, [], []))
+                for shape, modes in (("per_call", None), ("process", PROCESS)):
+                    box = M.view(self.row, shape, modes)
+                    self.assertIn(str(run.parent), box.no_bind)
+                    self.assertEqual(json.loads(box.data[str(self.registry)]), self.row)
+                self.assertEqual(self.registry.read_bytes(), data)
         with self.assertRaises(ValueError):
             M.paths_doc.sandbox_run_roots(str(run))
+        for change in ({"lifecycle": 1}, {"lifecycle": None}, {"command_request": 1}, {"runtime": "codex"},
+                       {"in_session_runtime": "fixture"}, {"started": None}, {"verified": True}, {"closed": False},
+                       {"closed_by": "applied-by-am"}, {"verify_timings": "invalid"}, {"scope_widened": [{}]}, {"answers": []},
+                       {"project": None}, {"class": "coordinator"}, {"cleaned": "2025-02-30T00:00:00Z"}):
+            with self.subTest(change=change):
+                invalid(classified | change)
+        for key in ("project", "answers", "repo", "cleaned", "started"):
+            invalid({k: v for k, v in classified.items() if k != key})
         invalid(row)
         for change in ({"lifecycle": None}, {"command_request": 1}, {"cleaned": True},
                        {"cleaned": "2025-02-30T00:00:00Z"}, {"clean_timings": "invalid"},

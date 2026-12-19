@@ -63,6 +63,8 @@ Some historical registry entries predate the `tmpdir` field. If the run director
 
 Before lifecycle registration, prepare could record an external TMP with interior `./` or repeated slashes. The sandbox accepts that spelling on a cleaned historical entry only when both generated names are absent. A dangling link at either name blocks the exception.
 
+This covers entries from before prepare recorded the repository, entries with a repository or URL, and entries that also carry a project and answers snapshot, with or without the role class. Only the scratch parent contributes a mask. The sandbox leaves the registry untouched and grants no access from those fields. Entries with lifecycle or runtime launch fields cannot use this exception.
+
 Legacy cleanup can leave a `cleaned` timestamp and optional `clean_timings` on such an entry. The sandbox still checks that the run is absent. A dangling link at the run name also blocks setup.
 
 For a vanished run from before `tmpdir`, the sandbox accepts an absolute run name with interior `.` components or repeated interior slashes. It normalizes the parent mask in memory and leaves the registry unchanged. Relative paths, `..` components and trailing slashes remain invalid.

@@ -409,6 +409,33 @@ for path in hidden:
         self.prepare()
         self.assertEqual(self.registry_row()["tmpdir"], str(self.run / "tmp"))
 
+    def test_default_prepare_with_cleaned_pre_lifecycle_snapshot(self):
+        # Use the CLI's normal config, state and temporary parent selection.
+        for key in ("QARGI_HOME", "QARGI_CONF", "QARGI_STATE", "QARGI_RUN_TMP"):
+            self.env.pop(key, None)
+        root = self.home / ".qargi"
+        state = root / "state"
+        state.mkdir(parents=True)
+        self.conf.rename(root / "config")
+        scratch = self.home / ".cache/qargi-runs"
+        scratch.mkdir(parents=True)
+        old = {"run": str(scratch / "qargi.Old123"), "slug": "old", "ability": "build", "profile": "",
+               "base": "develop", "started": "2025-01-01T00:00:00Z", "lead": None,
+               "tmpdir": f"{self.root}/./qargi-run.Old456", "repo": str(self.repo),
+               "class": "write", "project": "demo", "answers": {"repo": {"long_lived": ["develop"]}},
+               "cleaned": "2025-01-02T00:00:00Z"}
+        registry = state / "local-runs.jsonl"
+        original = json.dumps(old) + "\n"
+        registry.write_text(original)
+        registry.chmod(0o600)  # prepare and the cleanup rewrite keep the registry private
+        output = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                          "--slug", "new", "--scratch", scratch)
+        run = Path(next(line[4:] for line in output.splitlines() if line.startswith("RUN=")))
+        self.assertTrue(registry.read_text().startswith(original))
+        self.assertEqual(run.parent, scratch)
+        self.assertTrue((run / "tmp").is_dir())
+        self.assertFalse((state / "attempts/qargi.Old123").exists())
+
     def test_runs_are_made_where_a_member_of_the_runtime_sees_them(self):
         self.prepare()
         for path in (self.root, self.run, Path((self.run / "tmpdir").read_text().strip())):

@@ -314,10 +314,11 @@ def _absent(path):
     return False
 
 
-def _absent_pre_tmp_run(row):
-    """Only a vanished run in the pre-TMP registry format can contribute just its parent."""
+def _absent_historical_run(row, extra=frozenset()):
+    """Check the original fields and cleanup marks. Only the caller can
+    admit additional fields from a specific writer."""
     required = {"run", "slug", "ability", "base", "started"}
-    if not required <= row.keys() <= required | {"lead", "profile", "cleaned", "clean_timings"}:
+    if not required <= row.keys() <= required | {"lead", "profile", "cleaned", "clean_timings"} | extra:
         return False
     if not all(isinstance(row[k], str) and row[k] for k in required):
         return False
@@ -328,12 +329,23 @@ def _absent_pre_tmp_run(row):
     if "cleaned" in row and not _utc_stamp(row["cleaned"]):
         return False
     if "clean_timings" in row:
-        timings = row["clean_timings"]
-        seconds = r"[0-9]+\.[0-9]{3}s"
-        if "cleaned" not in row or not isinstance(timings, str) or not re.fullmatch(
-                rf"checks={seconds} removal={seconds} prune={seconds}", timings):
+        if "cleaned" not in row or not _timings(row["clean_timings"], "checks removal prune"):
             return False
     return _absent(row["run"])
+
+
+def _timings(value, phases):
+    pattern = " ".join(phase + r"=[0-9]+\.[0-9]{3}s" for phase in phases.split())
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def _scope_records(records):
+    """Review widen can append evidence to a pre-lifecycle write run."""
+    return isinstance(records, list) and bool(records) and all(
+        isinstance(r, dict) and _utc_stamp(r.get("at"))
+        and all(isinstance(r.get(k), str) for k in ("by", "user", "why"))
+        and all(isinstance(r.get(k), list) and r[k] and all(isinstance(p, str) for p in r[k])
+                for k in ("old", "added", "new")) for r in records)
 
 
 def _cleaned_external_tmp(row):
@@ -345,19 +357,32 @@ def _cleaned_external_tmp(row):
             or not re.fullmatch(r"qargi-run\.[A-Za-z0-9]{6}", os.path.basename(tmp))
             or not re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", os.path.basename(row["run"]))):
         return False
-    # The writer added profile, lead and either repo or url (optionally
-    # cred) to the original schema. Verify could stamp the row before clean.
-    if not {"profile", "lead", "cleaned"} <= row.keys() or not _utc_stamp(row.get("started")):
+    if not {"profile", "lead", "cleaned"} <= row.keys():
         return False
-    if "verified" in row and not _utc_stamp(row["verified"]):
+    if any(k in row and not _utc_stamp(row[k]) for k in ("started", "verified", "closed")):
         return False
+    if "closed_by" in row and ("closed" not in row or row["closed_by"] != "applied-by-am"):
+        return False
+    if "verify_timings" in row and not _timings(row["verify_timings"], "checks registry snapshot compare save"):
+        return False
+    # TMP preceded the source fields. Prepare then added project and answers
+    # together, followed by class. The snapshot contents varied and have no
+    # authority here. Keep the field list closed to lifecycle and launch data.
     source = row.keys() & {"repo", "url", "cred"}
-    if source not in ({"repo"}, {"url"}, {"url", "cred"}):
+    if source and source not in ({"repo"}, {"url"}, {"url", "cred"}):
         return False
     if not all(isinstance(row[k], str) and row[k] for k in source):
         return False
-    original = {k: row[k] for k in row.keys() - source - {"tmpdir", "verified"}}
-    return _absent_pre_tmp_run(original) and _absent(tmp)
+    snapshot = row.keys() & {"project", "answers", "class"}
+    if snapshot:
+        if not source or not isinstance(row.get("project"), str) or not isinstance(row.get("answers"), dict):
+            return False
+        if "class" in row and row["class"] not in ("write", "read-only"):
+            return False
+    if "scope_widened" in row and (row.get("class") != "write" or not _scope_records(row["scope_widened"])):
+        return False
+    extra = source | snapshot | {"tmpdir", "verified", "verify_timings", "closed", "closed_by", "scope_widened"}
+    return _absent_historical_run(row, extra) and _absent(tmp)
 
 
 def _sandbox_run_parent(row):
@@ -369,7 +394,7 @@ def _sandbox_run_parent(row):
     # suffix that would make lstat follow a link at the run name.
     if (isinstance(run, str) and run.startswith("/") and not run.startswith("//")
             and "\0" not in run and ".." not in run.split("/") and os.path.basename(run) not in ("", ".")
-            and _absent_pre_tmp_run(row)):
+            and _absent_historical_run(row)):
         return os.path.dirname(norm(run))
     raise ValueError("invalid run registry row")
 
@@ -397,7 +422,7 @@ def sandbox_run_roots(current=None):
         raise ValueError("missing run registration")
     runs, tmps = [], {}
     for run, row in latest.items():
-        if run != current and "tmpdir" not in row and _absent_pre_tmp_run(row):
+        if run != current and "tmpdir" not in row and _absent_historical_run(row):
             continue
         tmp = row.get("tmpdir")
         if not is_abs_normal(tmp) or tmp == "/":
