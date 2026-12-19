@@ -691,6 +691,14 @@ run_generations() {
   fi
   return 0
 }
+# Don't read half a registration from a concurrent prepare. Share the
+# registry lock only for the preflight or allocation, never across cloning.
+prepare_tmp() (
+  local lock=$DA_STATE/local-runs.jsonl.lock
+  umask 077
+  lock_open9 "$lock" && flock -s 9 && lock_ok 9 "$lock" && lc "$@"
+)
+
 # The released recovery contract uses the registry's TMP, never RUN/tmpdir.
 # It records no identity and cannot prove process quiescence. Keep its confinement
 # and one-filesystem deletion separate from current lifecycle ownership.
@@ -1693,9 +1701,13 @@ case $verb in
     if [ -n "$R" ]; then pymod provider hidden-paths "$R" local "$CLASS" "$SCR/qargi.XXXXXX" "$TMPW" --project "$CPJ" </dev/null || exit $?; fi
     # Resolve the parent before creating RUN or TMP. Every persisted and displayed
     # TMP path then has the same canonical spelling; cleanup does not reuse an alias.
+    TMPAT=null
     if [ -d "$SHM" ] && [ -w "$SHM" ]; then
       SHM=$(readlink -f -- "$SHM" 2>/dev/null) && [ -n "$SHM" ] && [ -d "$SHM" ] && [ -w "$SHM" ] || die "cannot resolve the run temporary parent ${QARGI_RUN_TMP:-/dev/shm}; nothing was made"
+      TMPAT=$(jq -nc --arg p "$SHM" '$p')
     fi
+    # Keep this choice through make-tmp. Never switch to an unchecked fallback.
+    prepare_tmp check-tmp "$SCR" <<<"$TMPAT" || die "cannot allocate a private TMP for the run; nothing was made"
     LEAD=''
     case $BASE in
       feature/?*)
@@ -1734,8 +1746,7 @@ case $verb in
     # parallel runs never touch each other's files
     # TMP is made, its identity read and its generation token written in one step (lib/attempts.py make_tmp): TMPEV is that evidence, and lifecycle
     # initialization below refuses a directory that took TMP's place since (while the repository is cloned) instead of recording whatever is there
-    TMPAT=null; if [ -d "$SHM" ] && [ -w "$SHM" ]; then TMPAT=$(jq -nc --arg p "$SHM" '$p'); fi
-    TMPEV=$(printf '{"parent":%s}' "$TMPAT" | lc make-tmp "$RUN") && TMPD=$(jq -er .path <<<"$TMPEV") \
+    TMPEV=$(printf '{"parent":%s}' "$TMPAT" | prepare_tmp make-tmp "$RUN") && TMPD=$(jq -er .path <<<"$TMPEV") \
       || { rm -rf --one-file-system -- "$RUN"; fail "could not make the run's TMP (the line above says why); the run directory was removed and nothing was registered"; }
     # prep_undo: what prepare made, removed when it cannot record the run: RUN, and TMP only while it is still the directory it made (a directory
     # that took its place is left as it is, and so is a RUN that holds one as RUN/tmp, emptied of everything else)

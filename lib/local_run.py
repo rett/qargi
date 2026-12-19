@@ -3080,6 +3080,7 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
             box.env = env
         elif final:
             box.binds[os.path.dirname(final["path"])] = "rw"
+        box.hold_directories(plan["bind_locks"])
         box.clone = cwd
         expect = sandbox._expect(box)
         spec = dict(expect=expect, cwd=cwd, env=box.env, argv=argv)
@@ -3148,7 +3149,9 @@ def run_owned(plan, run, pending, sig):
     if home and home.get("wait") is not None:            # --wait: the lane is taken, or refused as lane-busy, before the attempt is recorded and before anything is made
         pre = take_lock(home, plan["runtime"], sig)
     try:
-        return run_owned_lane(plan, run, pending, sig, pre)
+        with ExitStack() as locks:
+            plan["bind_locks"] = locks
+            return run_owned_lane(plan, run, pending, sig, pre)
     finally:
         if pre is not None:                              # run_started lets them go when it was reached (and then the list is empty)
             lane_clear(home)

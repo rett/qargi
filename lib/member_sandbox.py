@@ -6,11 +6,14 @@ run(row, script) runs a per-call shell. For a process pass an argv list,
 shape="process", the runtime's dispatch.sandbox and optionally its env_pass
 and planned home. probe() and leak_check() return (ok, reason).
 """
+import fcntl
 import json
 import os
 import pwd
+import struct
 import subprocess
 import sys
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,6 +34,14 @@ PROFILE = {"unshare": POLICY["unshare"]}
 ERRORS = (Refused, OSError, ValueError, TypeError, RuntimeError)
 
 
+def _directory_lock(fd, command, kind):
+    # Linux struct flock starts with short l_type. Zero the rest (SEEK_SET,
+    # from byte zero to EOF, pid zero for an open-file-description lock),
+    # including padding on both 32-bit and 64-bit hosts.
+    record = struct.pack("h", kind).ljust(64, b"\0")
+    return struct.unpack_from("h", fcntl.fcntl(fd, command, record))[0]
+
+
 @dataclass
 class View:
     home: str
@@ -44,6 +55,18 @@ class View:
     binds: dict = field(default_factory=dict)
     data: dict = field(default_factory=dict)
     env: dict = field(default_factory=dict)
+
+    def hold_directories(self, stack):
+        """A live mount survives a rename or a change to the tool settings.
+        Hold a shared lock on the actual directory until the child exits.
+        No directory descriptor goes to the child.
+        """
+        for path in self.binds:
+            if not os.path.isdir(path):
+                continue
+            fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            _directory_lock(fd, fcntl.F_OFD_SETLK, fcntl.F_RDLCK)
 
     def check_tmps(self):
         """The mounts after the masks must not restore another run's TMP."""
@@ -111,6 +134,72 @@ def _roots(run):
         passwd = home
     return dict(HOME=home, PASSWD_HOME=passwd, CONF=os.path.realpath(paths.conf()), STATE=os.path.realpath(paths.state()),
                 AUTH=paths_doc.auth_root() or "", SCR=os.path.dirname(run), XDG_RUNTIME_DIR=os.environ.get("XDG_RUNTIME_DIR", ""))
+
+
+def allocation_roots():
+    """Only unconditional masks shared by both shapes across invocations.
+    HOME can change between calls. The account home is masked independently.
+    A scratch parent learned from the registry is too late for a live box.
+    """
+    roots = [p for p in POLICY["hide"] if p.startswith("/")]
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        home = None
+    if home and os.path.isabs(home) and "{PASSWD_HOME}" in POLICY["hide"]:
+        roots.append(home)
+    for path in roots:
+        if os.path.isdir(path):
+            real = os.path.realpath(path, strict=True)
+            if real != "/" and not paths_doc.below(real, "/proc") and (
+                    not paths_doc.below(real, "/dev") or paths_doc.below(real, "/dev/shm")):
+                yield real
+
+
+def allocation_exclusions(scratch, parent):
+    """Check existing parents before mktemp and again at allocation. A shared
+    parent is fine. Only the new children must be disjoint from every bind.
+    """
+    place = parent or scratch
+    masks = [root for root in allocation_roots() if paths_doc.below(place, root)]
+    if not masks:
+        option = "QARGI_RUN_TMP" if parent else "--scratch for RUN/tmp"
+        raise Refused(f"unsafe {option} {place}: outside permanent member sandbox masks. "
+                      "Use /dev/shm, /tmp, /var/tmp or the account home")
+    try:
+        _, runs, tmps = paths_doc.sandbox_run_roots()
+    except (OSError, ValueError) as e:
+        raise Refused("cannot check TMP allocation against the run registry") from e
+    # Every run directory is restored whole, even for a read-only member.
+    # A tool bind restored after the masks also exposes any new descendants.
+    excluded = set(runs + tmps)
+    installed = paths.installed_tool_root()
+    if installed:
+        excluded.add(installed)
+    answers, _ = _projects(os.path.realpath(paths.conf()))
+    for answer in answers.values():
+        sandbox = answer.get("sandbox", {})
+        member = sandbox.get("member", {}) if isinstance(sandbox, dict) else None
+        tools = member.get("binds", []) if isinstance(member, dict) else None
+        if not isinstance(tools, list) or not all(isinstance(p, str) for p in tools):
+            raise Refused("invalid sandbox.member.binds")
+        excluded.update(os.path.realpath(os.path.expanduser(p)) for p in tools)
+    for path in excluded:
+        for option, directory in (("--scratch", scratch), ("QARGI_RUN_TMP", parent)):
+            if directory and paths_doc.below(directory, path):
+                raise Refused(f"unsafe {option} {directory}: inside a member RUN, TMP or tool bind {path}")
+    # Check the actual directories too, including renamed mounts. Query
+    # without taking a write lock so concurrent prepares never contend.
+    top = min(masks, key=len)
+    while place != top:
+        fd = os.open(place, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if _directory_lock(fd, fcntl.F_OFD_GETLK, fcntl.F_WRLCK) != fcntl.F_UNLCK:
+                raise Refused(f"unsafe TMP under a locked directory (possible active member bind) {place}")
+        finally:
+            os.close(fd)
+        place = os.path.dirname(place)
+    return excluded
 
 
 def _config_logins(roots):
@@ -421,7 +510,9 @@ def _launch(box, command, stdout, stderr, timeout=None):
     def start(w, m):
         return [gate.find_python(), "-I", "-S", "-c", _BIND_DATA] + argv(box, w, m, range(len(box.data)), expect=exp)
 
-    lines, rc, err, error = gate.launch(start, spec, stdout, stderr, timeout=timeout)
+    with ExitStack() as stack:
+        box.hold_directories(stack)
+        lines, rc, err, error = gate.launch(start, spec, stdout, stderr, timeout=timeout)
     contained, why, done, problem = gate.parse(lines)
     if error or not contained or problem or rc != 0:
         detail = err.strip().splitlines()[0][:300] if err.strip() else "no successful helper report"

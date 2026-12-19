@@ -354,6 +354,61 @@ class Policy(Scratch):
             with self.assertRaises(M.Refused):
                 M.view(self.row, "per_call")
 
+    def test_new_tmp_needs_a_permanent_mask_in_both_shapes(self):
+        # Check the real defaults without allocating anything in a shared directory.
+        roots = set(M.allocation_roots())
+        for root in ("/dev/shm", "/tmp", "/var/tmp", str(self.passwd)):  # hermetic: allow tmp (policy constants only)
+            if os.path.isdir(root):
+                self.assertIn(os.path.realpath(root), roots)
+        self.outside_hidden_roots()
+        self.assertEqual(list(M.allocation_roots()), [str(self.passwd)])
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            masks = M._expect(M.view(self.row, shape, modes))["tmpfs"]
+            self.assertIn(str(self.passwd), masks)
+        scratch = str(self.passwd / ".cache/runs")
+        Path(scratch).mkdir(parents=True)
+        M.allocation_exclusions(scratch, None)
+        M.allocation_exclusions(str(self.root), scratch)
+        for unsafe in (self.home, self.run_dir.parent, self.root / "account-other", self.root / "custom"):
+            with self.subTest(place=unsafe), self.assertRaisesRegex(M.Refused, "unsafe QARGI_RUN_TMP"):
+                M.allocation_exclusions(scratch, str(unsafe))
+            with self.assertRaisesRegex(M.Refused, "unsafe --scratch for RUN/tmp"):
+                M.allocation_exclusions(str(unsafe), None)
+
+    def test_new_tmp_cannot_land_under_a_restored_directory(self):
+        self.answers(binds=[str(self.tools)])
+        with mock.patch.object(M, "allocation_roots", return_value=[str(self.root)]):
+            for restored in (self.tools, self.tool, self.clone, self.tmp, self.out, self.run_dir / "home", self.run_dir):
+                with self.subTest(restored=restored):
+                    for parent in (str(restored), str(restored / "child")):
+                        with self.assertRaisesRegex(M.Refused, "unsafe QARGI_RUN_TMP"):
+                            M.allocation_exclusions(str(self.root), parent)
+                        with self.assertRaisesRegex(M.Refused, "unsafe --scratch"):
+                            M.allocation_exclusions(parent, None)
+            sibling = self.home / "tools-sibling"
+            sibling.mkdir()
+            M.allocation_exclusions(str(self.root), str(sibling))
+
+    def test_live_tool_bind_outlasts_its_configuration(self):
+        child = self.tools / "inner"
+        child.mkdir()
+        with mock.patch.object(M, "allocation_roots", return_value=[str(self.root)]):
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                self.answers(binds=[str(self.tools)])
+                box = M.view(self.row, shape, modes)
+                with contextlib.ExitStack() as locks:
+                    box.hold_directories(locks)
+                    self.answers()
+                    with self.assertRaisesRegex(M.Refused, "active member bind"):
+                        M.allocation_exclusions(str(self.root), str(child))
+                    with self.assertRaisesRegex(M.Refused, "active member bind"):
+                        M.allocation_exclusions(str(child), None)
+                    moved = self.tmp.rename(self.root / "moved")
+                    with self.assertRaisesRegex(M.Refused, "active member bind"):
+                        M.allocation_exclusions(str(self.root), str(moved))
+                    moved.rename(self.tmp)
+                M.allocation_exclusions(str(self.root), str(child))
+
     def test_foreign_tmp_masks_follow_latest_resolved_run_until_cleanup(self):
         self.outside_hidden_roots()
         foreign = put(self.root / "external/foreign/marker", "fixture").parent

@@ -356,6 +356,64 @@ class Attempts(unittest.TestCase):
     def init_with(self, evidence):
         return self.store.init(b'lead refs\n', epoch=10, base='feature/example', base_sha='a' * 40, tmp=evidence)
 
+    def test_tmp_allocation_checks_the_registry_again_and_allows_shared_parents(self):
+        other = self.root / "qargi.Other1"
+        clone = other / "clone"
+        clone.mkdir(parents=True)
+        tmp = self.root / "qargi-run.Other2"
+        tmp.mkdir()
+        row = dict(run=str(other), tmpdir=str(tmp), closed=True)
+        alias = self.root / "alias"
+        alias.symlink_to(other)
+        A.check_allocation(str(self.root), str(clone))
+        self.register(**row)
+        for parent in (clone, tmp, self.run):
+            with self.subTest(parent=parent), mock.patch.dict(os.environ, QARGI_RUN_TMP=str(parent)):
+                with self.assertRaisesRegex(A.Refuse, "QARGI_RUN_TMP"):
+                    self.store.make_tmp(str(parent))
+                self.assertEqual(list(parent.iterdir()), [])
+        nested = clone / "qargi.Nested"
+        nested.mkdir()
+        with self.assertRaisesRegex(A.Refuse, "unsafe --scratch"):
+            A.Store(nested).make_tmp()
+        self.assertFalse((nested / "tmp").exists())
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(self.root)):
+            evidence = self.store.make_tmp(str(self.root))
+            self.assertTrue(self.store.drop_tmp(evidence))
+        # The last resolved record controls reuse, even if the old RUN is absent.
+        shutil.rmtree(other)
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(tmp)):
+            with self.assertRaisesRegex(A.Refuse, "unsafe QARGI_RUN_TMP"):
+                self.store.make_tmp(str(tmp))
+            with (self.state / "local-runs.jsonl").open("ab") as stream:
+                stream.write(A.encode(dict(row, run=str(alias), cleaned=True)))
+            evidence = self.store.make_tmp(str(tmp))
+            self.assertTrue(self.store.drop_tmp(evidence))
+
+    def test_tmp_preflight_before_the_first_run(self):
+        def check(parent, scratch=self.root):
+            return subprocess.run([sys.executable, "-I", A.__file__, "check-tmp", str(scratch)],
+                                  input=A.encode(parent), capture_output=True, timeout=10)
+
+        for parent in (None, str(self.root), "/dev/shm"):  # hermetic: allow tmp (read-only default check)
+            if parent is None or os.path.isdir(parent):
+                result = check(parent)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        for place, option in (("/", b"unsafe QARGI_RUN_TMP"), (None, b"unsafe --scratch")):
+            result = check(place, "/")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(option, result.stderr)
+        self.assertFalse(self.state.exists())
+
+    def test_tmp_policy_is_only_for_new_allocations(self):
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(self.root)):
+            evidence = self.store.make_tmp(str(self.root))
+            with mock.patch.object(R.sandbox, "allocation_roots", return_value=[]):
+                for place in (str(self.root), None):
+                    with self.assertRaisesRegex(A.Refuse, "outside permanent"):
+                        self.store.make_tmp(place)
+                self.assertTrue(self.store.drop_tmp(evidence))
+
     def test_make_tmp_reads_the_identity_and_stamps_the_token_in_the_step_that_makes_tmp(self):
         shm = self.root / 'shm'
         shm.mkdir()

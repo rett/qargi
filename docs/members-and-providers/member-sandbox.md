@@ -51,6 +51,10 @@ An external TMP can survive a missing RUN during [cleanup recovery](verification
 
 Both the per-call and process sandboxes hide every other run's registered TMP until cleanup, including directories under a custom `QARGI_RUN_TMP`. They leave unrelated siblings alone. Launch fails if qargi cannot read the registry or if a bind would expose another run's TMP.
 
+A running sandbox cannot pick up new registry entries. To keep a later run's TMP private, `qargi local prepare` requires its resolved parent to be in a directory both sandbox shapes always hide. Use the default `/dev/shm`, a directory under `/tmp` or `/var/tmp`, or a scratch directory in the account home, such as `~/.cache/qargi-runs`. Changing `HOME` alone cannot add a safe location. When the runtime hides the temporary parent or it is unavailable, TMP goes in `RUN/tmp` and the same rule applies to `--scratch`.
+
+Runs can share a parent. Keep both `--scratch` and `QARGI_RUN_TMP` outside other runs, their temporary directories and tool directories exposed to members. The sandbox mounts those directories back into view, even when access is read-only. A closed run still reserves its paths until cleanup. Launchers hold shared locks on mounted directories so a rename or a change to the tool settings cannot hide a live mount from prepare. If prepare reports a locked directory, choose a separate parent or wait for the member to finish.
+
 Some historical registry entries predate the `tmpdir` field. If the run directory is gone, the sandbox still hides its parent. The entry grants no access. Qargi cannot infer or hide a separate external TMP from that entry alone. It never consults files in the run directory to fill the gap. Sandbox setup fails if that historical run still exists, a lifecycle entry lacks `tmpdir` or an explicit TMP is invalid. A doctor probe can run before the registry exists.
 
 Legacy cleanup can leave a `cleaned` timestamp and optional `clean_timings` on such an entry. The sandbox still checks that the run is absent. A dangling link at the run name also blocks setup.

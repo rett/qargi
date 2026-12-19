@@ -93,6 +93,7 @@ class Dispatch(Box):
         self.registry.chmod(0o600)
         self.run_dir.chmod(0o700)
         store = attempts.Store(self.run_dir)
+        self.registry.write_text("")  # prepare allocates before registration
         tmp = store.make_tmp()
         work = {"run": store._work_identity(str(self.run_dir)), "tmp": tmp}
         Path(store.path).mkdir(mode=0o700, parents=True)
@@ -103,7 +104,9 @@ class Dispatch(Box):
         self.refused("helper report", launched=True)
         self.capture.unlink()
         Path(tmp["path"]).rename(self.run_dir / "original")
-        store.make_tmp()
+        # Simulate replacement directly. Prepare refuses to allocate into a registered run.
+        Path(tmp["path"]).mkdir(mode=0o700)
+        (Path(tmp["path"]) / attempts.TMP_TOKEN).write_text("0" * 32 + "\n")
         self.refused("TMP.*replaced")
 
     def test_refused_bind(self):

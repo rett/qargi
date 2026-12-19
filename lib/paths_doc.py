@@ -342,15 +342,15 @@ def _sandbox_run_parent(row):
     raise ValueError("invalid run registry row")
 
 
-def sandbox_run_paths(current):
-    """Resolve both sets of masks from one bounded registry snapshot. Only a
-    probe (no current run) can legitimately have no registry yet."""
+def sandbox_run_roots(current=None):
+    """Scratch parents and uncleaned foreign RUN and TMP roots from one
+    bounded snapshot. A probe or first prepare can precede the registry."""
     path = os.path.join(PA.state(), "local-runs.jsonl")
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         if current is None:
-            return [], []
+            return [], [], []
         raise
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -363,7 +363,7 @@ def sandbox_run_paths(current):
     latest = latest_runs(records)
     if current is not None and current not in latest:
         raise ValueError("missing run registration")
-    tmps = {}
+    runs, tmps = [], {}
     for run, row in latest.items():
         if run != current and "tmpdir" not in row and _absent_pre_tmp_run(row):
             continue
@@ -371,8 +371,14 @@ def sandbox_run_paths(current):
         if not is_abs_normal(tmp) or tmp == "/":
             raise ValueError("invalid registered TMP")
         if run != current and not row.get("cleaned"):
+            runs.append(run)
             tmps[os.path.realpath(tmp)] = None
-    return list(parents), list(tmps)
+    return list(parents), runs, list(tmps)
+
+
+def sandbox_run_paths(current):
+    parents, _, tmps = sandbox_run_roots(current)
+    return parents, tmps
 
 
 def registered_run_parents():
