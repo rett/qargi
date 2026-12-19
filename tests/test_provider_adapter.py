@@ -235,14 +235,23 @@ class Dispatch(Tree):
         for marker in ("ability", "refs.before"):
             with open(os.path.join(cwd, marker), "w") as f:
                 f.write("build\n")
-        with open(os.path.join(state, "local-runs.jsonl"), "w") as f:
-            json.dump({"run": cwd, "class": "write", "project": "alpha"}, f)
+
+        def register(runtime):
+            with open(os.path.join(state, "local-runs.jsonl"), "w") as f:
+                json.dump({"run": cwd, "class": "write", "project": "alpha", "in_session_runtime": runtime}, f)
+
         accepted = {"by": "owner", "at": "2026-01-01T00:00:00Z", "reason": "fixture"}
         with open(os.path.join(conf, "projects", "alpha.json"), "w") as f:
             json.dump({"models": {"accept_no_sandbox": {"local": {"claude-code": accepted}}}}, f)
         req = {"surface": "local", "class": "write", "tool_call": {"tool": "Bash", "command": "true", "cwd": cwd}}
+        register("claude-code")
         self.assertEqual(run(self.code, "barrier-check", req, env), (0, {"decision": "allow", "reason": ""}))
         copied = os.path.join(self.tool, "lib", "providers", "copied", "adapter")
+        rc, out = run(copied, "barrier-check", req, env)
+        self.assertEqual((rc, out["decision"]), (0, "deny"))
+        self.assertIn("[member-box-run]", out["reason"])
+
+        register("copied")
         rc, out = run(copied, "barrier-check", req, env)
         self.assertEqual((rc, out["decision"]), (0, "deny"))
         self.assertIn("[member-box-envelope]", out["reason"])
