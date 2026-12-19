@@ -576,6 +576,67 @@ class Policy(Scratch):
         with self.assertRaises(M.Refused):
             M.view(self.row, "per_call")
 
+    def test_cleaned_lifecycle_tmp_with_trailing_slash(self):
+        self.outside_hidden_roots()
+        parent = self.root / "history"
+        parent.mkdir()
+        run, tmp = parent / "qargi.Abc123", parent / "qargi-run.Def456"
+        row = dict(lifecycle=1, run=str(run), slug="lk-slash", ability="build", profile="", lead=None,
+                   base="main", started="2025-01-01T00:00:00Z", cleaned="2025-01-02T00:00:00Z",
+                   repo=str(self.repo), project="", answers={}, tmpdir=str(tmp) + "/",
+                   clean_timings="checks=0.100s removal=0.020s prune=0.001s") | {"class": "write"}
+
+        def register(record):
+            data = json.dumps(self.row) + "\n" + json.dumps(record) + "\n"
+            put(self.registry, data)
+            return data
+
+        def invalid(record):
+            register(record)
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                M.paths_doc.sandbox_run_roots(self.row["run"])
+
+        parents = [str(self.run_dir.parent), str(parent)]
+        for name, fields in ((str(tmp) + "/", {}), (str(tmp) + "//", {"command_request": 1}),
+                             (str(run / "tmp") + "/", {"in_session_runtime": "fixture"})):
+            with self.subTest(tmpdir=name):
+                data = register(row | {"tmpdir": name} | fields)
+                self.assertEqual(M.paths_doc.sandbox_run_roots(), (parents, [self.row["run"]], [str(self.tmp)]))
+                self.assertEqual(M.paths_doc.sandbox_run_roots(self.row["run"]), (parents, [], []))
+                with self.assertRaisesRegex(ValueError, "invalid registered TMP"):
+                    M.paths_doc.sandbox_run_roots(str(run))
+                M.allocation_exclusions(str(self.passwd), None)
+                for shape, modes in (("process", PROCESS), ("per_call", None)):
+                    box = M.view(self.row, shape, modes)
+                    self.assertIn(str(parent), M._expect(box)["tmpfs"])
+                    self.assertFalse(any(M.paths_doc.below(p, str(parent)) for p in box.binds))
+                    self.assertEqual(json.loads(box.data[str(self.registry)]), self.row)
+                self.assertEqual(self.registry.read_text(), data)
+
+        for key in ("lifecycle", "cleaned", "started", "repo", "class"):
+            invalid({k: v for k, v in row.items() if k != key})
+        for change in ({"lifecycle": True}, {"lifecycle": 2}, {"cleaned": True}, {"clean_timings": "bad"},
+                       {"cleaned": "2025-02-30T00:00:00Z"}, {"run": str(run) + "/"}, {"run": str(parent / "other")}):
+            invalid(row | change)
+        for bad in ("/", "//", str(tmp)[1:] + "/", "/" + str(tmp) + "/", str(tmp) + "/./",
+                    f"{parent}/../{tmp.name}/", f"{parent}//{tmp.name}/", str(parent / "other") + "/",
+                    str(parent / "qargi.XYZ789/tmp") + "/"):
+            invalid(row | {"tmpdir": bad})
+        for path in (run, tmp):
+            path.mkdir()
+            invalid(row)
+            path.rmdir()
+            path.symlink_to(self.root / "missing")
+            invalid(row)
+            path.unlink()
+        alias = self.root / "alias"
+        alias.symlink_to(parent)
+        invalid(row | {"tmpdir": str(alias / tmp.name) + "/"})
+        invalid(row | {"run": str(alias / run.name)})
+        alias.unlink()
+        alias.symlink_to(self.root / "missing")
+        invalid(row | {"tmpdir": str(alias / tmp.name) + "/"})
+
     def test_cleaned_external_tmp_with_interior_dots(self):
         # Prepare passed the external parent to mktemp verbatim. Clean
         # added a timestamp in place.

@@ -125,7 +125,7 @@ if argv[:1] == ["--version"]:
         os.unlink(os.path.join(HERE, "captured"))
         with open(os.path.realpath(__file__), "a") as f:
             f.write("# updated beside the run\n")
-    print(CONF.get("version", "codex-cli 0.177.4"))
+    print(CONF.get("version", "codex-cli 0.178.0"))
     sys.exit(0)
 if argv[:2] == ["features", "list"]:
     for k, v in (("apps", "true"), ("compress_skill_paths", "false"), ("omit_skill_descriptions", "false" if CONF.get("describe") else "true")):
@@ -317,13 +317,13 @@ rm -rf "$T/tool-guard"
 mkstub '{"version": "codex-cli 0.176.0"}'
 out=$(QA "$H" --arm all --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q "says \"codex-cli 0.176.0\" (version 0.176.0), and the pin" <<<"$out" && grep -qF "$STUB/codex" <<<"$out" \
-  && grep -q 'is 0.177.4; nothing was started' <<<"$out" && [ "$(calls)" = '["--version"]' ] && [ ! -e "$T/d0" ]; } \
+  && grep -q 'is 0.178.0; nothing was started' <<<"$out" && [ "$(calls)" = '["--version"]' ] && [ ! -e "$T/d0" ]; } \
   && ok "pin: another client version exits 2 and starts nothing" || no "pin: rc=$rc $out $(calls)"
 
 # --- the plan alone: the pin, the sentence on descriptions, the runs and the cost; nothing made
 mkstub
 out=$(QA "$H" --arm all --plan --disk "$T/d0" --shm "$HID" 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q '^  pin: 0.177.4 (dispatch.qualify.client_version' <<<"$out" && grep -q 'codex update is never run' <<<"$out" \
+{ [ "$rc" = 0 ] && grep -q '^  pin: 0.178.0 (dispatch.qualify.client_version' <<<"$out" && grep -q 'codex update is never run' <<<"$out" \
   && grep -q '^  no setting that shows descriptions is set: neither omit_skill_descriptions nor compress_skill_paths' <<<"$out" \
   && grep -q '^  member runs: at most 7, each: qargi local prepare --role review --profile qualify' <<<"$out" \
   && grep -q 'qargi sees tokens, not money' <<<"$out" && [ "$(calls)" = '["--version"]' ] && [ ! -e "$T/d0" ]; } \
@@ -395,7 +395,7 @@ check=$(python3 "$SRC/lib/run_evidence.py" check "$B" 2>&1); crc=$?
   && jq -e --slurpfile e "$B/C/1/expected.json" '.aliases == {r0: $e[0].delivered_root}' "$B/C/1/catalog.json" \
   && jq -e '.entry == "absent"' "$B/B/1/catalog.json" \
   && jq -e --arg p "$PY" --arg s "$(realpath "$STUB/codex")" '.before == .after and .before.path == $p and .before.script.path == $s
-       and .before.version == "codex-cli 0.177.4"' "$B/A/1/client.json" \
+       and .before.version == "codex-cli 0.178.0"' "$B/A/1/client.json" \
   && jq -e '.schema == 2 and .delivery == "managed" and (.delivered_root | endswith("/home/.codex/skills")) and .link == null' "$B/A/1/expected.json" \
   && jq -e '.delivery == "checkout-link" and .link == ".agents/skills" and (.l1 | test("^qprobe-[a-z2-7]{24}$")) and (.nonce | startswith("qargi-test-nonce-c1-"))' "$B/C/1/expected.json" \
   && jq -e '.links == [{path: ".agents/skills", target: .links[0].target}] and (.files | map(.path)) == ["README.md", "src/main.c"]' "$B/C/1/clone-inventory.json" \
@@ -436,7 +436,7 @@ for a in A/1 B/1 C/1; do
 done
 [ -n "$hbad" ] || ok "beside the bundle: features.txt, prompt-input.txt and the twin's config.toml, the same bytes as the run's"
 { grep -q '^secret-scan pass tree' <<<"$out" && jq -e --arg b "$(sha256sum "$B/bundle.json" | cut -d' ' -f1)" '.bundle_sha256 == $b and .check == "pass"
-    and (.scan | startswith("secret-scan pass")) and .pin == "0.177.4" and .stopped == null and (.arms | keys) == ["A", "B", "C"]
+    and (.scan | startswith("secret-scan pass")) and .pin == "0.178.0" and .stopped == null and (.arms | keys) == ["A", "B", "C"]
     and .arms.A.descriptions_shown == "no" and (.date | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))' "$OUT/record.json" >/dev/null; } \
   && ok "the result is scanned and the digest record holds the date, the pin, the arms and the sha256 of bundle.json" || no "record: $(cat "$OUT/record.json" 2>&1)"
 # the random parts the scan of the result could flag (tests/test_codex_qualify_names.py scans many of them): the log writes qargi's plan token
@@ -457,7 +457,7 @@ shm=$(jq -r 'select(.kind == "roots") | .shm' "$WORK/journal.jsonl")
   && ok "three member sessions, each read-only; never codex update; neither key in any argv" || no "calls: $(calls) sessions: $(sessions "$OUT")"
 { jq -e --arg h "$(sha256sum "$PY" | cut -d' ' -f1)" --arg s "$(sha256sum "$STUB/codex" | cut -d' ' -f1)" \
     '.client.executable_sha256 == $h and .client.script_sha256 == $s and (.client | has("sha256") | not)' "$OUT/record.json" \
-  && grep -q "^  client: $PY $STUB/codex (codex-cli 0.177.4), executable sha256 " <<<"$out"; } >/dev/null \
+  && grep -q "^  client: $PY $STUB/codex (codex-cli 0.178.0), executable sha256 " <<<"$out"; } >/dev/null \
   && ok "the record holds the native program's sha256 as executable_sha256 (and the script's), the plan names both" \
   || no "record client: $(jq -c .client "$OUT/record.json" 2>&1) $(grep '^  client:' <<<"$out")"
 pbad=''

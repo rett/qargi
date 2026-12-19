@@ -2641,10 +2641,10 @@ class Command(Base):
         self.assertNotIn("codex-version", self.lines(out))
         exe = os.path.join(self.fakes, "codex")
         script(exe, '#!/bin/sh\n[ "$*" = "--version" ] || exit 2\necho "codex-cli $VERSION_STUB"\n')
-        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.177.4")
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.178.0")
         self.assertEqual(rc, 0, err)
         self.assertNotIn("codex-version", self.lines(out))
-        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.178.0 (fixture)")
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.177.4 (fixture)")
         self.assertEqual(rc, 0, err)
         status, line = self.lines(out)["codex-version"]
         self.assertIn(os.path.realpath(exe), line)

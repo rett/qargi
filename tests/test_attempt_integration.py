@@ -1592,9 +1592,12 @@ class Cleanup(Integration):
                     (source / ('.clean.tmp.' + identity) / 'keep').write_text('foreign tomb in replacement RUN')
                     preserved = self.bytes_tree(source)
                     # A row at the symlink target must not be marked cleaned by resolution.
+                    decoy_tmp = decoy / 'tmp'
+                    decoy_tmp.mkdir(exist_ok=True)  # Already present through the symlink.
+                    row = {'run': str(decoy), 'tmpdir': str(decoy_tmp), 'sentinel': 'unchanged'}
                     registry = self.state / 'local-runs.jsonl'
                     with registry.open('a') as stream:
-                        stream.write(json.dumps({'run': str(decoy), 'sentinel': 'unchanged'}) + '\n')
+                        stream.write(json.dumps(row) + '\n')
                     decoy_row = registry.read_text().splitlines()[-1]
                     out = self.cmd('local', 'clean', self.run, '--discard')
                     self.assertIn('replacement preserved', out)
