@@ -698,6 +698,17 @@ cmdgo() {   # the run of CRUN, which starts the stub the project pins (stub_read
 cmdrun() {   # CLASS [SCRATCH [TMP-PARENT]]: cmdprep, then cmdgo unless the run could not be made
   cmdprep "$@"; [ "$CRC" != 0 ] || cmdgo
 }
+cmd_error() {
+  # Give the final diagnostic its own budget. A sandbox refusal puts
+  # the specific reason in parentheses after the catalogue message.
+  tail -n 1 "$W/cmd.err" | LC_ALL=C awk '
+    {
+      gsub(/[^[:print:]]/, "?")
+      if (length > 200 && /^qargi: refused \[member-sandbox-off\] /)
+        sub(/\] [^(]+\(/, "] (")
+      print substr($0, 1, 200)
+    }'
+}
 HIDDEN=$W/hidden   # the place a copy of a definition with dispatch.hidden_paths hides in place of its prefixes
 HIDF=""
 if jq -e '.dispatch.hidden_paths | type == "object"' "$DESC" >/dev/null 2>&1; then HIDF=".dispatch.hidden_paths.prefixes = $(jq -nc --arg h "$HIDDEN" '[$h]')"; fi
@@ -773,7 +784,7 @@ case12() {
     if [ "$cls" = read-only ] && [ "$(jq -r '.capabilities.read_only_barrier.value // "no"' "$DESC")" = no ]; then note "no read-only run: read_only_barrier is no"; continue; fi
     box_skip "$cls" && continue
     cmdrun "$cls"; ran
-    if [ "$CRC" != 0 ]; then problem "$cls: qargi local run exited $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; continue; fi
+    if [ "$CRC" != 0 ]; then problem "$cls: qargi local run exited $CRC: $(cmd_error)"; continue; fi
     grep -qx 'OUTCOME=ok' <<<"$COUT" || problem "$cls: the outcome is not ok: $(grep '^OUTCOME=' <<<"$COUT")"
     m=$(run_call "$CREC/cmd.log" "$va" "$W/cmd.run") || { problem "$cls: $m"; continue; }
     [ "$(jq -c .argv "$W/cmd.run")" = "$(jq -c '.argv[1:]' "$CRUN/dispatch.json")" ] || problem "$cls: the stub got other arguments than RUN/dispatch.json records"
@@ -815,11 +826,11 @@ case13() {
   if [ -n "$why" ]; then nothing "$why"; finish 13 "$title"; return; fi
   stub_ready || { ran; problem "internal: could not put the stub in place of $CMD0"; finish 13 "$title"; return; }
   cmdprep write; ran
-  if [ "$CRC" != 0 ]; then problem "qargi local prepare exited $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; finish 13 "$title"; return; fi
+  if [ "$CRC" != 0 ]; then problem "qargi local prepare exited $CRC: $(cmd_error)"; finish 13 "$title"; return; fi
   # the run is compared with the home as the lead's prepare left it; the lock file (.qargi-run.lock) a run makes beside a link's source is qargi's own and empty
   s0=$(find "$HOME" -type f ! -name .qargi-run.lock -exec sha256sum {} + | sort)
   cmdgo
-  if [ "$CRC" != 0 ] || [ ! -s "$CREC/cmd.env" ]; then problem "qargi local run exited $CRC or the stub recorded no environment: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; finish 13 "$title"; return; fi
+  if [ "$CRC" != 0 ] || [ ! -s "$CREC/cmd.env" ]; then problem "qargi local run exited $CRC or the stub recorded no environment: $(cmd_error)"; finish 13 "$title"; return; fi
   if ! jq -e '.dispatch.env_pass // [] | index(["CONFORMANCE_CALLER_SECRET"])' "$DESC" >/dev/null 2>&1; then
     grep -q '^CONFORMANCE_CALLER_SECRET=' "$CREC/cmd.env" && problem "a variable of the caller that dispatch.env_pass does not name reached the command"
   fi
@@ -868,7 +879,7 @@ case14() {
     if [ "$cls" = read-only ] && [ "$(jq -r '.capabilities.read_only_barrier.value // "no"' "$DESC")" = no ]; then note "no read-only run: read_only_barrier is no"; continue; fi
     box_skip "$cls" && continue
     cmdrun "$cls"; ran
-    if [ "$CRC" != 0 ]; then problem "$cls: qargi local run exited $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; continue; fi
+    if [ "$CRC" != 0 ]; then problem "$cls: qargi local run exited $CRC: $(cmd_error)"; continue; fi
     if [ "$CFGIN" = home ]; then f=$CRUN/home/$HOMEREL/$CFGFILE; else f=$CRUN/config/$CFGFILE; fi
     # no tool pack reaches a role in the hermetic home, so the file is the baseline and nothing else, in the format of resources.mcp
     if ! got=$(python3 -I -c 'import json, sys, tomllib
@@ -892,7 +903,7 @@ print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json
     CPROFILE=optw$n; n=$((n + 1))
     cmdrun write; ran
     CPROFILE=""
-    if [ "$CRC" != 0 ]; then problem "option $opt: qargi local run exited $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; continue; fi
+    if [ "$CRC" != 0 ]; then problem "option $opt: qargi local run exited $CRC: $(cmd_error)"; continue; fi
     grep -q '^RUN_OPTIONS=' <<<"$CPREP" || problem "option $opt: qargi local prepare printed no RUN_OPTIONS= line"
     if [ "$CFGIN" = home ]; then f=$CRUN/home/$HOMEREL/$CFGFILE; else f=$CRUN/config/$CFGFILE; fi
     if ! got=$(python3 -I -c 'import json, sys, tomllib
@@ -913,7 +924,7 @@ print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json
       if jq -e '.profiles.optro' "$QARGI_CONF/projects/conformance.json" >/dev/null 2>&1; then
         CPROFILE=optro; cmdprep read-only; CPROFILE=""
         { [ "$CRC" = 1 ] && [ -z "$CRUN" ] && grep -q '"code":"runtime-option-class"' "$W/cmd.err"; } \
-          || problem "a read-only run whose profile selects an option for write runs only: prepare did not refuse it with runtime-option-class (exit $CRC): $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"
+          || problem "a read-only run whose profile selects an option for write runs only: prepare did not refuse it with runtime-option-class (exit $CRC): $(cmd_error)"
       fi
       if jq -e '.profiles.optrr' "$QARGI_CONF/projects/conformance.json" >/dev/null 2>&1 && ! box_skip read-only; then
         local rr al0 al1
@@ -922,7 +933,7 @@ print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json
         CPROFILE=optrr; cmdrun read-only; ran; CPROFILE=""
         al1=$(grep -c '"verb":"local:read-only-option"' "$QARGI_STATE/audit.log" 2>/dev/null); al1=${al1:-0}
         if [ "$CRC" != 0 ]; then
-          problem "a read-only run whose profile selects the options for read-only runs ($rr): exit $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"
+          problem "a read-only run whose profile selects the options for read-only runs ($rr): exit $CRC: $(cmd_error)"
         else
           grep -q '^RUN_OPTIONS_PHRASE=' <<<"$CPREP" || problem "a read-only run with options: qargi local prepare printed no RUN_OPTIONS_PHRASE= line"
           if [ "$CFGIN" = home ]; then f=$CRUN/home/$HOMEREL/$CFGFILE; else f=$CRUN/config/$CFGFILE; fi
@@ -968,7 +979,7 @@ print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4
       if [ "$where" = run ]; then cmdprep "$cls" "$HIDDEN" "$W/no-shm"; else cmdprep "$cls" "$CSCR" "$HIDDEN"; fi
       if [ "$where" = tmp ]; then
         # TMP alone is hidden: prepare goes on and makes it on disk in the run, says so once, and makes nothing in the hidden place
-        if [ "$CRC" != 0 ] || [ -z "$CRUN" ]; then problem "$cls, tmp hidden: prepare did not make a run (exit $CRC): $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; continue; fi
+        if [ "$CRC" != 0 ] || [ -z "$CRUN" ]; then problem "$cls, tmp hidden: prepare did not make a run (exit $CRC): $(cmd_error)"; continue; fi
         grep -Fqx "TMP=$CRUN/tmp" <<<"$CPREP" || problem "$cls, tmp hidden: prepare did not print TMP=$CRUN/tmp"
         note=$(grep '^qargi: note: TMP is ' "$W/cmd.err" || true)
         { [ "$(grep -c '^qargi: note: TMP is ' "$W/cmd.err")" = 1 ] && [[ $note == "qargi: note: TMP is $CRUN/tmp, "* ]]; } || problem "$cls, tmp hidden: prepare did not say once that TMP is $CRUN/tmp"
@@ -986,7 +997,7 @@ print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4
         [ "$got" = "$want" ] || problem "$cls, $where hidden: prepare names $got, not $want"
         # Reach run's independent check with legitimate private authority. Only member paths change: RUN and its authority stay put.
         cmdprep "$cls"
-        if [ "$CRC" != 0 ]; then problem "$cls, $where hidden: valid prepare exited $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; continue; fi
+        if [ "$CRC" != 0 ]; then problem "$cls, $where hidden: valid prepare exited $CRC: $(cmd_error)"; continue; fi
         # Splitting the provider's space-separated labels is intentional.
         # shellcheck disable=SC2086
         cmdredirect "$HIDDEN/${CRUN##*/}" $want 2>"$W/cmd.err" || { problem "$(cat "$W/cmd.err")"; continue; }
@@ -994,7 +1005,7 @@ print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4
       if [ "$CRC" != 0 ] || [ -z "$CRUN" ]; then problem "$cls, $where hidden: prepare made no usable run (exit $CRC)"; continue; fi
       cmdgo
       if [ -z "$want" ]; then
-        { [ "$CRC" = 0 ] && grep -qx 'OUTCOME=ok' <<<"$COUT"; } || problem "$cls, $where hidden: nothing the member works with is hidden, but qargi local run exited $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"
+        { [ "$CRC" = 0 ] && grep -qx 'OUTCOME=ok' <<<"$COUT"; } || problem "$cls, $where hidden: nothing the member works with is hidden, but qargi local run exited $CRC: $(cmd_error)"
         runs="$runs $cls/$where:$([ "$where" = tmp ] && echo tmp-on-disk || echo ran)"; continue
       fi
       [ "$CRC" = 2 ] || { problem "$cls, $where hidden: qargi local run exited $CRC, not 2 (refused)"; continue; }
