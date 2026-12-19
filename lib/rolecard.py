@@ -4,6 +4,7 @@
   rolecard.py card ROLE [--project P] [--run RUN] [--json]
   rolecard.py run-card ROLE RUN [RUNTIME [PROJECT]]
   rolecard.py sandbox PROJECT RUNTIME CLASS   (internal dispatch check for local prepare and agent for)
+  rolecard.py check-envelope RUN              (internal check before local prepare creates RUN)
 
 prints the card of ROLE, read-only (nothing is written, nothing is asked of a remote). A card is generated, not written by hand: from the role's
 class (lib/role.py), the verbs that take a plan (lib/commands.py), the status of the codes of the catalogue of refusals (lib/refusals.json) and,
@@ -372,6 +373,18 @@ def role_class(role):
     return "read-only" if R.role_class(role) == "read-only" else "write"
 
 
+def envelope(run):
+    """Validate the projected path at prepare and the actual path at card rendering."""
+    import guard
+    tool = guard.box_tool()
+    for path, label, fix in ((tool, "tool", "install qargi in a plain directory"),
+                             (run, "run", "choose a plain --scratch directory")):
+        if not guard.PLAIN_PATH.fullmatch(path):
+            raise Exit(2, "qargi: the member envelope requires a plain absolute %s path "
+                       "(ASCII letters, digits, /, dot, underscore and hyphen). Please %s.\n" % (label, fix))
+    return guard.box_line(tool, run)
+
+
 def card(role, project=None, run=None, root=None, state=None, runtime=None):
     """{role, class, card, words, chars, project, run, members_stale}: the card of a role. runtime: the local runtime a member's run is prepared for
     (run-card), whose definition, composed for project, chooses the read-only card (member_kind()); None for the card of the class alone."""
@@ -384,10 +397,8 @@ def card(role, project=None, run=None, root=None, state=None, runtime=None):
         p = paths_of(run)
         text = member_text(member_kind(cls, doc), p)
         if run and (doc.get("dispatch") or {}).get("mode") == "in-session":
-            import paths
-            tool = paths.installed_tool_root() or paths.tool_root()
             text += ("\nUse this envelope for every shell command because bare commands are refused."
-                     "\nBOX: %s/bin/qargi __box %s <<'QARGI_BOX'\nCOMMAND\nQARGI_BOX" % (tool, p["run"]))
+                     "\nBOX: %s\nCOMMAND\nQARGI_BOX" % envelope(p["run"]))
     return {"role": role, "class": cls, "card": text, "words": words(text), "chars": len(text), "project": project, "run": os.path.abspath(run) if run else None,
             "members_stale": {"as_of": stale[0], "members": stale[1]} if stale else None}
 
@@ -407,6 +418,9 @@ def run_card(args):
 
 def main(argv):
     args = list(argv)
+    if len(args) == 2 and args[0] == "check-envelope":
+        envelope(args[1])
+        return 0
     if len(args) == 4 and args[0] == "sandbox":
         level = dispatch_sandbox(*args[1:])
         if not level:

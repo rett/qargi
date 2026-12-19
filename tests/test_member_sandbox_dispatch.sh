@@ -67,6 +67,24 @@ test "$(wc -l < "$QARGI_STATE/local-runs.jsonl")" = 1
 ok "only writes use the recorded exception and report who accepted it and when"
 
 export QARGI_BWRAP=$T/pass/bwrap
+mkdir "$T/not plain"
+ln -s "$T/not plain" "$T/alias"
+for scratch in "$T/not plain" "$T/alias"; do
+  rc=0
+  prepare badpath build --scratch "$scratch" > "$T/o" 2> "$T/e" || rc=$?
+  test "$rc" = 2
+  grep -Fq 'plain absolute run path' "$T/e"
+  test -z "$(ls -A "$scratch")"
+done
+jq -n --arg root "$T/not plain" '{tool_root:$root}' > "$QARGI_CONF/install.json"
+rc=0
+prepare badtool build > "$T/o" 2> "$T/e" || rc=$?
+rm "$QARGI_CONF/install.json"
+test "$rc" = 2
+grep -Fq 'plain absolute tool path' "$T/e"
+test "$(wc -l < "$QARGI_STATE/local-runs.jsonl")" = 1
+test "$(ls -A "$T/runs" | wc -l)" = 1
+ok "unusable envelope paths stop before a probe or run creation"
 prepare boxed build --profile build > "$T/o"
 grep -Fxq SANDBOX=strong "$T/o"
 # One per-call probe exercises the namespace helper and then the member view.

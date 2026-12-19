@@ -1617,6 +1617,9 @@ case $verb in
     # Reuse the whole answer, including the probe, before making any run directories.
     if [ -n "$R" ]; then
       CMODE=$(python3 -I "$(dirname "$0")/prepared_request.py" mode "$R" </dev/null) || exit 2
+      if [ "$CMODE" = in-session ]; then
+        python3 -I "$(dirname "$0")/rolecard.py" check-envelope "$SCR/qargi.XXXXXX" </dev/null || exit $?
+      fi
     fi
     if [ -z "$PRES" ] && [ "$CMODE" != command ] && { [ -n "$SELECTOR" ] || [ -n "$OVERRIDE" ]; }; then
       pargs0=(for "$ROLE" --json)

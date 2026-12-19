@@ -53,6 +53,8 @@ Both the per-call and process sandboxes hide every other run's registered TMP un
 
 A hook can run in the lead's directory without a run marker. In that case the guard uses the run named in the envelope or identified by the file path or registered TMP. Project and role alone cannot distinguish tasks that share both.
 
+For in-session runs, the absolute tool and run paths must contain only ASCII letters, digits, slashes, dots, underscores and hyphens. `qargi local prepare` checks the tool root and resolved `--scratch` path before creating the run. Command runtimes do not use this envelope.
+
 Copy the opening line from CARD **without** the label `BOX: `. Keep the absolute tool and run paths exactly as printed. Replace `COMMAND` with the whole script. For example, a call to inspect a run could look like this with the paths from its card.
 
 ```sh

@@ -9575,8 +9575,8 @@ def mcp_refusal(call):
 
 _RUNTIME = [DEFAULT_RUNTIME]                                  # the runtime of this hook (main sets it for --provider NAME): the key of the owner's acceptance
 BOX_TAG = r"QARGI_BOX[A-Za-z0-9_]{0,32}"
-PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+\Z")              # a path the shell reads as one word, unquoted
 BOX_RUN = r"(/[A-Za-z0-9._/-]+)"
+PLAIN_PATH = re.compile(BOX_RUN + r"\Z")                    # a path the shell reads as one word, unquoted
 Need = collections.namedtuple("Need", "required project run row")   # run: the run the call is made in (the member mark or the cwd), row: its registry line
 
 
