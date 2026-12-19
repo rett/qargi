@@ -47,6 +47,8 @@ Only in-session runs can use the envelope. `qargi local prepare` records `in_ses
 
 When `QARGI_MEMBER_RUN` is set, the envelope must name that run. The guard checks the hook runtime for shell and host file calls. For a host file call it follows links and checks every registered TMP containing the target, even inside the caller's clone or TMP. Searches also check registered runs and TMPs beneath the search root. A command run's files are off limits to in-session members, including accepted writers.
 
+An external TMP can survive a missing RUN during [cleanup recovery](verification-lifecycle.md). The guard uses the last registry entry for each resolved RUN. Until that entry records `cleaned`, a command run's TMP stays off limits even if the run is closed or its directory is gone. A missing RUN can never grant access through its TMP. After cleanup the old TMP registration no longer restricts reuse of the path.
+
 A hook can run in the lead's directory without a run marker. In that case the guard uses the run named in the envelope or identified by the file path or registered TMP. Project and role alone cannot distinguish tasks that share both.
 
 Copy the opening line from CARD **without** the label `BOX: `. Keep the absolute tool and run paths exactly as printed. Replace `COMMAND` with the whole script. For example, a call to inspect a run could look like this with the paths from its card.

@@ -11917,6 +11917,55 @@ class SandboxPaths(HookCase):
                 self.refused(searches, "[member-box-run]")
                 self.allowed([("Glob", {"path": root, "pattern": "command-sibling/**"})], QARGI_MEMBER_RUN=w.runs["build"])
 
+    def test_command_tmp_survives_missing_run_until_cleaned(self):
+        self.visible_scratch_parent()
+        w = self.w
+        gone = w.runs["beta"]
+        shutil.rmtree(gone)
+        os.symlink(os.path.dirname(gone), w.t + "/runs-alias")
+        for root in (w.t + "/external", self.clone, w.tmps["build"]):
+            tmp = root + "/command"
+            put_text(tmp + "/file", "fixture")
+            os.symlink(tmp, root + "/link")
+            # Closing a run leaves its external TMP for cleanup.
+            fields = dict(requestless=True, run=gone, tmpdir=tmp, command_request=1)
+            if root == self.clone:
+                fields["closed"] = "2026-12-16T12:00:00Z"
+            w.register_build(**fields)
+            cases = [("Read", {"file_path": tmp + "/file"}), ("Read", {"file_path": root + "/link/file"}),
+                     ("Write", {"file_path": tmp + "/new"}), ("Grep", {"path": tmp, "pattern": "fixture"}),
+                     ("Grep", {"path": root, "pattern": "fixture"}), ("Glob", {"pattern": root + "/**"})]
+            for accept in (None, {"claude-code": ACCEPTED}):
+                w.answers(accept=accept)
+                for env in ({}, {"QARGI_MEMBER_RUN": w.runs["build"]}):
+                    with self.subTest(root=root, accepted=bool(accept), marked=bool(env)):
+                        self.refused(cases, "[member-box-run]", **env)
+            # The latest row for the same resolved run releases the reused path.
+            w.register_build(**dict(fields, run=w.t + "/runs-alias/qargi.beta", cleaned="2026-12-17T12:00:00Z"))
+            self.allowed(cases)
+            w.answers()
+            self.allowed([("Read", {"file_path": tmp + "/file"}), ("Grep", {"path": root, "pattern": "fixture"})],
+                         QARGI_MEMBER_RUN=w.runs["build"])
+
+    def test_missing_in_session_run_cannot_supply_a_box_from_its_tmp(self):
+        w = self.w
+        shutil.rmtree(w.runs["build"])
+        tmp = w.tmps["build"]
+        self.refused([("Read", {"file_path": tmp + "/file"}), ("Write", {"file_path": tmp + "/new"}),
+                      ("Glob", {"pattern": tmp + "/**"})], "lies in no run of the lead's registry")
+
+    def test_only_the_latest_registered_tmp_counts(self):
+        w = self.w
+        old = self.clone + "/old"
+        put_text(old + "/file", "fixture")
+        w.register_build(run=w.runs["beta"], tmpdir=old, command_request=1)
+        w.register_build(run=w.runs["beta"], tmpdir=w.tmps["beta"], command_request=1)
+        self.allowed([("Read", {"file_path": old + "/file"}), ("Glob", {"pattern": self.clone + "/**"})])
+        self.refused([("Read", {"file_path": w.tmps["beta"] + "/file"})], "[member-box-run]")
+        # Even a run-like replacement at the old RUN cannot reserve a cleaned TMP.
+        w.register_build(run=w.runs["beta"], tmpdir=old, command_request=1, cleaned="2026-12-17T12:00:00Z")
+        self.allowed([("Read", {"file_path": old + "/file"}), ("Glob", {"pattern": self.clone + "/**"})])
+
     def test_search_above_a_registered_run_with_separate_tmp(self):
         w = self.w
         parent = os.path.dirname(w.runs["beta"])

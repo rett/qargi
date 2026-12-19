@@ -9737,7 +9737,7 @@ def enveloped(call, need):
 
 def file_refusal(call, need):
     """The refusal of a file tool's call under the sandbox, or None: the path, resolved as the rules resolve it, must be one the box of the member's run shows
-    (written: one it binds writable). The run is the one the call is made in, else the run the path lies in or whose TMP it is (tmp_run)."""
+    (written: one it binds writable). The run is the one the call is made in, else the run the path lies in or whose TMP it is."""
     if call.path:
         full = resolve(call.cwd, call.path)
     elif call.kind == "search":
@@ -9749,21 +9749,31 @@ def file_refusal(call, need):
                                             "to an agent." % (call.name, need.project))
     write = call.kind == "write"
     enclosing = run_dir(full if os.path.isdir(full) else os.path.dirname(full))
-    # A TMP can lie inside another run or TMP. Keep the caller's view, but
-    # check every target's runtime even when visibility checks are waived.
     run = need.run or enclosing
-    targets = {enclosing: None} if enclosing else {}
+    # Keep only matches of the latest row per resolved run. A later row
+    # can move or release a TMP, so it must also retire an earlier match.
+    search = call.kind == "search"
+    targets = {path: (None, False) for path in (run, enclosing) if path}
     for path, row in registry_rows():
+        if path == run or path == enclosing:
+            targets[path] = (row, False)  # check these runs even if closed or cleaned
+            continue
+        if row.get("cleaned"):
+            targets.pop(path, None)
+            continue
         tmp = registered_tmp(row)
-        contains = tmp and inside(full, tmp)
-        # Descendants can deny a search but cannot supply its caller. Keep
-        # the last record for each match without rescanning per descendant.
-        below = call.kind == "search" and (inside(path, full) or (tmp and inside(tmp, full)))
-        if contains and not run and is_run(path):
-            run = path
-        if path in targets or ((contains or below or inside(full, path)) and run_like(path)):
-            targets[path] = row
-    for target, row in targets.items():
+        contains = tmp is not None and inside(full, tmp)
+        touches_run = inside(full, path) or (search and inside(path, full))
+        if contains or (search and tmp and inside(tmp, full)) or (touches_run and run_like(path)):
+            targets[path] = (row, contains)
+        else:
+            targets.pop(path, None)
+    # An external TMP can survive RUN until cleanup. It can deny access
+    # even inside another run's view or for an accepted writer. Only a live
+    # run containing the target (never a search descendant) can supply a box.
+    for target, (row, contains) in targets.items():
+        if contains and not run and is_run(target):
+            run = target
         if need.required and target == run:
             continue  # box_run_refusal checks this run below
         if (need.project or row) and wrong_runtime(row or {}):
@@ -9774,13 +9784,13 @@ def file_refusal(call, need):
     if not run:
         return with_code("member-box-path", "qargi guard: %s lies in no run of the lead's registry and this call is made in none, and %s; name a path in the clone, "
                                             "OUT or TMP of your run, or read it with a shell command in the envelope." % (call.path or full, held))
-    row = registered_run(run) or {}
+    row = targets[run][0] or {}
     why = box_run_refusal(run, row, need)
     if why:
         return with_code("member-box-run", "qargi guard: %s, and %s." % (why, held))
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import member_sandbox
-    if not member_sandbox.visible(full, row, write=write, search=call.kind == "search"):
+    if not member_sandbox.visible(full, row, write=write, search=search):
         return with_code("member-box-path", "qargi guard: the box of the run %s does not %s %s (resolved: %s), and %s; %s the clone, OUT or TMP of your run."
                          % (run, "let a member write" if write else "show", call.path or full, full, held, "write in" if write else "read"))
     return None
