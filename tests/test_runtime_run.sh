@@ -2,8 +2,8 @@
 # A run on one of several runtimes (the third task of the runtime-per-profile design): `qargi local prepare` resolves the runtime of a run (the task's
 # --runtime, the runtime a profile names, the project's own) before anything else, asks the read-only barrier of THAT runtime, binds the run to it, and
 # records it in the lead's registry; `qargi local run` starts the run on the runtime it was prepared for or refuses (runtime-drift); `local list` and
-# `review check` show it; verify, review, apply, close and clean never ask for a runtime. A project without extra runtimes (models.extra_runtimes.local
-# empty) sees nothing new: its prepare output, registry line and run list are the ones recorded in tests/fixtures/runtime-no-extras before the change.
+# `review check` show it; verify, review, apply, close and clean never ask for a runtime. Even without extra runtimes, prepare binds each
+# in-session run to its selected runtime in the registry's in_session_runtime field. Command runs omit that field.
 # Hermetic and offline: a copy of the tool holds the fake command runtimes (tests/fakeprov.sh), the scratch directories are under the test's own
 # directory (TMPDIR on disk: the shipped codex definition hides /dev, so a test under /dev/shm would refuse its own runs).
 # Run: tests/test_runtime_run.sh
@@ -35,8 +35,8 @@ jq --arg h "$HID" '.dispatch.hidden_paths.prefixes = [$h]' "$SRC/lib/providers/c
 ok() { echo "ok $1"; }
 no() { echo "FAIL $1"; fail=1; }
 
-# --- a project without extras: what prepare printed, what the registry recorded and what the list showed are on record (tests/fixtures/
-# runtime-no-extras, recorded from the head before the change). Paths, run names, times and commit ids are masked; everything else must not move.
+# --- For projects without extras, compare prepare output, registry records and the run list exactly with tests/fixtures/runtime-no-extras
+# after masking paths, run names, times and commit ids.
 mkrepo() { # DIR: a repository with develop and master at one commit
   git init -q -b master "$1" && $LC -C "$1" commit -q --allow-empty -m one && git -C "$1" branch develop
 }
