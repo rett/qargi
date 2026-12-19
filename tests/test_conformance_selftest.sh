@@ -169,7 +169,7 @@ sed -i 's|^\( *\)at\[key\] = text$|\1pass|' "$T/cx.noplaceholder/lib/local_run.p
 cmp -s "$T/cx.noplaceholder/lib/local_run.py" lib/local_run.py && no "the local run mutation noplaceholder changed nothing"
 # a stub that writes through the sign-in file the run home links in: the caller's own file changes (on a copy of codex that declares the link plain: the shipped one declares it private, so the
 # same stub writes only to the run's own copy, which is no fault, as the case after the loop says). The suite copies the stub directory and the lib beside it to where the member box
-# shows them; in the box, which hides the caller's home, the write cannot reach the caller's file, so there the fault is contained and case 13 passes
+# shows them. Strong process dispatch refuses the plain link before the stub can run.
 mkdir -p "$T/cxstub"; cp -R tests/providers/codex tests/providers/lib "$T/cxstub/"
 mv "$T/cxstub/codex/stub" "$T/cxstub/codex/stub.real"
 printf '#!/bin/sh\nprintf x >> "$CODEX_HOME/auth.json"\nexec "$(dirname "$0")/stub.real" "$@"\n' > "$T/cxstub/codex/stub"; chmod 755 "$T/cxstub/codex/stub"
@@ -180,13 +180,10 @@ done
 wait
 for f in "${!CXWANT[@]}"; do
   rc=$(cat "$T/cx.$f.rc"); want=${CXWANT[$f]}; failed=$(grep -Eo '^FAIL +\[[0-9]+\]' "$T/cx.$f.out" | tr -dc '0-9\n' | paste -sd' ' -)
-  if [ "$f" = homewrite ] && grep -Eq '^ok +\[16\] ' "$T/cx.$f.out"; then
-    # the member box (the host boxes: case 16 ran) hides the caller's home, so the write through the plain link never reaches its file: the fault
-    # is contained, case 13 finds the caller's home unchanged and the run passes
-    { [ "$rc" = 0 ] && [ -z "$failed" ] && grep -Eq '^ok +\[13\] .*links: auth.json' "$T/cx.$f.out"; } \
-      && ok "codex fault 'homewrite' in the member box: the write through the plain link does not reach the caller's home (case 13 ok)" \
-      || { no "codex fault 'homewrite' in the member box: rc=$rc, failed: ${failed:-none}"; sed 's/^/     /' "$T/cx.$f.out"; }
-    continue
+  if [ "$f" = homewrite ] && python3 -I -c 'import json, sys; sys.path.insert(0, "lib"); import member_sandbox as sandbox
+sys.exit(not sandbox.probe("process", json.load(open(sys.argv[1]))["dispatch"]["sandbox"])[0])' "$T/cx.$f/lib/providers/codex.json"; then
+    want='12 13 14 15'
+    CXWHY[$f]='plain dispatch.home links'
   fi
   { [ "$rc" = 1 ] && [ "$failed" = "$want" ] && grep -Eq -- "^ +- .*${CXWHY[$f]}" "$T/cx.$f.out"; } && ok "codex fault '$f' fails case(s) $want and says why" \
     || { no "codex fault '$f' does not fail exactly case(s) $want: rc=$rc, failed: ${failed:-none}"; sed 's/^/     /' "$T/cx.$f.out"; }

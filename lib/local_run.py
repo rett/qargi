@@ -3000,6 +3000,10 @@ def process_view(plan, row):
     sandbox hides, never its directory (the executable option of view() would expose the entire directory). A launcher the ladder followed and
     a PATH entry it passed over are never bound. The program must be native (lib/member-sandbox.json "native") and every file of the launch
     record the one that was resolved (launch_problem)."""
+    # The process cannot follow an absolute link into the masked host home.
+    # Refuse even a mixed plan before the first copy, refresh or lane lock.
+    if (plan.get("home") or {}).get("links"):
+        sandbox_off("plain dispatch.home links cannot reach the masked home in the process sandbox. Use a supported private copy")
     box = sandbox.view(row, "process", plan["sandbox"], env_pass=plan["env_pass"], home=plan["home"])
     exe = plan["exe"]
     files = (plan.get("launch") or {}).get("files") or [exe]

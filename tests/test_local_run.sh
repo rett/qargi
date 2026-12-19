@@ -304,6 +304,27 @@ sys.exit(not ok)'); then
     ok "killing the runner also stops a locked child in the pid namespace"
   else no "runner death: $(cat "$T/hold.log")"; fi
   wait "$SPAWNED_PID" 2>/dev/null || :
+  # A good real probe must never fall back to unboxed writes to follow a plain link.
+  mkdir -p "$HOME/.box-members"
+  python3 tests/dummy_signin.py > "$HOME/.box-members/auth.json"
+  mk plainbox "$(jq '.provider="plainbox" | .dispatch.home={env:"BOX_HOME",dir:".box",
+    link:[{from:"~/.box-members/auth.json",to:"auth.json"}]}' "$LIB/fakebox/definition.json")"
+  verify_controls plainbox
+  accept_writes plainbox
+  setprov plainbox; prep "$T/r" plainbox; task
+  out=$($DA local run "$RUN" 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -qF '[member-sandbox-off]' <<<"$out" && grep -qF 'private copy' <<<"$out" &&
+    [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && [ ! -e "$HOME/.box-members/.qargi-run.lock" ]; } \
+    && ok "real process box refuses a plain link before an attempt or sign-in lock" || no "plain link: rc=$rc $out"
+  mk copybox "$(jq --arg src "$HOME/.box-members/auth.json" --slurpfile cx lib/providers/codex.json '
+    .provider="copybox" | .dispatch.home.link[0].private=($cx[0].dispatch.home.link[0].private | del(.refresh)) |
+    .dispatch.argv[2]=("test ! -e " + ($src | @sh) + " && test ! -L \"$BOX_HOME/auth.json\" && grep -q qargi-no-refresh \"$BOX_HOME/auth.json\"")
+    ' "$LIB/plainbox/definition.json")"
+  verify_controls copybox
+  setprov copybox; prep "$T/r" copybox; task
+  out=$($DA local run "$RUN" 2>&1); rc=$?
+  { [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && grep -q dummy-refresh-token "$HOME/.box-members/auth.json"; } \
+    && ok "real process box sees the private copy and hides the source" || no "private copy: rc=$rc $out"
 else
   if [ "$require_sandbox" = 1 ]; then no "skip member sandbox: $why"; else echo "skip member sandbox: $why"; fi
 fi
@@ -977,7 +998,8 @@ jq 'del(.models.accept_no_barrier)' "$T/c/projects/rproj.json" > "$T/p.tmp" && m
 # copies in the library, attested: with the read-only group the barrier holds (partial, with its note); without it a read-only run is refused
 fi
 # (a fixture of the codex and report parts: it runs in every part)
-mk codexro "$(jq '.provider = "codexro" | del(.resources.contract_addenda)' "$CX")"
+mk codexro "$(jq --slurpfile cx lib/providers/codex.json '.provider = "codexro" | del(.resources.contract_addenda) |
+  .dispatch.home.link = $cx[0].dispatch.home.link' "$CX")"
 mk codexnoro "$(jq '.provider = "codexnoro" | del(.resources.contract_addenda) | .dispatch.argv |= map(select((type == "object" and .class == "read-only") | not))' "$CX")"
 verify_controls codexro; verify_ro codexnoro
 accept_writes codexro codexnoro   # their write runs go on unboxed, as codex's (the box is absent here)
@@ -1339,6 +1361,9 @@ out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(cat "$T/victim2")" = precious ] && [ ! -L "$CFG" ] && [ "$(tomljson "$CFG" | jq -cS .mcp_servers)" = "$want" ]; } \
   && ok "a link in place of the run's MCP file is replaced by the file, and what it pointed to is untouched" || no "mcp planted link: rc=$rc $out; victim=$(cat "$T/victim2")"
 # the read-only class: the declared reads only
+cp "$CX" "$T/plain.json"
+jq --slurpfile cx lib/providers/codex.json '.dispatch.home.link = $cx[0].dispatch.home.link' "$T/plain.json" > "$CX"
+python3 tests/dummy_signin.py > "$MEM/auth.json"
 jq '.models.accept_no_barrier = {local: {by: "owner", at: "2026-11-11", reason: "test"}}' "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
 prep "$T/r" mc2 review; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
@@ -1348,6 +1373,7 @@ out=$(PATH=$HOME/review:$PATH QARGI_BWRAP=$T/box/bwrap $DA local run "$RUN" 2>&1
 [ "$rc" = 0 ] && [ "$(tomljson "$RUN/home/.codex/config.toml" | jq -c '.mcp_servers.cx.enabled_tools')" = '["getStatus","platform.list_items"]' ] \
   && [ "$(settings "$RUN/home/.codex/config.toml")" = "$NOMCP" ] \
   && ok "and the file the read-only run gets holds just those, with the same settings as a write run" || no "mcp ro run: rc=$rc $out"
+mv "$T/plain.json" "$CX"
 # the role is the lead's registry's, never the run's own ability file
 prep "$T/r" mc3 review; task; echo build > "$RUN/ability"
 out=$($DA local run "$RUN" --dry-run 2>&1)
@@ -1582,6 +1608,7 @@ SH
 chmod 755 "$T/bin/codex"
 save_path=$PATH
 export PATH=$HOME/review:$PATH QARGI_BWRAP=$T/box/bwrap
+python3 tests/dummy_signin.py > "$MEM/auth.json"
 setprov codexro; prep "$T/r" pk1 review; task
 BSHA=$(git -C "$T/r" rev-parse main)
 out=$($DA local run "$RUN" --effort low 2>&1); rc=$?

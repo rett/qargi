@@ -88,7 +88,7 @@ VERIFIED='.capabilities.per_dispatch_model_override.verified_on = "2026-11-02"'
 export PATH=$TOOL/stubs:$PATH          # a runtime's command is found by name on PATH
 mkfake() { # NAME FILTER: a fake command runtime whose command is its stub by name, its sign-in a file of the test's home
   fake_command_runtime "$SRC" "$TOOL" "$1" ".dispatch.argv[0] = \"$1\" | $NOHIDE | ${2:-.}"
-  mkdir -p "$HOME/.$1-members"; echo '{}' > "$HOME/.$1-members/auth.json"
+  mkdir -p "$HOME/.$1-members"; python3 tests/dummy_signin.py > "$HOME/.$1-members/auth.json"
 }
 mkfake fakecx                           # partial barrier, the model override unverified (the shipped claims)
 mkfake fakever "$VERIFIED"              # the same, its model override verified
@@ -98,7 +98,7 @@ mkfake fakehid '.dispatch.hidden_paths.prefixes = ["'"$T"'/hid"]'
 mkfake fakedis
 mkfake fakechg
 mkfake fakeuse
-mkfake fakelate
+mkfake fakelate 'del(.dispatch.home.link[0].private)'
 mkdir -p "$T/hid"
 mkproj() { # NAME PROVIDER-JSON EXTRAS-JSON PROFILES-JSON [ACCEPT]: stored answers with a repository of their own (and the members of an in-session own runtime)
   local repo=$T/repo-$1
@@ -288,6 +288,9 @@ out=$(dispatch); rc=$?
 # --- the wait for the lock of a sign-in has no bound: a run that waited is checked again when it holds the lock. The test holds the lock of the members' sign-in, the
 # run queues behind it, the project stops enabling the runtime meanwhile, and the lock is let go: the run is refused as drift, no member is started
 mkproj lk "$CC" '["fakelate"]' null
+# Only this plain-link lane needs the unboxed write exception. The other launches keep the real sandbox.
+jq '.models.accept_no_sandbox.local.fakelate = {by:"fixture",at:"2026-12-15T00:00:00Z",reason:"plain-link lock wait"}' \
+  "$T/c/projects/lk.json" > "$T/lk.json" && mv "$T/lk.json" "$T/c/projects/lk.json"
 LKF=$HOME/.fakelate-members/.qargi-run.lock
 prep lk --slug l1 --runtime fakelate
 LKRUN=$RUN
@@ -297,7 +300,7 @@ rm -f "$T/lk-held" "$T/lk-go" "$T/lk.rc"
 spawn_bg bash -c 'flock 9; : > "$1/lk-held"; for _ in $(seq 300); do [ -e "$1/lk-go" ] && break; sleep 0.1; done' _ "$T" 9> "$LKF"
 LKHOLD=$SPAWNED_PID
 wait_until '[ -e "$T/lk-held" ]' 30 || no "the test could not take the lock of the sign-in"
-spawn_bg bash -c '"$1" local run "$2" > "$3" 2>&1; echo $? > "$4"' _ "$DA" "$LKRUN" "$T/lk.out" "$T/lk.rc"
+spawn_bg env QARGI_BWRAP="$T/absent" bash -c '"$1" local run "$2" > "$3" 2>&1; echo $? > "$4"' _ "$DA" "$LKRUN" "$T/lk.out" "$T/lk.rc"
 wait_until 'grep -q "waiting for it to end" "$T/lk.out"' 30 || no "the run did not queue behind the lock: $(cat "$T/lk.out")"
 jq '.models.extra_runtimes.local -= ["fakelate"]' "$T/c/projects/lk.json" > "$T/lk.json" && mv "$T/lk.json" "$T/c/projects/lk.json"
 : > "$T/lk-go"; wait "$LKHOLD"

@@ -235,6 +235,23 @@ class Policy(Scratch):
         self.assertFalse(M.visible(link, self.row))
         M.view(self.row, "per_call")
 
+    def test_plain_links_stop_strong_dispatch_before_credentials_or_attempt(self):
+        runner = M.local_run
+        run = self.row["run"]
+        home = dict(links=[("auth", "fixture")], copies=[("other", "fixture")])
+        plan = dict(project="p", sandbox=PROCESS, home=home, runtime="fixture", env={"TMPDIR": str(self.tmp)})
+        with (mock.patch.object(runner.A, "Store") as store, mock.patch.object(M, "probe", return_value=(True, "")),
+              mock.patch.object(runner, "check_signin_early") as signin, mock.patch.object(runner, "take_lock") as lock,
+              mock.patch.object(runner, "run_owned_lane") as attempt, mock.patch.object(runner.P, "sandbox_acceptance") as weak):
+            for role in ("write", "read-only"):
+                plan["class"] = role
+                store.return_value.authority.return_value = self.row | {"class": role}
+                with self.assertRaisesRegex(runner.Stop, "member-sandbox-off.*plain dispatch.home.*private copy") as error:
+                    runner.run_owned(plan, run, None, None)
+                self.assertEqual(error.exception.code, 1)
+            for step in (signin, lock, attempt, weak):
+                step.assert_not_called()
+
     def test_only_the_refresh_gets_its_one_source_file(self):
         source = str(put(self.home / ".codex-members/marker", "fixture"))
         box = M.view(self.row, "process", PRIVATE)
