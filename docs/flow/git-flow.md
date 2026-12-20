@@ -257,9 +257,36 @@ refusal changes nothing.
    Status and finish read checks by pull request number and confirm the identity before and after reading them.
    A fork, another repository or base, a different branch or commit, or multiple open matches cannot qualify.
    The finish token covers the repository, base, branch, full commit ID and pull request number. Apply checks them
-   again, as does a signed finish before sending or retrying its push. A cut records the target at approval and the
+   again with fresh check results after local work and before preparing or tagging. Signed finish does the
+   same before sending or retrying its push. These remote reads cannot prevent changes after the last
+   observation. A cut records the target at approval and the
    pull request identity at push. A changed identity requires a new approval. Once the push has reached origin,
-   recovery completes the local steps even if the pull request has closed.
+   recovery completes the local steps even if the pull request has closed. Recovery after a signed push
+   requires the recorded push address so another destination cannot stand in for origin. Before the push, a confirmed new
+   pull request at the prepared head, including one found after service returns, lets the owner give up the
+   stale signed preparation with a separate plan. Review both scopes, approve that plan and prepare again.
+   A failed lookup or ambiguous result cannot establish a replacement.
+
+   On GitHub.com, a green check list alone leaves CI unverified. The GitHub CLI needs read access to Actions
+   and repository contents. Qargi reads the latest pull request run of the release workflow for this head,
+   checks both repository IDs, the source branch and the pull request association, and matches the target
+   recorded when the event fired. The run must have completed successfully. Each required job must have
+   succeeded in that attempt and match a passing check by name and job link. Missing or conflicting evidence,
+   an incomplete page (over 100 runs for that head or 100 jobs in the attempt), and partial reruns without
+   every required job need a fresh complete run or the explicit override.
+
+   To opt in, one reviewed workflow under `.github/workflows/` records the event in its run name and declares
+   its required job names in one comment at the release commit. For example, a workflow with a job named
+   `build` can use the following lines.
+
+   ```yaml
+   # qargi-release-checks: ["build"]
+   run-name: ${{ github.event_name == 'pull_request' && format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}
+   ```
+
+   Qargi trusts the repository's workflow authors and GitHub's records. Review changes to the declaration,
+   event expressions and what the jobs execute. This repository declares all five shards and `result`
+   and schedules CI on pull request edits, including a change of base.
 
    A missing pull request, unreadable checks or no passing results require explicit `--ignore-checks` words to
    finish with an origin. For repositories outside GitHub.com, push the branch and manage the review on the

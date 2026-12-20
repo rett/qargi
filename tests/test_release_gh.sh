@@ -37,7 +37,7 @@ $REL verify 0.2.0 >/dev/null 2>&1 && rstart 0.2.0 --date 2026-01-02 >/dev/null 2
 t=$($REL push 0.2.0 | tok); out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && grep -q -- "pr create --base master --head release/0.2.0 --title relgh 0.2.0 " "$T/gh.log" && ok "the pull request is titled like the release: project and version" || no "push rc=$rc: $out $(cat "$T/gh.log")"
 t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 0 ] && grep -qx -- "-R github.com/acme/relgh pr checks 1 --json name,bucket" "$T/gh.log" && ok "finish asks for the checks by number in the configured repository" || no "finish rc=$rc: $out $(cat "$T/gh.log")"
+[ $rc = 0 ] && grep -qx -- "-R github.com/acme/relgh pr checks 1 --json name,bucket,link" "$T/gh.log" && ok "finish asks for the checks by number in the configured repository" || no "finish rc=$rc: $out $(cat "$T/gh.log")"
 
 # a gh that is not there is looked for as $QARGI_GH, not as gh on the path: the branch is pushed, the pull request is left to you
 $REL verify 0.3.0 >/dev/null 2>&1 && rstart 0.3.0 --allow-empty-notes >/dev/null 2>&1 || no "start 0.3.0"

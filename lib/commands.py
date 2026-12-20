@@ -1100,6 +1100,7 @@ COMMANDS = {
                                "WHY names the push address that lacks it, or says 'origin not checked' and why when an address cannot be asked, or 'no origin remote'. "
                                "With a branch and origin, status shows the pull request scope and reads checks by number (gh pr checks through QARGI_GH). "
                                "It confirms the same open pull request into master at the branch head before and after reading checks. "
+                               "All passed requires a successful GitHub Actions run for this pull request, target and commit with every declared job verified. "
                                "It shows each check as pass, fail, pending or skipped and warns if identity or checks cannot be confirmed. "
                                "With release.version_files set, a line says that every listed file contains VERSION on the branch, or warns of the ones that do not (bump these on the release branch). "
                                "A branch that shares no history with master (no merge base) gets a warning that release push joins it. "
@@ -1175,7 +1176,9 @@ COMMANDS = {
                                  "The plan names the merge destinations ('merge into: master ...', then the tag into develop or the open release) and whether it pushes ('push: yes, to origin/master, origin/develop and the tag', or 'push: no' when the repository has no origin). "
                                  "On GitHub.com the plan binds one open pull request by number, repository (repo.url), target master, release or hotfix branch and exact head commit. "
                                  "Apply confirms the same identity. A fork, another base, a stale head or multiple matches refuse even with --ignore-checks. "
-                                 "The plan lists the checks (gh pr checks by number) and refuses, without a token, while one fails or is pending, "
+                                 "The GitHub CLI needs Actions and contents read access. One workflow declares its required jobs in a # qargi-release-checks: JSON list and records the event in its run name (see docs/flow/git-flow.md). "
+                                 "Finish verifies the latest run for this head, its pull request number and base, and each required job link. It reads checks again at final confirmation, including signed retries. "
+                                 "The plan lists the checks (gh pr checks by number) and refuses, without a token, while one fails, is pending or lacks verified run evidence, "
                                  "unless --ignore-checks WORDS is given; the plan token covers the words. A missing gh, no pull request or no checks is a warning in the plan, and the apply then refuses "
                                  "(the checks are read again) unless --ignore-checks is given. Other forges also need these words. Without origin a passing local whole-suite run is required. "
                                  "A clean worktree that release fix made is removed with the branch. "
@@ -1211,7 +1214,7 @@ COMMANDS = {
                                  "the inputs of the preparation, the owner's trust, the remote's heads (they must be where the plan saw them) and that the tag is absent at the push address; then it "
                                  "pushes master, the second target and the tag in one atomic push, each by its exact old id. A push whose answer was lost (state push-attempted) is resolved by "
                                  "asking the remote before anything is pushed again: the new heads there complete the finish, the old ones push again, anything else refuses (push-uncertain). "
-                                 "When what the preparation was built from moved, the plan gives the preparation up: it deletes the pending refs and the tag ref it made, each by its id, and never a tag "
+                                 "When preparation inputs moved, including a confirmed replacement pull request before the signed push, a separate plan gives the preparation up: it deletes the pending refs and the tag ref it made, each by its id, and never a tag "
                                  "it did not make (a tag of that name that is not the signed one refuses, tag-foreign). Origin with more than one push address is refused (push-dest-multiple). "
                                  "With no origin the second part moves master and the second target here, under its own plan. With release.tag_sign false or unset, finish works as above in one step.")),
             "sign-tag": verb("Sign the release tag of a prepared finish with your own key, on your own terminal or on your signing machine", [("VERSION", "none")],

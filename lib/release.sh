@@ -1555,9 +1555,24 @@ pr_confirm_finish() {
   remote_tip "$BR"
   [ "$RSTATE" = found ] && [ "$RTIP" = "$h" ] && [ "$(sha_of "$BR")" = "$h" ] \
     || die "cannot confirm $BR at $h here and on origin: nothing was pushed"
-  pr_find "$h"
-  [ "$PR_STATE" != invalid ] && [ "$PR_SCOPE" = "$expected" ] \
+  pr_checks
+  [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$expected" ] \
     || die "the pull request identity changed during finish: nothing was pushed"
+  if [ "$PRC_STATE" != pass ]; then
+    [ -n "$IGNORE_CHECKS" ] || die "pull request checks are $PRC_STATE at final confirmation: nothing was pushed"
+    IGNORED=1
+    echo "checks $PRC_STATE at final confirmation, ignored on your word: $IGNORE_CHECKS"
+  fi
+}
+# GitHub Actions adapter. Keep the host explicit even with GH_HOST set.
+github_run_proven() {
+  local api="repos/${PR_REPO#github.com/}" runs selected run attempt path workflow jobs
+  runs=$(ghq api --hostname github.com "$api/actions/runs?event=pull_request&head_sha=$h&per_page=100" </dev/null 2>/dev/null) || return 1
+  selected=$(python3 -I "$PR_TOOL" github-run "$PR_REPO" "$PR_BASE" "$BR" "$h" "$PR_NUM" <<<"$runs") || return 1
+  read -r run attempt path <<<"$selected"
+  workflow=$(ghq api --hostname github.com "$api/contents/$path?ref=$h" </dev/null 2>/dev/null) || return 1
+  jobs=$(ghq api --hostname github.com "$api/actions/runs/$run/attempts/$attempt/jobs?per_page=100" </dev/null 2>/dev/null) || return 1
+  python3 -I "$PR_TOOL" github-jobs "$path" "$PR_REPO" "$h" "$run" "$attempt" <<<"$jobs" 3<<<"$workflow" 4<<<"$1" >/dev/null
 }
 # Never report checks if the identity changed during the read, even on status.
 pr_checks() {
@@ -1567,21 +1582,25 @@ pr_checks() {
   PRC_STATE=$PR_STATE PRC_WHY=$PR_WHY
   [ "$PR_STATE" = found ] || return 0
   before=$PR_SCOPE
-  out=$(ghq -R "$PR_REPO" pr checks "$PR_NUM" --json name,bucket </dev/null 2>&1) || rc=$?
-  pr_find "$h"
-  if [ "$before" != "$PR_SCOPE" ] || [ "$PR_STATE" != found ]; then
-    PRC_STATE=invalid PRC_WHY="pull request identity changed while reading checks"; return
-  fi
-  if ! result=$(python3 -I "$PR_TOOL" checks "$rc" <<<"$out"); then
+  out=$(ghq -R "$PR_REPO" pr checks "$PR_NUM" --json name,bucket,link </dev/null 2>&1) || rc=$?
+  if result=$(python3 -I "$PR_TOOL" checks "$rc" <<<"$out"); then
+    read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND <<<"$result"
+    if [[ $result == *$'\n'* ]]; then PRC_LINES=${result#*$'\n'}; fi
+    if [ "$PRC_STATE" = candidate ]; then
+      if github_run_proven "$out"; then PRC_STATE=pass
+      else PRC_STATE=unverified PRC_WHY="CI run or required jobs not verified for this pull request, target and head"; fi
+    fi
+  else
     case $out in
       *"no checks reported"*) PRC_STATE=nochecks;;
       *"auth login"*|*"not logged in"*|*"authentication"*) PRC_STATE=noauth;;
       *) PRC_STATE=unchecked PRC_WHY="no valid check results";;
     esac
-    return
   fi
-  read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND <<<"$result"
-  if [[ $result == *$'\n'* ]]; then PRC_LINES=${result#*$'\n'}; fi
+  pr_find "$h"
+  if [ "$before" != "$PR_SCOPE" ] || [ "$PR_STATE" != found ]; then
+    PRC_STATE=invalid PRC_LINES='' PRC_WHY="pull request identity changed while reading checks"
+  fi
 }
 pr_checks_print() {
   local l record
@@ -1595,6 +1614,7 @@ pr_checks_print() {
   echo "pull request scope: $PR_SCOPE"
   case $PRC_STATE in
     invalid) echo "warning: pull request identity refused for $BR ($PRC_WHY)";;
+    unverified) echo "warning: $PRC_WHY";;
     unsupported) echo "warning: no pull request adapter for this repository";;
     pass) echo "pull request checks of $BR: all passed${PRC_LINES:+ ($PRC_PASS passed)}";;
     failing) echo "pull request checks of $BR: $PRC_FAIL failing, $PRC_PEND pending, $PRC_PASS passed";;
@@ -2285,6 +2305,13 @@ ts_checks() {
     [ "$(g rev-parse -q --verify "refs/remotes/origin/$BR" 2>/dev/null || true)" = "$h" ] || TS_STALE+=$'\n'"  origin/$BR is not at the head ${h:0:12} that was prepared"
     local prepared=$PR_SCOPE
     pr_checks
+    # Only reached before a push, or after observing all three old refs.
+    # Two matching reads of a replacement give the owner a separate way
+    # to abandon this preparation. An outage or conflict proves no change.
+    if [ "$PR_STATE" = found ] && [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" != "$prepared" ]; then
+      TS_STALE+=$'\n'"  pull request identity changed since preparation from $prepared to $PR_SCOPE"
+      return 0
+    fi
     [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$prepared" ] || fail "the pull request identity changed since preparation: nothing was pushed, and the signed tag and preparation are kept"
     echo "pull request scope: $PR_SCOPE"
     if [ "$PRC_STATE" != pass ]; then
@@ -2317,6 +2344,9 @@ ts_resume() {
       fi
       [ -n "$TS_STALE" ] || ts_checks;;
     push-attempted|completed)
+      if [ -n "$PUSHED" ] && { [ -z "$PFP" ] || [ "$PFP" != "$SD_FP" ]; }; then
+        fail "cannot confirm the attempted push at its recorded destination: restore origin's push address before recovery"
+      fi
       if [ -n "$TS_ADDR" ]; then
         ts_observe
         case $TS_OBS in
@@ -3097,7 +3127,7 @@ case $verb in
       rw=$(remote_was "$BR"); [ -z "$rw" ] || [ "$rw" = "$h" ] || echo "warning: origin/$BR was at ${rw:0:7} at the last fetch, not at the head ${h:0:7} that is released: those checks may be of an older commit (qargi release push, then wait for the checks)"
       case $PRC_STATE in
         invalid) die "the pull request identity of $BR is not valid: $PRC_WHY";;
-        failing|pending)
+        failing|pending|unverified)
           if [ -n "$IGNORE_SET" ]; then echo "the checks are $PRC_STATE; ignored on your word: $IGNORE_CHECKS"
           else die "the checks of the pull request of $BR are $PRC_STATE: wait for them, or fix and push again (qargi release fix $VER${HOTFIX:+ --hotfix}); to finish anyway, in your own words: --ignore-checks \"...\""; fi;;
         pass) [ -z "$IGNORE_SET" ] || echo "note: the checks passed, so --ignore-checks changes nothing (nothing is ignored, so the words are not recorded unless the checks fail by the apply)";;

@@ -29,10 +29,13 @@
 #     --ignore-checks` (the owner's words) or a repository with no origin releases without those checks passing.
 # master is not a push trigger: after a release it holds develop's files, and the release is a pull request first.
 name: test
+# qargi-release-checks: ["shard 1 of 5", "shard 2 of 5", "shard 3 of 5", "shard 4 of 5", "shard 5 of 5", "result"]
+# Capture the event's target even if the live PR is subsequently edited.
+run-name: ${{ github.event_name == 'pull_request' && format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
   push:
     branches: [develop]
   workflow_dispatch:

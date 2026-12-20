@@ -17,10 +17,11 @@ REL="$DA release"; tok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
 # The stub reads the pushed commit from the bare origin. A test may change
 # one field, replace a PR or retarget it while the CLI reads the checks.
-export PR_FIXTURE=$T
+export PR_FIXTURE=$T PR_API=$PWD/tests/fixtures/release/gh
 cat > "$T/gh" <<'G'
 #!/usr/bin/env bash
 T=$PR_FIXTURE
+if [ "$1" = api ]; then PR_TEST_FILE=$T/pr.branch PR_TEST_NUM=$(cat "$T/pr.num") exec bash "$PR_API" "$@"; fi
 echo "$*" >> "$T/gh.log"
 case "$*" in
   *"pr create"*)
@@ -31,6 +32,8 @@ case "$*" in
     echo https://github.com/acme/relci/pull/1;;
   *"pr list"*)
     [ "$2" = github.com/acme/relci ] && [ "$5" = --head ] && [ "$7" = --state ] && [ "$8" = open ] || exit 1
+    [ "$#" = 12 ] && [ "$9 ${10} ${11}" = '--limit 2 --json' ] &&
+      [ "${12}" = number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner ] || exit 1
     if [ -f "$T/nopr" ] || [ "$(cat "$T/pr.branch" 2>/dev/null)" != "$6" ]; then echo '[]'; exit; fi
     sha=$(git -C "$T/origin.git" rev-parse --verify "refs/heads/$6") || exit 1
     jq -nc --argjson n "$(cat "$T/pr.num")" --arg br "$6" --arg sha "$sha" --arg mode "$(cat "$T/mode" 2>/dev/null)" '
@@ -50,7 +53,7 @@ case "$*" in
       | if $mode=="two" then [., (.number=9 | .url="https://github.com/acme/relci/pull/9")] else [.] end' || exit 1
     [ "$(cat "$T/mode" 2>/dev/null)" != partial ];;
   *"pr checks"*)
-    [ "$2" = github.com/acme/relci ] && [ "$5" = "$(cat "$T/pr.num")" ] && [ "$7" = name,bucket ] || exit 1
+    [ "$2" = github.com/acme/relci ] && [ "$5" = "$(cat "$T/pr.num")" ] && [ "$6 $7" = '--json name,bucket,link' ] || exit 1
     if [ -f "$T/retarget" ]; then echo base > "$T/mode"; fi
     cat "$T/checks.out"; exit "$(cat "$T/checks.rc")";;
   *"release view"*"--json assets"*) cat "$T/assets.out" 2>/dev/null;;
@@ -58,6 +61,7 @@ case "$*" in
 esac
 G
 chmod +x "$T/gh"; export QARGI_GH=$T/gh
+green='[{"name":"build","bucket":"pass","link":"https://github.com/acme/relci/actions/runs/81/job/91"}]'
 setchecks() { printf '%s\n' "$2" > "$T/checks.out"; echo "$1" > "$T/checks.rc"; }
 R=$T/relci; git init -q -b master "$R"
 echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a change\n' > "$R/CHANGELOG.md"
@@ -115,7 +119,7 @@ out=$($REL push 0.2.0 --plan "$other" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "gh pr create failed" <<<"$out" && ! grep -q "updated PR" <<<"$out" \
   && ok "a URL in a create error cannot establish the pull request identity" || no "create refusal: rc=$rc $out"
 rm "$T/nopr" "$T/refuse"
-setchecks 0 '[{"name":"build","bucket":"pass"}]'
+setchecks 0 "$green"
 : > "$T/gh.log"
 for mode in base fork owner source repo branch sha closed missing partial two; do
   echo "$mode" > "$T/mode"
@@ -138,6 +142,33 @@ for mode in base sha replace; do
     && ok "finish approval and override do not transfer to a changed PR ($mode)" || no "apply $mode: rc=$rc $out"
 done
 echo 8 > "$T/pr.num"; rm "$T/mode"
+out=$($REL status 0.2.0 2>&1)
+grep -q 'all passed' <<<"$out" && ok "the matching release run and its job pass" || no "run: $out"
+for mode in target base head number fork push pending missing newer untrusted unrelated attempt failed partial; do
+  out=$(PR_TEST_RUN=$mode $REL status 0.2.0 2>&1)
+  grep -q 'CI run or required jobs not verified' <<<"$out" && ! grep -q 'all passed' <<<"$out" \
+    && ok "status withholds green for $mode run evidence" || no "$mode: $out"
+done
+for mode in target head number unrelated; do
+  out=$(PR_TEST_RUN=$mode $REL finish 0.2.0 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q 'are unverified' <<<"$out" && [ -z "$(tok <<<"$out")" ] \
+    && ok "no finish on $mode evidence" || no "$mode finish: rc=$rc $out"
+done
+out=$(PR_TEST_RUN=target $REL finish 0.2.0 --ignore-checks "manual review" 2>&1)
+[ -n "$(tok <<<"$out")" ] && grep -q 'unverified.*ignored on your word' <<<"$out" \
+  && ok "an unverified run can be overridden for this scope" || no "override run: $out"
+for bad in cancel skipping malformed exit pending link; do
+  case $bad in
+    cancel|skipping) setchecks 0 "[{\"name\":\"build\",\"bucket\":\"$bad\"}]";;
+    malformed) setchecks 0 '[{';;
+    exit) setchecks 1 "$green";;
+    pending) setchecks 8 "$green";;
+    link) setchecks 0 "${green/81/80}";;
+  esac
+  out=$($REL status 0.2.0 2>&1)
+  grep -Eq 'warning:|1 failing|pending' <<<"$out" && ! grep -q 'all passed' <<<"$out" \
+    && ok "cannot pass on $bad check data" || no "checks $bad: $out"
+done
 setchecks 0 '[]'
 out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out")
 out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
@@ -195,7 +226,7 @@ t=$(tok <<<"$out")
 out=$($REL finish 0.2.0 --ignore-checks "another reason" --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "a plan made for other words does not apply" || no "token for other words: rc=$rc $out"
 # the apply reads the checks again: a check that fails after the plan refuses it
-setchecks 0 '[{"name":"build","bucket":"pass"}]'
+setchecks 0 "$green"
 t=$($REL finish 0.2.0 | tok)
 setchecks 1 '[{"name":"build","bucket":"fail"}]'
 out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
@@ -211,7 +242,23 @@ touch "$T/nopr"
 out=$($REL finish 0.2.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "warning: no pull request for release/0.2.0" <<<"$out" && ok "no pull request is a warning in the plan" || no "finish nopr: rc=$rc $out"
 rm -f "$T/nopr"
-# the apply with the words, over a failing check: the worktree of the fix is removed, the words are recorded
+# A failure that starts during the project's last check must block the tag
+# and push. With words supplied but initially unused it must be audited.
+setans ".release.finish_check=[\"cp\",\"$T/late\",\"$T/checks.out\"]"
+old=$(git -C "$T/origin.git" rev-parse master)
+setchecks 0 "$green"
+t=$($REL finish 0.2.0 | tok)
+for late in pending fail; do
+  setchecks 0 "$green"
+  printf '[{"name":"build","bucket":"%s"}]\n' "$late" > "$T/late"
+  out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q "checks are $late.*at final confirmation" <<<"$out" \
+    && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+    && ! git -C "$T/origin.git" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+    && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] \
+    && ok "final confirmation stops on $late" || no "late $late: rc=$rc $out"
+done
+setchecks 0 "$green"
 t=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" | tok)
 out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && grep -q "checks ignored on your word: reviewed by hand" <<<"$out" && grep -q "checks ignored: reviewed by hand (scope: github.com/acme/relci master release/0.2.0 $(git -C "$R" rev-parse 0.2.0^2) #8)" "$T/s/audit.log" \
@@ -254,14 +301,14 @@ git -C "$R" checkout -q parked 2>/dev/null
 setans 'del(.release)'; git -C "$R" push -q origin develop 2>/dev/null
 $REL verify 0.2.1 >/dev/null 2>&1; rstart 0.2.1 --allow-empty-notes >/dev/null 2>&1 || no "release 0.2.1 could not start"
 t=$($REL push 0.2.1 | tok); $REL push 0.2.1 --plan "$t" --approved go >/dev/null 2>&1
-setchecks 0 '[{"name":"build","bucket":"pass"}]'
+setchecks 0 "$green"
 out=$($REL finish 0.2.1 --ignore-checks "just in case" 2>&1); t=$(tok <<<"$out")
 grep -q "the checks passed, so --ignore-checks changes nothing" <<<"$out" && ! grep -q "your words are recorded" <<<"$out" && ok "the plan says --ignore-checks changes nothing when the checks passed" || no "ignore on pass plan: $out"
 out=$($REL finish 0.2.1 --ignore-checks "just in case" --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R" rev-parse -q --verify refs/tags/0.2.1 >/dev/null && ! grep -q "checks ignored" <<<"$out" && ! grep -q "just in case" "$T/s/audit.log" && grep -q 'release:finish.*relci 0.2.1' "$T/s/audit.log" \
   && ok "the words are not recorded when the checks passed" || no "ignore on pass apply: rc=$rc $out $(tail -3 "$T/s/audit.log")"
 # Exercise the persisted scope and the first guard on signed resume without
-# a key. A changed PR must stop the attempt even before signature verification.
+# a key. A changed PR must never authorize a push under the recorded override.
 setans '.release.tag_sign=true | .owner={principal:"owner@test.invalid", application:"ssh:relci-owner"}'
 $REL verify 0.2.2 >/dev/null 2>&1; rstart 0.2.2 --allow-empty-notes >/dev/null 2>&1 || no "release 0.2.2 could not start"
 # A command failure provides no PR evidence. Only a plan made explicitly
@@ -290,10 +337,18 @@ scope="github.com/acme/relci master release/0.2.2 $(git -C "$R" rev-parse releas
   && ok "the preparation records the exact PR scope" || no "preparation: rc=$rc $out"
 # Stand in for the pause after signing. There is no signature or tag to publish.
 jq '.state="signed" | .refs[2].new=.refs[2].commit' "$rec" > "$T/paused" && mv "$T/paused" "$rec"
-echo 9 > "$T/pr.num"
+echo two > "$T/mode"
 out=$($REL finish 0.2.2 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "pull request identity changed since preparation" <<<"$out" && [ -z "$(tok <<<"$out")" ] \
   && ! git -C "$T/origin.git" rev-parse -q --verify refs/tags/0.2.2 >/dev/null \
+  && ok "ambiguous PRs cannot abandon a preparation or use its override" || no "resume: rc=$rc $out"
+rm "$T/mode"
+out=$(QARGI_GH=false $REL finish 0.2.2 2>&1); rc=$?
+[ "$rc" = 1 ] && [ -z "$(tok <<<"$out")" ] && [ -f "$rec" ] && ok "an outage keeps the preparation" || no "outage: $out"
+echo 9 > "$T/pr.num"
+out=$($REL finish 0.2.2 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "pull request identity changed since preparation" <<<"$out" && grep -q 'plan-stale' <<<"$out" \
+  && [ -f "$rec" ] && ! git -C "$T/origin.git" rev-parse -q --verify refs/tags/0.2.2 >/dev/null \
   && ok "signed resume refuses a replacement PR even with recorded override words" || no "resume: rc=$rc $out"
 rm -rf "$T"
 exit $fail

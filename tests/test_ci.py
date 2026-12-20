@@ -152,8 +152,46 @@ class Workflow(unittest.TestCase):
         self.assertEqual(sorted(self.on), ["pull_request", "push", "workflow_dispatch"])
         self.assertEqual(self.on["push"]["branches"], ["develop"])
         self.assertIn("labeled", self.on["pull_request"]["types"])
+        self.assertIn("edited", self.on["pull_request"]["types"])
         self.assertNotIn("schedule", self.on)
         self.assertNotRegex(text(WF), r"(?m)^\s*(schedule:|- cron:)")    # no trigger by the clock, however the comments word it
+
+    def test_release_evidence_names_the_event_and_every_required_job(self):
+        import json
+        self.assertEqual(self.doc["run-name"], "${{ github.event_name == 'pull_request' && "
+                         "format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, "
+                         "github.event.pull_request.head.sha) || github.ref_name }}")
+        declaration, = re.findall(r"^# qargi-release-checks: (.+)$", text(WF), re.M)
+        suite = self.doc["jobs"]["suite"]
+        names = [suite["name"].replace("${{ matrix.shard }}", str(i)) for i in suite["strategy"]["matrix"]["shard"]]
+        self.assertEqual(json.loads(declaration), names + [self.doc["jobs"]["result"]["name"]])
+
+    def test_release_decoder_requires_the_shards_and_result_in_one_attempt(self):
+        import base64
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("release_pr", os.path.join(ROOT, "lib", "release_pr.py"))
+        decoder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(decoder)
+        path = os.path.relpath(WF, ROOT)
+        source = dict(type="file", path=path, encoding="base64", content=base64.encodebytes(text(WF).encode()).decode())
+        names = [f"shard {i} of 5" for i in range(1, 6)] + ["result"]
+        repo, head = "github.com/acme/sample", "d" * 40
+        jobs = [dict(name=n, id=i, run_id=9, run_attempt=1, head_sha=head, status="completed", conclusion="success")
+                for i, n in enumerate(names, 1)]
+        rows = [dict(name=n, link=f"https://{repo}/actions/runs/9/job/{i}", bucket="pass") for i, n in enumerate(names, 1)]
+
+        def verify(entries, count=None):
+            doc = dict(jobs=entries, total_count=len(entries) if count is None else count)
+            decoder.github_jobs(doc, source, rows, path, repo, head, "9", "1")
+
+        verify(jobs)
+        for i, name in enumerate(names):
+            with self.subTest(missing=name), self.assertRaises(ValueError):
+                verify(jobs[:i] + jobs[i+1:])
+        with self.assertRaises(ValueError):
+            verify(jobs + jobs[:1])
+        with self.assertRaises(ValueError):
+            verify(jobs, len(jobs) + 1)
 
     def test_concurrency(self):
         c = self.doc["concurrency"]

@@ -13,15 +13,61 @@ case "$*" in
     done
     echo https://example.net/r
     exit;;
-  *"pr "*) ;;
+  *"pr "*|"api --hostname github.com "*) ;;
   *) exit 1;;
 esac
 answers=$QARGI_CONF/projects/$QARGI_PROJECT.json
 repo=$(jq -r '.repo.url | sub("^https://"; "") | sub("[.]git$"; "") | ascii_downcase' "$answers")
-[ "$1" = -R ] && [ "$2" = "$repo" ] && [ "$3" = pr ] || exit 1
 origin=$(git -C "$(jq -r .repo.path "$answers")" remote get-url origin)
-pr=$T/$QARGI_PROJECT.pr
+pr=${PR_TEST_FILE:-$T/$QARGI_PROJECT.pr}
 num=${PR_TEST_NUM:-1}
+if [ "$1" = api ]; then
+  [ "$#" = 4 ] && [ "$2 $3" = '--hostname github.com' ] || exit 1
+  slug=${repo#github.com/}
+  api=repos/$slug
+  mode=${PR_TEST_RUN:-good}
+  while read -r branch; do
+    sha=$(git -C "$origin" rev-parse -q --verify "refs/heads/$branch") || continue
+    case $4 in
+      "$api/actions/runs?event=pull_request&head_sha=$sha&per_page=100")
+        jq -nc --arg mode "$mode" --arg repo "$slug" --arg sha "$sha" --arg branch "$branch" --argjson n "$num" '
+          {id:81, workflow_id:22, run_number:7, run_attempt:2, path:".github/workflows/build.yaml",
+           event:"pull_request", status:"completed", conclusion:"success", head_sha:$sha, head_branch:$branch,
+           display_title:("qargi release PR \($n) into master at " + $sha),
+           repository:{id:3,full_name:$repo}, head_repository:{id:3,full_name:$repo},
+           pull_requests:[{number:$n, head:{sha:$sha,ref:$branch,repo:{id:3}},base:{ref:"master",repo:{id:3}}}]}
+          | if $mode=="target" then .display_title |= sub("master"; "develop")
+            elif $mode=="base" then .pull_requests[0].base.ref="develop"
+            elif $mode=="head" then .head_sha=("a"*40)
+            elif $mode=="number" then .pull_requests[0].number+=1
+            elif $mode=="fork" then .head_repository.full_name="fork/repo"
+            elif $mode=="push" then .event="push"
+            elif $mode=="pending" then .status="queued"
+            elif $mode=="missing" then .pull_requests=[]
+            else . end
+          | if $mode=="newer" then [., (.run_number+=1 | .status="queued" | .id+=1)] else [.] end
+          | {total_count:length,workflow_runs:.}'
+        exit;;
+      "$api/contents/.github/workflows/build.yaml?ref=$sha")
+        jq -nc --arg mode "$mode" '{type:"file",path:".github/workflows/build.yaml",encoding:"base64",
+          content:((if $mode=="untrusted" then "name: unrelated" else "# qargi-release-checks: [\"build\"]" end) | @base64)}'
+        exit;;
+    esac
+  done < "$pr"
+  if [ "$4" = "$api/actions/runs/81/attempts/2/jobs?per_page=100" ]; then
+    # Use the commit queried for this run, even with several open release branches.
+    sha=$(sed -n 's/.*head_sha=\([a-f0-9]*\)&per_page=100$/\1/p' "$T/gh.log" | tail -1)
+    jq -nc --arg mode "$mode" --arg sha "$sha" '
+      {id:91,run_id:81,run_attempt:2,name:"build",head_sha:$sha,status:"completed",conclusion:"success"}
+      | if $mode=="unrelated" then .name="docs" elif $mode=="attempt" then .run_attempt=1
+        elif $mode=="failed" then .conclusion="failure" else . end
+      | {total_count:1,jobs:[.]}'
+    [ "$mode" != partial ]
+    exit
+  fi
+  exit 1
+fi
+[ "$1" = -R ] && [ "$2" = "$repo" ] && [ "$3" = pr ] || exit 1
 case $4 in
   create)
     [ "$5" = --base ] && [ "$6" = master ] && [ "$7" = --head ] || exit 1
@@ -29,6 +75,8 @@ case $4 in
     echo "https://$repo/pull/$num";;
   list)
     [ "$5" = --head ] && [ "$7" = --state ] && [ "$8" = open ] || exit 1
+    [ "$#" = 12 ] && [ "$9 ${10} ${11}" = '--limit 2 --json' ] &&
+      [ "${12}" = number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner ] || exit 1
     if ! grep -qxF "$6" "$pr" 2>/dev/null || ! sha=$(git -C "$origin" rev-parse -q --verify "refs/heads/$6"); then
       echo '[]'
       exit
@@ -38,11 +86,12 @@ case $4 in
       [{number:$n,url:("https://" + $repo + "/pull/" + ($n|tostring)),state:"OPEN",baseRefName:$base,
         headRefName:$branch,headRefOid:$sha,isCrossRepository:false,headRepository:{name:$parts[2]},headRepositoryOwner:{login:$parts[1]}}]';;
   checks)
-    [ "$5" = "$num" ] && [ "$6" = --json ] && [ "$7" = name,bucket ] || exit 1
+    [ "$5" = "$num" ] && [ "$6" = --json ] && [ "$7" = name,bucket,link ] || exit 1
     if [ -e "$T/checks-fail" ] || [ "$(cat "$T/ci" 2>/dev/null)" = fail ]; then
       echo '[{"name":"ci","bucket":"fail"}]'
       exit 1
     fi
-    echo '[{"name":"ci","bucket":"pass"}]';;
+    if [ -e "$T/fail-next" ]; then mv "$T/fail-next" "$T/checks-fail"; fi
+    jq -nc --arg repo "$repo" '[{name:"build",bucket:"pass",link:("https://"+$repo+"/actions/runs/81/job/91")}]';;
   *) exit 1;;
 esac

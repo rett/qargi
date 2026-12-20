@@ -28,7 +28,7 @@ mkdir -p "$HOME" "$T/c/projects" "$T/bin" "$T/standin"
 O=$T/origin.git
 cat > "$T/bin/gh" <<G
 #!/usr/bin/env bash
-case "\$*" in *"pr "*) exec bash "$TOOL/tests/fixtures/release/gh" "\$@";; esac
+case "\$*" in *"pr "*|"api --hostname github.com "*) exec bash "$TOOL/tests/fixtures/release/gh" "\$@";; esac
 echo "\$*" >> "$T/gh.log"
 case "\$*" in
   *"release view"*) [ -e "$T/released-\$5" ] && exit 0; echo "release not found" >&2; exit 1;;
@@ -199,9 +199,28 @@ for change in PR_TEST_BASE=develop PR_TEST_NUM=9; do
   [ $rc = 1 ] && grep -q "pull request identity changed since preparation" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
     && ok "signed resume refuses a changed PR ($change) and keeps the preparation" || no "PR identity: rc=$rc $out"
 done
+for mode in target head number unrelated; do
+  out=$(PR_TEST_RUN=$mode REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q 'are unverified now' <<<"$out" && [ "$(state release-0.2.0)" = signed ] \
+    && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && ok "signed push refuses $mode run evidence" || no "$mode: $out"
+done
+: > "$T/fail-next"
+out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q 'failing at final confirmation' <<<"$out" && [ "$(state release-0.2.0)" = signed ] \
+  && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && ok "a late failure stops the signed push" || no "late failure: $out"
 : > "$T/checks-fail"; out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?; rm -f "$T/checks-fail"
 [ $rc = 1 ] && grep -q "are failing now (they passed when the finish was prepared): nothing was pushed" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
   && ok "checks of the pull request that fail across the pause refuse the push" || no "changed checks: rc=$rc $out"
+printf '#!/bin/sh\nexit 1\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
+out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+rm "$O/hooks/pre-receive"
+[ "$rc" = 1 ] && [ "$(state release-0.2.0)" = push-attempted ] && [ "$(rev "$O" refs/tags/0.2.0)" = none ] \
+  && ok "a rejected push leaves a retry" || no "rejected push: $out"
+: > "$T/fail-next"
+out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+rm -f "$T/checks-fail"
+[ "$rc" = 1 ] && grep -q 'failing at final confirmation' <<<"$out" && [ "$(state release-0.2.0)" = push-attempted ] \
+  && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && ok "a late failure stops a signed retry" || no "late retry: $out"
 out=$(LOSE_PUSH=$T/lost REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
 [ $rc = 1 ] && [ -e "$T/lost" ] && grep -q "reported a failure, and origin may hold it anyway" <<<"$out" && [ "$(state release-0.2.0)" = push-attempted ] \
   && [ "$(rev "$O" refs/heads/master)" = "$nm" ] && [ "$(rev "$O" refs/heads/develop)" = "$ns" ] && [ "$(rev "$O" refs/tags/0.2.0)" = "$tg" ] && [ "$(rev "$R" master)" = "$m0" ] \
@@ -209,6 +228,12 @@ out=$(LOSE_PUSH=$T/lost REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1)
 out=$(REL status 0.2.0 2>&1); o2=$(REL publish 0.2.0 2>&1); rc=$?
 grep -q "^tag_sign: push attempted: the atomic push of 0.2.0 was sent and its outcome is not known here" <<<"$out" && [ $rc = 1 ] && grep -q "is past an attempted push" <<<"$o2" \
   && ok "status: push attempted; publish waits for the finish" || no "status push-attempted: $out / rc=$rc $o2"
+mv "$T/app.pr" "$T/closed.pr"
+git -C "$R" config remote.origin.pushurl "$T/elsewhere.git"
+out=$(REL finish 0.2.0 2>&1); rc=$?
+git -C "$R" config --unset remote.origin.pushurl
+[ "$rc" = 1 ] && grep -q 'recorded destination' <<<"$out" && [ "$(state release-0.2.0)" = push-attempted ] \
+  && ok "only the attempted destination can establish recovery" || no "changed destination: $out"
 out=$(REL finish 0.2.0 2>&1); rc=$?; t3=$(tok <<<"$out")
 [ $rc = 0 ] && [ "$t3" = "$t2" ] && grep -q "push: done already: .* holds master, develop and the tag at the new ids (asked just now)" <<<"$out" && [ "$(rev "$R" master)" = "$m0" ] \
   && ok "finish asks the push address first: the push is done, and the plan of what is left has the same token" || no "observe after a lost answer: rc=$rc $out"
@@ -217,6 +242,7 @@ out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
   && [ "$(rev "$R" refs/qargi/pending/0.2.0/master)" = none ] && [ "$(rev "$R" refs/qargi/pending/0.2.0/second)" = none ] && [ "$(jq -r '.receipts.finish.object_id' "$rcp")" = "$tg" ] \
   && grep -q '"verb":"release:finish"' "$T/s/audit.log" && grep -q '"verb":"release:sign-tag"' "$T/s/audit.log" \
   && ok "the same plan completes: master, develop and the tag here, the branch deleted, the pending refs and the record gone, the receipt kept" || no "complete: rc=$rc $out"
+mv "$T/closed.pr" "$T/app.pr"
 out=$(REL finish 0.2.0 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "no branch release/0.2.0" <<<"$out" && [ ! -e "$(rec release-0.2.0)" ] && [ "$(rev "$R" refs/tags/0.2.0)" = "$tg" ] && ok "finish of a completed release is refused and changes nothing" || no "finish again: rc=$rc $out"
 out=$(REL status 0.2.0 2>&1)
@@ -341,7 +367,32 @@ out=$(REL finish 0.5.0 2>&1); ts=$(tok <<<"$out"); out=$(REL finish 0.5.0 --plan
 [ $rc = 0 ] && [ ! -e "$(rec release-0.5.0)" ] && [ "$(rev "$R" refs/qargi/pending/0.5.0/master)" = none ] && [ "$(rev "$R" refs/tags/0.5.0)" = none ] && [ "$(rev "$O" refs/tags/0.5.0)" = none ] \
   && grep -q '"verb":"release:finish-drop"' "$T/s/audit.log" && ok "the plan applied removes the pending refs and the record by exact id; nothing reached origin" || no "stale drop: rc=$rc $out"
 REL verify 0.5.0 >/dev/null 2>&1; rpush 0.5.0
-prepare 0.5.0 && sign 0.5.0 >/dev/null 2>&1 && resume 0.5.0 >/dev/null 2>&1 && [ "$(rev "$O" "refs/tags/0.5.0^{commit}")" = "$(rev "$R" master)" ] && ok "prepared again and signed again, the release goes out" || no "0.5.0 again"
+prepare 0.5.0 && sign 0.5.0 >/dev/null 2>&1 || no "(setup) sign before replacing the PR"
+before=$(rev "$R" master); branch=$(rev "$R" release/0.5.0); second=$(rev "$R" develop)
+old=$(REL finish 0.5.0 | tok)
+export PR_TEST_NUM=9
+out=$(REL finish 0.5.0 --plan "$old" --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q 'plan-stale' <<<"$out" && [ "$(state release-0.5.0)" = signed ] \
+  && [ "$(rev "$O" refs/tags/0.5.0)" = none ] && ok "replacement invalidates signed approval" || no "replacement: $out"
+out=$(REL finish 0.5.0 2>&1); drop=$(tok <<<"$out")
+[ -n "$drop" ] && [ "$drop" != "$old" ] && grep -q 'identity changed since preparation.*#1 to .*#9' <<<"$out" \
+  && ok "abandonment names the replacement" || no "drop plan: $out"
+out=$(PR_TEST_NUM=10 REL finish 0.5.0 --plan "$drop" --approved drop 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$(state release-0.5.0)" = signed ] && ok "drop binds the replacement" || no "changed again: $out"
+out=$(REL finish 0.5.0 --plan "$drop" --approved drop 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(state release-0.5.0)" = none ] && [ "$(rev "$R" refs/tags/0.5.0)" = none ] \
+  && [ "$(rev "$R" refs/qargi/pending/0.5.0/master)" = none ] && [ "$(rev "$R" refs/qargi/pending/0.5.0/second)" = none ] \
+  && [ "$(rev "$R" master)" = "$before" ] && [ "$(rev "$R" develop)" = "$second" ] && [ "$(rev "$R" release/0.5.0)" = "$branch" ] \
+  && [ "$(rev "$O" refs/tags/0.5.0)" = none ] && ok "abandon only the stale preparation" || no "drop: $out"
+prepare 0.5.0 --ignore-checks "manual signed review" && sign 0.5.0 >/dev/null 2>&1 || no "(setup) prepare and sign again"
+fresh=$(REL finish 0.5.0 | tok)
+: > "$T/fail-next"
+out=$(REL finish 0.5.0 --plan "$fresh" --approved go 2>&1); rc=$?
+rm -f "$T/checks-fail"
+[ "$rc" = 0 ] && [ "$(rev "$O" "refs/tags/0.5.0^{commit}")" = "$(rev "$R" master)" ] \
+  && grep -qF "checks ignored: manual signed review (scope: github.com/acme/app master release/0.5.0 $branch #9)" "$T/s/audit.log" \
+  && ok "prepared and signed again, the release records a late override on the new scope" || no "0.5.0 again: $out"
+unset PR_TEST_NUM
 
 # --- under the approved cut: the preparation runs under it, the push of the signed tag does not
 commit_on develop dev-f.txt; REL verify 0.6.0 >/dev/null 2>&1
