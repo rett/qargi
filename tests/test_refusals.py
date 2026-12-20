@@ -429,7 +429,7 @@ class TheShellHelpers(unittest.TestCase):
         """Load only the PR helpers, without running a release command."""
         with open(os.path.join(LIB, "release.sh")) as f:
             source = f.read()
-        helpers = source[source.index("PR_TOOL="):source.index("# GitHub Actions adapter.")]
+        helpers = source[source.index("PR_TOOL="):source.index("pr_checks_print()")]
         return sh('. "$QARGI_TOOL/lib/gitflow.sh"\n' + helpers + '''
             set -eo pipefail
             BR=release/1.0.0 PR_REPO=github.com/acme/demo h=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -484,6 +484,103 @@ class TheShellHelpers(unittest.TestCase):
             done
         ''')
         self.assertEqual((rc, out, err), (0, "", ""))
+
+    def test_final_check_results_require_a_compatible_command_status(self):
+        script = '''
+            verb=finish IGNORE_CHECKS=''
+            remote_tip() { RSTATE=found RTIP=$h; }
+            g() { echo "$h"; }
+            pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1; }
+            ghq() { printf '%s' "$BODY"; return "$STATUS"; }
+            pr_confirm_finish
+        '''
+        for status, bucket, state in [
+                (0, "fail", "failing"), (1, "fail", "failing"), (1, "cancel", "failing"),
+                (0, "pending", "pending"), (8, "pending", "pending"), (8, "pass", "pending"),
+                (1, "pass", "unchecked"), (1, "pending", "unverified"), (8, "fail", "unverified"),
+                (124, "fail", "unverified"), (255, "pending", "unverified"), (127, "pass", "unverified")]:
+            with self.subTest(status=status, bucket=bucket):
+                body = json.dumps([dict(name="build", bucket=bucket)])
+                rc, out, err = self.release_helper(script, STATUS=str(status), BODY=body)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(f"checks are {state} at final confirmation: nothing was pushed", err)
+                if state in ("failing", "pending"):
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"], obj["exit"]),
+                                     ("release-pr-checks", "release finish", f"phase=final checks={state}", 1))
+                else:
+                    self.assertNotIn("qargi-refusal/1 ", err)
+
+    def test_ci_outage_override_is_scoped_and_the_next_read_starts_clean(self):
+        script = '''
+            verb=finish IGNORE_CHECKS=override PR_SCOPE=confirmed
+            remote_tip() { RSTATE=found RTIP=$h; }
+            g() { echo "$h"; }
+            pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1 PR_SCOPE=$SCOPE; }
+            ghq() { echo '[{"name":"build","bucket":"fail"}]'; return "$status"; }
+            status=124
+            pr_confirm_finish
+            [ "$IGNORED" = 1 ]
+            IGNORE_CHECKS='' status=1
+            pr_confirm_finish
+        '''
+        for scope in ("confirmed", "replacement"):
+            with self.subTest(scope=scope):
+                rc, out, err = self.release_helper(script, SCOPE=scope)
+                self.assertEqual(rc, 1, err)
+                obj = contract(err)
+                if scope == "confirmed":
+                    self.assertIn("unverified at final confirmation, ignored on your word: override", out)
+                    self.assertEqual((obj["code"], obj["detail"]), ("release-pr-checks", "phase=final checks=failing"))
+                else:
+                    self.assertEqual(out, "")
+                    self.assertEqual((obj["code"], obj["detail"]), ("release-pr-identity", "phase=final"))
+
+    def test_ci_api_and_decoder_errors_are_not_rejected_evidence(self):
+        # Every producer prints the same data even when it fails. A decoder
+        # may also fail after writing its full result.
+        script = r'''
+            verb=finish
+            pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1; }
+            ghq() {
+                case $4 in
+                    checks) echo '[{"name":"build","bucket":"pass"}]'; return 0;;
+                    */actions/runs\?*) stage=runs;;
+                    */contents/*) stage=workflow;;
+                    */jobs\?*) stage=jobs;;
+                    *) return 99;;
+                esac
+                echo '{}'
+                if [ "$stage" = "$STAGE" ]; then return "$STATUS"; fi
+            }
+            python3() {
+                case $3 in
+                    github-run) echo "81 2 .github/workflows/build.yaml";;
+                    github-jobs) :;;
+                    checks) echo "candidate 1 0 0";;
+                    *) command python3 "$@"; return;;
+                esac
+                if [ "$3" = "$STAGE" ]; then return "$STATUS"; fi
+            }
+            pr_checks
+            [ "$PRC_STATE" = pass ] || pr_checks_refuse "$PHASE" "checks are $PRC_STATE"
+        '''
+        for stage in ("runs", "workflow", "jobs", "github-run", "github-jobs", "checks"):
+            for status in (0, 1, 127):
+                phase = {"runs": "plan", "workflow": "apply"}.get(stage, "resume")
+                with self.subTest(stage=stage, status=status):
+                    rc, out, err = self.release_helper(script, STAGE=stage, STATUS=str(status), PHASE=phase)
+                    if not status:
+                        self.assertEqual((rc, out, err), (0, "", ""))
+                        continue
+                    self.assertEqual((rc, out), (1, ""), err)
+                    self.assertIn("checks are unchecked" if stage == "checks" and status == 1 else "checks are unverified", err)
+                    if status == 1 and stage.startswith("github-"):
+                        obj = contract(err)
+                        self.assertEqual((obj["code"], obj["verb"], obj["detail"], obj["exit"]),
+                                         ("release-pr-checks", "release finish", f"phase={phase} checks=unverified", 1))
+                    else:
+                        self.assertNotIn("qargi-refusal/1 ", err)
 
     def test_final_ref_outage_is_distinct_from_a_missing_branch(self):
         for state in ("unchecked", "absent"):

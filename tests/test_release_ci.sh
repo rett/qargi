@@ -192,14 +192,35 @@ for mode in target base head number fork push pending missing newer untrusted un
   grep -q 'CI run or required jobs not verified' <<<"$out" && ! grep -q 'all passed' <<<"$out" \
     && ok "status withholds green for $mode run evidence" || no "$mode: $out"
 done
-for mode in target head number unrelated missing no-url; do
+# A complete jobs response followed by a command failure and a successful
+# read of rejected evidence both block the plan. Only the latter is a refusal.
+release_refs() {
+  git -C "$R" for-each-ref refs/heads refs/tags &&
+    git -C "$T/origin.git" for-each-ref refs/heads refs/tags
+}
+before=$(release_refs) || no "read release refs"
+for mode in target head number unrelated missing no-url partial; do
   out=$(PR_TEST_RUN=$mode $REL finish 0.2.0 2>&1); rc=$?
-  [ "$rc" = 1 ] && grep -q 'are unverified' <<<"$out" && [ -z "$(tok <<<"$out")" ] \
+  if [ "$mode" = partial ]; then
+    ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'CI evidence lookup or decoder failed' <<<"$out"
+  else
+    pr_refusal release-pr-checks finish "phase=plan checks=unverified"
+  fi &&
+    [ "$rc" = 1 ] && grep -q 'are unverified' <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ "$(release_refs)" = "$before" ] \
     && ok "no finish on $mode evidence" || no "$mode finish: rc=$rc $out"
 done
 out=$(PR_TEST_RUN=target $REL finish 0.2.0 --ignore-checks "manual review" 2>&1)
 [ -n "$(tok <<<"$out")" ] && grep -q 'unverified.*ignored on your word' <<<"$out" \
   && ok "an unverified run can be overridden for this scope" || no "override run: $out"
+for status in 124 255; do
+  for bucket in fail pending; do
+    setchecks "$status" "[{\"name\":\"build\",\"bucket\":\"$bucket\"}]"
+    out=$($REL finish 0.2.0 2>&1); rc=$?
+    [ "$rc" = 1 ] && [ -z "$(tok <<<"$out")" ] && ! grep -q '^qargi-refusal/1 ' <<<"$out" &&
+      grep -Fq "gh pr checks failed (exit $status)" <<<"$out" && [ "$(release_refs)" = "$before" ] &&
+      ok "failed checks command ($status) cannot establish $bucket" || no "checks $status $bucket: rc=$rc $out"
+  done
+done
 for bad in cancel skipping malformed exit pending link absent; do
   case $bad in
     cancel|skipping) setchecks 0 "[{\"name\":\"build\",\"bucket\":\"$bad\"}]";;
@@ -216,7 +237,7 @@ done
 setchecks 0 '[]'
 out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out")
 out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "nochecks" <<<"$out" && ok "empty successful CLI output cannot pass" || no "empty checks: rc=$rc $out"
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=nochecks" && grep -q "nochecks" <<<"$out" && ok "empty successful CLI output cannot pass" || no "empty checks: rc=$rc $out"
 # --- status: the checks of the pull request
 setchecks 1 '[{"name":"build","bucket":"fail"},{"name":"lint","bucket":"pass"},{"name":"docs","bucket":"pending"}]'
 out=$($REL status 0.2.0 2>&1)
@@ -258,7 +279,7 @@ out=$($REL finish 0.2.0 2>&1); rc=$?
 [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=failing" && grep -q "checks of the pull request of release/0.2.0 are failing" <<<"$out" && grep -qx "  check build: fail" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "a failing check refuses the plan, which names the check and gives no token" || no "finish failing: rc=$rc $out"
 setchecks 8 '[{"name":"build","bucket":"pending"}]'
 out=$($REL finish 0.2.0 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "are pending" <<<"$out" && grep -q -- "--ignore-checks" <<<"$out" && ok "a pending check refuses the plan and names the way past" || no "finish pending: rc=$rc $out"
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=pending" && grep -q "are pending" <<<"$out" && grep -q -- "--ignore-checks" <<<"$out" && ok "a pending check refuses the plan and names the way past" || no "finish pending: rc=$rc $out"
 out=$($REL finish 0.2.0 --ignore-checks "" 2>&1); rc=$?
 [ $rc = 2 ] && grep -q "needs the reason" <<<"$out" && ok "--ignore-checks needs words" || no "ignore empty: rc=$rc $out"
 out=$($REL start 0.2.0 --ignore-checks x 2>&1); rc=$?
@@ -274,7 +295,7 @@ setchecks 0 "$green"
 t=$($REL finish 0.2.0 | tok)
 setchecks 1 '[{"name":"build","bucket":"fail"}]'
 out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "checks of the pull request of release/0.2.0 are failing" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "a check that fails between plan and apply refuses the apply and tags nothing" || no "apply failing: rc=$rc $out"
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=failing" && grep -q "checks of the pull request of release/0.2.0 are failing" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "a check that fails between plan and apply refuses the apply and tags nothing" || no "apply failing: rc=$rc $out"
 # no gh: the plan warns, the apply refuses unless the words are given
 out=$(QARGI_GH=$T/nogh $REL finish 0.2.0 2>&1); rc=$?
 t=$(tok <<<"$out")

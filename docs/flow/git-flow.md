@@ -298,6 +298,12 @@ refusal changes nothing.
    an incomplete page (over 100 runs for that head or 100 jobs in the attempt), and partial reruns without
    every required job need a fresh complete run or the explicit override.
 
+   When CI blocks `release finish`, a `release-pr-checks` refusal identifies the phase and the
+   observed check state. GitHub CLI can report failed checks with exit 1 and pending checks with
+   exit 8. A command error, a failed Actions or workflow lookup, or an unexpected decoder exit
+   gives a plain error even if the command printed results before it failed. The same pull request
+   identity and owner override rules apply.
+
    To opt in, one reviewed workflow under `.github/workflows/` records the event in its run name and declares
    its required job names in one comment at the release commit. For example, a workflow with a job named
    `build` can use the following lines.

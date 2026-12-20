@@ -1508,6 +1508,7 @@ pr_scope_refuse() {
   pr_identity_refuse "$@"
 }
 pr_checks_refuse() {
+  [ -z "${PRC_ERROR:-}" ] || fail "$PRC_ERROR. $2"
   case $PRC_STATE in nogh|unchecked|noauth) fail "$2";; esac
   REFUSE_MORE=$2
   refuse release-pr-checks verb="release $verb" phase="$1" checks="$PRC_STATE"
@@ -1630,13 +1631,15 @@ pr_confirm_finish() {
   fi
 }
 # GitHub Actions adapter. Keep the host explicit even with GH_HOST set.
+# Only decoder exit 1 means rejected evidence. A failed API read can
+# leave a complete response, so stop before decoding it.
 github_run_proven() {
   local api="repos/${PR_REPO#github.com/}" runs selected run attempt path workflow jobs
-  runs=$(ghq api --hostname github.com "$api/actions/runs?event=pull_request&head_sha=$h&per_page=100" </dev/null 2>/dev/null) || return 1
-  selected=$(python3 -I "$PR_TOOL" github-run "$PR_REPO" "$PR_BASE" "$BR" "$h" "$PR_NUM" <<<"$runs") || return 1
-  read -r run attempt path <<<"$selected"
-  workflow=$(ghq api --hostname github.com "$api/contents/$path?ref=$h" </dev/null 2>/dev/null) || return 1
-  jobs=$(ghq api --hostname github.com "$api/actions/runs/$run/attempts/$attempt/jobs?per_page=100" </dev/null 2>/dev/null) || return 1
+  runs=$(ghq api --hostname github.com "$api/actions/runs?event=pull_request&head_sha=$h&per_page=100" </dev/null 2>/dev/null) || return 2
+  selected=$(python3 -I "$PR_TOOL" github-run "$PR_REPO" "$PR_BASE" "$BR" "$h" "$PR_NUM" <<<"$runs") || return
+  read -r run attempt path <<<"$selected" || return 2
+  workflow=$(ghq api --hostname github.com "$api/contents/$path?ref=$h" </dev/null 2>/dev/null) || return 2
+  jobs=$(ghq api --hostname github.com "$api/actions/runs/$run/attempts/$attempt/jobs?per_page=100" </dev/null 2>/dev/null) || return 2
   python3 -I "$PR_TOOL" github-jobs "$path" "$PR_REPO" "$h" "$run" "$attempt" <<<"$jobs" 3<<<"$workflow" 4<<<"$1" >/dev/null
 }
 github_checks() {
@@ -1645,11 +1648,19 @@ github_checks() {
   if result=$(python3 -I "$PR_TOOL" checks "$rc" <<<"$out"); then
     read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND <<<"$result"
     if [[ $result == *$'\n'* ]]; then PRC_LINES=${result#*$'\n'}; fi
-    if [ "$PRC_STATE" = candidate ]; then
+    if [ "$PRC_STATE" = unverified ]; then
+      PRC_ERROR="gh pr checks failed (exit $rc)" PRC_WHY=$PRC_ERROR
+    elif [ "$PRC_STATE" = candidate ]; then
       if github_run_proven "$out"; then PRC_STATE=pass
-      else PRC_STATE=unverified PRC_WHY="CI run or required jobs not verified for this pull request, target and head"; fi
+      else
+        [ "$?" = 1 ] || PRC_ERROR="CI evidence lookup or decoder failed"
+        PRC_STATE=unverified PRC_WHY="CI run or required jobs not verified for this pull request, target and head"
+      fi
     fi
+  elif [ "$?" != 1 ]; then
+    PRC_STATE=unverified PRC_ERROR="pull request checks decoder failed" PRC_WHY=$PRC_ERROR
   else
+    [ "$rc" = 0 ] || PRC_ERROR="gh pr checks failed (exit $rc)"
     case $out in
       *"no checks reported"*) PRC_STATE=nochecks;;
       *"auth login"*|*"not logged in"*|*"authentication"*) PRC_STATE=noauth;;
@@ -1662,7 +1673,7 @@ github_checks() {
 # signature only the two identity reads matter. CI is gated at push.
 pr_checks() {
   local before
-  PRC_LINES='' PRC_PASS=0 PRC_FAIL=0 PRC_PEND=0
+  PRC_LINES='' PRC_PASS=0 PRC_FAIL=0 PRC_PEND=0 PRC_ERROR=''
   pr_find "$h"
   PRC_STATE=$PR_STATE PRC_WHY=$PR_WHY
   [ "$PR_STATE" != error ] || PRC_STATE=invalid
