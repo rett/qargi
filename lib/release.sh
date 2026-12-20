@@ -1525,6 +1525,17 @@ pr_before_push() {
   esac
   PR_PUSH="$PR_TARGET ${PR_NUM:-none}${PR_NUM:+ at $1}"
 }
+# The push address can differ from the repository that will run CI.
+# Stream the exact response and require success from both the CLI and decoder.
+pr_head_confirmed() (
+  set -o pipefail
+  case $PR_REPO in
+    github.com/*)
+      ghq api --hostname github.com "repos/${PR_REPO#github.com/}/git/ref/heads/$BR" </dev/null 2>/dev/null |
+        python3 -I "$PR_TOOL" github-ref "$PR_REPO" "$BR" "$h" >/dev/null;;
+    *) return 1;;
+  esac
+)
 pr_after_push() {
   local old=$1 url target=$PR_TARGET
   [ "$PR_STATE" != nogh ] || die "pushed $BR, but gh is not installed: open the pull request into master yourself"
@@ -1540,6 +1551,7 @@ pr_after_push() {
     echo "pushed $BR and updated PR #$PR_NUM: https://$PR_REPO/pull/$PR_NUM (it was open already; its checks run on the new head)"
   else
     [ "$PR_STATE" = nopr ] || die "pushed $BR, but the pull request lookup changed (${PR_WHY:-$PR_STATE})"
+    pr_head_confirmed || die "pushed $BR, but could not confirm $BR at $h in $PR_REPO: no pull request was created"
     url=$(cd "$REPO" && ghq -R "$PR_REPO" pr create --base "$PR_BASE" --head "$BR" --title "$PROJ $VER" --body "$KIND $VER" </dev/null) \
       || die "pushed $BR; gh pr create failed: check the pull request and plan the push again"
     pr_find "$h"

@@ -402,7 +402,12 @@ grep -q "the owner then signs the tag on their signing machine (qargi release si
   && ok "the plan of the cut names only --request then --signature FILE with owner.signing request" || no "cut plan hint under request: $out"
 out=$(REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes 2>&1); ct=$(tok <<<"$out")
 grep -q "release.tag_sign: the cut's approval covers finish up to its preparation" <<<"$out" && ok "the plan of the cut says it covers the preparation, not the push of the signed tag" || no "cut plan: $out"
-REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes --plan "$ct" --approved "ship it" >/dev/null 2>&1; REL start 0.6.0 --plan "$ct" >/dev/null 2>&1; REL push 0.6.0 --plan "$ct" >/dev/null 2>&1
+REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes --plan "$ct" --approved "ship it" >/dev/null 2>&1; REL start 0.6.0 --plan "$ct" >/dev/null 2>&1
+out=$(PR_TEST_REF_RC=1 REL push 0.6.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q 'no pull request was created' <<<"$out" && ! grep -q 'pr create .*--head release/0.6.0 ' "$T/gh.log" &&
+  jq -e '.done.push == null' "$T/s/release/app-0.6.0.cut.json" >/dev/null &&
+  ok "failed hosted ref lookup leaves the cut push incomplete" || no "cut ref: rc=$rc $out"
+REL push 0.6.0 --plan "$ct" >/dev/null 2>&1
 out=$(PR_TEST_NUM=9 REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '"code":"cut-not-covering"' <<<"$out" && grep -q "pull request identity differs" <<<"$out" && [ "$(state release-0.6.0)" = none ] \
   && ok "the cut binds finish to the PR recorded by push" || no "cut PR changed: rc=$rc $out"

@@ -166,6 +166,23 @@ class Workflow(unittest.TestCase):
         names = [suite["name"].replace("${{ matrix.shard }}", str(i)) for i in suite["strategy"]["matrix"]["shard"]]
         self.assertEqual(json.loads(declaration), names + [self.doc["jobs"]["result"]["name"]])
 
+    def test_release_ref_requires_one_exact_hosted_commit(self):
+        import json
+        repo, branch, head = "github.com/acme/sample", "hotfix/1.0.1", "d" * 40
+        api = "https://api.github.com/repos/Acme/Sample/git/"
+        ref = "refs/heads/" + branch
+        valid = json.dumps(dict(ref=ref, url=api + ref,
+                                object=dict(type="commit", sha=head, url=api + "commits/" + head)))
+        cmd = ["python3", "-I", os.path.join(ROOT, "lib", "release_pr.py"), "github-ref", repo, branch, head]
+        for response in (valid, "", "{", "{}", "[" + valid + "]", valid + valid,
+                         '{"ref":"other",' + valid[1:], valid.replace('"sha":', '"sha":null,"sha":'),
+                         valid.replace("Acme", "Other", 1), valid.replace("commits/", "trees/"),
+                         valid.replace(branch, branch.upper(), 1), valid.replace('"commit"', '"tag"'),
+                         valid.replace(head, "e" * 40), valid.replace("github.com", "example.net")):
+            with self.subTest(response=response):
+                result = subprocess.run(cmd, input=response, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0 if response == valid else 1, result.stderr)
+
     def test_release_decoder_requires_the_shards_and_result_in_one_attempt(self):
         import base64
         import importlib.util

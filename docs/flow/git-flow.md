@@ -186,7 +186,10 @@ refusal changes nothing.
    `repo.url`. Both push and `release fix VERSION --push` look for a single open pull request from the release or
    hotfix branch in that repository into master. An existing pull request must point at the live origin branch tip
    before the push. The plan binds its number and that tip. After the push, qargi confirms the same number at the
-   pushed commit, or verifies the newly created pull request at that commit. If confirmation fails, the branch may
+   pushed commit. Before opening a new pull request, qargi reads the exact branch ref through the GitHub API
+   in the repository named by `repo.url`, which may differ from the push destination. If the ref cannot be
+   confirmed at the pushed commit, qargi opens no pull request and leaves the cut's push step incomplete.
+   After creation it confirms the new pull request's number and head commit. If confirmation fails, the branch may
    already be on origin. Check the pull request and plan the push again. If the lookup command fails, the plan
    warns that it can push only the branch. Applying that plan while lookup still fails runs the usual push gates,
    pushes the branch, then exits with a failure because the pull request could not be verified. A successful lookup

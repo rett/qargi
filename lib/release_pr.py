@@ -32,6 +32,32 @@ def repository(url):
     return f"github.com/{owner.lower()}/{name}"
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate response field")
+    return fields
+
+
+def invalid_constant(value):
+    raise ValueError("invalid JSON constant")
+
+
+def github_ref(stream, repo, branch, head):
+    """Check both resource URLs in case the API followed a repository redirect."""
+    doc = json.load(stream, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+    ref = f"refs/heads/{branch}"
+    obj = doc["object"]
+    if (doc["ref"] != ref or obj["type"] != "commit" or obj["sha"] != head
+            or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head)):
+        raise ValueError("wrong branch or commit")
+    prefix = "https://api.github.com/repos/" + repo.removeprefix("github.com/")
+    for url, path in ((doc["url"], f"/git/{ref}"), (obj["url"], f"/git/commits/{head}")):
+        if (not isinstance(url, str) or not url.isascii()
+                or url[:len(prefix)].lower() != prefix or url[len(prefix):] != path):
+            raise ValueError("wrong ref or commit URL")
+
+
 def identify(rows, repo, base, branch, head):
     """List by head only, with room for two. Never choose among different targets."""
     if not isinstance(rows, list):
@@ -185,6 +211,8 @@ if __name__ == "__main__":
     try:
         if op == "repository":
             print(repository(*args))
+        elif op == "github-ref":
+            github_ref(sys.stdin, *args)
         elif op == "identify":
             print(identify(json.load(sys.stdin), *args))
         elif op == "checks":

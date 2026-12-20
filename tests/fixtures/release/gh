@@ -18,13 +18,21 @@ case "$*" in
 esac
 answers=$QARGI_CONF/projects/$QARGI_PROJECT.json
 repo=$(jq -r '.repo.url | sub("^https://"; "") | sub("[.]git$"; "") | ascii_downcase' "$answers")
-origin=$(git -C "$(jq -r .repo.path "$answers")" remote get-url origin)
+origin=${PR_TEST_HOST:-$(git -C "$(jq -r .repo.path "$answers")" remote get-url origin)}
 pr=${PR_TEST_FILE:-$T/$QARGI_PROJECT.pr}
 num=${PR_TEST_NUM:-1}
 if [ "$1" = api ]; then
   [ "$#" = 4 ] && [ "$2 $3" = '--hostname github.com' ] || exit 1
   slug=${repo#github.com/}
   api=repos/$slug
+  if [[ $4 == "$api/git/ref/heads/"* ]]; then
+    ref=refs/heads/${4#"$api/git/ref/heads/"}
+    sha=$(git -C "$origin" rev-parse -q --verify "$ref") || exit 1
+    jq -nc --arg ref "$ref" --arg sha "$sha" --arg url "https://api.github.com/$api/git" '
+      {ref:$ref,url:($url+"/"+$ref),object:{type:"commit",sha:$sha,url:($url+"/commits/"+$sha)}}'
+    # A failed invocation may have already printed a complete response.
+    exit "${PR_TEST_REF_RC:-0}"
+  fi
   mode=${PR_TEST_RUN:-good}
   while read -r branch; do
     sha=$(git -C "$origin" rev-parse -q --verify "refs/heads/$branch") || continue

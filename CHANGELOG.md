@@ -206,6 +206,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A release cut refuses a branch-only push without separate approval. Release and hotfix pushes recheck the approved destination after the final pull request lookup.
 - Release status and finish verify the GitHub Actions run for the exact pull request, target and head, including its declared jobs. Finish rechecks CI at final confirmation and audits late overrides. A replacement pull request permits separately approved abandonment of an unpushed signed preparation. This repository reruns CI on pull request edits.
 - The GitHub release adapter requires the documented event expression, one matching pull request association and distinct job links confirmed by Actions. Missing evidence leaves CI unverified.
+- Release and hotfix pushes confirm the exact branch and commit in the configured GitHub repository before opening a pull request, even when the push goes elsewhere.
 
 ## [0.3.23] - 2026-12-10
 

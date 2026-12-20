@@ -21,7 +21,7 @@ export PR_FIXTURE=$T PR_API=$PWD/tests/fixtures/release/gh
 cat > "$T/gh" <<'G'
 #!/usr/bin/env bash
 T=$PR_FIXTURE
-if [ "$1" = api ]; then PR_TEST_FILE=$T/pr.branch PR_TEST_NUM=$(cat "$T/pr.num") exec bash "$PR_API" "$@"; fi
+if [ "$1" = api ]; then PR_TEST_FILE=$T/pr.branch PR_TEST_NUM=$(cat "$T/pr.num" 2>/dev/null) exec bash "$PR_API" "$@"; fi
 echo "$*" >> "$T/gh.log"
 case "$*" in
   *"pr create"*)
@@ -35,7 +35,7 @@ case "$*" in
     [ "$#" = 12 ] && [ "$9 ${10} ${11}" = '--limit 2 --json' ] &&
       [ "${12}" = number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner ] || exit 1
     if [ -f "$T/nopr" ] || [ "$(cat "$T/pr.branch" 2>/dev/null)" != "$6" ]; then echo '[]'; exit; fi
-    sha=$(git -C "$T/origin.git" rev-parse --verify "refs/heads/$6") || exit 1
+    sha=$(git -C "${PR_TEST_HOST:-$T/origin.git}" rev-parse --verify "refs/heads/$6") || exit 1
     jq -nc --argjson n "$(cat "$T/pr.num")" --arg br "$6" --arg sha "$sha" --arg mode "$(cat "$T/mode" 2>/dev/null)" '
       {number:$n,url:("https://github.com/acme/relci/pull/" + ($n|tostring)),state:"OPEN",baseRefName:"master",
        headRefName:$br,headRefOid:$sha,isCrossRepository:false,headRepository:{name:"relci"},headRepositoryOwner:{login:"acme"}}
@@ -87,6 +87,25 @@ out=$($REL start 0.2.0 --push 2>&1); rc=$?
 [ $rc = 2 ] && grep -q -- "--push belongs to release fix" <<<"$out" && ok "--push belongs to fix alone" || no "start --push: rc=$rc $out"
 
 # --- push opens the pull request the first time, and updates it when it is open
+# The repository hosting the PR can be different from the push destination.
+git clone -q --bare "$R" "$T/host.git"
+ref=refs/heads/release/0.2.0
+for mode in missing stale failed; do
+  api_rc=0
+  case $mode in
+    missing) git -C "$T/host.git" update-ref -d "$ref";;
+    stale) git -C "$T/host.git" update-ref "$ref" master;;
+    failed) git -C "$T/host.git" update-ref "$ref" "$(git -C "$R" rev-parse "$ref")"; api_rc=1;;
+  esac
+  : > "$T/gh.log"
+  t=$(PR_TEST_HOST=$T/host.git $REL push 0.2.0 2>&1 | tok)
+  out=$(PR_TEST_HOST=$T/host.git PR_TEST_REF_RC=$api_rc $REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q 'no pull request was created' <<<"$out" &&
+    [ "$(git -C "$T/origin.git" rev-parse "$ref")" = "$(git -C "$R" rev-parse "$ref")" ] &&
+    grep -Fxq 'api --hostname github.com repos/acme/relci/git/ref/heads/release/0.2.0' "$T/gh.log" &&
+    ! grep -q 'pr create' "$T/gh.log" && [ ! -e "$T/pr.branch" ] &&
+    ok "no PR creation on a $mode hosted ref lookup" || no "host $mode: rc=$rc $out $(cat "$T/gh.log")"
+done
 : > "$T/gh.log"; rm -f "$T/pr.num"
 t=$($REL push 0.2.0 | tok); out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "pushed release/0.2.0 and opened: https://github.com/acme/relci/pull/1" <<<"$out" && ok "the first push opens the pull request" || no "first push: rc=$rc $out"
