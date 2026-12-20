@@ -489,7 +489,7 @@ class TheShellHelpers(unittest.TestCase):
         script = '''
             verb=finish IGNORE_CHECKS=''
             remote_tip() { RSTATE=found RTIP=$h; }
-            g() { echo "$h"; }
+            g() { echo "refs/heads/$BR $h symref="; }
             pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1; }
             ghq() { printf '%s' "$BODY"; return "$STATUS"; }
             pr_confirm_finish
@@ -515,7 +515,7 @@ class TheShellHelpers(unittest.TestCase):
         script = '''
             verb=finish IGNORE_CHECKS=override PR_SCOPE=confirmed
             remote_tip() { RSTATE=found RTIP=$h; }
-            g() { echo "$h"; }
+            g() { echo "refs/heads/$BR $h symref="; }
             pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1 PR_SCOPE=$SCOPE; }
             ghq() { echo '[{"name":"build","bucket":"fail"}]'; return "$status"; }
             status=124
@@ -606,27 +606,69 @@ class TheShellHelpers(unittest.TestCase):
                     self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
                                      ("release-pr-identity", "release finish", "phase=final"))
 
+    def test_final_local_branch_must_be_the_exact_direct_ref(self):
+        repo = tempfile.mkdtemp(prefix="release-ref.")
+        self.addCleanup(shutil.rmtree, repo, True)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+        git("init", "-q", "-b", "source")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "fixture")
+        head = git("rev-parse", "HEAD")
+        ref = "refs/heads/release/1.0.0"
+        # Revision lookup can fall back to this tag when the branch is missing.
+        git("update-ref", "refs/tags/" + ref, head)
+        script = '''
+            verb=finish IGNORE_CHECKS=override h=$HEAD_OID
+            remote_tip() { RSTATE=found RTIP=$h; }
+            pr_checks() { echo "checked"; PRC_STATE=pass; }
+            pr_confirm_finish
+        '''
+        for kind in ("missing", "direct", "symbolic"):
+            with self.subTest(kind=kind):
+                if kind == "direct":
+                    git("update-ref", ref, head)
+                elif kind == "symbolic":
+                    git("symbolic-ref", ref, "refs/heads/source")
+                rc, out, err = self.release_helper(script, REPO=repo, HEAD_OID=head)
+                if kind == "direct":
+                    self.assertEqual((rc, out, err), (0, "checked\n", ""))
+                    continue
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(f"cannot confirm release/1.0.0 at {head} here and on origin: nothing was pushed", err)
+                obj = contract(err)
+                self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
+                                 ("release-pr-identity", "release finish", "phase=final"))
+
     def test_final_local_read_must_succeed_even_with_an_override(self):
         head = "a" * 40
-        for status, body in [(0, head), (0, "b" * 40), (1, ""), (128, ""), (128, head)]:
+        ref = "refs/heads/release/1.0.0"
+        valid = f"{ref} {head} symref="
+        child = f"{ref}/child {head} symref="
+        for status, body in [
+                (0, valid), (0, ""), (0, f"{ref} {'b' * 40} symref="),
+                (0, child), (0, "refs/tags/" + valid), (0, valid + "\n" + child),
+                (1, ""), (1, valid), (128, ""), (128, valid), (128, valid[:30])]:
             with self.subTest(status=status, body=body):
                 rc, out, err = self.release_helper('''
                     verb=finish IGNORE_CHECKS=override
                     remote_tip() { RSTATE=found RTIP=$h; }
                     g() {
-                        [ "$*" = "rev-parse -q --verify refs/heads/$BR" ] || return 2
+                        [ "$1" = for-each-ref ] && [ "$3" = "refs/heads/$BR" ] || exit 70
                         printf '%s' "$BODY"
                         return "$STATUS"
                     }
                     pr_checks() { echo "checked"; PRC_STATE=pass; }
                     pr_confirm_finish
                 ''', STATUS=str(status), BODY=body)
-                if status == 0 and body == head:
+                if status == 0 and body == valid:
                     self.assertEqual((rc, out, err), (0, "checked\n", ""))
                     continue
                 self.assertEqual((rc, out), (1, ""), err)
                 self.assertIn(f"cannot confirm release/1.0.0 at {head} here and on origin: nothing was pushed", err)
-                if status == 128:
+                if status:
                     self.assertNotIn("qargi-refusal/1 ", err)
                 else:
                     obj = contract(err)
@@ -637,7 +679,7 @@ class TheShellHelpers(unittest.TestCase):
         rc, out, err = self.release_helper('''
             verb=finish IGNORE_CHECKS=override PR_SCOPE=confirmed
             remote_tip() { RSTATE=found RTIP=$h; }
-            g() { echo "$h"; }
+            g() { echo "refs/heads/$BR $h symref="; }
             pr_checks() { PR_STATE=unchecked PR_WHY="lookup failed" PRC_STATE=invalid PR_SCOPE=unavailable; }
             pr_confirm_finish
         ''')

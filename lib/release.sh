@@ -1610,20 +1610,17 @@ pr_after_push() {
 # Recheck the actual branch and PR after lengthy local work, even on override.
 pr_confirm_finish() {
   local expected=$PR_SCOPE msg="cannot confirm $BR at $h here and on origin: nothing was pushed"
-  local local_head rc=0
+  local ref="refs/heads/$BR" local_head
   remote_tip "$BR"
   case $RSTATE in
     found) [ "$RTIP" = "$h" ] || pr_identity_refuse final "$msg";;
     absent) pr_identity_refuse final "$msg";;
     *) fail "$msg";;  # Includes failure to read the origin URL.
   esac
-  # Quiet verification returns 1 for a missing ref. Never trust output from a failed read.
-  local_head=$(g rev-parse -q --verify "refs/heads/$BR") || rc=$?
-  case $rc in
-    0) [ "$local_head" = "$h" ] || pr_identity_refuse final "$msg";;
-    1) pr_identity_refuse final "$msg";;
-    *) fail "$msg";;
-  esac
+  # Revision lookup can fall back to a tag. Require one direct branch,
+  # since for-each-ref also lists descendants and resolves symbolic refs.
+  local_head=$(g for-each-ref --format='%(refname) %(objectname) symref=%(symref)' "$ref") || fail "$msg"
+  [ "$local_head" = "$ref $h symref=" ] || pr_identity_refuse final "$msg"
   pr_checks
   [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$expected" ] \
     || pr_scope_refuse final "the pull request identity changed during finish: nothing was pushed"

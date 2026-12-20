@@ -262,9 +262,10 @@ refusal changes nothing.
    The finish token covers the repository, base, branch, full commit ID and pull request number. Apply checks them
    again with fresh check results after local work and before preparing or tagging. Signed finish does the
    same before sending or retrying its push. Final confirmation requires successful reads of the exact
-   release head both locally and on origin, even with `--ignore-checks`. A missing or changed branch
-   gives a `release-pr-identity` refusal. A read error, including failure to read the URL of
-   origin, stops the finish without a refusal code.
+   release head both locally and on origin, even with `--ignore-checks`. The local branch under
+   `refs/heads/` must point directly to the approved commit. A tag or symbolic ref cannot stand
+   in for it. A missing or changed branch gives a `release-pr-identity` refusal.
+   A read error, including failure to read the origin URL, stops the finish without a refusal code.
    These remote reads cannot prevent changes after the last
    observation. A cut records the target at approval and the
    pull request identity at push. A changed identity requires a new approval. If status cannot confirm
