@@ -362,9 +362,9 @@ class Attempts(unittest.TestCase):
         clone.mkdir(parents=True)
         tmp = self.root / "qargi-run.Other2"
         tmp.mkdir()
-        row = dict(run=str(other), tmpdir=str(tmp), closed=True)
-        alias = self.root / "alias"
-        alias.symlink_to(other)
+        row = dict(run=str(other), tmpdir=str(tmp), closed="2026-01-01T00:00:00Z", lifecycle=1)
+        parent_alias = self.root / "parent-alias"
+        parent_alias.symlink_to(other.parent)
         A.check_allocation(str(self.root), str(clone))
         self.register(**row)
         for parent in (clone, tmp, self.run):
@@ -380,14 +380,52 @@ class Attempts(unittest.TestCase):
         with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(self.root)):
             evidence = self.store.make_tmp(str(self.root))
             self.assertTrue(self.store.drop_tmp(evidence))
-        # The last resolved record controls reuse, even if the old RUN is absent.
+        # Lifecycle cleanup must preserve both the generated ID and the resolved RUN.
         shutil.rmtree(other)
         with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(tmp)):
             with self.assertRaisesRegex(A.Refuse, "unsafe QARGI_RUN_TMP"):
                 self.store.make_tmp(str(tmp))
             with (self.state / "local-runs.jsonl").open("ab") as stream:
-                stream.write(A.encode(dict(row, run=str(alias), cleaned=True)))
+                stream.write(A.encode(dict(row, run=str(parent_alias / other.name), cleaned="2026-01-02T00:00:00Z")))
             evidence = self.store.make_tmp(str(tmp))
+            self.assertEqual(Path(evidence["path"]).parent, tmp)
+            self.assertTrue(self.store.drop_tmp(evidence))
+
+    def removed_run_alias(self):
+        other = self.root / "qargi.Other1"
+        other.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(other)
+        tmp = self.root / "qargi-run.Other2"
+        tmp.mkdir()
+        row = dict(run=str(other), tmpdir=str(tmp), closed="2026-01-01T00:00:00Z")
+        other.rmdir()
+        return tmp, row, dict(row, run=str(alias), cleaned="2026-01-02T00:00:00Z")
+
+    def test_tmp_allocation_refuses_legacy_alias_cleanup_of_lifecycle_run(self):
+        tmp, row, cleaned = self.removed_run_alias()
+        registry = self.state / "local-runs.jsonl"
+        data = A.encode(dict(row, lifecycle=1)) + A.encode(cleaned)
+        self.write(registry, data)
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(tmp)):
+            with self.assertRaisesRegex(A.Refuse, "run registry"):
+                self.store.make_tmp(str(tmp))
+        self.assertEqual(list(tmp.iterdir()), [])
+        self.assertEqual(list(self.run.iterdir()), [])
+        self.assertEqual(registry.read_bytes(), data)
+
+    def test_tmp_allocation_allows_legacy_alias_cleanup_after_run_removal(self):
+        # Legacy rows identify RUN by resolved path alone.
+        tmp, row, cleaned = self.removed_run_alias()
+        registry = self.state / "local-runs.jsonl"
+        self.write(registry, A.encode(row))
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(tmp)):
+            with self.assertRaisesRegex(A.Refuse, "unsafe QARGI_RUN_TMP"):
+                self.store.make_tmp(str(tmp))
+            with registry.open("ab") as stream:
+                stream.write(A.encode(cleaned))
+            evidence = self.store.make_tmp(str(tmp))
+            self.assertEqual(Path(evidence["path"]).parent, tmp)
             self.assertTrue(self.store.drop_tmp(evidence))
 
     def test_tmp_preflight_before_the_first_run(self):

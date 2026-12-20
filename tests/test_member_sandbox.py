@@ -534,6 +534,79 @@ class Policy(Scratch):
         with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "protected path"):
             box.hold_directories(locks)
 
+    def test_ambiguous_registry_never_releases_reservations(self):
+        boxes = [M.view(self.row, "per_call"), M.view(self.row, "process", PROCESS)]
+        alias = self.sibling.with_name("qargi.OTH123")
+        alias.symlink_to(self.sibling)
+        first = dict(lifecycle=1, run=str(self.sibling), tmpdir=str(self.tools), closed="2026-01-01T00:00:00Z")
+        second = dict(lifecycle=1, run=str(alias), tmpdir=str(self.other), cleaned="2026-01-02T00:00:00Z")
+        elsewhere = second | {"run": str(self.root / self.sibling.name)}
+        legacy = dict(run=str(alias), tmpdir=str(self.other), cleaned="2026-01-02T00:00:00Z")
+        duplicate = json.dumps(first)[:-1] + ', "tmpdir": "/private-value"}'
+        cases = [(duplicate,), (json.dumps(first)[:-1] + ', "answers":{"k":1,"k":2}}',)]
+        for other in (second, elsewhere, legacy, legacy | {"run": elsewhere["run"]}, legacy | {"run": first["run"]}):
+            pair = (json.dumps(first), json.dumps(other))
+            cases.extend((pair, pair[::-1]))
+        for name in ("qargi.short", "qargi.abcdefg", "qargi.a-bcde", "other"):
+            claim = first | {"run": str(self.root / name)}
+            cleanup = legacy | {"run": claim["run"]}
+            pair = (json.dumps(claim), json.dumps(cleanup))
+            cases.extend((pair[:1], pair, pair[::-1]))
+        for lines in cases:
+            with self.subTest(lines=lines):
+                data = "\n".join((json.dumps(self.row), *lines))
+                put(self.registry, data)
+                with self.assertRaisesRegex(M.Refused, "registry"):
+                    M.allocation_exclusions(str(self.passwd), None)
+                for box in boxes:
+                    with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "registry"):
+                        box.hold_directories(locks)
+                for shape, modes in (("per_call", None), ("process", PROCESS)):
+                    with self.assertRaisesRegex(M.Refused, "registry") as error:
+                        M.view(self.row, shape, modes)
+                    self.assertNotIn(str(self.root), str(error.exception))
+                    self.assertNotIn("private-value", str(error.exception))
+                self.assertEqual(self.registry.read_text(), data)
+        parent = self.root / "alias"
+        parent.symlink_to(self.sibling.parent)
+        for cleaned in ({}, {"cleaned": "2026-01-02T00:00:00Z"}):
+            latest = first | {"run": str(parent / self.sibling.name)} | cleaned
+            put(self.registry, "\n".join(map(json.dumps, (self.row, first, latest))))
+            self.assertEqual(str(self.tools) in M.view(self.row, "per_call").foreign_tmps, not cleaned)
+
+    def test_invalid_release_markers_fail_before_and_after_allocation_wait(self):
+        shapes = (("per_call", None), ("process", PROCESS))
+        boxes = [M.view(self.row, shape, modes) for shape, modes in shapes]
+        foreign = dict(run=str(self.sibling), tmpdir=str(self.tools), closed="2026-01-01T00:00:00Z")
+        for identity in ({}, {"lifecycle": 1}):
+            row = foreign | identity
+            for mark in (True, False, None, 0, 1, [], {"pending": True}, "", "false", "2025-02-29T00:00:00Z",
+                         "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00Z "):
+                bad = row | {"cleaned": mark}
+                with self.subTest(identity=identity, mark=mark):
+                    data = "\n".join(map(json.dumps, (self.row, bad)))
+                    put(self.registry, data)
+                    with self.assertRaisesRegex(M.Refused, "registry"):
+                        M.allocation_exclusions(str(self.passwd), None)
+                    for box, (shape, modes) in zip(boxes, shapes):
+                        with self.assertRaisesRegex(M.Refused, "registry"):
+                            M.view(self.row, shape, modes)
+                        with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "registry"):
+                            box.hold_directories(locks)
+                    self.assertEqual(self.registry.read_text(), data)
+            for invalid in (row | {"closed": False}, row | {"cleaned": True}, row | {"tmpdir": "relative"}):
+                put(self.registry, "\n".join(map(json.dumps, (self.row, invalid, row))))
+                with self.assertRaisesRegex(M.Refused, "registry"):
+                    M._probe_view("process", PROCESS)
+
+    def test_changed_current_tmp_refused_at_launch(self):
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            put(self.registry, json.dumps(self.row | {"tmpdir": str(self.passwd)}))
+            with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "registry"):
+                box.hold_directories(locks)
+            put(self.registry, json.dumps(self.row))
+
     def test_stale_view_missing_a_scratch_mask_must_be_rebuilt(self):
         self.outside_hidden_roots()
         box = M.view(self.row, "per_call")
@@ -554,7 +627,8 @@ class Policy(Scratch):
         alias.symlink_to(self.sibling.parent)
         row = dict(run=str(self.sibling), tmpdir=str(foreign), command_request=1)
         self.sibling.rmdir()
-        for change in ({}, {"closed": True}, {"run": str(alias / self.sibling.name), "cleaned": True}):
+        for change in ({}, {"closed": "2025-01-01T00:00:00Z"},
+                       {"run": str(alias / self.sibling.name), "cleaned": "2025-01-02T00:00:00Z"}):
             row.update(change)
             with self.registry.open("a") as stream:
                 stream.write(json.dumps(row) + "\n")
@@ -1348,7 +1422,7 @@ qargi
         foreign = self.root / "external" / "command"
         with self.registry.open("a") as stream:
             stream.write(json.dumps(dict(run=str(self.run_dir.parent / "qargi.absent"), tmpdir=str(foreign),
-                                         command_request=1, closed=True)) + "\n")
+                                         command_request=1, closed="2026-01-01T00:00:00Z")) + "\n")
         targets = [self.home / ".ssh/id_x", self.conf / "credentials/marshal_x", self.home / ".claude/.credentials.json",
                    foreign / "marker",
                    self.home / ".codex/auth.json", self.home / ".config/gh/hosts.yml", self.conf / "packs/example",
@@ -1396,6 +1470,8 @@ assert sys.stdin.read() == "prompt"
             self.row["class"] = role
             self.row["tmpdir"] = str(self.run_dir / "tmp")
             Path(self.row["tmpdir"]).mkdir(exist_ok=True)
+            with self.registry.open("a") as stream:
+                stream.write(json.dumps(self.row) + "\n")
             command = ["/bin/bash", "-c", 'touch "$OUT/test" "$TMP/test" "$HOME/test" && test ! -w "$RUN_DIR" || exit 2; '
                        'test -w "$CLONE" && test -w "$CLONE/.git"']
             self.assertEqual(M.run(self.row, command, "process", PROCESS), int(role == "read-only"))

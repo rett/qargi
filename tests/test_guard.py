@@ -11614,8 +11614,9 @@ def box_world(tc):
     rows = []
     for name, role, cls, project in (("build", "build", "write", "alpha"), ("review", "review", "read-only", "alpha"), ("beta", "build", "write", "beta"),
                                      ("closed", "build", "write", "alpha")):
-        run = os.path.join(t, "runs", "qargi." + name)
-        tmp = os.path.join(t, "shm", "qargi-run." + name)
+        suffix = name.ljust(6, "0")
+        run = os.path.join(t, "runs", "qargi." + suffix)
+        tmp = os.path.join(t, "shm", "qargi-run." + suffix)
         for d in ("clone/src", "out", "home", "contract"):
             os.makedirs(os.path.join(run, d))
         os.makedirs(tmp)
@@ -11624,7 +11625,7 @@ def box_world(tc):
         w.runs[name], w.tmps[name] = run, tmp
         rows.append({"run": run, "slug": name, "ability": role, "class": cls, "project": project, "tmpdir": tmp, "repo": w.repo,
                      "lifecycle": 1, "in_session_runtime": "claude-code"})
-    rows.append(dict(rows[-1], closed=True))
+    rows.append(dict(rows[-1], closed="2026-12-16T12:00:00Z"))
     put_text(os.path.join(w.state, "local-runs.jsonl"), "".join(json.dumps(r) + "\n" for r in rows))
     put_text(os.path.join(w.conf, "projects", "beta.json"), json.dumps({"repo": {"path": w.repo}}))
 
@@ -11892,7 +11893,7 @@ class SandboxPaths(HookCase):
         put_text(foreign + "/file", "fixture")
         os.symlink(foreign, self.clone + "/linked")
         with open(w.state + "/local-runs.jsonl", "a") as stream:
-            stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=foreign, command_request=1)) + "\n")
+            stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=foreign, lifecycle=1, command_request=1)) + "\n")
         self.allowed([("Read", {"file_path": w.tmps["build"] + "/mine"}),
                       ("Read", {"file_path": foreign + "-sibling/file"})], QARGI_MEMBER_RUN=mark)
         cases = [("Read", {"file_path": foreign + "/file"}), ("Read", {"file_path": self.clone + "/linked/file"}),
@@ -11906,7 +11907,7 @@ class SandboxPaths(HookCase):
             foreign = root + "/command"
             put_text(foreign + "/file", "fixture")
             with open(w.state + "/local-runs.jsonl", "a") as stream:
-                stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=foreign, command_request=1)) + "\n")
+                stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=foreign, lifecycle=1, command_request=1)) + "\n")
             for accept in (None, {"claude-code": ACCEPTED}):
                 w.answers(accept=accept)
                 cases = [("Read", {"file_path": foreign + "/file"}), ("Write", {"file_path": foreign + "/new"})]
@@ -11941,7 +11942,7 @@ class SandboxPaths(HookCase):
                     with self.subTest(root=root, accepted=bool(accept), marked=bool(env)):
                         self.refused(cases, "[member-box-run]", **env)
             # The latest row for the same resolved run releases the reused path.
-            w.register_build(**dict(fields, run=w.t + "/runs-alias/qargi.beta", cleaned="2026-12-17T12:00:00Z"))
+            w.register_build(**dict(fields, run=w.t + "/runs-alias/" + os.path.basename(gone), cleaned="2026-12-17T12:00:00Z"))
             self.allowed(cases)
             w.answers()
             self.allowed([("Read", {"file_path": tmp + "/file"}), ("Grep", {"path": root, "pattern": "fixture"})],
@@ -11973,7 +11974,7 @@ class SandboxPaths(HookCase):
         # Descendants never identify the caller.
         self.refused(searches, "[member-box-path]")
         with open(w.state + "/local-runs.jsonl", "a") as stream:
-            stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=w.tmps["beta"], command_request=1)) + "\n")
+            stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=w.tmps["beta"], lifecycle=1, command_request=1)) + "\n")
         for accept in (None, {"claude-code": ACCEPTED}):
             w.answers(accept=accept)
             self.refused(searches, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])

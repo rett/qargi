@@ -45,6 +45,17 @@ def _directory_lock(fd, command, kind):
     return struct.unpack_from("h", fcntl.fcntl(fd, command, record))[0]
 
 
+def _reservations(current=None, *, expected_tmp=None):
+    try:
+        parents, runs, tmps = paths_doc.sandbox_run_roots(current, expected_tmp=expected_tmp)
+        scratch = frozenset((p, os.path.realpath(p)) for p in parents)
+        if any(real == "/" for _, real in scratch) or "/" in runs or "/" in tmps:
+            raise ValueError("cannot hide the filesystem root")
+        return scratch, runs, tmps
+    except (OSError, ValueError):
+        raise Refused("cannot resolve the run registry for the member sandbox") from None
+
+
 @dataclass
 class View:
     home: str
@@ -60,6 +71,7 @@ class View:
     env: dict = field(default_factory=dict)
     run: str | None = None
     qargi: str | None = None
+    tmp: str | None = None
 
     def hold_directories(self, stack):
         """Hand off from prepare's shared flock to live directory locks."""
@@ -84,7 +96,7 @@ class View:
             # Check the final binds, including any added by the launcher.
             if not os.path.samestat(os.fstat(state), os.lstat(paths.state())):
                 raise Refused("member state changed during launch")
-            _, runs, tmps = paths_doc.sandbox_run_roots(self.run)
+            _, runs, tmps = _reservations(self.run, expected_tmp=self.tmp)
             gate.check_bind_paths({"binds": [{"path": p} for p in self.binds]}, None, runs + tmps)
             masks = set(gate._tmpfs_targets(self))
             if any(not _covered(p, masks) and os.path.exists(p) for p in runs + tmps):
@@ -295,7 +307,7 @@ def _base(roots, modes, checkouts, repo=None):
     if "/" in registered or any(os.path.realpath(p) == "/" for p in hidden + protected):
         raise Refused("cannot hide the filesystem root")
     box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden + protected, no_bind, modes, logins, foreign,
-               run=roots.get("RUN"))
+               run=roots.get("RUN"), tmp=roots.get("TMP"))
     # The gate compares mount candidates pairwise. Most runs share a scratch
     # parent or keep TMP under an area the gate already hides.
     masks = set(gate._tmpfs_targets(box))
@@ -402,7 +414,7 @@ def view(run_record, shape, runtime_sandbox=None, *, env_pass=(), home=None, exe
 
 
 def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, executable=None):
-    if not isinstance(run_record, dict) or run_record.get("closed"):
+    if not isinstance(run_record, dict) or "closed" in run_record or "cleaned" in run_record:
         raise Refused("expected an open registry row")
     run = _directory(run_record.get("run"))
     tmp = _directory(run_record.get("tmpdir"))
