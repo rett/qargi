@@ -1628,7 +1628,8 @@ def launch_tmp(store, run, real=True):
 
     build calls it first (its refusal is raised after the check of the hidden places, which names a TMP that is a link into one): a real run holds the lifecycle
     lock there (lib/local.sh takes it for a real run only, so a --dry-run reads the record without it, as it reads the rest of the prepared state); run_started
-    calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery, and takes the path from that call.
+    calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery. The member launch
+    paths also require the lock and recheck ownership after allocation waits, including refresh and client version queries.
 
     A real launch (real true) needs the run's lifecycle record, at the first call and at the last: when the lead's registry has no row for the run, or one with
     no lifecycle marker, nothing is given to a runtime. The pathname of the registry (or RUN/tmp) is the answer of a dry run (real false) of a run that has no
@@ -3045,6 +3046,49 @@ def process_view(plan, row):
     return box
 
 
+def reservation_view(plan, row):
+    """Validate the actual allocation even when there will be no outer mounts."""
+    if plan["sandbox"] is None:
+        return sandbox.view(row, "per_call")
+    return sandbox.view(row, "process", plan["sandbox"], env_pass=plan.get("env_pass", ()), home=plan.get("home"))
+
+
+def check_launch_tmp(plan, row):
+    """A lane or allocation wait can outlast the directory checked by build."""
+    try:
+        store = A.Store(row["run"])
+        store.require_lock()
+        path = launch_tmp(store, row["run"])
+    except (Stop, A.Refuse, OSError, ValueError):
+        sandbox_off("cannot verify prepared TMP ownership under the lifecycle lock")
+    if path != plan["env"]["TMPDIR"] or path != row["tmpdir"]:
+        sandbox_off("prepared TMP changed before launch")
+
+
+def check_writer_launch(plan):
+    """Rebuild after any lane wait, then hand off to locks held through dispatch."""
+    row = plan.get("weak_row")
+    if row is None:
+        sandbox_off("missing accepted run registration")
+    try:
+        box = reservation_view(plan, row)
+        # Only these two roots are reserved for the unboxed writer.
+        box.binds = {box.run: "ro", box.tmp: "rw"}
+        box.hold_directories(plan["bind_locks"])
+        current = A.Store(row["run"]).authority(active=True)
+        # Beginning an attempt can clear verified. Compare only the fields
+        # that identify the reservation and its launch policy.
+        fields = ("run", "tmpdir", "project", "class", "repo", "lifecycle", "in_session_runtime", "command_request", "runtime")
+        if any((k in current, current.get(k)) != (k in row, row.get(k)) for k in fields):
+            sandbox_off("the accepted run registration changed")
+        check_launch_tmp(plan, current)
+        if (current["class"] not in P.SANDBOX_EXCEPTION_CLASSES
+                or not P.sandbox_acceptance(plan["project"], plan["runtime"])):
+            sandbox_off("the sandbox exception is no longer authorized")
+    except (A.Refuse, *sandbox.ERRORS):
+        sandbox_off("cannot validate member reservations at launch")
+
+
 def prepare_sandbox(plan, run):
     """Probe before a refresh or an attempt. A refused bind never selects the weak path."""
     row = A.Store(run).authority(active=True)
@@ -3054,17 +3098,24 @@ def prepare_sandbox(plan, run):
             run, plan["project"], plan["class"], plan["env"]["TMPDIR"]):
         sandbox_off("the run does not match the registry")
     modes = plan["sandbox"]
-    ok, why = sandbox.probe("process", modes) if modes else (False, "no dispatch.sandbox")
+    try:
+        ok, why = (sandbox.probe("process", modes, require_policy=True) if modes is not None
+                   else (False, "no dispatch.sandbox"))
+        if ok:
+            process_view(plan, row)
+        else:
+            reservation_view(plan, row)
+    except OSError:
+        sandbox_off("cannot read member sandbox policy or reservations")
+    except sandbox.ERRORS as e:
+        sandbox_off(e)
     if not ok:
         accepted = P.sandbox_acceptance(plan["project"], plan["runtime"]) if row["class"] in P.SANDBOX_EXCEPTION_CLASSES else None
         if not accepted:
             sandbox_off(why)
+        plan["weak_row"] = row
         print("SANDBOX=weak (accepted by %(by)s at %(at)s)" % accepted, flush=True)
         return None
-    try:
-        process_view(plan, row)
-    except sandbox.ERRORS as e:
-        sandbox_off(e)
     print("SANDBOX=strong", flush=True)
     return row
 
@@ -3082,6 +3133,10 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
         why = launch_problem(plan)
         if why:
             fail("%s; start the run again" % why, 1)
+        # Every member plan carries sandbox, including a runtime with no
+        # declaration (None). A standalone refresh has no member plan.
+        if not refresh or "sandbox" in plan:
+            check_writer_launch(plan)
         return subprocess.Popen(argv, cwd=cwd, env=env, pass_fds=tuple(locks), **options), None
     try:
         box = process_view(plan, row)
@@ -3096,6 +3151,7 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
         elif final:
             box.binds[os.path.dirname(final["path"])] = "rw"
         box.hold_directories(plan["bind_locks"], refresh_source=source)
+        check_launch_tmp(plan, row)
         box.clone = cwd
         expect = sandbox._expect(box)
         spec = dict(expect=expect, cwd=cwd, env=box.env, argv=argv)
@@ -3171,6 +3227,8 @@ def run_with_bind_locks(plan, run, pending, sig):
     if home and home.get("wait") is not None:            # --wait: the lane is taken, or refused as lane-busy, before the attempt is recorded and before anything is made
         pre = take_lock(home, plan["runtime"], sig)
     try:
+        if plan["box_row"] is None:
+            check_writer_launch(plan)
         return run_owned_lane(plan, run, pending, sig, pre)
     finally:
         if pre is not None:                              # run_started lets them go when it was reached (and then the list is empty)
@@ -3252,7 +3310,8 @@ def client_record(plan):
     or answer), prefix (the pinned script and its flags), chain ([{path, sha256, discarded_arg_count}] of the plain launchers followed)
     and notes, with or without a version_argv. None when there is neither. sha256 is that of the executable file (its real path), taken before the
     client is started for the request (null when the file cannot be read). A failure of any kind records version null and the reason (reason): asking
-    never fails the run. Run once, in the member's environment and directory, with no standard input and a bound, with the launch record's prefix."""
+    is best effort, but a sandbox policy refusal stops dispatch. Run once, in the member's environment and directory, with no standard input and a
+    bound, with the launch record's prefix."""
     va = plan.get("version_argv")
     launch = plan.get("launch")
     if not va and not launch:
@@ -3265,6 +3324,15 @@ def client_record(plan):
         return rec
     argv = launch_argv(plan, list(va))
     rec.update(argv=list(va), version=None)
+    # Policy failures must never become best-effort version diagnostics.
+    if plan.get("box_row"):
+        check_launch_tmp(plan, plan["box_row"])
+    else:
+        why = launch_problem(plan)
+        if why:
+            rec["reason"] = "could not start: %s" % why
+            return rec
+        check_writer_launch(plan)
     try:
         if plan.get("box_row"):
             proc, reader = start_runtime(plan, argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -3279,10 +3347,6 @@ def client_record(plan):
             finally:
                 os.close(reader)
         else:
-            why = launch_problem(plan)
-            if why:
-                rec["reason"] = "could not start: %s" % why
-                return rec
             code, line = PE.query_version(argv[0], argv[1:], CLIENT_VERSION_TIMEOUT, cwd=plan["cwd"], env=plan["env"])
     except subprocess.TimeoutExpired:
         rec["reason"] = "no version after %d seconds" % CLIENT_VERSION_TIMEOUT

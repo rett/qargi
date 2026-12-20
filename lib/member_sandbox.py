@@ -682,11 +682,14 @@ def _probe_view(shape, runtime):
     # These private paths name no host binds and the probe writes nothing.
     roots.update(RUN="/tmp/member-probe", TMP="/tmp/member-probe/tmp")
     box.env = _environment(roots, POLICY["member"], (), None)
+    box.check_tmps()
     return box
 
 
-def probe(shape=None, runtime_sandbox=None, *, nested=False):
-    """Probe both shapes by default. nested=True also exercises a second bwrap inside the process shape."""
+def probe(shape=None, runtime_sandbox=None, *, nested=False, require_policy=False):
+    """Probe both shapes by default. Diagnostics report policy failures as
+    unavailable. A launch must distinguish them from a failed host probe."""
+    checking_policy = False
     try:
         if shape in (None, "per_call"):
             ok, why = gate.probe_namespaces(PROFILE)
@@ -697,7 +700,9 @@ def probe(shape=None, runtime_sandbox=None, *, nested=False):
                     why = "user namespaces disabled: " + why
                 return False, "; ".join([why] + hints)
         for kind in (shape,) if shape else ("per_call", "process"):
+            checking_policy = True
             box = _probe_view(kind, runtime_sandbox if kind == "process" else None)
+            checking_policy = False
             command = None
             if kind == "process" and nested:
                 command = [gate.find_bwrap(), "--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--", "/bin/true"]
@@ -706,6 +711,10 @@ def probe(shape=None, runtime_sandbox=None, *, nested=False):
                 return False, "inner bwrap exited %d" % status
         return True, ""
     except ERRORS as e:
+        if checking_policy:
+            if require_policy:
+                raise Refused("cannot establish member sandbox policy") from None
+            return False, "cannot establish member sandbox policy"
         return False, str(e)
 
 

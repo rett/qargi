@@ -277,14 +277,46 @@ class Policy(Scratch):
             for step in (signin, lock, attempt, weak):
                 step.assert_not_called()
 
+    def prepared_tmp(self):
+        """Create private scratch evidence and hold the real lifecycle lock on fd 7."""
+        self.tmp = self.tmp.rename(self.root / "qargi-run.Abc123")
+        self.row.update(tmpdir=str(self.tmp), lifecycle=1, command_request=1)
+        for directory in (self.state, self.run_dir, self.tmp):
+            directory.chmod(0o700)
+        put(self.registry, json.dumps(self.row) + "\n").chmod(0o600)
+        store = M.local_run.A.Store(self.run_dir)
+        try:
+            saved = os.dup(7)
+        except OSError:
+            saved = None
+        if saved is not None:
+            self.addCleanup(os.close, saved)
+            self.addCleanup(os.dup2, saved, 7)
+        fd = store.open_lock()
+        if fd != 7:
+            os.dup2(fd, 7)
+            os.close(fd)
+        self.addCleanup(os.close, 7)
+        fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fd, tmp = store.open_work(str(self.tmp))
+        try:
+            tmp["generation"] = store._stamp_generation(fd)
+        finally:
+            os.close(fd)
+        work = dict(run=store._work_identity(self.row["run"]), tmp=tmp)
+        Path(store.path).mkdir(mode=0o700)
+        put(Path(store.path) / "work.json", json.dumps(work)).chmod(0o600)
+        return store
+
     def test_early_refresh_holds_mounts_through_dispatch(self):
+        self.prepared_tmp()
         runner = M.local_run
         source = str(put(self.home / ".codex-members/marker", "fixture"))
         work = self.tmp / "refresh/work"
         work.mkdir(parents=True)
         home = dict(copies=[("auth", source)], expires={}, refresh_tried=set(),
                     private={"auth": {"expiry": {}, "refresh": {}}})
-        plan = dict(home=home, timeout_s=60)
+        plan = dict(home=home, timeout_s=60, env={"TMPDIR": str(self.tmp)})
 
         def refresh(*args):
             _, reader = runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None,
@@ -777,6 +809,196 @@ class Policy(Scratch):
                 put(self.registry, "\n".join(map(json.dumps, (self.row, invalid, row))))
                 with self.assertRaisesRegex(M.Refused, "registry"):
                     M._probe_view("process", PROCESS)
+
+    def test_writer_exception_requires_safe_reservations(self):
+        runner = M.local_run
+        plan = dict(runtime="fixture", project="p", env={"TMPDIR": str(self.tmp)}) | {"class": "write"}
+        valid = self.registry.read_text()
+        with (mock.patch.object(runner.A, "Store") as store,
+              mock.patch.object(runner.P, "sandbox_acceptance", return_value=dict(by="owner", at="then")) as accepted,
+              mock.patch.object(M, "_launch", side_effect=M.Refused("host unavailable")),
+              mock.patch.object(subprocess, "Popen") as start):
+            store.return_value.authority.return_value = self.row
+            for modes in (None, PROCESS):
+                plan["sandbox"] = modes
+                for extra in ("broken", json.dumps(dict(run=str(self.tmp / "nested"), tmpdir=str(self.other))),
+                              json.dumps(dict(run=str(self.sibling), tmpdir=str(self.clone), closed="2026-01-01T00:00:00Z")), ""):
+                    put(self.registry, valid + extra)
+                    if not extra:
+                        put(self.conf / "projects/q.json", json.dumps({"worktrees": {"root": str(self.run_dir.parent)}}))
+                    with self.subTest(modes=modes, extra=extra), self.assertRaisesRegex(runner.Stop, "member-sandbox-off") as err:
+                        runner.prepare_sandbox(plan, self.row["run"])
+                    self.assertNotIn(str(self.root), str(err.exception))
+                    accepted.assert_not_called()
+                put(self.conf / "projects/q.json", "{}")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertIsNone(runner.prepare_sandbox(plan, self.row["run"]))
+            self.assertIn("SANDBOX=weak", out.getvalue())
+            start.assert_not_called()
+
+    def test_accepted_writer_rechecks_after_wait_before_each_start(self):
+        runner = M.local_run
+        self.prepared_tmp()
+        client = put(self.tools / "client", "inert")
+        valid = self.registry.read_text()
+        project = self.conf / "projects/q.json"
+        foreign = dict(run=str(self.sibling), tmpdir=str(self.tmp / "reserved"))
+        with (mock.patch.object(runner.P, "sandbox_acceptance", return_value=dict(by="owner", at="then")),
+              mock.patch.object(M, "_launch", side_effect=M.Refused("host unavailable")),
+              mock.patch.object(subprocess, "Popen") as start, mock.patch.object(runner.PE, "query_version") as version,
+              contextlib.redirect_stdout(io.StringIO()), contextlib.ExitStack() as locks):
+            for modes in (None, PROCESS):
+                plan = dict(runtime="fixture", project="p", sandbox=modes, env={"TMPDIR": str(self.tmp)},
+                            cwd=str(self.clone), exe=str(client), version_argv=["--version"], bind_locks=locks)
+                plan["class"] = "write"
+                plan["box_row"] = runner.prepare_sandbox(plan, self.row["run"])
+                self.assertIsNone(plan["box_row"])
+                for extra, site in ((foreign, {}), (foreign | {"cleaned": "false"}, {}),
+                                    (self.row | {"closed": "2026-01-01T00:00:00Z"}, {}),
+                                    (self.row | {"tmpdir": str(self.passwd)}, {}),
+                                    (None, {"repo": {"path": str(self.tmp)}}),
+                                    (None, {"worktrees": {"root": str(self.run_dir.parent)}})):
+                    put(self.registry, valid + (json.dumps(extra) if extra else ""))
+                    put(project, json.dumps(site))
+                    for action in ("version", "refresh", "dispatch"):
+                        with (self.subTest(modes=modes, extra=extra, site=site, action=action),
+                              self.assertRaisesRegex(runner.Stop, "member-sandbox-off") as error):
+                            if action == "version":
+                                runner.client_record(plan)
+                            else:
+                                refresh = (str(self.tmp), {}, str(client)) if action == "refresh" else None
+                                runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None, refresh=refresh)
+                        self.assertNotIn(str(self.root), str(error.exception))
+                put(self.registry, valid)
+                put(project, "{}")
+            start.assert_not_called()
+            version.assert_not_called()
+
+    def launch_fixture(self):
+        runner = M.local_run
+        self.store = self.prepared_tmp()
+        self.client = put(self.tools / "client", "\x7fELF")
+        self.client.chmod(0o755)
+        self.start = self.enterContext(mock.patch.object(subprocess, "Popen"))
+        self.version = self.enterContext(mock.patch.object(runner.PE, "query_version", return_value=(0, "fixture")))
+        self.accept = self.enterContext(mock.patch.object(runner.P, "sandbox_acceptance", return_value=dict(by="owner", at="then")))
+        self.probe = self.enterContext(mock.patch.object(M, "_launch", return_value=0))
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def launch_plan(self, modes, strong=False):
+        self.probe.side_effect = None if strong else M.Refused("host unavailable")
+        plan = dict(runtime="fixture", project="p", sandbox=modes, env={"TMPDIR": str(self.tmp)},
+                    cwd=str(self.clone), exe=str(self.client), version_argv=["--version"], home=None,
+                    env_pass=[], bind_locks=self.enterContext(contextlib.ExitStack()))
+        plan["class"] = "write"
+        plan["box_row"] = M.local_run.prepare_sandbox(plan, self.row["run"])
+        self.assertEqual(plan["box_row"], self.row if strong else None)
+        return plan
+
+    def refuses_clients(self, plan, reason):
+        runner = M.local_run
+        for action in ("version", "refresh", "dispatch"):
+            with self.subTest(action=action), self.assertRaisesRegex(runner.Stop, "member-sandbox-off.*" + reason):
+                if action == "version":
+                    runner.client_record(plan)
+                else:
+                    refresh = (str(self.tmp / "work"), {}, str(self.client)) if action == "refresh" else None
+                    runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None, refresh=refresh)
+        self.start.assert_not_called()
+        self.version.assert_not_called()
+
+    def test_launch_rechecks_store_generation_directory_and_lock_after_wait(self):
+        self.launch_fixture()
+        token = self.tmp / M.local_run.A.TMP_TOKEN
+        evidence = Path(self.store.path) / "work.json"
+        original = evidence.read_text()
+        for modes, strong in ((None, False), (PROCESS, False), (PROCESS, True)):
+            plan = self.launch_plan(modes, strong)
+            with self.subTest(modes=modes, strong=strong):
+                old = self.tmp.rename(self.root / "old")
+                self.tmp.mkdir(mode=0o700)
+                put(token, (old / token.name).read_text()).chmod(0o600)
+                self.refuses_clients(plan, "TMP ownership")
+                token.unlink()
+                self.tmp.rmdir()
+                old.rename(self.tmp)
+                saved = token.read_text()
+                token.unlink()
+                self.refuses_clients(plan, "TMP ownership")
+                put(token, saved).chmod(0o600)
+                work = json.loads(original)
+                del work["tmp"]["generation"]
+                put(evidence, json.dumps(work))
+                self.refuses_clients(plan, "TMP ownership")
+                put(evidence, original)
+                fcntl.flock(7, fcntl.LOCK_UN)
+                self.refuses_clients(plan, "TMP ownership")
+                fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                M.local_run.check_launch_tmp(plan, self.row)
+
+    def test_writer_withdrawal_before_attempt_and_each_client(self):
+        self.launch_fixture()
+        runner = M.local_run
+        for modes in (None, PROCESS):
+            plan = self.launch_plan(modes)
+            self.accept.return_value = None
+            self.refuses_clients(plan, "no longer authorized")
+            self.accept.return_value = dict(by="owner", at="then")
+            plan["home"] = dict(wait=1, links=[], path=str(self.run_dir / "home/fixture"), env="FIXTURE_HOME")
+
+            def withdraw(*args):
+                self.accept.return_value = None
+                return []
+
+            with (mock.patch.object(runner, "take_lock", side_effect=withdraw) as lane,
+                  mock.patch.object(runner, "lane_clear"), mock.patch.object(runner, "run_owned_lane") as attempt,
+                  self.assertRaisesRegex(runner.Stop, "no longer authorized")):
+                runner.run_with_bind_locks(plan, self.row["run"], None, runner.Signals())
+            lane.assert_called_once()
+            attempt.assert_not_called()
+            self.start.assert_not_called()
+            self.version.assert_not_called()
+            self.accept.return_value = dict(by="owner", at="then")
+
+    def test_accepted_version_query_does_not_authorize_dispatch(self):
+        self.launch_fixture()
+        runner = M.local_run
+        for modes in (None, PROCESS):
+            plan = self.launch_plan(modes)
+            self.assertEqual(runner.client_record(plan)["version"], "fixture")
+            self.version.assert_called_once()
+            self.version.reset_mock()
+            self.accept.return_value = None
+            with self.assertRaisesRegex(runner.Stop, "no longer authorized"):
+                runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None)
+            self.start.assert_not_called()
+            self.accept.return_value = dict(by="owner", at="then")
+
+    def test_version_and_dispatch_each_check_after_allocation_wait(self):
+        self.launch_fixture()
+        runner = M.local_run
+        hold = M.View.hold_directories
+        token = self.tmp / runner.A.TMP_TOKEN
+        saved = token.read_text()
+
+        def lose_token(box, *args, **kwargs):
+            hold(box, *args, **kwargs)
+            token.unlink()
+
+        for modes, strong in ((None, False), (PROCESS, False), (PROCESS, True)):
+            plan = self.launch_plan(modes, strong)
+            for action in ("version", "dispatch"):
+                with (self.subTest(action=action, modes=modes, strong=strong),
+                      mock.patch.object(M.View, "hold_directories", lose_token),
+                      self.assertRaisesRegex(runner.Stop, "TMP ownership")):
+                    if action == "version":
+                        runner.client_record(plan)
+                    else:
+                        runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None)
+                self.assertFalse(token.exists())
+                put(token, saved).chmod(0o600)
+        self.start.assert_not_called()
+        self.version.assert_not_called()
 
     def test_changed_current_tmp_refused_at_launch(self):
         for shape, modes in (("per_call", None), ("process", PROCESS)):
