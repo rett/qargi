@@ -137,6 +137,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - CI now installs the checksum-pinned gitleaks release the secret scan requires (8.30.1) instead of the Ubuntu package, which lacked the `git` and `dir` commands the scan runs.
 - `test_a_moved_ref_changes_nothing` in `tests/test_owner_object.py` calls `verify` once and compares that result with the earlier one, ignoring only its own `verified_at`; it called `verify` twice, so a second boundary between the calls failed a whole-suite run.
 - When the pull request lookup command fails, `release push` and `release fix --push` can still plan and push the branch through the usual gates. They report failure after the push because the pull request remains unverified.
+- The README and queue reference now explain which whole-suite runs share a slot across projects, how qargi locates the lock and when each command releases it.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
