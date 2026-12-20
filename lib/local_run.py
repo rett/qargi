@@ -3039,8 +3039,9 @@ def process_view(plan, row):
             protected = box.no_bind + [row["tmpdir"], "/proc"]
             for h in (roots["HOME"], roots["PASSWD_HOME"]):
                 protected.extend(os.path.join(h, p) for p in sandbox.POLICY["private"])
-            sandbox.gate.check_bind_paths({"binds": [{"path": f}]}, box.home, protected)
+            sandbox.check_binds([f], protected, box.home)
             box.binds[f] = "ro"
+    box.check_tmps()
     return box
 
 
@@ -3094,7 +3095,7 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
             box.env = env
         elif final:
             box.binds[os.path.dirname(final["path"])] = "rw"
-        box.hold_directories(plan["bind_locks"])
+        box.hold_directories(plan["bind_locks"], refresh_source=source)
         box.clone = cwd
         expect = sandbox._expect(box)
         spec = dict(expect=expect, cwd=cwd, env=box.env, argv=argv)

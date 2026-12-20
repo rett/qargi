@@ -713,7 +713,9 @@ class Store:
         and opened through the descriptor of its parent without following a link, its identity read from those two descriptors, and
         the generation token written into the directory just opened. init compares the directory it finds with this evidence, so a
         directory put in TMP's place between the two is refused rather than adopted. On a failure nothing made here is left."""
-        excluded = check_allocation(os.path.dirname(self.run), parent)
+        excluded, historical = check_allocation(os.path.dirname(self.run), parent)
+        need(not any(paths_doc.below(p, self.run) for p in historical),
+             "new RUN contains a historical scratch parent")
         need(not any(paths_doc.below(self.run, p) or paths_doc.below(p, self.run) for p in excluded),
              "new RUN overlaps a member RUN, TMP or tool bind")
         if parent is None:
@@ -722,13 +724,14 @@ class Store:
             need(not paths_doc.below(parent, self.run), "QARGI_RUN_TMP inside the new RUN")
             alphabet = string.ascii_letters + string.digits
             names = ('qargi-run.' + ''.join(secrets.choice(alphabet) for _ in range(6)) for _ in range(100))
+        reserved = excluded | historical
         pfd = directory(parent, private_leaf=False)
         try:
             pst = os.fstat(pfd)
             for name in names:
                 candidate = parent + '/' + name
                 self._tmp_place(candidate)
-                if name != 'tmp' and any(paths_doc.below(p, candidate) for p in excluded):
+                if name != 'tmp' and any(paths_doc.below(p, candidate) for p in reserved):
                     continue  # even an absent registered path is reserved until cleanup
                 try:
                     os.mkdir(name, 0o700, dir_fd=pfd)

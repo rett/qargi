@@ -1744,12 +1744,6 @@ case $verb in
     prepare_tmp check-tmp "$SCR" <<<"$TMPAT" || fail "cannot allocate private RUN and TMP directories; nothing was made"
     RUN=$(mktemp -d "$SCR/qargi.XXXXXX") || fail "cannot create the run directory"
     trap 'rm -rf --one-file-system -- "$RUN"' EXIT
-    mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract" || fail "cannot initialize the run directory"
-    # the contract of the run (CONTRACT below): the core, the part of the run's class, the runtime's addenda as one more file, and manifest.example.json
-    # that the write part points at; the task block carries the texts (taskblock_write), the directory keeps the run's copy of them
-    { printf '%s' "$CT_CORE" > "$RUN/contract/core.md" && printf '%s' "$CT_CLASS" > "$RUN/contract/$CLASS.md" && cp "$CT/manifest.example.json" "$RUN/contract/"; } \
-      || fail "could not write the contract of the run into $RUN/contract"
-    [ -z "$ADDENDA" ] || printf '%s\n' "$ADDENDA" > "$RUN/contract/runtime-addenda.md" || fail "could not write the contract of the run into $RUN/contract"
     # a private temporary directory for the run's test sandboxes (SHM above); `clean` removes it, so a run leaves nothing behind in /dev/shm and
     # parallel runs never touch each other's files
     # TMP is made, its identity read and its generation token written in one step (lib/attempts.py make_tmp): TMPEV is that evidence, and lifecycle
@@ -1767,6 +1761,13 @@ case $verb in
       [ "$gone" = true ] || echo "qargi: $TMPD is not the directory prepare made: it is left as it is" >&2
     }
     trap prep_undo EXIT
+    # Only populate RUN once make-tmp has checked both generated names.
+    mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract" || fail "cannot initialize the run directory"
+    # the contract of the run (CONTRACT below): the core, the part of the run's class, the runtime's addenda as one more file, and manifest.example.json
+    # that the write part points at; the task block carries the texts (taskblock_write), the directory keeps the run's copy of them
+    { printf '%s' "$CT_CORE" > "$RUN/contract/core.md" && printf '%s' "$CT_CLASS" > "$RUN/contract/$CLASS.md" && cp "$CT/manifest.example.json" "$RUN/contract/"; } \
+      || fail "could not write the contract of the run into $RUN/contract"
+    [ -z "$ADDENDA" ] || printf '%s\n' "$ADDENDA" > "$RUN/contract/runtime-addenda.md" || fail "could not write the contract of the run into $RUN/contract"
     printf '%s\n' "$TMPD" > "$RUN/tmpdir"
     [ -z "$TMPDISK" ] || echo "qargi: note: TMP is $TMPD, on disk in the run and not under ${QARGI_RUN_TMP:-/dev/shm}: the sandbox of $R hides $TMPDISK from the member (dispatch.hidden_paths)" >&2
     printf '%s\n' "$ROLE" > "$RUN/ability"

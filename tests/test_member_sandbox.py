@@ -534,6 +534,185 @@ class Policy(Scratch):
         with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "protected path"):
             box.hold_directories(locks)
 
+    def test_external_tmp_under_historical_scratch(self):
+        self.outside_hidden_roots()
+        parent = self.root / "historical"
+        parent.mkdir()
+        self.tmp = parent / "qargi-run.Abc123"
+        self.tmp.mkdir()
+        self.row["tmpdir"] = str(self.tmp)
+        old = dict(run=str(parent / "qargi.OLD123"), tmpdir=str(parent / "gone"),
+                   cleaned="2025-01-01T00:00:00Z")
+        data = "\n".join(map(json.dumps, (self.row, old)))
+        put(self.registry, data)
+        with mock.patch.object(M, "allocation_roots", return_value=[str(self.root)]):
+            M.allocation_exclusions(str(self.run_dir.parent), str(parent))
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            with self.subTest(shape=shape):
+                box = M.view(self.row, shape, modes)
+                self.assertIn(str(parent), M._expect(box)["tmpfs"])
+                self.assertEqual(box.binds[str(self.tmp)], "rw")
+                with contextlib.ExitStack() as locks:
+                    box.hold_directories(locks)
+        self.assertEqual(self.registry.read_text(), data)
+
+    def test_generated_names_cannot_contain_historical_parents(self):
+        run = self.passwd / "qargi.Abc123"
+        run.mkdir()
+        store = M.local_run.A.Store(run)
+        candidate = self.passwd / "qargi-run.AAAAAA"
+        alias = self.root / "old-parent"
+        alias.symlink_to(self.passwd)
+        for parent in (run, run / "gone", candidate, candidate / "gone",
+                       alias / candidate.name / "gone"):
+            old = dict(run=str(parent / "qargi.OLD123"), tmpdir=str(parent / "former"),
+                       cleaned="2025-01-01T00:00:00Z")
+            put(self.registry, json.dumps(old))
+            with (self.subTest(parent=parent), mock.patch.dict(os.environ, QARGI_RUN_TMP=str(self.passwd)),
+                  mock.patch.object(secrets, "choice", return_value="A"), mock.patch.object(os, "mkdir") as create):
+                with self.assertRaisesRegex(M.local_run.A.Refuse, "historical scratch parent|no free"):
+                    store.make_tmp(str(self.passwd))
+                create.assert_not_called()
+                self.assertFalse(candidate.exists())
+
+    def test_scratch_masks_never_authorize_tools_or_overlap(self):
+        parent = self.root / "history"
+        tools = parent / "other/tools"
+        tools.mkdir(parents=True)
+        alias = self.root / "alias"
+        alias.symlink_to(parent)
+        with self.registry.open("a") as stream:
+            stream.write(json.dumps(dict(run=str(alias / "gone"), tmpdir=str(parent / "gone"), cleaned="2026-01-02T00:00:00Z")))
+        original = self.registry.read_text()
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            put(self.registry, original)
+            for tool in (tools, parent, parent.parent):
+                self.answers(binds=[str(tool)])
+                with self.subTest(tool=tool, shape=shape), self.assertRaises(M.Refused):
+                    M.view(self.row, shape, modes)
+            self.answers()
+            conflict = self.row | {"tmpdir": str(parent)}
+            put(self.registry, original + "\n" + json.dumps(conflict))
+            with self.assertRaisesRegex(M.Refused, "protected path"):
+                M.view(conflict, shape, modes)
+            nested = parent / "new"
+            nested.mkdir(exist_ok=True)
+            current = self.row | {"tmpdir": str(nested)}
+            put(self.registry, original + "\n" + json.dumps(current))
+            M.view(current, shape, modes)
+            for foreign in (parent, nested, nested / "child"):
+                link = self.root / "redirect"
+                link.symlink_to(foreign)
+                for run, tmp in ((link, self.other), (self.sibling, link)):
+                    row = dict(run=str(run), tmpdir=str(tmp), closed="2026-01-01T00:00:00Z")
+                    put(self.registry, json.dumps(current) + "\n" + json.dumps(row))
+                    with self.subTest(run=run, tmp=tmp, shape=shape), self.assertRaisesRegex(M.Refused, "protected path"):
+                        M.view(current, shape, modes)
+                link.unlink()
+
+    def test_checkout_forms_protect_mounts_and_allocations(self):
+        self.outside_hidden_roots()
+        lexical, real = self.root / "lexical", self.root / "real"
+        lexical.mkdir()
+        (real / "child").mkdir(parents=True)
+        (lexical / "link").symlink_to(real / "child")
+        site = str(lexical / "link/..")
+        for group, key in (("repo", "path"), ("worktrees", "root")):
+            put(self.conf / "projects/q.json", json.dumps({group: {key: site}}))
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                box = M.view(self.row, shape, modes)
+                for path in (lexical, real):
+                    self.assertIn(str(path), M._expect(box)["tmpfs"])
+                    with mock.patch.object(M, "allocation_roots", return_value=[str(self.root)]):
+                        with self.assertRaises(M.Refused):
+                            M.allocation_exclusions(str(path), None)
+                    conflict = self.row | {"tmpdir": str(path)}
+                    put(self.registry, json.dumps(conflict))
+                    with self.assertRaisesRegex(M.Refused, "protected path"):
+                        M.view(conflict, shape, modes)
+                    put(self.registry, json.dumps(self.row))
+                    self.answers(binds=[str(path)])
+                    with self.assertRaises(M.Refused):
+                        M.view(self.row, shape, modes)
+                    self.answers()
+            # The actual checkout can coincide with SCR even though its
+            # lexical name and the current run's parent differ.
+            (lexical / "link").unlink()
+            (lexical / "link").symlink_to(self.run_dir)
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                with self.assertRaises(M.Refused):
+                    M.view(self.row, shape, modes)
+            (lexical / "link").unlink()
+            (lexical / "link").symlink_to(real / "child")
+
+    def test_final_check_rereads_protected_sites_after_lock_wait(self):
+        boxes = [M.view(self.row, "per_call"), M.view(self.row, "process", PROCESS)]
+        put(self.conf / "projects/q.json", json.dumps({"repo": {"path": str(self.tmp / "checkout")}}))
+        for box in boxes:
+            with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "protected path"):
+                box.hold_directories(locks)
+
+    def test_final_check_invalidates_new_and_redirected_checkouts(self):
+        self.outside_hidden_roots()
+        self.answers(binds=[str(self.tools)])
+        site = self.root / "visible"
+        site.mkdir()
+        alias = self.root / "checkout"
+        project = self.conf / "projects/q.json"
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            for path in (self.tools, site):
+                put(project, "{}")
+                box = M.view(self.row, shape, modes)
+                self.assertIn(str(self.tools), box.binds)
+                self.assertNotIn(str(site), M._expect(box)["tmpfs"])
+                put(project, json.dumps({"worktrees": {"root": str(path)}}))
+                with self.subTest(shape=shape, path=path), contextlib.ExitStack() as locks, self.assertRaises(M.Refused):
+                    box.hold_directories(locks)
+            alias.symlink_to(self.other)
+            put(project, json.dumps({"repo": {"path": str(alias)}}))
+            box = M.view(self.row, shape, modes)
+            alias.unlink()
+            alias.symlink_to(site)
+            with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "masks changed"):
+                box.hold_directories(locks)
+            alias.unlink()
+
+    def test_final_check_covers_added_binds_and_limits_private_exceptions(self):
+        source = str(put(self.home / ".codex-members/marker", "fixture"))
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            box.binds[source] = "rw"
+            with contextlib.ExitStack() as locks:
+                box.hold_directories(locks, refresh_source=source)
+            for path in (self.repo, self.other, self.conf, self.state, self.project, self.sibling):
+                box.binds[str(path)] = "rw"
+                with self.subTest(shape=shape, path=path), contextlib.ExitStack() as locks, self.assertRaises(M.Refused):
+                    box.hold_directories(locks, refresh_source=source)
+                del box.binds[str(path)]
+
+    def test_final_check_refuses_directory_in_place_of_private_file(self):
+        box = M.view(self.row, "process", PROCESS)
+        self.allow.unlink()
+        self.allow.mkdir()
+        with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "protected path"):
+            box.hold_directories(locks)
+
+    def test_final_check_tracks_parents_even_under_existing_masks(self):
+        self.answers(binds=[str(self.tools)])
+        boxes = [M.view(self.row, "per_call"), M.view(self.row, "process", PROCESS)]
+        with self.registry.open("a") as stream:
+            stream.write(json.dumps(dict(run=str(self.run_dir.parent / "new"), tmpdir=str(self.sibling))) + "\n")
+        for box in boxes:
+            with contextlib.ExitStack() as locks:
+                box.hold_directories(locks)
+        with self.registry.open("a") as stream:
+            stream.write(json.dumps(dict(run=str(self.home / "gone"), tmpdir=str(self.other), cleaned="2026-01-02T00:00:00Z")))
+        for box in boxes:
+            with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "masks changed"):
+                box.hold_directories(locks)
+        with self.assertRaises(M.Refused):
+            M.view(self.row, "per_call")
+
     def test_ambiguous_registry_never_releases_reservations(self):
         boxes = [M.view(self.row, "per_call"), M.view(self.row, "process", PROCESS)]
         alias = self.sibling.with_name("qargi.OTH123")
@@ -1315,14 +1494,18 @@ class Invocation(Scratch):
                 return False
             return inside(child, parent)
 
+        resolver = "/run/resolver"  # hermetic: allow tmp (mock resolver file only)
+        isfile = os.path.isfile
+
         def fixture_realpath(path, *args, **kwargs):
             if path == M.POLICY["resolver"]:
-                return "/run/resolver"  # hermetic: allow tmp (mock resolver path only)
+                return resolver
             return realpath(path, *args, **kwargs)
 
         with (mock.patch.object(M.gate, "hidden_areas", return_value=[str(self.root)]),
               mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.home))),
               mock.patch.object(M.gate, "inside", fixture_inside),
+              mock.patch.object(os.path, "isfile", lambda path: path == resolver or isfile(path)),
               mock.patch.object(os.path, "realpath", fixture_realpath)):
             self.assertEqual(M.run(self.row, command, kind, PROCESS if process else None), 23)
         args, spec, data = json.loads((self.root / "captured").read_text())
