@@ -1667,6 +1667,15 @@ class Policy(Scratch):
                 self.assertTrue(M.visible(p, self.row), p)
                 self.assertEqual(M.visible(p, self.row, write=True), role == "write" or p in (self.out, self.tmp, self.run_dir / "home"))
 
+    def test_local_sandbox_status_in_runtime_guides(self):
+        for name in ("models.md", "providers.md"):
+            with self.subTest(guide=name):
+                guide = (HERE.parent / "docs/members-and-providers" / name).read_text()
+                paragraph, = [line for line in guide.splitlines() if "runtime-profile-model" in line]
+                self.assertIn("With extra local runtimes", paragraph)
+                self.assertIn("Without extras, a command runtime reports the catalog and pattern mismatch", paragraph)
+                self.assertRegex(guide, r"Every successful local .*SANDBOX=.*second line")
+
     def test_probe_diagnostics(self):
         with (mock.patch.object(M.gate, "probe_namespaces", return_value=(False, "operation not permitted")),
               mock.patch.object(M.gate, "restriction_hints", return_value=["user namespaces are off (user.max_user_namespaces = 0)"])):
