@@ -267,6 +267,8 @@ m0=$(git -C "$R" rev-parse master); $REL finish 0.2.0 --plan "$t" --approved go 
 [ "$(git -C "$R" rev-parse master)" = "$m0" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "and nothing was merged or tagged" || no "partial finish"
 rm "$T/ci"
 out=$($REL finish 0.2.0 2>&1)
+t=$(tok <<<"$out")
+[ -n "$t" ] || { no "passing finish plan: $out"; exit 1; }
 grep -qx "merge into: master (tag 0.2.0 on the merge commit), then the tag into develop" <<<"$out" && grep -qx "push: yes, to origin/master, origin/develop and the tag 0.2.0 (all or none)" <<<"$out" \
   && ok "the finish plan names the merge destinations and the pushes (master, develop and the tag)" || no "finish plan facts: $out"
 $REL finish 0.2.0 --plan 000000000000 --approved go >/dev/null 2>&1 && no "wrong token" || ok "a wrong plan token is refused"

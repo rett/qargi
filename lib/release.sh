@@ -1489,29 +1489,54 @@ run_preflight() { local k; k=$(preflight_key); [ -z "$k" ] || run_answer "$k" "$
 PR_TOOL=$QARGI_TOOL/lib/release_pr.py
 PR_BASE=master
 PR_SCOPE=local PR_TARGET='' TS_PR_STATUS=''
+# Only the phase and check state belong in the contract. Keep the specific
+# evidence and the outcome of the push in the human diagnostic.
+pr_identity_refuse() {
+  REFUSE_MORE=$2
+  refuse release-pr-identity verb="release $verb" phase="$1"
+}
+# A failed lookup can invalidate a previously confirmed scope. Stop even
+# on override, but don't claim we observed a different pull request.
+pr_scope_refuse() {
+  case $PR_STATE in
+    unchecked|nogh|error)
+      case $1 in
+        resume) fail "cannot confirm the prepared pull request identity ($PR_WHY): nothing was pushed, the preparation and any signature request or signed tag are kept";;
+        *) fail "cannot confirm the pull request identity ($PR_WHY): nothing was pushed";;
+      esac;;
+  esac
+  pr_identity_refuse "$@"
+}
+pr_checks_refuse() {
+  case $PRC_STATE in nogh|unchecked|noauth) fail "$2";; esac
+  REFUSE_MORE=$2
+  refuse release-pr-checks verb="release $verb" phase="$1" checks="$PRC_STATE"
+}
 pr_target() {
   local url
-  url=$(jq -er '.repo.url | select(type == "string" and length > 0)' "$af") || die "cannot read the pull request repository"
-  PR_REPO=$(python3 -I "$PR_TOOL" repository "$url") || die "cannot identify the pull request repository"
+  url=$(jq -er '.repo.url | select(type == "string" and length > 0)' "$af") || fail "${1:-}cannot read the pull request repository"
+  PR_REPO=$(python3 -I "$PR_TOOL" repository "$url") || fail "${1:-}cannot identify the pull request repository"
   PR_TARGET="$PR_REPO $PR_BASE $BR"
 }
 # pr_find HEAD: bind a unique open PR to the expected commit. Query by branch
 # without filtering out a second PR into another base. Two rows already refuse.
 pr_find() {
   local rows answer
-  pr_target
+  pr_target "${2:-}"
   PR_NUM='' PR_WHY='' PR_SCOPE="$PR_TARGET $1 unavailable"
   case $PR_REPO in unsupported-*) PR_STATE=unsupported; return;; esac
-  command -v "$GH" >/dev/null 2>&1 || { PR_STATE=nogh; return; }
+  command -v "$GH" >/dev/null 2>&1 || { PR_STATE=nogh PR_WHY="gh is not installed"; return; }
   if ! rows=$(ghq -R "$PR_REPO" pr list --head "$BR" --state open --limit 2 \
       --json number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner </dev/null 2>/dev/null); then
-    if [ -n "$rows" ]; then PR_STATE=invalid PR_WHY="partial pull request response"
+    if [ -n "$rows" ]; then PR_STATE=error PR_WHY="partial pull request response"
     else PR_STATE=unchecked PR_WHY="pull request lookup failed"; fi
     return
   fi
-  if ! answer=$(python3 -I "$PR_TOOL" identify "$PR_REPO" "$PR_BASE" "$BR" "$1" <<<"$rows"); then
-    PR_STATE=invalid PR_WHY=${answer:-"invalid pull request response"}; return
-  fi
+  answer=$(python3 -I "$PR_TOOL" identify "$PR_REPO" "$PR_BASE" "$BR" "$1" <<<"$rows") || {
+    if [ "$?" = 1 ]; then PR_STATE=invalid PR_WHY=${answer:-"invalid pull request response"}
+    else PR_STATE=error PR_WHY="pull request decoder failed"; fi
+    return
+  }
   if [ "$answer" = nopr ]; then PR_STATE=nopr PR_SCOPE="$PR_TARGET $1 none"; return; fi
   PR_STATE=found PR_NUM=$answer PR_SCOPE="$PR_TARGET $1 #$answer"
 }
@@ -1521,57 +1546,78 @@ pr_before_push() {
   pr_find "$1"
   case $PR_STATE in
     unchecked|nogh) PR_PUSH="$PR_TARGET unavailable"; return;;
-    invalid) die "cannot establish the pull request identity of $BR: $PR_WHY; nothing was pushed";;
+    invalid|error)
+      [ "$RSTATE" != unchecked ] || fail "cannot confirm $BR on origin: nothing was pushed"
+      pr_scope_refuse before-push "cannot establish the pull request identity of $BR: $PR_WHY; nothing was pushed";;
   esac
   PR_PUSH="$PR_TARGET ${PR_NUM:-none}${PR_NUM:+ at $1}"
 }
 # The push address can differ from the repository that will run CI.
-# Stream the exact response and require success from both the CLI and decoder.
+# Stream the exact response. Only a successful read and decoder exit 1
+# establish bad evidence. Any CLI failure (even after valid output) or
+# unexpected decoder exit is an operational error.
 pr_head_confirmed() (
+  local -a status
   set -o pipefail
   case $PR_REPO in
     github.com/*)
-      ghq api --hostname github.com "repos/${PR_REPO#github.com/}/git/ref/heads/$BR" </dev/null 2>/dev/null |
-        python3 -I "$PR_TOOL" github-ref "$PR_REPO" "$BR" "$h" >/dev/null;;
+      if ghq api --hostname github.com "repos/${PR_REPO#github.com/}/git/ref/heads/$BR" </dev/null 2>/dev/null |
+          python3 -I "$PR_TOOL" github-ref "$PR_REPO" "$BR" "$h" >/dev/null; then
+        return 0
+      else
+        status=("${PIPESTATUS[@]}")
+        [ "${status[0]}" = 0 ] && [ "${status[1]}" = 1 ] && return 1
+        return 2
+      fi;;
     *) return 1;;
   esac
 )
+pr_lookup_required() {
+  [ "$PR_STATE" != error ] || fail "pushed $BR, but $PR_WHY: no pull request was verified"
+  [ "$PR_STATE" != nogh ] || fail "pushed $BR, but gh is not installed: open the pull request into master yourself"
+  [ "$PR_STATE" != unchecked ] || fail "pushed $BR, but pull request lookup failed: no pull request was verified; check it and plan the push again"
+}
 pr_after_push() {
   local old=$1 url target=$PR_TARGET
-  [ "$PR_STATE" != nogh ] || die "pushed $BR, but gh is not installed: open the pull request into master yourself"
-  [ "$PR_STATE" != unchecked ] || die "pushed $BR, but pull request lookup failed: no pull request was verified; check it and plan the push again"
-  pr_find "$h"
-  [ "$PR_TARGET" = "$target" ] || die "pushed $BR, but the pull request target changed"
-  case $PR_STATE in
-    unsupported) echo "pushed $BR; open the pull request into $PR_BASE yourself"; return;;
-    nogh) die "pushed $BR, but gh is not installed: open the pull request into master yourself";;
-  esac
+  pr_lookup_required
+  pr_find "$h" "pushed $BR, but "
+  [ "$PR_TARGET" = "$target" ] || pr_identity_refuse after-push "pushed $BR, but the pull request target changed"
+  pr_lookup_required
+  if [ "$PR_STATE" = unsupported ]; then echo "pushed $BR; open the pull request into $PR_BASE yourself"; return; fi
   if [ -n "$old" ]; then
-    [ "$PR_NUM" = "$old" ] || die "pushed $BR, but the identity of pull request #$old changed (${PR_WHY:-$PR_STATE})"
+    [ "$PR_NUM" = "$old" ] || pr_identity_refuse after-push "pushed $BR, but the identity of pull request #$old changed (${PR_WHY:-$PR_STATE})"
     echo "pushed $BR and updated PR #$PR_NUM: https://$PR_REPO/pull/$PR_NUM (it was open already; its checks run on the new head)"
   else
-    [ "$PR_STATE" = nopr ] || die "pushed $BR, but the pull request lookup changed (${PR_WHY:-$PR_STATE})"
-    pr_head_confirmed || die "pushed $BR, but could not confirm $BR at $h in $PR_REPO: no pull request was created"
+    [ "$PR_STATE" = nopr ] || pr_identity_refuse after-push "pushed $BR, but the pull request lookup changed (${PR_WHY:-$PR_STATE})"
+    local msg="pushed $BR, but could not confirm $BR at $h in $PR_REPO: no pull request was created"
+    pr_head_confirmed || {
+      [ "$?" = 1 ] || fail "$msg"
+      pr_identity_refuse after-push "$msg"
+    }
     url=$(cd "$REPO" && ghq -R "$PR_REPO" pr create --base "$PR_BASE" --head "$BR" --title "$PROJ $VER" --body "$KIND $VER" </dev/null) \
-      || die "pushed $BR; gh pr create failed: check the pull request and plan the push again"
-    pr_find "$h"
+      || fail "pushed $BR; gh pr create failed: check the pull request and plan the push again"
+    pr_find "$h" "pushed $BR, but "
+    case $PR_STATE in
+      unchecked|nogh|error) fail "pushed $BR, but could not confirm the identity of the created pull request (${PR_WHY:-$PR_STATE})";;
+    esac
     [ "$PR_TARGET" = "$target" ] && [ "$PR_STATE" = found ] && [ "${url,,}" = "https://$PR_REPO/pull/$PR_NUM" ] \
-      || die "pushed $BR, but could not confirm the identity of the created pull request (${PR_WHY:-$PR_STATE})"
+      || pr_identity_refuse after-push "pushed $BR, but could not confirm the identity of the created pull request (${PR_WHY:-$PR_STATE})"
     echo "pushed $BR and opened: $url"
   fi
 }
 # A fetch can leave a stale tracking ref when the remote branch was deleted.
 # Recheck the actual branch and PR after lengthy local work, even on override.
 pr_confirm_finish() {
-  local expected=$PR_SCOPE
+  local expected=$PR_SCOPE msg="cannot confirm $BR at $h here and on origin: nothing was pushed"
   remote_tip "$BR"
+  [ "$RSTATE" != unchecked ] || fail "$msg"
   [ "$RSTATE" = found ] && [ "$RTIP" = "$h" ] && [ "$(sha_of "$BR")" = "$h" ] \
-    || die "cannot confirm $BR at $h here and on origin: nothing was pushed"
+    || pr_identity_refuse final "$msg"
   pr_checks
   [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$expected" ] \
-    || die "the pull request identity changed during finish: nothing was pushed"
+    || pr_scope_refuse final "the pull request identity changed during finish: nothing was pushed"
   if [ "$PRC_STATE" != pass ]; then
-    [ -n "$IGNORE_CHECKS" ] || die "pull request checks are $PRC_STATE at final confirmation: nothing was pushed"
+    [ -n "$IGNORE_CHECKS" ] || pr_checks_refuse final "pull request checks are $PRC_STATE at final confirmation: nothing was pushed"
     IGNORED=1
     echo "checks $PRC_STATE at final confirmation, ignored on your word: $IGNORE_CHECKS"
   fi
@@ -1612,6 +1658,7 @@ pr_checks() {
   PRC_LINES='' PRC_PASS=0 PRC_FAIL=0 PRC_PEND=0
   pr_find "$h"
   PRC_STATE=$PR_STATE PRC_WHY=$PR_WHY
+  [ "$PR_STATE" != error ] || PRC_STATE=invalid
   [ "$PR_STATE" = found ] || return 0
   before=$PR_SCOPE
   if [ "${1:-}" != identity ]; then
@@ -1622,7 +1669,11 @@ pr_checks() {
   fi
   pr_find "$h"
   if [ "$before" != "$PR_SCOPE" ] || [ "$PR_STATE" != found ]; then
-    PRC_STATE=invalid PRC_LINES='' PRC_WHY="pull request identity changed while reading checks"
+    PRC_STATE=invalid PRC_LINES=''
+    case $PR_STATE in
+      unchecked|nogh|error) PRC_WHY=$PR_WHY;;
+      *) PRC_WHY="pull request identity changed while reading checks";;
+    esac
   fi
 }
 pr_checks_print() {
@@ -2350,9 +2401,9 @@ ts_pr_scope() {
     TS_STALE+=$'\n'"  pull request identity changed since preparation from $prepared to $PR_SCOPE"
   elif [ "$PRC_STATE" = invalid ] || [ "$PR_SCOPE" != "$prepared" ]; then
     if [ "$TS_STATE" = prepared ]; then
-      fail "cannot confirm the prepared pull request identity (${PRC_WHY:-$PR_STATE}): the preparation and any signature request are kept"
+      pr_scope_refuse resume "cannot confirm the prepared pull request identity (${PRC_WHY:-$PR_STATE}): the preparation and any signature request are kept"
     fi
-    fail "the pull request identity changed since preparation: nothing was pushed, and the signed tag and preparation are kept"
+    pr_scope_refuse resume "the pull request identity changed since preparation: nothing was pushed, and the signed tag and preparation are kept"
   fi
 }
 # ts_checks -> the release head at origin and the pull request's checks read again (with origin), or the local whole-suite run at the head (without); refused when
@@ -2367,7 +2418,7 @@ ts_checks() {
     echo "pull request scope: $PR_SCOPE"
     if [ "$PRC_STATE" != pass ]; then
       if [ -n "$IGNORE_CHECKS" ]; then echo "the checks of the pull request of $BR are ${PRC_STATE}; ignored on the words recorded at the preparation: $IGNORE_CHECKS"; IGNORED=1
-      else fail "the checks of the pull request of $BR are $PRC_STATE now (they passed when the finish was prepared): nothing was pushed, and the signed tag and the preparation are kept. Wait for them, or fix, push and prepare again (the plan of qargi release finish $VER${HOTFIX:+ --hotfix} gives the preparation up once $BR moved)"; fi
+      else pr_checks_refuse resume "the checks of the pull request of $BR are $PRC_STATE now (they passed when the finish was prepared): nothing was pushed, and the signed tag and the preparation are kept. Wait for them, or fix, push and prepare again (the plan of qargi release finish $VER${HOTFIX:+ --hotfix} gives the preparation up once $BR moved)"; fi
     fi
   else
     [ "$(verified "$BR")" = "$h pass" ] || fail "the repository has no origin, so no CI: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}); nothing was moved"
@@ -2396,7 +2447,7 @@ ts_resume() {
       [ -n "$TS_STALE" ] || ts_checks;;
     push-attempted|completed)
       if [ -n "$PUSHED" ] && { [ -z "$PFP" ] || [ "$PFP" != "$SD_FP" ]; }; then
-        fail "cannot confirm the attempted push at its recorded destination: restore origin's push address before recovery"
+        refuse push-recovery-destination verb="release finish"
       fi
       if [ -n "$TS_ADDR" ]; then
         ts_observe
@@ -3079,7 +3130,7 @@ case $verb in
     push_secret_scan "release push" "nothing was pushed: $BR here is at ${h:0:12}$([ -z "$join" ] || echo " (the join commit)"); take the secret out of $BR, then run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the branch as it is" "$BR" "$h" master
     remote_tip "$BR"
     pr_before_push "$RTIP"
-    [ "$planned_pr" = "$PR_PUSH" ] || die "the pull request changed after the plan: nothing was pushed"
+    [ "$planned_pr" = "$PR_PUSH" ] || pr_scope_refuse before-push "the pull request changed after the plan: nothing was pushed"
     # The scan and the forge lookup both ran since the first address check.
     push_dest_held "$pdest" "$pfp" "$BR" || refuse plan-stale moved=push-dest
     # the branch is pushed by its name with -u, as before (a pre-push hook sees its ref, and git sets the upstream), and held at the head the plan showed while git
@@ -3203,10 +3254,10 @@ case $verb in
       pr_checks_print
       rw=$(remote_was "$BR"); [ -z "$rw" ] || [ "$rw" = "$h" ] || echo "warning: origin/$BR was at ${rw:0:7} at the last fetch, not at the head ${h:0:7} that is released: those checks may be of an older commit (qargi release push, then wait for the checks)"
       case $PRC_STATE in
-        invalid) die "the pull request identity of $BR is not valid: $PRC_WHY";;
+        invalid) pr_scope_refuse plan "the pull request identity of $BR is not valid: $PRC_WHY";;
         failing|pending|unverified)
           if [ -n "$IGNORE_SET" ]; then echo "the checks are $PRC_STATE; ignored on your word: $IGNORE_CHECKS"
-          else die "the checks of the pull request of $BR are $PRC_STATE: wait for them, or fix and push again (qargi release fix $VER${HOTFIX:+ --hotfix}); to finish anyway, in your own words: --ignore-checks \"...\""; fi;;
+          else pr_checks_refuse plan "the checks of the pull request of $BR are $PRC_STATE: wait for them, or fix and push again (qargi release fix $VER${HOTFIX:+ --hotfix}); to finish anyway, in your own words: --ignore-checks \"...\""; fi;;
         pass) [ -z "$IGNORE_SET" ] || echo "note: the checks passed, so --ignore-checks changes nothing (nothing is ignored, so the words are not recorded unless the checks fail by the apply)";;
         *) [ -z "$IGNORE_SET" ] || echo "the checks could not be read; ignored on your word: $IGNORE_CHECKS";;
       esac
@@ -3230,11 +3281,11 @@ case $verb in
       done
       planned_scope=$PR_SCOPE
       pr_checks
-      [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$planned_scope" ] || die "the pull request identity changed after the plan: nothing was merged or pushed"
+      [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$planned_scope" ] || pr_scope_refuse apply "the pull request identity changed after the plan: nothing was merged or pushed"
       if [ "$PRC_STATE" != pass ]; then
         if [ -n "$IGNORE_SET" ]; then echo "checks ${PRC_STATE}, ignored on your word: $IGNORE_CHECKS"; IGNORED=1
-        elif [ "$PRC_STATE" = nogh ]; then die "gh is needed to read the pull request's checks (or --ignore-checks \"...\" in your own words)"
-        else die "the pull request's checks have not all passed (${PRC_STATE}; or there is no pull request for $BR): nothing was merged or pushed. Fix and push again (qargi release fix $VER${HOTFIX:+ --hotfix}), or --ignore-checks \"...\" in your own words"; fi
+        elif [ "$PRC_STATE" = nogh ]; then fail "gh is needed to read the pull request's checks (or --ignore-checks \"...\" in your own words)"
+        else pr_checks_refuse apply "the pull request's checks have not all passed (${PRC_STATE}; or there is no pull request for $BR): nothing was merged or pushed. Fix and push again (qargi release fix $VER${HOTFIX:+ --hotfix}), or --ignore-checks \"...\" in your own words"; fi
       fi
     else
       [ "$(verified "$BR")" = "$h pass" ] || die "the repository has no origin, so no CI: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix})"

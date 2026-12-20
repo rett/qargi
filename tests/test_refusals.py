@@ -425,6 +425,98 @@ def contract(err):
 
 
 class TheShellHelpers(unittest.TestCase):
+    def release_helper(self, script, **env):
+        """Load only the PR helpers, without running a release command."""
+        with open(os.path.join(LIB, "release.sh")) as f:
+            source = f.read()
+        helpers = source[source.index("PR_TOOL="):source.index("# GitHub Actions adapter.")]
+        return sh('. "$QARGI_TOOL/lib/gitflow.sh"\n' + helpers + '''
+            set -eo pipefail
+            BR=release/1.0.0 PR_REPO=github.com/acme/demo h=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            ''' + script, **env)
+
+    def test_hosted_ref_read_and_decoder_must_both_succeed(self):
+        script = '''
+            verb=push PR_STATE=nopr
+            pr_find() { :; }
+            ghq() {
+                [ "$1" = api ] || { echo "unexpected create" >&2; return 1; }
+                printf '%s' "$BODY"
+                return "$STATUS"
+            }
+            pr_after_push ""
+        '''
+        url = "https://api.github.com/repos/acme/demo/git/"
+        ref = "refs/heads/release/1.0.0"
+        valid = json.dumps(dict(ref=ref, url=url + ref,
+                                object=dict(type="commit", sha="a" * 40, url=url + "commits/" + "a" * 40)))
+        for status, body in [(0, "{"), (1, valid), (2, "{"), (124, ""), (141, valid), (255, "{")]:
+            with self.subTest(status=status):
+                rc, out, err = self.release_helper(script, BODY=body, STATUS=str(status))
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn("pushed release/1.0.0, but could not confirm", err)
+                self.assertIn("no pull request was created", err)
+                self.assertNotIn("unexpected create", err)
+                if status:
+                    self.assertNotIn("qargi-refusal/1 ", err)
+                else:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
+                                     ("release-pr-identity", "release push", "phase=after-push"))
+
+    def test_hosted_ref_status_pairs(self):
+        # Exercise the pipeline with errexit enabled. A failed producer
+        # takes precedence, including SIGPIPE and simultaneous failures.
+        rc, out, err = self.release_helper('''
+            ghq() { return "$producer"; }
+            python3() { return "$decoder"; }
+            for producer in 0 1 2 124 127 141 255; do
+                for decoder in 0 1 2 127 141 255; do
+                    status_code=0
+                    pr_head_confirmed || status_code=$?
+                    case $producer:$decoder in
+                        0:0) want=0;;
+                        0:1) want=1;;
+                        *) want=2;;
+                    esac
+                    [ "$status_code" = "$want" ] || { echo "$producer:$decoder -> $status_code"; exit 1; }
+                done
+            done
+        ''')
+        self.assertEqual((rc, out, err), (0, "", ""))
+
+    def test_final_ref_outage_is_distinct_from_a_missing_branch(self):
+        for state in ("unchecked", "absent"):
+            with self.subTest(state=state):
+                rc, out, err = self.release_helper('''
+                    verb=finish IGNORE_CHECKS=override
+                    remote_tip() { RSTATE=$STATE; }
+                    pr_checks() { echo "unexpected checks"; }
+                    pr_confirm_finish
+                ''', STATE=state)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn("cannot confirm release/1.0.0", err)
+                self.assertIn("nothing was pushed", err)
+                if state == "unchecked":
+                    self.assertNotIn("qargi-refusal/1 ", err)
+                else:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
+                                     ("release-pr-identity", "release finish", "phase=final"))
+
+    def test_final_lookup_outage_cannot_transfer_an_override(self):
+        rc, out, err = self.release_helper('''
+            verb=finish IGNORE_CHECKS=override PR_SCOPE=confirmed
+            remote_tip() { RSTATE=found RTIP=$h; }
+            sha_of() { echo "$h"; }
+            pr_checks() { PR_STATE=unchecked PR_WHY="lookup failed" PRC_STATE=invalid PR_SCOPE=unavailable; }
+            pr_confirm_finish
+        ''')
+        self.assertEqual((rc, out), (1, ""), err)
+        self.assertIn("lookup failed", err)
+        self.assertIn("nothing was pushed", err)
+        self.assertNotIn("qargi-refusal/1 ", err)
+
     def test_refuse_prints_the_refusal_and_exits_with_the_code_status(self):
         rc, out, err = sh('verb=push; refuse plan-stale moved=head,base token=012345012345; echo not-reached', PROJECT="acme", QARGI_ROLE="lead")
         self.assertEqual((rc, out), (1, ""))
