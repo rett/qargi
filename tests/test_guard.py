@@ -12029,6 +12029,20 @@ class SandboxPaths(HookCase):
         self.enterContext(patch.object(box.paths_doc, "below", lambda p, top: top != "/dev" and below(p, top)))
         self.enterContext(patch.object(box.pwd, "getpwuid", return_value=types_ns(pw_dir=self.w.home)))
 
+    def test_search_cannot_start_above_a_registered_checkout(self):
+        self.visible_scratch_parent()
+        parent = os.path.join(self.w.t, "projects")
+        checkout = parent + "/private"
+        put_text(checkout + "/marker", "fixture")
+        put_text(parent + "/public/marker", "fixture")
+        put_text(os.path.join(self.w.conf, "projects/beta.json"), json.dumps({"repo": {"path": checkout}}))
+
+        def searches(path):
+            return [("Grep", {"path": path, "pattern": "fixture"}), ("Glob", {"path": path, "pattern": "**/marker"})]
+
+        self.refused(searches(parent), "[member-box-path]", cwd=self.clone)
+        self.allowed(searches(parent + "/public") + searches("."), cwd=self.clone)
+
     def test_search_cannot_start_above_a_relocated_login_or_its_target(self):
         self.visible_scratch_parent()
         xdg, external, runtime = (os.path.join(self.w.t, d) for d in ("settings", "external", "runtime"))
