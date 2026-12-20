@@ -3009,17 +3009,20 @@ def process_view(plan, row):
         sandbox_off("plain dispatch.home links cannot reach the masked home in the process sandbox. Use a supported private copy")
     box = sandbox.view(row, "process", plan["sandbox"], env_pass=plan["env_pass"], home=plan["home"])
     if box.qargi and plan.get("hidden_paths"):
-        # Only the installed target exists on the host. The private link is
-        # created inside the box, so never resolve its host namesake.
+        # The private link is created inside the box. Never resolve its
+        # host namesake. The entry point locates lib/ relative to bin/.
         lookup = sandbox.COMMAND_DIR + "/qargi"
         prefix = next((p for p in plan["hidden_paths"]["prefixes"] if paths_doc.below(lookup, p)), None)
         if prefix:
             sandbox_off("%s hides the private qargi command %s under %s (dispatch.hidden_paths). "
                         "Choose a runtime that exposes this path" % (plan["runtime"], lookup, prefix))
-        prefix = P.hidden_prefix_of(plan, box.qargi)
-        if prefix:
-            sandbox_off("%s hides the installed qargi executable %s under %s (dispatch.hidden_paths). "
-                        "Reinstall qargi outside the hidden paths or choose another runtime" % (plan["runtime"], box.qargi, prefix))
+        root = os.path.dirname(os.path.dirname(box.qargi))
+        for kind, path in (("executable", box.qargi), ("library", os.path.join(root, "lib"))):
+            prefix = P.hidden_prefix_of(plan, path)
+            if prefix:
+                sandbox_off("%s hides the installed qargi %s %s under %s (dispatch.hidden_paths). "
+                            "Reinstall qargi outside the hidden paths or choose another runtime"
+                            % (plan["runtime"], kind, path, prefix))
     exe = plan["exe"]
     files = (plan.get("launch") or {}).get("files") or [exe]
     box.check_logins([exe, *files])

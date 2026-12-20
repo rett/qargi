@@ -10,6 +10,7 @@ import io
 import json
 import secrets
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -1491,6 +1492,7 @@ class Policy(Scratch):
             store.return_value.registry.return_value = self.row
             store.return_value.authority.return_value = self.row
             for prefix, path in ((str(self.tool), str(command)), (str(command), str(command)),
+                                 (str(self.tool / "lib"), str(self.tool / "lib")),
                                  (M.COMMAND_DIR, lookup), (lookup, lookup)):
                 with self.subTest(prefix=prefix):
                     dispatch["hidden_paths"] = dict(prefixes=[prefix], shown={"write": ["tmp"]}, note="fixture")
@@ -1502,6 +1504,42 @@ class Policy(Scratch):
                         self.assertIn(detail, str(error.exception))
             for step in (signin, attempt, weak):
                 step.assert_not_called()
+
+    def test_installed_help_and_nested_library_masks(self):
+        command, _ = self.installed_command("copy")
+        shutil.copy2(HERE.parent / "bin/qargi", command)
+        library = self.tool / "lib"
+        shutil.copytree(HERE.parent / "lib", library, ignore=shutil.ignore_patterns("__pycache__"))
+        directory = self.root / "private"
+        directory.mkdir()
+        lookup = directory / "qargi"
+        lookup.symlink_to(command)
+        client = put(self.tools / "client", "\x7fELF")
+        client.chmod(0o755)
+        hidden = {"prefixes": []}
+        plan = dict(runtime="fixture", exe=str(client), sandbox=PROCESS, env_pass=[], home=None, hidden_paths=hidden)
+        with mock.patch.object(M, "COMMAND_DIR", str(directory)):
+            box = M.local_run.process_view(plan, self.row)
+            self.assertEqual(box.qargi, str(command))
+            self.assertEqual(box.env["PATH"].split(os.pathsep)[0], str(directory))
+            # Execute only the help paths on the host through the fixture
+            # link. This tests the real entry point's dependency on lib/.
+            for args in (["secret-scan"], ["review", "check"]):
+                result = subprocess.run(["/bin/bash", lookup, *args, "--help"], cwd=self.clone, env=box.env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("qargi " + " ".join(args), result.stdout)
+            target = self.root / "relocated/library"
+            target.parent.mkdir()
+            library.rename(target)
+            library.symlink_to(target)
+            for prefix in (library, target, target.parent):
+                hidden["prefixes"] = [str(prefix)]
+                with self.subTest(prefix=prefix), self.assertRaisesRegex(M.local_run.Stop, "member-sandbox-off"):
+                    M.local_run.process_view(plan, self.row)
+            for path in (library, target, command, lookup, directory):
+                hidden["prefixes"] = [str(path)[:-1], str(path) + "-other"]
+                self.assertEqual(M.local_run.process_view(plan, self.row).qargi, str(command))
 
     def test_nested_sandbox_checks_only_the_sandbox_lookup_and_installed_target(self):
         command, _ = self.installed_command()
