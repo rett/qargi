@@ -4,19 +4,14 @@
  "goal": "Correct the README and reference description of the shared queue lock and assess the evidence handoff [suite-queue-accuracy]",
  "plan": "",
  "note": "Four authorized pilot records retired with full private archives. Tested 8880bc9a. Source and advisor accepted. Finish plan requested only, awaiting owner approval.",
- "status": "active",
- "lead": {
-  "id": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-20T03:29:27Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-20T07:12:11Z",
- "finished_at": null,
+ "finished_at": "2026-12-20T07:17:02Z",
  "updated_by": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
  "record": 2,
- "rev": 12,
- "updated_at": "2026-12-20T07:12:11Z",
+ "rev": 13,
+ "updated_at": "2026-12-20T07:17:02Z",
  "feature": "suite-queue-accuracy",
  "project": "qargi"
 }
