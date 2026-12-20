@@ -34,6 +34,7 @@ Refused = gate.Refused
 PROFILE = {"unshare": POLICY["unshare"]}
 ERRORS = (Refused, OSError, ValueError, TypeError, RuntimeError)
 ALLOCATION_WAIT = 10
+COMMAND_DIR = "/tmp/.qargi-bin"
 
 
 def _directory_lock(fd, command, kind):
@@ -58,6 +59,7 @@ class View:
     data: dict = field(default_factory=dict)
     env: dict = field(default_factory=dict)
     run: str | None = None
+    qargi: str | None = None
 
     def hold_directories(self, stack):
         """Hand off from prepare's shared flock to live directory locks."""
@@ -345,7 +347,7 @@ def _environment(roots, member, passed, home):
     return local_run.child_env(run, tmp, names + list(passed), home) | fixed
 
 
-def _tools(box, roots, tools):
+def _tools(box, roots, tools, *, bind=True):
     """Protect both homes, including credentials even below an otherwise permitted tool directory."""
     homes = {roots["HOME"], roots["PASSWD_HOME"]}
     protected = box.no_bind + [roots["TMP"], "/proc"]
@@ -359,7 +361,37 @@ def _tools(box, roots, tools):
         profile = {"binds": [{"path": tool, "mode": POLICY["tool"]}]}
         for h in homes:
             gate.check_bind_paths(profile, h, protected)
-        box.binds[_directory(tool)] = POLICY["tool"]
+        tool = _directory(tool)
+        if bind:
+            box.binds[tool] = POLICY["tool"]
+
+
+def _install(box, roots, record):
+    # install.sh records pwd -P in both link and copy mode. Check the
+    # spelling before installed_tool_root() can resolve a relative path or
+    # follow a link into an unrelated directory.
+    try:
+        data = json.loads(Path(record).read_text())
+    except (OSError, ValueError) as e:
+        raise Refused("invalid tool install record") from e
+    root = data.get("tool_root") if isinstance(data, dict) else None
+    if (not paths_doc.is_abs_normal(root) or os.pathsep in root or not root.isprintable()
+            or root != paths.installed_tool_root()):
+        raise Refused("invalid tool install record")
+    # Validate even a visible installation, already read-only on /.
+    hidden = any(paths_doc.below(root, p) for p in gate.hidden_areas(box))
+    _tools(box, roots, [root], bind=hidden)
+    command = root + "/bin/qargi"
+    if os.path.realpath(command) != command:
+        raise Refused("linked installed command or directory")
+    # A directory-only development record supplies a tool bind but no
+    # command. An install.sh record must supply its executable.
+    if "source" not in data and not os.path.lexists(command):
+        return
+    if not os.path.isfile(command) or not os.access(command, os.X_OK):
+        raise Refused("invalid installed qargi executable")
+    box.qargi = command
+    box.env["PATH"] = COMMAND_DIR + os.pathsep + box.env["PATH"]
 
 
 def view(run_record, shape, runtime_sandbox=None, *, env_pass=(), home=None, executable=None):
@@ -418,20 +450,16 @@ def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, execu
     tools = member["binds"]
     if not isinstance(tools, list):
         raise Refused("invalid sandbox.member.binds")
-    tools = tools.copy()
-    if roots["CONF"] + "/install.json" in box.binds:
-        installed = paths.installed_tool_root()
-        if not installed:
-            raise Refused("invalid tool install record")
-        if any(paths_doc.below(installed, p) for p in gate.hidden_areas(box)):
-            tools.append(installed)
+    _tools(box, roots, tools)
+    record = roots["CONF"] + "/install.json"
+    if record in box.binds:
+        _install(box, roots, record)
     if executable:
         executable = os.path.realpath(executable)
         box.check_logins([executable])
         directory = os.path.dirname(executable)
         if any(gate.inside(directory, roots[h]) or directory == roots[h] for h in ("HOME", "PASSWD_HOME")):
-            tools.append(directory)
-    _tools(box, roots, tools)
+            _tools(box, roots, [directory])
     box.check_logins(box.binds)
     return box
 
@@ -469,6 +497,8 @@ def _expect(box):
     exp = gate.expect(PROFILE, box, step=False, net=modes["net"], stdin=modes["stdin"],
                       userns="nested-allowed" if modes["userns"] == "nested" else "disabled")
     exp["expose"] = sorted([p for p, mode in box.binds.items() if mode == "ro"] + list(box.data))
+    if box.qargi:
+        exp["expose"].append(COMMAND_DIR)
     exp["writable"] += [p for p, mode in box.binds.items() if mode == "rw"]
     if modes["dev"] == "full":
         exp["writable"] += ["/dev", "/dev/pts", "/dev/tty"]
@@ -520,6 +550,14 @@ def argv(box, report_fd, spec_fd, data_fds, *, expect=None, refresh_source=None)
         args += ["--bind" if mode == "rw" else "--ro-bind", path, path]
     for dest, fd in zip(box.data, data_fds, strict=True):
         args += ["--ro-bind-data", str(fd), dest]
+    if box.qargi:
+        # A private mount keeps adjacent commands off PATH and prevents
+        # replacement. bin/qargi follows the link to locate its own lib/.
+        if any(paths_doc.below(p, COMMAND_DIR) or paths_doc.below(COMMAND_DIR, p)
+               for p in (*box.binds, *box.data)):
+            raise Refused("member mount overlaps the private command directory")
+        args += ["--tmpfs", COMMAND_DIR, "--symlink", box.qargi, COMMAND_DIR + "/qargi",
+                 "--remount-ro", COMMAND_DIR]
     return args + ["--"] + _helper(box, exp) + [str(report_fd), str(spec_fd)]
 
 
