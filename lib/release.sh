@@ -1633,7 +1633,7 @@ pr_checks_print() {
     if [ "$PRC_STATE" = invalid ]; then
       TS_PR_STATUS=unconfirmed
     elif [ "$PR_SCOPE" != "$(jq -r '.ctx.pr_scope // empty' "$record")" ]; then
-      if [ "$PR_STATE" = found ]; then
+      if [ "$PR_STATE" = found ] && jq -e --arg h "$h" '.pushed == true and .ctx.head == $h' "$record" >/dev/null; then
         TS_PR_STATUS=replaced PRC_WHY="pull request identity changed since preparation"
       else
         TS_PR_STATUS=unconfirmed PRC_WHY="cannot confirm the prepared pull request identity"
@@ -2699,6 +2699,15 @@ ts_status() {
   hot=''; [ "$TS_HELDKIND" != hotfix ] || hot=' --hotfix'
   # An attempted push still needs observation at its recorded destination.
   if [ "$TS_HELD" = prepared ] || [ "$TS_HELD" = signed ]; then
+    # Status can find a preparation even when the branch or origin is gone,
+    # or the lookup was for the other kind of release. Only a local finish
+    # can proceed without a pull request lookup.
+    if [ "$TS_HELDKIND" != "$KIND" ] ||
+       { [ "$PR_SCOPE" = local ] && ! jq -e --arg h "$h" '
+           .pushed == false and .ctx.pr_scope == "local" and .ctx.head == $h
+         ' "$TS_HELDREC" >/dev/null; }; then
+      TS_PR_STATUS=unconfirmed
+    fi
     case $TS_PR_STATUS in
       replaced)
         echo "tag_sign: $TS_HELD. The pull request changed. Run qargi release finish $VER$hot to review the separate plan to abandon this preparation. It requires its own approval."
@@ -2711,7 +2720,13 @@ ts_status() {
   case $TS_HELD in
     prepared) echo "tag_sign: prepared: the finish of $VER awaits the owner's signature; the merges are held under refs/qargi/pending/$VER/ and nothing is tagged, moved or pushed. Next: $(if sign_on_host_off; then echo "the owner signs a request on their signing machine ($(ts_sign_cmd "$hot"))"; else echo "the owner runs qargi release sign-tag $VER$hot --key FILE, or signs a request on their signing machine (qargi release sign-tag $VER$hot --request, then --signature FILE)"; fi)"
               ts_status_request; return 0;;
-    signed) echo "tag_sign: signed, not pushed: the owner's tag object $(jq -r '.refs[2].new // empty' "$TS_HELDREC" 2>/dev/null) of $VER is made here; master, the second target and the tag have not reached origin. Next: qargi release finish $VER$hot (the plan of the push)"; return 0;;
+    signed)
+      if [ "$PR_SCOPE" = local ]; then
+        echo "tag_sign: signed locally. Next: qargi release finish $VER$hot to review the local moves."
+      else
+        echo "tag_sign: signed, not pushed: the owner's tag object $(jq -r '.refs[2].new // empty' "$TS_HELDREC" 2>/dev/null) of $VER is made here; master, the second target and the tag have not reached origin. Next: qargi release finish $VER$hot (the plan of the push)"
+      fi
+      return 0;;
     push-attempted) echo "tag_sign: push attempted: the atomic push of $VER was sent and its outcome is not known here; master and the second target have not moved here. Next: qargi release finish $VER$hot asks the push address first"; return 0;;
     completed) echo "tag_sign: pushed: origin holds the owner-signed tag of $VER; the local steps of finish are left. Next: qargi release finish $VER$hot"; return 0;;
   esac

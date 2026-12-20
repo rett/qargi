@@ -123,6 +123,12 @@ prepare() { # VERSION [ARGS]: the preparation plan of finish and its apply, whic
   REL finish "$v" "$@" --plan "$t" --approved "prepare it" >/dev/null 2>&1; [ $? = 4 ]
 }
 sign() { REL sign-tag "$@" --key "$T/keys/owner"; }
+unconfirmed_status() {
+  local out
+  out=$(REL status "$1" 2>&1) && grep -q "^tag_sign: $2. The preparation is kept" <<<"$out" &&
+    ! grep -Eq "awaits the owner's signature|sign-tag|--signature|--request|--key|plan of the push|abandon|next in the cut|--plan" <<<"$out" &&
+    ok "status keeps the $2 preparation without instructions: $3" || no "$3: $out"
+}
 resume() { # VERSION [ARGS]: the plan of the push and its apply
   local v=$1; shift; local t; t=$(REL finish "$v" "$@" | tok); [ -n "$t" ] || return 1
   REL finish "$v" "$@" --plan "$t" --approved "push it"
@@ -418,12 +424,18 @@ grep -q "the owner signs the tag on their signing machine (qargi release sign-ta
   && ok "the plan of finish names only --request then --signature FILE with owner.signing request, and --key FILE without it" || no "finish plan hint: $out / $out2"
 out=$(REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 4 ] && [ "$(state release-0.6.0)" = prepared ] && ok "finish under the cut prepares (exit 4)" || no "finish under the cut: rc=$rc $out"
+git -C "$R" remote rename origin saved
+unconfirmed_status 0.6.0 prepared "origin missing under the cut"
+git -C "$R" remote rename saved origin
 out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q 'identity changed since preparation' <<<"$out" &&
   grep -q 'tag_sign: prepared.*qargi release finish 0.6.0.*separate plan to abandon' <<<"$out" &&
   ! grep -Eq "awaits the owner's signature|sign-tag|next in the cut|--plan" <<<"$out" &&
   ok "status offers only a separate abandonment plan for a replaced PR under the cut" || no "prepared status: $out"
 sign 0.6.0 >/dev/null 2>&1
+git -C "$R" branch -m release/0.6.0 saved
+unconfirmed_status 0.6.0 signed "branch missing under the cut"
+git -C "$R" branch -m saved release/0.6.0
 out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q 'tag_sign: signed.*qargi release finish 0.6.0.*separate plan to abandon' <<<"$out" &&
   ! grep -Eq 'plan of the push|next in the cut|--plan' <<<"$out" &&
@@ -440,6 +452,9 @@ awk 'index($0, "## [0.6.1]") == 1 { print; print ""; print "- the fix"; next } {
 git -C "$w" add -A; git -C "$w" commit -q -m fix; git -C "$R" worktree remove --force "$w"
 rpush 0.6.1 --hotfix || no "(setup) hotfix push"
 prepare 0.6.1 --hotfix && [ "$(state hotfix-0.6.1)" = prepared ] && ok "a hotfix prepares under the same machine" || no "hotfix prepare"
+unconfirmed_status 0.6.1 prepared "hotfix inspected without --hotfix"
+out=$(REL status 0.6.1 --hotfix 2>&1)
+grep -q 'sign-tag 0.6.1 --hotfix' <<<"$out" && ok "status confirms the hotfix with --hotfix" || no "hotfix status: $out"
 out=$(sign 0.6.1 --hotfix 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(state hotfix-0.6.1)" = signed ] && ok "sign-tag --hotfix signs it" || no "hotfix sign: rc=$rc $out"
 out=$(resume 0.6.1 --hotfix 2>&1); rc=$?
@@ -464,6 +479,12 @@ RD=$T/s/sign-requests/app-0.6.5-tag; PF=$RD/app-0.6.5.tag
 REL sign-tag 0.6.5 --request >/dev/null 2>&1 && pending_sig=$(lsign "$PF") || no "(setup) outstanding request"
 before=$(snap 0.6.5)
 cp "$(rec release-0.6.5)" "$T/request.record"; cp "$PF.request" "$T/request.kept"
+git -C "$R" remote rename origin saved
+unconfirmed_status 0.6.5 prepared "origin missing with an open request"
+git -C "$R" remote rename saved origin
+git -C "$R" branch -m release/0.6.5 saved
+unconfirmed_status 0.6.5 prepared "branch missing with an open request"
+git -C "$R" branch -m saved release/0.6.5
 out=$(PR_TEST_NUM=9 REL status 0.6.5 2>&1); rc=$?
 o2=$(QARGI_GH=false REL status 0.6.5 2>&1); rc2=$?
 [ "$rc" = 0 ] && [ "$rc2" = 0 ] && grep -q 'separate plan to abandon' <<<"$out" &&
@@ -623,8 +644,13 @@ commit_on develop dev-g.txt; REL verify 0.7.0 >/dev/null 2>&1; rstart 0.7.0 --da
 REL verify 0.7.0 >/dev/null 2>&1
 out=$(REL finish 0.7.0 2>&1); t=$(tok <<<"$out")
 grep -q "push: no" <<<"$out" && prepare 0.7.0 && ok "without origin finish prepares too" || no "no origin prepare: $out"
+out=$(REL status 0.7.0 2>&1)
+grep -q 'sign-tag 0.7.0' <<<"$out" && ok "a local preparation still offers signing" || no "local prepared: $out"
 out=$(sign 0.7.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "no push: the repository has no origin" <<<"$out" && ok "sign-tag shows that nothing is pushed" || no "no origin sign: rc=$rc $out"
+out=$(REL status 0.7.0 2>&1)
+grep -q 'finish 0.7.0 to review the local moves' <<<"$out" && ! grep -q 'plan of the push' <<<"$out" &&
+  ok "a signed local release needs only local moves" || no "local signed: $out"
 out=$(REL finish 0.7.0 2>&1); grep -q "push: no, master and develop move here" <<<"$out" || no "no origin resume plan: $out"
 nm=$(jq -r '.refs[0].new' "$(rec release-0.7.0)")
 out=$(resume 0.7.0 2>&1); rc=$?

@@ -272,7 +272,9 @@ refusal changes nothing.
    making or renewing a request and accepting a signature. Review both scopes in the `finish` plan.
    Approving abandonment removes any open signature request along with the preparation. Prepare again
    for the new pull request. A failed or ambiguous lookup cannot establish a replacement and leaves the
-   preparation and request in place.
+   preparation and request in place. If the branch or origin is missing, or status is inspecting
+   the other branch kind, status withholds signing and push instructions for a remote preparation.
+   A finish prepared without origin can still proceed locally at the prepared head.
 
    A built-in evidence adapter must establish the release repository, branch, head, review number and target
    both at the event and in the current association. Each declared job needs its own successful result in
