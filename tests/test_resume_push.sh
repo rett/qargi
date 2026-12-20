@@ -15,11 +15,7 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/bin"
-cat > "$T/bin/gh" <<G
-#!/usr/bin/env bash
-echo "\$*" >> "$T/gh.log"
-case "\$*" in *"pr create"*) echo https://example.net/acme/app/pull/1;; esac
-G
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/bin/gh"
 # PUSH_MODE=lie: the atomic push reaches origin and git exits 1 (the answer was lost); PUSH_MODE=fail: it exits 1 and origin is unchanged
 REALGIT=$(command -v git); export REALGIT
 cat > "$T/bin/git" <<'S'

@@ -28,10 +28,9 @@ mkdir -p "$HOME" "$T/c/projects" "$T/bin" "$T/standin"
 O=$T/origin.git
 cat > "$T/bin/gh" <<G
 #!/usr/bin/env bash
+case "\$*" in *"pr "*) exec bash "$TOOL/tests/fixtures/release/gh" "\$@";; esac
 echo "\$*" >> "$T/gh.log"
 case "\$*" in
-  *"pr create"*) echo https://example.net/acme/app/pull/1;;
-  *"pr checks"*) if [ -e "$T/checks-fail" ]; then printf 'ci\tfail\t1m\thttps://example.net/c\n'; exit 1; fi; printf 'ci\tpass\t1m\thttps://example.net/c\n';;
   *"release view"*) [ -e "$T/released-\$5" ] && exit 0; echo "release not found" >&2; exit 1;;
   *"release create"*) : > "$T/released-\$5"; [ ! -e "$T/swap-after-create" ] || cp "$T/swap-after-create" "$T/pubtag"; echo "https://example.net/acme/app/releases/tag/\$5";;
   "api repos/acme/app/git/ref/tags/"*)
@@ -195,6 +194,11 @@ grep -q "$UNPROT" <<<"$sout" && ok "sign-tag says that the owner signers file is
 out=$(REL finish 0.2.0 --plan "$t1" --approved "push it" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '"code":"plan-stale"' <<<"$out" && grep -q "is the token of the preparation" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
   && ok "the preparation token is refused for the push: nothing pushed" || no "preparation token for the push: rc=$rc $out"
+for change in PR_TEST_BASE=develop PR_TEST_NUM=9; do
+  out=$(export "${change?}"; REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+  [ $rc = 1 ] && grep -q "pull request identity changed since preparation" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
+    && ok "signed resume refuses a changed PR ($change) and keeps the preparation" || no "PR identity: rc=$rc $out"
+done
 : > "$T/checks-fail"; out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?; rm -f "$T/checks-fail"
 [ $rc = 1 ] && grep -q "are failing now (they passed when the finish was prepared): nothing was pushed" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
   && ok "checks of the pull request that fail across the pause refuse the push" || no "changed checks: rc=$rc $out"
@@ -348,6 +352,9 @@ grep -q "the owner then signs the tag on their signing machine (qargi release si
 out=$(REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes 2>&1); ct=$(tok <<<"$out")
 grep -q "release.tag_sign: the cut's approval covers finish up to its preparation" <<<"$out" && ok "the plan of the cut says it covers the preparation, not the push of the signed tag" || no "cut plan: $out"
 REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes --plan "$ct" --approved "ship it" >/dev/null 2>&1; REL start 0.6.0 --plan "$ct" >/dev/null 2>&1; REL push 0.6.0 --plan "$ct" >/dev/null 2>&1
+out=$(PR_TEST_NUM=9 REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q '"code":"cut-not-covering"' <<<"$out" && grep -q "pull request identity differs" <<<"$out" && [ "$(state release-0.6.0)" = none ] \
+  && ok "the cut binds finish to the PR recorded by push" || no "cut PR changed: rc=$rc $out"
 cp "$T/c/projects/app.json" "$T/app.pre"; jq '.owner.signing = "request"' "$T/app.pre" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"
 out=$(REL finish 0.6.0 2>&1); cp "$T/app.pre" "$T/c/projects/app.json"; out2=$(REL finish 0.6.0 2>&1)
 grep -q "the owner signs the tag on their signing machine (qargi release sign-tag 0.6.0 --request, then --signature FILE), and finish then shows the plan of the push" <<<"$out" && ! grep -q -- "--key" <<<"$out" \

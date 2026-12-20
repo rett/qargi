@@ -17,11 +17,7 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm GIT_AU
 export QARGI_PROJECT=app
 S=$QARGI_STATE
 mkdir -p "$HOME" "$T/c/projects" "$T/bin" "$T/shm" "$T/scratch"
-cat > "$T/bin/gh" <<G
-#!/usr/bin/env bash
-echo "\$*" >> "$T/gh.log"
-case "\$*" in *"pr checks"*) true;; *"pr create"*) echo https://example.net/acme/app/pull/1;; esac
-G
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/bin/gh"
 chmod +x "$T/bin/gh"; export PATH=$T/bin:$PATH
 R=$T/app; git init -q -b master "$R"; git init -q --bare "$T/origin.git"
 echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n- a change\n' > "$R/CHANGELOG.md"

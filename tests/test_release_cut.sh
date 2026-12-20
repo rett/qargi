@@ -108,7 +108,7 @@ left=$(ls "$CF" | sort | paste -sd' ')
 
 # --- a hotfix is not refused by a release.preflight that needs content only the hotfix brings: start does not run it for a hotfix (the plan says
 # so and when it runs), push runs it in a copy of the branch, before anything is pushed
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh.log"\ncase "$*" in *"pr create"*) echo https://example.net/acme/x/pull/1;; esac\n' "$T" > "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
 mk hot with-origin
 jq '.release = {preflight: ["test", "-f", "FIXED"]}' "$T/c/projects/hot.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/hot.json"
 out=$($REL start 0.1.1 --hotfix 2>&1); rc=$?
@@ -140,7 +140,6 @@ t=$($REL push 0.1.1 --hotfix | tok); out=$($REL push 0.1.1 --hotfix --plan "$t" 
 out=$($REL start 0.1.2 2>&1); grep -q "release.preflight failed" <<<"$out" && ok "a release (not a hotfix) still runs release.preflight, not release.hotfix_preflight" || no "release start with hotfix_preflight set: $out"
 
 # --- the cut: one plan and one approval for start, push, finish and site (publish has its own plan)
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh.log"\ncase "$*" in *"pr create"*) echo https://example.net/acme/x/pull/1;; *"release view"*) echo "release not found" >&2; exit 1;; esac\n' "$T" > "$T/gh"
 cutstate() { jq -r '[.steps[] as $s | $s + ":" + (if .done[$s] then "done" else "pending" end)] | join(" ")' "$T/s/release/$QARGI_PROJECT-0.2.0.cut.json"; }
 mk cut with-origin
 : > "$T/gh.log"
@@ -514,6 +513,7 @@ $REL plan 0.2.0 --date 2026-03-04 --plan "$nt" --approved "ship it" >/dev/null 2
 jq '.steps = ["start", "finish", "site"]' "$T/s/release/nopushstep-0.2.0.cut.json" > "$T/x.json" && mv "$T/x.json" "$T/s/release/nopushstep-0.2.0.cut.json"
 [ "$(jq -r '.site_push' "$T/s/release/nopushstep-0.2.0.cut.json")" = true ] || no "(setup) site_push is not true in the record"
 $REL start 0.2.0 --plan "$nt" >/dev/null 2>&1; git -C "$R" push -q origin release/0.2.0
+echo release/0.2.0 > "$T/nopushstep.pr"   # the pull request was opened by hand too
 out=$($REL finish 0.2.0 --plan "$nt" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.2.0)" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] \
   && ok "a record whose steps have no push, with an origin: finish under the cut is refused before anything moves" || no "finish under a record with no push step: rc=$rc $out"
@@ -741,7 +741,7 @@ wait_until '[ -e "$T/dmark" ]' 10 && kill -TERM "$dpid"; : > "$T/dgo"; wait "$dp
 mk d5 with-origin
 rstart 0.2.0 --date 2026-03-04 >/dev/null 2>&1 || no "(setup) start d5"
 : > "$T/gh.log"; before=$(dsnap); $REL push 0.2.0 --dry-run >"$T/do" 2>"$T/de"; rc=$?
-[ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && grep -q "^invalidated by: project, branch, head, push-dest$" "$T/do" && [ "$before" = "$(dsnap)" ] && ! grep -q "pr create" "$T/gh.log" && [ -z "$(git -C "$O" for-each-ref refs/heads/release)" ] \
+[ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && grep -q "^invalidated by: project, branch, head, push-dest, pull-request$" "$T/do" && [ "$before" = "$(dsnap)" ] && ! grep -q "pr create" "$T/gh.log" && [ -z "$(git -C "$O" for-each-ref refs/heads/release)" ] \
   && ok "push --dry-run: the plan, what invalidates it, '0 would refuse'; nothing is pushed, no pull request is created, nothing changed" || no "push dry run: rc=$rc $(cat "$T/do" "$T/de")"
 pt=$(tok < "$T/do"); [ "$pt" = "$($REL push 0.2.0 | tok)" ] && ok "the token of the dry run is the plain plan's" || no "push dry token"
 before=$(dsnap); $REL push 0.2.0 --dry-run --plan "$pt" >"$T/do" 2>"$T/de"; rc=$?

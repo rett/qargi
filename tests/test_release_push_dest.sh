@@ -16,16 +16,7 @@ export QARGI_LEAD=lead-one
 mkdir -p "$HOME" "$T/c/projects" "$T/s"
 REL="$DA release"; F="$DA feature"; tok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
-tab=$'\t'
-cat > "$T/gh" <<G
-#!/usr/bin/env bash
-case "\$*" in
-  *"pr create"*) echo https://github.com/acme/pd/pull/1;;
-  *"pr list"*) ;;
-  *"pr checks"*) printf 'build${tab}pass${tab}1m${tab}https://example.net/1\n';;
-  *"release view"*) echo "release not found" >&2; exit 1;;
-esac
-G
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"
 chmod +x "$T/gh"; export QARGI_GH=$T/gh
 RG=$(command -v git)
 # a git in front of the real one: with the file FLAG there, it points origin's push address at the other repository when the command is a merge (before it runs:
@@ -165,6 +156,7 @@ out=$($REL push 0.2.0 2>&1); rc=$?
 rm -f "$BLK"
 # the lock file appears after the plan and before the hold (the preflight, which runs after the gate, makes it): the push is refused naming it, not as a moved branch
 "$RG" -C "$T/origin.git" update-ref -d refs/heads/release/0.2.0
+rm -f "$T/pd.pr"  # deleting the head closed the PR, recreating the branch must not reopen it
 t=$($REL push 0.2.0 2>&1 | tok); echo "$BLK" > "$T/flag.lock"
 out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.lock"
 [ $rc = 1 ] && grep -qF "release/0.2.0 is at $(git -C "$R" rev-parse release/0.2.0 | cut -c1-7), the head the plan showed, and is locked by '$BLK'" <<<"$out" && grep -qF "(rm -- '$BLK'), and run this again" <<<"$out" \

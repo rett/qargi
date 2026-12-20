@@ -182,7 +182,16 @@ refusal changes nothing.
    suite) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
    the bump commit changes) and a token first, and applies with `--plan TOKEN --approved "<your words>"`, which also writes the
    audit log line. `qargi release push VERSION` opens the pull
-   request into master so CI runs on the commit to be released; `qargi release finish VERSION`
+   request into master so CI runs on the commit to be released. For a GitHub.com project, the repository comes from
+   `repo.url`. Both push and `release fix VERSION --push` look for a single open pull request from the release or
+   hotfix branch in that repository into master. An existing pull request must point at the live origin branch tip
+   before the push. The plan binds its number and that tip. After the push, qargi confirms the same number at the
+   pushed commit, or verifies the newly created pull request at that commit. If confirmation fails, the branch may
+   already be on origin. Check the pull request and plan the push again. If the lookup command fails, the plan
+   warns that it can push only the branch. Applying that plan while lookup still fails runs the usual push gates,
+   pushes the branch, then exits with a failure because the pull request could not be verified. A successful lookup
+   requires a new plan. Ambiguous or conflicting identities stop the push before it moves the branch.
+   `qargi release finish VERSION`
    merges the release branch into master (`--no-ff`) and tags that merge commit, then merges the tagged master commit into develop
    (`--no-ff`, message `Merge tag 'VERSION' into develop`) and pushes. Master therefore holds no merge commit that develop lacks:
    the release's commits and every earlier master merge reach develop through that one merge, GitHub shows develop not behind
@@ -241,7 +250,22 @@ refusal changes nothing.
    `applied` file of its directory is removed, and a re-run after a death finishes or redoes the apply. `release status` and `release
    verify` work as for features. `release status` shows the checks of the pull request and, after the finish, what
    is left (tag on origin, GitHub release, assets, signatures); `release finish` lists the checks and refuses
-   while one fails or is pending, unless `--ignore-checks "<your words>"`. The optional answer `release.finish_check` (a command
+   while one fails or is pending, unless `--ignore-checks "<your words>"`.
+
+   Status and finish read checks by pull request number and confirm the identity before and after reading them.
+   A fork, another repository or base, a different branch or commit, or multiple open matches cannot qualify.
+   The finish token covers the repository, base, branch, full commit ID and pull request number. Apply checks them
+   again, as does a signed finish before sending or retrying its push. A cut records the target at approval and the
+   pull request identity at push. A changed identity requires a new approval. Once the push has reached origin,
+   recovery completes the local steps even if the pull request has closed.
+
+   A missing pull request, unreadable checks or no passing results require explicit `--ignore-checks` words to
+   finish with an origin. For repositories outside GitHub.com, push the branch and manage the review on the
+   project's forge. The same explicit override applies there. The audit log records the scope and reason when
+   checks were ignored. The override cannot transfer to a different pull request or resolve conflicting identities.
+   Without origin, the local whole-suite requirement still applies.
+
+   The optional answer `release.finish_check` (a command
    line, or a command as a list of words, `{version}` replaced; `QARGI_RELEASE_VERSION` is set) is the project's last word before
    anything moves: the finish plan and the `release plan` cut plan list it, and once the plan is approved `release finish` runs it
    in a copy of the branch, before any merge, tag or push. A non-zero exit refuses with the tail of its output and nothing moved

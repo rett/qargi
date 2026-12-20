@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Offline release fixture. Read the head from the project's bare origin so
+# a fix or a history join changes the pull request only once it is pushed.
+set -eu
+T=${QARGI_CONF%/*}
+echo "$*" >> "$T/gh.log"
+case "$*" in
+  *"release view"*) echo "release not found" >&2; exit 1;;
+  *"release create"*)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = --notes-file ]; then cp "$2" "$T/notes.copy"; fi
+      shift
+    done
+    echo https://example.net/r
+    exit;;
+  *"pr "*) ;;
+  *) exit 1;;
+esac
+answers=$QARGI_CONF/projects/$QARGI_PROJECT.json
+repo=$(jq -r '.repo.url | sub("^https://"; "") | sub("[.]git$"; "") | ascii_downcase' "$answers")
+[ "$1" = -R ] && [ "$2" = "$repo" ] && [ "$3" = pr ] || exit 1
+origin=$(git -C "$(jq -r .repo.path "$answers")" remote get-url origin)
+pr=$T/$QARGI_PROJECT.pr
+num=${PR_TEST_NUM:-1}
+case $4 in
+  create)
+    [ "$5" = --base ] && [ "$6" = master ] && [ "$7" = --head ] || exit 1
+    echo "$8" >> "$pr"
+    echo "https://$repo/pull/$num";;
+  list)
+    [ "$5" = --head ] && [ "$7" = --state ] && [ "$8" = open ] || exit 1
+    if ! grep -qxF "$6" "$pr" 2>/dev/null || ! sha=$(git -C "$origin" rev-parse -q --verify "refs/heads/$6"); then
+      echo '[]'
+      exit
+    fi
+    jq -nc --arg repo "$repo" --arg branch "$6" --arg sha "$sha" --arg base "${PR_TEST_BASE:-master}" --argjson n "$num" '
+      ($repo | split("/")) as $parts |
+      [{number:$n,url:("https://" + $repo + "/pull/" + ($n|tostring)),state:"OPEN",baseRefName:$base,
+        headRefName:$branch,headRefOid:$sha,isCrossRepository:false,headRepository:{name:$parts[2]},headRepositoryOwner:{login:$parts[1]}}]';;
+  checks)
+    [ "$5" = "$num" ] && [ "$6" = --json ] && [ "$7" = name,bucket ] || exit 1
+    if [ -e "$T/checks-fail" ] || [ "$(cat "$T/ci" 2>/dev/null)" = fail ]; then
+      echo '[{"name":"ci","bucket":"fail"}]'
+      exit 1
+    fi
+    echo '[{"name":"ci","bucket":"pass"}]';;
+  *) exit 1;;
+esac
