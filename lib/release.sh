@@ -2044,7 +2044,16 @@ cut_report() {
   echo "cut $(cut_get .token) ($(cut_get .kind) $VER, planned $(cut_get .at), approved $(cut_get '.approval.at // empty') in the words: $(cut_get '.approval.words // empty')):"
   jq -r '. as $r | .steps[] | "  " + . + ": " + (if $r.done[.] != null then "done " + $r.done[.].at + " (" + $r.done[.].via + ($r.done[.].commit | if . != "" then ", " + .[0:7] else "" end) + ")" else "pending" end)' "$CUTREC"
   jq -r 'select(.done.fix != null) | "  fix recorded " + .done.fix.at + " at " + (.done.fix.head[0:7]) + " (inside the cut'"'"'s paths)"' "$CUTREC"
-  [ -z "$TS_PR_STATUS" ] || return 0  # the cut token cannot resolve a PR conflict
+  if [ "$verb" = status ] && jq -e '.done.finish == null' "$CUTREC" >/dev/null; then
+    # Once prepared, the next step belongs to the owner or to push recovery.
+    # The cut token covers neither signing nor the signed push.
+    [ -z "$TS_HELD" ] || return 0
+    if jq -e '.done.push != null' "$CUTREC" >/dev/null &&
+       { [ "${PRC_STATE:-}" = invalid ] || [ "$PR_SCOPE" != "$(cut_get '.done.push.pr_scope // empty')" ]; }; then
+      echo "warning: cannot confirm the pull request recorded by the cut. Review a separate finish plan."
+      return 0
+    fi
+  fi
   cut_next
 }
 # fix_paths_derive -> the paths a fix may change and still go on under the cut's approval, one to a line, from the project's answers: the directory of

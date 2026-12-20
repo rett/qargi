@@ -263,7 +263,10 @@ refusal changes nothing.
    again with fresh check results after local work and before preparing or tagging. Signed finish does the
    same before sending or retrying its push. These remote reads cannot prevent changes after the last
    observation. A cut records the target at approval and the
-   pull request identity at push. A changed identity requires a new approval. Once the push has reached origin,
+   pull request identity at push. A changed identity requires a new approval. If status cannot confirm
+   the recorded identity before preparation, it points to a separate finish plan. Once prepared,
+   follow the signing or recovery instructions. The cut token cannot approve the signed push.
+   Once the push has reached origin,
    recovery completes the local steps even if the pull request has closed. Recovery after a signed push
    requires the recorded push address so another destination cannot stand in for origin. Before the push, a confirmed new
    pull request at the prepared head, including one found after service returns, lets the owner give up the

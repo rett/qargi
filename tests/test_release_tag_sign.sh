@@ -414,6 +414,16 @@ out=$(PR_TEST_REF_RC=1 REL push 0.6.0 --plan "$ct" 2>&1); rc=$?
   jq -e '.done.push == null' "$T/s/release/app-0.6.0.cut.json" >/dev/null &&
   ok "failed hosted ref lookup leaves the cut push incomplete" || no "cut ref: rc=$rc $out"
 REL push 0.6.0 --plan "$ct" >/dev/null 2>&1
+out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
+o2=$(QARGI_GH=false REL status 0.6.0 2>&1); rc2=$?
+[ "$rc" = 0 ] && [ "$rc2" = 0 ] && grep -q '^pull request scope: .* #9$' <<<"$out" &&
+  grep -q 'pull request recorded by the cut.*separate finish plan' <<<"$out" &&
+  grep -q 'pull request recorded by the cut.*separate finish plan' <<<"$o2" &&
+  ! grep -Eq 'next in the cut|--plan' <<<"$out$o2" &&
+  ok "a replacement or unavailable PR withholds the cut token before preparation" || no "cut status: $out / $o2"
+out=$(REL status 0.6.0 2>&1)
+grep -qF "next in the cut $ct: qargi release finish 0.6.0 --plan $ct" <<<"$out" &&
+  ok "the original PR still permits the cut's finish instruction" || no "original cut status: $out"
 out=$(PR_TEST_NUM=9 REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '"code":"cut-not-covering"' <<<"$out" && grep -q "pull request identity differs" <<<"$out" && [ "$(state release-0.6.0)" = none ] \
   && ok "the cut binds finish to the PR recorded by push" || no "cut PR changed: rc=$rc $out"
@@ -436,6 +446,9 @@ sign 0.6.0 >/dev/null 2>&1
 git -C "$R" branch -m release/0.6.0 saved
 unconfirmed_status 0.6.0 signed "branch missing under the cut"
 git -C "$R" branch -m saved release/0.6.0
+out=$(REL status 0.6.0 2>&1)
+grep -q 'plan of the push' <<<"$out" && ! grep -Eq 'next in the cut|--plan' <<<"$out" &&
+  ok "a signed push needs its own plan even on the original PR" || no "signed cut status: $out"
 out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q 'tag_sign: signed.*qargi release finish 0.6.0.*separate plan to abandon' <<<"$out" &&
   ! grep -Eq 'plan of the push|next in the cut|--plan' <<<"$out" &&
