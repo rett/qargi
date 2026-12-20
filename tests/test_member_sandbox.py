@@ -88,6 +88,19 @@ class Policy(Scratch):
         self.passwd = self.root / "account"
         self.passwd.mkdir()
         self.enterContext(mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.passwd))))
+        # A running member can hold a lock on an ancestor of this fixture.
+        # Keep real lock checks on the root and everything beneath it.
+        ancestors = {(st.st_dev, st.st_ino) for st in map(Path.stat, self.root.parents)}
+        directory_lock = M._directory_lock
+
+        def fixture_lock(fd, command, kind):
+            if command == fcntl.F_OFD_GETLK:
+                st = os.fstat(fd)
+                if (st.st_dev, st.st_ino) in ancestors:
+                    return fcntl.F_UNLCK
+            return directory_lock(fd, command, kind)
+
+        self.enterContext(mock.patch.object(M, "_directory_lock", fixture_lock))
 
     def test_shipped_privacy_does_not_consult_the_pack_library(self):
         import guard
@@ -424,6 +437,17 @@ class Policy(Scratch):
             sibling = self.home / "tools-sibling"
             sibling.mkdir()
             M.allocation_exclusions(str(self.root), str(sibling))
+
+    def test_allocation_checks_locks_up_to_the_fixture_root(self):
+        fd = os.open(self.root, os.O_DIRECTORY)
+        try:
+            M._directory_lock(fd, fcntl.F_OFD_SETLK, fcntl.F_RDLCK)
+            with self.assertRaises(M.Refused) as error:
+                M.allocation_exclusions(str(self.passwd), None)
+            self.assertTrue(str(error.exception).endswith("active member bind) " + str(self.root)))
+        finally:
+            os.close(fd)
+        M.allocation_exclusions(str(self.passwd), None)
 
     def test_live_tool_bind_outlasts_its_configuration(self):
         child = self.tools / "inner"
