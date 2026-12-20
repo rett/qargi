@@ -261,7 +261,10 @@ refusal changes nothing.
    A fork, another repository or base, a different branch or commit, or multiple open matches cannot qualify.
    The finish token covers the repository, base, branch, full commit ID and pull request number. Apply checks them
    again with fresh check results after local work and before preparing or tagging. Signed finish does the
-   same before sending or retrying its push. These remote reads cannot prevent changes after the last
+   same before sending or retrying its push. Final confirmation requires successful reads of the exact
+   release head both locally and on origin, even with `--ignore-checks`. A missing or changed branch
+   gives a `release-pr-identity` refusal. A read error stops the finish without a refusal code.
+   These remote reads cannot prevent changes after the last
    observation. A cut records the target at approval and the
    pull request identity at push. A changed identity requires a new approval. If status cannot confirm
    the recorded identity before preparation, it points to a separate finish plan. Once prepared,

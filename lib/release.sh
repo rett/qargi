@@ -1609,10 +1609,17 @@ pr_after_push() {
 # Recheck the actual branch and PR after lengthy local work, even on override.
 pr_confirm_finish() {
   local expected=$PR_SCOPE msg="cannot confirm $BR at $h here and on origin: nothing was pushed"
+  local local_head rc=0
   remote_tip "$BR"
   [ "$RSTATE" != unchecked ] || fail "$msg"
-  [ "$RSTATE" = found ] && [ "$RTIP" = "$h" ] && [ "$(sha_of "$BR")" = "$h" ] \
-    || pr_identity_refuse final "$msg"
+  [ "$RSTATE" = found ] && [ "$RTIP" = "$h" ] || pr_identity_refuse final "$msg"
+  # Quiet verification returns 1 for a missing ref. Never trust output from a failed read.
+  local_head=$(g rev-parse -q --verify "refs/heads/$BR") || rc=$?
+  case $rc in
+    0) [ "$local_head" = "$h" ] || pr_identity_refuse final "$msg";;
+    1) pr_identity_refuse final "$msg";;
+    *) fail "$msg";;
+  esac
   pr_checks
   [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$expected" ] \
     || pr_scope_refuse final "the pull request identity changed during finish: nothing was pushed"

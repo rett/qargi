@@ -504,11 +504,38 @@ class TheShellHelpers(unittest.TestCase):
                     self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
                                      ("release-pr-identity", "release finish", "phase=final"))
 
+    def test_final_local_read_must_succeed_even_with_an_override(self):
+        head = "a" * 40
+        for status, body in [(0, head), (0, "b" * 40), (1, ""), (128, ""), (128, head)]:
+            with self.subTest(status=status, body=body):
+                rc, out, err = self.release_helper('''
+                    verb=finish IGNORE_CHECKS=override
+                    remote_tip() { RSTATE=found RTIP=$h; }
+                    g() {
+                        [ "$*" = "rev-parse -q --verify refs/heads/$BR" ] || return 2
+                        printf '%s' "$BODY"
+                        return "$STATUS"
+                    }
+                    pr_checks() { echo "checked"; PRC_STATE=pass; }
+                    pr_confirm_finish
+                ''', STATUS=str(status), BODY=body)
+                if status == 0 and body == head:
+                    self.assertEqual((rc, out, err), (0, "checked\n", ""))
+                    continue
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(f"cannot confirm release/1.0.0 at {head} here and on origin: nothing was pushed", err)
+                if status == 128:
+                    self.assertNotIn("qargi-refusal/1 ", err)
+                else:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"], obj["exit"]),
+                                     ("release-pr-identity", "release finish", "phase=final", 1))
+
     def test_final_lookup_outage_cannot_transfer_an_override(self):
         rc, out, err = self.release_helper('''
             verb=finish IGNORE_CHECKS=override PR_SCOPE=confirmed
             remote_tip() { RSTATE=found RTIP=$h; }
-            sha_of() { echo "$h"; }
+            g() { echo "$h"; }
             pr_checks() { PR_STATE=unchecked PR_WHY="lookup failed" PRC_STATE=invalid PR_SCOPE=unavailable; }
             pr_confirm_finish
         ''')
