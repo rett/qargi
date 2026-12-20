@@ -1146,7 +1146,7 @@ COMMANDS = {
                               "On GitHub.com, gh pr list must find at most one open pull request from the branch. An existing one must come from the repository in repo.url and target master. "
                               "The plan binds its number and the live origin head. Push confirms the same number at the pushed commit before reporting 'updated PR #N'. "
                               "For a new pull request it verifies the number returned by gh pr create. Conflicting identities refuse even with approval. "
-                              "If lookup is unavailable the plan warns that it can only push the branch. Applying it runs the push gates and reports failure after the push. "
+                              "If lookup is unavailable the plan warns that it can only push the branch. This needs the push's own approval even under a cut. Applying it runs the push gates and reports failure after the push. "
                               "On other forges, open the pull request yourself. Uncommitted changes get a warning and only committed changes are pushed. "
                               "When master and the branch share no history (no merge base: git would refuse to merge unrelated histories, as with a master that is one parentless snapshot commit) "
                               "the plan has the line 'join the history of master': once approved, master is merged into the branch with -s ours --allow-unrelated-histories, in a temporary worktree, "

@@ -1846,7 +1846,14 @@ cut_why() {
   for p in $need; do
     jq -e --arg p "$p" '.done[$p] != null' "$CUTREC" >/dev/null || { CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the step $p of the cut is not done yet (qargi release plan $VER shows where the cut is)"; return 0; }
   done
-  if [ "$s" = push ]; then cut_push_why push; [ -z "$CW_CODE" ] || return 0; fi
+  if [ "$s" = push ]; then
+    cut_push_why push; [ -z "$CW_CODE" ] || return 0
+    case $PR_STATE in
+      unchecked|nogh|unsupported)
+        CW_CODE=cut-not-covering CW_ARGS=(step=push) CW_TEXT="a branch-only push needs its own plan and approval"
+        return 0;;
+    esac
+  fi
   if [ "$s" = push ] || { [ "$s" = finish ] && [ -n "$PR_TARGET" ] && [[ $need == *push ]]; }; then
     if [ "$PR_TARGET" != "$(cut_get '.pr_target // empty')" ]; then
       CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the pull request target differs from the cut"
@@ -2696,7 +2703,7 @@ case $verb in
     n=2
     if [ -n "$haspush" ]; then
       echo "$n. push: push $BR to origin and open the pull request into master, so CI runs on the commit that will be released (a branch that shares no history with master is joined first). The cut covers the branch as start leaves it, and a fix that changes only these paths goes on under this approval: $fixl (docs/ and the manual pages are outside: a manual page is generated from the code). A commit that changes any other path is pushed with the push's own plan (release fix VER --push), shown and approved on its own, and the cut goes on from there. qargi release fix $VER --record journals the commits and says which of the two applies."
-      echo "   pull request target: $PR_TARGET (the push records the open pull request number and head for finish)"
+      echo "   pull request target: $PR_TARGET (the push records the open pull request number and head for finish). A branch-only push needs its own approval."
       echo "   the push and finish steps push to origin at $pushshow (its push addresses, exactly: the approval records them, and a step is refused if a push to origin goes elsewhere when it runs)"
     else echo "$n. push: not in this cut: the repository has no origin remote, so no CI runs; finish then needs a passing local whole-suite run at the head (qargi release verify $VER${HOTFIX:+ --hotfix})"; fi
     n=3
@@ -2966,6 +2973,8 @@ case $verb in
     remote_tip "$BR"
     pr_before_push "$RTIP"
     [ "$planned_pr" = "$PR_PUSH" ] || die "the pull request changed after the plan: nothing was pushed"
+    # The scan and the forge lookup both ran since the first address check.
+    push_dest_held "$pdest" "$pfp" "$BR" || refuse plan-stale moved=push-dest
     # the branch is pushed by its name with -u, as before (a pre-push hook sees its ref, and git sets the upstream), and held at the head the plan showed while git
     # pushes it (push_hold), so the push sends that head and the report is read against it (push_outcome)
     if ! push_hold "refs/heads/$BR" "$h"; then

@@ -234,6 +234,35 @@ grep -qF "   the push and finish steps push to origin at '$T/origin.git' (its pu
 out=$($REL plan 0.3.0 --date 2026-01-03 --allow-empty-notes --plan "$CT" --approved "the cut" 2>&1) || no "(setup) the approval of the cut: $out"
 out=$($REL start 0.3.0 --plan "$CT" 2>&1) || no "(setup) start under the cut: $out"
 CR=$T/s/release/pd-0.3.0.cut.json
+for unavailable in "$T/nogh" false; do
+  out=$(QARGI_GH=$unavailable $REL push 0.3.0 --plan "$CT" 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q 'cut-not-covering' <<<"$out" && grep -q 'branch-only push' <<<"$out" \
+    && ! has "$T/origin.git" refs/heads/release/0.3.0 && jq -e '.done.push == null' "$CR" >/dev/null \
+    && ok "the cut cannot authorize a branch-only push ($unavailable)" || no "cut downgrade: rc=$rc $out"
+done
+# Redirect during the second list call of apply, after preflight and the scan.
+cat > "$T/redirect" <<'EOF'
+#!/usr/bin/env bash
+t=${QARGI_CONF%/*}
+if [ "$3 $4" = "pr list" ]; then
+  if [ -e "$t/listed" ]; then git -C "$t/pd" config remote.origin.pushurl "$t/other.git"; fi
+  touch "$t/listed"
+fi
+exec "$t/gh" "$@"
+EOF
+chmod +x "$T/redirect"
+own=$($REL push 0.3.0 | tok)
+for approval in "$own" "$CT"; do
+  args=(--plan "$approval")
+  [ "$approval" = "$CT" ] || args+=(--approved go)
+  rm -f "$T/listed"
+  out=$(QARGI_GH=$T/redirect $REL push 0.3.0 "${args[@]}" 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q 'plan-stale' <<<"$out" && grep -q 'push-dest' <<<"$out" \
+    && ! has "$T/origin.git" refs/heads/release/0.3.0 && ! has "$T/other.git" refs/heads/release/0.3.0 \
+    && jq -se 'all(.[]; .ref != "refs/heads/release/0.3.0" or .remote != "origin")' "$T/s/ref-journal.jsonl" >/dev/null \
+    && ok "a redirect during the last lookup stops push ($approval) before the journal" || no "last lookup: rc=$rc $out"
+  git -C "$R" config --unset remote.origin.pushurl
+done
 [ "$(jq -c .push_dest "$CR")" = "$(jq -nc --arg o "$T/origin.git" '[$o]')" ] && [ "$(jq -r .push_dest_fp "$CR")" = "sha256:$(printf '%s\n' "$T/origin.git" | sha256sum | cut -c1-64)" ] \
   && ok "the cut record keeps the push addresses of origin (push_dest) and their fingerprint (push_dest_fp)" || no "cut record: $(cat "$CR")"
 git -C "$R" config remote.origin.pushurl "$T/other.git"
