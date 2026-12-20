@@ -24,7 +24,8 @@ made of comes from the definition's `dispatch` (schema 2, mode `command`); nothi
                        linked to a program of another name (a version manager's), a script that is not a plain launcher and a launcher
                        loop are passed over with a note; with none left the run is refused (runtime-program-unresolved), naming each entry
                        and why, and a word nothing on PATH names is refused as not on PATH (exit 3). dispatch.json records the launch in
-                       its client object (source, prefix, chain, passed, notes). The member's own PATH is the lead's, unchanged.
+                       its client object (source, prefix, chain, passed, notes). The process sandbox prepends its private qargi directory
+                       to the cleaned PATH when the installed command is available.
   dispatch.class_argv  arguments added for the run's class: a list (read-only runs only) or {"read-only": [...], "write": [...]}. They go
                        before the first element that carries the prompt argument, or at the end. For sandbox flags a definition keeps out
                        of argv. The barrier kind `sandbox-args` needs them (or a class element in argv) for a read-only run.
@@ -214,6 +215,7 @@ import member_skills as MS
 import member_sandbox as sandbox
 import provider as P  # noqa: E402
 import paths  # noqa: E402
+import paths_doc
 import rolecard
 import secret_scan
 import procenv as PE  # noqa: E402
@@ -1963,7 +1965,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
             "home": home, "skills": skills, "member_skills": notice, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
             "output_format": (disp.get("output") or {}).get("format", "text"), "usage": (disp.get("output") or {}).get("usage"), "run_config": rcfg,
             "options_line": options_line, "final": final, "package": package, "git_watch": watched, "version_argv": disp.get("version_argv"),
-            "sandbox": disp.get("sandbox")}
+            "sandbox": disp.get("sandbox"), "hidden_paths": disp.get("hidden_paths")}
 
 
 def launch_argv(plan, args):
@@ -3005,6 +3007,18 @@ def process_view(plan, row):
     if (plan.get("home") or {}).get("links"):
         sandbox_off("plain dispatch.home links cannot reach the masked home in the process sandbox. Use a supported private copy")
     box = sandbox.view(row, "process", plan["sandbox"], env_pass=plan["env_pass"], home=plan["home"])
+    if box.qargi and plan.get("hidden_paths"):
+        # Only the installed target exists on the host. The private link is
+        # created inside the box, so never resolve its host namesake.
+        lookup = sandbox.COMMAND_DIR + "/qargi"
+        prefix = next((p for p in plan["hidden_paths"]["prefixes"] if paths_doc.below(lookup, p)), None)
+        if prefix:
+            sandbox_off("%s hides the private qargi command %s under %s (dispatch.hidden_paths). "
+                        "Choose a runtime that exposes this path" % (plan["runtime"], lookup, prefix))
+        prefix = P.hidden_prefix_of(plan, box.qargi)
+        if prefix:
+            sandbox_off("%s hides the installed qargi executable %s under %s (dispatch.hidden_paths). "
+                        "Reinstall qargi outside the hidden paths or choose another runtime" % (plan["runtime"], box.qargi, prefix))
     exe = plan["exe"]
     files = (plan.get("launch") or {}).get("files") or [exe]
     box.check_logins([exe, *files])

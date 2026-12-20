@@ -993,6 +993,58 @@ class Policy(Scratch):
         for path in (link, link.parent, link.parent.parent):
             self.assertNotIn(str(path), box.binds)
 
+    def test_nested_sandbox_hiding_qargi_stops_before_refresh_or_attempt(self):
+        runner = M.local_run
+        command, _ = self.installed_command()
+        lookup = M.COMMAND_DIR + "/qargi"
+        client = put(self.tools / "client", "\x7fELF")
+        client.chmod(0o755)
+        put(self.run_dir / "refs.before", "")
+        put(self.run_dir / "task.md", "fixture")
+        put(self.run_dir / "profile", "build")
+        dispatch = dict(mode="command", argv=["client"], sandbox=PROCESS)
+        with (mock.patch.object(runner.P, "compose", return_value={"definition": {"dispatch": dispatch}}),
+              mock.patch.object(runner.A, "Store") as store,
+              mock.patch.object(runner, "launch_tmp", return_value=str(self.tmp)),
+              mock.patch.object(runner, "compose_prompt", return_value="fixture"),
+              mock.patch.object(runner, "models_values", return_value=("model", None, [])),
+              mock.patch.object(runner, "find_command", return_value=(str(client), "fixture", [], None)),
+              mock.patch.object(M, "probe", return_value=(True, "")),
+              mock.patch.object(runner, "check_signin_early") as signin,
+              mock.patch.object(runner, "run_owned_lane") as attempt,
+              mock.patch.object(runner.P, "sandbox_acceptance") as weak):
+            store.return_value.registry.return_value = self.row
+            store.return_value.authority.return_value = self.row
+            for prefix, path in ((str(self.tool), str(command)), (str(command), str(command)),
+                                 (M.COMMAND_DIR, lookup), (lookup, lookup)):
+                with self.subTest(prefix=prefix):
+                    dispatch["hidden_paths"] = dict(prefixes=[prefix], shown={"write": ["tmp"]}, note="fixture")
+                    plan = runner.build(self.row["run"], "p", "fixture", "write", None, None, None, None, False)
+                    with self.assertRaisesRegex(runner.Stop, "member-sandbox-off") as error:
+                        runner.run_owned(plan, self.row["run"], None, None)
+                    self.assertEqual(error.exception.code, 1)
+                    for detail in ("fixture", "dispatch.hidden_paths", path, prefix):
+                        self.assertIn(detail, str(error.exception))
+            for step in (signin, attempt, weak):
+                step.assert_not_called()
+
+    def test_nested_sandbox_checks_only_the_sandbox_lookup_and_installed_target(self):
+        command, _ = self.installed_command()
+        directory = self.root / "lookup"
+        directory.mkdir()
+        (directory / "qargi").symlink_to(self.other / "unrelated")
+        client = put(self.tools / "client", "\x7fELF")
+        client.chmod(0o755)
+        plan = dict(runtime="fixture", exe=str(client), sandbox=PROCESS,
+                    env_pass=[], home=None, hidden_paths={"prefixes": [str(self.other), str(directory) + "-other"]})
+        with mock.patch.object(M, "COMMAND_DIR", str(directory)):
+            self.assertEqual(M.local_run.process_view(plan, self.row).qargi, str(command))
+            self.install.unlink()
+            plan["hidden_paths"]["prefixes"] = [str(directory), str(self.tool)]
+            box = M.local_run.process_view(plan, self.row)
+            self.assertIsNone(box.qargi)
+            self.assertNotIn(str(directory), box.env["PATH"].split(os.pathsep))
+
     def test_visible_install_needs_no_directory_bind(self):
         self.outside_hidden_roots()
         self.tool = self.root / "visible tool"
