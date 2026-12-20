@@ -285,7 +285,8 @@ refusal changes nothing.
    succeeded in that attempt and match a passing check by name and job link. The Actions job's `html_url`
    and the check's `link` must identify the same `https://github.com/OWNER/REPO/actions/runs/RUN/job/JOB`
    without a query or fragment. A missing, empty or ambiguous PR association leaves CI unverified even
-   when the title matches. Missing or conflicting evidence,
+   when the title matches. The adapter rejects duplicate JSON fields and nonstandard constants
+   (`NaN`, `Infinity`, `-Infinity`) throughout responses and job declarations. Missing or conflicting evidence,
    an incomplete page (over 100 runs for that head or 100 jobs in the attempt), and partial reruns without
    every required job need a fresh complete run or the explicit override.
 

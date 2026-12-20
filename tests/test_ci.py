@@ -175,13 +175,63 @@ class Workflow(unittest.TestCase):
                                 object=dict(type="commit", sha=head, url=api + "commits/" + head)))
         cmd = ["python3", "-I", os.path.join(ROOT, "lib", "release_pr.py"), "github-ref", repo, branch, head]
         for response in (valid, "", "{", "{}", "[" + valid + "]", valid + valid,
-                         '{"ref":"other",' + valid[1:], valid.replace('"sha":', '"sha":null,"sha":'),
+                         '{"ref":"other",' + valid[1:], '{"extra":NaN,' + valid[1:],
+                         valid.replace('"sha":', '"sha":null,"sha":'),
                          valid.replace("Acme", "Other", 1), valid.replace("commits/", "trees/"),
                          valid.replace(branch, branch.upper(), 1), valid.replace('"commit"', '"tag"'),
                          valid.replace(head, "e" * 40), valid.replace("github.com", "example.net")):
             with self.subTest(response=response):
                 result = subprocess.run(cmd, input=response, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0 if response == valid else 1, result.stderr)
+
+    def test_release_evidence_rejects_duplicate_fields_and_non_json_constants(self):
+        import base64
+        import json
+        repo, branch, head = "github.com/acme/sample", "release/1.0.0", "d" * 40
+        path = os.path.relpath(WF, ROOT)
+        pr = [dict(number=1, url=f"https://{repo}/pull/1", state="OPEN", baseRefName="master",
+                   headRefName=branch, headRefOid=head, isCrossRepository=False,
+                   headRepository=dict(name="sample"), headRepositoryOwner=dict(login="acme"))]
+        origin = dict(id=3, full_name="acme/sample")
+        run = dict(id=9, run_attempt=1, run_number=2, workflow_id=4, path=path, event="pull_request",
+                   display_title=f"qargi release PR 1 into master at {head}", repository=origin,
+                   head_repository=origin, head_sha=head, head_branch=branch, status="completed", conclusion="success",
+                   pull_requests=[dict(number=1, head=dict(ref=branch, sha=head, repo=origin),
+                                       base=dict(ref="master", repo=origin))])
+        link = f"https://{repo}/actions/runs/9/job/2"
+        checks = [dict(name="build", link=link, bucket="pass")]
+        job = dict(id=2, run_id=9, run_attempt=1, head_sha=head, name="build", html_url=link,
+                   status="completed", conclusion="success")
+        contents = 'run-name: ' + self.doc["run-name"] + '\n# qargi-release-checks: ["build"]'
+        source = dict(type="file", path=path, encoding="base64", content=base64.b64encode(contents.encode()).decode())
+
+        # Exercise the same three inputs as github_run_proven, including the second read of checks.
+        def probe(args, documents, keys):
+            responses = list(map(json.dumps, documents))
+            cmd = ["bash", "-c", 'exec python3 -I "${@:3}" 3<<<"$1" 4<<<"$2"', "_"]
+
+            def invoke(data, workflow="", rows=""):
+                return subprocess.run([*cmd, workflow, rows, os.path.join(ROOT, "lib", "release_pr.py"), *args],
+                                      input=data, text=True, capture_output=True)
+
+            valid = invoke(*responses)
+            self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+            for i, key in enumerate(keys):
+                field = json.dumps(key) + ":"
+                for extra in (field + '"wrong",', '"extra":NaN,', '"extra":Infinity,', '"extra":-Infinity,'):
+                    with self.subTest(operation=args[0], field=key, extra=extra):
+                        bad = responses.copy()
+                        bad[i] = bad[i].replace(field, extra + field, 1)
+                        result = invoke(*bad)
+                        self.assertEqual(result.returncode, 1, result.stdout)
+                        self.assertIn(result.stdout.strip(), ("duplicate response field", "invalid JSON constant"))
+
+        probe(["identify", repo, "master", branch, head], [pr], ["baseRefName"])
+        probe(["checks", "0"], [checks], ["bucket"])
+        probe(["github-run", repo, "master", branch, head, "1"],
+              [dict(total_count=1, workflow_runs=[run])], ["conclusion"])
+        probe(["github-jobs", path, repo, head, "9", "1"],
+              [dict(total_count=1, jobs=[job]), source, checks], ["conclusion", "path", "bucket"])
 
     def test_release_decoder_requires_the_shards_and_result_in_one_attempt(self):
         import base64
@@ -203,6 +253,10 @@ class Workflow(unittest.TestCase):
             decoder.github_jobs(doc, workflow, checks, path, repo, head, "9", "1")
 
         verify(jobs)
+        for malformed, message in (('[NaN]', "invalid JSON constant"), ('[{"a":1,"a":2}]', "duplicate response field")):
+            contents = re.sub(r"(?m)^# qargi-release-checks: .*", "# qargi-release-checks: " + malformed, text(WF))
+            with self.subTest(declaration=malformed), self.assertRaisesRegex(ValueError, message):
+                verify(jobs, workflow=dict(source, content=base64.b64encode(contents.encode()).decode()))
         for i, name in enumerate(names):
             with self.subTest(missing=name), self.assertRaises(ValueError):
                 verify(jobs[:i] + jobs[i+1:])

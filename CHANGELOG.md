@@ -208,6 +208,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The GitHub release adapter requires the documented event expression, one matching pull request association and distinct job links confirmed by Actions. Missing evidence leaves CI unverified.
 - Release and hotfix pushes confirm the exact branch and commit in the configured GitHub repository before opening a pull request, even when the push goes elsewhere.
 - While a release awaits a signature, a confirmed replacement pull request blocks signing and lets the owner separately approve giving up the preparation and any open signature request. Release status withholds signing and push instructions when the prepared identity cannot be confirmed and points to the separate abandonment plan only for a confirmed replacement.
+- Release and hotfix checks reject duplicate JSON fields and nonstandard constants in pull request and CI evidence, including the workflow’s required job declaration.
 
 ## [0.3.23] - 2026-12-10
 

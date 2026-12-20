@@ -43,9 +43,14 @@ def invalid_constant(value):
     raise ValueError("invalid JSON constant")
 
 
+def evidence(text):
+    """Reject conflicting fields and non-JSON constants even in nested objects."""
+    return json.loads(text, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+
+
 def github_ref(stream, repo, branch, head):
     """Check both resource URLs in case the API followed a repository redirect."""
-    doc = json.load(stream, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+    doc = evidence(stream.read())
     ref = f"refs/heads/{branch}"
     obj = doc["object"]
     if (doc["ref"] != ref or obj["type"] != "commit" or obj["sha"] != head
@@ -203,7 +208,7 @@ def github_jobs(doc, source, checks_doc, path, repo, head, run, attempt):
             raise ValueError("missing or conflicting job link")
         jobs.append(Job(job["name"], link, job["status"] == "completed" and job["conclusion"] == "success"))
     rows = [Job(c["name"], job_link(c.get("link"), repo, run), c["bucket"] == "pass") for c in checks_doc]
-    require_success(json.loads(declaration), jobs, rows)
+    require_success(evidence(declaration), jobs, rows)
 
 
 if __name__ == "__main__":
@@ -214,14 +219,14 @@ if __name__ == "__main__":
         elif op == "github-ref":
             github_ref(sys.stdin, *args)
         elif op == "identify":
-            print(identify(json.load(sys.stdin), *args))
+            print(identify(evidence(sys.stdin.read()), *args))
         elif op == "checks":
-            print(checks(json.load(sys.stdin), *args))
+            print(checks(evidence(sys.stdin.read()), *args))
         elif op == "github-run":
-            print(github_run(json.load(sys.stdin), *args))
+            print(github_run(evidence(sys.stdin.read()), *args))
         elif op == "github-jobs":
             with open(3) as source, open(4) as rows:
-                github_jobs(json.load(sys.stdin), json.load(source), json.load(rows), *args)
+                github_jobs(evidence(sys.stdin.read()), evidence(source.read()), evidence(rows.read()), *args)
         else:
             sys.exit(2)
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
