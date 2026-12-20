@@ -1,10 +1,11 @@
 # Queue of the whole-suite runs
 
-Two whole-suite runs of one user never overlap on a host. `qargi feature verify` and `qargi release verify` take the one **slot** of a queue just before their suite starts and give it back when the suite has ended and the verb has read what the suite left, its log, its gate list and the reports of the launcher (a moment; not at the end of the verb), and a run that comes while the slot is taken waits its turn. `qargi suite run -- COMMAND` puts any command in the same queue, for a suite that is run by hand or by a supervisor to verify a run, and `qargi suite status` shows who holds the slot and who waits.
+Running two whole suites at once can cause timeouts. For the same user on the same host, participating runs share one **slot** across projects when they use the same effective state directory and its `suite-queue/lock` file. The queue serves runs first in, first out. Runs outside this queue may overlap, including suites started directly or under a different lock.
 
-Two suites at once slow each other and fail on timeouts they would not meet alone; the warning of the verify verbs said so but did nothing about it. The queue does.
+- `qargi feature verify` and `qargi release verify` take the slot just before the suite starts. After the suite ends, they read the available outputs (log, gate list and launcher reports), then release the slot before finishing the command. A project without declared gates need not produce a gate list. On both commands, `--queue-wait SECONDS` bounds the wait for the slot (`suite-queue-busy` at the limit).
+- `qargi suite run -- COMMAND` puts a command in the same queue, waits without a time limit and holds the slot only while the command runs.
 
-It is the owner's ruling that this is a lock of the user, in the kernel, for whole-suite runs only. The checks a member runs in its own clone stay out of it: a member's guard refuses `qargi suite` (see [Lead side only](#lead-side-only)).
+`qargi suite status [--json]` shows who holds the slot and who waits. Checks a member runs in its clone stay outside the queue (see [Lead side only](#lead-side-only)).
 
 ## Where it is
 
@@ -15,7 +16,7 @@ It is the owner's ruling that this is a lock of the user, in the kernel, for who
 | the record of the holder | `suite-queue/holder.json` | 600 |
 | one file for each run that waits | `suite-queue/wait.PID.START` | 600 |
 
-The state directory is `~/.qargi/state` unless `QARGI_STATE` says otherwise, so the queue is one for each user and each state directory. The records are advisory: **the `flock` is the authority**, and a record that is missing or wrong never lets two runs hold the slot.
+A nonempty `QARGI_STATE` names the state directory. Otherwise, a nonempty `QARGI_HOME` gives `$QARGI_HOME/state`. The usual default is `~/.qargi/state`. The [development checkout rule](../install-and-upgrade/README.md#running-a-branch-checkout) selects `<checkout>/.qargi/state` when `QARGI_STATE`, `QARGI_HOME` and `QARGI_CONF` are all unset or empty and `~/.qargi/config/install.json` records a tool root whose real path differs from the checkout's. The queue records are advisory. **The kernel `flock` controls the slot** even if a record is missing or wrong.
 
 ## How the slot is taken
 
