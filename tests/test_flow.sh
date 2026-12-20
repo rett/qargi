@@ -232,14 +232,25 @@ t=$(tok <<<"$out"); [ -z "$t" ] && [ "$(git -C "$R" rev-parse develop)" = "$dg" 
 git -C "$R" branch -D feature/g2 >/dev/null 2>&1
 
 # --- a release
+release_stop() { no "$1"; exit 1; }
+# Save the command output for assertions and show it if a prerequisite fails.
+release_ok() {
+  out=$("$@" 2>&1) || release_stop "$*: rc=$? $out"
+}
+release_plan() {
+  release_ok $REL "$@"
+  t=$(tok <<<"$out")
+  [ -n "$t" ] || release_stop "$* gave no plan token: $out"
+}
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" develop; echo late > "$w/late.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "a commit straight on develop"; git -C "$R" update-ref refs/heads/develop "$(git -C "$w" rev-parse HEAD)"; git -C "$R" worktree remove --force "$w"
 rstart 0.2.0 >/dev/null 2>&1 && no "a release started from an unverified develop" || ok "a release does not start before develop's head passed the whole suite"
-$REL verify 0.2.0 >/dev/null 2>&1 && ok "verify runs on develop's head before the release exists" || no "verify develop"
+release_ok $REL verify 0.2.0
+ok "verify runs on develop's head before the release exists"
 echo 'false' > "$T/cmd"; jq '.test_command = "true # changed"' "$T/c/projects/app.json" > "$T/c/projects/app.new" && mv "$T/c/projects/app.new" "$T/c/projects/app.json"
 rstart 0.2.0 >/dev/null 2>&1 && no "a run made with another test command was accepted" || ok "a run made with a different test command no longer counts"
 jq '.test_command = "true"' "$T/c/projects/app.json" > "$T/c/projects/app.new" && mv "$T/c/projects/app.new" "$T/c/projects/app.json"
 # the plan gate: no token, no branch; the plan names the branch, its base, the commit and the files; a token and the words apply it and leave an audit line
-out=$($REL start 0.2.0 --date 2026-01-02 2>&1); t=$(tok <<<"$out")
+release_plan start 0.2.0 --date 2026-01-02
 [ -n "$t" ] && grep -q "create release/0.2.0 from develop (at $(git -C "$R" rev-parse --short develop))" <<<"$out" && grep -q 'one commit "Bumped version number to 0.2.0"' <<<"$out" \
   && grep -q "^files the commit changes: CHANGELOG.md, VERSION$" <<<"$out" && grep -q -- "--date 2026-01-02 --plan $t --approved" <<<"$out" \
   && ! git -C "$R" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && ok "release start without a token prints the plan and a token and creates nothing" || no "start plan: $out"
@@ -250,31 +261,54 @@ out=$($REL start 0.2.0 --date 2026-01-02 --plan 000000000000 --approved go 2>&1)
 [ $rc != 0 ] && grep -q "the plan changed or --plan is missing" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && ok "a wrong token is refused and creates nothing" || no "wrong token: rc=$rc $out"
 out=$($REL start 0.2.0 --date 2026-01-03 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && ! git -C "$R" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && ok "the token is of the plan: another date is another plan" || no "date changed: rc=$rc $out"
-$REL start 0.2.0 --date 2026-01-02 --plan "$t" --approved "go on with 0.2.0" >/dev/null 2>&1; rc=$?
+release_ok $REL start 0.2.0 --date 2026-01-02 --plan "$t" --approved "go on with 0.2.0"
 [ "$(jq -rs '[.[] | select(.verb == "release:start")] | map(.detail + "|" + .approved) | join(",")' "$T/s/audit.log")" = "app release/0.2.0|go on with 0.2.0" ] && ok "the apply writes the audit line (verb, project and branch, the words)" || no "audit: $(cat "$T/s/audit.log")"
-[ $rc = 0 ] && [ "$(git -C "$R" show release/0.2.0:VERSION)" = 0.2.0 ] && git -C "$R" show release/0.2.0:CHANGELOG.md | grep -q '^## \[0.2.0\] - 2026-01-02' && ok "start cuts release/VERSION; the first commit bumps VERSION and dates the changelog" || no "start: $($REL status 0.2.0 2>&1)"
+[ "$(git -C "$R" show release/0.2.0:VERSION)" = 0.2.0 ] && git -C "$R" show release/0.2.0:CHANGELOG.md | grep -q '^## \[0.2.0\] - 2026-01-02' && ok "start cuts release/VERSION; the first commit bumps VERSION and dates the changelog" || release_stop "start: $out $($REL status 0.2.0 2>&1)"
 [ "$(git -C "$R" log -1 --format=%s release/0.2.0)" = "Bumped version number to 0.2.0" ] && [ "$(git -C "$R" rev-parse release/0.2.0~1)" = "$(git -C "$R" rev-parse develop)" ] && ok "it is one commit on develop's head" || no "bump commit"
-out=$($REL push 0.2.0); t=$(tok <<<"$out")
+release_plan push 0.2.0
 ! git -C "$T/origin.git" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && ok "the push plan pushes nothing" || no "pushed on plan"
 grep -qx "push: yes, to origin/release/0.2.0 (no other branch is pushed; a plain push, never forced)" <<<"$out" && grep -qx "merge into: master, by the pull request this push opens or updates (finish merges it later)" <<<"$out" \
   && ok "the push plan says what is pushed (origin/release/0.2.0) and that master is the merge destination" || no "push plan facts: $out"
-$REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1 && git -C "$T/origin.git" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && grep -q "pr create --base master --head release/0.2.0" "$T/gh.log" && ok "push publishes the branch and opens the pull request into master" || no "push: $(cat "$T/gh.log")"
-rb=$(git -C "$R" rev-parse release/0.2.0); w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" release/0.2.0; echo untested > "$w/untested.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "never seen by CI"; git -C "$R" update-ref refs/heads/release/0.2.0 "$(git -C "$w" rev-parse HEAD)"; git -C "$R" worktree remove --force "$w"
-t=$($REL finish 0.2.0 | tok); $REL finish 0.2.0 --plan "$t" --approved go >/dev/null 2>&1 && no "finished a head CI never saw" || ok "a head that differs from what was pushed is refused"
-git -C "$R" update-ref refs/heads/release/0.2.0 "$rb"
-echo fail > "$T/ci"; t=$($REL finish 0.2.0 | tok)
-m0=$(git -C "$R" rev-parse master); $REL finish 0.2.0 --plan "$t" --approved go >/dev/null 2>&1 && no "finished with failing checks" || ok "failing CI checks stop the finish"
-[ "$(git -C "$R" rev-parse master)" = "$m0" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "and nothing was merged or tagged" || no "partial finish"
-rm "$T/ci"
-out=$($REL finish 0.2.0 2>&1)
-t=$(tok <<<"$out")
-[ -n "$t" ] || { no "passing finish plan: $out"; exit 1; }
+release_ok $REL push 0.2.0 --plan "$t" --approved go
+git -C "$T/origin.git" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && grep -q "pr create --base master --head release/0.2.0" "$T/gh.log" && ok "push publishes the branch and opens the pull request into master" || release_stop "push: $out $(cat "$T/gh.log")"
+# An approval from before the change must also stop for the same reason.
+release_plan finish 0.2.0
+prior=$t
+finish_blocked() {
+  local code=$1 detail=$2
+  shift 2
+  out=$($REL finish 0.2.0 "$@" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ -z "$(tok <<<"$out")" ] &&
+    grep -Fq "\"code\":\"$code\"" <<<"$out" && grep -Fq "\"detail\":\"$detail\"" <<<"$out" ||
+    release_stop "expected $code ($detail) for finish $*: rc=$rc $out"
+}
+rb=$(git -C "$R" rev-parse release/0.2.0) || release_stop "missing release/0.2.0"
+w=$(mktemp -d "$T/w.XXXXXX") && git -C "$R" worktree add -q --detach "$w" release/0.2.0 &&
+  echo untested > "$w/untested.txt" && git -C "$w" add -A && git -C "$w" commit -q -m "never seen by CI" &&
+  git -C "$R" update-ref refs/heads/release/0.2.0 "$(git -C "$w" rev-parse HEAD)" &&
+  git -C "$R" worktree remove --force "$w" || release_stop "could not create the untested release head"
+m0=$(git -C "$R" rev-parse master)
+finish_blocked release-pr-identity phase=plan
+grep -Fq "the pull request identity of release/0.2.0 is not valid: wrong pull request head commit" <<<"$out" &&
+  ok "a head that differs from what was pushed is refused" || release_stop "untested head: rc=$rc $out"
+finish_blocked release-pr-identity phase=plan --plan "$prior" --approved go
+git -C "$R" update-ref refs/heads/release/0.2.0 "$rb" || release_stop "could not restore the pushed release head"
+echo fail > "$T/ci" || release_stop "could not set failing CI"
+finish_blocked release-pr-checks "phase=plan checks=failing"
+grep -Fq "checks of the pull request of release/0.2.0 are failing" <<<"$out" &&
+  grep -qx "  check ci: fail" <<<"$out" && ok "failing CI checks stop the finish" || release_stop "failing CI: rc=$rc $out"
+finish_blocked release-pr-checks "phase=plan checks=failing" --plan "$prior" --approved go
+[ "$(git -C "$R" rev-parse master)" = "$m0" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "and nothing was merged or tagged" || release_stop "partial finish: $out"
+rm "$T/ci" || release_stop "could not clear failing CI"
+release_plan finish 0.2.0
+ok "the passing finish plan supplies a fresh token"
 grep -qx "merge into: master (tag 0.2.0 on the merge commit), then the tag into develop" <<<"$out" && grep -qx "push: yes, to origin/master, origin/develop and the tag 0.2.0 (all or none)" <<<"$out" \
   && ok "the finish plan names the merge destinations and the pushes (master, develop and the tag)" || no "finish plan facts: $out"
-$REL finish 0.2.0 --plan 000000000000 --approved go >/dev/null 2>&1 && no "wrong token" || ok "a wrong plan token is refused"
+wrong=$($REL finish 0.2.0 --plan 000000000000 --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q 'plan-stale' <<<"$wrong" && ok "a wrong plan token is refused" || release_stop "wrong token: rc=$rc $wrong"
 rs=$(git -C "$R" rev-parse release/0.2.0)
-$REL finish 0.2.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
-[ $rc = 0 ] && [ "$(git -C "$R" cat-file -t 0.2.0)" = tag ] && [ "$(git -C "$R" rev-parse "0.2.0^{commit}")" = "$(git -C "$R" rev-parse master)" ] && ok "finish tags master with an annotated tag" || no "tag rc=$rc"
+release_ok $REL finish 0.2.0 --plan "$t" --approved go
+[ "$(git -C "$R" cat-file -t 0.2.0)" = tag ] && [ "$(git -C "$R" rev-parse "0.2.0^{commit}")" = "$(git -C "$R" rev-parse master)" ] && ok "finish tags master with an annotated tag" || release_stop "finish tag: $out"
 git -C "$R" merge-base --is-ancestor "$rs" develop && git -C "$R" merge-base --is-ancestor "$rs" master && ok "the release is merged into both master and develop" || no "no back-merge"
 [ "$(git -C "$R" show master:VERSION)" = 0.2.0 ] && ok "master carries the released version" || no "master VERSION"
 ! git -C "$R" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && ! git -C "$T/origin.git" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && ok "the release branch is deleted locally and on origin" || no "branch kept"
@@ -282,39 +316,56 @@ git -C "$R" merge-base --is-ancestor "$rs" develop && git -C "$R" merge-base --i
 rstart 0.2.0 >/dev/null 2>&1 && no "a tag that exists was reused" || ok "a released version cannot be started again"
 
 # --- a hotfix goes into the open release branch when there is one; the version conflict the model warns about is resolved
-$REL verify 0.3.0 >/dev/null 2>&1; rstart 0.3.0 --allow-empty-notes >/dev/null 2>&1
+release_ok $REL verify 0.3.0
+release_ok rstart 0.3.0 --allow-empty-notes
 out=$($REL start 0.2.1 --hotfix --allow-empty-notes 2>&1)
 grep -q "create hotfix/0.2.1 from master" <<<"$out" && grep -q -- "qargi release start 0.2.1 --hotfix --allow-empty-notes --plan $(tok <<<"$out") --approved" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/heads/hotfix/0.2.1 >/dev/null && ok "a hotfix start prints its plan from master and its apply line too" || no "hotfix plan: $out"
-rstart 0.2.1 --hotfix --allow-empty-notes >/dev/null 2>&1 && [ "$(git -C "$R" rev-parse hotfix/0.2.1~1)" = "$(git -C "$R" rev-parse master)" ] && ok "a hotfix is cut from master" || no "hotfix start"
-w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" hotfix/0.2.1; echo fix > "$w/fix.txt"; awk '/^## \[0[.]2[.]1\]/ { print; print ""; print "- the fix"; next } { print }' "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"; git -C "$w" add -A; git -C "$w" commit -q -m "the fix"; git -C "$R" worktree remove --force "$w"
-t=$($REL push 0.2.1 --hotfix | tok); $REL push 0.2.1 --hotfix --plan "$t" --approved go >/dev/null 2>&1
+release_ok rstart 0.2.1 --hotfix --allow-empty-notes
+[ "$(git -C "$R" rev-parse hotfix/0.2.1~1)" = "$(git -C "$R" rev-parse master)" ] && ok "a hotfix is cut from master" || release_stop "hotfix start: $out"
+w=$(mktemp -d "$T/w.XXXXXX") && git -C "$R" worktree add -q "$w" hotfix/0.2.1 || release_stop "hotfix worktree"
+echo fix > "$w/fix.txt" &&
+  awk '/^## \[0[.]2[.]1\]/ { print; print ""; print "- the fix"; next } { print }' "$w/CHANGELOG.md" > "$w/CL.new" &&
+  mv "$w/CL.new" "$w/CHANGELOG.md" && git -C "$w" add -A && git -C "$w" commit -q -m "the fix" &&
+  git -C "$R" worktree remove --force "$w" || release_stop "could not prepare the hotfix"
+release_plan push 0.2.1 --hotfix
+release_ok $REL push 0.2.1 --hotfix --plan "$t" --approved go
 d2=$(git -C "$R" rev-parse develop); r2=$(git -C "$R" rev-parse release/0.3.0); m2=$(git -C "$R" rev-parse master)
-t=$($REL finish 0.2.1 --hotfix | tok); $REL finish 0.2.1 --hotfix --plan "$t" --approved go >/dev/null 2>&1; rc=$?
-[ $rc = 3 ] && [ "$(git -C "$R" rev-parse master)" = "$m2" ] && [ "$(git -C "$R" rev-parse release/0.3.0)" = "$r2" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.1 >/dev/null && ok "the version conflict stops the finish with nothing moved and nothing tagged" || no "hotfix conflict rc=$rc"
-cd3=$(ls -d "$T"/s/conflicts/app-hotfix-0.2.1-into-release_0.3.0 2>/dev/null)
-git -C "$cd3" diff --name-only --diff-filter=U | grep -qx VERSION && ok "the conflicted files are named (VERSION)" || no "files: $(git -C "$cd3" status --short 2>&1)"
+release_plan finish 0.2.1 --hotfix
+out=$($REL finish 0.2.1 --hotfix --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 3 ] && [ "$(git -C "$R" rev-parse master)" = "$m2" ] && [ "$(git -C "$R" rev-parse release/0.3.0)" = "$r2" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.1 >/dev/null && ok "the version conflict stops the finish with nothing moved and nothing tagged" || release_stop "hotfix conflict rc=$rc: $out"
+cd3=$T/s/conflicts/app-hotfix-0.2.1-into-release_0.3.0
+[ -d "$cd3" ] || release_stop "missing $cd3: $out"
+git -C "$cd3" diff --name-only --diff-filter=U | grep -qx VERSION && ok "the conflicted files are named (VERSION)" || release_stop "files: $(git -C "$cd3" status --short 2>&1)"
 echo 0.3.0 > "$cd3/VERSION"; keep_hotfix_section "$cd3" 0.2.1; git -C "$cd3" add -A; git -C "$cd3" commit -q --no-edit
 hout=$($REL finish 0.2.1 --hotfix --resolved --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 0 ] && git -C "$R" cat-file -e release/0.3.0:fix.txt 2>/dev/null && [ "$(git -C "$R" show release/0.3.0:VERSION)" = 0.3.0 ] && [ "$(git -C "$R" rev-parse develop)" = "$d2" ] && ok "resolved, the hotfix lands in the open release branch and not in develop" || no "hotfix resolved rc=$rc: $hout"
+[ $rc = 0 ] && git -C "$R" cat-file -e release/0.3.0:fix.txt 2>/dev/null && [ "$(git -C "$R" show release/0.3.0:VERSION)" = 0.3.0 ] && [ "$(git -C "$R" rev-parse develop)" = "$d2" ] && ok "resolved, the hotfix lands in the open release branch and not in develop" || release_stop "hotfix resolved rc=$rc: $hout"
 git -C "$R" show master:fix.txt >/dev/null 2>&1 && git -C "$R" rev-parse -q --verify refs/tags/0.2.1 >/dev/null && ok "and in master, tagged" || no "hotfix master"
 
 # --- two conflicting merges in one finish are each resolved once; a forgotten --resolved does not destroy a resolution
-$REL verify 0.4.0 >/dev/null 2>&1; rstart 0.4.0 --allow-empty-notes >/dev/null 2>&1
-t=$($REL push 0.4.0 | tok); $REL push 0.4.0 --plan "$t" --approved go >/dev/null 2>&1
-side() { w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" "$1"; echo "$2" > "$w/VERSION"; git -C "$w" add -A; git -C "$w" commit -q -m "$2"; git -C "$R" update-ref "refs/heads/$1" "$(git -C "$w" rev-parse HEAD)"; git -C "$R" worktree remove --force "$w"; }
+release_ok $REL verify 0.4.0
+release_ok rstart 0.4.0 --allow-empty-notes
+release_plan push 0.4.0
+release_ok $REL push 0.4.0 --plan "$t" --approved go
+side() {
+  local w
+  w=$(mktemp -d "$T/w.XXXXXX") && git -C "$R" worktree add -q --detach "$w" "$1" &&
+    echo "$2" > "$w/VERSION" && git -C "$w" add -A && git -C "$w" commit -q -m "$2" &&
+    git -C "$R" update-ref "refs/heads/$1" "$(git -C "$w" rev-parse HEAD)" &&
+    git -C "$R" worktree remove --force "$w" || release_stop "could not prepare $1 conflict"
+}
 side master master-side; side develop develop-side
-t=$($REL finish 0.4.0 | tok)
-$REL finish 0.4.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+release_plan finish 0.4.0
+out=$($REL finish 0.4.0 --plan "$t" --approved go 2>&1); rc=$?
 cm=$T/s/conflicts/app-release-0.4.0-into-master
-[ $rc = 3 ] && [ -d "$cm" ] && ok "the first conflict (master) exits 3 with a worktree to resolve it in" || no "master conflict rc=$rc"
+[ $rc = 3 ] && [ -d "$cm" ] && ok "the first conflict (master) exits 3 with a worktree to resolve it in" || release_stop "master conflict rc=$rc: $out"
 # CHANGELOG.md conflicts here too (master has the section of the hotfix above, which release/0.4.0 lacks): the release branch's is the one released, so it is taken; one
 # committed with the conflict markers in the section of 0.4.0 is refused by finish, as that section would not be the release branch's
 echo 0.4.0 > "$cm/VERSION"; git -C "$cm" checkout -q --theirs CHANGELOG.md 2>/dev/null; git -C "$cm" add -A; git -C "$cm" commit -q --no-edit; msha=$(git -C "$cm" rev-parse HEAD)
-$REL finish 0.4.0 --resolved --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+out=$($REL finish 0.4.0 --resolved --plan "$t" --approved go 2>&1); rc=$?
 cd4=$T/s/conflicts/app-release-0.4.0-into-develop
-[ $rc = 3 ] && [ -d "$cd4" ] && [ -f "$cm.done" ] && ok "after resolving master, the develop merge conflicts next and the first resolution is kept" || no "second conflict rc=$rc"
+[ $rc = 3 ] && [ -d "$cd4" ] && [ -f "$cm.done" ] && ok "after resolving master, the develop merge conflicts next and the first resolution is kept" || release_stop "second conflict rc=$rc: $out"
 $REL finish 0.4.0 --plan "$t" --approved go >/dev/null 2>&1 && no "a rerun without --resolved went through" || ok "a rerun without --resolved is refused"
-[ -d "$cd4" ] && ok "and does not destroy the waiting resolution" || no "resolution destroyed"
+[ -d "$cd4" ] && ok "and does not destroy the waiting resolution" || release_stop "resolution destroyed"
 echo 0.4.0 > "$cd4/VERSION"; git -C "$cd4" add -A; git -C "$cd4" commit -q --no-edit
 fout=$($REL finish 0.4.0 --resolved --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$R" rev-parse master)" = "$msha" ] && ok "both resolved merges are used, each resolved once" || no "final rc=$rc: $fout"

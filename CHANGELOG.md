@@ -139,6 +139,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When the pull request lookup command fails, `release push` and `release fix --push` can still plan and push the branch through the usual gates. They report failure after the push because the pull request remains unverified.
 - The README and queue reference now explain which whole-suite runs share a slot across projects, how qargi locates the lock and when each command releases it.
 - Release push, finish and signing report structured refusals for pull request identity, CI evidence and recovery at a changed push destination. Repository read failures, missing `gh`, failed branch-only lookups and `gh pr create` errors remain plain errors. Diagnostics say when the branch was already pushed. The flow test now applies the token from the passing finish plan.
+- The flow test checks why a mismatched release head or failing CI blocks both a new plan and a previous approval. It stops with diagnostics when release or conflict setup fails.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
