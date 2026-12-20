@@ -192,6 +192,8 @@ class Render(unittest.TestCase):
                        "The second line is SANDBOX=strong or SANDBOX=weak (accepted by WHO at WHEN)",
                        "sandbox holds the value after SANDBOX=",
                        "runtime appears only with extra local runtimes",
+                       "triggers runtime-profile-model only in projects with extra local runtimes",
+                       "Without extras, a command runtime reports the catalog and pattern mismatch",
                        "profile_source, base, member, tier, model, model_id, effort, opt_in, purpose and sandbox",
                        "With --surface cloud, plain output is one line, INSTANCE MODEL EFFORT PROFILE",
                        "Cloud fields are instance, base, model, effort, profile, class"):

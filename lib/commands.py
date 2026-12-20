@@ -414,7 +414,9 @@ COMMANDS = {
                              "For command runtimes, MEMBER is the logical base, requiring no registration or member file. MODEL is the ID unless the catalog selects aliases and the tier has one. EFFORT is the requested level even without native control. The JSON mode field is command. "
                              "Legacy roles/lead answers do not select command profiles. A null profiles container counts as absent. Malformed non-null containers and selected entries cause a refusal. "
                              "Local runtime selection uses --runtime, then the profile's runtime, then the project's own. The selected runtime resolves the tier through its catalog and the effort through its levels, even when overriding the profile's runtime. "
-                             "A model the runtime neither lists nor matches triggers runtime-profile-model (give the profile a tier). A runtime outside the project's own and enabled runtimes triggers runtime-not-enabled."),
+                             "A profile model the runtime neither lists nor matches triggers runtime-profile-model only in projects with extra local runtimes. "
+                             "Without extras, a command runtime reports the catalog and pattern mismatch. Give the profile a tier instead. "
+                             "A runtime outside the project's own and enabled runtimes triggers runtime-not-enabled."),
         },
     },
     "role": {
