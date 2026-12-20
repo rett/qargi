@@ -1488,7 +1488,7 @@ run_preflight() { local k; k=$(preflight_key); [ -z "$k" ] || run_answer "$k" "$
 # --- release pull requests. The git-flow merge target is master, including for hotfixes.
 PR_TOOL=$QARGI_TOOL/lib/release_pr.py
 PR_BASE=master
-PR_SCOPE=local PR_TARGET=''
+PR_SCOPE=local PR_TARGET='' TS_PR_STATUS=''
 pr_target() {
   local url
   url=$(jq -er '.repo.url | select(type == "string" and length > 0)' "$af") || die "cannot read the pull request repository"
@@ -1605,7 +1605,8 @@ github_checks() {
   fi
 }
 # Only a built-in adapter can establish a pass. Never report checks if the
-# identity changed during the read, even on status.
+# identity changed during the read, even on status. While awaiting a
+# signature only the two identity reads matter. CI is gated at push.
 pr_checks() {
   local before
   PRC_LINES='' PRC_PASS=0 PRC_FAIL=0 PRC_PEND=0
@@ -1613,10 +1614,12 @@ pr_checks() {
   PRC_STATE=$PR_STATE PRC_WHY=$PR_WHY
   [ "$PR_STATE" = found ] || return 0
   before=$PR_SCOPE
-  case $PR_REPO in
-    github.com/*) github_checks;;
-    *) PRC_STATE=unverified PRC_WHY="no CI evidence adapter for this repository";;
-  esac
+  if [ "${1:-}" != identity ]; then
+    case $PR_REPO in
+      github.com/*) github_checks;;
+      *) PRC_STATE=unverified PRC_WHY="no CI evidence adapter for this repository";;
+    esac
+  fi
   pr_find "$h"
   if [ "$before" != "$PR_SCOPE" ] || [ "$PR_STATE" != found ]; then
     PRC_STATE=invalid PRC_LINES='' PRC_WHY="pull request identity changed while reading checks"
@@ -1627,8 +1630,15 @@ pr_checks_print() {
   pr_checks
   if [ "$verb" = status ] && ts_is; then
     record=$(intent_file "$KIND-$VER")
-    if [ "$PR_SCOPE" != "$(jq -r '.ctx.pr_scope // empty' "$record")" ]; then
-      PRC_STATE=invalid PRC_WHY="pull request identity changed since preparation" PRC_LINES=''
+    if [ "$PRC_STATE" = invalid ]; then
+      TS_PR_STATUS=unconfirmed
+    elif [ "$PR_SCOPE" != "$(jq -r '.ctx.pr_scope // empty' "$record")" ]; then
+      if [ "$PR_STATE" = found ]; then
+        TS_PR_STATUS=replaced PRC_WHY="pull request identity changed since preparation"
+      else
+        TS_PR_STATUS=unconfirmed PRC_WHY="cannot confirm the prepared pull request identity"
+      fi
+      PRC_STATE=invalid PRC_LINES=''
     fi
   fi
   echo "pull request scope: $PR_SCOPE"
@@ -2034,6 +2044,7 @@ cut_report() {
   echo "cut $(cut_get .token) ($(cut_get .kind) $VER, planned $(cut_get .at), approved $(cut_get '.approval.at // empty') in the words: $(cut_get '.approval.words // empty')):"
   jq -r '. as $r | .steps[] | "  " + . + ": " + (if $r.done[.] != null then "done " + $r.done[.].at + " (" + $r.done[.].via + ($r.done[.].commit | if . != "" then ", " + .[0:7] else "" end) + ")" else "pending" end)' "$CUTREC"
   jq -r 'select(.done.fix != null) | "  fix recorded " + .done.fix.at + " at " + (.done.fix.head[0:7]) + " (inside the cut'"'"'s paths)"' "$CUTREC"
+  [ -z "$TS_PR_STATUS" ] || return 0  # the cut token cannot resolve a PR conflict
   cut_next
 }
 # fix_paths_derive -> the paths a fix may change and still go on under the cut's approval, one to a line, from the project's answers: the directory of
@@ -2165,6 +2176,9 @@ ts_inputs() {
       else TS_STALE+=$'\n'"  $(ts_pending "$r") is missing and could not be made again at ${want:0:12}"; fi
     elif [ "$cur" != "$want" ]; then TS_FOREIGN+=$'\n'"  $(ts_pending "$r") is at $cur, not at the merge $want this finish recorded"; fi
   done
+  if [ "$TS_STATE" = prepared ] && [ -n "$PUSHED" ] && [ -z "$TS_FOREIGN$TS_STALE" ]; then
+    ts_pr_scope identity
+  fi
 }
 # ts_tag_here -> TS_TAG: absent, ours (refs/tags/VERSION is the signed object the record names) or foreign (any other id: never moved or deleted)
 ts_tag_here() {
@@ -2317,6 +2331,21 @@ ts_token() {
     | plan_token --basis "project:name version:label kind:label master-old:sha second-old:sha head:sha master-new:sha second-new:sha tag:sha tag-ref:ref push-dest:name signers:name key:name tag-sign:label keep:label ignore-checks:name origin-master:sha origin-second:sha pull-request:name" \
       --verb "release finish" --target "$PROJ:$VER")
 }
+# A confirmed replacement permits a separate abandonment plan. A failed
+# or conflicting lookup cannot authorize either signing or abandonment.
+# After a push attempt this is only called once all three old refs are proven.
+ts_pr_scope() {
+  local prepared=$PR_SCOPE
+  pr_checks "$1"
+  if [ "$PR_STATE" = found ] && [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" != "$prepared" ]; then
+    TS_STALE+=$'\n'"  pull request identity changed since preparation from $prepared to $PR_SCOPE"
+  elif [ "$PRC_STATE" = invalid ] || [ "$PR_SCOPE" != "$prepared" ]; then
+    if [ "$TS_STATE" = prepared ]; then
+      fail "cannot confirm the prepared pull request identity (${PRC_WHY:-$PR_STATE}): the preparation and any signature request are kept"
+    fi
+    fail "the pull request identity changed since preparation: nothing was pushed, and the signed tag and preparation are kept"
+  fi
+}
 # ts_checks -> the release head at origin and the pull request's checks read again (with origin), or the local whole-suite run at the head (without); refused when
 # they do not hold (a check that fails now and was not ignored at the preparation, in the owner's words)
 ts_checks() {
@@ -2324,15 +2353,8 @@ ts_checks() {
     g fetch -q origin || fail "fetch failed: nothing was pushed"
     [ "$(g rev-parse -q --verify "refs/remotes/origin/$BR" 2>/dev/null || true)" = "$h" ] || TS_STALE+=$'\n'"  origin/$BR is not at the head ${h:0:12} that was prepared"
     local prepared=$PR_SCOPE
-    pr_checks
-    # Only reached before a push, or after observing all three old refs.
-    # Two matching reads of a replacement give the owner a separate way
-    # to abandon this preparation. An outage or conflict proves no change.
-    if [ "$PR_STATE" = found ] && [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" != "$prepared" ]; then
-      TS_STALE+=$'\n'"  pull request identity changed since preparation from $prepared to $PR_SCOPE"
-      return 0
-    fi
-    [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$prepared" ] || fail "the pull request identity changed since preparation: nothing was pushed, and the signed tag and preparation are kept"
+    ts_pr_scope checks
+    [ "$PR_SCOPE" = "$prepared" ] || return 0
     echo "pull request scope: $PR_SCOPE"
     if [ "$PRC_STATE" != pass ]; then
       if [ -n "$IGNORE_CHECKS" ]; then echo "the checks of the pull request of $BR are ${PRC_STATE}; ignored on the words recorded at the preparation: $IGNORE_CHECKS"; IGNORED=1
@@ -2675,6 +2697,17 @@ ts_status() {
   TS_VWHY=''
   ts_held
   hot=''; [ "$TS_HELDKIND" != hotfix ] || hot=' --hotfix'
+  # An attempted push still needs observation at its recorded destination.
+  if [ "$TS_HELD" = prepared ] || [ "$TS_HELD" = signed ]; then
+    case $TS_PR_STATUS in
+      replaced)
+        echo "tag_sign: $TS_HELD. The pull request changed. Run qargi release finish $VER$hot to review the separate plan to abandon this preparation. It requires its own approval."
+        return 0;;
+      unconfirmed)
+        echo "tag_sign: $TS_HELD. The preparation is kept. Resolve the pull request identity before continuing."
+        return 0;;
+    esac
+  fi
   case $TS_HELD in
     prepared) echo "tag_sign: prepared: the finish of $VER awaits the owner's signature; the merges are held under refs/qargi/pending/$VER/ and nothing is tagged, moved or pushed. Next: $(if sign_on_host_off; then echo "the owner signs a request on their signing machine ($(ts_sign_cmd "$hot"))"; else echo "the owner runs qargi release sign-tag $VER$hot --key FILE, or signs a request on their signing machine (qargi release sign-tag $VER$hot --request, then --signature FILE)"; fi)"
               ts_status_request; return 0;;

@@ -356,6 +356,25 @@ rec=$T/s/finish-intent/relci-release-0.2.2.json
 scope="github.com/acme/relci master release/0.2.2 $(git -C "$R" rev-parse release/0.2.2) #1"
 [ $rc = 4 ] && [ "$(jq -r '.ctx.pr_scope' "$rec")" = "$scope" ] \
   && ok "the preparation records the exact PR scope" || no "preparation: rc=$rc $out"
+cp "$rec" "$T/prepared"
+echo 9 > "$T/pr.num"
+out=$($REL finish 0.2.2 2>&1); rc=$?; drop=$(tok <<<"$out")
+[ "$rc" = 0 ] && [ -n "$drop" ] && grep -Fq "changed since preparation from $scope to ${scope%#1}#9" <<<"$out" &&
+  grep -q "gives that preparation up" <<<"$out" && ! grep -q "awaits the owner's signature" <<<"$out" &&
+  cmp -s "$rec" "$T/prepared" && ok "a replacement before signing gets a separate plan" || no "prepared replacement: $out"
+echo 10 > "$T/pr.num"
+out=$($REL finish 0.2.2 --plan "$drop" --approved drop 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q 'plan-stale' <<<"$out" && cmp -s "$rec" "$T/prepared" &&
+  ok "the abandonment plan binds the replacement number" || no "another replacement: $out"
+echo two > "$T/mode"
+out=$($REL finish 0.2.2 2>&1); rc=$?
+rm "$T/mode"
+out2=$(QARGI_GH=false $REL finish 0.2.2 2>&1); rc2=$?
+[ "$rc" = 1 ] && [ "$rc2" = 1 ] && [ -z "$(tok <<<"$out$out2")" ] && cmp -s "$rec" "$T/prepared" &&
+  ok "ambiguity and outage preserve the unsigned preparation" || no "prepared lookup: $out / $out2"
+echo 1 > "$T/pr.num"
+out=$($REL finish 0.2.2 2>&1); rc=$?
+[ "$rc" = 4 ] && cmp -s "$rec" "$T/prepared" && ok "the original PR still awaits signing" || no "same PR: $out"
 # Stand in for the pause after signing. There is no signature or tag to publish.
 jq '.state="signed" | .refs[2].new=.refs[2].commit' "$rec" > "$T/paused" && mv "$T/paused" "$rec"
 echo two > "$T/mode"

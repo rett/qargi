@@ -267,8 +267,12 @@ refusal changes nothing.
    recovery completes the local steps even if the pull request has closed. Recovery after a signed push
    requires the recorded push address so another destination cannot stand in for origin. Before the push, a confirmed new
    pull request at the prepared head, including one found after service returns, lets the owner give up the
-   stale signed preparation with a separate plan. Review both scopes, approve that plan and prepare again.
-   A failed lookup or ambiguous result cannot establish a replacement.
+   stale preparation with a separate plan, even while it awaits a signature. Both `finish` and `sign-tag`
+   recheck the prepared pull request identity while awaiting the signature. A replacement blocks signing,
+   making or renewing a request and accepting a signature. Review both scopes in the `finish` plan.
+   Approving abandonment removes any open signature request along with the preparation. Prepare again
+   for the new pull request. A failed or ambiguous lookup cannot establish a replacement and leaves the
+   preparation and request in place.
 
    A built-in evidence adapter must establish the release repository, branch, head, review number and target
    both at the event and in the current association. Each declared job needs its own successful result in

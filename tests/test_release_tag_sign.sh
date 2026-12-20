@@ -418,7 +418,16 @@ grep -q "the owner signs the tag on their signing machine (qargi release sign-ta
   && ok "the plan of finish names only --request then --signature FILE with owner.signing request, and --key FILE without it" || no "finish plan hint: $out / $out2"
 out=$(REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 4 ] && [ "$(state release-0.6.0)" = prepared ] && ok "finish under the cut prepares (exit 4)" || no "finish under the cut: rc=$rc $out"
+out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'identity changed since preparation' <<<"$out" &&
+  grep -q 'tag_sign: prepared.*qargi release finish 0.6.0.*separate plan to abandon' <<<"$out" &&
+  ! grep -Eq "awaits the owner's signature|sign-tag|next in the cut|--plan" <<<"$out" &&
+  ok "status offers only a separate abandonment plan for a replaced PR under the cut" || no "prepared status: $out"
 sign 0.6.0 >/dev/null 2>&1
+out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'tag_sign: signed.*qargi release finish 0.6.0.*separate plan to abandon' <<<"$out" &&
+  ! grep -Eq 'plan of the push|next in the cut|--plan' <<<"$out" &&
+  ok "status withholds signed push and cut retries after replacement" || no "signed status: $out"
 out=$(REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '"code":"cut-not-covering"' <<<"$out" && [ "$(rev "$O" refs/tags/0.6.0)" = none ] && [ "$(state release-0.6.0)" = signed ] && ok "the cut's token is refused for the push of the signed tag (cut-not-covering)" || no "cut token for the push: rc=$rc $out"
 resume 0.6.0 >/dev/null 2>&1; rc=$?
@@ -451,6 +460,33 @@ SIG() { REL sign-tag "$1" --signature "$2"; }
 nosign() { [ "$(state release-0.6.5)" = prepared ] && [ "$(rev "$R" refs/tags/0.6.5)" = none ] && [ "$(rev "$O" refs/tags/0.6.5)" = none ] && [ "$(rev "$R" master)" = "$m0" ]; }
 commit_on develop dev-r.txt; REL verify 0.6.5 >/dev/null 2>&1; rstart 0.6.5 --date 2026-01-07 --allow-empty-notes && rpush 0.6.5 && prepare 0.6.5 || no "(setup) prepare 0.6.5"
 RD=$T/s/sign-requests/app-0.6.5-tag; PF=$RD/app-0.6.5.tag
+# A signature request must stay with the PR that was prepared.
+REL sign-tag 0.6.5 --request >/dev/null 2>&1 && pending_sig=$(lsign "$PF") || no "(setup) outstanding request"
+before=$(snap 0.6.5)
+cp "$(rec release-0.6.5)" "$T/request.record"; cp "$PF.request" "$T/request.kept"
+out=$(PR_TEST_NUM=9 REL status 0.6.5 2>&1); rc=$?
+o2=$(QARGI_GH=false REL status 0.6.5 2>&1); rc2=$?
+[ "$rc" = 0 ] && [ "$rc2" = 0 ] && grep -q 'separate plan to abandon' <<<"$out" &&
+  grep -q 'preparation is kept' <<<"$o2" && ! grep -q 'abandon' <<<"$o2" &&
+  ! grep -Eq 'sign-tag|--signature|--request|--key' <<<"$out$o2" &&
+  ok "status suppresses stale signing instructions and an outage offers no abandonment" || no "request status: $out / $o2"
+out=$(PR_TEST_NUM=9 SIG 0.6.5 "$pending_sig" 2>&1); rc=$?
+o2=$(PR_TEST_NUM=9 REL sign-tag 0.6.5 --request --renew 2>&1); rc2=$?
+o3=$(PR_TEST_NUM=9 sign 0.6.5 2>&1); rc3=$?
+[ "$rc" = 1 ] && [ "$rc2" = 1 ] && [ "$rc3" = 1 ] && grep -Fq '[sign-request-stale]' <<<"$out" &&
+  [ "$(grep -c 'identity changed since preparation.*#1 to .*#9' <<<"$out$o2$o3")" = 3 ] &&
+  [ "$(snap 0.6.5)" = "$before" ] && cmp -s "$PF.request" "$T/request.kept" && cmp -s "$(rec release-0.6.5)" "$T/request.record" &&
+  ok "a replacement stops signature acceptance, request renewal and key signing" || no "replacement: $out / $o2 / $o3"
+out=$(PR_TEST_NUM=9 REL finish 0.6.5 2>&1); drop=$(tok <<<"$out")
+out=$(QARGI_GH=false REL finish 0.6.5 --plan "$drop" --approved drop 2>&1); rc=$?
+[ -n "$drop" ] && [ "$rc" = 1 ] && cmp -s "$PF.request" "$T/request.kept" && cmp -s "$(rec release-0.6.5)" "$T/request.record" &&
+  ok "an outage cannot consume the abandonment plan or request" || no "outage: $out"
+out=$(PR_TEST_NUM=9 REL finish 0.6.5 --plan "$drop" --approved drop 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -e "$RD" ] && [ ! -e "$(rec release-0.6.5)" ] &&
+  [ "$(rev "$R" refs/qargi/pending/0.6.5/master)" = none ] && [ "$(rev "$R" refs/qargi/pending/0.6.5/second)" = none ] &&
+  [ "$(rev "$R" refs/tags/0.6.5)" = none ] && [ "$(rev "$O" refs/tags/0.6.5)" = none ] &&
+  ok "approved abandonment removes the outstanding request and pending refs" || no "abandon: $out"
+prepare 0.6.5 || no "(setup) prepare 0.6.5 again"
 m0=$(rev "$R" master); h=$(rev "$R" release/0.6.5); nm=$(jq -r '.refs[0].new' "$(rec release-0.6.5)"); ns=$(jq -r '.refs[1].new' "$(rec release-0.6.5)")
 out=$(REL sign-tag 0.6.5 --key "$T/keys/owner" --request 2>&1); rc=$?; o2=$(REL sign-tag 0.6.5 --request --signature "$T/x.sig" 2>&1); rc2=$?
 o3=$(REL sign-tag 0.6.5 --renew 2>&1); rc3=$?; o4=$(REL finish 0.6.5 --request 2>&1); rc4=$?

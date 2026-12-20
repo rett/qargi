@@ -1215,7 +1215,8 @@ COMMANDS = {
                                  "the inputs of the preparation, the owner's trust, the remote's heads (they must be where the plan saw them) and that the tag is absent at the push address; then it "
                                  "pushes master, the second target and the tag in one atomic push, each by its exact old id. A push whose answer was lost (state push-attempted) is resolved by "
                                  "asking the remote before anything is pushed again: the new heads there complete the finish, the old ones push again, anything else refuses (push-uncertain). "
-                                 "When preparation inputs moved, including a confirmed replacement pull request before the signed push, a separate plan gives the preparation up: it deletes the pending refs and the tag ref it made, each by its id, and never a tag "
+                                 "A confirmed replacement pull request can invalidate the preparation even while it awaits a signature. "
+                                 "When preparation inputs moved, a separate plan gives the preparation up: it removes any open signature request and deletes the pending refs and the tag ref it made, each by its id, and never a tag "
                                  "it did not make (a tag of that name that is not the signed one refuses, tag-foreign). Origin with more than one push address is refused (push-dest-multiple). "
                                  "With no origin the second part moves master and the second target here, under its own plan. With release.tag_sign false or unset, finish works as above in one step.")),
             "sign-tag": verb("Sign the release tag of a prepared finish with your own key, on your own terminal or on your signing machine", [("VERSION", "none")],
@@ -1223,7 +1224,8 @@ COMMANDS = {
                               opt("--request", "write the request for a signature made elsewhere: the payload (the tag object without its signature) and its request file under the state directory (sign-requests/PROJECT-VERSION-tag/); nothing is signed and no ref moves; with no key and no terminal"),
                               opt("--renew", "with --request: make a new request even though the open one has not expired (its payload has a later tagger time, so a signature of the old one fits nothing)"),
                               opt("--signature", "take in the signature of the open request, made on your signing machine (ssh-keygen -Y sign -n git over the payload file): the .sig file", "FILE", "file")],
-                             desc=("There are three ways to give the signature, and one of --key, --request and --signature is needed (they exclude each other, exit 2). --key signs at this terminal, "
+                             desc=("Before signing, writing a request or accepting a signature, qargi rechecks the prepared pull request identity. If that identity cannot be confirmed, the preparation and any request are kept. "
+                                   "There are three ways to give the signature, and one of --key, --request and --signature is needed (they exclude each other, exit 2). --key signs at this terminal, "
                                    "as described below. --request is for an owner whose key is on another machine: it makes the checks --key makes, then writes the payload PROJECT-VERSION.tag "
                                    "(exactly the tag object without its signature) and beside it the request PROJECT-VERSION.tag.request in a directory of mode 0700 under the state directory, "
                                    "and records it in the prepared finish; the state stays prepared, no ref moves and nothing is signed. Run again while the request is open (72 hours) it shows the same bytes; "
