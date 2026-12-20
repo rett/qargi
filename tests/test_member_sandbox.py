@@ -73,6 +73,16 @@ class Scratch(unittest.TestCase):
     def answers(self, **settings):
         put(self.project, json.dumps({"repo": {"path": str(self.repo)}, "sandbox": {"member": settings}}))
 
+    def installed_command(self, source="link"):
+        put(self.install, json.dumps({"tool_root": str(self.tool), "source": source}))
+        command = put(self.tool / "bin/qargi", "#!/bin/sh\nexit 37\n")
+        command.chmod(0o755)
+        link = self.home / ".local/bin/qargi"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(command)
+        os.environ["PATH"] = ".:" + str(link.parent) + ":/usr/bin:/bin"
+        return command, link
+
     def login_markers(self, second_home):
         xdg = self.root / "config"
         os.environ["XDG_CONFIG_HOME"] = str(xdg)
@@ -962,6 +972,78 @@ class Policy(Scratch):
         with self.assertRaises(M.Refused):
             M.view(self.row, "per_call")
 
+    def test_no_install_record_keeps_clean_path(self):
+        self.install.unlink()
+        put(self.clone / "bin/qargi", "fixture").chmod(0o755)
+        os.environ["PATH"] = ".::/usr/bin"
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            self.assertEqual(box.env["PATH"], "/usr/bin")
+            self.assertNotIn(str(self.tool), box.binds)
+
+    def test_process_view_keeps_shared_bin_hidden(self):
+        command, link = self.installed_command()
+        client = put(link.with_name("client"), "\x7fELF")
+        client.chmod(0o755)
+        plan = dict(exe=str(client), sandbox=PROCESS, env_pass=[], home=None)
+        box = M.local_run.process_view(plan, self.row)
+        self.assertEqual(box.binds[str(client)], "ro")
+        self.assertEqual(box.qargi, str(command))
+        self.assertEqual(box.env["PATH"].split(os.pathsep)[0], M.COMMAND_DIR)
+        for path in (link, link.parent, link.parent.parent):
+            self.assertNotIn(str(path), box.binds)
+
+    def test_visible_install_needs_no_directory_bind(self):
+        self.outside_hidden_roots()
+        self.tool = self.root / "visible tool"
+        command, _ = self.installed_command("copy")
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            self.assertNotIn(str(self.tool), box.binds)
+            self.assertEqual(box.qargi, str(command))
+            self.assertEqual(box.env["PATH"].split(os.pathsep)[0], M.COMMAND_DIR)
+            box.binds[M.COMMAND_DIR + "/conflict"] = "ro"
+            with self.assertRaisesRegex(M.Refused, "overlaps"):
+                M.argv(box, 5, 6, range(len(box.data)))
+
+    def test_installed_command_requires_safe_root_and_executable(self):
+        command, link = self.installed_command("copy")
+        alias = self.root / "alias"
+        alias.symlink_to(self.home)
+        unsafe = [self.home / name / "tool" for name in ("bad:", "bad\n")]
+        for root in unsafe:
+            put(root / "bin/qargi", "fixture").chmod(0o755)
+
+        def refused():
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                with self.subTest(shape=shape), self.assertRaises(M.Refused):
+                    M.view(self.row, shape, modes)
+
+        for root in (os.path.relpath(self.tool), str(self.tool) + "/.", alias / self.tool.name, *unsafe,
+                     self.clone, self.tmp, self.repo, self.home / ".ssh"):
+            with self.subTest(root=root):
+                put(self.install, json.dumps({"tool_root": str(root)}))
+                refused()
+        put(self.install, json.dumps({"tool_root": str(self.tool), "source": "copy"}))
+        link.unlink()  # The installed command does not depend on the host link.
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            self.assertEqual(M.view(self.row, shape, modes).binds[str(self.tool)], "ro")
+        command.chmod(0o644)
+        refused()
+        command.unlink()
+        refused()
+        command.mkdir()
+        refused()
+        command.rmdir()
+        target = put(self.tools / "qargi", "fixture")
+        target.chmod(0o755)
+        command.symlink_to(target)
+        refused()
+        command.unlink()
+        command.parent.rmdir()
+        command.parent.symlink_to(self.tools)
+        refused()
+
     def test_environment(self):
         denied = list(M.POLICY["never"]) + ["LD_PRELOAD", "GH_TOKEN", "GATE_SECRET", "CHECK_RECORD_KEY",
                                             "GIT_DIR", "PATH", "LANG", "OUT", "OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
@@ -1138,6 +1220,25 @@ class Invocation(Scratch):
 
         return dict(argv=normalize(args[:-7]), writable=sorted(normalize(exp["writable"])), exposed=sorted(normalize(exp["expose"])))
 
+    def test_installed_command_in_launch_spec(self):
+        command, link = self.installed_command()
+        put(self.root / "report", '{"phase":"contained"}\n{"phase":"done","exit":0,"left":false}\n')
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            with self.subTest(shape=shape):
+                script = ["/bin/bash", "-c", "qargi"] if modes else "qargi"
+                self.assertEqual(M.run(self.row, script, shape, modes), 0)
+                args, spec, _ = json.loads((self.root / "captured").read_text())
+                directory, *rest = spec["env"]["PATH"].split(os.pathsep)
+                self.assertEqual(rest, [str(link.parent), "/usr/bin", "/bin"])
+                self.assertTrue(os.path.isabs(directory))
+                self.assertNotIn(str(command.parent), [directory, *rest])
+                self.assertNotIn(str(link.parent), args)
+                self.assertIn(str(self.tool), spec["expect"]["expose"])
+                self.assertIn(directory, spec["expect"]["expose"])
+                i = args.index(directory)
+                self.assertEqual(args[i-1:i+6], ["--tmpfs", directory, "--symlink", str(command),
+                                                 directory + "/qargi", "--remount-ro", directory])
+
     def test_goldens(self):
         golden = json.loads(GOLDEN.read_text())
         for kind in ("per_call", "process"):
@@ -1147,6 +1248,27 @@ class Invocation(Scratch):
 
 
 class Live(Scratch):
+    def check_installed_command(self, shape, modes):
+        self.require_box(shape)
+        command, link = self.installed_command()
+        adjacent = put(link.with_name("private"), "fixture")
+        put(command.with_name("qargi-fixture-only"), "#!/bin/sh\nexit 1\n").chmod(0o755)
+        script = """
+test ! -e "$1" && test ! -L "$1" && test ! -e "$2" || exit 1
+test "$(readlink -f "$(command -v qargi)")" = "$3" || exit 2
+test ! -w "$3" && test ! -w "${PATH%%:*}" || exit 3
+command -v qargi-fixture-only && exit 4
+qargi
+"""
+        argv = ["/bin/bash", "-c", script, "fixture", str(link), str(adjacent), str(command)]
+        self.assertEqual(M.run(self.row, argv if modes else shlex.join(argv), shape, modes), 37)
+
+    def test_installed_command_per_call(self):
+        self.check_installed_command("per_call", None)
+
+    def test_installed_command_process(self):
+        self.check_installed_command("process", PROCESS)
+
     def test_login_targets(self):
         markers = self.login_markers(self.home)
         markers.append(put(self.home / "private-file", "fixture"))

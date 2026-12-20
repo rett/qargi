@@ -177,6 +177,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In a development run, the in-session card and guard now use the checkout’s `bin/qargi __box` so the launcher reads the checkout’s run registry. Explicit data-directory overrides keep the recorded installation when available.
 - The README and queue reference now explain which whole-suite runs share a slot across projects, how qargi locates the lock and when each command releases it.
 - The member sandbox allocation tests now run inside a member’s locked temporary directory and check that a lock on the fixture root still prevents allocation.
+- Both member sandbox modes now find the recorded installation’s `qargi` by name for `secret-scan` and `review check` even when the host’s `~/.local/bin` link is hidden. The sandbox adds only that command to `PATH`.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
