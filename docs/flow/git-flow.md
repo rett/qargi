@@ -267,11 +267,18 @@ refusal changes nothing.
    stale signed preparation with a separate plan. Review both scopes, approve that plan and prepare again.
    A failed lookup or ambiguous result cannot establish a replacement.
 
-   On GitHub.com, a green check list alone leaves CI unverified. The GitHub CLI needs read access to Actions
+   A built-in evidence adapter must establish the release repository, branch, head, review number and target
+   both at the event and in the current association. Each declared job needs its own successful result in
+   that run and a matching live check. Qargi reads declarations as data and runs no project validator.
+
+   The GitHub.com adapter needs GitHub CLI read access to Actions
    and repository contents. Qargi reads the latest pull request run of the release workflow for this head,
    checks both repository IDs, the source branch and the pull request association, and matches the target
    recorded when the event fired. The run must have completed successfully. Each required job must have
-   succeeded in that attempt and match a passing check by name and job link. Missing or conflicting evidence,
+   succeeded in that attempt and match a passing check by name and job link. The Actions job's `html_url`
+   and the check's `link` must identify the same `https://github.com/OWNER/REPO/actions/runs/RUN/job/JOB`
+   without a query or fragment. A missing, empty or ambiguous PR association leaves CI unverified even
+   when the title matches. Missing or conflicting evidence,
    an incomplete page (over 100 runs for that head or 100 jobs in the attempt), and partial reruns without
    every required job need a fresh complete run or the explicit override.
 
@@ -284,6 +291,8 @@ refusal changes nothing.
    run-name: ${{ github.event_name == 'pull_request' && format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}
    ```
 
+   Copy the top-level `run-name` line exactly. It records the event's PR number, base and full head commit
+   even if someone retargets the PR later. Include `edited` in the pull request triggers to get a new run.
    Qargi trusts the repository's workflow authors and GitHub's records. Review changes to the declaration,
    event expressions and what the jobs execute. This repository declares all five shards and `result`
    and schedules CI on pull request edits, including a change of base.

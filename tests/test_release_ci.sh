@@ -144,12 +144,13 @@ done
 echo 8 > "$T/pr.num"; rm "$T/mode"
 out=$($REL status 0.2.0 2>&1)
 grep -q 'all passed' <<<"$out" && ok "the matching release run and its job pass" || no "run: $out"
-for mode in target base head number fork push pending missing newer untrusted unrelated attempt failed partial; do
+for mode in target base head number fork push pending missing newer untrusted unrelated attempt failed partial \
+            absent ambiguous event-number event-head static no-url wrong-url retarget; do
   out=$(PR_TEST_RUN=$mode $REL status 0.2.0 2>&1)
   grep -q 'CI run or required jobs not verified' <<<"$out" && ! grep -q 'all passed' <<<"$out" \
     && ok "status withholds green for $mode run evidence" || no "$mode: $out"
 done
-for mode in target head number unrelated; do
+for mode in target head number unrelated missing no-url; do
   out=$(PR_TEST_RUN=$mode $REL finish 0.2.0 2>&1); rc=$?
   [ "$rc" = 1 ] && grep -q 'are unverified' <<<"$out" && [ -z "$(tok <<<"$out")" ] \
     && ok "no finish on $mode evidence" || no "$mode finish: rc=$rc $out"
@@ -157,13 +158,14 @@ done
 out=$(PR_TEST_RUN=target $REL finish 0.2.0 --ignore-checks "manual review" 2>&1)
 [ -n "$(tok <<<"$out")" ] && grep -q 'unverified.*ignored on your word' <<<"$out" \
   && ok "an unverified run can be overridden for this scope" || no "override run: $out"
-for bad in cancel skipping malformed exit pending link; do
+for bad in cancel skipping malformed exit pending link absent; do
   case $bad in
     cancel|skipping) setchecks 0 "[{\"name\":\"build\",\"bucket\":\"$bad\"}]";;
     malformed) setchecks 0 '[{';;
     exit) setchecks 1 "$green";;
     pending) setchecks 8 "$green";;
     link) setchecks 0 "${green/81/80}";;
+    absent) setchecks 0 '[{"name":"build","bucket":"pass"}]';;
   esac
   out=$($REL status 0.2.0 2>&1)
   grep -Eq 'warning:|1 failing|pending' <<<"$out" && ! grep -q 'all passed' <<<"$out" \
@@ -190,7 +192,7 @@ setans '.repo.url="https://example.net/acme/relci.git"'
 : > "$T/gh.log"
 out=$($REL finish 0.2.0 --ignore-checks "reviewed manually" 2>&1); rc=$?; t=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t" ] && grep -q "no pull request adapter" <<<"$out" && ! grep -Eq 'pr (list|checks|create)' "$T/gh.log" \
-  && ok "another forge gets no GitHub checks and can plan a scoped override" || no "other forge: rc=$rc $out"
+  && ! grep -q '^api ' "$T/gh.log" && ok "another forge gets no GitHub checks and can plan a scoped override" || no "other forge: rc=$rc $out"
 setans '.repo.url="https://example.net/acme/other.git"'
 out=$($REL finish 0.2.0 --ignore-checks "reviewed manually" --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \

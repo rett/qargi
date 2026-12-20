@@ -1,10 +1,20 @@
-"""Decode GitHub CLI responses for the release flow. All calls go through ghq."""
+"""GitHub evidence adapter for releases. All CLI calls go through ghq."""
 
 import base64
 import hashlib
 import json
+import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from release_evidence import Job, Scope, require_run, require_success
+
+
+# A literal declaration in the reviewed workflow. Never evaluate project code.
+TITLE = "qargi release PR {0} into {1} at {2}"
+RUN_NAME = ("${{ github.event_name == 'pull_request' && format('" + TITLE + "', "
+            "github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}")
 
 
 def repository(url):
@@ -87,7 +97,7 @@ def checks(rows, rc):
 
 def page(doc, key):
     rows = doc[key]
-    if (not isinstance(rows, list) or not rows or type(doc["total_count"]) is not int
+    if (not isinstance(rows, list) or not 1 <= len(rows) <= 100 or type(doc["total_count"]) is not int
             or len(rows) != doc["total_count"] or not all(isinstance(row, dict) for row in rows)):
         raise ValueError("incomplete response")
     return rows
@@ -106,7 +116,7 @@ def github_run(doc, repo, base, branch, head, number):
     rerun in progress. The API response must fit in one bounded page.
     """
     runs = page(doc, "workflow_runs")
-    title = f"qargi release PR {number} into {base} at {head}"
+    title = TITLE.format(number, base, head)
     candidates = [r for r in runs if r.get("display_title") == title]
     run = max(candidates, key=lambda r: positive(r["run_number"]))
     workflow = positive(run["workflow_id"])
@@ -116,38 +126,33 @@ def github_run(doc, repo, base, branch, head, number):
             or any(r is not run and (r["workflow_id"] == workflow or r["path"] == path)
                    and positive(r["run_number"]) >= run["run_number"] for r in runs)):
         raise ValueError("ambiguous or superseded run")
-    slug = repo.removeprefix("github.com/")
-    if (run["event"] != "pull_request" or run["head_sha"] != head or run["head_branch"] != branch
-            or run["status"] != "completed" or run["conclusion"] != "success"):
-        raise ValueError("no successful pull request run at this head")
+    # The event title and the API association are independent requirements.
+    # An empty association (for example after closure) proves nothing.
+    if run["event"] != "pull_request" or not isinstance(run.get("pull_requests"), list):
+        raise ValueError("missing pull request association")
     pr, = run["pull_requests"]
-    if (positive(pr["number"]) != int(number) or pr["head"]["ref"] != branch
-            or pr["head"]["sha"] != head or pr["base"]["ref"] != base):
-        raise ValueError("wrong run association")
     for source in (run["repository"], run["head_repository"]):
-        if not source["full_name"].isascii() or source["full_name"].lower() != slug:
+        if not source["full_name"].isascii() or "github.com/" + source["full_name"].lower() != repo:
             raise ValueError("wrong run repository")
     repo_id = positive(run["repository"]["id"])
     for source in (run["head_repository"], pr["head"]["repo"], pr["base"]["repo"]):
         if positive(source["id"]) != repo_id:
             raise ValueError("wrong repository id")
+    # Selection by the exact title above establishes the event number and base.
+    require_run(Scope(repo, base, branch, head, int(number)),
+                Scope(repo, base, run["head_branch"], run["head_sha"], int(number)),
+                Scope(repo, pr["base"]["ref"], pr["head"]["ref"], pr["head"]["sha"], positive(pr["number"])),
+                run["status"] == "completed" and run["conclusion"] == "success")
     return f"{positive(run['id'])} {positive(run['run_attempt'])} {path}"
 
 
-def require_success(required, jobs, checks):
-    """Each required job must pass in the proven run and in the current check list.
-
-    Both observations supply (name, job identity, succeeded). Reject ambiguity
-    even when two results with the same name agree.
-    """
-    if (not isinstance(required, list) or not required or len(set(required)) != len(required)
-            or not all(isinstance(name, str) and name.strip() for name in required)):
-        raise ValueError("invalid required jobs")
-    for name in required:
-        (_, job, passed), = [row for row in jobs if row[0] == name]
-        (_, check, green), = [row for row in checks if row[0] == name]
-        if not passed or not green or not job or job != check:
-            raise ValueError("required check does not match a successful job")
+def job_link(link, repo, run):
+    """Only repository spelling can vary in a canonical Actions job URL."""
+    prefix = f"https://{repo}"
+    if (isinstance(link, str) and link.isascii() and link[:len(prefix)].lower() == prefix
+            and re.fullmatch(rf"/actions/runs/{run}/job/[1-9][0-9]*", link[len(prefix):])):
+        return prefix + link[len(prefix):]
+    return ""
 
 
 def github_jobs(doc, source, checks_doc, path, repo, head, run, attempt):
@@ -155,15 +160,23 @@ def github_jobs(doc, source, checks_doc, path, repo, head, run, attempt):
     if source["path"] != path or source["type"] != "file" or source["encoding"] != "base64":
         raise ValueError("missing workflow")
     contents = base64.b64decode(source["content"].replace("\n", ""), validate=True).decode()
-    declaration, = re.findall(r"^# qargi-release-checks: (.+)$", contents, re.M)
+    # Require the event expression even when a hard-coded title would match.
+    # This deliberately supports one plain, top-level line, not arbitrary YAML.
+    lines = contents.splitlines()
+    run_name, = [line for line in lines if re.match(r"""^['"]?run-name['"]?\s*:""", line)]
+    if run_name != "run-name: " + RUN_NAME:
+        raise ValueError("workflow does not record the release event")
+    declaration, = [line.partition(":")[2] for line in lines if line.startswith("# qargi-release-checks:")]
     jobs = []
     for job in page(doc, "jobs"):
         if (positive(job["run_id"]) != int(run) or positive(job["run_attempt"]) != int(attempt)
                 or job["head_sha"] != head):
             raise ValueError("wrong job origin")
-        link = f"https://{repo}/actions/runs/{run}/job/{positive(job['id'])}"
-        jobs.append((job["name"], link, job["status"] == "completed" and job["conclusion"] == "success"))
-    rows = [(c["name"], (c.get("link") or "").lower(), c["bucket"] == "pass") for c in checks_doc]
+        link = job_link(job.get("html_url"), repo, run)
+        if link != f"https://{repo}/actions/runs/{run}/job/{positive(job['id'])}":
+            raise ValueError("missing or conflicting job link")
+        jobs.append(Job(job["name"], link, job["status"] == "completed" and job["conclusion"] == "success"))
+    rows = [Job(c["name"], job_link(c.get("link"), repo, run), c["bucket"] == "pass") for c in checks_doc]
     require_success(json.loads(declaration), jobs, rows)
 
 

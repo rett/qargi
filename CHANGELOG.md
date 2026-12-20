@@ -205,6 +205,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Release and hotfix checks now require one open GitHub pull request from the configured repository and branch into master at the exact release commit. Push verifies the pull request it opens or updates. Finish binds its approval to the pull request number and identity and checks them again on apply and signed resume. An explicit check override stays within its recorded scope.
 - A release cut refuses a branch-only push without separate approval. Release and hotfix pushes recheck the approved destination after the final pull request lookup.
 - Release status and finish verify the GitHub Actions run for the exact pull request, target and head, including its declared jobs. Finish rechecks CI at final confirmation and audits late overrides. A replacement pull request permits separately approved abandonment of an unpushed signed preparation. This repository reruns CI on pull request edits.
+- The GitHub release adapter requires the documented event expression, one matching pull request association and distinct job links confirmed by Actions. Missing evidence leaves CI unverified.
 
 ## [0.3.23] - 2026-12-10
 

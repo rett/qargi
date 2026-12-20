@@ -176,13 +176,14 @@ class Workflow(unittest.TestCase):
         source = dict(type="file", path=path, encoding="base64", content=base64.encodebytes(text(WF).encode()).decode())
         names = [f"shard {i} of 5" for i in range(1, 6)] + ["result"]
         repo, head = "github.com/acme/sample", "d" * 40
-        jobs = [dict(name=n, id=i, run_id=9, run_attempt=1, head_sha=head, status="completed", conclusion="success")
+        jobs = [dict(name=n, id=i, run_id=9, run_attempt=1, head_sha=head, status="completed", conclusion="success",
+                     html_url=f"https://{repo}/actions/runs/9/job/{i}")
                 for i, n in enumerate(names, 1)]
         rows = [dict(name=n, link=f"https://{repo}/actions/runs/9/job/{i}", bucket="pass") for i, n in enumerate(names, 1)]
 
-        def verify(entries, count=None):
+        def verify(entries, count=None, checks=rows, workflow=source):
             doc = dict(jobs=entries, total_count=len(entries) if count is None else count)
-            decoder.github_jobs(doc, source, rows, path, repo, head, "9", "1")
+            decoder.github_jobs(doc, workflow, checks, path, repo, head, "9", "1")
 
         verify(jobs)
         for i, name in enumerate(names):
@@ -192,6 +193,38 @@ class Workflow(unittest.TestCase):
             verify(jobs + jobs[:1])
         with self.assertRaises(ValueError):
             verify(jobs, len(jobs) + 1)
+        for expression in ("github.event.number", "github.base_ref", "github.event.pull_request.head.sha"):
+            contents = text(WF).replace(expression, "'constant'")
+            with self.subTest(expression=expression), self.assertRaises(ValueError):
+                verify(jobs, workflow=dict(source, content=base64.b64encode(contents.encode()).decode()))
+        link = rows[0]["link"]
+        verify(jobs, checks=[dict(rows[0], link=link.replace("acme", "Acme")), *rows[1:]])
+        for bad in (None, "", link + "?pr=2", link.replace("/runs/", "/RUNS/"), link.replace("acme", "other")):
+            with self.subTest(link=bad), self.assertRaises(ValueError):
+                verify(jobs, checks=[dict(rows[0], link=bad), *rows[1:]])
+        with self.assertRaises(ValueError):
+            verify([jobs[0], dict(jobs[0], name=names[1]), *jobs[2:]],
+                   checks=[rows[0], dict(rows[0], name=names[1]), *rows[2:]])
+
+    def test_release_policy_requires_independent_event_and_association(self):
+        import sys
+        with unittest.mock.patch.object(sys, "path", [os.path.join(ROOT, "lib"), *sys.path]):
+            from release_evidence import Job, Scope, require_run, require_success
+
+        expected = Scope("example.net/team/tool", "stable", "fix", "a" * 40, 12)
+        require_run(expected, expected, expected, True)
+        for key, value in dict(repository="other", base="next", branch="topic", head="b" * 40, number=1).items():
+            other = expected._replace(**{key: value})
+            for event, association in ((other, expected), (expected, other)):
+                with self.subTest(field=key, event=event), self.assertRaises(ValueError):
+                    require_run(expected, event, association, True)
+        with self.assertRaises(ValueError):
+            require_run(expected, expected, expected, False)
+        job = Job("package", "opaque-id", True)
+        require_success(["package"], [job], [job])
+        for checks in ([], [job, job], [job._replace(identity="")], [job._replace(passed=False)]):
+            with self.subTest(checks=checks), self.assertRaises(ValueError):
+                require_success(["package"], [job], checks)
 
     def test_concurrency(self):
         c = self.doc["concurrency"]

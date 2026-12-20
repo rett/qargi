@@ -1177,7 +1177,7 @@ COMMANDS = {
                                  "On GitHub.com the plan binds one open pull request by number, repository (repo.url), target master, release or hotfix branch and exact head commit. "
                                  "Apply confirms the same identity. A fork, another base, a stale head or multiple matches refuse even with --ignore-checks. "
                                  "The GitHub CLI needs Actions and contents read access. One workflow declares its required jobs in a # qargi-release-checks: JSON list and records the event in its run name (see docs/flow/git-flow.md). "
-                                 "Finish verifies the latest run for this head, its pull request number and base, and each required job link. It reads checks again at final confirmation, including signed retries. "
+                                 "Use the documented run-name line exactly. Finish requires the event and run association to match the pull request number, base and head. Each required check must link to its distinct successful job in the latest run. Finish reads checks again at final confirmation, including signed retries. "
                                  "The plan lists the checks (gh pr checks by number) and refuses, without a token, while one fails, is pending or lacks verified run evidence, "
                                  "unless --ignore-checks WORDS is given; the plan token covers the words. A missing gh, no pull request or no checks is a warning in the plan, and the apply then refuses "
                                  "(the checks are read again) unless --ignore-checks is given. Other forges also need these words. Without origin a passing local whole-suite run is required. "

@@ -1574,14 +1574,8 @@ github_run_proven() {
   jobs=$(ghq api --hostname github.com "$api/actions/runs/$run/attempts/$attempt/jobs?per_page=100" </dev/null 2>/dev/null) || return 1
   python3 -I "$PR_TOOL" github-jobs "$path" "$PR_REPO" "$h" "$run" "$attempt" <<<"$jobs" 3<<<"$workflow" 4<<<"$1" >/dev/null
 }
-# Never report checks if the identity changed during the read, even on status.
-pr_checks() {
-  local out rc=0 result before
-  PRC_LINES='' PRC_PASS=0 PRC_FAIL=0 PRC_PEND=0
-  pr_find "$h"
-  PRC_STATE=$PR_STATE PRC_WHY=$PR_WHY
-  [ "$PR_STATE" = found ] || return 0
-  before=$PR_SCOPE
+github_checks() {
+  local out rc=0 result
   out=$(ghq -R "$PR_REPO" pr checks "$PR_NUM" --json name,bucket,link </dev/null 2>&1) || rc=$?
   if result=$(python3 -I "$PR_TOOL" checks "$rc" <<<"$out"); then
     read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND <<<"$result"
@@ -1597,6 +1591,20 @@ pr_checks() {
       *) PRC_STATE=unchecked PRC_WHY="no valid check results";;
     esac
   fi
+}
+# Only a built-in adapter can establish a pass. Never report checks if the
+# identity changed during the read, even on status.
+pr_checks() {
+  local before
+  PRC_LINES='' PRC_PASS=0 PRC_FAIL=0 PRC_PEND=0
+  pr_find "$h"
+  PRC_STATE=$PR_STATE PRC_WHY=$PR_WHY
+  [ "$PR_STATE" = found ] || return 0
+  before=$PR_SCOPE
+  case $PR_REPO in
+    github.com/*) github_checks;;
+    *) PRC_STATE=unverified PRC_WHY="no CI evidence adapter for this repository";;
+  esac
   pr_find "$h"
   if [ "$before" != "$PR_SCOPE" ] || [ "$PR_STATE" != found ]; then
     PRC_STATE=invalid PRC_LINES='' PRC_WHY="pull request identity changed while reading checks"
