@@ -175,6 +175,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Interior `./` or repeated slashes in a cleaned historical run's scratch path no longer block sandbox setup once the run and its TMP are gone. The sandbox still hides the scratch parent.
 - A trailing slash on a lifecycle run's registered TMP no longer blocks later preparations or sandbox launches after `qargi local clean` removes both directories. The sandbox still rejects links and live paths for this spelling.
 - In a development run, the in-session card and guard now use the checkout’s `bin/qargi __box` so the launcher reads the checkout’s run registry. Explicit data-directory overrides keep the recorded installation when available.
+- The README and queue reference now explain which whole-suite runs share a slot across projects, how qargi locates the lock and when each command releases it.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
