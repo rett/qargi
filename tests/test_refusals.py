@@ -583,18 +583,23 @@ class TheShellHelpers(unittest.TestCase):
                         self.assertNotIn("qargi-refusal/1 ", err)
 
     def test_final_ref_outage_is_distinct_from_a_missing_branch(self):
-        for state in ("unchecked", "absent"):
+        for state in ("unchecked", "none", "absent", "found"):
             with self.subTest(state=state):
                 rc, out, err = self.release_helper('''
                     verb=finish IGNORE_CHECKS=override
-                    remote_tip() { RSTATE=$STATE; }
+                    if [ "$STATE" = none ]; then
+                        # Exercise remote_tip's failed origin configuration read.
+                        g() { [ "$*" = "remote get-url origin" ] || exit 70; return 128; }
+                    else
+                        remote_tip() { RSTATE=$STATE RTIP=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; }
+                    fi
                     pr_checks() { echo "unexpected checks"; }
                     pr_confirm_finish
                 ''', STATE=state)
                 self.assertEqual((rc, out), (1, ""), err)
                 self.assertIn("cannot confirm release/1.0.0", err)
                 self.assertIn("nothing was pushed", err)
-                if state == "unchecked":
+                if state in ("unchecked", "none"):
                     self.assertNotIn("qargi-refusal/1 ", err)
                 else:
                     obj = contract(err)

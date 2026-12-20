@@ -1612,8 +1612,11 @@ pr_confirm_finish() {
   local expected=$PR_SCOPE msg="cannot confirm $BR at $h here and on origin: nothing was pushed"
   local local_head rc=0
   remote_tip "$BR"
-  [ "$RSTATE" != unchecked ] || fail "$msg"
-  [ "$RSTATE" = found ] && [ "$RTIP" = "$h" ] || pr_identity_refuse final "$msg"
+  case $RSTATE in
+    found) [ "$RTIP" = "$h" ] || pr_identity_refuse final "$msg";;
+    absent) pr_identity_refuse final "$msg";;
+    *) fail "$msg";;  # Includes failure to read the origin URL.
+  esac
   # Quiet verification returns 1 for a missing ref. Never trust output from a failed read.
   local_head=$(g rev-parse -q --verify "refs/heads/$BR") || rc=$?
   case $rc in

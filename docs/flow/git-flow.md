@@ -263,7 +263,8 @@ refusal changes nothing.
    again with fresh check results after local work and before preparing or tagging. Signed finish does the
    same before sending or retrying its push. Final confirmation requires successful reads of the exact
    release head both locally and on origin, even with `--ignore-checks`. A missing or changed branch
-   gives a `release-pr-identity` refusal. A read error stops the finish without a refusal code.
+   gives a `release-pr-identity` refusal. A read error, including failure to read the URL of
+   origin, stops the finish without a refusal code.
    These remote reads cannot prevent changes after the last
    observation. A cut records the target at approval and the
    pull request identity at push. A changed identity requires a new approval. If status cannot confirm
