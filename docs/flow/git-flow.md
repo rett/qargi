@@ -182,7 +182,21 @@ refusal changes nothing.
    suite) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
    the bump commit changes) and a token first, and applies with `--plan TOKEN --approved "<your words>"`, which also writes the
    audit log line. `qargi release push VERSION` opens the pull
-   request into master so CI runs on the commit to be released; `qargi release finish VERSION`
+   request into master so CI runs on the commit to be released. For a GitHub.com project, the repository comes from
+   `repo.url`. Both push and `release fix VERSION --push` look for a single open pull request from the release or
+   hotfix branch in that repository into master. An existing pull request must point at the live origin branch tip
+   before the push. The plan binds its number and that tip. After the push, qargi confirms the same number at the
+   pushed commit. Before opening a new pull request, qargi reads the exact branch ref through the GitHub API
+   in the repository named by `repo.url`, which may differ from the push destination. If the ref cannot be
+   confirmed at the pushed commit, qargi opens no pull request and leaves the cut's push step incomplete.
+   After creation it confirms the new pull request's number and head commit. If confirmation fails, the branch may
+   already be on origin. Check the pull request and plan the push again. If the lookup command fails, the plan
+   warns that it can push only the branch. Applying that plan while lookup still fails runs the usual push gates,
+   pushes the branch, then exits with a failure because the pull request could not be verified. A successful lookup
+   requires a new plan. A cut never authorizes a branch-only push. Use the push's own plan and approval
+   when lookup is unavailable or the forge is unsupported. Push checks the approved addresses again after
+   the last lookup. Ambiguous or conflicting identities stop the push before it moves the branch.
+   `qargi release finish VERSION`
    merges the release branch into master (`--no-ff`) and tags that merge commit, then merges the tagged master commit into develop
    (`--no-ff`, message `Merge tag 'VERSION' into develop`) and pushes. Master therefore holds no merge commit that develop lacks:
    the release's commits and every earlier master merge reach develop through that one merge, GitHub shows develop not behind
@@ -241,7 +255,68 @@ refusal changes nothing.
    `applied` file of its directory is removed, and a re-run after a death finishes or redoes the apply. `release status` and `release
    verify` work as for features. `release status` shows the checks of the pull request and, after the finish, what
    is left (tag on origin, GitHub release, assets, signatures); `release finish` lists the checks and refuses
-   while one fails or is pending, unless `--ignore-checks "<your words>"`. The optional answer `release.finish_check` (a command
+   while one fails or is pending, unless `--ignore-checks "<your words>"`.
+
+   Status and finish read checks by pull request number and confirm the identity before and after reading them.
+   A fork, another repository or base, a different branch or commit, or multiple open matches cannot qualify.
+   The finish token covers the repository, base, branch, full commit ID and pull request number. Apply checks them
+   again with fresh check results after local work and before preparing or tagging. Signed finish does the
+   same before sending or retrying its push. These remote reads cannot prevent changes after the last
+   observation. A cut records the target at approval and the
+   pull request identity at push. A changed identity requires a new approval. If status cannot confirm
+   the recorded identity before preparation, it points to a separate finish plan. Once prepared,
+   follow the signing or recovery instructions. The cut token cannot approve the signed push.
+   Once the push has reached origin,
+   recovery completes the local steps even if the pull request has closed. Recovery after a signed push
+   requires the recorded push address so another destination cannot stand in for origin. Before the push, a confirmed new
+   pull request at the prepared head, including one found after service returns, lets the owner give up the
+   stale preparation with a separate plan, even while it awaits a signature. Both `finish` and `sign-tag`
+   recheck the prepared pull request identity while awaiting the signature. A replacement blocks signing,
+   making or renewing a request and accepting a signature. Review both scopes in the `finish` plan.
+   Approving abandonment removes any open signature request along with the preparation. Prepare again
+   for the new pull request. A failed or ambiguous lookup cannot establish a replacement and leaves the
+   preparation and request in place. If the branch or origin is missing, or status is inspecting
+   the other branch kind, status withholds signing and push instructions for a remote preparation.
+   A finish prepared without origin can still proceed locally at the prepared head.
+
+   A built-in evidence adapter must establish the release repository, branch, head, review number and target
+   both at the event and in the current association. Each declared job needs its own successful result in
+   that run and a matching live check. Qargi reads declarations as data and runs no project validator.
+
+   The GitHub.com adapter needs GitHub CLI read access to Actions
+   and repository contents. Qargi reads the latest pull request run of the release workflow for this head,
+   checks both repository IDs, the source branch and the pull request association, and matches the target
+   recorded when the event fired. The run must have completed successfully. Each required job must have
+   succeeded in that attempt and match a passing check by name and job link. The Actions job's `html_url`
+   and the check's `link` must identify the same `https://github.com/OWNER/REPO/actions/runs/RUN/job/JOB`
+   without a query or fragment. A missing, empty or ambiguous PR association leaves CI unverified even
+   when the title matches. The adapter rejects duplicate JSON fields and nonstandard constants
+   (`NaN`, `Infinity`, `-Infinity`) throughout responses and job declarations. Missing or conflicting evidence,
+   an incomplete page (over 100 runs for that head or 100 jobs in the attempt), and partial reruns without
+   every required job need a fresh complete run or the explicit override.
+
+   To opt in, one reviewed workflow under `.github/workflows/` records the event in its run name and declares
+   its required job names in one comment at the release commit. For example, a workflow with a job named
+   `build` can use the following lines.
+
+   ```yaml
+   # qargi-release-checks: ["build"]
+   run-name: ${{ github.event_name == 'pull_request' && format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}
+   ```
+
+   Copy the top-level `run-name` line exactly. It records the event's PR number, base and full head commit
+   even if someone retargets the PR later. Include `edited` in the pull request triggers to get a new run.
+   Qargi trusts the repository's workflow authors and GitHub's records. Review changes to the declaration,
+   event expressions and what the jobs execute. This repository declares all five shards and `result`
+   and schedules CI on pull request edits, including a change of base.
+
+   A missing pull request, unreadable checks or no passing results require explicit `--ignore-checks` words to
+   finish with an origin. For repositories outside GitHub.com, push the branch and manage the review on the
+   project's forge. The same explicit override applies there. The audit log records the scope and reason when
+   checks were ignored. The override cannot transfer to a different pull request or resolve conflicting identities.
+   Without origin, the local whole-suite requirement still applies.
+
+   The optional answer `release.finish_check` (a command
    line, or a command as a list of words, `{version}` replaced; `QARGI_RELEASE_VERSION` is set) is the project's last word before
    anything moves: the finish plan and the `release plan` cut plan list it, and once the plan is approved `release finish` runs it
    in a copy of the branch, before any merge, tag or push. A non-zero exit refuses with the tail of its output and nothing moved

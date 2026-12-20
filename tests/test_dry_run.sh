@@ -18,7 +18,7 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_LEAD=lead GIT_AUTHOR_
 mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/bin"
 cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs below would be refused as a member's
 REL="$DA release"; F="$DA feature"
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh.log"\ncase "$*" in *"pr create"*) echo https://example.net/acme/x/pull/1;; esac\n' "$T" > "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
 
 # snap: everything a dry run must leave as it was, as one digest: the refs of the repository (R) and of its origin (O), its worktrees, the names in .git and .git/worktrees (a fetch
 # leaves FETCH_HEAD), and the state directory with the digest of every file (the audit log, the ref journal, the intent and lock files, the marshal records, the stored plans)

@@ -14,11 +14,7 @@ export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr" "$T/bin"
 J=$T/s/ref-journal.jsonl; Z=0000000000000000000000000000000000000000
 # a fake gh (the release finish asks for CI and opens pull requests)
-cat > "$T/bin/gh" <<G
-#!/usr/bin/env bash
-echo "\$*" >> "$T/gh.log"
-case "\$*" in *"pr create"*) echo https://example.net/acme/app/pull/1;; esac
-G
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/bin/gh"
 chmod +x "$T/bin/gh"; export PATH=$T/bin:$PATH
 A=$T/app; git init -q -b master "$A"; git init -q --bare "$T/origin.git"
 mkdir -p "$A/internal"; echo 0.1.0 > "$A/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n- a change\n' > "$A/CHANGELOG.md"; echo a > "$A/internal/a.go"

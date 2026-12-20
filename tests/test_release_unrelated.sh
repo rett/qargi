@@ -15,11 +15,7 @@ mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/tmp"
 REL="$DA release"; tok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
 # rstart ARGS: release start through its plan (a token) and the approval; a refusal of the plan is printed and fails
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
-cat > "$T/gh" <<G
-#!/usr/bin/env bash
-echo "\$*" >> "$T/gh.log"
-case "\$*" in *"pr create"*) echo https://github.com/acme/unrel/pull/1;; *"pr checks"*) printf 'suite\tpass\t1m\turl\n';; *"release view"*) echo "release not found" >&2; exit 1;; esac
-G
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"
 chmod +x "$T/gh"; export QARGI_GH=$T/gh
 
 # mk NAME unrelated|related: a project with develop, a master and an origin. unrelated: master is a parentless snapshot commit (its tree

@@ -14,11 +14,7 @@ mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/tmp"
 REL="$DA release"; tok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
 # rstart ARGS: release start through its plan (a token) and the approval; a refusal of the plan is printed and fails
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
-cat > "$T/gh" <<G
-#!/usr/bin/env bash
-echo "\$*" >> "$T/gh.log"
-case "\$*" in *"pr create"*) echo https://github.com/acme/relgh/pull/1;; *"release view"*) echo "release not found" >&2; exit 1;; esac
-G
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"
 chmod +x "$T/gh"; export QARGI_GH=$T/gh
 R=$T/relgh; git init -q -b master "$R"
 echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a change\n' > "$R/CHANGELOG.md"
@@ -41,13 +37,16 @@ $REL verify 0.2.0 >/dev/null 2>&1 && rstart 0.2.0 --date 2026-01-02 >/dev/null 2
 t=$($REL push 0.2.0 | tok); out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && grep -q -- "pr create --base master --head release/0.2.0 --title relgh 0.2.0 " "$T/gh.log" && ok "the pull request is titled like the release: project and version" || no "push rc=$rc: $out $(cat "$T/gh.log")"
 t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 0 ] && grep -qx -- "-R acme/relgh pr checks release/0.2.0" "$T/gh.log" && ok "finish asks for the checks of acme/relgh, without .git" || no "finish rc=$rc: $out $(cat "$T/gh.log")"
+[ $rc = 0 ] && grep -qx -- "-R github.com/acme/relgh pr checks 1 --json name,bucket,link" "$T/gh.log" && ok "finish asks for the checks by number in the configured repository" || no "finish rc=$rc: $out $(cat "$T/gh.log")"
 
 # a gh that is not there is looked for as $QARGI_GH, not as gh on the path: the branch is pushed, the pull request is left to you
 $REL verify 0.3.0 >/dev/null 2>&1 && rstart 0.3.0 --allow-empty-notes >/dev/null 2>&1 || no "start 0.3.0"
 t=$($REL push 0.3.0 | tok); out=$(QARGI_GH=$T/nogh $REL push 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && ! git -C "$T/origin.git" rev-parse -q --verify refs/heads/release/0.3.0 >/dev/null \
+  && ok "losing gh after the plan requires a fresh branch-only approval" || no "lost gh: rc=$rc $out"
+t=$(QARGI_GH=$T/nogh $REL push 0.3.0 | tok); out=$(QARGI_GH=$T/nogh $REL push 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "pushed release/0.3.0, but gh is not installed" <<<"$out" && git -C "$T/origin.git" rev-parse -q --verify refs/heads/release/0.3.0 >/dev/null && ok "push without the stub's gh pushes and says gh is missing" || no "push without gh: rc=$rc $out"
-t=$($REL finish 0.3.0 | tok); out=$(QARGI_GH=$T/nogh $REL finish 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
+t=$(QARGI_GH=$T/nogh $REL finish 0.3.0 | tok); out=$(QARGI_GH=$T/nogh $REL finish 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "gh is needed to read the pull request's checks" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.3.0 >/dev/null && ok "finish without gh refuses and tags nothing" || no "finish without gh: rc=$rc $out"
 
 # a caller that is itself approved (QARGI_NESTED) has not approved this plan: start and push still need the token
