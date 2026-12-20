@@ -3,20 +3,20 @@
  "started": "2026-12-20T03:29:27Z",
  "goal": "Correct the README and reference description of the shared queue lock and assess the evidence handoff [suite-queue-accuracy]",
  "plan": "",
- "note": "Scoped pilot intake authorized. Preserve historical runs. Resolve both low findings, test and review combined changes. No finish or publication plan applied.",
- "status": "active",
+ "note": "Pilot task integrated at 8880bc9a. Both findings resolved. Suite ae9f411735cac200 passed 268/268, reviewer 1849c2dbca0f27ba and advisor 4778ad5e19589e06 accept. Four open pilot records; initial intake ref refusal preserved. Historical holds unchanged. No finish or push authorized. Evidence queue-pilot.epbRk6ba.",
+ "status": "blocked",
  "lead": {
   "id": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
   "instance": "d58d54383df2ace617bc21e9ee9b73f8",
   "since": "2026-12-20T03:29:27Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-20T05:47:22Z",
+ "renewed_at": "2026-12-20T06:11:15Z",
  "finished_at": null,
  "updated_by": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
  "record": 2,
- "rev": 9,
- "updated_at": "2026-12-20T05:47:22Z",
+ "rev": 10,
+ "updated_at": "2026-12-20T06:11:15Z",
  "feature": "suite-queue-accuracy",
  "project": "qargi"
 }
