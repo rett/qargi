@@ -447,6 +447,9 @@ def visible(path, run_record, write=False, *, search=False):
         # A host search walks the real tree without the shell's masking mounts.
         if search and any(paths_doc.below(login, target) for login in box.logins):
             return False
+        hidden = gate.hidden_areas(box)
+        if search and any(paths_doc.below(mask, target) for mask in hidden):
+            return False
         if target in box.data or paths_doc.below(target, "/proc"):
             return False
         for root in sorted(box.binds, key=len, reverse=True):
@@ -456,7 +459,7 @@ def visible(path, run_record, write=False, *, search=False):
             return False
         if paths_doc.below(target, "/dev"):
             return target in ("/dev/" + n for n in gate.DEV_NODES)
-        return not any(paths_doc.below(target, p) for p in gate.hidden_areas(box))
+        return not any(paths_doc.below(target, p) for p in hidden)
     except ERRORS:
         return False
 

@@ -169,6 +169,43 @@ class Cards(unittest.TestCase):
             with mock.patch.object(RC, "runtime_doc", return_value={"dispatch": {"mode": "command"}}):
                 self.assertEqual(RC.card("build", runtime="other", run=self.t)["card"], RC.card("build", run=self.t)["card"])
 
+    def test_dev_envelope_uses_the_checkout_that_owns_the_registry(self):
+        import guard, member_box, paths
+        dev, installed, home, run = (os.path.join(self.t, d) for d in ("dev", "installed", "home", "run"))
+        os.mkdir(dev)
+        os.mkdir(installed)
+        os.symlink(os.path.join(ROOT, "roles"), os.path.join(dev, "roles"))
+        tmp = os.path.join(run, "tmp")
+        os.makedirs(tmp)
+        live = os.path.join(home, ".qargi")
+        TG.put_text(live + "/config/install.json", json.dumps({"tool_root": installed}))
+        row = {"run": run, "tmpdir": tmp, "in_session_runtime": "claude-code", "project": "alpha",
+               "ability": "build", "class": "write"}
+        TG.put_text(dev + "/.qargi/state/local-runs.jsonl", json.dumps(row) + "\n")
+        overrides = {"QARGI_HOME": live, "QARGI_CONF": live + "/config", "QARGI_STATE": live + "/state"}
+        with mock.patch.dict(os.environ, HOME=home), mock.patch.object(paths, "tool_root", return_value=dev):
+            for name in overrides:
+                os.environ.pop(name, None)
+            self.assertTrue(paths.dev_run())
+            self.assertEqual(guard.box_tool(), dev)
+            card = RC.card("build", runtime="claude-code", run=run)["card"]
+            self.assertIn("BOX: " + guard.box_line(dev, run), card)
+
+            def check(tool):
+                command = guard.box_line(tool, run) + "\npwd\nQARGI_BOX"
+                call = guard.Call("shell", "Bash", command, "", run)
+                return guard.enveloped(call, guard.Need(True, "alpha", run, row))
+
+            why, body = check(dev)
+            self.assertIsNone(why)
+            self.assertEqual(body.command, "pwd")
+            self.assertIn("[member-box-envelope]", check(installed)[0])
+            self.assertEqual(member_box.open_run(run), row)
+            for name, value in overrides.items():
+                with self.subTest(override=name), mock.patch.dict(os.environ, {name: value}):
+                    self.assertEqual(guard.box_tool(), installed)
+                    self.assertEqual(RC.envelope(run), guard.box_line(installed, run))
+
     def test_envelope_requires_plain_paths_only_for_in_session_runs(self):
         import guard
         for bad in ("space here", "quote'", "dollar$", "line\nbreak", "é"):

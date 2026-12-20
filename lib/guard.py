@@ -9585,9 +9585,13 @@ class SandboxUnread(Exception):
 
 
 def box_tool():
-    """The tool root the envelope names: the one install.json records (as `qargi __box` binds it), else this copy's (as the card writes it)."""
+    """Keep __box on the checkout that selected the run registry."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import paths as P
+    # Without overrides a different recorded installation would read live
+    # state, while this checkout prepared the run in its own .qargi.
+    if not P.explicit():
+        return P.tool_root()
     return P.installed_tool_root() or P.tool_root()
 
 

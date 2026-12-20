@@ -174,6 +174,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sandbox setup now recognizes cleaned external TMP records from before prepare stored the repository and from versions that recorded project answers and the role class. Both generated directories must be gone.
 - Interior `./` or repeated slashes in a cleaned historical run's scratch path no longer block sandbox setup once the run and its TMP are gone. The sandbox still hides the scratch parent.
 - A trailing slash on a lifecycle run's registered TMP no longer blocks later preparations or sandbox launches after `qargi local clean` removes both directories. The sandbox still rejects links and live paths for this spelling.
+- In a development run, the in-session card and guard now use the checkout’s `bin/qargi __box` so the launcher reads the checkout’s run registry. Explicit data-directory overrides keep the recorded installation when available.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
@@ -270,6 +271,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The guard blocks host file access and searches reaching a command run’s registered TMP even when RUN has disappeared. Only the latest registration counts, and cleanup releases the TMP path for reuse.
 - Both member sandbox modes hide other runs’ registered TMP directories until cleanup and refuse mounts that would expose them.
 - `qargi local prepare` requires both `--scratch` and any external TMP parent to be under permanent sandbox masks so an already running member cannot see a later run’s clone, private home or TMP.
+- The member guard refuses host searches above directories hidden by the sandbox, including registered checkouts. Grep and Glob can still search visible siblings and the member’s clone.
 
 ## [0.3.23] - 2026-12-10
 
