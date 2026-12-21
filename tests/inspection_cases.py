@@ -174,6 +174,96 @@ class Inspection(unittest.TestCase):
         self.git(*args, 'update-ref', 'refs/remotes/origin/main', extra)
         self.assertEqual(counts(), (2, 1))
 
+        # A manual close has no private apply record. A repeat save
+        # copied refs.before from RUN, but observed the real base.
+        private.unlink()
+        for marker in markers:
+            marker.unlink()
+        verified = b'local refs/heads/main ' + base.encode()
+        snapshot.write_bytes(verified)
+        with patch.object(History, 'clean_history', side_effect=lambda: (
+                {'class': 'write', 'base': 'main', 'closed': 'now'}, verified, None, str(saved))):
+            self.assertEqual(counts(), (2, 1))
+            snapshot.write_text('local refs/heads/main ' + extra + '\n')
+            self.assertEqual(counts(), (2, 1))
+            mail.unlink()
+            self.assertEqual(counts(), (2, 2))
+            self.git(*args, 'reset', '--hard', base)
+            self.assertEqual(counts(), (0, 0))
+
+    def test_populated_submodule_with_private_branch(self):
+        sub = self.clone / 'lib'
+        metadata = self.gd / 'modules/lib'
+        metadata.parent.mkdir()
+        self.git('init', '-q', '-b', 'main', '--separate-git-dir', str(metadata), str(sub))
+        (sub / '.git').write_text('gitdir: ../.git/modules/lib\n')
+        args = ('-C', str(sub), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid')
+        self.git(*args, 'commit', '-qm', 'dependency', '--allow-empty')
+        oid = self.git(*args, 'rev-parse', 'HEAD').stdout.decode().strip()
+        self.git('-C', str(self.clone), 'update-index', '--add', '--cacheinfo', '160000,' + oid + ',lib')
+        self.git('-C', str(self.clone), *args[2:], 'commit', '-qm', 'gitlink')
+        base = self.git('-C', str(self.clone), 'rev-parse', 'HEAD').stdout.decode().strip()
+
+        class History:
+            def clean_history(self):
+                return {}, b'', base, None
+
+        def cleanup():
+            return L.worktree_changes(self.clone, cleanup=History())
+
+        self.git(*args, 'branch', 'other')
+        self.assertEqual(cleanup(), ([], []))
+        extra = self.git(*args, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unique').stdout.decode().strip()
+        self.git(*args, 'branch', '-f', 'other', extra)
+        self.git(*args, 'update-ref', 'refs/remotes/origin/other', extra)
+        self.assertEqual(self.git(*args, 'status', '--porcelain').stdout, b'')
+        why = []
+        self.assertIsNone(L.worktree_changes(self.clone, why))
+        self.assertIn('uncovered submodule branch history', why)
+        self.assertEqual(self.git(*args, 'rev-parse', 'other').stdout.decode().strip(), extra)
+
+        # Even a clean collected parent cannot transfer the new module commit.
+        self.git(*args, 'update-ref', 'refs/heads/main', extra)
+        parent = ('-C', str(self.clone), *args[2:])
+        self.git(*parent, 'add', 'lib')
+        self.git(*parent, 'commit', '-qm', 'collected link')
+        self.assertEqual(L.worktree_changes(self.clone), ([], []))
+        self.assertIsNone(cleanup())
+        self.assertEqual(self.git(*args, 'rev-parse', 'HEAD').stdout.decode().strip(), extra)
+
+        # Deinitialization removes the gitfile but leaves a repository,
+        # potentially under a name unrelated to the checkout path.
+        (sub / '.git').unlink()
+        custom = metadata.parent / 'vendor/custom'
+        custom.parent.mkdir()
+        metadata.rename(custom)
+        self.assertIsNone(cleanup())
+        (custom / 'refs/heads/main').write_text(oid + '\n')
+        self.git(*parent, 'reset', '--hard', base)
+        why = []
+        self.assertIsNone(L.worktree_changes(self.clone, why))
+        self.assertIn('uncovered submodule branch history', why)
+        refs = custom / 'refs/heads/other'
+        self.assertEqual(refs.read_text().strip(), extra)
+        refs.write_text(oid + '\n')
+        self.assertEqual(cleanup(), ([], []))
+        private = ('--git-dir=' + str(custom), '--work-tree=' + str(sub))
+        self.git(*private, 'update-index', '--add', '--cacheinfo', '160000,' + extra + ',staged')
+        self.assertIsNone(cleanup())
+        self.git(*private, 'read-tree', 'HEAD')
+        self.assertEqual(cleanup(), ([], []))
+        nested = custom / 'modules/nested'
+        shutil.copytree(custom, self.root / 'copy')
+        nested.parent.mkdir()
+        (self.root / 'copy').rename(nested)
+        (nested / 'refs/heads/other').write_text(extra + '\n')
+        self.assertIsNone(L.worktree_changes(self.clone))
+        custom.rename(self.root / 'elsewhere')
+        custom.symlink_to(self.root / 'elsewhere')
+        self.assertIsNone(L.worktree_changes(self.clone))
+        custom.unlink()
+        self.assertEqual(L.worktree_changes(self.clone), ([], []))
+
     def test_case_collisions_use_both_ignore_views(self):
         nested = self.clone / 'src/odd\nname'
         nested.mkdir(parents=True)

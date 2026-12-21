@@ -169,6 +169,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Read-only cleanup and refs-only verification preserve linked or inconsistent report pairs, including on interrupted cleanup. Clean and close distinguish diagnostic publication failures from ref changes.
 - Cleanup recognizes a merged legacy patch series after repeat verification advances its base branch. It checks both apply markers and reproduces the series before excluding the original base.
 - The `local clean` help and manual explain verified source history, additional work at HEAD and the checks for paired report manifests.
+- Ordinary cleanup keeps populated submodules with local branch commits outside the checked-out gitlink history, even when the worktree is clean.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
@@ -237,6 +238,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lifecycle cleanup checks live and verified patches, completion of the private apply and merge of its exact tip even after a clone reset or loss of scratch. Manual close requires the accepted output.
 - Lifecycle verification cannot replace a missing generation under a private apply. Conflicting applied markers and uncovered retained mail keep the run.
 - Repeat verification and review can read an authenticated lifecycle apply while different retained patches still block ordinary cleanup.
+- Clone inspection checks retained `.git/modules` repositories after deinitialization, including custom names and nested repositories. Unknown or uncovered history keeps the clone.
+- Cleanup requires prepared gitlinks for populated and retained submodule history and checks retained indexes for staged changes.
 
 ## [0.3.23] - 2026-12-10
 

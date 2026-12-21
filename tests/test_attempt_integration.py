@@ -1965,6 +1965,17 @@ class Cleanup(Integration):
 
         self.prepare()
         clone = self.run / 'clone'
+        (self.run / 'out/manifest.json').write_text('{}')
+        self.secondary_commit(clone / path)
+        self.git('submodule', 'deinit', '--', path, repo=clone)
+        self.assertEqual(list((clone / path).iterdir()), [])
+        before = self.bytes_tree(clone)
+        self.assertIn('uncovered submodule branch history', self.cmd('local', 'clean', self.run, ok=False))
+        self.assertEqual(self.bytes_tree(clone), before)
+        self.cmd('local', 'clean', self.run, '--discard')
+
+        self.prepare()
+        clone = self.run / 'clone'
         # Move only the checkout HEAD, leaving its tree and the parent index intact.
         index = clone / '.git/index'
         before = index.read_bytes()

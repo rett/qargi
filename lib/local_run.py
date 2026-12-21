@@ -2485,6 +2485,8 @@ class InspectionBudget:
     def __init__(self):
         self.deadline = time.monotonic() + WORKTREE_TIMEOUT
         self.entries = INSPECTION_ENTRIES_MAX
+        self.inspected_modules = set()
+        self.empty_gitlinks = set()
         self.remaining = INSPECTION_BYTES_MAX
 
     def tick(self):
@@ -2952,11 +2954,14 @@ def inspect_index(gd, clone):
     return links
 
 
-def worktree_changes(clone, reasons=None):
+def worktree_changes(clone, reasons=None, *, cleanup=None):
     """None (it cannot be told), or (tracked, untracked): the paths of the clone with uncommitted changes to tracked files (staged or not, deleted
     included) and untracked files Git does not ignore. Only the private metadata
     copy and its minimal configuration reach Git; no member filter is defined."""
-    changes = inspect_clone(clone, inspect_worktree, reasons)
+    def inspect(*args):
+        return inspect_worktree(*args, cleanup=cleanup)
+
+    changes = inspect_clone(clone, inspect, reasons)
     if changes is None:
         return None
     return tuple([path.decode("utf-8", "replace") for path in group] for group in changes)
@@ -3051,7 +3056,70 @@ def case_sensitive_others(gd, clone):
     return visible
 
 
-def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0):
+def inspect_retained_modules(parent, gd, budget, depth=0):
+    """Inventory modules by descriptor, independent of checkout paths and names."""
+    try:
+        modules = os.open("modules", O_DIR, dir_fd=parent)
+    except FileNotFoundError:
+        return
+
+    def visit(fd, level):
+        if level > 64:
+            raise InspectionError("retained submodule depth limit exceeded")
+        with os.scandir(fd) as it:
+            for entry in it:
+                budget.tick()
+                child = os.open(entry.name, O_DIR, dir_fd=fd)
+                try:
+                    st = os.fstat(child)
+                    if (st.st_dev, st.st_ino) not in budget.inspected_modules:
+                        try:
+                            os.stat("HEAD", dir_fd=child, follow_symlinks=False)
+                        except FileNotFoundError:
+                            visit(child, level + 1)  # slash in a custom name
+                            continue
+                        with tempfile.TemporaryDirectory(dir=os.path.dirname(gd)) as private:
+                            inspection_copy(child, private, budget)
+                            head = inspection_git(private, private, ["rev-parse", "--verify", "HEAD^{commit}"]).strip()
+                            if head not in budget.empty_gitlinks:
+                                raise InspectionError("unmatched retained submodule history")
+                            inspect_module_branches(private, private)
+                            inspect_index(private, private)
+                            if inspection_git(private, private, ["diff-index", "--cached", "--name-only", "-z",
+                                                                 "--ignore-submodules=none", "HEAD", "--"]):
+                                raise InspectionError("staged changes in retained submodule")
+                    inspect_retained_modules(child, gd, budget, level + 1)
+                finally:
+                    os.close(child)
+    try:
+        visit(modules, depth)
+    finally:
+        os.close(modules)
+
+
+def inspect_module_branches(gd, wt):
+    # Only the gitlink authenticates history. Even origin refs here
+    # belong to the member's checkout.
+    if inspection_git(gd, wt, ["rev-list", "--count", "--branches", "--not", "HEAD"]).strip() != b"0":
+        raise InspectionError("uncovered submodule branch history")
+
+
+def prepared_links(gd, wt, base):
+    # A patch transfers a gitlink, never the corresponding object database.
+    # Bind the exact path at each level, descending only through proven commits.
+    if not base:
+        return {}
+    result = {}
+    for entry in inspection_git(gd, wt, ["ls-tree", "-rz", base]).split(b"\0"):
+        if entry:
+            header, name = entry.split(b"\t", 1)
+            mode, kind, oid = header.split()
+            if mode == b"160000" and kind == b"commit":
+                result[name] = oid
+    return result
+
+
+def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0, *, cleanup=None, base=None):
     links = inspect_index(gd, clone)
     # Parent status ignores even staged gitlink changes. Compare the index
     # alone to HEAD, including removed gitlinks, without visiting checkouts.
@@ -3059,6 +3127,14 @@ def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0):
                                         "--ignore-submodules=none", "HEAD", "--"])
     tracked = [path for path in cached.split(b"\0") if path]
     untracked = []
+    covered = links
+    if links and cleanup is not None:
+        if not depth:
+            try:
+                _, _, base, _ = cleanup.clean_history()
+            except A.Refuse as exc:
+                raise InspectionError("cannot authenticate prepared gitlinks") from exc
+        covered = prepared_links(gd, clone, base)
     for name, oid in links.items():
         parts = name.split(b"/")
         level = depth + len(parts)
@@ -3067,14 +3143,25 @@ def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0):
         with inspection_directory(cfd, parts, budget) as wt:
             with os.scandir(wt) as it:
                 if next(it, None) is None:
-                    continue  # uninitialized gitlink
+                    if covered.get(name) == oid:
+                        budget.empty_gitlinks.add(oid)
+                    continue  # retained repositories checked after all checkouts
             sub = os.path.join(clone, os.fsdecode(name))
             with module_metadata(wt, root_git, level, budget) as src, \
                     tempfile.TemporaryDirectory(prefix="inspect.", dir=os.path.dirname(gd)) as private:
                 sub_ignore_case = inspection_copy(src, private, budget)
                 if inspection_git(private, sub, ["rev-parse", "--verify", "HEAD"]).strip() != oid:
                     tracked.append(name)
-                changes, new = inspect_worktree(private, sub, wt, root_git, budget, sub_ignore_case, level)
+                elif covered.get(name) != oid:
+                    raise InspectionError("submodule history not covered by the prepared gitlink")
+                else:
+                    inspect_module_branches(private, sub)
+                st = os.fstat(src)
+                budget.inspected_modules.add((st.st_dev, st.st_ino))
+                changes, new = inspect_worktree(private, sub, wt, root_git, budget, sub_ignore_case, level,
+                                                 cleanup=cleanup, base=oid.decode("ascii"))
+                if stat.S_ISDIR(os.stat(".git", dir_fd=wt, follow_symlinks=False).st_mode):
+                    inspect_retained_modules(src, gd, budget, level)
                 tracked.extend(name + b"/" + path for path in changes)
                 untracked.extend(name + b"/" + path for path in new)
     status = inspection_git(gd, clone, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"])
@@ -3087,6 +3174,8 @@ def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0):
             untracked.append(ent[3:])
         else:
             tracked.append(ent[3:])
+    if not depth:
+        inspect_retained_modules(root_git, gd, budget)
     if ignore_case:
         untracked.extend(case_sensitive_others(gd, clone))
     return list(dict.fromkeys(tracked)), list(dict.fromkeys(untracked))

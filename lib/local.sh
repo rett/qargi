@@ -777,11 +777,12 @@ clean_worktree() {
 import sys
 sys.path.insert(0, sys.argv[1])
 from local_run import worktree_changes
+from attempts import Store
 why = []
-changes = worktree_changes(sys.argv[2], why)
+changes = worktree_changes(sys.argv[2], why, cleanup=Store(sys.argv[3], cleanup=True))
 if changes is None:
     sys.exit("inspection: " + "; ".join(why))
-print(len(changes[0]), len(changes[1]))' "$(dirname "$0")" "$live/clone" </dev/null) || ! [[ $counts =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+print(len(changes[0]), len(changes[1]))' "$(dirname "$0")" "$live/clone" "$RUN" </dev/null) || ! [[ $counts =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
     [ -n "$discard" ] || die "cannot inspect worktree in $live/clone: state is unknown, so the run and all its artifacts are kept$(discard_hint '--discard drops them on purpose')"
     audit_log "local:clean-discard" "$RUN: --discard requested, worktree state is unknown in $live/clone" || fail "could not record discard of $live, nothing was removed"
     echo "qargi: warning: worktree state is unknown; $live is dropped on purpose" >&2
