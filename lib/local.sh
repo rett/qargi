@@ -937,25 +937,6 @@ print(*counts)' "$(dirname "$0")" "$live/clone" "$RUN" </dev/null) && [[ $counts
   echo "qargi: warning: $detail; $live is dropped on purpose" >&2
 }
 
-# Check all roots together against the append/rewrite lock. The callback
-# receives just those canonical paths and never takes another lock. Run
-# verification, Git and registry updates stay outside this subshell.
-guard_removal() (
-  local owner=$1 remove=$2 lock=$DA_STATE/local-runs.jsonl.lock
-  shift 2
-  lock_open9 "$lock" && flock 9 && lock_ok 9 "$lock" || exit 1
-  python3 -I -c '
-import sys
-sys.path.insert(0, sys.argv[1])
-import attempts as A
-try:
-    fd = A.directory(sys.argv[2], private_leaf=False)
-    A.check_removal(fd, set(sys.argv[4:]), sys.argv[3] or None)
-except (A.Refuse, OSError, ValueError) as e:
-    sys.exit("qargi: " + str(e))' "$QARGI_TOOL/lib" "$DA_STATE" "$owner" "$@" || exit 1
-  "$remove" "$@"
-)
-
 remove_tree() { rm -rf --one-file-system -- "$1"; }
 
 legacy_remove_work() {

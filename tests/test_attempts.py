@@ -1178,6 +1178,120 @@ class Cleanup(_AttemptCase):
         self.assertTrue(self.run.is_dir())
         self.assertFalse(self.store.registry().get("cleaned"))
 
+    def legacy_clean(self, *args, state=None):
+        return subprocess.run([ROOT / "lib/local.sh", "clean", *args], cwd=self.root,
+                              env=dict(os.environ, QARGI_STATE=state or str(self.state)),
+                              capture_output=True, text=True, timeout=60)
+
+    def test_legacy_clean_normalizes_state_for_live_and_saved_roots(self):
+        _, row, _ = self.applied_checkout()
+        registry = self.state / "local-runs.jsonl"
+        saved = self.state / "runs" / self.store.id
+        for state, root in ((str(self.state) + "/", self.run), ("./state/", saved)):
+            with self.subTest(state=state):
+                if root == saved:
+                    self.run.rename(self.root / "gone")
+                foreign = dict(run=str(self.root / "qargi.Xyz789"), tmpdir=str(root / "nested"))
+                self.write(root / "nested/keep", b"keep")
+                self.write(registry, A.encode(row) + A.encode(foreign))
+                result = self.legacy_clean(self.run, "--discard", state=state)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("nested run hold", result.stderr)
+                self.assertEqual((root / "nested/keep").read_bytes(), b"keep")
+                self.assertEqual(registry.read_bytes(), A.encode(row) + A.encode(foreign))
+        self.write(registry, A.encode(row))
+        result = self.legacy_clean(self.run, "--discard", state="state")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(saved.exists())
+
+    def test_removal_roots_resolve_parent_but_never_a_replaced_leaf(self):
+        alias = self.root / "alias"
+        alias.symlink_to(self.run)
+        leaf = self.run / "saved"
+        leaf.symlink_to(leaf)
+        path = alias / "saved"
+        self.assertEqual(A.removal_roots([os.path.relpath(path) + "/"]), {str(path), str(leaf)})
+
+    def test_legacy_clean_accepts_trailing_slash_state(self):
+        self.applied_checkout()
+        result = self.legacy_clean(self.run, "--discard", state=str(self.state) + "/")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.run.exists())
+        self.assertFalse((self.state / "runs" / self.store.id).exists())
+
+    def retired_copy(self):
+        self.state.mkdir(mode=0o700)
+        saved = self.state / "runs" / self.store.id
+        aside = saved.with_name(".retired." + self.store.id + ".ABC123")
+        self.write(aside / "out/qargi.Xyz789/report.md", b"keep")
+        self.write(aside / "verified", b"refs")
+        row = {"run": str(self.run), "started": "2020-01-01T00:00:00Z", "class": "write"}
+        self.write(aside / "record.json", A.encode(row))
+        self.write(self.state / "local-runs.jsonl", A.encode(row))
+        return saved, aside
+
+    def test_legacy_recovery_protects_both_names_on_retry_and_stale_clean(self):
+        saved, aside = self.retired_copy()
+        self.run.rmdir()
+        registry = self.state / "local-runs.jsonl"
+        owner = registry.read_bytes()
+        before = A.product_tree(aside)
+        for root in (aside, saved):
+            child = str(root / "out/qargi.Xyz789")
+            for foreign in (dict(run=child), dict(run=str(self.root / "other"), tmpdir=child)):
+                rows = owner + A.encode(foreign)
+                self.write(registry, rows)
+                for args in ((self.run,), (self.run, "--discard"),
+                             ("--stale", "7", "--scratch", self.root, "--yes")):
+                    with self.subTest(root=root, foreign=foreign, args=args):
+                        result = self.legacy_clean(*args, state="./state/")
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn("nested run hold", result.stderr)
+                        self.assertFalse(saved.exists())
+                        self.assertEqual(A.product_tree(aside), before)
+                        self.assertEqual(registry.read_bytes(), rows)
+        self.write(registry, owner)
+        result = self.legacy_clean("--stale", "7", "--scratch", self.root, "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("never applied", result.stdout)
+        self.assertEqual(A.product_tree(saved), before)
+        self.assertFalse(aside.exists())
+
+    def test_live_discard_preserves_retired_copy_and_respects_busy_lock_first(self):
+        saved, aside = self.retired_copy()
+        before = A.product_tree(aside)
+        registry = self.state / "local-runs.jsonl"
+        rows = registry.read_bytes() + A.encode(dict(run=str(aside / "out/qargi.Xyz789")))
+        self.write(registry, rows)
+        with self.locked():
+            result = self.legacy_clean(self.run, "--discard")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("lock", result.stderr)
+            self.assertNotIn("nested run hold", result.stderr)
+        result = self.legacy_clean(self.run, "--discard")
+        self.assertIn("nested run hold", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.run.is_dir())
+        self.assertEqual(A.product_tree(aside), before)
+        self.assertFalse(saved.exists())
+        self.assertEqual(registry.read_bytes(), rows)
+
+    def test_legacy_recovery_holds_registry_lock_at_rename(self):
+        saved, aside = self.retired_copy()
+        before = A.product_tree(aside)
+        with self.locked():
+            result = self.shell("""
+                mv() {
+                    flock -n -E 42 "$DA_STATE/local-runs.jsonl.lock" true
+                    [ "$?" = 42 ] || return 1
+                    command mv "$@"
+                }
+                saved_recover "${1##*/}"
+            """, self.run, pass_fds=(7,))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(A.product_tree(saved), before)
+        self.assertFalse(aside.exists())
+
     def applied_checkout(self, *, lifecycle=False):
         repo = self.root / "repo"
         repo.mkdir()

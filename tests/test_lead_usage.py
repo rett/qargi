@@ -753,6 +753,51 @@ class Check(Base):
             self.assertIn("open runs: unknown", raw)
             self.assertNotRegex(result.stderr + raw, r"private-(path|error)|Traceback|qargi local (verify|clean|close)")
 
+    def test_cleaned_alias_cannot_replace_an_uninspectable_run(self):
+        self.git("branch", "feature/lc")
+        run = self.run_dir("qargi.Bad123", lifecycle=1)
+        row, = lead_usage.registry_snapshot(self.state)
+        alias = os.path.join(self.t, "alias")
+        os.symlink(run, alias)
+        self.registry(dict(row, run=alias, cleaned="1"))
+        self.assertIn("inspection failed", self.finish_refusal([run], "--dry-run"))
+        rc, raw, err = self.check("--json")
+        self.assertEqual((rc, err), (1, ""))
+        self.assertEqual(json.loads(raw)["open_runs"][0]["state"], "inspection failed")
+        self.registry(dict(row, cleaned="1"))
+        self.assertEqual(self.open_cli().returncode, 0)
+
+    def test_distinct_registered_names_for_one_directory_hold_each_other(self):
+        run = self.run_dir("outer")
+        row, = lead_usage.registry_snapshot(self.state)
+        alias = os.path.join(self.t, "alias")
+        os.symlink(run, alias)
+        self.registry(dict(row, run=alias, repo=self.t, closed="1"))
+        result = self.open_cli()
+        self.assertEqual((result.returncode, result.stderr), (1, ""))
+        self.assertIn("\tnested run hold\t", result.stdout)
+        rc, raw, err = self.check("--json")
+        self.assertEqual((rc, err), (1, ""))
+        self.assertEqual(json.loads(raw)["open_runs"][0]["state"], "nested run hold")
+
+    def test_ambiguous_json_refuses_both_readers_without_partial_advice(self):
+        self.run_dir("outer")
+        row, = lead_usage.registry_snapshot(self.state)
+        path = os.path.join(self.state, "local-runs.jsonl")
+        for fields in ('"run":"/private-name"', '"cleaned":"1","cleaned":""',
+                       '"tmpdir":42,"tmpdir":"/other"', '"answers":{"a":1,"a":2}',
+                       '"tmpdir":NaN', r'"tmpdir":"\ud800"', r'"url":"\ud800"'):
+            with self.subTest(fields=fields):
+                with open(path, "w") as f:
+                    f.write(json.dumps(row) + "\n{" + fields + "," + json.dumps(row)[1:] + "\n")
+                result = self.open_cli()
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                rc, raw, err = self.check("--json")
+                self.assertEqual((rc, err), (1, ""))
+                self.assertFalse(json.loads(raw)["safe"])
+                self.assertIn("open runs: unknown", raw)
+                self.assertNotRegex(result.stderr + raw, r"private-name|Traceback|qargi local (verify|clean)")
+
     def test_nested_invalid_apply_keeps_its_own_inspection_failure(self):
         os.chmod(self.state, 0o700)
         shared = os.path.join(self.t, "shared")
