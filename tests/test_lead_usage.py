@@ -635,6 +635,58 @@ class Check(Base):
         self.assertEqual(self.check()[0], 1)
         self.assertTrue(os.path.isdir(d))
 
+    def test_closing_requires_the_private_branch_at_this_runs_tip(self):
+        os.chmod(self.state, 0o700)
+        d = self.run_dir("qargi.Old123", ("applied", "agent/x forged"), slug="x")
+        self.git("checkout", "-q", "-b", "agent/custom")
+        self.git("commit", "-q", "--allow-empty", "-m", "applied")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "master")
+        self.git("branch", "agent/x")
+        os.mkdir(os.path.join(self.state, "apply"), 0o700)
+        path = os.path.join(self.state, "apply", "qargi.Old123.json")
+
+        def record(status, branch):
+            with open(path, "w") as f:
+                json.dump(dict(run=d, status=status, branch=branch, tip=tip), f)
+            os.chmod(path, 0o600)
+
+        def advice():
+            result = self.open_cli()
+            self.assertEqual((result.returncode, result.stderr), (1, ""))
+            fields = result.stdout.rstrip("\n").split("\t")
+            self.assertEqual(fields[:4], [d, "x", "build", "applied, not merged"])
+            self.assertEqual(len(fields), 5)
+            return fields[4]
+
+        self.assertNotIn("feature merge", advice())  # marker alone
+        for status in ("started", "built"):
+            record(status, "agent/custom")
+            result = advice()
+            self.assertIn("unfinished", result)
+            self.assertNotIn("feature merge", result)
+        record("done", "agent/custom")
+        self.assertEqual(advice(), "qargi feature merge lc agent/custom, then qargi local clean " + d)
+        with patch.dict(os.environ, QARGI_STATE=self.state):
+            run, = lead_usage.open_runs(self.state, self.repo, "")
+            with patch.object(lead_usage, "git", return_value=None):
+                result = lead_usage.closing(run)
+            self.assertIn(tip, result)
+            self.assertNotIn("feature merge", result)
+        os.remove(os.path.join(d, "applied"))
+        os.rmdir(d)
+        self.git("branch", "-f", "agent/custom", "master")
+        for branch in ("agent/custom", "agent/missing", "agent/x"):
+            record("done", branch)
+            result = advice()
+            self.assertIn(tip, result)
+            self.assertNotIn("feature merge", result)
+            self.assertNotIn("local clean", result)
+        with patch.dict(os.environ, QARGI_STATE=self.state):
+            check = lead_usage.check(argparse.Namespace(project="app"), self.conf, self.state)
+            self.assertIn(tip, check["reasons"][0])
+            self.assertNotIn("feature merge", check["reasons"][0])
+
     def test_every_open_run_names_the_command_that_closes_it(self):
         """open-runs (what feature finish lists) carries the exact closing command: a read-only run with its report closes with a plain clean, a run of
         work by the next step it waits for."""

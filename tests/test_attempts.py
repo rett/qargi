@@ -1864,6 +1864,8 @@ class Attempts(_ReportCase):
         def check(expected):
             opens = lead_usage.open_runs(str(self.state), str(repo), "")
             self.assertEqual([x[0] for x in opens], [] if expected == "yes" else [str(self.run)])
+            if opens:
+                self.assertEqual(opens[0].private_tip, old)
             result = subprocess.run([ROOT / "lib/local.sh", "list", "--json"], capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual([(x["applied"], x["merged"]) for x in json.loads(result.stdout)["runs"]],

@@ -32,7 +32,7 @@ guess only decides when to speak): that a compact is safe now, or why not; with 
 
 Environment: QARGI_LEAD (the session id, which names the transcript), QARGI_LEAD_NOW (epoch seconds; tests). Run through lib/lead.sh;
 python3 -I, standard library only."""
-import argparse, importlib.util, json, os, re, stat, subprocess, sys, time
+import argparse, importlib.util, json, os, re, shlex, stat, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 SESSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
@@ -362,8 +362,9 @@ def merged(repo, tip, state, branch=None, answers=None):
 
 
 class OpenRun(tuple):
-    """(run dir, slug, role, base, what), with the class of the run (cls) from the lead's registry record, or None for a record that has none."""
+    """(run dir, slug, role, base, what), with registry and private apply evidence for closing advice."""
     cls = None
+    apply_status = private_tip = private_branch = repo = None
 
 
 def open_runs(state, repo, url, records=None):
@@ -376,20 +377,27 @@ def open_runs(state, repo, url, records=None):
         d = r["run"]
         if r.get("cleaned") or r.get("closed"):
             continue                                      # cleaned, or closed (local close --applied-by-am: taken in by hand)
-        same = (r.get("repo") and rp and os.path.realpath(r["repo"]) == rp) or (r.get("url") and url and r["url"] == url)
+        local = r.get("repo") and rp and os.path.realpath(r["repo"]) == rp
+        same = local or (r.get("url") and url and r["url"] == url)
         if not same:
             continue
         base, slug, role = clean(str(r.get("base") or "")), clean(str(r.get("slug") or "")), clean(str(r.get("ability") or r.get("role") or ""))
 
-        def add(what):
+        def add(what, applied=None):
             run = OpenRun((d, slug, role, base, what))
             run.cls = r.get("class") if r.get("class") in ("write", "read-only") else None
+            if applied:
+                run.apply_status = applied["status"]
+                if run.apply_status in ("built", "done"):
+                    run.private_tip = applied["tip"]
+                    run.private_branch = applied["branch"]
+                    run.repo = rp if local else None
             res.append(run)
         try:
             store, applied = A.observe_apply(state, r)
             if applied:
                 if applied["status"] != "done" or not merged(repo, applied["tip"], state, answers=r.get("answers")):
-                    add("applied, not merged")
+                    add("applied, not merged", applied)
                 continue
             if "lifecycle" in r:
                 add("verified, not applied" if A.current_verified(store) else "prepared, not verified")
@@ -526,8 +534,7 @@ def has_report(d):
 
 
 def closing(run):
-    """The exact command that closes an open run (run: a tuple of open_runs): a read-only run with its report closes with a plain clean; a run
-    of work closes by its next step, applied by hand (local close), applied and merged (clean), or dropped."""
+    """Give a closing command only when the run's evidence supports it."""
     d, slug, role, base, what = run
     if getattr(run, "cls", None) not in ("write", "read-only"):
         return "the lead's registry has no valid class for %s; inspect the registry" % d
@@ -540,7 +547,15 @@ def closing(run):
         return "qargi local verify %s (then take its work in, or drop it with qargi local clean %s --discard)" % (d, d)
     if what == "verified, not applied":
         return "qargi local close %s --applied-by-am (when you applied its patches by hand with git am); else qargi review apply %s, qargi feature merge %s agent/%s, qargi local clean %s" % (d, d, name, slug, d)
-    return "qargi feature merge %s agent/%s, then qargi local clean %s" % (name, slug, d)
+    if run.apply_status in ("started", "built"):
+        return "preserve and inspect the unfinished private apply" + (" at " + run.private_tip if run.private_tip else "")
+    if not run.private_tip:
+        return "preserve the run and inspect the applied marker and ref journal"
+    branch = run.private_branch
+    if (run.repo and base.startswith("feature/") and branch.isprintable() and not branch.startswith("-")
+            and git(run.repo, "show-ref", '--verify', '--hash', "refs/heads/" + branch) == run.private_tip + "\n"):
+        return "qargi feature merge %s %s, then qargi local clean %s" % tuple(map(shlex.quote, (name, branch, d)))
+    return "preserve and inspect applied commit %s before merging" % run.private_tip
 
 
 def check(a, conf, state):
@@ -561,7 +576,7 @@ def check(a, conf, state):
         elif what == "verified, not applied":
             reasons.append("a local run is verified and not applied: %s (%s %s on %s); apply it (qargi review apply %s BRANCH) and merge it, or close it if you applied it by hand (qargi local close %s --applied-by-am), or clean it" % (d, role, slug, base, d, d))
         else:
-            reasons.append("a local run is applied and not merged: %s (%s %s on %s); merge it (qargi feature merge NAME BRANCH), then qargi local clean" % (d, role, slug, base))
+            reasons.append("a local run is applied and not merged: %s (%s %s on %s); %s" % (d, role, slug, base, closing(run)))
     for n in conflicts(state, project):
         reasons.append("a merge waits to be resolved or applied (%s under the conflicts directory): resolve it and run the same command with --resolved, or abandon it" % clean(n))
     for what, pid in busy(state, project):
