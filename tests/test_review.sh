@@ -40,6 +40,21 @@ out=$($DA review check "$T/good" 2>&1); rc=$?
 [ $rc = 0 ] && ok "a series of change-specific patches with messages passes" || { no "good series: $out"; }
 echo "$out" | grep -q "within" && no "a spread-out series was flagged as a batch" || ok "commits made over time are not flagged as a batch"
 
+# The very same mail cannot turn a registered review into a write run.
+mkdir -p "$T/product-state" "$T/product"
+cp -r "$T/good" "$T/product/out"
+echo write > "$T/product/class"
+jq -nc --arg run "$T/product" '{run:$run,class:"read-only"}' > "$T/product-state/local-runs.jsonl"
+out=$(QARGI_STATE=$T/product-state $DA review check "$T/product/out" --lead 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q '^FAIL .*read-only run.*patches' <<<"$out"; } \
+  && ok "a valid series cannot replace a registered review" || no "read-only series: rc=$rc $out"
+echo read-only > "$T/product/class"
+echo review > "$T/product/ability"
+jq -nc --arg run "$T/product" '{run:$run,class:"write"}' > "$T/product-state/local-runs.jsonl"
+out=$(QARGI_STATE=$T/product-state $DA review check "$T/product/out" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^0 fail,' <<<"$out"; } \
+  && ok "a registered writer takes precedence over both mutable mirrors" || no "writer series: rc=$rc $out"
+
 # SCOPE is a hard limit: the manifest's scope[], or the SCOPE of the run's task block (RUN/task.md) when it records one
 cp -r "$T/good" "$T/scok"; jq '.scope = ["internal/", "docs", "man/*.1"]' "$T/scok/manifest.json" > "$T/scok/m.json" && mv "$T/scok/m.json" "$T/scok/manifest.json"
 out=$($DA review check "$T/scok" 2>&1); [ $? = 0 ] && ok "a series inside the manifest's scope[] (a directory, a directory without a slash, a glob) passes" || no "scope ok: $out"

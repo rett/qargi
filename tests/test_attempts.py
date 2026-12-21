@@ -1548,6 +1548,43 @@ class _OutcomeCase(_AttemptCase):
 
 
 class Attempts(_ReportCase):
+    def test_read_only_patches_cannot_bypass_report_checks(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "read-only"})
+            live = self.external_report()
+            saved = Path(A.save_product(self.store, b"observed")) / "out"
+        for out in (live, saved):
+            self.write(out.parent / "class", b"write")
+            self.check_report(out)
+            self.write(out / "patches/0001-example.patch", b"not mail")
+            for status in ("DONE", "BLOCKED"):
+                self.write(out / "manifest.json", A.encode(dict(status=status, commits=[])))
+                for path, args in ((out.parent, ()), (out, ("--lead",))):
+                    with self.subTest(path=path, status=status, args=args):
+                        error = self.check_report(path, 1, *args)
+                        self.assertIn("read-only run", error)
+                        self.assertIn("patches", error)
+                        self.assertNotIn("no subject", error)
+
+    def test_invalid_inventory_cannot_fall_back_to_a_valid_report(self):
+        out = self.external_report()
+        self.write(self.run / "ability", b"review")
+        patches = out / "patches"
+        patches.mkdir()
+        self.check_report(out)
+        patch = patches / "0001-example.patch"
+        patch.touch()
+        self.assertIn("read-only run", self.check_report(out, 1))
+        patch.unlink()
+        hidden = patches / ".hidden.patch"
+        hidden.touch()
+        self.assertIn("hidden patch", self.check_report(out, 1, "--lead"))
+        hidden.unlink()
+        patches.rmdir()
+        patches.symlink_to(self.root)
+        self.assertIn("patches is a link", self.check_report(out, 1, "--lead"))
+
     def test_paths_are_standard_and_import_does_not_create_state(self):
         self.assertEqual(self.store.root, str(self.state))
         self.assertFalse(self.state.exists())

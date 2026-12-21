@@ -265,6 +265,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An interrupted `review apply` checks its saved series and run before recovery. Legacy retries preserve advanced branches, dirty worktrees and checkouts whose ownership cannot be established.
 - Interrupted legacy apply retries keep temporary checkouts with assume-unchanged or skip-worktree entries that could conceal edits.
 - Legacy apply retry checks for detached, missing and extra worktrees and refuses incomplete index inspection. Run cleanup keeps leftover apply checkouts for manual inspection.
+- `qargi review check` rejects patches in live and saved read-only output, including BLOCKED results checked with `--lead`. A patch series could previously bypass the report and its dispatch scan checks.
 
 ## [0.3.23] - 2026-12-10
 

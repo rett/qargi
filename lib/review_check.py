@@ -9,7 +9,7 @@ The DONE line that ends RUN/task.md is the check the lead set: a manifest whose 
 No review or judge overrides a failed check: a manifest whose status is not BLOCKED and whose done.exit_code is present and not exactly 0 or "0", or with a gates[] entry whose result is `fail`, fails (one reason line each; a BLOCKED manifest may report a red check, and one with no done.exit_code is read as before).
 A missing or skipped secret scan is a failed check: a secret-scan gate (named `secret-scan`, `secret scan` or `gitleaks`) that is not a pass of `qargi secret-scan`
 (result `pass`, exit_code 0 when given, a verdict_line that starts `secret-scan pass `) fails, `not run` included.
-A manifest of a write run (RUN/class is not read-only and RUN/ability is not review; a run with no class file is a write run) that returns patches or no
+A manifest of a write run (the registry class takes precedence over RUN/class and RUN/ability) that returns patches or no
 commits, under any status but BLOCKED, with no secret-scan gate at all fails as well: a missing secret scan is a failed check. A report-only run is not held to it.
 The gate is a claim: a series with patches of a prepared run (RUN/refs.before), under any status but BLOCKED, is applied on the run's base commit in a throw-away clone and scanned by this check
 itself (rescan_problems); a scan that fails or cannot run fails the check.
@@ -123,11 +123,10 @@ def check_scan(out, selected, man):
         F("report secret scan: %s" % clean_text(e))
 
 
-def missing_scan_problems(man, out):
-    """The reason (one line) a manifest of a write run (read_only_run is False: build, write or test, or a run with no class file) that reports a result of
-    its series, under any status but BLOCKED, has no secret-scan gate at all (secret_scan_gate): a missing secret scan is a failed check, never a pass or a
-    skip. A gate that is there is judged by red_problems."""
-    if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED" or read_only_run(out):
+def missing_scan_problems(man):
+    """Only write products reach this check. A non-BLOCKED manifest needs a
+    secret-scan gate. red_problems checks the result of any gate present."""
+    if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED":
         return []
     gates = man.get("gates")
     if isinstance(gates, list) and any(secret_scan_gate(g) for g in gates):
@@ -423,6 +422,14 @@ def patch_inventory(out):
     return found
 
 patches = patch_inventory(run)
+# Neither a partial inventory nor a patch series can stand in for a review
+# and its dispatch evidence. Decide the class once, before reading any mail.
+read_only = read_only_run(run)
+if patches and read_only:
+    F("a read-only run returns a report and cannot include patches in OUT/patches")
+if fails:
+    print("\n".join(fails))
+    sys.exit(1)
 if not patches:
     # a review run returns a report, not patches
     # the report is report.md, or PREFIXreport.md when the task block gave an OUT_PREFIX (a team run: review--report.md)
@@ -476,7 +483,7 @@ if not patches:
         m0 = reports.document(os.path.join(run, "manifest.json"))
     except Exception:
         m0 = None
-    if read_only_run(run):
+    if read_only:
         F("report has no Findings section" if selected else "read-only run has no report")
     elif m0 is not None and m0.get("commits") == [] and (allow_empty or m0.get("status") == "BLOCKED"):
         check_scan(run, selected, m0)
@@ -485,7 +492,7 @@ if not patches:
             F(dp[1])
         for why in red_problems(m0):
             F(why)
-        for why in missing_scan_problems(m0, run):
+        for why in missing_scan_problems(m0):
             F(why)
         uncommitted(run, m0.get("status"))
         if fails:
@@ -829,7 +836,7 @@ if scope:
 dp = done_problem(man, run) if man else None
 if dp:
     (F if dp[0] == "FAIL" else W)(dp[1])
-for why in red_problems(man) + (missing_scan_problems(man, run) if man else []) + rescan_problems(run, patches, man):
+for why in red_problems(man) + (missing_scan_problems(man) if man else []) + rescan_problems(run, patches, man):
     F(why)
 # review apply takes in only a series whose verified manifest says status DONE (that string): a BLOCKED run passes this check as the record of a failed task, and
 # its patches are never applied; a status that is no known one is a warning, as apply refuses that series too
