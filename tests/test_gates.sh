@@ -338,7 +338,13 @@ vec_refused() { # NAME WANT-TEXT CWD WORDS...: refused under the label of alpha,
 }
 LIBD=$PWD/lib
 gate_alone() { # WORDS...: the early gate of lib/help.py, run alone under the label of alpha, from the directory of the link: 0 when it lets the command line through
+  # A renewal here would already be in vec_refused's starting snapshot.
+  local before rc
+  before=$(runsnap)
   (cd "$T/cwd" && QARGI_ACTOR=$LBL python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import help; sys.exit(help.main(["actor-gate"] + sys.argv[2:]))' "$LIBD" "$@" >/dev/null 2>&1)
+  rc=$?
+  [ "$before" = "$(runsnap)" ] || no "early gate changed state under $LBL: $*"
+  return "$rc"
 }
 # 3. A registered run owns its out even inside another run, despite a competing manifest at its root.
 echo '{}' > "$RC/manifest.json"
@@ -360,6 +366,7 @@ review_renews_only() { # FEATURE OTHER RUN-OR-OUT NOW
 review_now=$(jq -s 'map(.renewed_at | fromdate) | max + 3600' "$T/s/features/app-"{alpha,beta}.json)
 review_renews_only alpha beta "$RC" "$review_now"
 refusal_now=$((review_now + 3600))
+leases_before=$(sha256sum "$T/s/features/app-"{alpha,beta}.json) || no "cannot snapshot both leases"
 QARGI_MARSHAL_NOW=$refusal_now gate_alone review check "$RB/out"; rc=$?
 [ "$rc" = 2 ] && ok "the early gate refuses beta's own OUT to alpha" || no "alpha gate on beta's OUT rc=$rc"
 QARGI_MARSHAL_NOW=$refusal_now vec_refused "review check on beta's own OUT" "on a run based on feature/beta" / review check "$RB/out"
@@ -374,6 +381,7 @@ echo '{}' > "$collected/manifest.json"
 QARGI_MARSHAL_NOW=$refusal_now gate_alone review check "$collected" && ok "the early gate admits the collected OUT by alpha's id" || no "early refusal of the collected OUT"
 QARGI_MARSHAL_NOW=$refusal_now vec_refused "review check rechecks the resolved parent" "on a run based on feature/beta" / review check "$collected"
 # At the same instant, an authorized review must visibly renew either lease.
+sha256sum --check --status <<<"$leases_before" && ok "both leases are unchanged before authorized reviews" || no "a lease changed before authorized reviews"
 review_renews_only alpha beta "$RC" "$refusal_now"
 review_renews_only beta alpha "$RB/out" "$refusal_now"
 # alpha's run gets the name of beta's, in the other scratch directory: the registry names it so, and the gate reads the physical path of a word with a link before a ".."
