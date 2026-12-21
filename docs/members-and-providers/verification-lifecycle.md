@@ -24,6 +24,8 @@ Report discovery in `review check`, cleanup and lead advice requires one regular
 
 Ordinary read-only cleanup requires the live report even when a manifest or a verified copy remains. A paired manifest is optional. When present, it must be a regular file with a single name, contain a JSON object with status DONE or BLOCKED and agree with any explicit report status. These checks also apply on resume at the owned RUN or tombstone. After RUN staging, cleanup can finish if recursive deletion has already removed OUT entirely. Preserve wanted reports before authorizing an individual `--discard`. Clean logs the request before dropping read-only output.
 
+Ordinary cleanup checks every surviving read-only output for patches and bundles, including interrupted saves and retained attempts. A missing or empty `patches/` directory is fine. A link, an unreadable directory or unexpected contents stop cleanup. These checks cover live and saved legacy output too. A retry checks the remaining copies even after RUN or part of a saved copy has been removed. Resuming a discard without `--discard` also checks the remaining output.
+
 Refs-only observations check the registered read-only product before replacing any ref diagnostics, even when the comparison fails. With an unknown registry class, the comparison stays private and leaves the run untouched. Ordinary cleanup still requires a valid class. If the comparison passes but publication fails, ordinary cleanup keeps the run and `local close` leaves it open.
 
 Verification and review refuse a symlink at OUT for both live and saved runs. For a prepared run, `review check RUN` requires RUN/out even when RUN itself holds a manifest, report or patches. Given RUN/out, it never searches RUN/out/out for a replacement product.

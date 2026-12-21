@@ -801,6 +801,14 @@ run_generations() {
   fi
   return 0
 }
+clean_lc() {
+  # Preserve the existing refusal and exit status for a read-only patch
+  # found by the locked inspection, even after RUN itself has gone.
+  lc "$@" || {
+    [ "$?" != 4 ] || refuse clean-report-patches run="$(refusal_text "$RUN")"
+    return 3
+  }
+}
 clean_report() {
   local out=$1
   if [ -n "$DISCARD" ] && [ -z "${QARGI_SNAP_CACHE:-}" ]; then
@@ -967,7 +975,7 @@ apply_tmp_rm() {
 # Keep the apply record until all owned products are gone and the intent
 # until bookkeeping is complete. Either interruption can then be retried.
 finish_cleanup() {
-  lc clean-remove "$1" >/dev/null || exit 3
+  clean_lc clean-remove "$1" >/dev/null || exit $?
   apply_state_drop "$1"
   lc clean-forget "$1" >/dev/null || exit 3
 }
@@ -2740,7 +2748,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         fi
         reg_load
         if [ -z "$DISCARD" ]; then
-          APPLIED_AUTH=$(lc clean-product "$RUN") || exit 3
+          APPLIED_AUTH=$(clean_lc clean-product "$RUN") || exit $?
           check_apply_merge "$APPLIED_AUTH" resume
         fi
         [ -z "$RREPORT" ] || clean_report "$RREPORT"
@@ -2764,7 +2772,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
           keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
         fi
         lc clean-stage "$RUN" >/dev/null || exit 3
-        lc clean-work "$RUN" >/dev/null || exit 3
+        clean_lc clean-work "$RUN" >/dev/null || exit $?
         scrub_ok_drop "$RUN"
         reg_edit "$RUN" cleaned exact || die "could not commit cleanup in the registry"
         finish_cleanup "$RUN"
@@ -2776,7 +2784,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       # Ref observation writes display files into RUN; authorize ownership and
       # retained evidence first, then recheck when committing cleanup intent.
       clean_check=clean-check; [ -z "$DISCARD" ] || clean_check=clean-check-discard
-      lc "$clean_check" "$RUN" >/dev/null || exit 3
+      clean_lc "$clean_check" "$RUN" >/dev/null || exit $?
     fi
     reg_load
     reg_has "$RUN" || { echo "qargi: $RUN is not in the lead's registry; nothing was done" >&2; exit 3; }
@@ -2789,6 +2797,9 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     RCLASS=''
     if [ -z "$DISCARD" ]; then
       RCLASS=$(run_class "$RUN") || exit 3
+      if [ "$LC_SCHEMA" != true ] && [ "$RCLASS" = read-only ]; then
+        clean_lc clean-legacy-report "$RUN" >/dev/null || exit $?
+      fi
     elif reg_is "$RUN" '.class == "read-only"'; then
       RCLASS=read-only
     fi
@@ -2831,7 +2842,8 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
       if [ "$LC_SCHEMA" = true ]; then
         clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
-        lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
+        clean_lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null || exit $?
+        lc clean-stage "$RUN" >/dev/null || exit 3
       else
         # the saved copy keeps the modes of OUT (a read-only directory or file): made writable first, and a copy not all removed stops the clean before its record goes
         [ -z "$sv" ] || saved_stray_rm "$sv" || fail "could not remove the saved copy $sv of $RUN completely; its record is kept: fix the mount or permission and rerun clean"
@@ -2912,9 +2924,10 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
     if [ "$LC_SCHEMA" = true ]; then
       clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
-      lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
+      clean_lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null || exit $?
+      lc clean-stage "$RUN" >/dev/null || exit 3
     fi
-    if [ "$LC_SCHEMA" = true ]; then lc clean-work "$RUN" >/dev/null || exit 3
+    if [ "$LC_SCHEMA" = true ]; then clean_lc clean-work "$RUN" >/dev/null || exit $?
     else
       rt=$(legacy_run_tmp "$RUN") || fail "could not tell the temporary directory of $RUN: nothing was removed"
       { [ -z "$rt" ] || rm -rf --one-file-system -- "$rt"; } && rm -rf --one-file-system -- "$RUN" || die "could not remove $RUN or its temporary directory completely; not recorded as cleaned: fix the mount or permission and rerun clean"

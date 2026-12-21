@@ -196,6 +196,10 @@ class Legacy(Refuse):
     """Registry explicitly has no lifecycle marker; no automatic adoption."""
 
 
+class ReadOnlyPatches(Refuse):
+    """Signal clean-report-patches to local clean (internal exit 4)."""
+
+
 class TmpReplaced(Refuse):
     """The TMP at initialization is not the directory make_tmp made for the run (the CLI exits 3)."""
 
@@ -1278,9 +1282,8 @@ class Store:
                 tomb = self._work_tomb(item, record['prepared']['identity'])
                 need(not os.path.lexists(tomb), 'unowned work cleanup tombstone')
                 item['phase'] = 'source' if os.path.lexists(item['path']) else 'removed'
-        if not discard and self.authority().get("class") == "write":
-            from local_run import lifecycle_product
-            lifecycle_product(self, self._cleanup_run(None), product=product)
+        if not discard:
+            self.clean_product(None, product=product)
         return record, work
 
     def legacy_check(self):
@@ -1508,6 +1511,30 @@ class Store:
         if pending and pending.get("discard") is not False and not product:
             saved = None
         return row, refs, record["prepared"]["base_sha"], saved
+
+    def clean_product(self, pending, *, product=None):
+        """Check the registered product before and during ordinary removal."""
+        cls = self.authority().get("class")
+        if cls == "write" or (pending and "product" in pending):
+            from local_run import lifecycle_product
+            return lifecycle_product(self, self._cleanup_run(pending), product=product)
+        if cls == "read-only":
+            self.check_report_mail(pending)
+
+    def check_report_mail(self, pending):
+        """Inspect every surviving OUT, including copies without a surviving report."""
+        from local_run import out_has_patches, patch_series
+        for label, out in self.output_generations(pending, self._cleanup_run(pending)):
+            try:
+                os.close(directory(out, private_leaf=False))
+                unexpected = out_has_patches(out, strict=True)
+                if not unexpected:
+                    series = patch_series(os.path.dirname(out), strict=True)
+                    unexpected = bool(series and series[0])
+            except (Refuse, OSError, ValueError) as e:
+                raise Refuse("cannot inspect read-only patches in " + label + "; preserve the run") from e
+            if unexpected:
+                raise ReadOnlyPatches("unexpected read-only patches in " + label + "; preserve the run")
 
     def clean_outputs(self):
         """Read-only: what local clean needs to keep the side files of what cleanup deletes and is still to delete.
@@ -1895,9 +1922,8 @@ class Store:
             if os.path.lexists(tomb):
                 need(expected is not None and self._dir_identity(tomb) == expected,
                      'cleanup tombstone ownership mismatch')
-        if "product" in row or (row.get("discard") is False and self.authority().get("class") == "write"):
-            from local_run import lifecycle_product
-            lifecycle_product(self, self._cleanup_run(row))
+        if "product" in row or row.get("discard") is False:
+            self.clean_product(row)
         with contextlib.ExitStack() as stack:
             parents, tombs, present = {}, {}, {}
             run = row['work']['run']
@@ -2318,20 +2344,22 @@ def main(argv=None):
             store.require_lock()
             need(current_verified(store), "re-verification required: no current verified saved generation")
             result = True
+        elif cmd == "clean-legacy-report":
+            store.legacy_check()
+            row = store.registry()
+            need(row and "lifecycle" not in row and row.get("class") == "read-only", "not a registered read-only run")
+            result = store.check_report_mail(None)
         elif cmd == "clean-product":
-            from local_run import lifecycle_product
             pending = store.clean_pending()
             row = store.authority()
             need(pending is not None, "no recorded cleanup intent")
-            if row.get("class") == "read-only" and "product" not in pending:
-                result = None
-            else:
-                result = lifecycle_product(store, store._cleanup_run(pending))
-                if result:
-                    # A replacement symlink at RUN cannot select a different
-                    # registry row for the merge check.
-                    result = dict(branch=result["branch"], tip=result["tip"],
-                                  repo=row.get("repo"), answers=row.get("answers"))
+            need(row.get("class") in ("write", "read-only"), "invalid cleanup run class")
+            result = store.clean_product(pending)
+            if result:
+                # A replacement symlink at RUN cannot select a different
+                # registry row for the merge check.
+                result = dict(branch=result["branch"], tip=result["tip"],
+                              repo=row.get("repo"), answers=row.get("answers"))
         elif cmd in ("product-matches", "verify-product"):
             product_matches(store)
             if cmd == "verify-product" and os.path.lexists(store.run):
@@ -2390,6 +2418,9 @@ def main(argv=None):
                 result = save_product(store, **args) if cmd == "save-product" else getattr(store, cmd.replace("-", "_"))(**args)
         print(json.dumps(result, sort_keys=True))
         return 0
+    except ReadOnlyPatches as e:
+        print("qargi: lifecycle: %s" % e, file=sys.stderr)
+        return 4
     except TmpReplaced as e:
         print("qargi: lifecycle: %s" % str(e)[:1000], file=sys.stderr)
         return 3

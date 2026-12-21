@@ -3830,6 +3830,132 @@ class CleanupOutputs(_OutcomeCase):
             self.assertEqual(self.store.clean_pending(), row)
             self.finish_clean()
 
+    def test_read_only_cleanup_checks_mail_before_intent_and_through_deletion(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "read-only"})
+            self.write(self.run / "class", b"write")
+            saved = self.saved(1)
+            retained = Path(self.store.path) / "a1.saved.1"
+            staged = Path(self.store.stage_product())
+            for root in (self.run, saved, retained, staged):
+                self.write(root / "out/report.md", b"DONE\n# Findings\nNone\n")
+            self.store.verified(b"verified")
+
+            def unexpected(root, check):
+                patches = root / "out/patches"
+                patches.mkdir()
+                for name in ("late.patch", "unexpected"):
+                    mail = patches / name
+                    mail.write_bytes(b"late")
+                    with self.subTest(root=root, name=name), self.assertRaises((A.Refuse, ValueError)):
+                        check()
+                    self.assertEqual(mail.read_bytes(), b"late")
+                    mail.unlink()
+                mail = patches / "linked.patch"
+                mail.symlink_to("../report.md")
+                with self.assertRaises((A.Refuse, OSError)):
+                    check()
+                mail.unlink()
+                patches.rmdir()
+                patches.symlink_to(self.root)
+                with self.assertRaises((A.Refuse, OSError)):
+                    check()
+                patches.unlink()
+                patches.write_bytes(b"not a directory")
+                with self.assertRaises((A.Refuse, OSError)):
+                    check()
+                patches.unlink()
+
+            for root in (self.run, saved, retained, staged):
+                unexpected(root, self.store.clean_check)
+            for name in ("run.bundle", "extra.patch", "notes/extra.patch"):
+                extra = saved / "out" / name
+                self.write(extra, b"unexpected")
+                with self.assertRaisesRegex(A.Refuse, "read-only patches in saved"):
+                    self.store.clean_begin()
+                extra.unlink()
+            self.assertIsNone(self.store.clean_pending())
+            (saved / "out/patches").mkdir()
+            self.store.clean_begin()
+            self.store.clean_stage()
+            saved = saved.with_name(".clean." + saved.name)
+            retained = Path(self.store.path + ".clean") / retained.name
+            unexpected(self.run, self.store.clean_work)
+            self.store.clean_work()
+            self.assertFalse(self.run.exists())
+            pending = self.store.clean_pending()
+            for root in (saved, retained):
+                mail = root / "out/patches/late.patch"
+                self.write(mail, b"late")
+                rc, err = self.cli_clean("clean-product", str(self.run))
+                self.assertNotEqual(rc, 0, err)
+                self.assertIn("read-only", err)
+                self.assertEqual(self.store.clean_pending(), pending)
+                mail.unlink()
+            self.register(**{"class": "read-only", "cleaned": "now"})
+            pending["phase"] = "deleting"
+            self.store._clean_commit(pending)
+            (saved / "attempt").unlink()
+            (saved / "out/patches").rmdir()
+            unexpected(saved, self.store.clean_finish)
+            shutil.rmtree(saved)
+            (retained / "out/patches").rmdir()
+            unexpected(retained, self.store.clean_finish)
+            self.assertEqual(self.store.clean_pending(), pending)
+            self.store.clean_finish()
+            self.assertIsNone(self.store.clean_pending())
+
+    def test_read_only_discard_still_needs_explicit_discard_on_resume(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "read-only"})
+            self.write(self.run / "out/patches/one.patch", b"one")
+            self.store.clean_begin(discard=True)
+            pending = self.store.clean_pending()
+            earlier = pending.copy()
+            del earlier["discard"], earlier["kept"]
+            for intent in (earlier, pending):
+                self.store._clean_commit(intent)
+                rc, err = self.cli_clean("clean-product", str(self.run))
+                self.assertNotEqual(rc, 0, err)
+                self.assertIn("read-only", err)
+            self.store.clean_stage()
+            self.store.clean_work()
+            self.assertFalse(self.run.exists())
+
+    def test_legacy_read_only_cleanup_checks_live_and_saved_mail(self):
+        with self.locked():
+            registry = self.state / "local-runs.jsonl"
+            self.write(registry, A.encode({"run": str(self.run), "class": "read-only"}))
+            saved = self.state / "runs" / self.run.name
+
+            def assert_patch_refusal():
+                result = self.shell("""
+                    source <(sed -n '/^clean_lc() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                    RUN=$1
+                    clean_lc clean-legacy-report "$RUN"
+                """, self.run, pass_fds=(7,))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("[clean-report-patches]", result.stderr)
+
+            for root in (self.run, saved):
+                self.write(root / "out/report.md", b"DONE\n# Findings\nNone\n")
+                mail = root / "out/patches/one.patch"
+                self.write(mail, b"one")
+                assert_patch_refusal()
+                self.assertEqual(mail.read_bytes(), b"one")
+                mail.unlink()
+                link = mail.with_name("linked.patch")
+                link.symlink_to("../report.md")
+                assert_patch_refusal()
+                self.assertEqual(os.readlink(link), "../report.md")
+                link.unlink()
+                rc, err = self.cli_clean("clean-legacy-report", str(self.run))
+                self.assertEqual(rc, 0, err)
+                if root == self.run:
+                    self.run.rename(self.root / "aside")
+
     def test_pending_review_checks_owned_out_until_recursive_deletion(self):
         with self.locked():
             self.prepare()

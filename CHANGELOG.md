@@ -185,6 +185,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Local list and feature finish follow each run’s private applied commit and its recorded rewrites, even after branch reuse or loss of the scratch directory.
 - Resuming ordinary local cleanup rechecks the applied commit and preserves new or changed patches in saved and retained output, even after scratch loss or partial deletion.
 - An interrupted manual close cleanup without a patch inventory now keeps surviving patches even when all copies match.
+- Ordinary cleanup preserves unexpected read-only patches in every surviving output, including saved and retained copies after RUN removal.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

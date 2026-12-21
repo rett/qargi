@@ -2439,13 +2439,15 @@ def report_lines(rec, out):
     return lines
 
 
-def out_has_patches(out):
+def out_has_patches(out, *, strict=False):
     """Does OUT hold a patch or a bundle (*.patch or run.bundle in OUT or a directory directly in it, as local verify looks)? No link is followed."""
     def names(d):
         try:
             with os.scandir(d) as it:
                 return [(e.name, e.path, e.is_dir(follow_symlinks=False)) for e in it]
         except OSError:
+            if strict:
+                raise
             return []
     for name, path, isdir in names(out):
         if name.endswith(".patch") or name == "run.bundle":
