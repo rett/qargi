@@ -84,6 +84,7 @@ class View:
     checkouts: frozenset = frozenset()
     repo: str | None = None
     private_files: set = field(default_factory=set)
+    per_call_row: dict | None = None
 
     def hold_directories(self, stack, *, refresh_source=None):
         """Hand off from prepare's shared flock to live directory locks."""
@@ -479,6 +480,8 @@ def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, execu
     if repo and not paths_doc.is_abs_normal(repo):
         raise Refused("invalid registered repository")
     box = _base(roots, modes, checkouts, repo)
+    if shape == "per_call" and "lifecycle" in run_record:
+        box.per_call_row = dict(run_record)
     box.env = _environment(roots, member, env_pass, home)
     box.clone = box.env["CLONE"]
     box.data[POLICY["registry"].format(**roots)] = json.dumps(run_record, separators=(",", ":")) + "\n"
@@ -630,6 +633,15 @@ os.execv(args[0], args)
 '''
 
 
+def check_prepared_run(row):
+    """Per-call launches have private TMP evidence but no command lifecycle lock."""
+    store = local_run.A.Store(row["run"])
+    if local_run.launch_tmp(store, row["run"]) != row["tmpdir"]:
+        raise ValueError("TMP does not match the registry")
+    if store.authority(active=True) != row:
+        raise ValueError("run registry changed during launch")
+
+
 def _launch(box, command, stdout, stderr, timeout=None):
     exp = _expect(box)
     spec = dict(expect=exp, cwd=box.clone, env=box.env, argv=command, data=list(box.data.values()))
@@ -639,6 +651,11 @@ def _launch(box, command, stdout, stderr, timeout=None):
 
     with ExitStack() as stack:
         box.hold_directories(stack)
+        if box.per_call_row is not None:
+            try:
+                check_prepared_run(box.per_call_row)
+            except (local_run.Stop, local_run.A.Refuse, OSError, ValueError):
+                raise Refused("cannot verify prepared run registration and TMP ownership") from None
         lines, rc, err, error = gate.launch(start, spec, stdout, stderr, timeout=timeout)
     contained, why, done, problem = gate.parse(lines)
     if error or not contained or problem or rc != 0:

@@ -2998,6 +2998,12 @@ def launch_problem(plan):
     return ""
 
 
+def check_launch_files(plan):
+    why = launch_problem(plan)
+    if why:
+        sandbox_off(why)
+
+
 def process_view(plan, row):
     """Use only the resolved program, and the script the owner pinned with it: each is bound alone, read-only, when it lies in a place the
     sandbox hides, never its directory (the executable option of view() would expose the entire directory). A launcher the ladder followed and
@@ -3026,9 +3032,7 @@ def process_view(plan, row):
     exe = plan["exe"]
     files = (plan.get("launch") or {}).get("files") or [exe]
     box.check_logins([exe, *files])
-    why = launch_problem(plan)
-    if why:
-        sandbox_off(why)
+    check_launch_files(plan)
     try:
         native = RX.is_native(exe, RX.native_magic())
     except OSError:
@@ -3088,6 +3092,7 @@ def check_writer_launch(plan):
         if (current["class"] not in P.SANDBOX_EXCEPTION_CLASSES
                 or not P.sandbox_acceptance(plan["project"], plan["runtime"])):
             sandbox_off("the sandbox exception is no longer authorized")
+        check_launch_files(plan)
     except (A.Refuse, *sandbox.ERRORS):
         sandbox_off("cannot validate member reservations at launch")
 
@@ -3155,6 +3160,7 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
             box.binds[os.path.dirname(final["path"])] = "rw"
         box.hold_directories(plan["bind_locks"], refresh_source=source)
         check_launch_tmp(plan, row)
+        check_launch_files(plan)
         box.clone = cwd
         expect = sandbox._expect(box)
         spec = dict(expect=expect, cwd=cwd, env=box.env, argv=argv)

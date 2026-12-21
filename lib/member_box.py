@@ -40,11 +40,7 @@ def open_run(run):
     if "lifecycle" in row:
         # For prepared runs verify the directory's identity and generation
         # against private state as local run does, even if the name still fits.
-        store = attempts.Store(run)
-        if local_run.launch_tmp(store, run) != tmp:
-            raise ValueError("TMP does not match the registry")
-        if store.authority(active=True) != row:
-            raise ValueError("run registry changed during launch")
+        member_sandbox.check_prepared_run(row)
     return row
 
 

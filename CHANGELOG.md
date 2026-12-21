@@ -186,6 +186,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Command members recheck prepared TMP ownership before version queries and startup. Writers accepted without a sandbox must still have permission and safe reservations after waiting and before refresh or dispatch.
 - Strong command launches stop before refresh or dispatch when the runtime declares a mask covering the installed qargi library directory or its resolved endpoint.
 - The model and provider guides qualify `runtime-profile-model` by project configuration and explain when local selection, list and review output includes sandbox, runtime and requested model details.
+- Command launches recheck the resolved program and pinned script after waiting for allocations, including before version queries and sign-in refreshes.
+- Per-call launches recheck the prepared TMP and open registration after waiting for allocations, before starting the sandbox helper.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

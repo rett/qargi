@@ -36,6 +36,22 @@ def put(path, text):
     return path
 
 
+def allocation_locks(root):
+    # A running member can hold a lock on an ancestor of this fixture.
+    # Keep real lock checks on the root and everything beneath it.
+    ancestors = {(st.st_dev, st.st_ino) for st in map(Path.stat, root.parents)}
+    directory_lock = M._directory_lock
+
+    def fixture_lock(fd, command, kind):
+        if command == fcntl.F_OFD_GETLK:
+            st = os.fstat(fd)
+            if (st.st_dev, st.st_ino) in ancestors:
+                return fcntl.F_UNLCK
+        return directory_lock(fd, command, kind)
+
+    return mock.patch.object(M, "_directory_lock", fixture_lock)
+
+
 class Scratch(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -92,6 +108,9 @@ class Scratch(unittest.TestCase):
         (second_home / ".codex").symlink_to(external / "second")
         return [put(p / "marker", "fixture") for p in (xdg / "anthropic", external / "first", external / "second")]
 
+    def isolate_allocation_locks(self):
+        self.enterContext(allocation_locks(self.root))
+
 
 class Policy(Scratch):
     def setUp(self):
@@ -99,19 +118,7 @@ class Policy(Scratch):
         self.passwd = self.root / "account"
         self.passwd.mkdir()
         self.enterContext(mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.passwd))))
-        # A running member can hold a lock on an ancestor of this fixture.
-        # Keep real lock checks on the root and everything beneath it.
-        ancestors = {(st.st_dev, st.st_ino) for st in map(Path.stat, self.root.parents)}
-        directory_lock = M._directory_lock
-
-        def fixture_lock(fd, command, kind):
-            if command == fcntl.F_OFD_GETLK:
-                st = os.fstat(fd)
-                if (st.st_dev, st.st_ino) in ancestors:
-                    return fcntl.F_UNLCK
-            return directory_lock(fd, command, kind)
-
-        self.enterContext(mock.patch.object(M, "_directory_lock", fixture_lock))
+        self.isolate_allocation_locks()
 
     def test_shipped_privacy_does_not_consult_the_pack_library(self):
         import guard
@@ -317,7 +324,8 @@ class Policy(Scratch):
         work.mkdir(parents=True)
         home = dict(copies=[("auth", source)], expires={}, refresh_tried=set(),
                     private={"auth": {"expiry": {}, "refresh": {}}})
-        plan = dict(home=home, timeout_s=60, env={"TMPDIR": str(self.tmp)})
+        plan = dict(home=home, timeout_s=60, env={"TMPDIR": str(self.tmp)},
+                    exe=str(put(self.tools / "client", "\x7fELF")))
 
         def refresh(*args):
             _, reader = runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None,
@@ -1001,6 +1009,108 @@ class Policy(Scratch):
         self.start.assert_not_called()
         self.version.assert_not_called()
 
+    def test_pinned_files_after_each_allocation_wait(self):
+        self.launch_fixture()
+        runner = M.local_run
+        script = put(self.tools / "script", "inert")
+        files = [self.client, script]
+        source = put(self.home / ".codex-members/marker", "fixture")
+        work = self.tmp / "refresh/work"
+        work.mkdir(parents=True)
+        hold = M.View.hold_directories
+        self.start.return_value.communicate.return_value = (b"fixture", None)
+        self.enterContext(mock.patch.object(runner, "runtime_exit", return_value=0))
+
+        def start():
+            if action == "version":
+                self.assertEqual(runner.client_record(plan)["version"], "fixture")
+            else:
+                refresh = (str(work), {}, str(source)) if action == "refresh" else None
+                _, reader = runner.start_runtime(plan, runner.launch_argv(plan, []), stdin=None,
+                                                 stdout=None, stderr=None, refresh=refresh)
+                if reader is not None:
+                    os.close(reader)
+
+        def replace(box, *args, **kwargs):
+            hold(box, *args, **kwargs)
+            target.rename(self.tools / "original")
+            put(self.tools / "replacement", "changed").replace(target)
+
+        for modes, strong in ((None, False), (PROCESS, False), (PROCESS, True)):
+            plan = self.launch_plan(modes, strong)
+            plan["prefix"] = [str(script)]
+            plan["launch"] = dict(source="answer", prefix=plan["prefix"], chain=[], passed=[], notes=[],
+                                  files=list(map(str, files)), ident={str(p): runner.file_ident(p.stat()) for p in files})
+            for action in ("version", "dispatch", "refresh"):
+                for target in files:
+                    with (self.subTest(modes=modes, strong=strong, action=action, target=target),
+                          mock.patch.object(M.View, "hold_directories", replace),
+                          self.assertRaisesRegex(runner.Stop, "member-sandbox-off.*runtime program changed")):
+                        start()
+                    self.start.assert_not_called()
+                    self.version.assert_not_called()
+                    (self.tools / "original").replace(target)
+                start()
+                client = self.version if action == "version" and not strong else self.start
+                client.assert_called_once()
+                client.reset_mock()
+
+    def test_standalone_refresh_needs_no_member_allocation(self):
+        runner = M.local_run
+        plan = dict(box_row=None, exe=str(put(self.tools / "client", "inert")))
+        with mock.patch.object(subprocess, "Popen") as start:
+            runner.start_runtime(plan, [plan["exe"]], stdin=None, stdout=None, stderr=None,
+                                 refresh=(str(self.tmp), {}, None))
+            start.assert_called_once()
+
+    def test_prepared_per_call_after_allocation_wait(self):
+        import member_box
+
+        self.prepared_tmp()
+        fcntl.flock(7, fcntl.LOCK_UN)  # Per-call dispatch holds no command lifecycle lock.
+        del self.row["command_request"]
+        self.row["in_session_runtime"] = "fixture"
+        put(self.registry, json.dumps(self.row))
+        token = self.tmp / M.local_run.A.TMP_TOKEN
+        saved = token.read_text()
+        report = ['{"phase":"contained"}', '{"phase":"done","exit":23,"left":false}']
+        launch = self.enterContext(mock.patch.object(M.gate, "launch", return_value=(report, 0, "", None)))
+        hold = M.View.hold_directories
+
+        def wait(box, stack):
+            hold(box, stack)
+            if change == "replace":
+                self.tmp.rename(self.root / "old")
+                self.tmp.mkdir(mode=0o700)
+                put(token, saved).chmod(0o600)
+            elif change == "token":
+                token.unlink()
+            elif change == "close":
+                put(self.registry, json.dumps(self.row | {"closed": "2026-01-01T00:00:00Z"}))
+            elif change == "runtime":
+                put(self.registry, json.dumps(self.row | {"in_session_runtime": "other"}))
+
+        for change in ("replace", "token", "close", "runtime", None):
+            row = member_box.open_run(str(self.run_dir))
+            with (self.subTest(change=change), mock.patch.object(M.View, "hold_directories", wait),
+                  contextlib.redirect_stderr(io.StringIO()) as err):
+                status = M.run(row, "inert")
+                if change:
+                    self.assertEqual(status, 125)
+                    self.assertIn("prepared run", err.getvalue())
+                    self.assertNotIn(str(self.root), err.getvalue())
+                    launch.assert_not_called()
+                else:
+                    self.assertEqual(status, 23, err.getvalue())
+                    launch.assert_called_once()
+            if change == "replace":
+                token.unlink()
+                self.tmp.rmdir()
+                (self.root / "old").rename(self.tmp)
+            if change == "token":
+                put(token, saved).chmod(0o600)
+            put(self.registry, json.dumps(self.row))
+
     def test_changed_current_tmp_refused_at_launch(self):
         for shape, modes in (("per_call", None), ("process", PROCESS)):
             box = M.view(self.row, shape, modes)
@@ -1529,10 +1639,15 @@ class Policy(Scratch):
                                         capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("qargi " + " ".join(args), result.stdout)
-            target = self.root / "relocated/library"
+            target = self.home / "relocated/library"
             target.parent.mkdir()
             library.rename(target)
             library.symlink_to(target)
+            # The outer home mask can hide the destination even when
+            # the runtime declares no prefix and host lookup succeeds.
+            box = M.local_run.process_view(plan, self.row)
+            self.assertTrue(M._covered(str(target), M.gate._tmpfs_targets(box)))
+            self.assertFalse(M._covered(str(target), box.binds))
             for prefix in (library, target, target.parent):
                 hidden["prefixes"] = [str(prefix)]
                 with self.subTest(prefix=prefix), self.assertRaisesRegex(M.local_run.Stop, "member-sandbox-off"):

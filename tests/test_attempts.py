@@ -24,6 +24,7 @@ import attempts as A
 import local_run as R
 import attempt_fixture as F
 from attempt_fixture import ForkAfterEnumeration
+from test_member_sandbox import allocation_locks
 
 
 class Attempts(unittest.TestCase):
@@ -31,6 +32,7 @@ class Attempts(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        self.enterContext(allocation_locks(self.root))
         self.state = self.root / "state"
         self.run = self.root / "qargi.Abc123"
         self.run.mkdir(mode=0o700)
@@ -428,15 +430,39 @@ class Attempts(unittest.TestCase):
             self.assertEqual(Path(evidence["path"]).parent, tmp)
             self.assertTrue(self.store.drop_tmp(evidence))
 
+    def allocation_cli(self):
+        # Give the allocation subprocess the same fixture boundary. Importing
+        # the test helper starts a new hermetic environment, so restore ours.
+        code = """
+import os, runpy, sys
+from pathlib import Path
+from unittest import mock
+_, tests, root, *sys.argv = sys.argv
+sys.path.insert(0, tests)
+with mock.patch.dict(os.environ):
+    from test_member_sandbox import allocation_locks
+with allocation_locks(Path(root)):
+    runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        return [sys.executable, "-I", "-c", code, str(ROOT / "tests"), str(self.root), A.__file__]
+
     def test_tmp_preflight_before_the_first_run(self):
         def check(parent, scratch=self.root):
-            return subprocess.run([sys.executable, "-I", A.__file__, "check-tmp", str(scratch)],
+            return subprocess.run(self.allocation_cli() + ["check-tmp", str(scratch)],
                                   input=A.encode(parent), capture_output=True, timeout=10)
 
         for parent in (None, str(self.root), "/dev/shm"):  # hermetic: allow tmp (read-only default check)
             if parent is None or os.path.isdir(parent):
                 result = check(parent)
                 self.assertEqual(result.returncode, 0, result.stderr)
+        fd = os.open(self.root, os.O_DIRECTORY)
+        try:
+            R.sandbox._directory_lock(fd, fcntl.F_OFD_SETLK, fcntl.F_RDLCK)
+            result = check(None)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"locked directory", result.stderr)
+        finally:
+            os.close(fd)
         for scratch, place, option in ((self.root, "/", b"unsafe QARGI_RUN_TMP"),
                                        ("/", None, b"unsafe --scratch"),
                                        ("/", str(self.root), b"unsafe --scratch"),
@@ -528,7 +554,7 @@ class Attempts(unittest.TestCase):
     def test_cli_init_exits_3_for_a_replaced_tmp(self):
         env = dict(os.environ)
         cli = [sys.executable, '-I', str(ROOT / 'lib/attempts.py')]
-        made = subprocess.run(cli + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True,
+        made = subprocess.run(self.allocation_cli() + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True,
                               env=env, timeout=30)
         self.assertEqual(made.returncode, 0, made.stderr)
         ev = json.loads(made.stdout)

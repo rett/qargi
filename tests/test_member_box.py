@@ -89,6 +89,7 @@ class Dispatch(Box):
 
     def test_prepared_tmp(self):
         # A real lifecycle row has private ownership evidence, even for RUN/tmp.
+        self.isolate_allocation_locks()
         self.state.chmod(0o700)
         self.registry.chmod(0o600)
         self.run_dir.chmod(0o700)

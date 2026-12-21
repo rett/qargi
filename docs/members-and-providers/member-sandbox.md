@@ -65,7 +65,7 @@ Concurrent preparations share a state directory lock through registration or rol
 
 For a writer accepted without an outer sandbox, qargi rechecks the owner’s permission, current reservations and protected sites before the attempt and before each sign-in refresh, client version query and dispatch. It holds directory locks on RUN and TMP through dispatch. A failed check stops the launch.
 
-For both strong and accepted command launches, qargi rechecks the prepared TMP under the lifecycle lock before giving it to a client, including a version query. Replacing the directory or losing its generation token stops the launch even when the registered path stays the same.
+After the allocation wait, both strong and accepted command launches recheck the resolved program and any pinned script before each sign-in refresh, version query and dispatch. Qargi also rechecks the prepared TMP under the lifecycle lock. Replacing the directory or losing its generation token stops the launch even when the registered path stays the same.
 
 For a lifecycle run, `local clean` accepts trailing slashes on a TMP path that matches the recorded ownership. Later preparations and sandbox launches accept that spelling only for another run with a valid `cleaned` timestamp. The generated RUN and TMP must both be gone, with no links at either name or in their parents. The paths must otherwise be canonical. The sandbox still hides the scratch parent. It grants no access and leaves the registry unchanged.
 
@@ -95,6 +95,8 @@ QARGI_BOX
 The opening quote keeps expansion inside the sandbox. Put nothing before the opening line or after the closing line. The closing tag stands alone, unquoted and unindented. If the body needs that exact line, append the same suffix to both tags (up to 32 ASCII letters, digits or underscores). The guard limits the whole command to 262144 characters. `__box` accepts at most 1 MiB of UTF-8 script, with no NUL.
 
 The hook checks the envelope, open run, project, role and class, then judges the body as a command in CLONE. It reports `member-box-envelope` for a malformed call and `member-box-run` for a run mismatch. Report refusals with their codes. The launcher takes the run and TMP from the lead's registry, checks prepared run identity and starts Bash in CLONE with null standard input. A setup failure reports `qargi box:` and exits 125. A started script returns its own status, which may itself be 125.
+
+For a run with a lifecycle record, the launcher rechecks TMP ownership and the open registration after waiting for allocations. A changed registration, replaced TMP or missing generation token stops the call before Bash starts.
 
 Each call gets fresh process and private network namespaces, minimal devices and no nested user namespaces. **Run a test server and its client in one script.** Have the test harness start the server on loopback, wait for readiness, run the client and stop the server before returning. A later call cannot connect to that listener. Run the entire call through the runtime's background facility for a long test. Shell variables, directory changes and private temporary mounts also disappear between calls.
 
