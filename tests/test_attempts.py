@@ -1620,7 +1620,7 @@ class Cleanup(_AttemptCase):
 
 
 class PublicationRecovery(_ReportCase):
-    def test_legacy_pin_write_failure_rolls_back_the_save(self):
+    def legacy_package(self):
         self.package_report(1)
         registry = self.state / "local-runs.jsonl"
         row = {"run": str(self.run), "base": "feature/example", "class": "read-only"}
@@ -1629,6 +1629,133 @@ class PublicationRecovery(_ReportCase):
         snapshot = self.root / "snapshot"
         self.write(snapshot, b"previous refs")
         saved = self.state / "runs" / self.run.name
+        return registry, row, snapshot, saved
+
+    def test_legacy_save_preserves_nested_registrations_and_pin(self):
+        registry, _, snapshot, saved = self.legacy_package()
+        owner = registry.read_bytes()
+        child = saved / "out/qargi.Xyz789"
+        alias = self.root / "alias"
+        alias.symlink_to(child)
+        other = dict(run=str(self.root / "qargi.Other1"), project="other", tmpdir=str(alias))
+        self.write(registry, owner + A.encode(other))
+        result = self.legacy_save()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("nested run hold", result.stderr)
+        self.assertFalse(saved.exists())
+        self.assertEqual(registry.read_bytes(), owner + A.encode(other))
+
+        self.write(registry, owner)
+        result = self.legacy_save()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        owner = registry.read_bytes()
+        self.assertEqual(json.loads(owner)["report_scan_sha256"], A.digest((saved / "report-scan.json").read_bytes()))
+        self.write(child / "keep", b"other run")
+        snapshot.write_bytes(b"new refs")
+        before = A.product_tree(saved)
+        for foreign in (dict(run=str(child)), other):
+            with self.subTest(foreign=foreign):
+                rows = owner + A.encode(foreign)
+                self.write(registry, rows)
+                result = self.legacy_save()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("nested run hold", result.stderr)
+                self.assertEqual(A.product_tree(saved), before)
+                self.assertEqual(registry.read_bytes(), rows)
+                self.assertEqual(list(saved.parent.iterdir()), [saved])
+
+    def test_legacy_save_checks_stage_and_fallback_names(self):
+        registry, _, snapshot, saved = self.legacy_package()
+        result = self.legacy_save()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        owner = registry.read_bytes()
+        snapshot.write_bytes(b"new refs")
+        before = A.product_tree(saved)
+        for prefix in ("save", "retired"):
+            with self.subTest(prefix=prefix):
+                target = saved.with_name(f".{prefix}.{saved.name}.ABC123")
+                rows = owner + A.encode(dict(run=str(target / "out/qargi.Xyz789")))
+                self.write(registry, rows)
+                result = self.legacy_save("""
+                    dir_exchange() { return 3; }
+                    mktemp() {
+                        case ${!#} in
+                            */.save.*|*/.retired.*)
+                                local name=${!#}
+                                name=${name%XXXXXX}ABC123
+                                if [ "$1" = -d ]; then mkdir -m 700 "$name" || return 1; fi
+                                echo "$name" ;;
+                            *) command mktemp "$@" ;;
+                        esac
+                    }
+                """)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("nested run hold", result.stderr)
+                self.assertEqual(A.product_tree(saved), before)
+                self.assertEqual(registry.read_bytes(), rows)
+                if prefix == "save":
+                    self.assertEqual((target / "verified").read_bytes(), b"new refs")
+                    self.assertTrue((target / "report-scan.json").is_file())
+                    shutil.rmtree(target)
+                else:
+                    self.assertFalse(target.exists())
+
+    def test_legacy_publication_holds_registry_through_rollback_and_removal(self):
+        registry, _, snapshot, saved = self.legacy_package()
+        sibling = (json.dumps(dict(run=str(self.root / "qargi.Other1"), keep=1)) + "\n").encode()
+        self.write(registry, registry.read_bytes() + sibling)
+        result = self.legacy_save()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = registry.read_bytes()
+        self.assertTrue(rows.endswith(sibling))
+        events = self.state / "events"
+        hook = """
+            probe() {
+                local rc=0
+                flock -n -E 42 "$DA_STATE/local-runs.jsonl.lock" true || rc=$?
+                echo "$1 $rc" >> "$DA_STATE/events"
+            }
+            python3() {
+                if [ "${FUNCNAME[1]}" = dir_exchange ]; then
+                    probe exchange
+                    [ "$fallback" = 0 ] || return 3
+                elif [ "${3:-}" = stage ]; then probe stage; fi
+                command python3 "$@"
+            }
+            mv() {
+                if [ "${!#}" = "$DA_STATE/local-runs.jsonl" ]; then
+                    probe pin
+                    [ "$fail_pin" = 0 ] || return 1
+                else probe rename; fi
+                command mv "$@"
+            }
+            rm() {
+                if [ "${FUNCNAME[1]}" = saved_stray_rm ]; then probe remove; fi
+                command rm "$@"
+            }
+        """
+        for fallback in (0, 1):
+            for fail in (1, 0):
+                with self.subTest(fallback=fallback, fail=fail):
+                    events.write_text("")
+                    previous = (saved / "verified").read_bytes()
+                    snapshot.write_bytes(previous + b" newer")
+                    result = self.legacy_save(hook + f"fallback={fallback} fail_pin={fail}")
+                    self.assertEqual(result.returncode, fail, result.stderr)
+                    self.assertEqual((saved / "verified").read_bytes(), previous if fail else snapshot.read_bytes())
+                    self.assertEqual(list(saved.parent.iterdir()), [saved])
+                    self.assertEqual(registry.read_bytes(), rows)
+                    trace = events.read_text().splitlines()
+                    expected = ["stage 0", "exchange 42"]
+                    # The native exchange can also report unsupported.
+                    if fallback or "rename 42" in trace:
+                        expected += ["rename 42"] * 2 + ["pin 42"] + ["rename 42"] * (1 + fail)
+                    else:
+                        expected += ["pin 42"] + ["exchange 42"] * fail
+                    self.assertEqual(trace, expected + ["remove 42"])
+
+    def test_legacy_pin_write_failure_rolls_back_the_save(self):
+        registry, row, snapshot, saved = self.legacy_package()
         fail_pin = """
             mv() {
                 if [ "${!#}" = "$DA_STATE/local-runs.jsonl" ]; then return 1; fi

@@ -409,7 +409,7 @@ save_rollback() {
 # reason on stderr: verify then fails and writes no new verified mark. A previous copy that cannot be removed once the new one is in place is said, and left
 # under the staging name, which clean --orphans removes once the run is cleaned (saved_orphan_scan).
 save_run() {
-  local run id d tmp f rr old='' aside xrc pub='' pin=''
+  local run id d tmp f rr old='' aside xrc pub='' pin='' ready=''
   local -a records=(started ability class profile applied task.md)
   run=$(readlink -f -- "$1") && id=${run##*/} || { echo "qargi: could not save a copy of $1: its directory cannot be resolved" >&2; return 1; }
   d=$DA_STATE/runs/$id
@@ -442,13 +442,23 @@ save_run() {
     && ( for f in "${records[@]}"; do { [ ! -f "$run/$f" ] || [ -L "$run/$f" ] || cp -- "$run/$f" "$tmp/$f"; } || exit 1; done ) \
     && rr=$(readlink -m -- "$run") && printf '%s\n' "${LRUNS[$rr]:-}" > "$tmp/record.json"; } 2>/dev/null; then
     if [ "$RCLASS" = read-only ]; then
-      if ! pin=$(python3 -I "$QARGI_TOOL/lib/report_scan.py" stage "$tmp" < "$tmp/record.json"); then
-        saved_stray_rm "$tmp" 2>/dev/null
-        return 1
-      fi
-    elif ! legacy_product "$run" verify "$tmp" >/dev/null; then
-      saved_stray_rm "$tmp" 2>/dev/null
-      return 1
+      pin=$(python3 -I "$QARGI_TOOL/lib/report_scan.py" stage "$tmp" < "$tmp/record.json") && ready=1
+    elif legacy_product "$run" verify "$tmp" >/dev/null; then
+      ready=1
+    fi
+  fi
+
+  # Hold the registry only after staging, from the last path check
+  # through publication, pin or rollback, and disposal of the old bytes.
+  (
+    reg_lock || { echo "qargi: could not lock the registry; failed save left in $tmp" >&2; exit 1; }
+    if [ -z "$ready" ] || ! check_removal_locked "$run" "$tmp" "$d" ||
+       [ -L "$DA_STATE/runs" ] || [ -L "$tmp" ] || [ ! -d "$tmp" ] ||
+       [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then
+      # A hold on the destination alone need not strand the stage.
+      check_removal_locked "$run" "$tmp" && saved_stray_rm "$tmp" || echo "qargi: warning: failed save left in $tmp" >&2
+      echo "qargi: could not save a copy of $run in $d" >&2
+      exit 1
     fi
     xrc=''
     if [ ! -e "$d" ]; then
@@ -457,7 +467,9 @@ save_run() {
       xrc=0; dir_exchange "$tmp" "$d" || xrc=$?
       if [ "$xrc" = 0 ]; then
         pub=1; old=$tmp   # the new copy is in place, the previous one under the staging name
-      elif [ "$xrc" = 3 ] && aside=$(mktemp -u "$DA_STATE/runs/.retired.$id.XXXXXX") && mv -T -- "$d" "$aside" 2>/dev/null; then
+      elif [ "$xrc" = 3 ] && aside=$(mktemp -u "$DA_STATE/runs/.retired.$id.XXXXXX") &&
+           [ ! -e "$aside" ] && [ ! -L "$aside" ] && check_removal_locked "$run" "$aside" &&
+           mv -T -- "$d" "$aside" 2>/dev/null; then
         if mv -T -- "$tmp" "$d" 2>/dev/null; then
           # Keep the previous copy recoverable until the registry write succeeds.
           pub=1; old=$aside
@@ -472,7 +484,7 @@ save_run() {
       # that pin even if interrupted here. On write failure restore the whole
       # previous copy, including its verified snapshot and side files.
       if [ -n "$pin" ]; then
-        reg_rewrite --hit _reg_mark_line "$rr" "$run" report_scan_sha256 "$pin" || {
+        reg_rewrite_locked --hit _reg_mark_line "$rr" "$run" report_scan_sha256 "$pin" || {
           save_rollback "$d" "$tmp" "$old" ||
             echo "qargi: could not undo the save in $d${old:+, previous copy in $old}" >&2
           echo "qargi: legacy report generation was not recorded, verify the live run again" >&2
@@ -497,10 +509,10 @@ save_run() {
       fi
       return 0
     fi
-  fi
-  saved_stray_rm "$tmp" 2>/dev/null
-  echo "qargi: could not save a copy of $run in $d" >&2
-  return 1
+    saved_stray_rm "$tmp" || echo "qargi: warning: failed save left in $tmp" >&2
+    echo "qargi: could not save a copy of $run in $d" >&2
+    exit 1
+  )
 }
 # saved_of RUN -> the lead's saved copy of RUN ($DA_STATE/runs/<run id>), when there is one (a directory, not a link)
 saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; *) return 0;; esac; [ -d "$d" ] && [ ! -L "$d" ] && echo "$d"; return 0; }
