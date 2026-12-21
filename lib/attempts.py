@@ -384,7 +384,7 @@ def removal_roots(paths):
     return roots
 
 
-def check_removal(fd, roots, owner=None):
+def check_removal(fd, roots, owner=None, *, publication=False):
     """Under the registry lock. Never collapse duplicate rows or filter by project."""
     try:
         try:
@@ -396,26 +396,35 @@ def check_removal(fd, roots, owner=None):
         need(len(data) == os.stat("local-runs.jsonl", dir_fd=fd).st_size, "short registry read")
         found = False
         held = False
+        owner_held = False
         for line in data.splitlines():
             need(len(line) <= MAX_RECORD, "oversized registry line")
             row = decode(line.decode("utf-8"))
             need(type(row) is dict and isinstance(row.get("run"), str), "missing registered run")
-            if owner is not None and os.path.basename(row["run"]) == os.path.basename(owner):
+            own = owner is not None and os.path.basename(row["run"]) == os.path.basename(owner)
+            if own:
                 need(row["run"] == owner and not found, "ambiguous cleanup owner")
                 found = True
-                continue
+                # Only cleanup can remove its own work. Publication must
+                # still prove ownership and protect both registered paths.
+                if not publication:
+                    continue
             cleaned = row.get("cleaned")
             need(cleaned is None or (type(cleaned) is str and not re.search(r"[\x00-\x1f\x7f]", cleaned)),
                  "invalid cleaned marker")
-            if cleaned:
+            if cleaned and not own:
                 continue
             _, paths = registered_paths(row)
             for path in paths:
                 if any(parent in roots for parent in ancestors(path)):
-                    held = True
+                    if own:
+                        owner_held = True
+                    else:
+                        held = True
         need(owner is None or found, "missing cleanup owner")
     except (Refuse, OSError, ValueError, RecursionError):
         raise Refuse("cannot inspect registered RUN and TMP paths; " + PRESERVE) from None
+    need(not owner_held, "legacy save overlaps its own RUN or TMP; " + PRESERVE)
     need(not held, "nested run hold; " + PRESERVE)
 
 
