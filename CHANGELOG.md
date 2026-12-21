@@ -195,6 +195,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lifecycle tests use an isolated executable for requestless commands and keep allocation lock checks within their scratch fixtures.
 - Prepared launches reject changes to registry fields or their types at the final check, including role and profile changes and invalid closure markers. A command attempt can still clear `verified`.
 - The dry-run test prepares open runs outside the protected worktree root and stops at the named fixture if preparation fails or returns an invalid run directory.
+- The lifecycle integration tests build the pinned runtime plan from each registered run so sandbox checks precede the injected setup failure and prelaunch signals.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

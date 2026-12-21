@@ -218,6 +218,13 @@ print('fixture transcript')
         rows = [json.loads(line) for line in (self.state / 'local-runs.jsonl').read_text().splitlines()]
         return next(r for r in rows if r['run'] == str(self.run))
 
+    def run_prelaunch(self, pending, refs):
+        """Build under the lifecycle lock so run_it checks the prepared sandbox before the injected failure."""
+        row = self.store.authority(active=True)
+        plan = R.build(str(self.run), row["project"], "codex", row["class"],
+                       task_file=None, model=None, effort=None, timeout=None, keep=[])
+        return R.run_it(plan, str(self.run), {"pending": pending, "refs": refs.decode()})
+
     @contextlib.contextmanager
     def locked(self):
         fd = self.store.open_lock()
@@ -896,9 +903,11 @@ class ApplyAndSignals(Integration):
         transcript = (self.saved / "out/transcript").read_bytes()
         # Valid executable selection, but the kernel cannot execute this format. The runner starts it itself only without the member box (in the
         # box the box starts and the program in it fails).
-        self.no_box()
-        self.pin_unrunnable()
-        self.dispatch(ok=False)
+        with mock.patch.dict(os.environ), mock.patch.dict(self.env), mock.patch.dict(self.answers["models"]):
+            self.no_box()
+            self.pin_unrunnable()
+            self.dispatch(ok=False)
+        self.pin_fake()  # Restore the boxed runtime for the separate setup failure.
         a = self.state_json()["attempts"][-1]
         self.assertIsNone(a["verified"])
         self.assertEqual(a["dispatch"]["outcome"], "not-started")
@@ -909,11 +918,10 @@ class ApplyAndSignals(Integration):
         with self.locked():
             refs = (Path(self.store.path) / a["baseline"]).read_bytes()
             pending = self.store.gate_pending(refs, epoch=int(time.time()))
-            plan = {"final": None, "package": None}
-            with mock.patch.object(R, "run_started", side_effect=OSError("setup failed")), \
-                    mock.patch.object(R, "prepare_sandbox", return_value=None):   # the probe of the box reads a whole plan: no box here
-                with self.assertRaises(OSError):
-                    R.run_it(plan, str(self.run), {"pending": pending, "refs": refs.decode()})
+            with mock.patch.object(R, "run_started", side_effect=OSError("setup failed")) as started:
+                with self.assertRaisesRegex(OSError, "setup failed"):
+                    self.run_prelaunch(pending, refs)
+                started.assert_called_once()
         self.assertEqual(self.state_json()["attempts"][-1]["dispatch"]["outcome"], "not-started")
 
     def test_injected_runner_fixture_uses_real_authority(self):
@@ -1124,10 +1132,8 @@ class ApplyAndSignals(Integration):
                     result = original(store, *args)
                     os.kill(os.getpid(), signum)
                     return result
-                with mock.patch.object(A.Store, "begin", begin), mock.patch.object(R, "run_started") as started, \
-                        mock.patch.object(R, "prepare_sandbox", return_value=None):   # the probe of the box reads a whole plan: no box here
-                    rc = R.run_it({"final": None, "package": None}, str(self.run),
-                                  {"pending": pending, "refs": refs.decode()})
+                with mock.patch.object(A.Store, "begin", begin), mock.patch.object(R, "run_started") as started:
+                    rc = self.run_prelaunch(pending, refs)
                 self.assertEqual(rc, 128 + signum)
                 started.assert_not_called()
                 self.assertEqual(self.state_json()["attempts"][-1]["dispatch"]["outcome"], "not-started")
@@ -1375,10 +1381,8 @@ class Cleanup(Integration):
                 result = original(store, *args)
                 os.kill(os.getpid(), signal.SIGTERM)
                 return result
-            with mock.patch.object(A.Store, 'begin', begin), mock.patch.object(R, 'run_started') as started, \
-                    mock.patch.object(R, 'prepare_sandbox', return_value=None):   # the probe of the box reads a whole plan: no box here
-                rc = R.run_it({'final': None, 'package': None}, str(self.run),
-                              {'pending': pending, 'refs': refs.decode()})
+            with mock.patch.object(A.Store, 'begin', begin), mock.patch.object(R, 'run_started') as started:
+                rc = self.run_prelaunch(pending, refs)
         self.assertEqual(rc, 128 + signal.SIGTERM)
         started.assert_not_called()
         self.assertEqual(self.state_json()['attempts'][-1]['dispatch']['outcome'], 'not-started')
