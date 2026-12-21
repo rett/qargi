@@ -2798,6 +2798,63 @@ def collected_source(gd, saved, base, applied):
     return tip
 
 
+def interrupted_checkout(listing, prefix, ref):
+    """Include detached and missing registrations, even without a branch."""
+    A.need(listing.endswith(b"\0\0"), "incomplete worktree listing")
+    matches = []
+    for record in listing[:-2].split(b"\0\0"):
+        path, *fields = record.split(b"\0")
+        A.need(path.startswith(b"worktree "), "invalid worktree listing")
+        path = os.fsdecode(path[9:])
+        if b"branch " + os.fsencode(ref) in fields:
+            matches.append(path)
+        else:
+            A.need(not path.startswith(prefix), "interrupted checkout no longer holds its branch")
+    A.need(len(matches) <= 1, "ambiguous interrupted worktrees")
+    if matches:
+        A.need(re.fullmatch(re.escape(prefix) + "[a-zA-Z0-9]{6}", matches[0]),
+               "unproved worktree ownership")
+        return matches[0]
+    return ""
+
+
+def resume_product(store, status, branch):
+    """Bind recovery to the private apply and the same saved collection."""
+    store.require_lock()
+    row = store.registry()
+    A.need(row and row.get("class") == "write" and not row.get("closed") and not row.get("cleaned"),
+           "recovery requires an open write run")
+    applied = A.applied_record(store)
+    A.need(applied and applied["status"] == status and applied.get("branch") == branch
+           and type(applied.get("schema")) is int and applied["schema"] == 1,
+           "conflicting private apply record")
+    if "lifecycle" in row:
+        A.need(status == "built", "Git-child liveness is unknown")
+        saved = store.saved_copy()
+        base = store.show()["prepared"]["base_sha"]
+    else:
+        store.clean_history()
+        saved = store.root + "/runs/" + store.id
+        base = report_scan.legacy_base(saved, row["base"])
+        if status == "started" and os.path.lexists(store.run):
+            A.need(report_scan.legacy_base(store.run, row["base"]) == base,
+                   "base changed during interrupted apply")
+    patches = patch_series(saved, strict=True)
+    A.need(patches and patches[0], "missing verified patches")
+    check_series(patches[0], base, applied)
+    if status == "built":
+        A.need(type(applied.get("npatch")) is int, "missing private patch count")
+    for root in (saved, store.run):
+        if root == store.run and not os.path.lexists(root):
+            continue
+        if root != saved:
+            A.need(patch_series(root, strict=True) == patches, "patches changed during interrupted apply")
+        if os.path.lexists(root + "/applied"):
+            A.need(status == "built", "conflicting applied marker")
+            check_apply_marker(root, applied)
+    return base
+
+
 def check_apply_marker(root, applied):
     marker = reports.read(root + "/applied", 4096).decode()
     match = re.fullmatch(r"(\S+)[ \t]+(\S+)(?:[ \t]+\S+)?\n", marker)

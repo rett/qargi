@@ -740,6 +740,17 @@ res_name() {
   esac
 }
 
+# A temporary checkout can hold independent work even after its branch
+# disappears. Only legacy retry may inspect and release a named checkout.
+apply_checkout_guard() {
+  local path
+  [ -r "$DA_STATE" ] && [ -x "$DA_STATE" ] || fail "cannot inspect $DA_STATE for interrupted checkouts"
+  for path in "$DA_STATE"/apply-wt."${1##*/}".*; do
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    [ "$path" = "${2:-}" ] || refuse apply-checkout-remains path="$(refusal_text "$path")"
+  done
+}
+
 # A path or ref can exceed the catalogue's one-line limit. Never turn a
 # refusal into a renderer defect or print a shortened path as a command.
 refusal_text() {

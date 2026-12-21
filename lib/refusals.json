@@ -981,6 +981,146 @@
       "message": "ref diagnostics for {run} were not published. The run stays open.",
       "next": {"lead": "inspect the diagnostic paths and retry close", "host": "inspect the diagnostic paths and retry close"}
     },
+    "apply-checkout-remains": {
+      "rule": "An interrupted apply checkout must be accounted for",
+      "why": "it can contain independent work even after the branch disappears",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"path": "path"},
+      "message": "interrupted checkout remains at {path}",
+      "next": {"lead": "preserve the run and inspect the checkout", "host": "preserve the run and inspect the checkout"}
+    },
+    "apply-children-unknown": {
+      "rule": "Recovery requires evidence that Git children have stopped",
+      "why": "an orphaned process may still be writing the branch or checkout",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "unfinished apply of {run}, Git-child liveness is unknown",
+      "next": {"lead": "preserve its evidence and check for active Git children before manual recovery", "host": "preserve its evidence and check for active Git children before manual recovery"}
+    },
+    "apply-invalid-branch": {
+      "rule": "An interrupted apply must name a valid branch",
+      "why": "an invalid ref cannot identify the branch to recover",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"record": "path"},
+      "message": "invalid interrupted branch in {record}",
+      "next": {"lead": "preserve the record and inspect the interrupted apply", "host": "preserve the record and inspect the interrupted apply"}
+    },
+    "apply-evidence-conflict": {
+      "rule": "Recovery must match the private apply and saved collection",
+      "why": "a conflicting series or run identity could cause recovery of unrelated work",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "conflicting apply evidence for {branch} in {record}",
+      "next": {"lead": "preserve {branch} and {record}. Resolve the conflicting apply evidence before recovery", "host": "preserve {branch} and {record}. Resolve the conflicting apply evidence before recovery"}
+    },
+    "apply-built-moved": {
+      "rule": "A built branch must still name the recorded tip",
+      "why": "finishing the apply would record the wrong work",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "branch": "ref", "tip": "sha", "record": "path"},
+      "message": "an earlier apply of {run} built {branch} at {tip} and was cut off before it finished, but the branch moved or disappeared",
+      "next": {"lead": "preserve the branch and {record}. Inspect the change before manual recovery", "host": "preserve the branch and {record}. Inspect the change before manual recovery"}
+    },
+    "apply-retry-branch": {
+      "rule": "A retry must name the interrupted branch",
+      "why": "another branch cannot resume the recorded apply",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "different retry branch",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-worktrees-unknown": {
+      "rule": "The worktree listing must establish checkout ownership",
+      "why": "an incomplete or ambiguous listing cannot exclude another checkout",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "cannot inspect worktree list",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-base-changed": {
+      "rule": "The interrupted branch must still point at its base",
+      "why": "an advanced branch may contain new commits",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "interrupted branch advanced or cannot be read",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-checkout-missing": {
+      "rule": "A retry that unwinds a branch requires its own checkout",
+      "why": "the branch alone cannot prove ownership",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "missing interrupted checkout",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-checkout-unverified": {
+      "rule": "The interrupted checkout must still hold the recorded branch at its base with a readable index",
+      "why": "a replaced checkout could contain unrelated work",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "cannot inspect interrupted checkout",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-index-flags": {
+      "rule": "The interrupted index must expose tracked changes",
+      "why": "a clean status can omit files marked skip-worktree or assume-unchanged",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "index flags can hide tracked edits",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-checkout-dirty": {
+      "rule": "Only a proven clean interrupted checkout may be removed",
+      "why": "ignored and untracked files may be independent work",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "cannot prove a clean interrupted checkout at the recorded base",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-branch-raced": {
+      "rule": "The branch must still match its base at deletion",
+      "why": "a concurrent update could be lost",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "branch changed during recovery",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-branch-absence": {
+      "rule": "A missing branch must have no remaining checkout registration",
+      "why": "a leftover registration or failed ref lookup leaves ownership uncertain",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "cannot establish that the interrupted branch is absent",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
     "apply-not-done": {
       "rule": "review apply applies only a series whose verified manifest says status DONE",
       "why": "review check passes a BLOCKED manifest, because it is the honest record of a failed task, but no review or judge overrides a failed check: patches of a run that did not finish its task, or whose report claims no known status, would put unfinished or failed work on a task branch",

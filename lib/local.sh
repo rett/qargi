@@ -936,13 +936,14 @@ apply_tmp_rm() {
 }
 # apply_state_drop RUN: remove what `review apply` keeps in the lead's state for a run that clean removes: its apply record (apply/RUN-ID.json, the path rule of
 # apply_rec_file in review.sh, and the locks beside it) and the temporary directories of an apply that was killed, which carry the run's id in their names
-# (apply-in.RUN-ID.*, apply-wt.RUN-ID.*). Quoted names, no link followed (rm -f on a link removes the link; a link in place of a directory is left alone and said).
+# (apply-in.RUN-ID.*). Never recursively remove an interrupted checkout here.
 apply_state_drop() {
   local id=${1##*/} d
   case $id in qargi.??????) ;; *) return 0;; esac
+  apply_checkout_guard "$1"
   rm -f -- "$DA_STATE/apply/$id.json" "$DA_STATE/apply/$id.json.lock"
   rm -rf -- "$DA_STATE/apply/$id.json.run"   # the pid lock of an apply (a directory with the pid in it)
-  for d in "$DA_STATE"/apply-in."$id".* "$DA_STATE"/apply-wt."$id".*; do
+  for d in "$DA_STATE"/apply-in."$id".*; do
     [ -e "$d" ] || [ -L "$d" ] || continue
     apply_tmp_rm "$d" || echo "qargi: warning: could not remove $d, a temporary directory of a killed review apply of $id" >&2
   done
@@ -2683,6 +2684,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     if [ "$LC_SCHEMA" = true ]; then
       pending_clean=$(lc clean-pending "$RUN") || exit 3
       if [ "$pending_clean" != null ]; then
+        apply_checkout_guard "$RUN"
         # the cleanup was recorded by a clean that stopped: what OUT, the saved copy and the retained copies hold now (RUN where cleanup has put it) is kept again unless the
         # record shows that exactly these contents were kept, so a file added or grown since is neither deleted unseen nor exempt from the limit. A cleanup begun as a plain
         # clean is finished as one (--discard here is refused); one begun as a discard drops what it cannot keep only when this command says --discard too, since what it
@@ -2746,6 +2748,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     if [ "$LC_SCHEMA" = true ] && [ "$(jq -r '.status // ""' <<<"$APPLIED_AUTH")" = started ]; then
       die "unfinished apply: Git-child liveness is unknown; nothing was removed"
     fi
+    apply_checkout_guard "$RUN"
     RCLASS=''
     if [ -z "$DISCARD" ]; then
       RCLASS=$(run_class "$RUN") || exit 3

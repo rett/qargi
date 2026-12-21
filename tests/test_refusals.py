@@ -441,6 +441,22 @@ $later"
         self.assertRegex(out, r"^kept /fixture: refused .*never applied.*confirmed merge")
         self.assertNotIn("qargi-refusal/1 ", out)
 
+    def test_interrupted_checkout_is_a_refusal_even_for_a_long_path(self):
+        with tempfile.TemporaryDirectory() as state:
+            for suffix in ("ABC123", "x" * 200):
+                path = os.path.join(state, "apply-wt.qargi.Abc123." + suffix)
+                os.mkdir(path)
+                rc, out, err = sh('apply_checkout_guard qargi.Abc123', QARGI_STATE=state, QARGI_VERB="local clean")
+                self.assertEqual((rc, out), (1, ""), err)
+                obj = contract(err)
+                self.assertEqual((obj["code"], obj["verb"]), ("apply-checkout-remains", "local clean"))
+                self.assertNotIn(path, obj["detail"])
+                self.assertIn("interrupted checkout remains", err)
+                if suffix == "ABC123" and len(path) <= R.VALUE_MAX:
+                    self.assertEqual(obj["detail"], "path=" + R.digest(path))
+                    self.assertIn(path, err)
+                os.rmdir(path)
+
     def test_commit_preservation_reports_counts_and_keeps_plain_resume_advice(self):
         script = """
             source <(sed -n '/^clean_commits() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")

@@ -678,6 +678,166 @@ class Recovery(_AttemptCase):
         self.assertIn("closed by hand", manual)
         self.assertIn("qargi local clean " + str(self.run) + " --discard", manual)
 
+    def test_interrupted_legacy_branch_requires_the_owned_clean_base(self):
+        saved, row = self.legacy_write()
+        self.write(self.run / "refs.before", (saved / "refs.before").read_bytes())
+        private = self.state / "apply" / (self.store.id + ".json")
+        wt = self.state / ("apply-wt." + self.store.id + ".ABC123")
+        wt.mkdir()
+        base = "a" * 40
+        record = dict(schema=1, run=str(self.run), status="started", branch="agent/x",
+                      base=base, series=A.digest((A.digest(b"one") + "\n").encode()), pid=999999, ptoken="0")
+        self.write(private, A.encode(record))
+        script = """
+            lib=$QARGI_TOOL/lib
+            source <(sed -n '/^retry_legacy_start() {/,/^}/p; /^apply_resume() {/,/^}/p' "$lib/review.sh")
+            RUN=$1 amark=$2 LC_SCHEMA=false BRANCH='' current=$3 held_path=$4 dirty=$5 mode=$6
+            proc_alive() { return 1; }
+            g() {
+                case $1 in
+                    rev-parse) echo "$current";;
+                    check-ref-format) return 0;;
+                    show-ref) [ -n "$current" ];;
+                    worktree)
+                        if [ "$2" = remove ]; then echo "$*"; return; fi
+                        printf 'worktree /repo\\0HEAD %s\\0branch refs/heads/main\\0\\0' "$current"
+                        if [ -n "$held_path" ]; then
+                            printf 'worktree %s\\0HEAD %s\\0branch refs/heads/agent/x\\0\\0' "$held_path" "$current"
+                        fi
+                        [ "$mode" != failed ];;
+                    *) echo "$*";;
+                esac
+            }
+            git() {
+                case $3 in
+                    symbolic-ref) echo refs/heads/agent/x;;
+                    rev-parse) echo "$current";;
+                    ls-files)
+                        if [ "$mode" = full ]; then printf 'H %090000d\\ns hidden\\n' 0
+                        else echo "H tracked"; fi;;
+                    status) echo "$dirty";;
+                    *) exit 98;;
+                esac
+            }
+            if [ "$mode" = full ]; then trap '' XFSZ; ulimit -f 0; retry_legacy_start agent/x "$current"
+            else apply_resume; fi
+        """
+        with self.locked():
+            def retry(cur=base, path=wt, dirty="", mode=""):
+                return self.shell(script, self.run, private, cur, path, dirty, mode, pass_fds=(7,))
+
+            def refused(*args):
+                before = private.read_bytes()
+                result = retry(*args)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                if args[-1:] == ("full",):
+                    self.assertIn("cannot inspect index flags", result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(private.read_bytes(), before)
+
+            refused("b" * 40, "")  # unrelated branch after start, before creation
+            refused("b" * 40)      # advanced in the original worktree
+            refused(base, "")
+            refused(base, wt, "?? notes")
+            with self.subTest("cannot feed the index inspection"):
+                refused(base, wt, "", "full")
+            with self.subTest("partial worktree list"):
+                refused(base, wt, "", "failed")
+            extra = wt.with_suffix(".XYZ123")
+            extra.mkdir()
+            with self.subTest("extra checkout"):
+                refused()
+            extra.rmdir()
+            self.write(self.state / "local-runs.jsonl", A.encode(dict(row, closed="now")))
+            refused()
+            self.write(self.state / "local-runs.jsonl", A.encode(row))
+            self.write(self.run / "out/patches/1.patch", b"two")
+            refused()
+            self.write(self.run / "out/patches/1.patch", b"one")
+            result = retry()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ["worktree remove " + str(wt),
+                             "update-ref --no-deref -d refs/heads/agent/x " + base])
+            self.assertFalse(private.exists())
+            self.write(private, A.encode(record))
+            with self.subTest("checkout left behind"):
+                refused("", "")
+            wt.rmdir()
+            refused("", wt)
+            refused("", "", "", "failed")
+            result = retry("", "")
+            self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+            self.assertFalse(private.exists())
+            self.write(private, A.encode(dict(record, status="built", tip="b" * 40, npatch=1)))
+            self.assertEqual(R.resume_product(self.store, "built", "agent/x"), base)
+            (saved / "out/patches/1.patch").write_bytes(b"different")
+            with self.assertRaises(ValueError):
+                R.resume_product(self.store, "built", "agent/x")
+
+    def test_linked_retry_refuses_hidden_edits(self):
+        repo = self.root / "repo"
+        wt = self.state / ("apply-wt." + self.store.id + ".ABC123")
+
+        def git(*args, cwd=repo):
+            return subprocess.run([R.INSPECTION_GIT, *args], cwd=cwd, capture_output=True,
+                                  text=True, check=True).stdout.strip()
+
+        repo.mkdir()
+        git("init", "-q")
+        (repo / "tracked").write_text("original")
+        git("add", "tracked")
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        git("worktree", "add", "-qb", "agent/x", str(wt))
+        marker = self.state / "apply" / (self.store.id + ".json")
+        self.write(marker, b"started")
+
+        def retry():
+            return self.shell("""
+                source <(sed -n '/^retry_legacy_start() {/,/^}/p' "$QARGI_TOOL/lib/review.sh")
+                RUN=$1 amark=$2 BRANCH='' base=$3 repo=$4
+                g() {
+                    case "$1 $2" in
+                        "worktree list"|show-ref*|rev-parse*) git -C "$repo" "$@";;
+                        *) echo "$1";;
+                    esac
+                }
+                retry_legacy_start agent/x "$base"
+            """, self.run, marker, base, repo)
+
+        for flag in ("assume-unchanged", "skip-worktree"):
+            git("update-index", "--" + flag, "tracked", cwd=wt)
+            (wt / "tracked").write_text("hidden edit")
+            self.assertEqual(git("status", "--porcelain", cwd=wt), "")
+            result = retry()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("index flags", result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(marker.read_bytes(), b"started")
+            self.assertEqual((wt / "tracked").read_text(), "hidden edit")
+            (wt / "tracked").write_text("original")
+            git("update-index", "--no-" + flag, "tracked", cwd=wt)
+        result = retry()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["worktree", "update-ref"])
+        self.write(marker, b"started")
+        git("checkout", "-q", "--detach", cwd=wt)
+        git("branch", "-D", "agent/x")
+        (wt / "tracked").write_text("independent")
+        with self.subTest("detached edited checkout"):
+            self.assertNotEqual(retry().returncode, 0)
+            self.assertEqual(marker.read_bytes(), b"started")
+        result = self.shell("""
+            source <(sed -n '/^apply_tmp_rm() {/,/^}/p; /^apply_state_drop() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            apply_state_drop "$1"
+        """, self.run)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(marker.read_bytes(), b"started")
+        self.assertEqual((wt / "tracked").read_text(), "independent")
+        wt.rename(self.root / "moved")
+        self.assertNotEqual(retry().returncode, 0)
+        self.assertEqual(marker.read_bytes(), b"started")
+
     def test_diagnostic_preflight_and_same_directory_staging(self):
         check = self.root / "check"
         names = ("refs.after", "refs.accepted", "refs.diff")
@@ -2590,6 +2750,7 @@ if sys.argv[3] == 'member':
         r = self.shell('reg_del "$1" verified', self.run)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(registry.read_bytes(), before)
+
 
     def test_schema_one_without_request_stays_unchanged_and_extended_request_survives_retry(self):
         with self.locked():

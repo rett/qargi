@@ -19,7 +19,7 @@
 9 lib/ref.sh
 33 lib/registry.sh
 102 lib/release.sh
-57 lib/review.sh
+53 lib/review.sh
 35 lib/session.sh
 2 lib/supervise.sh
 5 lib/team.sh

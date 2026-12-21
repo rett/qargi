@@ -273,6 +273,20 @@ compares them with that page.
 | [`close-output-changed`](#close-output-changed) | state | 1 | live | Manual close requires the verified output to match |
 | [`close-legacy-evidence`](#close-legacy-evidence) | state | 1 | live | Legacy manual close needs matching private evidence and no apply |
 | [`close-diagnostics-unpublished`](#close-diagnostics-unpublished) | state | 1 | live | Manual close requires publication of the ref diagnostics |
+| [`apply-checkout-remains`](#apply-checkout-remains) | state | 1 | live | An interrupted apply checkout must be accounted for |
+| [`apply-children-unknown`](#apply-children-unknown) | state | 1 | live | Recovery requires evidence that Git children have stopped |
+| [`apply-invalid-branch`](#apply-invalid-branch) | state | 1 | live | An interrupted apply must name a valid branch |
+| [`apply-evidence-conflict`](#apply-evidence-conflict) | state | 1 | live | Recovery must match the private apply and saved collection |
+| [`apply-built-moved`](#apply-built-moved) | state | 1 | live | A built branch must still name the recorded tip |
+| [`apply-retry-branch`](#apply-retry-branch) | state | 1 | live | A retry must name the interrupted branch |
+| [`apply-worktrees-unknown`](#apply-worktrees-unknown) | state | 1 | live | The worktree listing must establish checkout ownership |
+| [`apply-base-changed`](#apply-base-changed) | state | 1 | live | The interrupted branch must still point at its base |
+| [`apply-checkout-missing`](#apply-checkout-missing) | state | 1 | live | A retry that unwinds a branch requires its own checkout |
+| [`apply-checkout-unverified`](#apply-checkout-unverified) | state | 1 | live | The interrupted checkout must still hold the recorded branch at its base with a readable index |
+| [`apply-index-flags`](#apply-index-flags) | state | 1 | live | The interrupted index must expose tracked changes |
+| [`apply-checkout-dirty`](#apply-checkout-dirty) | state | 1 | live | Only a proven clean interrupted checkout may be removed |
+| [`apply-branch-raced`](#apply-branch-raced) | state | 1 | live | The branch must still match its base at deletion |
+| [`apply-branch-absence`](#apply-branch-absence) | state | 1 | live | A missing branch must have no remaining checkout registration |
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
@@ -2454,6 +2468,132 @@ compares them with that page.
 - Fields: `run` (path).
 - Message: `ref diagnostics for {run} were not published. The run stays open.`
 - Next, for a lead: inspect the diagnostic paths and retry close
+
+### apply-checkout-remains
+
+- Rule: An interrupted apply checkout must be accounted for.
+- Why: it can contain independent work even after the branch disappears.
+- Exit 1, live.
+- Fields: `path` (path).
+- Message: `interrupted checkout remains at {path}`
+- Next, for a lead: preserve the run and inspect the checkout
+
+### apply-children-unknown
+
+- Rule: Recovery requires evidence that Git children have stopped.
+- Why: an orphaned process may still be writing the branch or checkout.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `unfinished apply of {run}, Git-child liveness is unknown`
+- Next, for a lead: preserve its evidence and check for active Git children before manual recovery
+
+### apply-invalid-branch
+
+- Rule: An interrupted apply must name a valid branch.
+- Why: an invalid ref cannot identify the branch to recover.
+- Exit 1, live.
+- Fields: `record` (path).
+- Message: `invalid interrupted branch in {record}`
+- Next, for a lead: preserve the record and inspect the interrupted apply
+
+### apply-evidence-conflict
+
+- Rule: Recovery must match the private apply and saved collection.
+- Why: a conflicting series or run identity could cause recovery of unrelated work.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `conflicting apply evidence for {branch} in {record}`
+- Next, for a lead: preserve {branch} and {record}. Resolve the conflicting apply evidence before recovery
+
+### apply-built-moved
+
+- Rule: A built branch must still name the recorded tip.
+- Why: finishing the apply would record the wrong work.
+- Exit 1, live.
+- Fields: `run` (path), `branch` (ref), `tip` (sha), `record` (path).
+- Message: `an earlier apply of {run} built {branch} at {tip} and was cut off before it finished, but the branch moved or disappeared`
+- Next, for a lead: preserve the branch and {record}. Inspect the change before manual recovery
+
+### apply-retry-branch
+
+- Rule: A retry must name the interrupted branch.
+- Why: another branch cannot resume the recorded apply.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `different retry branch`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-worktrees-unknown
+
+- Rule: The worktree listing must establish checkout ownership.
+- Why: an incomplete or ambiguous listing cannot exclude another checkout.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot inspect worktree list`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-base-changed
+
+- Rule: The interrupted branch must still point at its base.
+- Why: an advanced branch may contain new commits.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `interrupted branch advanced or cannot be read`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-checkout-missing
+
+- Rule: A retry that unwinds a branch requires its own checkout.
+- Why: the branch alone cannot prove ownership.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `missing interrupted checkout`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-checkout-unverified
+
+- Rule: The interrupted checkout must still hold the recorded branch at its base with a readable index.
+- Why: a replaced checkout could contain unrelated work.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot inspect interrupted checkout`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-index-flags
+
+- Rule: The interrupted index must expose tracked changes.
+- Why: a clean status can omit files marked skip-worktree or assume-unchanged.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `index flags can hide tracked edits`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-checkout-dirty
+
+- Rule: Only a proven clean interrupted checkout may be removed.
+- Why: ignored and untracked files may be independent work.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot prove a clean interrupted checkout at the recorded base`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-branch-raced
+
+- Rule: The branch must still match its base at deletion.
+- Why: a concurrent update could be lost.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `branch changed during recovery`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-branch-absence
+
+- Rule: A missing branch must have no remaining checkout registration.
+- Why: a leftover registration or failed ref lookup leaves ownership uncertain.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot establish that the interrupted branch is absent`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
 
 ### apply-not-done
 

@@ -189,6 +189,11 @@ class Render(unittest.TestCase):
             self.assertIn(t, out)
         self.assertNotIn("\033", out)
 
+    def test_interrupted_apply_help_preserves_advanced_branches(self):
+        flat = " ".join(H.show_command("review", "apply").split())
+        self.assertIn("matching tip and collection", flat)
+        self.assertIn("Preserve any advanced branch for manual inspection", flat)
+
     def test_local_close_help_limits_branch_advice(self):
         flat = " ".join(H.show_command("local", "close").split())
         self.assertIn("only while it points to this run's private applied tip", flat)

@@ -179,6 +179,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local close` checks the private applied tip before suggesting a merge or a rewrite. A reused branch or a public marker alone no longer supplies recovery commands.
 - The local journal test now supplies the private tip when comparing repository names byte for byte and checks that a wrong or missing tip suppresses rewrite advice.
 - The journal test checks the exit status of all four rewrite advice calls so a failed command cannot pass as successful silence.
+- Run verification, cleanup, manual close and interrupted apply now identify preservation refusals with `qargi-refusal/1` codes and recovery guidance. These refusals still exit 1.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
@@ -259,6 +260,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Legacy cleanup advice checks the run’s private applied commit. It withholds discard advice when evidence conflicts or the merge is unconfirmed.
 - Bulk cleanup names the original applied commit even when refs pass. Cleanup offers branch merge or rewrite commands only with matching tip evidence.
 - After scratch loss, stale cleanup checks lifecycle write runs under lock even without an applied marker. A matching merged apply or verified manual closure can qualify.
+- An interrupted `review apply` checks its saved series and run before recovery. Legacy retries preserve advanced branches, dirty worktrees and checkouts whose ownership cannot be established.
+- Interrupted legacy apply retries keep temporary checkouts with assume-unchanged or skip-worktree entries that could conceal edits.
+- Legacy apply retry checks for detached, missing and extra worktrees and refuses incomplete index inspection. Run cleanup keeps leftover apply checkouts for manual inspection.
 
 ## [0.3.23] - 2026-12-10
 
