@@ -654,7 +654,12 @@ class Store:
         need(digest(read_at(fd, name, MAX_REFS, 0o600)) == sha, "lifecycle snapshot hash mismatch")
 
     def show(self):
-        row = self.authority()
+        return self.show_registered(self.authority())
+
+    def show_registered(self, row):
+        """Read-only observation from an already loaded registry snapshot."""
+        need(row.get("run") == self.run and type(row.get("lifecycle")) is int and row["lifecycle"] == 1,
+             "unsupported registry lifecycle marker")
         need(not os.path.lexists(self.area + "/" + self.clean_name), "cleanup in progress; rerun local clean")
         fd = directory(self.path)
         try:
@@ -1266,6 +1271,9 @@ class Store:
             pass
         else:
             raise Refuse('run is marked for lifecycle authority')
+        return self.check_no_remnants()
+
+    def check_no_remnants(self):
         why = ('cleanup ownership unavailable: private lifecycle evidence exists for an unmarked run; '
                'preserve RUN and TMP for manual recovery')
         for parent, names in ((self.area, (self.id, self.id + '.clean', self.clean_name)),
@@ -2011,6 +2019,26 @@ def applied_record(store):
         return row
     finally:
         os.close(fd)
+
+
+def observe_apply(state, row, *, listing=False):
+    """Read the run's own apply evidence for list and feature gates. Never infer a private tip from a branch."""
+    if "lifecycle" not in row and not re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", os.path.basename(row["run"])):
+        return None, None  # Legacy paths without a lifecycle id.
+    store = Store(row["run"])
+    need(store.root == os.path.realpath(state), "state root mismatch")
+    if "lifecycle" in row:
+        if listing:
+            store.show_registered(row)
+        else:
+            store.show()
+    else:
+        store.check_no_remnants()
+    applied = applied_record(store)
+    if applied:
+        need(type(applied.get("schema", 1)) is int and applied.get("schema", 1) == 1,
+             "unsupported private apply record")
+    return store, applied
 
 
 def current_verified(store):

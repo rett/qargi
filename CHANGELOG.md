@@ -182,6 +182,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Run verification, cleanup, manual close and interrupted apply now identify preservation refusals with `qargi-refusal/1` codes and recovery guidance. These refusals still exit 1.
 - `qargi local clean --applied --timings` reports `merged=` for actual private tip checks, including negative verdicts. The bulk total counts that time once and individual registry timings keep it in `checks=`.
 - `qargi local clean --applied --legacy --timings` reports registry time and measures private tip checks during planning and before removal.
+- Local list and feature finish follow each run’s private applied commit and its recorded rewrites, even after branch reuse or loss of the scratch directory.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

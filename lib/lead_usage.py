@@ -368,11 +368,13 @@ class OpenRun(tuple):
 
 def open_runs(state, repo, url, records=None):
     """The runs of this project that still need the lead: [OpenRun (run dir, slug, role, base, what)]."""
+    sys.path.insert(0, HERE)
+    import attempts as A
     rp = os.path.realpath(repo) if repo else ""
     res = []
     for r in registry(state) if records is None else records:
         d = r["run"]
-        if (not os.path.isdir(d) and "lifecycle" not in r) or r.get("cleaned") or r.get("closed"):
+        if r.get("cleaned") or r.get("closed"):
             continue                                      # cleaned, or closed (local close --applied-by-am: taken in by hand)
         same = (r.get("repo") and rp and os.path.realpath(r["repo"]) == rp) or (r.get("url") and url and r["url"] == url)
         if not same:
@@ -383,24 +385,19 @@ def open_runs(state, repo, url, records=None):
             run = OpenRun((d, slug, role, base, what))
             run.cls = r.get("class") if r.get("class") in ("write", "read-only") else None
             res.append(run)
-        if "lifecycle" in r:
-            # Feature gates and compact-check never accept member-written mirrors.
-            import attempts as A
-            try:
-                store = A.Store(d)
-                A.need(store.root == os.path.realpath(state), "state root mismatch")
-                store.show()  # Missing/corrupt new state remains open, never legacy.
-                applied = A.applied_record(store)
-                if applied is not None:
-                    if applied["status"] != "done" or not merged(repo, applied.get("tip", ""), state,
-                            applied.get("branch"), r.get("answers")):
-                        add("applied, not merged")
-                elif A.current_verified(store):
-                    add("verified, not applied")
-                else:
-                    add("prepared, not verified")
-            except (A.Refuse, OSError, ValueError):
-                add("prepared, not verified")
+        try:
+            store, applied = A.observe_apply(state, r)
+            if applied:
+                if applied["status"] != "done" or not merged(repo, applied["tip"], state, answers=r.get("answers")):
+                    add("applied, not merged")
+                continue
+            if "lifecycle" in r:
+                add("verified, not applied" if A.current_verified(store) else "prepared, not verified")
+                continue
+        except (A.Refuse, OSError, ValueError):
+            add("prepared, not verified")
+            continue
+        if not os.path.isdir(d):
             continue
         if os.path.exists(os.path.join(d, "applied")):
             try:

@@ -254,26 +254,33 @@ merged_tip() {
 # plain_v VAR TEXT -> VAR is TEXT without control or escape bytes (what tr -d '\000-\037\177' leaves, in the C locale), with no process: the files of a run are a member's to write
 plain_v() { local -n _pv=$1; local LC_ALL=C; _pv=${2//[[:cntrl:]]/}; }
 
-# merged_prefetch RUN APPLIED-FILE [RUN APPLIED-FILE]... -> MRC[RUN] is the exit status merged_tip answers for each run (0 merged, 2 no tip that is a commit name, else 1) for
-# the runs of a long list at once: the one process of lib/merged.py --batch reads the ref journal once and answers every run, where merged_tip starts one for each. A run whose
-# registry line names no repository is left out (its list row says ?). The same words go to git as merged_tip sends: the file is a member's, the journal and the answers the lead's.
+# Resolve every listed run from the same registry snapshot, even without an applied marker.
 declare -gA MRC=()
 merged_prefetch() {
-  local d f ab atip rp ans i
+  local d i
   local -a recs=() ks=() rcs=()
   MRC=()
   while [ $# -ge 2 ]; do
-    d=$1; f=$2; shift 2
-    reg_val rp "$d" repo; [ -n "$rp" ] || continue
-    ab='' atip=''; read -r ab atip _ < "$f" 2>/dev/null || true
-    reg_ans ans "$d"
-    ks+=("$d"); recs+=("$rp" "$atip" "$ab" "$ans")
+    d=$1
+    ks+=("$d"); recs+=("${LRUNS[$d]}" "$2")
+    shift 2
   done
   [ "${#ks[@]}" -gt 0 ] || return 0
-  mapfile -t rcs < <(printf '%s\0' "${recs[@]}" | python3 -I "$(dirname "$0")/merged.py" --batch --state "$DA_STATE")   # its warning (a journal that cannot be read) goes to the lead, once
-  for i in "${!ks[@]}"; do
-    case ${rcs[i]:-1} in 0|2) MRC[${ks[i]}]=${rcs[i]};; *) MRC[${ks[i]}]=1;; esac
-  done
+  mapfile -t rcs < <(printf '%s\0' "${recs[@]}" | python3 -I "$(dirname "$0")/merged.py" --batch-runs --state "$DA_STATE")
+  for i in "${!ks[@]}"; do MRC[${ks[i]}]=${rcs[i]:-unknown}; done
+}
+
+list_application() {
+  local cl
+  case ${MRC[$1]:-unknown} in
+    0) ap=yes; mg=yes;;
+    1) ap=yes; mg=no;;
+    2) ap=yes; mg='?';;
+    none)
+      ap=no; mg=no
+      if reg_val cl "$1" closed && [ -n "$cl" ]; then ap=closed; mg=-; fi;;
+    *) ap=no; mg='?';;
+  esac
 }
 
 # jq_exact TEXT -> 0 when jq gives TEXT back byte for byte. jq reads a byte that is not UTF-8 as U+FFFD, so a path or a name with such a byte and one that holds that
@@ -3102,12 +3109,12 @@ $vout}"
     mp=()
     for d in ${runs[@]+"${runs[@]}"}; do
       [ -z "$WANT_ACTOR$WANT_FEATURE" ] || list_match "$d" || continue
-      [ ! -f "$d/applied" ] || mp+=("$d" "$d/applied")
+      mp+=("$d" "$d/applied")
     done
     for d in ${gone[@]+"${gone[@]}"}; do
       [ -n "$d" ] || continue
       [ -z "$WANT_ACTOR$WANT_FEATURE" ] || list_match "$d" || continue
-      sv=$(saved_of "$d"); [ -z "$sv" ] || [ ! -f "$sv/applied" ] || mp+=("$d" "$sv/applied")
+      sv=$(saved_of "$d"); mp+=("$d" "${sv:+$sv/applied}")
     done
     merged_prefetch ${mp[@]+"${mp[@]}"}
     # STATE: what each run's dispatch.json and its runner's process say (lib/local_list.py), asked once for all the runs listed; nothing is signalled. A run it says
@@ -3133,13 +3140,7 @@ $vout}"
         age=$((nowe - st)); ages=$(( age < 0 ? 0 : age ))
         if [ "$age" -ge 86400 ]; then ag="$((age / 86400))d"; elif [ "$age" -ge 3600 ]; then ag="$((age / 3600))h"; else ag="$((age / 60))m"; fi
       else ag='?'; fi
-      ap=no; mg=no
-      if [ -f "$d/applied" ]; then
-        ap=yes; reg_val rp "$d" repo
-        if [ -z "$rp" ]; then mg='?'
-        else case ${MRC[$d]:-1} in 0) mg=yes;; 2) mg='?';; esac; fi
-      elif reg_val cl "$d" closed && [ -n "$cl" ]; then ap=closed; mg=-   # local close --applied-by-am: applied by hand, no tip to follow
-      fi
+      list_application "$d"
       { ab=$(<"$d/ability"); } 2>/dev/null || ab='?'
       plain_v ab "$ab"; plain_v sl "${sl:--}"; plain_v dd "$d"
       stv=${RST[$d]:-unknown}
@@ -3165,13 +3166,7 @@ $vout}"
         age=$((nowe - ste)); ages=$(( age < 0 ? 0 : age ))
         if [ "$age" -ge 86400 ]; then ag="$((age / 86400))d"; elif [ "$age" -ge 3600 ]; then ag="$((age / 3600))h"; else ag="$((age / 60))m"; fi
       else ag='?'; fi
-      sv=$(saved_of "$d"); ap=no; mg=no
-      if [ -n "$sv" ] && [ -f "$sv/applied" ]; then
-        ap=yes; reg_val rp "$d" repo
-        if [ -z "$rp" ]; then mg='?'
-        else case ${MRC[$d]:-1} in 0) mg=yes;; 2) mg='?';; esac; fi
-      elif reg_val cl "$d" closed && [ -n "$cl" ]; then ap=closed; mg=-
-      fi
+      sv=$(saved_of "$d"); list_application "$d"
       reg_val ab "$d" ability
       plain_v ab "$ab"; plain_v sl "${sl:--}"
       if [ -n "$JSON" ]; then

@@ -1824,6 +1824,79 @@ class Attempts(_ReportCase):
                 os.close(fd)
             os.close(7)
 
+    def test_merge_verdicts_follow_private_tips_across_branch_reuse(self):
+        import lead_usage
+        repo = self.root / "repo"
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+        repo.mkdir()
+        git("init", "-qb", "main")
+        tree = subprocess.check_output(["git", "-C", repo, "mktree"], input=b"").decode().strip()
+
+        def commit(message):
+            return git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit-tree", tree, "-m", message)
+
+        old, new = commit("older"), commit("newer")
+        for name, tip in (("agent/x", new), ("main", new), ("agent/old", old),
+                          ("worktree-bridge-old", old), ("runtime-old", old)):
+            git("update-ref", "refs/heads/" + name, tip)
+        other = self.root / "qargi.New123"
+        other.mkdir(mode=0o700)
+        rows = []
+        for run, tip in ((self.run, old), (other, new)):
+            store = A.Store(run)
+            with self.locked(store):
+                store.init(b"refs", epoch=10, base="feature/example", base_sha="a"*40)
+            rows.append(dict(run=str(run), repo=str(repo), base="feature/example", lifecycle=1,
+                             slug=run.name, ability="build", answers={"runs": {"owned_refs": ["refs/heads/runtime-*"]}}))
+            self.write(run / "ability", b"build")
+            self.write(run / "refs.before", b"refs")
+            self.write(self.state / "apply" / (run.name + ".json"),
+                       A.encode(dict(run=str(run), branch="agent/x", status="done", tip=tip)))
+        registry = self.state / "local-runs.jsonl"
+        self.write(registry, b"".join(map(A.encode, rows)))
+        journal = self.state / "ref-journal.jsonl"
+        entry = dict(repo=str(repo / ".git"), ref="refs/heads/agent/x", verb="review:apply")
+        self.write(journal, A.encode(dict(entry, new=old)) + A.encode(dict(entry, new=new)))
+
+        def check(expected):
+            opens = lead_usage.open_runs(str(self.state), str(repo), "")
+            self.assertEqual([x[0] for x in opens], [] if expected == "yes" else [str(self.run)])
+            result = subprocess.run([ROOT / "lib/local.sh", "list", "--json"], capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([(x["applied"], x["merged"]) for x in json.loads(result.stdout)["runs"]],
+                             [("yes", expected), ("yes", "yes")])
+            result = self.shell("""
+                source <(sed -n '/^check_apply_merge() {/,/^}/p; /^merged_tip() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                RUN=$1
+                reg_load
+                BASH_ARGV0="$QARGI_TOOL/lib/local.sh"
+                bulk_dir() { :; }
+                rewrite_hint() { :; }
+                check_apply_merge "$2"
+            """, self.run, private.read_text())
+            self.assertEqual(result.returncode, int(expected != "yes"), result.stderr)
+            if expected != "yes":
+                self.assertIn(old[:12], result.stderr)
+
+        private = self.state / "apply" / (self.run.name + ".json")
+        self.write(self.run / "applied", f"agent/x {new} now\n".encode())
+        check("no")
+        (self.run / "applied").unlink()
+        check("no")
+        self.run.rename(self.root / "aside")
+        other.rename(self.root / "other")
+        check("no")
+        del rows[0]["lifecycle"]
+        self.write(registry, b"".join(map(A.encode, rows)))
+        Path(self.store.path).rename(self.root / "aside-state")
+        check("no")
+        with journal.open("ab") as stream:
+            stream.write(A.encode(dict(entry, verb="ref:rewrite", old=old, new=new)))
+        check("yes")
+
     def test_cleanup_checks_write_product_without_a_clone_count(self):
         with self.locked():
             self.prepare()

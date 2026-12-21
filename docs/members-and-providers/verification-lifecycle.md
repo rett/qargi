@@ -168,6 +168,8 @@ Retry checks Git’s worktree list and the run’s temporary checkout names. A d
 
 Archive planning and removal check the run’s own private applied tip, even after reuse of its branch. Ordinary bulk advice uses the same private tip. If the merge is unconfirmed, inspect the named commit. A reused branch may now point elsewhere. A marker alone cannot put a run in the plan. An interrupted comparison keeps the archive and run for retry. A failed listing, filter, cached read or key sort cannot authorize removal as ref drift. Bulk approval cannot authorize dropping commits outside the collected history or a clone whose history cannot be checked. Only an individual `clean RUN --discard` authorizes dropping that clone.
 
+Local list, compact-check and feature finish use the private applied tip even when RUN or its marker is gone. A later application on the same branch cannot settle the earlier run. A recorded rewrite of that commit still counts. Only a legacy run without private apply evidence uses the marker and branch journal fallback.
+
 Passing refs give no assurance that an applied branch still belongs to this run. Individual cleanup and manual close suggest merging the branch only while it points to the private tip. A rewrite hint requires the latest apply journal entry for the branch to name that tip and both commit trees to agree. If only an applied marker remains, preserve the run and inspect the evidence.
 
 Archive cleanup also requires successful input to the comparison loops, completed ownership and symbolic-ref queries, and successful writing and reading of the comparison diagnostics. A heading alone cannot establish drift.
