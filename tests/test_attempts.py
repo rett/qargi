@@ -1204,6 +1204,22 @@ class Cleanup(_AttemptCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(saved.exists())
 
+    def test_legacy_clean_removes_saved_copy_after_removing_cwd(self):
+        self.applied_checkout()
+        saved = self.state / "runs" / self.store.id
+        result = subprocess.run([ROOT / "lib/local.sh", "clean", self.run, "--discard"],
+                                cwd=self.run, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.run.exists())
+        self.assertFalse(saved.exists())
+
+    def test_relative_removal_still_requires_cwd(self):
+        with contextlib.chdir(self.run):
+            self.run.rmdir()
+            self.assertEqual(A.removal_roots([str(self.state)]), {str(self.state)})
+            with self.assertRaises(FileNotFoundError):
+                A.removal_roots(["relative"])
+
     def test_removal_roots_resolve_parent_but_never_a_replaced_leaf(self):
         alias = self.root / "alias"
         alias.symlink_to(self.run)

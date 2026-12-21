@@ -195,6 +195,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi feature finish` keeps distinct registered RUN names visible through aliases. Finish and `qargi lead compact-check` refuse ambiguous registry JSON, including duplicate keys.
 - `qargi local clean` accepts relative and trailing-slash state paths again and checks legacy saved directories for overlaps under their absolute names.
 - Recovery of an interrupted legacy save now leaves the retired copy in place if another registered RUN or TMP occupies either name, including during stale cleanup and `--discard`.
+- Legacy `qargi local clean` can remove a saved copy at an absolute path after deleting the working directory it started in.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
