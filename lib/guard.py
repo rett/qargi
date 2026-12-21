@@ -718,7 +718,7 @@ GLOB_ENTRIES = 100000                                        # directory entries
 NAME_MAX = 255                                               # the longest name of a directory entry (readdir's d_name): a glob pattern that needs more characters than this matches no name (glob_matcher)
 HOLD_DIRS = 20000                                            # directories looked into, in all, below the directories a call removes, moves or copies over, to find a project's skills or agents directory in one (holds_resource); more is refused
 HARDLINK_WALK = 100000                                       # entries of a source tree read, in all, where a recursive copy goes over a directory that is there, to find a file of many names it writes into (copied_over); more is refused
-BUDGET = 5.0                                                 # seconds of checking before a call is refused, counted from the start of judge() and checked in every loop (tick): the hook is killed at its timeout, and a hook that times out does not block
+BUDGET = 5.0                                                 # seconds from file screening or the start of judge(), checked in loops (tick): a hook killed at its timeout does not block
 MAX_BRACE = 256                                              # words one brace expression may stand for; more is refused, not cut (the words past the cut would be unchecked)
 MAX_BRACE_WORK = 20000                                       # brace words, in all, that one call may expand
 _DEADLINE = [None]
@@ -3157,7 +3157,13 @@ def registry_records():
             pass
 
 
+_FILE_RUNS = [None]  # One validated snapshot through the file call's sandbox and ordinary rules.
+
+
 def registry_rows():
+    if _FILE_RUNS[0] is not None:
+        yield from _FILE_RUNS[0].items()
+        return
     for row in registry_records():
         yield os.path.realpath(row["run"]), row
 
@@ -3169,6 +3175,8 @@ def registered_tmp(row):
 
 def registered_tmps():
     for run, row in registry_rows():
+        if _FILE_RUNS[0] is not None and "cleaned" in row:
+            continue
         if tmp := registered_tmp(row):
             yield run, tmp
 
@@ -9744,6 +9752,14 @@ def enveloped(call, need):
     return None, Call(call.kind, call.name, body, "", os.path.join(run, "clone"))
 
 
+def file_registry():
+    """Read all candidate registries before considering a writer exception."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paths_doc
+    _, latest = paths_doc.sandbox_registries(sorted(state_dirs()), tick=tick)
+    return {path: row for path, (row, _) in latest.items()}
+
+
 def file_refusal(call, need):
     """The refusal of a file tool's call under the sandbox, or None: the path, resolved as the rules resolve it, must be one the box of the member's run shows
     (written: one it binds writable). The run is the one the call is made in, else the run the path lies in or whose TMP it is."""
@@ -9763,23 +9779,25 @@ def file_refusal(call, need):
     # can move or release a TMP, so it must also retire an earlier match.
     search = call.kind == "search"
     targets = {path: (None, False) for path in (run, enclosing) if path}
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import paths_doc
-    for path, row in paths_doc.latest_runs(registry_records()).items():
+    for path, row in registry_rows():
+        tick()
         if path == run or path == enclosing:
             targets[path] = (row, False)  # check these runs even if closed or cleaned
             continue
-        if row.get("cleaned"):
+        if "cleaned" in row:
             continue
         tmp = registered_tmp(row)
         contains = tmp is not None and inside(full, tmp)
         touches_run = inside(full, path) or (search and inside(path, full))
-        if contains or (search and tmp and inside(tmp, full)) or (touches_run and run_like(path)):
+        # Even a missing command RUN, or one stripped of its markers,
+        # stays reserved. It can deny a path but cannot supply a box.
+        if contains or (search and tmp and inside(tmp, full)) or (touches_run and ("command_request" in row or run_like(path))):
             targets[path] = (row, contains)
     # An external TMP can survive RUN until cleanup. It can deny access
     # even inside another run's view or for an accepted writer. Only a live
     # run containing the target (never a search descendant) can supply a box.
     for target, (row, contains) in targets.items():
+        tick()
         if contains and not run and is_run(target):
             run = target
         if need.required and target == run:
@@ -9798,7 +9816,7 @@ def file_refusal(call, need):
         return with_code("member-box-run", "qargi guard: %s, and %s." % (why, held))
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import member_sandbox
-    if not member_sandbox.visible(full, row, write=write, search=search):
+    if not member_sandbox.visible(full, row, write=write, search=search, tick=tick):
         return with_code("member-box-path", "qargi guard: the box of the run %s does not %s %s (resolved: %s), and %s; %s the clone, OUT or TMP of your run."
                          % (run, "let a member write" if write else "show", call.path or full, full, held, "write in" if write else "read"))
     return None
@@ -9813,20 +9831,30 @@ def screen(call):
         mark = os.environ.get(MEMBER_MARK)
         if mark is not None and (not mark or not is_run(os.path.realpath(mark))):
             return with_code("member-box-run", "qargi guard: the member mark does not name a run.")
+        if call.kind != "shell":
+            _DEADLINE[0] = _CLOCK[0]() + BUDGET
+            try:
+                _FILE_RUNS[0] = file_registry()
+            except (OSError, ValueError, RecursionError):
+                return with_code("member-box-run", "qargi guard: cannot validate the registry of local runs.")
         need = sandbox_need(call)
         if need.run and (need.project or need.row) and wrong_runtime(need.row):
             return with_code("member-box-run", "qargi guard: the current run is not for this in-session runtime.")
         if call.kind == "shell":
             why, body = enveloped(call, need)
         else:
+            if need.run and ("closed" in need.row or "cleaned" in need.row):
+                return with_code("member-box-run", "qargi guard: the current run is closed or cleaned.")
             why, body = file_refusal(call, need), None
+            tick()
+        return why or judge(body or call)
+    except TooSlow:
+        return with_code("member-box-run", "qargi guard: checking the registry of local runs took longer than %d seconds." % BUDGET)
     except SandboxUnread as e:
         return "qargi guard: %s." % e
     finally:
+        _FILE_RUNS[0] = _DEADLINE[0] = None
         clear_caches()
-    if why:
-        return why
-    return judge(body or call)
 
 
 # --- the decisions
@@ -9859,10 +9887,14 @@ def judge(call):
     if why:
         return why
     clear_caches()
-    _DEADLINE[0] = _CLOCK[0]() + BUDGET
+    if _DEADLINE[0] is None:  # screened file calls already spent part of this budget
+        _DEADLINE[0] = _CLOCK[0]() + BUDGET
     try:
         _OUT[0] = out_dir(call)
-        return decide_call(call)
+        result = decide_call(call)
+        if call.kind != "shell":
+            tick()
+        return result
     except TooNested:
         return ("qargi guard: substitutions nested more than %d deep cannot be checked in the time the hook has, so the command is not available to an agent. "
                 "Write it in parts." % MAX_NESTED)

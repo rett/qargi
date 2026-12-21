@@ -555,7 +555,7 @@ class Store:
             raise Legacy("legacy run: re-prepare, or clean --discard; no lifecycle adoption")
         need(type(row["lifecycle"]) is int and row["lifecycle"] == 1, "unsupported registry lifecycle marker")
         if active:
-            need(not row.get("closed") and not row.get("cleaned"), "lifecycle run is closed or cleaned")
+            need("closed" not in row and "cleaned" not in row, "lifecycle run is closed or cleaned")
         return row
 
     def _validate(self, record, fd):
@@ -660,7 +660,7 @@ class Store:
             if "request" in record["prepared"]:
                 request = record["prepared"]["request"]
                 # the registry line of a project with extra runtimes names the run's runtime, which the request binds; a line without the key was prepared without
-                # extras and is not compared. model and model_confirmed of the line are display fields: no check reads them.
+                # extras and is not compared. model and model_confirmed are display fields, not inputs to request validation.
                 need(all(row.get(k) == request[v] for k, v in (
                     ("project", "project"), ("ability", "role"), ("class", "class"), ("profile", "profile")) + ((("runtime", "runtime"),) if "runtime" in row else ())),
                      "prepared command request disagrees with lead registry; re-prepare")
@@ -713,7 +713,9 @@ class Store:
         and opened through the descriptor of its parent without following a link, its identity read from those two descriptors, and
         the generation token written into the directory just opened. init compares the directory it finds with this evidence, so a
         directory put in TMP's place between the two is refused rather than adopted. On a failure nothing made here is left."""
-        excluded = check_allocation(os.path.dirname(self.run), parent)
+        excluded, historical = check_allocation(os.path.dirname(self.run), parent)
+        need(not any(paths_doc.below(p, self.run) for p in historical),
+             "new RUN contains a historical scratch parent")
         need(not any(paths_doc.below(self.run, p) or paths_doc.below(p, self.run) for p in excluded),
              "new RUN overlaps a member RUN, TMP or tool bind")
         if parent is None:
@@ -722,13 +724,14 @@ class Store:
             need(not paths_doc.below(parent, self.run), "QARGI_RUN_TMP inside the new RUN")
             alphabet = string.ascii_letters + string.digits
             names = ('qargi-run.' + ''.join(secrets.choice(alphabet) for _ in range(6)) for _ in range(100))
+        reserved = excluded | historical
         pfd = directory(parent, private_leaf=False)
         try:
             pst = os.fstat(pfd)
             for name in names:
                 candidate = parent + '/' + name
                 self._tmp_place(candidate)
-                if name != 'tmp' and any(paths_doc.below(p, candidate) for p in excluded):
+                if name != 'tmp' and any(paths_doc.below(p, candidate) for p in reserved):
                     continue  # even an absent registered path is reserved until cleanup
                 try:
                     os.mkdir(name, 0o700, dir_fd=pfd)

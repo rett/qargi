@@ -181,6 +181,19 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The model guide now describes both lines of in-session `qargi agent for` output and the `sandbox` and optional `runtime` fields in `--json` output.
 - `qargi local run` now stops before sign-in refresh or an attempt when the command runtime’s nested sandbox hides the private `qargi` link or its installed executable.
 - `qargi agent for` help now distinguishes `runtime-profile-model` in projects with extra local runtimes from the catalog error for a single command runtime.
+- Local preparation and launch reject duplicate registry keys, invalid close or cleanup timestamps, malformed lifecycle IDs and conflicting RUN identities. Purely legacy aliases still share cleanup status.
+- Local members can use a new RUN or TMP under a previous scratch parent. Preparation checks generated paths before populating them. Launch rechecks final mounts under the allocation lock and refuses changed checkout or scratch masks.
+- Command members recheck prepared TMP ownership before version queries and startup. Writers accepted without a sandbox must still have permission and safe reservations after waiting and before refresh or dispatch.
+- Strong command launches stop before refresh or dispatch when the runtime declares a mask covering the installed qargi library directory or its resolved endpoint.
+- The model and provider guides qualify `runtime-profile-model` by project configuration and explain when local selection, list and review output includes sandbox, runtime and requested model details.
+- Command launches recheck the resolved program and pinned script after waiting for allocations, including before version queries and sign-in refreshes.
+- Per-call launches recheck the prepared TMP and open registration after waiting for allocations, before starting the sandbox helper.
+- The host file guard checks all state registries before allowing a writer exception. Invalid cleanup markers, duplicate keys and conflicting run registrations stop the call.
+- The guard now counts registry checks and sandbox visibility against the same five-second budget as the rest of a host file call.
+- Prepared launches verify both RUN and TMP ownership after the final registry wait, including when TMP is outside RUN.
+- Command launches detect replacements of definition-relative programs and reject links in pinned script paths after allocation waits, even when a link reaches the original file.
+- Lifecycle tests use an isolated executable for requestless commands and keep allocation lock checks within their scratch fixtures.
+- Prepared launches reject changes to registry fields or their types at the final check, including role and profile changes and invalid closure markers. A command attempt can still clear `verified`.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

@@ -10,6 +10,7 @@ import io
 import json
 import secrets
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -33,6 +34,22 @@ def put(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     return path
+
+
+def allocation_locks(root):
+    # A running member can hold a lock on an ancestor of this fixture.
+    # Keep real lock checks on the root and everything beneath it.
+    ancestors = {(st.st_dev, st.st_ino) for st in map(Path.stat, root.parents)}
+    directory_lock = M._directory_lock
+
+    def fixture_lock(fd, command, kind):
+        if command == fcntl.F_OFD_GETLK:
+            st = os.fstat(fd)
+            if (st.st_dev, st.st_ino) in ancestors:
+                return fcntl.F_UNLCK
+        return directory_lock(fd, command, kind)
+
+    return mock.patch.object(M, "_directory_lock", fixture_lock)
 
 
 class Scratch(unittest.TestCase):
@@ -91,6 +108,9 @@ class Scratch(unittest.TestCase):
         (second_home / ".codex").symlink_to(external / "second")
         return [put(p / "marker", "fixture") for p in (xdg / "anthropic", external / "first", external / "second")]
 
+    def isolate_allocation_locks(self):
+        self.enterContext(allocation_locks(self.root))
+
 
 class Policy(Scratch):
     def setUp(self):
@@ -98,19 +118,7 @@ class Policy(Scratch):
         self.passwd = self.root / "account"
         self.passwd.mkdir()
         self.enterContext(mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.passwd))))
-        # A running member can hold a lock on an ancestor of this fixture.
-        # Keep real lock checks on the root and everything beneath it.
-        ancestors = {(st.st_dev, st.st_ino) for st in map(Path.stat, self.root.parents)}
-        directory_lock = M._directory_lock
-
-        def fixture_lock(fd, command, kind):
-            if command == fcntl.F_OFD_GETLK:
-                st = os.fstat(fd)
-                if (st.st_dev, st.st_ino) in ancestors:
-                    return fcntl.F_UNLCK
-            return directory_lock(fd, command, kind)
-
-        self.enterContext(mock.patch.object(M, "_directory_lock", fixture_lock))
+        self.isolate_allocation_locks()
 
     def test_shipped_privacy_does_not_consult_the_pack_library(self):
         import guard
@@ -277,14 +285,47 @@ class Policy(Scratch):
             for step in (signin, lock, attempt, weak):
                 step.assert_not_called()
 
+    def prepared_tmp(self):
+        """Create private scratch evidence and hold the real lifecycle lock on fd 7."""
+        self.tmp = self.tmp.rename(self.root / "qargi-run.Abc123")
+        self.row.update(tmpdir=str(self.tmp), lifecycle=1, command_request=1)
+        for directory in (self.state, self.run_dir, self.tmp):
+            directory.chmod(0o700)
+        put(self.registry, json.dumps(self.row) + "\n").chmod(0o600)
+        store = M.local_run.A.Store(self.run_dir)
+        try:
+            saved = os.dup(7)
+        except OSError:
+            saved = None
+        if saved is not None:
+            self.addCleanup(os.close, saved)
+            self.addCleanup(os.dup2, saved, 7)
+        fd = store.open_lock()
+        if fd != 7:
+            os.dup2(fd, 7)
+            os.close(fd)
+        self.addCleanup(os.close, 7)
+        fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fd, tmp = store.open_work(str(self.tmp))
+        try:
+            tmp["generation"] = store._stamp_generation(fd)
+        finally:
+            os.close(fd)
+        work = dict(run=store._work_identity(self.row["run"]), tmp=tmp)
+        Path(store.path).mkdir(mode=0o700)
+        put(Path(store.path) / "work.json", json.dumps(work)).chmod(0o600)
+        return store
+
     def test_early_refresh_holds_mounts_through_dispatch(self):
+        self.prepared_tmp()
         runner = M.local_run
         source = str(put(self.home / ".codex-members/marker", "fixture"))
         work = self.tmp / "refresh/work"
         work.mkdir(parents=True)
         home = dict(copies=[("auth", source)], expires={}, refresh_tried=set(),
                     private={"auth": {"expiry": {}, "refresh": {}}})
-        plan = dict(home=home, timeout_s=60)
+        plan = dict(home=home, timeout_s=60, env={"TMPDIR": str(self.tmp)},
+                    exe=str(put(self.tools / "client", "\x7fELF")))
 
         def refresh(*args):
             _, reader = runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None,
@@ -534,6 +575,687 @@ class Policy(Scratch):
         with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "protected path"):
             box.hold_directories(locks)
 
+    def test_external_tmp_under_historical_scratch(self):
+        self.outside_hidden_roots()
+        parent = self.root / "historical"
+        parent.mkdir()
+        self.tmp = parent / "qargi-run.Abc123"
+        self.tmp.mkdir()
+        self.row["tmpdir"] = str(self.tmp)
+        old = dict(run=str(parent / "qargi.OLD123"), tmpdir=str(parent / "gone"),
+                   cleaned="2025-01-01T00:00:00Z")
+        data = "\n".join(map(json.dumps, (self.row, old)))
+        put(self.registry, data)
+        with mock.patch.object(M, "allocation_roots", return_value=[str(self.root)]):
+            M.allocation_exclusions(str(self.run_dir.parent), str(parent))
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            with self.subTest(shape=shape):
+                box = M.view(self.row, shape, modes)
+                self.assertIn(str(parent), M._expect(box)["tmpfs"])
+                self.assertEqual(box.binds[str(self.tmp)], "rw")
+                with contextlib.ExitStack() as locks:
+                    box.hold_directories(locks)
+        self.assertEqual(self.registry.read_text(), data)
+
+    def test_generated_names_cannot_contain_historical_parents(self):
+        run = self.passwd / "qargi.Abc123"
+        run.mkdir()
+        store = M.local_run.A.Store(run)
+        candidate = self.passwd / "qargi-run.AAAAAA"
+        alias = self.root / "old-parent"
+        alias.symlink_to(self.passwd)
+        for parent in (run, run / "gone", candidate, candidate / "gone",
+                       alias / candidate.name / "gone"):
+            old = dict(run=str(parent / "qargi.OLD123"), tmpdir=str(parent / "former"),
+                       cleaned="2025-01-01T00:00:00Z")
+            put(self.registry, json.dumps(old))
+            with (self.subTest(parent=parent), mock.patch.dict(os.environ, QARGI_RUN_TMP=str(self.passwd)),
+                  mock.patch.object(secrets, "choice", return_value="A"), mock.patch.object(os, "mkdir") as create):
+                with self.assertRaisesRegex(M.local_run.A.Refuse, "historical scratch parent|no free"):
+                    store.make_tmp(str(self.passwd))
+                create.assert_not_called()
+                self.assertFalse(candidate.exists())
+
+    def test_scratch_masks_never_authorize_tools_or_overlap(self):
+        parent = self.root / "history"
+        tools = parent / "other/tools"
+        tools.mkdir(parents=True)
+        alias = self.root / "alias"
+        alias.symlink_to(parent)
+        with self.registry.open("a") as stream:
+            stream.write(json.dumps(dict(run=str(alias / "gone"), tmpdir=str(parent / "gone"), cleaned="2026-01-02T00:00:00Z")))
+        original = self.registry.read_text()
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            put(self.registry, original)
+            for tool in (tools, parent, parent.parent):
+                self.answers(binds=[str(tool)])
+                with self.subTest(tool=tool, shape=shape), self.assertRaises(M.Refused):
+                    M.view(self.row, shape, modes)
+            self.answers()
+            conflict = self.row | {"tmpdir": str(parent)}
+            put(self.registry, original + "\n" + json.dumps(conflict))
+            with self.assertRaisesRegex(M.Refused, "protected path"):
+                M.view(conflict, shape, modes)
+            nested = parent / "new"
+            nested.mkdir(exist_ok=True)
+            current = self.row | {"tmpdir": str(nested)}
+            put(self.registry, original + "\n" + json.dumps(current))
+            M.view(current, shape, modes)
+            for foreign in (parent, nested, nested / "child"):
+                link = self.root / "redirect"
+                link.symlink_to(foreign)
+                for run, tmp in ((link, self.other), (self.sibling, link)):
+                    row = dict(run=str(run), tmpdir=str(tmp), closed="2026-01-01T00:00:00Z")
+                    put(self.registry, json.dumps(current) + "\n" + json.dumps(row))
+                    with self.subTest(run=run, tmp=tmp, shape=shape), self.assertRaisesRegex(M.Refused, "protected path"):
+                        M.view(current, shape, modes)
+                link.unlink()
+
+    def test_checkout_forms_protect_mounts_and_allocations(self):
+        self.outside_hidden_roots()
+        lexical, real = self.root / "lexical", self.root / "real"
+        lexical.mkdir()
+        (real / "child").mkdir(parents=True)
+        (lexical / "link").symlink_to(real / "child")
+        site = str(lexical / "link/..")
+        for group, key in (("repo", "path"), ("worktrees", "root")):
+            put(self.conf / "projects/q.json", json.dumps({group: {key: site}}))
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                box = M.view(self.row, shape, modes)
+                for path in (lexical, real):
+                    self.assertIn(str(path), M._expect(box)["tmpfs"])
+                    with mock.patch.object(M, "allocation_roots", return_value=[str(self.root)]):
+                        with self.assertRaises(M.Refused):
+                            M.allocation_exclusions(str(path), None)
+                    conflict = self.row | {"tmpdir": str(path)}
+                    put(self.registry, json.dumps(conflict))
+                    with self.assertRaisesRegex(M.Refused, "protected path"):
+                        M.view(conflict, shape, modes)
+                    put(self.registry, json.dumps(self.row))
+                    self.answers(binds=[str(path)])
+                    with self.assertRaises(M.Refused):
+                        M.view(self.row, shape, modes)
+                    self.answers()
+            # The actual checkout can coincide with SCR even though its
+            # lexical name and the current run's parent differ.
+            (lexical / "link").unlink()
+            (lexical / "link").symlink_to(self.run_dir)
+            for shape, modes in (("per_call", None), ("process", PROCESS)):
+                with self.assertRaises(M.Refused):
+                    M.view(self.row, shape, modes)
+            (lexical / "link").unlink()
+            (lexical / "link").symlink_to(real / "child")
+
+    def test_final_check_rereads_protected_sites_after_lock_wait(self):
+        boxes = [M.view(self.row, "per_call"), M.view(self.row, "process", PROCESS)]
+        put(self.conf / "projects/q.json", json.dumps({"repo": {"path": str(self.tmp / "checkout")}}))
+        for box in boxes:
+            with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "protected path"):
+                box.hold_directories(locks)
+
+    def test_final_check_invalidates_new_and_redirected_checkouts(self):
+        self.outside_hidden_roots()
+        self.answers(binds=[str(self.tools)])
+        site = self.root / "visible"
+        site.mkdir()
+        alias = self.root / "checkout"
+        project = self.conf / "projects/q.json"
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            for path in (self.tools, site):
+                put(project, "{}")
+                box = M.view(self.row, shape, modes)
+                self.assertIn(str(self.tools), box.binds)
+                self.assertNotIn(str(site), M._expect(box)["tmpfs"])
+                put(project, json.dumps({"worktrees": {"root": str(path)}}))
+                with self.subTest(shape=shape, path=path), contextlib.ExitStack() as locks, self.assertRaises(M.Refused):
+                    box.hold_directories(locks)
+            alias.symlink_to(self.other)
+            put(project, json.dumps({"repo": {"path": str(alias)}}))
+            box = M.view(self.row, shape, modes)
+            alias.unlink()
+            alias.symlink_to(site)
+            with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "masks changed"):
+                box.hold_directories(locks)
+            alias.unlink()
+
+    def test_final_check_covers_added_binds_and_limits_private_exceptions(self):
+        source = str(put(self.home / ".codex-members/marker", "fixture"))
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            box.binds[source] = "rw"
+            with contextlib.ExitStack() as locks:
+                box.hold_directories(locks, refresh_source=source)
+            for path in (self.repo, self.other, self.conf, self.state, self.project, self.sibling):
+                box.binds[str(path)] = "rw"
+                with self.subTest(shape=shape, path=path), contextlib.ExitStack() as locks, self.assertRaises(M.Refused):
+                    box.hold_directories(locks, refresh_source=source)
+                del box.binds[str(path)]
+
+    def test_final_check_refuses_directory_in_place_of_private_file(self):
+        box = M.view(self.row, "process", PROCESS)
+        self.allow.unlink()
+        self.allow.mkdir()
+        with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "protected path"):
+            box.hold_directories(locks)
+
+    def test_final_check_tracks_parents_even_under_existing_masks(self):
+        self.answers(binds=[str(self.tools)])
+        boxes = [M.view(self.row, "per_call"), M.view(self.row, "process", PROCESS)]
+        with self.registry.open("a") as stream:
+            stream.write(json.dumps(dict(run=str(self.run_dir.parent / "new"), tmpdir=str(self.sibling))) + "\n")
+        for box in boxes:
+            with contextlib.ExitStack() as locks:
+                box.hold_directories(locks)
+        with self.registry.open("a") as stream:
+            stream.write(json.dumps(dict(run=str(self.home / "gone"), tmpdir=str(self.other), cleaned="2026-01-02T00:00:00Z")))
+        for box in boxes:
+            with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "masks changed"):
+                box.hold_directories(locks)
+        with self.assertRaises(M.Refused):
+            M.view(self.row, "per_call")
+
+    def test_ambiguous_registry_never_releases_reservations(self):
+        boxes = [M.view(self.row, "per_call"), M.view(self.row, "process", PROCESS)]
+        alias = self.sibling.with_name("qargi.OTH123")
+        alias.symlink_to(self.sibling)
+        first = dict(lifecycle=1, run=str(self.sibling), tmpdir=str(self.tools), closed="2026-01-01T00:00:00Z")
+        second = dict(lifecycle=1, run=str(alias), tmpdir=str(self.other), cleaned="2026-01-02T00:00:00Z")
+        elsewhere = second | {"run": str(self.root / self.sibling.name)}
+        legacy = dict(run=str(alias), tmpdir=str(self.other), cleaned="2026-01-02T00:00:00Z")
+        duplicate = json.dumps(first)[:-1] + ', "tmpdir": "/private-value"}'
+        cases = [(duplicate,), (json.dumps(first)[:-1] + ', "answers":{"k":1,"k":2}}',)]
+        for other in (second, elsewhere, legacy, legacy | {"run": elsewhere["run"]}, legacy | {"run": first["run"]}):
+            pair = (json.dumps(first), json.dumps(other))
+            cases.extend((pair, pair[::-1]))
+        for name in ("qargi.short", "qargi.abcdefg", "qargi.a-bcde", "other"):
+            claim = first | {"run": str(self.root / name)}
+            cleanup = legacy | {"run": claim["run"]}
+            pair = (json.dumps(claim), json.dumps(cleanup))
+            cases.extend((pair[:1], pair, pair[::-1]))
+        for lines in cases:
+            with self.subTest(lines=lines):
+                data = "\n".join((json.dumps(self.row), *lines))
+                put(self.registry, data)
+                with self.assertRaisesRegex(M.Refused, "registry"):
+                    M.allocation_exclusions(str(self.passwd), None)
+                for box in boxes:
+                    with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "registry"):
+                        box.hold_directories(locks)
+                for shape, modes in (("per_call", None), ("process", PROCESS)):
+                    with self.assertRaisesRegex(M.Refused, "registry") as error:
+                        M.view(self.row, shape, modes)
+                    self.assertNotIn(str(self.root), str(error.exception))
+                    self.assertNotIn("private-value", str(error.exception))
+                self.assertEqual(self.registry.read_text(), data)
+        parent = self.root / "alias"
+        parent.symlink_to(self.sibling.parent)
+        for cleaned in ({}, {"cleaned": "2026-01-02T00:00:00Z"}):
+            latest = first | {"run": str(parent / self.sibling.name)} | cleaned
+            put(self.registry, "\n".join(map(json.dumps, (self.row, first, latest))))
+            self.assertEqual(str(self.tools) in M.view(self.row, "per_call").foreign_tmps, not cleaned)
+
+    def test_invalid_release_markers_fail_before_and_after_allocation_wait(self):
+        shapes = (("per_call", None), ("process", PROCESS))
+        boxes = [M.view(self.row, shape, modes) for shape, modes in shapes]
+        foreign = dict(run=str(self.sibling), tmpdir=str(self.tools), closed="2026-01-01T00:00:00Z")
+        for identity in ({}, {"lifecycle": 1}):
+            row = foreign | identity
+            for mark in (True, False, None, 0, 1, [], {"pending": True}, "", "false", "2025-02-29T00:00:00Z",
+                         "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00Z "):
+                bad = row | {"cleaned": mark}
+                with self.subTest(identity=identity, mark=mark):
+                    data = "\n".join(map(json.dumps, (self.row, bad)))
+                    put(self.registry, data)
+                    with self.assertRaisesRegex(M.Refused, "registry"):
+                        M.allocation_exclusions(str(self.passwd), None)
+                    for box, (shape, modes) in zip(boxes, shapes):
+                        with self.assertRaisesRegex(M.Refused, "registry"):
+                            M.view(self.row, shape, modes)
+                        with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "registry"):
+                            box.hold_directories(locks)
+                    self.assertEqual(self.registry.read_text(), data)
+            for invalid in (row | {"closed": False}, row | {"cleaned": True}, row | {"tmpdir": "relative"}):
+                put(self.registry, "\n".join(map(json.dumps, (self.row, invalid, row))))
+                with self.assertRaisesRegex(M.Refused, "registry"):
+                    M._probe_view("process", PROCESS)
+
+    def test_writer_exception_requires_safe_reservations(self):
+        runner = M.local_run
+        plan = dict(runtime="fixture", project="p", env={"TMPDIR": str(self.tmp)}) | {"class": "write"}
+        valid = self.registry.read_text()
+        with (mock.patch.object(runner.A, "Store") as store,
+              mock.patch.object(runner.P, "sandbox_acceptance", return_value=dict(by="owner", at="then")) as accepted,
+              mock.patch.object(M, "_launch", side_effect=M.Refused("host unavailable")),
+              mock.patch.object(subprocess, "Popen") as start):
+            store.return_value.authority.return_value = self.row
+            for modes in (None, PROCESS):
+                plan["sandbox"] = modes
+                for extra in ("broken", json.dumps(dict(run=str(self.tmp / "nested"), tmpdir=str(self.other))),
+                              json.dumps(dict(run=str(self.sibling), tmpdir=str(self.clone), closed="2026-01-01T00:00:00Z")), ""):
+                    put(self.registry, valid + extra)
+                    if not extra:
+                        put(self.conf / "projects/q.json", json.dumps({"worktrees": {"root": str(self.run_dir.parent)}}))
+                    with self.subTest(modes=modes, extra=extra), self.assertRaisesRegex(runner.Stop, "member-sandbox-off") as err:
+                        runner.prepare_sandbox(plan, self.row["run"])
+                    self.assertNotIn(str(self.root), str(err.exception))
+                    accepted.assert_not_called()
+                put(self.conf / "projects/q.json", "{}")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertIsNone(runner.prepare_sandbox(plan, self.row["run"]))
+            self.assertIn("SANDBOX=weak", out.getvalue())
+            start.assert_not_called()
+
+    def test_accepted_writer_rechecks_after_wait_before_each_start(self):
+        runner = M.local_run
+        self.prepared_tmp()
+        client = put(self.tools / "client", "inert")
+        valid = self.registry.read_text()
+        project = self.conf / "projects/q.json"
+        foreign = dict(run=str(self.sibling), tmpdir=str(self.tmp / "reserved"))
+        with (mock.patch.object(runner.P, "sandbox_acceptance", return_value=dict(by="owner", at="then")),
+              mock.patch.object(M, "_launch", side_effect=M.Refused("host unavailable")),
+              mock.patch.object(subprocess, "Popen") as start, mock.patch.object(runner.PE, "query_version") as version,
+              contextlib.redirect_stdout(io.StringIO()), contextlib.ExitStack() as locks):
+            for modes in (None, PROCESS):
+                plan = dict(runtime="fixture", project="p", sandbox=modes, env={"TMPDIR": str(self.tmp)},
+                            cwd=str(self.clone), exe=str(client), version_argv=["--version"], bind_locks=locks)
+                plan["class"] = "write"
+                plan["box_row"] = runner.prepare_sandbox(plan, self.row["run"])
+                self.assertIsNone(plan["box_row"])
+                for extra, site in ((foreign, {}), (foreign | {"cleaned": "false"}, {}),
+                                    (self.row | {"closed": "2026-01-01T00:00:00Z"}, {}),
+                                    (self.row | {"tmpdir": str(self.passwd)}, {}),
+                                    (None, {"repo": {"path": str(self.tmp)}}),
+                                    (None, {"worktrees": {"root": str(self.run_dir.parent)}})):
+                    put(self.registry, valid + (json.dumps(extra) if extra else ""))
+                    put(project, json.dumps(site))
+                    for action in ("version", "refresh", "dispatch"):
+                        with (self.subTest(modes=modes, extra=extra, site=site, action=action),
+                              self.assertRaisesRegex(runner.Stop, "member-sandbox-off") as error):
+                            if action == "version":
+                                runner.client_record(plan)
+                            else:
+                                refresh = (str(self.tmp), {}, str(client)) if action == "refresh" else None
+                                runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None, refresh=refresh)
+                        self.assertNotIn(str(self.root), str(error.exception))
+                put(self.registry, valid)
+                put(project, "{}")
+            start.assert_not_called()
+            version.assert_not_called()
+
+    def launch_fixture(self):
+        runner = M.local_run
+        self.store = self.prepared_tmp()
+        self.client = put(self.tools / "client", "\x7fELF")
+        self.client.chmod(0o755)
+        self.start = self.enterContext(mock.patch.object(subprocess, "Popen"))
+        self.version = self.enterContext(mock.patch.object(runner.PE, "query_version", return_value=(0, "fixture")))
+        self.accept = self.enterContext(mock.patch.object(runner.P, "sandbox_acceptance", return_value=dict(by="owner", at="then")))
+        self.probe = self.enterContext(mock.patch.object(M, "_launch", return_value=0))
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def launch_plan(self, modes, strong=False):
+        self.probe.side_effect = None if strong else M.Refused("host unavailable")
+        plan = dict(runtime="fixture", project="p", sandbox=modes, env={"TMPDIR": str(self.tmp)},
+                    cwd=str(self.clone), exe=str(self.client), version_argv=["--version"], home=None,
+                    env_pass=[], bind_locks=self.enterContext(contextlib.ExitStack()))
+        plan["class"] = "write"
+        plan["box_row"] = M.local_run.prepare_sandbox(plan, self.row["run"])
+        self.assertEqual(plan["box_row"], self.row if strong else None)
+        return plan
+
+    def refuses_clients(self, plan, reason):
+        runner = M.local_run
+        for action in ("version", "refresh", "dispatch"):
+            with self.subTest(action=action), self.assertRaisesRegex(runner.Stop, "member-sandbox-off.*" + reason):
+                if action == "version":
+                    runner.client_record(plan)
+                else:
+                    refresh = (str(self.tmp / "work"), {}, str(self.client)) if action == "refresh" else None
+                    runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None, refresh=refresh)
+        self.start.assert_not_called()
+        self.version.assert_not_called()
+
+    def test_launch_rechecks_store_generation_directory_and_lock_after_wait(self):
+        self.launch_fixture()
+        token = self.tmp / M.local_run.A.TMP_TOKEN
+        evidence = Path(self.store.path) / "work.json"
+        original = evidence.read_text()
+        for modes, strong in ((None, False), (PROCESS, False), (PROCESS, True)):
+            plan = self.launch_plan(modes, strong)
+            with self.subTest(modes=modes, strong=strong):
+                old = self.tmp.rename(self.root / "old")
+                self.tmp.mkdir(mode=0o700)
+                put(token, (old / token.name).read_text()).chmod(0o600)
+                self.refuses_clients(plan, "TMP ownership")
+                token.unlink()
+                self.tmp.rmdir()
+                old.rename(self.tmp)
+                saved = token.read_text()
+                token.unlink()
+                self.refuses_clients(plan, "TMP ownership")
+                put(token, saved).chmod(0o600)
+                work = json.loads(original)
+                del work["tmp"]["generation"]
+                put(evidence, json.dumps(work))
+                self.refuses_clients(plan, "TMP ownership")
+                put(evidence, original)
+                fcntl.flock(7, fcntl.LOCK_UN)
+                self.refuses_clients(plan, "TMP ownership")
+                fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                M.local_run.check_launch_tmp(plan, self.row)
+
+    def test_writer_withdrawal_before_attempt_and_each_client(self):
+        self.launch_fixture()
+        runner = M.local_run
+        for modes in (None, PROCESS):
+            plan = self.launch_plan(modes)
+            self.accept.return_value = None
+            self.refuses_clients(plan, "no longer authorized")
+            self.accept.return_value = dict(by="owner", at="then")
+            plan["home"] = dict(wait=1, links=[], path=str(self.run_dir / "home/fixture"), env="FIXTURE_HOME")
+
+            def withdraw(*args):
+                self.accept.return_value = None
+                return []
+
+            with (mock.patch.object(runner, "take_lock", side_effect=withdraw) as lane,
+                  mock.patch.object(runner, "lane_clear"), mock.patch.object(runner, "run_owned_lane") as attempt,
+                  self.assertRaisesRegex(runner.Stop, "no longer authorized")):
+                runner.run_with_bind_locks(plan, self.row["run"], None, runner.Signals())
+            lane.assert_called_once()
+            attempt.assert_not_called()
+            self.start.assert_not_called()
+            self.version.assert_not_called()
+            self.accept.return_value = dict(by="owner", at="then")
+
+    def test_accepted_version_query_does_not_authorize_dispatch(self):
+        self.launch_fixture()
+        runner = M.local_run
+        for modes in (None, PROCESS):
+            plan = self.launch_plan(modes)
+            self.assertEqual(runner.client_record(plan)["version"], "fixture")
+            self.version.assert_called_once()
+            self.version.reset_mock()
+            self.accept.return_value = None
+            with self.assertRaisesRegex(runner.Stop, "no longer authorized"):
+                runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None)
+            self.start.assert_not_called()
+            self.accept.return_value = dict(by="owner", at="then")
+
+    def test_version_and_dispatch_each_check_after_allocation_wait(self):
+        self.launch_fixture()
+        runner = M.local_run
+        hold = M.View.hold_directories
+        token = self.tmp / runner.A.TMP_TOKEN
+        saved = token.read_text()
+
+        def lose_token(box, *args, **kwargs):
+            hold(box, *args, **kwargs)
+            token.unlink()
+
+        for modes, strong in ((None, False), (PROCESS, False), (PROCESS, True)):
+            plan = self.launch_plan(modes, strong)
+            for action in ("version", "dispatch"):
+                with (self.subTest(action=action, modes=modes, strong=strong),
+                      mock.patch.object(M.View, "hold_directories", lose_token),
+                      self.assertRaisesRegex(runner.Stop, "TMP ownership")):
+                    if action == "version":
+                        runner.client_record(plan)
+                    else:
+                        runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None)
+                self.assertFalse(token.exists())
+                put(token, saved).chmod(0o600)
+        self.start.assert_not_called()
+        self.version.assert_not_called()
+
+    def test_command_authority_after_helper_setup_and_allocation(self):
+        self.launch_fixture()
+        runner = M.local_run
+        authority = runner.A.Store.authority
+        argv = M.argv
+
+        def wait(store, active=False):
+            row = authority(store, active)
+            self.assertTrue(active)
+            if ready:
+                self.run_dir.rename(self.root / "old")
+                self.run_dir.mkdir(mode=0o700)
+            return row
+
+        def setup(*args, **kwargs):
+            nonlocal ready
+            result = argv(*args, **kwargs)
+            ready = True
+            return result
+
+        for strong in (False, True):
+            plan = self.launch_plan(PROCESS, strong)
+            ready = not strong
+            with (self.subTest(strong=strong), mock.patch.object(runner.A.Store, "authority", wait),
+                  mock.patch.object(M, "argv", setup), self.assertRaisesRegex(runner.Stop, "TMP ownership")):
+                runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None)
+            self.run_dir.rmdir()
+            (self.root / "old").rename(self.run_dir)
+        self.start.assert_not_called()
+
+    def test_final_command_registration_before_client_entry(self):
+        self.row.update(ability="build", profile="worker", verified="2026-01-01T00:00:00Z")
+        self.launch_fixture()
+        runner = M.local_run
+        hold = M.View.hold_directories
+        registry = runner.A.Store.registry
+        self.start.return_value.communicate.return_value = (b"fixture", None)
+        self.enterContext(mock.patch.object(runner, "runtime_exit", return_value=0))
+
+        def allocate(box, *args, **kwargs):
+            nonlocal ready
+            hold(box, *args, **kwargs)
+            ready = True
+
+        def read(store):
+            nonlocal final_reads
+            if ready:
+                final_reads += 1
+                put(self.registry, json.dumps(late))
+            return registry(store)
+
+        def start():
+            if action == "version":
+                self.assertEqual(runner.client_record(plan)["version"], "fixture")
+            else:
+                _, reader = runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None)
+                if reader is not None:
+                    os.close(reader)
+
+        changes = [self.row | update for update in (
+            {"closed": False}, {"closed": None}, {"cleaned": False}, {"cleaned": None},
+            {"command_request": True}, {"command_request": 1.0}, {"lifecycle": True},
+            {"ability": "review"}, {"profile": "other"}, {"runtime": None}, {"in_session_runtime": None},
+        )]
+        changes.extend({k: v for k, v in self.row.items() if k != key}
+                       for key in ("ability", "profile", "command_request"))
+        cleared = self.row.copy()
+        del cleared["verified"]
+        for strong in (False, True):
+            plan = self.launch_plan(PROCESS, strong)
+            for action in ("version", "dispatch"):
+                for late in [*changes, cleared]:
+                    ready, final_reads = False, 0
+                    with (self.subTest(strong=strong, action=action, late=late),
+                          mock.patch.object(M.View, "hold_directories", allocate),
+                          mock.patch.object(runner.A.Store, "registry", read)):
+                        if late is cleared:
+                            start()
+                            client = self.version if action == "version" and not strong else self.start
+                            client.assert_called_once()
+                        else:
+                            with self.assertRaisesRegex(runner.Stop, "member-sandbox-off.*TMP ownership"):
+                                start()
+                            self.start.assert_not_called()
+                            self.version.assert_not_called()
+                        self.assertEqual(final_reads, 1)
+                    self.start.reset_mock()
+                    self.version.reset_mock()
+                    put(self.registry, json.dumps(self.row))
+
+    def test_pinned_files_after_each_allocation_wait(self):
+        self.launch_fixture()
+        runner = M.local_run
+        script = put(self.tools / "scripts/script", "inert")
+        files = [self.client, script]
+        relative = put(self.tools / "bin/client", "\x7fELF")
+        relative.chmod(0o755)
+        with (mock.patch.object(runner.P, "PROVIDERS", str(self.home)),
+              mock.patch.object(runner.P, "origin", return_value="shipped")):
+            definition, _ = runner.command_plan("tools", "bin/client", self.row["run"], [], "p")
+        self.assertIsNone(definition["launch"])
+        self.assertEqual(runner.launch_argv(definition, ["arg"]), [str(relative), "arg"])
+        self.assertIsNone(runner.client_record(definition))
+        source = put(self.home / ".codex-members/marker", "fixture")
+        work = self.tmp / "refresh/work"
+        work.mkdir(parents=True)
+        hold = M.View.hold_directories
+        self.start.return_value.communicate.return_value = (b"fixture", None)
+        self.enterContext(mock.patch.object(runner, "runtime_exit", return_value=0))
+
+        def start():
+            if action == "version":
+                self.assertEqual(runner.client_record(plan)["version"], "fixture")
+            else:
+                refresh = (str(work), {}, str(source)) if action == "refresh" else None
+                _, reader = runner.start_runtime(plan, runner.launch_argv(plan, []), stdin=None,
+                                                 stdout=None, stderr=None, refresh=refresh)
+                if reader is not None:
+                    os.close(reader)
+
+        def replace(box, *args, **kwargs):
+            hold(box, *args, **kwargs)
+            target.rename(original)
+            if link:
+                target.symlink_to(original)
+                self.assertTrue(target.samefile(original))
+            else:
+                put(target, "changed").chmod(0o755)
+
+        original = self.tools / "original"
+        pinned = dict(source="answer", prefix=[str(script)], chain=[], passed=[], notes=[],
+                      files=list(map(str, files)), ident={str(p): runner.file_ident(p.stat()) for p in files})
+        for modes, strong in ((None, False), (PROCESS, False), (PROCESS, True)):
+            base = self.launch_plan(modes, strong)
+            for command, changes in ((dict(launch=pinned, prefix=pinned["prefix"]),
+                                      [(self.client, False), (script, False), (script, True), (script.parent, True)]),
+                                     (definition, [(relative, False)])):
+                plan = base | command
+                for action in ("version", "dispatch", "refresh"):
+                    for target, link in changes:
+                        with (self.subTest(modes=modes, strong=strong, action=action, target=target, link=link),
+                              mock.patch.object(M.View, "hold_directories", replace),
+                              self.assertRaisesRegex(runner.Stop, "member-sandbox-off.*runtime program changed")):
+                            start()
+                        self.start.assert_not_called()
+                        self.version.assert_not_called()
+                        target.unlink()
+                        original.rename(target)
+                    start()
+                    client = self.version if action == "version" and not strong else self.start
+                    client.assert_called_once()
+                    client.reset_mock()
+
+    def test_missing_definition_executable_at_identity_capture_is_a_refusal(self):
+        runner = M.local_run
+        missing = str(self.tools / "gone")
+        with (mock.patch.object(runner, "find_command", return_value=(missing, "shipped", [], None)),
+              self.assertRaisesRegex(runner.Stop, "changed while it was resolved") as refusal):
+            runner.command_plan("fixture", "bin/client", self.row["run"], [], "p")
+        self.assertEqual(refusal.exception.code, 1)
+
+    def test_standalone_refresh_needs_no_member_allocation(self):
+        runner = M.local_run
+        plan = dict(box_row=None, exe=str(put(self.tools / "client", "inert")))
+        with mock.patch.object(subprocess, "Popen") as start:
+            runner.start_runtime(plan, [plan["exe"]], stdin=None, stdout=None, stderr=None,
+                                 refresh=(str(self.tmp), {}, None))
+            start.assert_called_once()
+
+    def test_prepared_per_call_after_allocation_wait(self):
+        import member_box
+
+        self.prepared_tmp()
+        fcntl.flock(7, fcntl.LOCK_UN)  # Per-call dispatch holds no command lifecycle lock.
+        del self.row["command_request"]
+        self.row["in_session_runtime"] = "fixture"
+        self.row["answers"] = {"limit": 1}
+        put(self.registry, json.dumps(self.row))
+        token = self.tmp / M.local_run.A.TMP_TOKEN
+        saved = token.read_text()
+        report = ['{"phase":"contained"}', '{"phase":"done","exit":23,"left":false}']
+        launch = self.enterContext(mock.patch.object(M.gate, "launch", return_value=(report, 0, "", None)))
+        hold = M.View.hold_directories
+
+        def wait(box, stack):
+            hold(box, stack)
+            if change == "replace":
+                self.tmp.rename(self.root / "old")
+                self.tmp.mkdir(mode=0o700)
+                put(token, saved).chmod(0o600)
+            elif change == "token":
+                token.unlink()
+            elif change == "close":
+                put(self.registry, json.dumps(self.row | {"closed": "2026-01-01T00:00:00Z"}))
+            elif change == "runtime":
+                put(self.registry, json.dumps(self.row | {"in_session_runtime": "other"}))
+
+        store_type = M.local_run.A.Store
+        authority = store_type.authority
+
+        def registry_wait(store, active=False):
+            if change == "typed answer":
+                put(self.registry, json.dumps(self.row | {"answers": {"limit": True}}))
+            row = authority(store, active)
+            self.assertTrue(active)
+            if change == "late token":
+                token.unlink()
+            elif change == "external TMP":
+                self.run_dir.rename(self.root / "old")
+                self.run_dir.mkdir(mode=0o700)
+            return row
+
+        for change in ("replace", "token", "close", "runtime", "late token", "external TMP", "typed answer", None):
+            row = member_box.open_run(str(self.run_dir))
+            with (self.subTest(change=change), mock.patch.object(M.View, "hold_directories", wait),
+                  mock.patch.object(store_type, "authority", registry_wait),
+                  mock.patch.object(store_type, "registry", autospec=True, side_effect=store_type.registry) as read,
+                  contextlib.redirect_stderr(io.StringIO()) as err):
+                status = M.run(row, "inert")
+                if change:
+                    self.assertEqual(status, 125)
+                    self.assertIn("prepared run", err.getvalue())
+                    self.assertNotIn(str(self.root), err.getvalue())
+                    launch.assert_not_called()
+                else:
+                    self.assertEqual(status, 23, err.getvalue())
+                    launch.assert_called_once()
+                    read.assert_called_once()  # active authority is the final shared lock
+            if change == "replace":
+                token.unlink()
+                self.tmp.rmdir()
+                (self.root / "old").rename(self.tmp)
+            if change == "external TMP":
+                self.run_dir.rmdir()
+                (self.root / "old").rename(self.run_dir)
+            if change in ("token", "late token"):
+                put(token, saved).chmod(0o600)
+            put(self.registry, json.dumps(self.row))
+
+    def test_changed_current_tmp_refused_at_launch(self):
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            put(self.registry, json.dumps(self.row | {"tmpdir": str(self.passwd)}))
+            with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "registry"):
+                box.hold_directories(locks)
+            put(self.registry, json.dumps(self.row))
+
     def test_stale_view_missing_a_scratch_mask_must_be_rebuilt(self):
         self.outside_hidden_roots()
         box = M.view(self.row, "per_call")
@@ -554,7 +1276,8 @@ class Policy(Scratch):
         alias.symlink_to(self.sibling.parent)
         row = dict(run=str(self.sibling), tmpdir=str(foreign), command_request=1)
         self.sibling.rmdir()
-        for change in ({}, {"closed": True}, {"run": str(alias / self.sibling.name), "cleaned": True}):
+        for change in ({}, {"closed": "2025-01-01T00:00:00Z"},
+                       {"run": str(alias / self.sibling.name), "cleaned": "2025-01-02T00:00:00Z"}):
             row.update(change)
             with self.registry.open("a") as stream:
                 stream.write(json.dumps(row) + "\n")
@@ -1016,6 +1739,7 @@ class Policy(Scratch):
             store.return_value.registry.return_value = self.row
             store.return_value.authority.return_value = self.row
             for prefix, path in ((str(self.tool), str(command)), (str(command), str(command)),
+                                 (str(self.tool / "lib"), str(self.tool / "lib")),
                                  (M.COMMAND_DIR, lookup), (lookup, lookup)):
                 with self.subTest(prefix=prefix):
                     dispatch["hidden_paths"] = dict(prefixes=[prefix], shown={"write": ["tmp"]}, note="fixture")
@@ -1027,6 +1751,47 @@ class Policy(Scratch):
                         self.assertIn(detail, str(error.exception))
             for step in (signin, attempt, weak):
                 step.assert_not_called()
+
+    def test_installed_help_and_nested_library_masks(self):
+        command, _ = self.installed_command("copy")
+        shutil.copy2(HERE.parent / "bin/qargi", command)
+        library = self.tool / "lib"
+        shutil.copytree(HERE.parent / "lib", library, ignore=shutil.ignore_patterns("__pycache__"))
+        directory = self.root / "private"
+        directory.mkdir()
+        lookup = directory / "qargi"
+        lookup.symlink_to(command)
+        client = put(self.tools / "client", "\x7fELF")
+        client.chmod(0o755)
+        hidden = {"prefixes": []}
+        plan = dict(runtime="fixture", exe=str(client), sandbox=PROCESS, env_pass=[], home=None, hidden_paths=hidden)
+        with mock.patch.object(M, "COMMAND_DIR", str(directory)):
+            box = M.local_run.process_view(plan, self.row)
+            self.assertEqual(box.qargi, str(command))
+            self.assertEqual(box.env["PATH"].split(os.pathsep)[0], str(directory))
+            # Execute only the help paths on the host through the fixture
+            # link. This tests the real entry point's dependency on lib/.
+            for args in (["secret-scan"], ["review", "check"]):
+                result = subprocess.run(["/bin/bash", lookup, *args, "--help"], cwd=self.clone, env=box.env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("qargi " + " ".join(args), result.stdout)
+            target = self.home / "relocated/library"
+            target.parent.mkdir()
+            library.rename(target)
+            library.symlink_to(target)
+            # The outer home mask can hide the destination even when
+            # the runtime declares no prefix and host lookup succeeds.
+            box = M.local_run.process_view(plan, self.row)
+            self.assertTrue(M._covered(str(target), M.gate._tmpfs_targets(box)))
+            self.assertFalse(M._covered(str(target), box.binds))
+            for prefix in (library, target, target.parent):
+                hidden["prefixes"] = [str(prefix)]
+                with self.subTest(prefix=prefix), self.assertRaisesRegex(M.local_run.Stop, "member-sandbox-off"):
+                    M.local_run.process_view(plan, self.row)
+            for path in (library, target, command, lookup, directory):
+                hidden["prefixes"] = [str(path)[:-1], str(path) + "-other"]
+                self.assertEqual(M.local_run.process_view(plan, self.row).qargi, str(command))
 
     def test_nested_sandbox_checks_only_the_sandbox_lookup_and_installed_target(self):
         command, _ = self.installed_command()
@@ -1154,6 +1919,15 @@ class Policy(Scratch):
                 self.assertTrue(M.visible(p, self.row), p)
                 self.assertEqual(M.visible(p, self.row, write=True), role == "write" or p in (self.out, self.tmp, self.run_dir / "home"))
 
+    def test_local_sandbox_status_in_runtime_guides(self):
+        for name in ("models.md", "providers.md"):
+            with self.subTest(guide=name):
+                guide = (HERE.parent / "docs/members-and-providers" / name).read_text()
+                paragraph, = [line for line in guide.splitlines() if "runtime-profile-model" in line]
+                self.assertIn("With extra local runtimes", paragraph)
+                self.assertIn("Without extras, a command runtime reports the catalog and pattern mismatch", paragraph)
+                self.assertRegex(guide, r"Every successful local .*SANDBOX=.*second line")
+
     def test_probe_diagnostics(self):
         with (mock.patch.object(M.gate, "probe_namespaces", return_value=(False, "operation not permitted")),
               mock.patch.object(M.gate, "restriction_hints", return_value=["user namespaces are off (user.max_user_namespaces = 0)"])):
@@ -1241,14 +2015,18 @@ class Invocation(Scratch):
                 return False
             return inside(child, parent)
 
+        resolver = "/run/resolver"  # hermetic: allow tmp (mock resolver file only)
+        isfile = os.path.isfile
+
         def fixture_realpath(path, *args, **kwargs):
             if path == M.POLICY["resolver"]:
-                return "/run/resolver"  # hermetic: allow tmp (mock resolver path only)
+                return resolver
             return realpath(path, *args, **kwargs)
 
         with (mock.patch.object(M.gate, "hidden_areas", return_value=[str(self.root)]),
               mock.patch.object(M.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.home))),
               mock.patch.object(M.gate, "inside", fixture_inside),
+              mock.patch.object(os.path, "isfile", lambda path: path == resolver or isfile(path)),
               mock.patch.object(os.path, "realpath", fixture_realpath)):
             self.assertEqual(M.run(self.row, command, kind, PROCESS if process else None), 23)
         args, spec, data = json.loads((self.root / "captured").read_text())
@@ -1348,7 +2126,7 @@ qargi
         foreign = self.root / "external" / "command"
         with self.registry.open("a") as stream:
             stream.write(json.dumps(dict(run=str(self.run_dir.parent / "qargi.absent"), tmpdir=str(foreign),
-                                         command_request=1, closed=True)) + "\n")
+                                         command_request=1, closed="2026-01-01T00:00:00Z")) + "\n")
         targets = [self.home / ".ssh/id_x", self.conf / "credentials/marshal_x", self.home / ".claude/.credentials.json",
                    foreign / "marker",
                    self.home / ".codex/auth.json", self.home / ".config/gh/hosts.yml", self.conf / "packs/example",
@@ -1396,6 +2174,8 @@ assert sys.stdin.read() == "prompt"
             self.row["class"] = role
             self.row["tmpdir"] = str(self.run_dir / "tmp")
             Path(self.row["tmpdir"]).mkdir(exist_ok=True)
+            with self.registry.open("a") as stream:
+                stream.write(json.dumps(self.row) + "\n")
             command = ["/bin/bash", "-c", 'touch "$OUT/test" "$TMP/test" "$HOME/test" && test ! -w "$RUN_DIR" || exit 2; '
                        'test -w "$CLONE" && test -w "$CLONE/.git"']
             self.assertEqual(M.run(self.row, command, "process", PROCESS), int(role == "read-only"))

@@ -1590,6 +1590,19 @@ def find_command(runtime, exe, run, keep, project=None):
     return os.path.realpath(path), "shipped with %s" % runtime, [], None
 
 
+def command_plan(runtime, word, run, keep, project):
+    """Keep definition-relative identity private to the plan. Only the
+    resolution ladder supplies a launch record for reporting and argv."""
+    exe, how, notes, launch = find_command(runtime, word, run, keep, project)
+    command = dict(exe=exe, exe_from=how, launch=launch, prefix=launch["prefix"] if launch else [])
+    if launch is None:
+        try:
+            command["exe_ident"] = file_ident(os.stat(exe))
+        except OSError as e:
+            fail("the command '%s' of runtime %s changed while it was resolved (%s)" % (word, runtime, e.strerror or e), 1)
+    return command, notes
+
+
 def registry_line(run):
     """The lead's registry line ($QARGI_STATE/local-runs.jsonl, written by prepare) for this run directory, the last one wins, or {}. What it says
     of a run is believed over the run's own files: a member can write the run directory (the same rule as `local clean`)."""
@@ -1615,7 +1628,7 @@ def registry_tmp(run):
     return (t.rstrip("/") or "") if isinstance(t, str) and os.path.isabs(t) else ""
 
 
-def launch_tmp(store, run, real=True):
+def launch_tmp(store, run, real=True, *, expected_row=None, command=False):
     """The directory a launch hands the runtime as the run's writable TMP: the one `local prepare` made, else a refusal (Stop, exit 2).
 
     The registry names the pathname and private work.json (written once by prepare, read as lifecycle state) records the directory itself: its device and inode,
@@ -1628,13 +1641,29 @@ def launch_tmp(store, run, real=True):
 
     build calls it first (its refusal is raised after the check of the hidden places, which names a TMP that is a link into one): a real run holds the lifecycle
     lock there (lib/local.sh takes it for a real run only, so a --dry-run reads the record without it, as it reads the rest of the prepared state); run_started
-    calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery, and takes the path from that call.
+    calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery. The member launch
+    paths also require the lock and recheck ownership after allocation waits, including refresh and client version queries.
 
     A real launch (real true) needs the run's lifecycle record, at the first call and at the last: when the lead's registry has no row for the run, or one with
     no lifecycle marker, nothing is given to a runtime. The pathname of the registry (or RUN/tmp) is the answer of a dry run (real false) of a run that has no
     such record, never of a launch."""
     registered = registry_tmp(run)
-    row = store.registry()
+    if expected_row is None:
+        row = store.registry()
+    else:
+        # This shared registry lock can block. Check both directories and
+        # the token only after it returns, with no further registry wait.
+        row = store.authority(active=True)
+        if command:
+            store.require_lock()
+            # Beginning an attempt can remove the verification mirror.
+            if "verified" in expected_row and "verified" not in row:
+                expected_row = expected_row.copy()
+                del expected_row["verified"]
+        # Sorted JSON preserves field presence and distinguishes true, 1
+        # and 1.0 even in nested values that Python considers equal.
+        if A.encode(row) != A.encode(expected_row):
+            fail("run registry changed during launch")
     if row is None or "lifecycle" not in row:
         if real:
             fail("the lead's registry has no lifecycle record for %s: its TMP cannot be shown to be the directory prepare made, and nothing is given to a runtime; re-prepare" % run)
@@ -1672,6 +1701,8 @@ def launch_tmp(store, run, real=True):
             fail("the TMP of the run (%s) is owned by uid %d with mode %o, not the lead with 700 as prepare made it; it is not given to a runtime as writable"
                  % (path, st.st_uid, stat.S_IMODE(st.st_mode)))
         store._validate_work(work)                       # the record is well formed and names a path prepare could have made (a link was named above)
+        if expected_row is not None and store._work_identity(run) != work["run"]:
+            fail("prepared RUN ownership changed")
         if now != {k: item[k] for k in ("path", "inode", "parent")}:
             fail("the TMP of the run (%s) was replaced by another directory since prepare (device and inode or parent differ); it is not given to a runtime as writable" % path)
         want = item.get("generation")
@@ -1957,10 +1988,10 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     real = os.path.realpath(cwd)
     if real != os.path.realpath(clone) and not real.startswith(os.path.realpath(clone) + os.sep):
         fail("dispatch.cwd of %s is %s, outside the clone" % (runtime, cwd))
-    exe, how, exe_notes, launch = find_command(runtime, argv[0], run, keep, project)
+    command, exe_notes = command_plan(runtime, argv[0], run, keep, project)
     watched = git_watch(argv_t, class_extra(disp, cls, runtime), cls, argv, clone)
-    return {"runtime": runtime, "class": cls, "project": project, "argv": argv, "exe": exe, "exe_from": how, "launch": launch,
-            "prefix": launch["prefix"] if launch else [], "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
+    return {"runtime": runtime, "class": cls, "project": project, "argv": argv, **command,
+            "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
             "timeout_s": to, "timeout_from": "timeout-option" if timeout is not None else "definition" if "timeout_s" in disp else "default", "env_pass": passed, "env": child_env(run, tmp, passed, home), "exit": ex, "model": mname, "effort_native": native,
             "home": home, "skills": skills, "member_skills": notice, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
             "output_format": (disp.get("output") or {}).get("format", "text"), "usage": (disp.get("output") or {}).get("usage"), "run_config": rcfg,
@@ -2987,14 +3018,23 @@ def launch_problem(plan):
     exe = plan["exe"]
     if not os.path.isfile(exe) or os.path.realpath(exe) != exe:
         return "the resolved runtime program changed"
-    for path, ident in ((plan.get("launch") or {}).get("ident") or {}).items():
+    identities = dict((plan.get("launch") or {}).get("ident") or {})
+    if "exe_ident" in plan:
+        identities.setdefault(exe, plan["exe_ident"])
+    for path, ident in identities.items():
         try:
-            same = file_ident(os.stat(path)) == ident
+            same = os.path.realpath(path, strict=True) == path and file_ident(os.stat(path)) == ident
         except OSError:
             same = False
         if not same:
-            return "the resolved runtime program changed: %s is not the file that was resolved (device, inode, size or modification time)" % path
+            return "the resolved runtime program changed: %s is not the file that was resolved (path, device, inode, size or modification time)" % path
     return ""
+
+
+def check_launch_files(plan):
+    why = launch_problem(plan)
+    if why:
+        sandbox_off(why)
 
 
 def process_view(plan, row):
@@ -3008,23 +3048,24 @@ def process_view(plan, row):
         sandbox_off("plain dispatch.home links cannot reach the masked home in the process sandbox. Use a supported private copy")
     box = sandbox.view(row, "process", plan["sandbox"], env_pass=plan["env_pass"], home=plan["home"])
     if box.qargi and plan.get("hidden_paths"):
-        # Only the installed target exists on the host. The private link is
-        # created inside the box, so never resolve its host namesake.
+        # The private link is created inside the box. Never resolve its
+        # host namesake. The entry point locates lib/ relative to bin/.
         lookup = sandbox.COMMAND_DIR + "/qargi"
         prefix = next((p for p in plan["hidden_paths"]["prefixes"] if paths_doc.below(lookup, p)), None)
         if prefix:
             sandbox_off("%s hides the private qargi command %s under %s (dispatch.hidden_paths). "
                         "Choose a runtime that exposes this path" % (plan["runtime"], lookup, prefix))
-        prefix = P.hidden_prefix_of(plan, box.qargi)
-        if prefix:
-            sandbox_off("%s hides the installed qargi executable %s under %s (dispatch.hidden_paths). "
-                        "Reinstall qargi outside the hidden paths or choose another runtime" % (plan["runtime"], box.qargi, prefix))
+        root = os.path.dirname(os.path.dirname(box.qargi))
+        for kind, path in (("executable", box.qargi), ("library", os.path.join(root, "lib"))):
+            prefix = P.hidden_prefix_of(plan, path)
+            if prefix:
+                sandbox_off("%s hides the installed qargi %s %s under %s (dispatch.hidden_paths). "
+                            "Reinstall qargi outside the hidden paths or choose another runtime"
+                            % (plan["runtime"], kind, path, prefix))
     exe = plan["exe"]
     files = (plan.get("launch") or {}).get("files") or [exe]
     box.check_logins([exe, *files])
-    why = launch_problem(plan)
-    if why:
-        sandbox_off(why)
+    check_launch_files(plan)
     try:
         native = RX.is_native(exe, RX.native_magic())
     except OSError:
@@ -3039,9 +3080,47 @@ def process_view(plan, row):
             protected = box.no_bind + [row["tmpdir"], "/proc"]
             for h in (roots["HOME"], roots["PASSWD_HOME"]):
                 protected.extend(os.path.join(h, p) for p in sandbox.POLICY["private"])
-            sandbox.gate.check_bind_paths({"binds": [{"path": f}]}, box.home, protected)
+            sandbox.check_binds([f], protected, box.home)
             box.binds[f] = "ro"
+    box.check_tmps()
     return box
+
+
+def reservation_view(plan, row):
+    """Validate the actual allocation even when there will be no outer mounts."""
+    if plan["sandbox"] is None:
+        return sandbox.view(row, "per_call")
+    return sandbox.view(row, "process", plan["sandbox"], env_pass=plan.get("env_pass", ()), home=plan.get("home"))
+
+
+def check_launch_tmp(plan, row):
+    """A lane or allocation wait can outlast the directory checked by build."""
+    try:
+        store = A.Store(row["run"])
+        path = launch_tmp(store, row["run"], expected_row=row, command=True)
+    except (Stop, A.Refuse, OSError, ValueError):
+        sandbox_off("cannot verify prepared RUN and TMP ownership under the lifecycle lock")
+    if path != plan["env"]["TMPDIR"] or path != row["tmpdir"]:
+        sandbox_off("prepared TMP changed before launch")
+
+
+def check_writer_launch(plan):
+    """Rebuild after any lane wait, then hand off to locks held through dispatch."""
+    row = plan.get("weak_row")
+    if row is None:
+        sandbox_off("missing accepted run registration")
+    try:
+        box = reservation_view(plan, row)
+        # Only these two roots are reserved for the unboxed writer.
+        box.binds = {box.run: "ro", box.tmp: "rw"}
+        box.hold_directories(plan["bind_locks"])
+        check_launch_tmp(plan, row)
+        if (row["class"] not in P.SANDBOX_EXCEPTION_CLASSES
+                or not P.sandbox_acceptance(plan["project"], plan["runtime"])):
+            sandbox_off("the sandbox exception is no longer authorized")
+        check_launch_files(plan)
+    except (A.Refuse, *sandbox.ERRORS):
+        sandbox_off("cannot validate member reservations at launch")
 
 
 def prepare_sandbox(plan, run):
@@ -3053,17 +3132,24 @@ def prepare_sandbox(plan, run):
             run, plan["project"], plan["class"], plan["env"]["TMPDIR"]):
         sandbox_off("the run does not match the registry")
     modes = plan["sandbox"]
-    ok, why = sandbox.probe("process", modes) if modes else (False, "no dispatch.sandbox")
+    try:
+        ok, why = (sandbox.probe("process", modes, require_policy=True) if modes is not None
+                   else (False, "no dispatch.sandbox"))
+        if ok:
+            process_view(plan, row)
+        else:
+            reservation_view(plan, row)
+    except OSError:
+        sandbox_off("cannot read member sandbox policy or reservations")
+    except sandbox.ERRORS as e:
+        sandbox_off(e)
     if not ok:
         accepted = P.sandbox_acceptance(plan["project"], plan["runtime"]) if row["class"] in P.SANDBOX_EXCEPTION_CLASSES else None
         if not accepted:
             sandbox_off(why)
+        plan["weak_row"] = row
         print("SANDBOX=weak (accepted by %(by)s at %(at)s)" % accepted, flush=True)
         return None
-    try:
-        process_view(plan, row)
-    except sandbox.ERRORS as e:
-        sandbox_off(e)
     print("SANDBOX=strong", flush=True)
     return row
 
@@ -3081,6 +3167,10 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
         why = launch_problem(plan)
         if why:
             fail("%s; start the run again" % why, 1)
+        # Every member plan carries sandbox, including a runtime with no
+        # declaration (None). A standalone refresh has no member plan.
+        if not refresh or "sandbox" in plan:
+            check_writer_launch(plan)
         return subprocess.Popen(argv, cwd=cwd, env=env, pass_fds=tuple(locks), **options), None
     try:
         box = process_view(plan, row)
@@ -3094,7 +3184,7 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
             box.env = env
         elif final:
             box.binds[os.path.dirname(final["path"])] = "rw"
-        box.hold_directories(plan["bind_locks"])
+        box.hold_directories(plan["bind_locks"], refresh_source=source)
         box.clone = cwd
         expect = sandbox._expect(box)
         spec = dict(expect=expect, cwd=cwd, env=box.env, argv=argv)
@@ -3111,6 +3201,8 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
             files.callback(os.close, writer)
             try:
                 args = sandbox.argv(box, writer, spec_fd, data, expect=expect, refresh_source=source)
+                check_launch_tmp(plan, row)
+                check_launch_files(plan)
                 proc = subprocess.Popen(args, env={"QARGI_MEMBER_RUN": row["run"]},
                                         pass_fds=(*locks, writer, spec_fd, *data), **options)
             except BaseException:
@@ -3170,6 +3262,8 @@ def run_with_bind_locks(plan, run, pending, sig):
     if home and home.get("wait") is not None:            # --wait: the lane is taken, or refused as lane-busy, before the attempt is recorded and before anything is made
         pre = take_lock(home, plan["runtime"], sig)
     try:
+        if plan["box_row"] is None:
+            check_writer_launch(plan)
         return run_owned_lane(plan, run, pending, sig, pre)
     finally:
         if pre is not None:                              # run_started lets them go when it was reached (and then the list is empty)
@@ -3251,7 +3345,8 @@ def client_record(plan):
     or answer), prefix (the pinned script and its flags), chain ([{path, sha256, discarded_arg_count}] of the plain launchers followed)
     and notes, with or without a version_argv. None when there is neither. sha256 is that of the executable file (its real path), taken before the
     client is started for the request (null when the file cannot be read). A failure of any kind records version null and the reason (reason): asking
-    never fails the run. Run once, in the member's environment and directory, with no standard input and a bound, with the launch record's prefix."""
+    is best effort, but a sandbox policy refusal stops dispatch. Run once, in the member's environment and directory, with no standard input and a
+    bound, with the launch record's prefix."""
     va = plan.get("version_argv")
     launch = plan.get("launch")
     if not va and not launch:
@@ -3264,6 +3359,15 @@ def client_record(plan):
         return rec
     argv = launch_argv(plan, list(va))
     rec.update(argv=list(va), version=None)
+    # Policy failures must never become best-effort version diagnostics.
+    if plan.get("box_row"):
+        check_launch_tmp(plan, plan["box_row"])
+    else:
+        why = launch_problem(plan)
+        if why:
+            rec["reason"] = "could not start: %s" % why
+            return rec
+        check_writer_launch(plan)
     try:
         if plan.get("box_row"):
             proc, reader = start_runtime(plan, argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -3278,10 +3382,6 @@ def client_record(plan):
             finally:
                 os.close(reader)
         else:
-            why = launch_problem(plan)
-            if why:
-                rec["reason"] = "could not start: %s" % why
-                return rec
             code, line = PE.query_version(argv[0], argv[1:], CLIENT_VERSION_TIMEOUT, cwd=plan["cwd"], env=plan["env"])
     except subprocess.TimeoutExpired:
         rec["reason"] = "no version after %d seconds" % CLIENT_VERSION_TIMEOUT

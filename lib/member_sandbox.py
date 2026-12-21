@@ -45,6 +45,29 @@ def _directory_lock(fd, command, kind):
     return struct.unpack_from("h", fcntl.fcntl(fd, command, record))[0]
 
 
+def check_binds(paths, protected, home=None):
+    """Keep the gate's host paths out of member diagnostics."""
+    try:
+        gate.check_bind_paths({"binds": [{"path": p} for p in paths]}, home, protected)
+    except Refused:
+        raise Refused("member bind conflicts with a protected path") from None
+
+
+def _reservations(current=None, *, expected_tmp=None, tick=None):
+    try:
+        parents, runs, tmps = paths_doc.sandbox_run_roots(current, expected_tmp=expected_tmp, tick=tick)
+        scratch = set()
+        for p in parents:
+            if tick:
+                tick()
+            scratch.add((p, os.path.realpath(p)))
+        if any(real == "/" for _, real in scratch) or "/" in runs or "/" in tmps:
+            raise ValueError("cannot hide the filesystem root")
+        return frozenset(scratch), runs, tmps
+    except (OSError, ValueError):
+        raise Refused("cannot resolve the run registry for the member sandbox") from None
+
+
 @dataclass
 class View:
     home: str
@@ -60,8 +83,14 @@ class View:
     env: dict = field(default_factory=dict)
     run: str | None = None
     qargi: str | None = None
+    tmp: str | None = None
+    scratch: frozenset = frozenset()
+    checkouts: frozenset = frozenset()
+    repo: str | None = None
+    private_files: set = field(default_factory=set)
+    per_call_row: dict | None = None
 
-    def hold_directories(self, stack):
+    def hold_directories(self, stack, *, refresh_source=None):
         """Hand off from prepare's shared flock to live directory locks."""
         if self.run is None:
             # A doctor probe can precede the state directory. It restores
@@ -84,8 +113,24 @@ class View:
             # Check the final binds, including any added by the launcher.
             if not os.path.samestat(os.fstat(state), os.lstat(paths.state())):
                 raise Refused("member state changed during launch")
-            _, runs, tmps = paths_doc.sandbox_run_roots(self.run)
-            gate.check_bind_paths({"binds": [{"path": p} for p in self.binds]}, None, runs + tmps)
+            scratch, runs, tmps = _reservations(self.run, expected_tmp=self.tmp)
+            roots = _roots(self.run)
+            _, checkouts = _projects(roots["CONF"])
+            if self.repo:
+                checkouts.extend(_path_forms([self.repo]))
+            # Refresh omits the member mounts. Still protect its allocation,
+            # and check every added mount against every checkout and run.
+            mounts = {*self.binds, self.run, self.tmp}
+            check_binds(mounts, runs + tmps + checkouts)
+            logins = _login_paths(roots)
+            check_binds(mounts - {refresh_source}, logins)
+            # Only the selected configuration files and resolver deliberately
+            # cross private masks. No directory or writable bind is exempt.
+            private = {p for p in self.private_files if self.binds.get(p) == "ro"
+                       and os.path.realpath(p) == p and os.path.isfile(p)}
+            check_binds(mounts - private, _site_paths(roots, [], []))
+            if scratch != self.scratch or frozenset(checkouts) != self.checkouts or set(logins) != set(self.logins):
+                raise Refused("member sandbox masks changed during preparation; retry launch")
             masks = set(gate._tmpfs_targets(self))
             if any(not _covered(p, masks) and os.path.exists(p) for p in runs + tmps):
                 raise Refused("member sandbox masks changed during preparation; retry launch")
@@ -105,11 +150,11 @@ class View:
 
     def check_tmps(self):
         """The mounts after the masks must not restore another run's TMP."""
-        gate.check_bind_paths({"binds": [{"path": p} for p in self.binds]}, None, self.foreign_tmps)
+        check_binds(self.binds, self.foreign_tmps)
 
     def check_logins(self, paths):
         """No host bind may undo a login mask, even inside an otherwise allowed root."""
-        gate.check_bind_paths({"binds": [{"path": p} for p in paths]}, None, self.logins)
+        check_binds(paths, self.logins)
 
 
 def _modes(shape, runtime):
@@ -153,7 +198,9 @@ def _projects(conf):
                 if not isinstance(value, str) or not os.path.isabs(os.path.expanduser(value)):
                     raise Refused("invalid checkout directory")
                 checkouts.append(os.path.expanduser(value))
-    return answers, checkouts
+    # Preserve the filesystem interpretation of link/.. before the gate
+    # normalises paths. Keep the lexical name and the final entry too.
+    return answers, _path_forms(checkouts)
 
 
 def _roots(run):
@@ -203,28 +250,27 @@ def allocation_exclusions(scratch, parent):
         if not any(paths_doc.below(directory, root) for root in masks):
             raise Refused(f"unsafe {option} {directory}: outside permanent member sandbox masks. "
                           "Use the account home, /tmp, /var/tmp or /dev/shm where the runtime permits it")
-    try:
-        _, runs, tmps = paths_doc.sandbox_run_roots()
-    except (OSError, ValueError) as e:
-        raise Refused("cannot check RUN and TMP allocation against the run registry") from e
+    scratch_masks, runs, tmps = _reservations()
     # Every run directory is restored whole, even for a read-only member.
     # A tool bind restored after the masks also exposes any new descendants.
     excluded = set(runs + tmps)
     installed = paths.installed_tool_root()
     if installed:
         excluded.add(installed)
-    answers, _ = _projects(os.path.realpath(paths.conf()))
+    roots = _roots("")
+    answers, checkouts = _projects(roots["CONF"])
+    excluded.update(_path_forms(_site_paths(roots, checkouts, _login_paths(roots))))
     for answer in answers.values():
         sandbox = answer.get("sandbox", {})
         member = sandbox.get("member", {}) if isinstance(sandbox, dict) else None
         tools = member.get("binds", []) if isinstance(member, dict) else None
         if not isinstance(tools, list) or not all(isinstance(p, str) for p in tools):
             raise Refused("invalid sandbox.member.binds")
-        excluded.update(os.path.realpath(os.path.expanduser(p)) for p in tools)
+        excluded.update(_path_forms(os.path.expanduser(p) for p in tools))
     for path in excluded:
         for option, directory in locations:
             if paths_doc.below(directory, path):
-                raise Refused(f"unsafe {option} {directory}: inside a member RUN, TMP or tool bind {path}")
+                raise Refused(f"unsafe {option} {directory}: inside a member RUN, TMP, tool bind or protected path")
     # Check the actual directories too, including renamed mounts. Query
     # without taking a write lock so concurrent prepares never contend.
     checked = set()
@@ -238,7 +284,9 @@ def allocation_exclusions(scratch, parent):
             finally:
                 os.close(fd)
             directory = os.path.dirname(directory)
-    return excluded
+    # Children of past scratch parents are fine. Never allocate a root
+    # that would itself contain one of those parents, even an absent one.
+    return excluded, {path for pair in scratch_masks for path in pair}
 
 
 def _config_logins(roots):
@@ -252,10 +300,10 @@ def _login_paths(roots):
     entries = SHIPPED.homes + [".config/" + d for d in SHIPPED.config_dirs]
     homes = [os.path.join(roots[h], d) for h in ("HOME", "PASSWD_HOME") for d in entries]
     configured = [os.environ[n] for n in SHIPPED.home_env if os.environ.get(n)]
-    return _login_forms(homes + configured + _config_logins(roots))
+    return _path_forms(homes + configured + _config_logins(roots))
 
 
-def _login_forms(paths):
+def _path_forms(paths):
     # Anchor relative paths without abspath, which would collapse link/..
     # first. Keep the entry in its real parent even if it too is a link.
     forms = []
@@ -279,42 +327,57 @@ def _covered(path, masks):
     return False
 
 
-def _base(roots, modes, checkouts, repo=None):
+def _site_paths(roots, checkouts, logins):
+    # Scratch is a mask shared by allocations. Keep independent protections
+    # even when a checkout or another private site coincides with scratch.
+    private = [p.format(**roots) for p in POLICY["protect"] if p != "{SCR}"]
+    return gate.protected_paths(key_file=os.environ.get("CHECK_RECORD_KEY"), ledger=os.environ.get("GATE_LEDGER"),
+                                state_dirs=private + logins + checkouts)
+
+
+def _base(roots, modes, checkouts, repo=None, *, tick=None):
     hidden = [p.format(**roots) for p in POLICY["hide"]]
-    private = [p.format(**roots) for p in POLICY["protect"]]
     logins = _login_paths(roots)
-    private += logins
-    try:
-        parents, foreign = paths_doc.sandbox_run_paths(roots.get("RUN"))
-    except (OSError, ValueError) as e:
-        raise Refused("cannot resolve the run registry for the member sandbox") from e
-    protected = gate.protected_paths(key_file=os.environ.get("CHECK_RECORD_KEY"), ledger=os.environ.get("GATE_LEDGER"),
-                                     repo_worktree=repo, state_dirs=private + checkouts)
-    no_bind = list(dict.fromkeys(protected + parents))
-    registered = {os.path.realpath(p) for p in parents + foreign}
-    if "/" in registered or any(os.path.realpath(p) == "/" for p in hidden + protected):
+    if repo:
+        checkouts = checkouts + _path_forms([repo])
+    scratch, runs, foreign = _reservations(roots.get("RUN"), expected_tmp=roots.get("TMP"), tick=tick)
+    protected = _site_paths(roots, checkouts, logins)
+    parents = sorted({path for pair in scratch for path in pair})
+    if roots.get("RUN"):
+        own = (roots["RUN"], roots["TMP"])
+        check_binds(own, protected + runs)
+        if any(paths_doc.below(p, d) for p in parents for d in own):
+            raise Refused("run or TMP contains a protected path")
+        protected.append(roots["SCR"])
+    no_bind = list(dict.fromkeys(protected + parents + runs))
+    registered = {real for _, real in scratch} | set(runs + foreign)
+    if any(os.path.realpath(p) == "/" for p in hidden + protected):
         raise Refused("cannot hide the filesystem root")
     box = View(roots["HOME"], roots["XDG_RUNTIME_DIR"], hidden + protected, no_bind, modes, logins, foreign,
-               run=roots.get("RUN"))
+               run=roots.get("RUN"), tmp=roots.get("TMP"), scratch=scratch, repo=repo, checkouts=frozenset(checkouts))
     # The gate compares mount candidates pairwise. Most runs share a scratch
     # parent or keep TMP under an area the gate already hides.
     masks = set(gate._tmpfs_targets(box))
     for path in sorted(registered):  # ancestors before descendants
+        if tick:
+            tick()
         if not _covered(path, masks):
             box.protected.append(path)
             if os.path.isdir(path):
                 masks.add(path)
     masks = set(gate._tmpfs_targets(box))
-    for path in logins + foreign:
+    for path in logins + foreign + runs:
+        if tick:
+            tick()
         try:
             target = os.path.realpath(path, strict=True)
         except FileNotFoundError:
             continue
         except OSError as e:
-            raise Refused("cannot resolve a shipped login or registered TMP path") from e
+            raise Refused("cannot resolve a shipped login or reserved path") from e
         # The gate masks directories. A file needs a masked ancestor.
         if not _covered(target, masks):
-            raise Refused("cannot hide a shipped login or registered TMP path")
+            raise Refused("cannot hide a shipped login or reserved path")
     for p in POLICY["empty"]:
         box.data[p.format(**roots)] = "{}"
     if modes["net"] == "host":
@@ -322,6 +385,7 @@ def _base(roots, modes, checkouts, repo=None):
         if gate.inside(resolver, "/run"):
             box.check_logins([resolver])
             box.binds[resolver] = "ro"
+            box.private_files.add(resolver)
     return box
 
 
@@ -358,9 +422,8 @@ def _tools(box, roots, tools, *, bind=True):
         tool = os.path.expanduser(tool)
         if tool in gate.SHARED_TMP or (paths_doc.below(tool, "/dev") and not gate.inside(tool, "/dev/shm")):
             raise Refused("invalid member tool directory")
-        profile = {"binds": [{"path": tool, "mode": POLICY["tool"]}]}
         for h in homes:
-            gate.check_bind_paths(profile, h, protected)
+            check_binds([tool], protected, h)
         tool = _directory(tool)
         if bind:
             box.binds[tool] = POLICY["tool"]
@@ -401,8 +464,8 @@ def view(run_record, shape, runtime_sandbox=None, *, env_pass=(), home=None, exe
     return box
 
 
-def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, executable=None):
-    if not isinstance(run_record, dict) or run_record.get("closed"):
+def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, executable=None, *, tick=None):
+    if not isinstance(run_record, dict) or "closed" in run_record or "cleaned" in run_record:
         raise Refused("expected an open registry row")
     run = _directory(run_record.get("run"))
     tmp = _directory(run_record.get("tmpdir"))
@@ -424,19 +487,14 @@ def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, execu
     repo = run_record.get("repo")
     if repo and not paths_doc.is_abs_normal(repo):
         raise Refused("invalid registered repository")
-    box = _base(roots, modes, checkouts, repo)
+    box = _base(roots, modes, checkouts, repo, tick=tick)
+    if shape == "per_call" and "lifecycle" in run_record:
+        box.per_call_row = dict(run_record)
     box.env = _environment(roots, member, env_pass, home)
     box.clone = box.env["CLONE"]
     box.data[POLICY["registry"].format(**roots)] = json.dumps(run_record, separators=(",", ":")) + "\n"
     if tmp == run or gate.inside(run, tmp) or (gate.inside(tmp, run) and tmp != run + "/tmp"):
         raise Refused("invalid registry TMP")
-    for p in box.no_bind:
-        # A run can itself live under a hidden scratch or temporary root.
-        real = os.path.realpath(p)
-        if any(paths_doc.below(real, d) for d in (run, tmp)):
-            raise Refused("run or TMP contains a protected path")
-        if real != roots["SCR"] and any(gate.inside(d, real) for d in (run, tmp)):
-            raise Refused("run or TMP inside a protected path")
     for template, mode in POLICY["bind"].items():
         path = _directory(template.format(**roots))
         box.binds[path] = mode[role] if isinstance(mode, dict) else mode
@@ -447,6 +505,7 @@ def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, execu
             if os.path.realpath(path) != path or not os.path.isfile(path):
                 raise Refused("invalid configuration file bind")
             box.binds[path] = "ro"
+            box.private_files.add(path)
     tools = member["binds"]
     if not isinstance(tools, list):
         raise Refused("invalid sandbox.member.binds")
@@ -464,14 +523,17 @@ def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, execu
     return box
 
 
-def visible(path, run_record, write=False, *, search=False):
+def visible(path, run_record, write=False, *, search=False, tick=None):
     """Can a host file tool access this resolved path? Synthetic files, private tmpfs and the lead's procfs have no host equivalent."""
     try:
-        box = _view(run_record, "per_call")
+        box = _view(run_record, "per_call", tick=tick)
         target = os.path.realpath(os.path.join(box.clone, path))
         # A host tool accesses just its target. No wider bind is mounted.
-        if any(paths_doc.below(target, tmp) or (search and paths_doc.below(tmp, target)) for tmp in box.foreign_tmps):
-            return False
+        for tmp in box.foreign_tmps:
+            if tick:
+                tick()
+            if paths_doc.below(target, tmp) or (search and paths_doc.below(tmp, target)):
+                return False
         # A host search walks the real tree without the shell's masking mounts.
         if search and any(paths_doc.below(login, target) for login in box.logins):
             return False
@@ -582,6 +644,13 @@ os.execv(args[0], args)
 '''
 
 
+def check_prepared_run(row):
+    """Per-call launches have private RUN and TMP evidence but no command lifecycle lock."""
+    store = local_run.A.Store(row["run"])
+    if local_run.launch_tmp(store, row["run"], expected_row=row) != row["tmpdir"]:
+        raise ValueError("TMP does not match the registry")
+
+
 def _launch(box, command, stdout, stderr, timeout=None):
     exp = _expect(box)
     spec = dict(expect=exp, cwd=box.clone, env=box.env, argv=command, data=list(box.data.values()))
@@ -591,6 +660,11 @@ def _launch(box, command, stdout, stderr, timeout=None):
 
     with ExitStack() as stack:
         box.hold_directories(stack)
+        if box.per_call_row is not None:
+            try:
+                check_prepared_run(box.per_call_row)
+            except (local_run.Stop, local_run.A.Refuse, OSError, ValueError):
+                raise Refused("cannot verify prepared run registration and TMP ownership") from None
         lines, rc, err, error = gate.launch(start, spec, stdout, stderr, timeout=timeout)
     contained, why, done, problem = gate.parse(lines)
     if error or not contained or problem or rc != 0:
@@ -634,11 +708,14 @@ def _probe_view(shape, runtime):
     # These private paths name no host binds and the probe writes nothing.
     roots.update(RUN="/tmp/member-probe", TMP="/tmp/member-probe/tmp")
     box.env = _environment(roots, POLICY["member"], (), None)
+    box.check_tmps()
     return box
 
 
-def probe(shape=None, runtime_sandbox=None, *, nested=False):
-    """Probe both shapes by default. nested=True also exercises a second bwrap inside the process shape."""
+def probe(shape=None, runtime_sandbox=None, *, nested=False, require_policy=False):
+    """Probe both shapes by default. Diagnostics report policy failures as
+    unavailable. A launch must distinguish them from a failed host probe."""
+    checking_policy = False
     try:
         if shape in (None, "per_call"):
             ok, why = gate.probe_namespaces(PROFILE)
@@ -649,7 +726,9 @@ def probe(shape=None, runtime_sandbox=None, *, nested=False):
                     why = "user namespaces disabled: " + why
                 return False, "; ".join([why] + hints)
         for kind in (shape,) if shape else ("per_call", "process"):
+            checking_policy = True
             box = _probe_view(kind, runtime_sandbox if kind == "process" else None)
+            checking_policy = False
             command = None
             if kind == "process" and nested:
                 command = [gate.find_bwrap(), "--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--", "/bin/true"]
@@ -658,6 +737,10 @@ def probe(shape=None, runtime_sandbox=None, *, nested=False):
                 return False, "inner bwrap exited %d" % status
         return True, ""
     except ERRORS as e:
+        if checking_policy:
+            if require_policy:
+                raise Refused("cannot establish member sandbox policy") from None
+            return False, "cannot establish member sandbox policy"
         return False, str(e)
 
 
@@ -706,7 +789,7 @@ def _leaks(roots, checkouts):
             continue
         patterns, dirs = row["paths"], []
         if name == "cloud-keys":
-            patterns, dirs = [], _login_forms(patterns + _config_logins(roots))
+            patterns, dirs = [], _path_forms(patterns + _config_logins(roots))
         if name == "authority-store":
             patterns, dirs = [], patterns
         if name == "trusted-signing-keys":

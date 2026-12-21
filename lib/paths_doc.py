@@ -291,11 +291,6 @@ def runtimes_of(ctx):
     return out
 
 
-def latest_runs(records):
-    """The last registration for each resolved RUN, including closed and cleaned runs."""
-    return {os.path.realpath(row["run"]): row for row in records}
-
-
 def _utc_stamp(stamp):
     if not isinstance(stamp, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp):
         return False
@@ -431,46 +426,126 @@ def _sandbox_run_parent(row):
     raise ValueError("invalid run registry row")
 
 
-def sandbox_run_roots(current=None):
+def _unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate run registry key")
+    return obj
+
+
+def _invalid_constant(_):
+    raise ValueError("invalid run registry constant")
+
+
+def _sandbox_tmp(row):
+    """A historical exception supplies a parent mask only, never a TMP."""
+    if not is_abs_normal(row["run"]):  # already checked by _sandbox_run_parent
+        return None
+    if "tmpdir" not in row and _absent_historical_run(row):
+        return None
+    tmp = row.get("tmpdir")
+    if is_abs_normal(tmp) and tmp != "/":
+        return tmp
+    if _cleaned_tmp(row):
+        return None
+    raise ValueError("invalid registered TMP")
+
+
+def _registry_rows(states, tick):
+    for state in states:
+        path = os.path.join(state, "local-runs.jsonl")
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            continue
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("invalid run registry")
+            if info.st_size > REGISTRY_MAX:
+                raise ValueError("oversized run registry")
+            remaining = REGISTRY_MAX
+            while line := stream.readline(remaining + 1):
+                if tick:
+                    tick()
+                remaining -= len(line)
+                if remaining < 0:
+                    raise ValueError("oversized run registry")
+                if line.strip():
+                    yield state, json.loads(line.decode("utf-8"), object_pairs_hook=_unique_object,
+                                            parse_constant=_invalid_constant)
+
+
+def sandbox_registries(states, *, tick=None):
+    """Validate identities across all states. Only rows in the same file
+    have a known order, so one state cannot release another's reservation."""
+    # Store keys lifecycle authority by the generated basename. Check both
+    # directions before selecting the last row for a resolved directory.
+    # Legacy-only histories have no such key and can use arbitrary aliases.
+    parents, latest = {}, {}
+    by_id, by_root, records = {}, {}, []
+    for state, row in _registry_rows(states, tick):
+        parents[_sandbox_run_parent(row)] = None
+        tmp = _sandbox_tmp(row)
+        # Both local close and reg_edit write now() in UTC. Validate every
+        # occurrence before an alias can supersede a malformed record.
+        if any(key in row and not _utc_stamp(row[key]) for key in ("cleaned", "closed")):
+            raise ValueError("invalid registry cleanup or close timestamp")
+        root = os.path.realpath(row["run"])
+        name = os.path.basename(row["run"])
+        records.append((state, root, name, row, tmp))
+        if "lifecycle" in row:
+            if (type(row["lifecycle"]) is not int or row["lifecycle"] != 1
+                    or not re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", name)):
+                raise ValueError("invalid registered TMP or lifecycle identity")
+            by_id[name] = root
+            by_root[root] = name
+    histories = {}
+    for state, root, name, row, tmp in records:
+        if tick:
+            tick()
+        if by_root.get(root, name) != name or by_id.get(name, root) != root:
+            raise ValueError("ambiguous registry lifecycle identity")
+        # Only generated names can select private Store authority. A legacy
+        # row cannot release such a claim even with the same spelling.
+        if name in by_id and "lifecycle" not in row:
+            raise ValueError("mixed registry lifecycle identity")
+        histories[state, root] = row, tmp
+    for (_, root), (row, tmp) in histories.items():
+        if tick:
+            tick()
+        if root in latest and (latest[root][0] | {"run": root}) != (row | {"run": root}):
+            raise ValueError("conflicting run registries")
+        latest[root] = row, tmp
+    return list(parents), latest
+
+
+def sandbox_run_roots(current=None, *, expected_tmp=None, tick=None):
     """Scratch parents and uncleaned foreign RUN and TMP roots from one
     bounded snapshot. A probe or first prepare can precede the registry."""
-    path = os.path.join(PA.state(), "local-runs.jsonl")
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        if current is None:
-            return [], [], []
-        raise
-    with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError("invalid run registry")
-        data = stream.read(REGISTRY_MAX + 1)
-    if len(data) > REGISTRY_MAX:
-        raise ValueError("oversized run registry")
-    records = [json.loads(line) for line in data.decode("utf-8").split("\n") if line.strip()]
-    parents = dict.fromkeys(_sandbox_run_parent(row) for row in records)
-    latest = latest_runs(records)
+        parents, latest = sandbox_registries([PA.state()], tick=tick)
+    except RecursionError as e:
+        raise ValueError("invalid run registry") from e
     if current is not None and current not in latest:
         raise ValueError("missing run registration")
     runs, tmps = [], {}
-    for run, row in latest.items():
-        # A noncanonical RUN passed the historical checks above. It can
-        # supply only a parent mask, even when its TMP spelling is normal.
-        if not is_abs_normal(row["run"]):
+    for run, (row, tmp) in latest.items():
+        if tick:
+            tick()
+        if tmp is None:
             if run == current:
-                raise ValueError("invalid current run")
+                raise ValueError("invalid registered TMP for current run")
             continue
-        if run != current and "tmpdir" not in row and _absent_historical_run(row):
-            continue
-        tmp = row.get("tmpdir")
-        if not is_abs_normal(tmp) or tmp == "/":
-            if run != current and _cleaned_tmp(row):
-                continue
-            raise ValueError("invalid registered TMP")
-        if run != current and not row.get("cleaned"):
+        if run == current:
+            if "cleaned" in row or "closed" in row:
+                raise ValueError("inactive current run")
+            if expected_tmp is not None and tmp != expected_tmp:
+                raise ValueError("changed current TMP")
+        elif "cleaned" not in row:
             runs.append(run)
             tmps[os.path.realpath(tmp)] = None
-    return list(parents), runs, list(tmps)
+    return parents, runs, list(tmps)
 
 
 def sandbox_run_paths(current):
