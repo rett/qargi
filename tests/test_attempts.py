@@ -424,6 +424,60 @@ class Publication(_ReportCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((saved / "verified").read_bytes(), (self.root / "snapshot").read_bytes())
 
+    def test_refs_only_diagnostics_respect_registry_class_and_paired_status(self):
+        out = self.run / "out"
+        registry = self.state / "local-runs.jsonl"
+        names = ("refs.after", "refs.accepted", "refs.diff")
+        for name in names:
+            self.write(self.run / name, b"old")
+            self.write(self.root / "check" / name, b"new")
+
+        def publish():
+            return self.shell("""
+                source <(sed -n '/^publish_diagnostics() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                reg_load
+                RUN=$1 SRC=$1 CHECK_DIR=$2 RCLASS=''
+                publish_diagnostics
+            """, self.run, self.root / "check")
+
+        def diagnostics():
+            return [(p.stat().st_ino, p.read_bytes()) for p in (self.run / n for n in names)]
+
+        before = diagnostics()
+        self.write(out / "review--report.md", b"**BLOCKED**\n")
+        man = out / "review--manifest.json"
+        self.write(man, b'{"status":"DONE"}')
+        for fields in ({}, {"class": "write\n"}, {"class": "unknown"}):
+            self.write(registry, A.encode(dict(run=str(self.run), **fields)))
+            result = publish()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(diagnostics(), before)
+        self.register(**{"class": "read-only"})
+        for data in (b'{"status":"DONE"}', b'{}', b'{', b'{"status":"DONE","status":"BLOCKED"}'):
+            man.write_bytes(data)
+            result = publish()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cannot inspect report", result.stderr)
+            self.assertEqual(diagnostics(), before)
+        man.write_bytes(b'{"status":"BLOCKED"}')
+        for name in names:
+            link = self.run / name
+            link.unlink()
+            link.hardlink_to(man)
+            before = diagnostics()
+            self.assertNotEqual(publish().returncode, 0)
+            self.assertEqual(diagnostics(), before)
+            link.unlink()
+            self.write(link, b"old")
+        for path in (man, None):
+            if path is None:
+                man.unlink()
+            before = diagnostics()
+            result = publish()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(diagnostics(), before)
+            self.assertEqual([data for _, data in diagnostics()], [b"new"] * 3)
+
 
 class PublicationRecovery(_ReportCase):
     def test_legacy_pin_write_failure_rolls_back_the_save(self):
@@ -583,7 +637,11 @@ class _OutcomeCase(_AttemptCase):
         saved = self.saved(2)
         self.write(saved / "out" / "manifest.json", json.dumps(F.manifest(secret)).encode())
         self.store.verified(b"accepted refs\n")
-        self.write(self.state / "apply" / (self.store.id + ".json"), A.encode(F.applied(str(self.run), secret)))
+        for root in (self.run, saved):
+            self.write(root / "out/patches/1.patch", b"fixture")
+        applied = F.applied(str(self.run), secret)
+        applied["series"] = A.digest((A.digest(b"fixture") + "\n").encode())
+        self.write(self.state / "apply" / (self.store.id + ".json"), A.encode(applied))
         (self.run / "task.md").write_text(F.TASK_TEXT + " " + secret)
         return self.store.show()
 
@@ -857,6 +915,48 @@ class Attempts(_ReportCase):
             if fd != 7:
                 os.close(fd)
             os.close(7)
+
+    def test_cleanup_checks_write_product_without_a_clone_count(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "write"})
+            saved = self.saved(1)
+            for root in (self.run, saved):
+                (root / "out/patches").mkdir(parents=True)
+            self.store.verified(b"accepted refs\n")
+            self.store.clean_check()  # genuine empty collection
+            live, copy = [root / "out/patches/1.patch" for root in (self.run, saved)]
+            for target in (live, copy):
+                self.write(target, b"one")
+                with self.assertRaisesRegex(A.Refuse, "never applied"):
+                    self.store.clean_check()
+                target.unlink()
+            self.write(live, b"one")
+            self.write(copy, b"one")
+            self.register(**{"class": "write", "closed": "now"})
+            self.store.clean_check()
+            self.write(live, b"two")
+            with self.assertRaisesRegex(A.Refuse, "live patches"):
+                self.store.clean_check()
+            self.write(live, b"one")
+            self.register(**{"class": "write"})
+            private = self.state / "apply" / (self.store.id + ".json")
+            valid = dict(F.applied(str(self.run)), series=A.digest((A.digest(b"one") + "\n").encode()))
+            for gone in (False, True):
+                if gone:
+                    shutil.rmtree(self.run)
+                for change in (dict(status="built"), dict(status="started"), dict(npatch=True),
+                               dict(base="c"*40), dict(series="f"*64)):
+                    self.write(private, A.encode(dict(valid, **change)))
+                    with self.subTest(gone=gone, change=change), self.assertRaises((A.Refuse, ValueError)):
+                        self.store.clean_check()
+                self.write(private, A.encode(valid))
+                self.store.clean_check()
+                copy.write_bytes(b"different")
+                with self.assertRaises((A.Refuse, ValueError)):
+                    self.store.clean_check()
+                self.store.clean_check(discard=True)
+                copy.write_bytes(b"one")
 
     def test_unowned_or_replaced_save_staging_refuses_deletion(self):
         with self.locked():
@@ -2449,6 +2549,111 @@ class CleanupOutputs(_OutcomeCase):
             stage = self.stopped_save()
             self.assertTrue(A.ready(self.store))
             self.assertFalse(stage.exists())
+
+    def test_source_only_apply_cannot_authorize_a_new_generation(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "write"})
+            self.write(self.run / "out/report.md", b"report")
+            saved = Path(A.save_product(self.store, b"refs", "a"*40))
+            private = self.state / "apply" / (self.store.id + ".json")
+            applied = dict(run=str(self.run), branch="agent/x", status="done", tip="b"*40)
+            self.write(private, A.encode(applied))
+            A.save_product(self.store, b"new refs", "c"*40)
+            self.assertEqual(R.source_head(str(saved)), "a"*40)
+            saved.rename(self.root / "old")
+            with self.assertRaisesRegex(A.Refuse, "accepted generation"):
+                A.save_product(self.store, b"later refs", "c"*40)
+            (self.root / "old").rename(saved)
+            self.write(saved / "attempt", (self.identity + " 1 " + "d"*32 + "\n").encode())
+            self.store.reconcile()
+            retained = Path(self.store.path) / "a1.saved.1"
+            with self.assertRaisesRegex(A.Refuse, "accepted generation"):
+                A.save_product(self.store, b"later refs", "c"*40)
+            self.assertFalse(saved.exists())
+            self.assertEqual(R.source_head(str(retained)), "a"*40)
+
+    def test_markers_and_retained_collections_require_coverage(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "write"})
+            mail = self.run / "out/patches/1.patch"
+            self.write(mail, b"earlier")
+            saved = Path(A.save_product(self.store, b"refs"))
+            self.store.prepare_save()
+            self.write(mail, b"one")
+            A.save_product(self.store, b"refs")
+            retained = Path(self.store.path) / "a1.saved.1/out/patches/1.patch"
+            for marker in (saved / "applied", self.run / "applied"):
+                marker.symlink_to("missing")
+                with self.assertRaises(A.Refuse):
+                    A.product_matches(self.store)
+                marker.unlink()
+            private = self.state / "apply" / (self.store.id + ".json")
+            valid = dict(F.applied(str(self.run)), series=A.digest((A.digest(b"one") + "\n").encode()))
+            self.write(private, A.encode(valid))
+            generation = (saved / "attempt").read_bytes()
+            self.assertTrue(A.product_matches(self.store))
+            self.assertEqual(A.save_product(self.store, b"later"), str(saved))
+            self.assertEqual((saved / "attempt").read_bytes(), generation)
+            mirror = retained.parents[2] / "applied"
+            self.write(mirror, ("other " + valid["tip"] + "\n").encode())
+            with self.assertRaisesRegex(ValueError, "marker disagrees"):
+                A.product_matches(self.store)
+            mirror.unlink()
+            with self.assertRaisesRegex(A.Refuse, "a1.saved.1"):
+                self.store.clean_check()
+            self.store.clean_check(discard=True)
+            self.assertEqual(retained.read_bytes(), b"earlier")
+            retained.write_bytes(b"one")
+            self.store.clean_check()
+            for marker in (saved / "applied", self.run / "applied"):
+                self.write(marker, ("other " + valid["tip"] + "\n").encode())
+                with self.assertRaises(ValueError):
+                    self.store.clean_check()
+                with self.assertRaises(ValueError):
+                    A.save_product(self.store, b"later")
+                self.write(marker, (valid["branch"] + " " + valid["tip"] + "\n").encode())
+                self.store.clean_check()
+            private.unlink()
+            with self.assertRaises(A.Refuse):
+                A.product_matches(self.store)
+            self.register(**{"class": "write", "closed": "now"})
+            with self.assertRaises(A.Refuse):
+                self.store.clean_check()
+
+    def test_cleanup_history_follows_only_the_verified_generation(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "write"})
+            self.write(self.run / "out/manifest.json", b"{}")
+            saved = Path(A.save_product(self.store, b"verified", source_head="b" * 40))
+            A.save_product(self.store, b"later refs", source_head="c" * 40)
+            self.write(self.run / "source-head", b"d" * 40)
+
+            def check(directory):
+                _, refs, base, path = self.store.clean_history()
+                self.assertEqual((refs, base, path), (b"lead refs\n", "a" * 40, str(directory)))
+                self.assertEqual((directory / "source-head").read_bytes(), b"b" * 40)
+
+            check(saved)
+            self.store.clean_begin()
+            check(saved)
+            tomb = saved.with_name(".clean." + saved.name)
+            saved.rename(tomb)
+            check(tomb)
+            self.store.clean_stage()
+            check(tomb)
+            moved = tomb.with_name("original")
+            tomb.rename(moved)
+            shutil.copytree(moved, tomb)
+            with self.assertRaisesRegex(A.Refuse, "ownership mismatch"):
+                self.store.clean_history()
+            shutil.rmtree(tomb)
+            moved.rename(tomb)
+            self.write(tomb / "attempt", (self.identity + " 1 " + "f" * 32 + "\n").encode())
+            with self.assertRaisesRegex(A.Refuse, "verified generation"):
+                self.store.clean_history()
 
     def test_cleanup_intent_carries_the_discard_decision_and_what_was_kept(self):
         kept = {"live": "a" * 64, "saved": "b" * 64}

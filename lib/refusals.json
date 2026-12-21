@@ -801,6 +801,46 @@
       "message": "{run} is gone (directory gone), saved report in {saved}",
       "next": {"lead": "verify the saved copy and preserve the report before discarding the run", "host": "verify the saved copy and preserve the report before discarding the run"}
     },
+    "clean-merge-repo": {
+      "rule": "The merge check needs a local repository",
+      "why": "only a local branch can establish that the applied work has landed",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "cannot check the apply merge without a local repository for {run}",
+      "next": {"lead": "preserve the run and check the original repository", "host": "preserve the run and check the original repository"}
+    },
+    "clean-commits-uncovered": {
+      "rule": "The collected history must cover every local branch and HEAD",
+      "why": "uncollected commits may be the only copy of the work",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"clone": "path", "count": "count"},
+      "message": "{clone} holds {count} commit(s) on HEAD or other local branches outside the collected history. They were never applied or coverage cannot be proved. The run is kept",
+      "next": {"lead": "preserve that work before cleaning", "host": "preserve that work before cleaning"}
+    },
+    "clean-commits-unknown": {
+      "rule": "Ordinary cleanup requires inspectable clone history",
+      "why": "unreadable history can hide uncollected commits",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"clone": "path"},
+      "message": "cannot inspect commits in {clone}, state is unknown, so the run is kept",
+      "next": {"lead": "preserve the clone and resolve the inspection failure", "host": "preserve the clone and resolve the inspection failure"}
+    },
+    "clean-diagnostics-unpublished": {
+      "rule": "Ordinary cleanup requires publication of the ref diagnostics",
+      "why": "the evidence of a successful comparison would be lost",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "ref diagnostics for {run} were not published. The run is kept.",
+      "next": {"lead": "inspect the diagnostic paths and retry clean", "host": "inspect the diagnostic paths and retry clean"}
+    },
     "verify-output-link": {
       "rule": "Verification requires the run's own output directory",
       "why": "a link could substitute another product",
@@ -830,6 +870,36 @@
       "fields": {"run": "path"},
       "message": "cannot recover the saved report of {run}",
       "next": {"lead": "preserve the copy and inspect the report and registry evidence", "host": "preserve the copy and inspect the report and registry evidence"}
+    },
+    "close-verify-missing": {
+      "rule": "Manual close needs a passing verify of the current generation",
+      "why": "a previous verification cannot cover replacement patches",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "{run} has no passing verify of the current saved generation",
+      "next": {"lead": "run qargi local verify on the run first", "host": "run qargi local verify on the run first"}
+    },
+    "close-output-changed": {
+      "rule": "Manual close requires the verified output to match",
+      "why": "the manual application may have omitted later changes",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "output of {run} differs from its saved generation",
+      "next": {"lead": "preserve the changed output before manual close", "host": "preserve the changed output before manual close"}
+    },
+    "close-diagnostics-unpublished": {
+      "rule": "Manual close requires publication of the ref diagnostics",
+      "why": "the comparison must remain available after close",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "ref diagnostics for {run} were not published. The run stays open.",
+      "next": {"lead": "inspect the diagnostic paths and retry close", "host": "inspect the diagnostic paths and retry close"}
     },
     "apply-not-done": {
       "rule": "review apply applies only a series whose verified manifest says status DONE",

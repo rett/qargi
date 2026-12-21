@@ -1220,6 +1220,8 @@ class Store:
         applied = applied_record(self)
         need(applied is None or applied["status"] != "started",
              "unfinished apply: Git-child liveness is unknown; nothing was removed")
+        need(discard or not applied or applied["status"] == "done",
+             "unfinished apply; preserve the run and finish review apply")
         need(discard or self.authority().get("closed") or (applied and applied["status"] == "done")
              or not any(a["saved"] for a in record["attempts"]),
              "retained lifecycle evidence requires explicit discard")
@@ -1245,6 +1247,9 @@ class Store:
                 tomb = self._work_tomb(item, record['prepared']['identity'])
                 need(not os.path.lexists(tomb), 'unowned work cleanup tombstone')
                 item['phase'] = 'source' if os.path.lexists(item['path']) else 'removed'
+        if not discard and self.authority().get("class") == "write":
+            from local_run import lifecycle_product
+            lifecycle_product(self, self._cleanup_run(None))
         return record, work
 
     def legacy_check(self):
@@ -1397,6 +1402,69 @@ class Store:
                 add("staged", self.path + "/save.stage/out")
         finally:
             os.close(fd)
+
+    def clean_history(self):
+        """Private roots and accepted generation for the clone still owned by clean.
+
+        On resume either rename may have committed without its phase change.
+        Resolve the recorded directories only, never a new RUN or a new save.
+        """
+        self.require_lock()
+        row = self.registry()
+        need(row is not None, "missing cleanup registry row")
+        saved = self.root + "/runs/" + self.id
+        if "lifecycle" not in row:
+            self.legacy_check()
+            fd = directory(saved)
+            try:
+                original = decode(read_at(fd, "record.json", MAX_RECORD))
+                need(type(original) is dict and original.get("run") == self.run, "legacy save belongs to another run")
+                refs = read_at(fd, "verified", MAX_REFS)
+            finally:
+                os.close(fd)
+            return row, refs, None, saved
+
+        pending = self.clean_pending()
+        state = self.path
+        if pending:
+            def owned(parent, src, dst, expected):
+                if expected is None:
+                    return None
+                tomb = parent + "/" + dst
+                path = tomb if os.path.lexists(tomb) else parent + "/" + src
+                need(self._dir_identity(path) == expected, "cleanup history ownership mismatch")
+                return path
+            saved, state = (owned(*item) for item in self._clean_paths(pending))
+        fd = directory(state)
+        try:
+            if pending:
+                record = decode(read_at(fd, "state.json", MAX_RECORD, 0o600))
+                # Validation of the private skills manifest also uses path.
+                owner = Store(self.run, cleanup=True)
+                owner.path = state
+                owner._validate(record, fd)
+                need(record["prepared"]["identity"] == pending["identity"], "cleanup history identity mismatch")
+            else:
+                record = self.show()
+            refs = read_at(fd, "prepared.refs", MAX_REFS, 0o600)
+        finally:
+            os.close(fd)
+        attempt = record["attempts"][-1]
+        verified = attempt["verified"]
+        if saved and verified:
+            fd = directory(saved)
+            try:
+                need(read_at(fd, "attempt", 96, 0o600) == self._marker(record, attempt["n"], verified["nonce"]),
+                     "cleanup requires the verified generation")
+            finally:
+                os.close(fd)
+        else:
+            saved = None
+        # Discard can bypass the merge check. Its plain resume has no
+        # authority over positive history, even with a verified generation.
+        if pending and pending.get("discard") is not False:
+            saved = None
+        return row, refs, record["prepared"]["base_sha"], saved
 
     def clean_outputs(self):
         """Read-only: what local clean needs to keep the side files of what cleanup deletes and is still to delete.
@@ -1987,9 +2055,20 @@ def product_matches(store):
         accepted = current_verified(store)
     except FileNotFoundError:
         accepted = False
+    if store.authority().get("class") == "write":
+        from local_run import check_apply_mirrors, lifecycle_product
+        applied = applied_record(store)
+        need(accepted or not applied,
+             "apply evidence without its accepted generation; preserve the run")
+        live = store.run if os.path.lexists(store.run) else None
+        if applied:
+            lifecycle_product(store, live, removing=False)
+        else:
+            check_apply_mirrors(None, live, store.root + "/runs/" + store.id)
     if accepted and os.path.lexists(store.run):
         need(product_tree(store.run + "/out") == product_tree(store.saved_copy() + "/out"),
              "OUT changed since acceptance; retained product was not replaced; re-prepare")
+    return accepted
 
 
 def copy_product(src, dst):
@@ -2034,7 +2113,7 @@ def copy_product(src, dst):
         os.close(source)
 
 
-def save_product(store, refs):
+def save_product(store, refs, source_head=None):
     """Publish a generation, then commit acceptance without intervening reconcile.
 
     Repeated observation reuses the accepted product. A different OUT requires a
@@ -2053,12 +2132,7 @@ def save_product(store, refs):
     if os.path.lexists(store.run) and review:
         import report_scan
         report_scan.lifecycle(record, store.run)
-    product_matches(store)
-    try:
-        accepted = current_verified(store)
-    except FileNotFoundError:
-        accepted = False
-    if accepted:
+    if product_matches(store):
         saved = store.saved_copy()
         store.verified(refs)
         return saved
@@ -2082,6 +2156,10 @@ def save_product(store, refs):
         source = directory(store.path)
         try:
             atomic(fd, "attempt", marker.encode("ascii"))
+            if not review and source_head is not None:
+                need(isinstance(source_head, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", source_head),
+                     "invalid verified source commit")
+                atomic(fd, "source-head", source_head.encode("ascii"))
             atomic(fd, "refs.before", read_at(source, "prepared.refs", MAX_REFS, 0o600))
             atomic(fd, "verified", refs)
             atomic(fd, "started", str(record["prepared"]["epoch"]).encode() + b"\n")
@@ -2149,8 +2227,17 @@ def main(argv=None):
             store.require_lock()
             need(current_verified(store), "re-verification required: no current verified saved generation")
             result = True
-        elif cmd == "product-matches":
+        elif cmd == "clean-product":
+            from local_run import lifecycle_product
+            pending = store.clean_pending()
+            result = lifecycle_product(store, store._cleanup_run(pending))
+        elif cmd in ("product-matches", "verify-product"):
             product_matches(store)
+            if cmd == "verify-product" and os.path.lexists(store.run):
+                record = store.show()
+                if review_attempt(record, store.authority()):
+                    import report_scan
+                    report_scan.lifecycle(record, store.run)
             d = store.show()["attempts"][-1]["dispatch"]
             if d is not None and d["outcome"] != "ok":
                 print("NOTE structural validation of unsuccessful-attempt output is not acceptance", file=sys.stderr)

@@ -441,6 +441,25 @@ $later"
         self.assertRegex(out, r"^kept /fixture: refused .*never patches.*holds no manifest.*The run is kept")
         self.assertNotIn("qargi-refusal/1 ", out)
 
+    def test_commit_preservation_reports_counts_and_keeps_plain_resume_advice(self):
+        script = """
+            source <(sed -n '/^clean_commits() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            RUN=/fixture/run KEEP_PLAIN=1
+            python3() {
+                if [ "$2" = -c ]; then echo "$COUNTS"; else command python3 "$@"; fi
+            }
+            clean_commits "$RUN" ""
+        """
+        for counts, code in (("3 2", "clean-commits-uncovered"), ("", "clean-commits-unknown")):
+            rc, out, err = sh(script, COUNTS=counts)
+            self.assertEqual((rc, out), (1, ""), err)
+            obj = contract(err)
+            self.assertEqual(obj["code"], code)
+            self.assertNotIn("--discard", err)
+            self.assertEqual(obj["detail"], "clone=" + R.digest("/fixture/run/clone") + (" count=2" if counts else ""))
+            if counts:
+                self.assertIn("2 commit(s) on HEAD or other local branches outside the collected history", err)
+
     def test_refuse_prints_the_refusal_and_exits_with_the_code_status(self):
         rc, out, err = sh('verb=push; refuse plan-stale moved=head,base token=012345012345; echo not-reached', PROJECT="acme", QARGI_ROLE="lead")
         self.assertEqual((rc, out), (1, ""))

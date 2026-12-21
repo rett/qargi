@@ -2659,14 +2659,260 @@ def inspect_clone(clone, operation, reasons):
         return inspection_unknown(reasons, "inspection metadata or trusted storage could not be read or copied")
 
 
-def clone_commits(clone, branches=False, reasons=None):
-    args = ["rev-list", "--count"] + (["--branches"] if branches else []) + ["HEAD", "--not", "--remotes=origin"]
-    count = inspect_clone(clone, lambda gd, wt, *_: inspection_git(gd, wt, args), reasons)
-    if count is None:
-        return None
+def commit_count(gd, wt, *revisions):
+    count = inspection_git(gd, wt, ["rev-list", "--count", *revisions, "--not", "--remotes=origin"])
     if not count.strip().isdigit():
-        return inspection_unknown(reasons, "Git inspection returned an invalid commit count")
+        raise InspectionError("Git inspection returned an invalid commit count")
     return int(count.strip())
+
+
+def clone_commits(clone, branches=False, reasons=None):
+    revisions = ["--branches", "HEAD"] if branches else ["HEAD"]
+    return inspect_clone(clone, lambda gd, wt, *_: commit_count(gd, wt, *revisions), reasons)
+
+
+def verification_commits(clone, reasons=None):
+    """Observe the source tip and count in the same isolated repository."""
+    def observe(gd, wt, *_):
+        head = inspection_git(gd, wt, ["rev-parse", "--verify", "HEAD^{commit}"]).strip().decode("ascii")
+        return commit_count(gd, wt, "--branches", "HEAD"), head
+    return inspect_clone(clone, observe, reasons)
+
+
+def patch_series(root, *, strict=False):
+    """The same byte order and digest inputs as review apply."""
+    os.close(A.directory(root + "/out", private_leaf=False))
+    try:
+        fd = A.directory(root + "/out/patches", private_leaf=False)
+    except FileNotFoundError:
+        return None
+    try:
+        remaining = INSPECTION_BYTES_MAX
+        series, data = [], b""
+        for name in sorted(os.listdir(fd), key=os.fsencode):
+            if name.endswith(".patch"):
+                data = A.read_at(fd, name, remaining)
+                remaining -= len(data)
+                series.append(A.digest(data))
+            elif strict:
+                raise InspectionError("unexpected content in patch directory")
+        return series, data[:71]  # Only the final mail's From line supplies a candidate tip.
+    finally:
+        os.close(fd)
+
+
+def source_head(saved):
+    fd = A.directory(saved)
+    try:
+        try:
+            observed = A.read_at(fd, "source-head", 64, 0o600).decode("ascii")
+        except FileNotFoundError:
+            return None
+    finally:
+        os.close(fd)
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", observed):
+        raise InspectionError("invalid saved source tip")
+    return observed
+
+
+def check_series(series, base, applied):
+    digest = A.digest("".join(h + "\n" for h in series).encode("ascii"))
+    if (applied.get("series") != digest or applied.get("base") != base
+            or applied.get("npatch", len(series)) != len(series)):
+        raise InspectionError("saved series does not match the completed apply")
+
+
+def collected_source(gd, saved, base, applied):
+    """Prove the original linear series, without equating its tip to git am's."""
+    observed = source_head(saved)
+    patches = patch_series(saved)
+    if patches is None:
+        if applied and "series" not in applied and "npatch" not in applied:
+            return observed
+        return None
+    series, data = patches
+    if not series:
+        return None
+    if applied:
+        check_series(series, base, applied)
+    # The mail header is only a candidate, including for a legacy generation
+    # without an observed tip. Reproduce every patch in the private copy.
+    match = re.match(rb"From ([0-9a-f]{40}|[0-9a-f]{64}) ", data)
+    if not match or not base:
+        return None
+    tip = match[1].decode("ascii")
+    if observed and observed != tip:
+        return None
+    span = base + ".." + tip
+    parents = inspection_git(gd, gd, ["rev-list", "--reverse", "--parents",
+                                      "--max-count=" + str(len(series) + 1), span]).splitlines()
+    if len(parents) != len(series):
+        return None
+    previous = base.encode("ascii")
+    for line in parents:
+        commit, _, parent = line.partition(b" ")
+        if parent != previous:
+            return None
+        previous = commit
+    with tempfile.TemporaryDirectory(dir=gd) as tmp:
+        inspection_git(gd, gd, ["format-patch", "-q", "--binary", "--numbered-files", "-o", tmp, span])
+        for n, expected in enumerate(series, 1):
+            if file_sha256(os.path.join(tmp, str(n))) != expected:
+                return None
+    return tip
+
+
+def check_apply_marker(root, applied):
+    marker = reports.read(root + "/applied", 4096).decode()
+    match = re.fullmatch(r"(\S+)[ \t]+(\S+)(?:[ \t]+\S+)?\n", marker)
+    if not match or match.groups() != (applied["branch"], applied["tip"]) or "\0" in marker:
+        raise InspectionError("applied marker disagrees with the private apply")
+
+
+def check_apply_mirrors(applied, *roots):
+    for root in roots:
+        if root and os.path.lexists(root + "/applied"):
+            A.need(applied and applied["status"] in ("built", "done"),
+                   "applied marker without private authority")
+            check_apply_marker(root, applied)
+
+
+def lifecycle_product(store, live, *, removing=True):
+    """Check the generation independently of any reachable clone commits."""
+    pending = store.clean_pending()
+    if pending and pending["phase"] == "deleting":
+        return None  # Recursive deletion of private evidence already started.
+    row, _, base, saved = store.clean_history()
+    A.need("lifecycle" in row and row.get("class") == "write", "not a lifecycle write run")
+    applied = A.applied_record(store)
+    closed = row.get("closed")
+    A.need(not (closed and applied), "conflicting manual close and private apply")
+    A.need(not applied or applied["status"] == "done", "unfinished apply; preserve the run")
+    check_apply_mirrors(applied, live, saved)
+    series = patch_series(saved, strict=True) if saved else None
+    # Before an intent, even an interrupted save can hold unique patches.
+    # A discard resumed without the flag has no verified exclusion.
+    for label, out in store.output_generations(pending, live):
+        if label == "live" or (label == "saved" and saved):
+            continue
+        # This includes every aN.saved.K, even after another apply.
+        root = os.path.dirname(out)
+        check_apply_mirrors(applied, root)
+        if removing:
+            other = patch_series(root, strict=True)
+            A.need(not other or not other[0] or other == series,
+                   "unverified patches remain in " + label + "; preserve the run")
+    current = None
+    if live and os.path.lexists(live + "/out"):
+        current = patch_series(live, strict=True)
+    if not applied and not closed:
+        A.need(not any(p and p[0] for p in (series, current)),
+               "collected patches were never applied; use qargi review apply " +
+               (store.run if live else "--from-saved " + store.id))
+        return None
+    A.need(saved, "no verified generation for the apply or manual close; preserve the run")
+    if live and not (pending and pending["work"]["run"]["phase"] == "staged" and not current):
+        A.need(current == series, "live patches differ from the verified generation; preserve both")
+    if applied:
+        A.need(type(applied.get("schema", 1)) is int and applied.get("schema", 1) == 1,
+               "unsupported private apply record")
+        if any(k in applied for k in ("base", "series", "npatch")):
+            A.need(series and series[0] and type(applied.get("npatch")) is int,
+                   "missing verified patches or apply count; preserve the run")
+            check_series(series[0], base, applied)
+        else:
+            A.need(series is None and source_head(saved), "missing verified source for private apply")
+    return applied
+
+
+def legacy_collection(gd, run, saved, branch, applied, snapshot_base):
+    """Authenticate the original base before excluding it from cleanup counts."""
+    series = any(key in applied for key in ("base", "series", "npatch"))
+    for root in (run, saved):
+        # Preserve the source-head-only workflow without a saved mirror.
+        # It grants no change to the snapshot roots.
+        if root == saved and not series and not os.path.lexists(saved + "/applied"):
+            continue
+        marker = reports.read(root + "/applied", 4096).decode()
+        match = re.fullmatch(r"(\S+)[ \t]+(\S+)(?:[ \t]+\S+)?\n", marker)
+        if not match or match.groups() != (applied["branch"], applied["tip"]) or "\0" in marker:
+            raise InspectionError("legacy applied marker disagrees with the private apply")
+    if not series:
+        return snapshot_base, collected_source(gd, saved, snapshot_base, applied)
+
+    # Repeat verification advances verified, sometimes to an object absent
+    # from the clone. refs.before is corroboration only: the private digest
+    # and exact reproduction of the parent chain must also agree.
+    base = applied.get("base")
+    if (not isinstance(branch, str) or not branch or not isinstance(base, str)
+            or base != report_scan.legacy_base(saved, branch)
+            or not isinstance(applied.get("series"), str)
+            or type(applied.get("npatch")) is not int or applied["npatch"] < 1):
+        raise InspectionError("invalid or conflicting legacy apply base or series")
+    source = collected_source(gd, saved, base, applied)
+    if not source:
+        raise InspectionError("cannot reproduce the original legacy series")
+    return base, source
+
+
+def cleanup_commits(clone, store, reasons=None):
+    """Count all work beyond trusted starting refs and all uncovered work."""
+    def counts(gd, wt, *_):
+        row, refs, base, saved = store.clean_history()
+        # Only origin tips also present in the lead's snapshot are exclusions.
+        # Moving a tracking ref in the clone cannot hide new work.
+        roots = set()
+        for line in refs.splitlines():
+            fields = line.split()
+            if len(fields) != 3:
+                continue
+            side, ref, oid = fields
+            if row.get("url"):
+                ref, oid = oid, ref
+                if side != b"remote":
+                    continue
+            elif side != b"local":
+                continue
+            if ref.startswith(b"refs/heads/") and re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", oid):
+                if "lifecycle" not in row and ref == b"refs/heads/" + os.fsencode(row.get("base", "")):
+                    # Resolve this root separately. A later fast-forward
+                    # must not sneak back in through a moved tracking ref.
+                    base = oid.decode("ascii")
+                else:
+                    roots.add(oid)
+        origin = inspection_git(gd, wt, ["for-each-ref", "--format=%(objectname)", "refs/remotes/origin"])
+        roots.intersection_update(origin.splitlines())
+        source = None
+        write = saved is not None and row.get("class") == "write"
+        legacy = "lifecycle" not in row
+        applied = None
+        if write and legacy:
+            applied = A.applied_record(store)
+            if applied and applied["status"] == "done":
+                base, source = legacy_collection(gd, store.run, saved, row.get("base"), applied, base)
+        if base:
+            roots.add(base.encode("ascii"))
+        exclusions = b"".join(b"^" + oid + b"\n" for oid in roots)
+
+        def count(extra=()):
+            raw = inspection_git(gd, wt, ["rev-list", "--count", "--branches", "HEAD", *extra, "--stdin"], exclusions)
+            if not raw.strip().isdigit():
+                raise InspectionError("invalid cleanup commit count")
+            return int(raw)
+
+        total = count()
+        if total and write:
+            if not legacy:
+                applied = A.applied_record(store)
+                if applied and applied["status"] == "done":
+                    source = collected_source(gd, saved, base, applied)
+            if not applied and row.get("closed"):
+                source = collected_source(gd, saved, base, None)
+        return total, count(["^" + source]) if source else total
+    try:
+        return inspect_clone(clone, counts, reasons)
+    except A.Refuse:
+        return inspection_unknown(reasons, "cleanup history could not be authenticated")
 
 
 def inspect_index(gd, clone):

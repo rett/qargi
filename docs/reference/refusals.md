@@ -255,9 +255,16 @@ compares them with that page.
 | [`clean-manifest-missing`](#clean-manifest-missing) | state | 1 | live | A write run needs a manifest before ordinary cleanup |
 | [`clean-output-link`](#clean-output-link) | state | 1 | live | Cleanup requires the run's own output directory |
 | [`clean-saved-report`](#clean-saved-report) | state | 1 | live | A saved report survives loss of its run directory |
+| [`clean-merge-repo`](#clean-merge-repo) | state | 1 | live | The merge check needs a local repository |
+| [`clean-commits-uncovered`](#clean-commits-uncovered) | state | 1 | live | The collected history must cover every local branch and HEAD |
+| [`clean-commits-unknown`](#clean-commits-unknown) | state | 1 | live | Ordinary cleanup requires inspectable clone history |
+| [`clean-diagnostics-unpublished`](#clean-diagnostics-unpublished) | state | 1 | live | Ordinary cleanup requires publication of the ref diagnostics |
 | [`verify-output-link`](#verify-output-link) | state | 1 | live | Verification requires the run's own output directory |
 | [`verify-generation-unsaved`](#verify-generation-unsaved) | state | 1 | live | Passing verification requires a saved generation |
 | [`verify-saved-report`](#verify-saved-report) | state | 1 | live | A recovered report must match the private record |
+| [`close-verify-missing`](#close-verify-missing) | state | 1 | live | Manual close needs a passing verify of the current generation |
+| [`close-output-changed`](#close-output-changed) | state | 1 | live | Manual close requires the verified output to match |
+| [`close-diagnostics-unpublished`](#close-diagnostics-unpublished) | state | 1 | live | Manual close requires publication of the ref diagnostics |
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
@@ -2278,6 +2285,42 @@ compares them with that page.
 - Message: `{run} is gone (directory gone), saved report in {saved}`
 - Next, for a lead: verify the saved copy and preserve the report before discarding the run
 
+### clean-merge-repo
+
+- Rule: The merge check needs a local repository.
+- Why: only a local branch can establish that the applied work has landed.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `cannot check the apply merge without a local repository for {run}`
+- Next, for a lead: preserve the run and check the original repository
+
+### clean-commits-uncovered
+
+- Rule: The collected history must cover every local branch and HEAD.
+- Why: uncollected commits may be the only copy of the work.
+- Exit 1, live.
+- Fields: `clone` (path), `count` (count).
+- Message: `{clone} holds {count} commit(s) on HEAD or other local branches outside the collected history. They were never applied or coverage cannot be proved. The run is kept`
+- Next, for a lead: preserve that work before cleaning
+
+### clean-commits-unknown
+
+- Rule: Ordinary cleanup requires inspectable clone history.
+- Why: unreadable history can hide uncollected commits.
+- Exit 1, live.
+- Fields: `clone` (path).
+- Message: `cannot inspect commits in {clone}, state is unknown, so the run is kept`
+- Next, for a lead: preserve the clone and resolve the inspection failure
+
+### clean-diagnostics-unpublished
+
+- Rule: Ordinary cleanup requires publication of the ref diagnostics.
+- Why: the evidence of a successful comparison would be lost.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `ref diagnostics for {run} were not published. The run is kept.`
+- Next, for a lead: inspect the diagnostic paths and retry clean
+
 ### verify-output-link
 
 - Rule: Verification requires the run's own output directory.
@@ -2304,6 +2347,33 @@ compares them with that page.
 - Fields: `run` (path).
 - Message: `cannot recover the saved report of {run}`
 - Next, for a lead: preserve the copy and inspect the report and registry evidence
+
+### close-verify-missing
+
+- Rule: Manual close needs a passing verify of the current generation.
+- Why: a previous verification cannot cover replacement patches.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} has no passing verify of the current saved generation`
+- Next, for a lead: run qargi local verify on the run first
+
+### close-output-changed
+
+- Rule: Manual close requires the verified output to match.
+- Why: the manual application may have omitted later changes.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `output of {run} differs from its saved generation`
+- Next, for a lead: preserve the changed output before manual close
+
+### close-diagnostics-unpublished
+
+- Rule: Manual close requires publication of the ref diagnostics.
+- Why: the comparison must remain available after close.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `ref diagnostics for {run} were not published. The run stays open.`
+- Next, for a lead: inspect the diagnostic paths and retry close
 
 ### apply-not-done
 

@@ -189,6 +189,14 @@ class Render(unittest.TestCase):
             self.assertIn(t, out)
         self.assertNotIn("\033", out)
 
+    def test_local_clean_help_describes_source_coverage_and_report_pairs(self):
+        flat = " ".join(H.show_command("local", "clean").split())
+        self.assertIn("Clean checks HEAD and every local branch", flat)
+        self.assertIn("outside the trusted starting refs and verified source history", flat)
+        self.assertIn("new work at HEAD after a merged apply", flat)
+        self.assertIn("a valid status consistent with the report, including on resume", flat)
+        self.assertNotIn("outside HEAD and the origin refs", flat)
+
     def test_local_clean_help_says_prepare_writes_a_generation_token_in_tmp(self):
         """J3 binds TMP across prepare and launch with a token file; the help of `local clean` (and so the manual page) says so beside the identities."""
         flat = " ".join(H.show_command("local", "clean").split())

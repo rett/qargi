@@ -736,6 +736,47 @@ class ApplyAndSignals(Integration):
             self.cmd("review", "check", self.saved, "--lead")
         self.cmd("review", "check", self.run, "--lead")
 
+    def refuse_invalid_legacy_pair(self):
+        manifest = self.run / "out/manifest.json"
+        original = manifest.read_bytes()
+        names = ("refs.after", "refs.accepted", "refs.diff")
+
+        def evidence():
+            return (self.registry_row(), self.bytes_tree(self.saved), self.bytes_tree(self.run),
+                    [p.stat().st_ino for p in [manifest, *(self.run / n for n in names)]])
+
+        # An unrelated branch is an unaccepted ref even after a passing verify.
+        for changed in (False, True):
+            if changed:
+                self.git("branch", "unexpected")
+            try:
+                for bad in (*names, "malformed", "conflict"):
+                    with self.subTest(changed=changed, product=bad):
+                        if bad in names:
+                            path = self.run / bad
+                            previous = path.read_bytes()
+                            path.unlink()
+                            path.hardlink_to(manifest)
+                        else:
+                            manifest.write_bytes(b"{" if bad == "malformed" else b'{"status":"DONE"}')
+                        before = evidence()
+                        out = self.cmd("local", "clean", self.run, ok=False)
+                        self.assertIn("cannot inspect report", out)
+                        self.assertNotIn("refs of the repository changed", out)
+                        with mock.patch.dict(self.env, QARGI_VERIFY_REFS_ONLY="1"):
+                            out = self.cmd("local", "verify", self.run, ok=False)
+                        self.assertIn("REFS CHANGED" if changed else "ref comparison passed", out)
+                        self.assertEqual(evidence(), before)
+                        if bad in names:
+                            self.assertTrue(path.samefile(manifest))
+                            path.unlink()
+                            path.write_bytes(previous)
+                        else:
+                            manifest.write_bytes(original)
+            finally:
+                if changed:
+                    self.git("branch", "-d", "unexpected")
+
     def test_saved_package_after_scratch_loss(self):
         self.fake.write_text(f"#!{sys.executable}\n" + """
 import sys
@@ -761,6 +802,7 @@ if '-o' in sys.argv:
                 if legacy:
                     receipt = self.saved / "report-scan.json"
                     accepted = receipt.read_bytes()
+                    self.refuse_invalid_legacy_pair()
                     self.refuse_linked_legacy_base()
                     self.verify()
                     self.assertEqual(receipt.read_bytes(), accepted)
@@ -892,6 +934,80 @@ if '-o' in sys.argv:
         (self.run / "out/manifest.json").write_text(json.dumps(manifest))
         (self.run / "out/series.md").write_text("One fixture patch.\n")
 
+    def test_merged_run_keeps_uncollected_head_then_cleans_rewritten_series(self):
+        self.prepare()
+        self.collect()
+        self.verify()
+        clone = self.run / "clone"
+        source = self.git("rev-parse", "HEAD", repo=clone)
+        self.cmd("review", "apply", self.run, "--project", "demo")
+        self.assertNotEqual(self.git("rev-parse", "agent/example"), source)
+        self.git("merge", "--no-edit", "agent/example")
+        self.git("switch", "-c", "other", repo=clone)
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "uncollected", "--allow-empty", repo=clone)
+        tip = self.git("rev-parse", "HEAD", repo=clone)
+        manifest = self.run / "out/manifest.json"
+        original = manifest.read_bytes()
+        manifest.write_text(json.dumps({"status": "DONE", "commits": [{"sha": tip}]}))
+        evidence = lambda: ([self.bytes_tree(p) for p in (self.run, self.saved, self.state / "attempts",
+                                                          self.state / "apply")], self.registry_row())
+        before = evidence()
+        for args in ((self.run,), ("--applied", "--scratch", self.root), ("--stale", "0", "--yes", "--scratch", self.root)):
+            self.assertIn("outside the collected history", self.cmd("local", "clean", *args, ok=False))
+            self.assertEqual(evidence(), before)
+        manifest.write_bytes(original)
+        self.git("switch", "agent/example", repo=clone)
+        self.git("branch", "-D", "other", repo=clone)
+        self.cmd("local", "clean", self.run)
+        self.assertFalse(self.run.exists())
+
+    def test_legacy_cleanup_after_reverification_of_a_rewritten_apply(self):
+        self.prepare()
+        self.unmark()
+        self.collect()
+        self.verify()
+        clone = self.run / "clone"
+        source = self.git("rev-parse", "HEAD", repo=clone)
+        alias = self.root / "scratch-alias"
+        alias.symlink_to(self.run.parent, target_is_directory=True)
+        self.cmd("review", "apply", alias / self.run.name, "--project", "demo")
+        private = self.state / "apply" / (self.run.name + ".json")
+        original = private.read_bytes()
+        applied = json.loads(original)
+        self.assertNotEqual(applied["tip"], source)
+        self.assertEqual(applied["base"], self.sha)
+        self.assertEqual(applied["status"], "done")
+        self.assertRegex(applied["series"], r"^[0-9a-f]{64}$")
+        self.git("merge", "--ff-only", "agent/example")
+        advanced = self.commit()
+        self.verify()
+        self.assertIn("local refs/heads/develop " + advanced, (self.saved / "verified").read_text())
+        self.assertEqual(private.read_bytes(), original)
+
+        def evidence():
+            return (self.bytes_tree(self.run), self.bytes_tree(self.saved),
+                    self.bytes_tree(self.state / "apply"), self.registry_row())
+
+        self.git("switch", "-c", "other", repo=clone)
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "extra", "--allow-empty", repo=clone)
+        extra = self.git("rev-parse", "HEAD", repo=clone)
+        private.write_bytes(A.encode(dict(applied, base=extra)))
+        before = evidence()
+        self.assertIn("cannot inspect commits", self.cmd("local", "clean", self.run, ok=False))
+        self.assertEqual(evidence(), before)
+        private.write_bytes(original)
+        for branch in ("other", "agent/example"):
+            self.git("switch", branch, repo=clone)
+            before = evidence()
+            self.assertIn("outside the collected history", self.cmd("local", "clean", self.run, ok=False))
+            self.assertEqual(evidence(), before)
+        self.git("branch", "-D", "other", repo=clone)
+        self.cmd("local", "clean", alias / self.run.name)
+        self.assertFalse(self.run.exists() or self.saved.exists())
+        self.assertTrue(self.registry_row().get("cleaned"))
+
     def test_merged_run_with_dirty_clone_survives_bulk_cleanup(self):
         self.prepare()
         self.collect()
@@ -962,6 +1078,18 @@ if '-o' in sys.argv:
         self.assertIn("closed", self.dispatch(ok=False))
         self.cmd("local", "clean", self.run)
         self.cmd("local", "run", self.run, "--again", ok=False)
+
+    def test_reset_does_not_authorize_removal_of_a_collection(self):
+        self.prepare()
+        self.collect()
+        self.verify()
+        self.git("reset", "--hard", self.sha, repo=self.run / "clone")
+        self.assertIn("never applied", self.cmd("local", "clean", self.run, ok=False))
+        self.cmd("review", "apply", self.run, "--project", "demo")
+        self.assertIn("not merged", self.cmd("local", "clean", self.run, ok=False))
+        self.git("merge", "--no-edit", "agent/example")
+        self.cmd("local", "clean", self.run)
+        self.assertFalse(self.run.exists())
 
     def test_saved_apply_after_directory_loss(self):
         self.prepare()
@@ -1382,6 +1510,26 @@ class Cleanup(Integration):
                 self.assertIn(f'{self.run}: --discard requested for read-only output',
                               (self.state / 'audit.log').read_text())
 
+    def test_clean_and_close_refuse_failed_publication_after_passing_comparison(self):
+        self.prepare()
+        (self.run / "out/manifest.json").write_text("{}")
+        self.verify()
+        target = self.run / "refs.after"
+        target.unlink()
+        target.mkdir()
+        saved = self.bytes_tree(self.saved)
+        row = self.registry_row()
+        for args in (("clean", self.run), ("close", self.run, "--applied-by-am")):
+            out = self.cmd("local", *args, ok=False)
+            self.assertIn("ref comparison passed but could not publish diagnostics", out)
+            self.assertNotIn("refs of the repository changed", out)
+            self.assertTrue(target.is_dir())
+            self.assertEqual(self.registry_row(), row)
+            self.assertEqual(self.bytes_tree(self.saved), saved)
+        target.rmdir()
+        self.cmd("local", "close", self.run, "--applied-by-am")
+        self.cmd("local", "clean", self.run)
+
     def test_resume_requires_the_report_at_the_owned_path(self):
         for point in ('intent', 'rename', 'staged'):
             with self.subTest(point=point):
@@ -1405,6 +1553,15 @@ class Cleanup(Integration):
                 self.assertTrue((live / 'clone').is_dir())
                 self.assertFalse(self.registry_row().get('cleaned'))
                 report.write_bytes(original)
+                manifest = live / 'out/manifest.json'
+                valid = manifest.read_bytes()
+                for invalid in (b'{', b'{"status":"INVALID"}'):
+                    manifest.write_bytes(invalid)
+                    before = self.bytes_tree(live), self.bytes_tree(saved), self.registry_row()
+                    out = self.cmd('local', 'clean', self.run, ok=False)
+                    self.assertIn('cannot inspect report', out)
+                    self.assertEqual((self.bytes_tree(live), self.bytes_tree(saved), self.registry_row()), before)
+                manifest.write_bytes(valid)
                 self.cmd('local', 'clean', self.run)
                 self.assertFalse(live.exists() or saved.exists())
 
@@ -1447,6 +1604,160 @@ class Cleanup(Integration):
         self.assertFalse((kept / 'foreign.diff').exists())
         self.assertFalse(tomb.exists())
         self.assertEqual((source / 'out/foreign.diff').read_text(), 'not this run')
+
+    def test_legacy_archive_keeps_a_clean_clone_when_commit_inspection_fails(self):
+        self.prepare()
+        self.unmark()
+        (self.run / 'out/manifest.json').write_text('{}')
+        self.verify()
+        (self.run / 'applied').write_text('agent/example %s now\n' % self.sha)
+        args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
+        token = self.cmd(*args).split('plan token: ')[1].split()[0]
+        shim = self.bin / 'git'
+        shim.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                        "if 'rev-list' in sys.argv: sys.exit(128)\n"
+                        f"os.execv({R.INSPECTION_GIT!r}, sys.argv)\n")
+        shim.chmod(0o755)
+        out = self.cmd(*args, '--plan', token, '--approved', 'archive fixture', ok=False)
+        self.assertIn('but not removed', out)
+        self.assertTrue((self.run / 'clone').is_dir())
+        self.assertFalse(self.registry_row().get('cleaned'))
+        self.assertIn('commit state is unknown', self.cmd('local', 'clean', self.run, '--discard'))
+        self.assertFalse(self.run.exists())
+
+    def secondary_commit(self, clone):
+        tip = self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                       'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'other work', repo=clone)
+        self.git('branch', 'other', tip, repo=clone)
+        self.assertEqual(self.git('status', '--porcelain', repo=clone), '')
+        return clone / '.git/objects' / tip[:2] / tip[2:]
+
+    def test_legacy_archive_keeps_work_only_on_another_branch(self):
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                self.prepare()
+                self.unmark()
+                (self.run / 'out/manifest.json').write_text('{}')
+                self.verify()
+                (self.run / 'applied').write_text('agent/example %s now\n' % self.sha)
+                clone = self.run / 'clone'
+                obj = self.secondary_commit(clone)
+                if missing:
+                    obj.unlink()
+                args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
+                token = self.cmd(*args).split('plan token: ')[1].split()[0]
+                out = self.cmd(*args, '--plan', token, '--approved', 'archive fixture', ok=False)
+                self.assertIn('but not removed', out)
+                self.assertIn('inspection:' if missing else 'other local branches', out)
+                self.assertTrue(clone.is_dir())
+                self.assertFalse(self.registry_row().get('cleaned'))
+                self.cmd('local', 'clean', self.run, '--discard')
+                self.assertFalse(self.run.exists())
+
+    def test_legacy_archive_retry_after_commit_refusal(self):
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                self.prepare()
+                self.unmark()
+                (self.run / 'out/manifest.json').write_text('{}')
+                self.verify()
+                (self.run / 'applied').write_text('agent/example %s now\n' % self.sha)
+                for name in ('refs.after', 'refs.accepted', 'refs.diff'):
+                    (self.run / name).write_text('prior observation\n')
+                clone = self.run / 'clone'
+                obj = self.secondary_commit(clone)
+                contents = obj.read_bytes()
+                if missing:
+                    obj.unlink()
+                else:
+                    self.git('switch', 'other', repo=clone)
+                args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
+                before = self.bytes_tree(self.run), self.bytes_tree(self.saved), self.registry_row()
+                token = self.cmd(*args).split('plan token: ')[1].split()[0]
+                out = self.cmd(*args, '--plan', token, '--approved', 'archive fixture', ok=False)
+                self.assertIn('but not removed', out)
+                self.assertEqual((self.bytes_tree(self.run), self.bytes_tree(self.saved), self.registry_row()), before)
+                archive = self.state / 'runs-archive' / (self.run.name + '.tar.gz')
+                original = archive.stat().st_ino, archive.read_bytes()
+                if missing:
+                    obj.write_bytes(contents)
+                else:
+                    self.git('switch', 'agent/example', repo=clone)
+                self.git('branch', '-D', 'other', repo=clone)
+                token = self.cmd(*args).split('plan token: ')[1].split()[0]
+                self.cmd(*args, '--plan', token, '--approved', 'retry archive fixture')
+                self.assertFalse(self.run.exists())
+                self.assertEqual((archive.stat().st_ino, archive.read_bytes()), original)
+
+    def test_resume_keeps_new_commits_at_head(self):
+        for point in ('intent', 'rename', 'staged'):
+            with self.subTest(point=point):
+                self.prepare()
+                (self.run / 'out/manifest.json').write_text('{}')
+                self.verify()
+                if point == 'intent':
+                    with self.locked():
+                        self.store.clean_begin()
+                    live = self.run
+                else:
+                    _, live = self.interrupted_work_cleanup('run', point, discard=False)
+                clone = live / 'clone'
+                self.secondary_commit(clone)
+                self.git('switch', 'other', repo=clone)
+                before = self.bytes_tree(clone)
+                self.assertIn('outside the collected history', self.cmd('local', 'clean', self.run, ok=False))
+                self.assertEqual(self.bytes_tree(clone), before)
+                self.assertFalse(self.registry_row().get('cleaned'))
+                self.git('switch', 'agent/example', repo=clone)
+                self.git('branch', '-D', 'other', repo=clone)
+                self.cmd('local', 'clean', self.run)
+                self.assertTrue(self.registry_row().get('cleaned'))
+
+    def test_resume_protects_secondary_commits_and_unreadable_history(self):
+        for point in ('intent', 'rename', 'staged', 'legacy-intent'):
+            with self.subTest(point=point):
+                self.prepare()
+                (self.run / 'out/manifest.json').write_text('{}')
+                self.verify()
+                tmp = Path((self.run / 'tmpdir').read_text().strip())
+                if point in ('intent', 'legacy-intent'):
+                    live = self.run
+                    with self.locked():
+                        row = self.store.clean_begin()
+                        if point == 'legacy-intent':
+                            for key in ('discard', 'kept', 'kept_files'):
+                                del row[key]
+                            self.store._clean_commit(row)
+                else:
+                    _, live = self.interrupted_work_cleanup('run', point, discard=point == 'staged')
+                    # RUN staging follows TMP deletion. A replacement must survive.
+                    tmp.mkdir(mode=0o700)
+                (tmp / 'keep').write_text('keep')
+                clone = live / 'clone'
+                obj = self.secondary_commit(clone)
+                contents = obj.read_bytes()
+                for missing in (False, True):
+                    if missing:
+                        obj.unlink()
+                    snapshot = lambda: ([self.bytes_tree(p) for p in
+                                         (clone, tmp, self.state / 'runs', self.state / 'attempts')], self.registry_row())
+                    before = snapshot()
+                    out = self.cmd('local', 'clean', self.run, ok=False)
+                    self.assertIn('cannot inspect commits' if missing else 'other local branches', out)
+                    if point in ('intent', 'rename'):
+                        self.assertNotIn('--discard', out)
+                        self.cmd('local', 'clean', self.run, '--discard', ok=False)
+                    self.assertEqual(snapshot(), before)
+                obj.write_bytes(contents)
+                if point in ('staged', 'legacy-intent'):
+                    self.cmd('local', 'clean', self.run, '--discard')
+                    self.assertIn(str(clone) + ' holds 1 commit(s) on HEAD or other local branches outside the collected history',
+                                  (self.state / 'audit.log').read_text())
+                else:
+                    self.git('branch', '-D', 'other', repo=clone)
+                    self.cmd('local', 'clean', self.run)
+                self.assertFalse(live.exists())
+                self.assertTrue(self.registry_row().get('cleaned'))
 
     def test_dirty_clean_needs_explicit_logged_discard(self):
         for legacy in (False, True):

@@ -146,6 +146,7 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); rcp=$?; tok=$(s
 { [ $rcp = 0 ] && [ -n "$tok" ] && grep -q "^  $LM1  [0-9]* bytes\$" <<<"$out" && grep -q "^  $LM2  [0-9]* bytes\$" <<<"$out" && ! grep -q "^  $LU1 " <<<"$out" && ! grep -q "^  $LO1 " <<<"$out" \
   && ! grep -q "^  $LX1 " <<<"$out" && ! grep -q "$LV1" <<<"$out" && ! grep -q "$LK1" <<<"$out" && grep -q 'not in the plan: 1 applied and not merged' <<<"$out" && grep -q 'not in the plan: 1 with a runner or a member alive' <<<"$out" \
   && grep -q 'not in the plan: 1 with a lifecycle or private lifecycle evidence' <<<"$out" \
+  && grep -q 'its worktree is clean and its commits can be inspected. The archive excludes the clone' <<<"$out" \
   && grep -q "archive its out/ .* to $S/runs-archive/NAME.tar.gz, read the archive back and check its size and its list of files, and only then remove the run" <<<"$out"; } \
   && ok "the plan names the applied and merged legacy runs with their sizes and says what is done to each; the unmerged, the open and the one with a member alive are not in it" || no "plan (rc=$rcp): $out"
 { [ "$before" = "$(find "$SCR" "$S" -type f -printf '%p %T@ %s\n' | grep -v '/plans/' | sort | sha256sum)" ] && [ ! -e "$S/runs-archive/$(basename "$LM1").tar.gz" ]; } \

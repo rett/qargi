@@ -736,6 +736,7 @@ run_generations() {
   RGENS=() RDISCARD=null RKEPT=null RKFILES=null RINSPECT='' RREPORT=''
   if [ "$LC_SCHEMA" = true ]; then
     j=$(lc clean-outputs "$run") || return 1
+    RLIVE=$(jq -r '.live // empty' <<<"$j") || return 1
     RINSPECT=$(jq -er 'select(has("inspect")) | if .inspect == null then "" else .inspect | strings | select(startswith("/")) end' <<<"$j") || return 1
     RREPORT=$(jq -er 'select(has("report")) | if .report == null then "" else .report | strings | select(startswith("/")) end' <<<"$j") || return 1
     RDISCARD=$(jq -r '.discard' <<<"$j"); RKEPT=$(jq -c '.kept' <<<"$j"); RKFILES=$(jq -c '.kept_files' <<<"$j")
@@ -792,6 +793,46 @@ print(len(changes[0]), len(changes[1]))' "$(dirname "$0")" "$live/clone" </dev/n
   [ -n "$discard" ] || die "$detail. Nothing was removed. Copy the work outside the run and TMP before restoring a clean clone, then retry clean. Never run git in a write member's clone$(discard_hint 'only use --discard to drop the work on purpose')"
   audit_log "local:clean-discard" "$RUN: --discard requested, $detail" || fail "could not record discard of $live, nothing was removed"
   echo "qargi: warning: --discard will drop this work on purpose: $detail" >&2
+}
+
+check_apply_merge() {
+  local auth=$1 branch tip rp
+  [ "$auth" != null ] || return 0
+  branch=$(jq -er .branch <<<"$auth") && tip=$(jq -er .tip <<<"$auth") || exit 1
+  reg_val rp "$RUN" repo
+  [ -n "$rp" ] || refuse clean-merge-repo run="$(refusal_text "$RUN")"
+  merged_tip "$rp" "$tip" "" "$RUN" || die "$RUN's work (${tip:0:12}) is not merged into any branch yet: qargi feature merge NAME $branch, then clean (--discard drops it on purpose)$(rwh=$(rewrite_hint "$rp" "$branch"); [ -z "$rwh" ] || printf '\n%s' "$rwh")"
+}
+
+# Recheck HEAD and every branch against the same private collection on
+# resume. RUN identifies the authority even when live is its tombstone.
+clean_commits() {
+  local live=$1 discard=$2 counts other detail
+  [ -z "${QARGI_SNAP_CACHE:-}" ] || discard=''  # bulk archive excludes the clone
+  nc=''
+  if counts=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from local_run import cleanup_commits
+from attempts import Store
+why = []
+counts = cleanup_commits(sys.argv[2], Store(sys.argv[3], cleanup=True), why)
+if counts is None:
+    sys.exit("inspection: " + "; ".join(why))
+print(*counts)' "$(dirname "$0")" "$live/clone" "$RUN" </dev/null) && [[ $counts =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+    nc=${BASH_REMATCH[1]} other=${BASH_REMATCH[2]}
+    [ "$other" != 0 ] || return 0
+    detail="$live/clone holds $other commit(s) on HEAD or other local branches outside the collected history"
+    [ -n "$discard" ] || refuse clean-commits-uncovered clone="$(refusal_text "$live/clone")" count="$other"
+  else
+    if [ -z "$discard" ]; then
+      [ -n "$KEEP_PLAIN${QARGI_SNAP_CACHE:-}" ] || echo "qargi: --discard drops it on purpose" >&2
+      refuse clean-commits-unknown clone="$(refusal_text "$live/clone")"
+    fi
+    detail="commit state is unknown in $live/clone"
+  fi
+  audit_log "local:clean-discard" "$RUN: --discard requested, $detail" || fail "could not record discard of $live, nothing was removed"
+  echo "qargi: warning: $detail; $live is dropped on purpose" >&2
 }
 
 # The released recovery contract uses the registry's TMP, never RUN/tmpdir.
@@ -1274,13 +1315,23 @@ check_run() {
 # Replacing a diagnostic can remove the only other name of a report or
 # manifest. Inspect before the first rename, even on a failed comparison.
 publish_diagnostics() {
-  local diagnostic
-  if [ "$RCLASS" = read-only ]; then
+  local diagnostic cls=$RCLASS
+  if [ -z "$cls" ]; then
+    # Refs-only recovery can compare an unclassified run. Keep the
+    # diagnostics private when we cannot identify its product safely.
+    cls=$(reg_json "$RUN" .class) || return 1
+    case $cls in
+      '"read-only"') cls=read-only;;
+      '"write"') cls='write';;
+      *) return 0;;
+    esac
+  fi
+  if [ "$cls" = read-only ]; then
     python3 -I "$QARGI_TOOL/lib/reports.py" inspect "$SRC/out" --with-manifest || return 1
   fi
   for diagnostic in refs.after refs.accepted refs.diff; do
     cp -- "$CHECK_DIR/$diagnostic" "$CHECK_DIR/mirror" && mv -T -- "$CHECK_DIR/mirror" "$SRC/$diagnostic" \
-      || echo "qargi: warning: could not publish diagnostic $diagnostic" >&2
+      || { echo "qargi: could not publish diagnostic $diagnostic" >&2; return 1; }
   done
 }
 
@@ -1408,7 +1459,7 @@ clean_legacy() {
   tok=$({ printf '%s\n' "$scr" "$DA_STATE/runs-archive"; for i in "${!elig[@]}"; do printf '%s %s %s %s\n' "${elig[i]}" "${szs[i]}" "${ents[i]}" "${fps[i]}"; done; } \
         | plan_token --basis "scratch:path archive:path runs:path" --verb "local clean" --target "$pj:legacy")
   if [ -z "$APPROVED" ]; then
-    echo "plan: for each run above, archive its out/ (with its records, bundle, the lead's saved copy and its registry line) to $DA_STATE/runs-archive/NAME.tar.gz, read the archive back and check its size and its list of files, and only then remove the run (clone, bare copy, output, temporary directory) as qargi local clean RUN --discard does; nothing else is touched; ${#elig[@]} run(s); nothing changed"
+    echo "plan: for each run above, archive its out/ (with its records, bundle, the lead's saved copy and its registry line) to $DA_STATE/runs-archive/NAME.tar.gz, read the archive back and check its size and its list of files, and only then remove the run if its worktree is clean and its commits can be inspected. The archive excludes the clone. Dirty or uninspectable runs are kept. So are runs with commits on HEAD or other local branches outside the collected history. ${#elig[@]} run(s), nothing changed"
     echo "plan token: $tok   (apply with: qargi local clean --applied --legacy --scratch $SCR --plan $tok --approved \"...\")"
     exit 0
   fi
@@ -2099,7 +2150,19 @@ WRAP
     NOREC='' EMPTY=''
     [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ] || NOREC=1
     if [ -z "$SAVED" ] && [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ]; then
-      ncm=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from local_run import clone_commits; why = []; n = clone_commits(sys.argv[2], True, why); print("inspection: " + "; ".join(why), file=sys.stderr) if n is None else None; sys.exit(1) if n is None else print(n)' "$(dirname "$0")" "$RUN/clone" </dev/null) || ncm=''
+      if observation=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from local_run import verification_commits
+why = []
+result = verification_commits(sys.argv[2], why)
+if result is None:
+    sys.exit("inspection: " + "; ".join(why))
+print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
+        read -r ncm source_head <<<"$observation"
+      else
+        ncm=''
+      fi
       if [ -z "$ncm" ]; then
         EMPTY="qargi: cannot inspect the clone's commits; the state is unknown, so this run is not verified"
         NOREC=1
@@ -2121,7 +2184,12 @@ WRAP
     reg_load; crc=0; NOREC=$NOREC check_run "$RUN" "$SRC" || crc=$?
     if [ "$crc" != 3 ] && ! publish_diagnostics; then
       # Still print a failed comparison from the private copy below.
-      [ "$crc" != 0 ] || exit 1
+      if [ "$crc" = 0 ]; then
+        echo "qargi: ref comparison passed but could not publish diagnostics for $SRC" >&2
+        # Tell clean and close that observation succeeded despite the refusal.
+        [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ] || exit 4
+        exit 1
+      fi
     fi
     if [ "$crc" = 3 ]; then
       exit 3   # check_run refused the run or its baseline before asking any repository
@@ -2162,7 +2230,7 @@ WRAP
       if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ]; then
         if [ "$LC_SCHEMA" = true ]; then
           if [ -z "$SAVED" ]; then
-            jq -nc --rawfile refs "$CHECK_DIR/refs.after" '{refs:$refs}' | lc save-product "$RUN" >/dev/null || refuse verify-generation-unsaved run="$(refusal_text "$RUN")"
+            jq -nc --rawfile refs "$CHECK_DIR/refs.after" --arg source "$source_head" '{refs:$refs,source_head:$source}' | lc save-product "$RUN" >/dev/null || refuse verify-generation-unsaved run="$(refusal_text "$RUN")"
             medium_saved "$RUN" || { tm_lap save; tm_done verify_timings "$RUN"; exit 1; }
             echo "saved a copy of the run's output in $DA_STATE/runs/${RUN##*/} (current verified generation; repeated observation reuses it)"
             if [ "$RCLASS" = read-only ]; then
@@ -2449,6 +2517,12 @@ WRAP
         [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
         if [ -n "$RINSPECT" ]; then
           clean_worktree "$RINSPECT" "$DISCARD"
+          clean_commits "$RINSPECT" "$DISCARD"
+        fi
+        reg_load
+        if [ -z "$DISCARD" ] && [ -n "$RLIVE" ] && reg_is "$RUN" '.class == "write"'; then
+          APPLIED_AUTH=$(lc clean-product "$RUN") || exit 3
+          check_apply_merge "$APPLIED_AUTH"
         fi
         [ -z "$RREPORT" ] || clean_report "$RREPORT"
         # the generations hold what was kept of them, and runs-kept still holds what was kept there: nothing is kept again. When the generations are as the intent
@@ -2499,9 +2573,12 @@ WRAP
     elif reg_is "$RUN" '.class == "read-only"'; then
       RCLASS=read-only
     fi
-    # Observe the worktree before clean changes state; commit inspection below also gates removal.
+    # Inspect the clone before refs-only verification can replace diagnostics
+    # already in a legacy archive. A refused run must still match on retry.
+    nc=''
     if [ -d "$RUN" ] && [ ! -L "$RUN" ]; then
       clean_worktree "$RUN" "$DISCARD"
+      clean_commits "$RUN" "$DISCARD"
     fi
     marshal_touch_run "$RUN"   # the lead's clean keeps its lease on the feature the run is based on
     # a run whose review apply is under way is not removed, --discard or not: the apply reads the run's files and its saved copy, and writes the branch and the record
@@ -2576,6 +2653,10 @@ WRAP
       [ -n "$DISCARD" ] || die "${vout#qargi: }"
       echo "qargi: warning: the lead's registry does not vouch for $RUN; dropped on purpose:" >&2
       sed 's/^/  /' <<<"$vout" >&2
+    elif [ "$vrc" = 4 ]; then
+      [ -n "$DISCARD" ] && [ -z "${QARGI_SNAP_CACHE:-}" ] || { printf '%s\n' "$vout" >&2; refuse clean-diagnostics-unpublished run="$(refusal_text "$RUN")"; }
+      echo "qargi: warning: --discard drops the run on purpose:" >&2
+      sed 's/^/  /' <<<"$vout" >&2
     elif [ "$vrc" != 0 ]; then
       [ -n "$DISCARD" ] || die "the refs of the repository changed or could not be compared: keep $RUN as evidence and tell the user (qargi local verify $RUN)"
       echo "qargi: warning: the refs of the repository changed or could not be compared; dropped on purpose:" >&2
@@ -2586,12 +2667,9 @@ WRAP
     acc=''; [ "$vrc" != 0 ] || acc=$(sed -n -e '/per runs\.owned_refs)$/s/^  //p' -e '/per runs\.owned_refs)$/!s/^  /accepted, the lead'"'"'s own move: /p' <<<"$vout")   # what verify accepted, named again when the run is cleaned
     # finished work is never dropped before it is merged: commits in the clone must be applied (review apply) and the applied tip must
     # be on a branch other than agent/*, in the real repository. --discard is the deliberate way to drop them.
-    nc=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from local_run import clone_commits; why = []; n = clone_commits(sys.argv[2], reasons=why); print("inspection: " + "; ".join(why), file=sys.stderr) if n is None else None; sys.exit(1) if n is None else print(n)' "$(dirname "$0")" "$RUN/clone" </dev/null) || nc=''
-    if [ -z "$nc" ]; then
-      [ -n "$DISCARD" ] || die "cannot inspect commits in $RUN/clone: state is unknown, so the run is kept (--discard drops it on purpose)"
-      echo "qargi: warning: commit state is unknown; $RUN is dropped on purpose" >&2
-    fi
-    if [ -n "$nc" ] && [ "$nc" -gt 0 ] && [ -n "$(reg_get "$RUN" closed)" ]; then
+    if [ "$LC_SCHEMA" = true ] && [ -z "$DISCARD" ] && [ "$APPLIED_AUTH" != null ]; then
+      check_apply_merge "$APPLIED_AUTH"
+    elif [ -n "$nc" ] && [ "$nc" -gt 0 ] && [ -n "$(reg_get "$RUN" closed)" ]; then
       echo "qargi: note: $RUN was closed as $(reg_get "$RUN" closed_by): its $nc commit(s) are taken as applied by hand" >&2
     elif [ -n "$nc" ] && [ "$nc" -gt 0 ]; then
       if [ -n "$DISCARD" ]; then echo "qargi: dropped $nc unmerged commit(s) of $RUN on purpose" >&2
@@ -2676,10 +2754,13 @@ WRAP
       read -r _ab _ < "$RUN/applied"
       die "$RUN was applied with qargi review apply ($(cut -d' ' -f1 "$RUN/applied")): merge that branch (qargi feature merge), then qargi local clean $RUN$(rwh=$(rewrite_hint "$(reg_get "$RUN" repo)" "${_ab:-}"); [ -z "$rwh" ] || printf '\n%s' "$rwh")"
     fi
-    if [ "$LC_SCHEMA" = true ]; then lc current "$RUN" >/dev/null || die "$RUN has no passing verify of the current saved generation: qargi local verify $RUN first"
+    if [ "$LC_SCHEMA" = true ]; then
+      lc current "$RUN" >/dev/null || refuse close-verify-missing run="$(refusal_text "$RUN")"
+      lc product-matches "$RUN" >/dev/null || refuse close-output-changed run="$(refusal_text "$RUN")"
     else [ -n "$(reg_get "$RUN" verified)" ] || [ -f "$RUN/verified" ] || die "$RUN has no passing verify: qargi local verify $RUN first (the refs of the repository must be checked before the run is closed)"; fi
     # the refs are checked again now (a ref may have changed since the first verify): changed refs are evidence, the run stays open
     vrc=0; vout=$(QARGI_VERIFY_REFS_ONLY=1 "$0" verify "$RUN" 2>&1 </dev/null) || vrc=$?
+    [ "$vrc" != 4 ] || { printf '%s\n' "$vout" >&2; refuse close-diagnostics-unpublished run="$(refusal_text "$RUN")"; }
     [ "$vrc" = 0 ] || die "the refs of the repository changed, or could not be checked, since the run's passing verify: keep $RUN as evidence and look at it (qargi local verify $RUN)${vout:+
 $vout}"
     reg_mark "$RUN" closed "$(now)"; reg_mark "$RUN" closed_by "$HOW"
