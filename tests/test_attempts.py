@@ -3534,6 +3534,45 @@ class Receipts(_OutcomeCase):
 
 
 class CleanupOutputs(_OutcomeCase):
+    def test_manual_close_without_inventory_cannot_prove_surviving_mail(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "write"})
+            saved = self.saved(1)
+            retained = Path(self.store.path) / "a1.saved.1"
+            for root in (self.run, saved, retained):
+                self.write(root / "out/patches/one.patch", b"original")
+            self.store.verified(b"verified")
+            self.register(**{"class": "write", "closed": "now"})
+            self.store.clean_begin()
+            self.store.clean_stage()
+            pending = self.store.clean_pending()
+            proof = pending.pop("product")
+            self.store._clean_commit(pending)
+            # Even three identical copies cannot authenticate the original mail.
+            with self.assertRaisesRegex(A.Refuse, "missing private"):
+                self.store.clean_work()
+            self.assertTrue(self.run.exists())
+            pending["product"] = proof
+            self.store._clean_commit(pending)
+            self.store.clean_work()
+            self.assertIsNone(R.lifecycle_product(self.store, None))
+            pending = self.store.clean_pending()
+            del pending["product"]
+            self.store._clean_commit(pending)
+            saved = saved.with_name(".clean." + saved.name)
+            retained = Path(self.store.path + ".clean") / retained.name
+            for root in (saved, retained):
+                (root / "out/patches/one.patch").write_bytes(b"changed")
+            for root in (saved, retained):
+                with self.assertRaisesRegex(A.Refuse, "missing private"):
+                    R.lifecycle_product(self.store, None)
+                self.assertEqual(self.store.clean_pending(), pending)
+                mail = root / "out/patches/one.patch"
+                self.assertEqual(mail.read_bytes(), b"changed")
+                mail.unlink()
+            self.assertIsNone(R.lifecycle_product(self.store, None))
+
     def outputs_run(self):
         """A verified run whose live OUT, saved copy and retained copies each hold a side file."""
         self.outcome_run()

@@ -3032,7 +3032,12 @@ def lifecycle_product(store, live, *, removing=True, product=None):
         # Record only the mail read by the checks below. Never learn a new
         # baseline from an interrupted removal or from a second read of OUT.
         fingerprints = product["mail"].setdefault(label, []) if product is not None else None
-        return patch_series(root, strict=True, fingerprints=fingerprints)
+        mail = patch_series(root, strict=True, fingerprints=fingerprints)
+        # Pending intents here predate the inventory. A manual close and
+        # matching mirrors say nothing about the bytes at cleanup start.
+        A.need(not (pending and closed and mail and mail[0]),
+               "missing private cleanup patch evidence for manual close in " + label + "; preserve the run")
+        return mail
 
     if product is not None:
         product.update(apply=apply_proof(applied), closed=bool(closed), mail={}, source=None)

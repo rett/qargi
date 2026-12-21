@@ -1895,7 +1895,7 @@ class Store:
             if os.path.lexists(tomb):
                 need(expected is not None and self._dir_identity(tomb) == expected,
                      'cleanup tombstone ownership mismatch')
-        if "product" in row:
+        if "product" in row or (row.get("discard") is False and self.authority().get("class") == "write"):
             from local_run import lifecycle_product
             lifecycle_product(self, self._cleanup_run(row))
         with contextlib.ExitStack() as stack:
