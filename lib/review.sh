@@ -300,9 +300,8 @@ if [ "$verb" = check ]; then
   SRUN='' SOUT=''
   for a in "$@"; do
     case $a in -*) ;; *)
-      if o=$(readlink -f -- "$a" 2>/dev/null); then
-        if [ -d "$o/out" ] && [ ! -d "$o/patches" ] && [ ! -e "$o/manifest.json" ]; then SRUN=$o SOUT=$o/out; else SRUN=$(dirname "$o") SOUT=$o; fi
-      fi
+      SOUT=$(python3 -I "$QARGI_TOOL/lib/reports.py" output "$a") || exit 1
+      SRUN=$(dirname "$SOUT")
       break;;
     esac
   done
@@ -391,30 +390,18 @@ if [ "$verb" = save ]; then
   [ -d "$SOUT" ] && [ ! -L "$SOUT" ] || die "$SOUT is a link or not a directory: a member put it there (look at the run); nothing was written"
   [ ! -t 0 ] || usage_die "give the member's final message on standard input: qargi review save $SRUN < message.md"
   MSG=$(mktemp "$SOUT/.report.XXXXXX") || die "could not write in $SOUT: nothing was written"
-  MAN=''
-  trap 'rm -f -- "${MSG:-}" "${MAN:-}"' EXIT
-  cat > "$MSG" || die "could not read the message from standard input: nothing was written"
+  trap 'rm -f -- "$MSG"' EXIT
+  head -c 1048577 > "$MSG" || fail "could not read the message from standard input: nothing was written"
   grep -q '[^[:space:]]' "$MSG" || die "the message on standard input is empty: nothing was written"
   [ -z "$(tail -c 1 "$MSG")" ] || echo >> "$MSG"
   if [ -z "$FORCE" ] && { [ -e "$SOUT/report.md" ] || [ -L "$SOUT/report.md" ]; }; then
     die "$SOUT/report.md exists already: nothing was written (--force replaces it)"
   fi
-  chmod 644 "$MSG"; mv -T -- "$MSG" "$SOUT/report.md" || die "could not write $SOUT/report.md"
-  echo "wrote $SOUT/report.md ($(wc -c < "$SOUT/report.md" | tr -d ' ') bytes)"
-  if [ -e "$SOUT/manifest.json" ] || [ -L "$SOUT/manifest.json" ]; then
-    echo "kept $SOUT/manifest.json (the member wrote one)"
-  else
-    sbase=$(reg_get "$RUN" base)
-    if reg_is "$RUN" 'has("lifecycle")'; then sha=$(lc_base_sha "$RUN") || exit 3
-    else sha=$(awk -v b="refs/heads/$sbase" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
-    MAN=$(mktemp "$SOUT/.manifest.XXXXXX") || die "could not write the manifest in $SOUT"
-    jq -n --arg b "$sbase" --arg s "$sha" --arg slug "$(reg_get "$RUN" slug)" --arg role "$(reg_get "$RUN" ability)" \
-      '{status:"DONE", blocked_reason:"", task:("read-only run " + $role + " " + $slug + ": the report is the final message, stored by the lead (qargi review save)"),
-        base:{branch:$b, sha:$s}, branch:"", scope:[], done:{command:"", exit_code:null, output_tail:""}, gates:[], commits:[], touched_paths:[],
-        artifacts:[{path:"report.md", kind:"report"}]}' > "$MAN" || die "could not make the manifest"
-    chmod 644 "$MAN"; mv -T -- "$MAN" "$SOUT/manifest.json" || die "could not write $SOUT/manifest.json"
-    echo "wrote $SOUT/manifest.json (status DONE, commits: [])"
-  fi
+  rbase=$(reg_get "$RUN" base)
+  if reg_is "$RUN" 'has("lifecycle")'; then rsha=$(lc_base_sha "$RUN") || exit 3
+  else rsha=$(awk -v b="refs/heads/$rbase" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
+  python3 -I "$QARGI_TOOL/lib/reports.py" publish "$SOUT" "$MSG" "report.md" "$rbase" "$rsha" \
+    "$(reg_get "$RUN" ability)" "$(reg_get "$RUN" slug)" "the report is the final message, stored by the lead (qargi review save)" || exit 1
   echo "next: qargi review check $SOUT --lead"
   exit 0
 fi

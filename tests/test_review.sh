@@ -1500,7 +1500,8 @@ out=$(QARGI_MEMBER_RUN=$R41-other QARGI_STATE=$T/member-state QARGI_CONF=$T/memb
   && ok "a mismatched member marker refuses without state, scrub or cache writes" || no "mismatched member: rc=$rc $out"
 ln -s "$T/good" "$R41/linked-out"
 out=$(QARGI_MEMBER_RUN=$R41 QARGI_STATE=$T/member-state QARGI_CONF=$T/member-conf $DA review check "$R41/linked-out" 2>&1); rc=$?
-{ [ "$rc" = 3 ] && grep -q 'member marker does not match the inspected run' <<<"$out" && [ ! -e "$T/member-state" ] && [ ! -e "$T/member-conf" ]; } \
+{ [ "$rc" = 1 ] && grep -q 'linked output directory' <<<"$out" && [ ! -e "$MK" ] \
+  && [ ! -e "$T/member-state" ] && [ ! -e "$T/member-conf" ]; } \
   && ok "an OUT link to another run cannot borrow the member marker" || no "linked member OUT: rc=$rc $out"
 setans '.review.scrub = "touch '"$MK"'; exit 1" | .review.trailer_policy = "reject"'
 R42=$(newrun membertrail); r0=$(refs_all)

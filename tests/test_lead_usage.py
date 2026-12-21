@@ -679,7 +679,12 @@ class Check(Base):
         self.assertIn("a local run has an unknown class: " + none, out)
         self.assertIn("a local run has an unknown class: " + old, out)
         self.assertIn("close it: qargi local clean %s (once the member has written OUT/report.md" % sym, out)   # a link is no report
-        self.assertIn("close it: qargi local clean %s\n" % pre, out)           # NAME-report.md is
+        self.assertIn("close it: qargi local clean %s (once the member has written OUT/report.md" % pre, out)
+        with open(os.path.join(pre, "out", "review-report.md"), "w") as f:
+            f.write("# report\n")
+        rc, out, _ = self.run_cli("lead", "compact-check")
+        self.assertEqual(rc, 1)
+        self.assertIn("close it: qargi local clean %s\n" % pre, out)
 
     def test_exact_registry_classes_agree_with_permission_consumers(self):
         with open(os.path.join(ROOT, "tests", "fixtures", "run-classes.json")) as f:

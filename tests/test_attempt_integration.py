@@ -642,6 +642,20 @@ class ApplyAndSignals(Integration):
         self.assertIn("cleaned already", self.cmd("local", "clean", self.run))
         self.assertEqual(os.listdir(receipts), [receipt.name])
 
+    def test_report_publication_status_and_conflict(self):
+        for command in (("review", "save"), ("local", "report")):
+            for status, other in (("BLOCKED", "DONE"), ("DONE", "BLOCKED")):
+                with self.subTest(command=command, status=status):
+                    self.prepare("review")
+                    text = "\n**Status:** " + status + "\n# Findings\nNone\n# Checked\nRead\nverdict: revise\n"
+                    self.cmd(*command, self.run, input=text)
+                    out = self.run / "out"
+                    self.assertEqual(json.loads((out / "manifest.json").read_text())["status"], status)
+                    self.cmd("review", "check", out, ok=False)
+                    self.cmd("review", "check", out, "--lead")
+                    self.cmd(*command, self.run, "--force", input=text.replace(status, other), ok=False)
+                    self.assertEqual((out / "report.md").read_text(), text)
+
     def test_saved_generation_failure_recovery_and_identity(self):
         self.prepare()
         (self.run / "out/report.md").write_text("C1")

@@ -523,20 +523,9 @@ def read_only(d, cls=None):
 
 
 def has_report(d):
-    """True when OUT holds a report: a regular file (not a link) named report.md or NAME-report.md directly in it (lib.sh out_has_report is the same test)."""
-    out = os.path.join(d, "out")
-    try:
-        names = os.listdir(out)
-    except OSError:
-        return False
-    for n in names:
-        if n == "report.md" or n.endswith("-report.md"):
-            try:
-                if stat.S_ISREG(os.lstat(os.path.join(out, n)).st_mode):
-                    return True
-            except OSError:
-                continue
-    return False
+    sys.path.insert(0, HERE)
+    import reports
+    return reports.present(os.path.join(d, "out"))
 
 
 def closing(run):

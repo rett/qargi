@@ -143,12 +143,9 @@ actor_run_check() {
   reg_load
   if reg_has "$2"; then actor_check run-base "$1" "$(reg_get "$2" base)"; else actor_check run-unknown "$1" "$2"; fi
 }
-# out_has_report OUT -> 0 when OUT holds a report: a regular file (not a link) named report.md or *-report.md directly in it. The one test local.sh and
-# lib/lead_usage.py (has_report) share.
+# The same bounded, unambiguous selection as review check and lead advice.
 out_has_report() {
-  local f
-  for f in "$1"/report.md "$1"/*-report.md; do [ -f "$f" ] && [ ! -L "$f" ] && return 0; done
-  return 1
+  python3 -I "$QARGI_TOOL/lib/reports.py" present "$1"
 }
 # The lead's registry of local runs ($DA_STATE/local-runs.jsonl, one JSON line per run, written by `local prepare`, mode 600) is what decides what a run is
 # and where it came from: its directory, slug, base, temporary directory and the repository (repo: a real path; or url and cred: a repository URL and the path

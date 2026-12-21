@@ -26,7 +26,7 @@ import attempt_fixture as F
 from attempt_fixture import ForkAfterEnumeration
 
 
-class Attempts(unittest.TestCase):
+class _AttemptCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -107,6 +107,103 @@ class Attempts(unittest.TestCase):
         self.assertRegex(identity or self.identity, r"\A[0-9a-f]{32}\Z")
         return self.receipts / ("%s.%s.json" % ((store or self.store).id, identity or self.identity))
 
+
+class _ReportCase(_AttemptCase):
+    def check_report(self, out, expected=0, *args):
+        p = subprocess.run([sys.executable, "-I", ROOT / "lib/review_check.py", out, *args],
+                           capture_output=True, text=True, timeout=10)
+        self.assertEqual(p.returncode, expected, p.stdout + p.stderr)
+        return p.stdout + p.stderr
+
+    def external_report(self):
+        import reports
+        out = self.run / "out"
+        temp = out / ".message"
+        self.write(temp, b"DONE\n# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            reports.publish(str(out), str(temp), "report.md", "feature/example", "a"*40,
+                            "review", "example", "qargi review save")
+        return out
+
+
+class Publication(_ReportCase):
+    def test_report_selection_and_status(self):
+        import reports
+        import lead_usage
+        out = self.run / "out"
+        out.mkdir()
+        report = out / "review--report.md"
+        man = out / "review--manifest.json"
+        for first, status in (("\n**Status:** BLOCKED", "BLOCKED"), ("DONE", "DONE"), ("", "DONE")):
+            for verdict in ("revise", "accept"):
+                text = first + "\n# Findings\nNone\n# Checked\nRead\nverdict: " + verdict + "\n"
+                report.write_text(text)
+                doc = reports.manifest(text, "main", "a" * 40, "review", "example", report.name, "fixture")
+                self.assertEqual(doc["status"], status)
+                man.write_text(json.dumps(doc))
+                self.check_report(out, int(verdict == "revise"))
+                self.check_report(out, 0, "--lead")
+                if first:
+                    doc["status"] = "DONE" if status == "BLOCKED" else "BLOCKED"
+                    man.write_text(json.dumps(doc))
+                    self.assertIn("conflicts", self.check_report(out, 1, "--lead"))
+        self.assertTrue(lead_usage.has_report(self.run))
+        other = out / "report.md"
+        for make in (lambda: other.write_text(text), lambda: other.symlink_to(report),
+                     lambda: os.mkfifo(other), lambda: other.write_bytes(b"x" * (reports.MAX_REPORT + 1))):
+            make()
+            self.assertFalse(lead_usage.has_report(self.run))
+            self.assertNotEqual(self.shell('out_has_report "$1"', out).returncode, 0)
+            self.check_report(out, 1, "--lead")
+            other.unlink()
+        report.rename(out / "xreport.md")
+        self.assertFalse(lead_usage.has_report(self.run))
+        self.check_report(out, 1)
+        for make in (lambda: other.symlink_to("xreport.md"), lambda: os.mkfifo(other),
+                     lambda: other.write_bytes(b"x" * (reports.MAX_REPORT + 1))):
+            make()
+            self.assertFalse(lead_usage.has_report(self.run))
+            self.check_report(out, 1)
+            other.unlink()
+
+    def test_report_inspection_and_advice_require_nonblank_text(self):
+        import reports
+        out = self.run / "out"
+        self.write(out / "manifest.json", A.encode(dict(status="DONE", commits=[])))
+        for body in (None, b"", b" \t\n", b"Review notes"):
+            with self.subTest(body=body):
+                if body is not None:
+                    self.write(out / "report.md", body)
+                p = subprocess.run([sys.executable, "-I", ROOT / "lib/reports.py", "inspect", out],
+                                   capture_output=True, text=True, timeout=5)
+                valid = bool(body and body.strip())
+                self.assertEqual(reports.present(out), valid)
+                self.assertEqual(p.returncode, int(not valid), p.stderr)
+                if not valid:
+                    self.assertIn("missing or empty read-only report", p.stderr)
+
+    def test_empty_review_is_never_a_write_series(self):
+        out = self.run / "out"
+        with self.locked():
+            self.prepare()
+        self.register(**{"class": "read-only"})
+        self.write(self.run / "class", b"write")
+        for status in ("DONE", "BLOCKED"):
+            self.write(out / "manifest.json", A.encode(dict(status=status, commits=[])))
+            for args in ((), ("--lead",), ("--allow-empty",), ("--lead", "--allow-empty")):
+                self.assertIn("not stored yet", self.check_report(out, 1, *args))
+        self.register(**{"class": "write"})
+        self.check_report(out)
+
+    def test_standalone_output_keeps_its_own_manifest(self):
+        out = self.external_report()
+        standalone = self.root / "qargi.Xyz789"
+        out.rename(standalone)
+        self.write(standalone / "out/manifest.json", b"invalid")
+        self.check_report(standalone, 0, "--lead")
+
+
+class _OutcomeCase(_AttemptCase):
     def outcome_run(self, secret="", **registry):
         """A run with a failed and a successful attempt, verified and applied."""
         record = self.prepare()
@@ -157,6 +254,8 @@ class Attempts(unittest.TestCase):
         self.assertTrue((self.state / "runs" / self.store.id / "out" / "manifest.json").is_file())
         self.assertTrue(self.store.saved_copy())
 
+
+class Attempts(_ReportCase):
     def test_paths_are_standard_and_import_does_not_create_state(self):
         self.assertEqual(self.store.root, str(self.state))
         self.assertFalse(self.state.exists())
@@ -245,6 +344,124 @@ class Attempts(unittest.TestCase):
                 self.store.verified(b"R1")
             self.assertEqual(before, {p.name: p.read_bytes() for p in Path(self.store.path).iterdir() if p.is_file()})
 
+    def test_init_and_retry_preserve_prepared_authority(self):
+        with self.locked():
+            initial = self.prepare()
+            self.assertEqual(self.store.show(), initial)
+            self.assertEqual(self.store.gate()["phase"], "strict")
+            self.saved(1)
+            self.store.verified(b"verified refs\n")
+            self.assertEqual(self.store.gate()["phase"], "after-verify")
+            self.assertEqual(self.store.gate()["sha256"], A.digest(b"verified refs\n"))
+            self.assertEqual(self.store.saved_copy(), str(self.state / "runs" / self.store.id))
+            pending = self.store.gate_pending(b"gate refs\n", epoch=20)
+            result = self.store.begin(pending, b"gate refs\n")
+            self.assertEqual(result["current"], 2)
+            self.assertEqual(result["prepared"], initial["prepared"])
+            self.assertEqual(result["attempts"][-1]["gate"], "strict")
+            self.assertIsNone(result["attempts"][-1]["verified"])
+            self.assertEqual(result["attempts"][0]["saved"], ["a1.saved.1"])
+            self.assertEqual((Path(self.store.path) / "a1.saved.1/output").read_bytes(), b"kept output\n")
+            with self.assertRaises(A.Refuse):
+                self.store.saved_copy()
+            self.store.end("not-started")
+            self.assertEqual(self.store.gate()["phase"], "strict")
+            self.saved(2)
+            self.store.verified(b"second verified refs")
+            self.assertEqual(self.store.show()["current"], 2)
+            for path in Path(self.store.path).iterdir():
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o700 if path.is_dir() else 0o600)
+            (Path(self.store.path) / "a1.saved.1/attempt").unlink()
+            with self.assertRaises(FileNotFoundError):
+                self.store.show()
+
+    def test_first_dispatch_attaches_and_plan_is_state_and_owner_bound(self):
+        with self.locked():
+            self.prepare()
+            pending = self.store.gate_pending(b"accepted", epoch=20)
+            for field, value in (("owner", {"pid": os.getpid(), "token": "0"}),
+                                 ("state_sha256", "0" * 64), ("refs_sha256", "0" * 64)):
+                bad = copy.deepcopy(pending)
+                bad[field] = value
+                with self.subTest(field=field), self.assertRaises(A.Refuse):
+                    self.store.begin(bad, b"accepted")
+            before = self.record.read_bytes()
+            with self.assertRaises(A.Refuse):
+                self.store.begin(pending, b"changed")
+            self.assertEqual(self.record.read_bytes(), before)
+            self.assertEqual(self.store.begin(pending, b"accepted")["current"], 1)
+            with self.assertRaises(A.Refuse):
+                self.store.begin(pending, b"accepted")
+            self.store.end("not-started")
+            next_plan = self.store.gate_pending(b"retry", epoch=30)
+            self.assertEqual(self.store.begin(next_plan, b"retry")["current"], 2)
+
+    def test_registry_marker_alone_decides_legacy_or_missing_authority(self):
+        with self.locked():
+            self.prepare()
+            row = {"run": str(self.run)}
+            self.write(self.state / "local-runs.jsonl", A.encode(row))
+            with self.assertRaises(A.Legacy):
+                self.store.show()
+            for marker in (True, 2, None, "1"):
+                self.register(lifecycle=marker)
+                with self.subTest(marker=marker), self.assertRaises(A.Refuse):
+                    self.store.show()
+            self.register()
+            self.record.unlink()
+            with self.assertRaises(FileNotFoundError):
+                self.store.show()
+            self.write(self.run / "verified", b"forged")
+            self.write(self.run / "refs.before", b"forged")
+            self.saved(1)
+            with self.assertRaises(FileNotFoundError):
+                self.store.show()
+
+    def test_verify_failure_and_unknown_saved_copy_never_grant_authority(self):
+        with self.locked():
+            self.prepare()
+            self.saved(1)
+            with mock.patch.object(self.store, "_commit", side_effect=OSError("failed verify")):
+                with self.assertRaises(OSError):
+                    self.store.verified(b"verified")
+            self.assertIsNone(self.store.show()["attempts"][0]["verified"])
+            with self.assertRaises(A.Refuse):
+                self.store.saved_copy()
+            self.store.reconcile()
+            self.assertTrue((Path(self.store.path) / "a1.saved.1").is_dir())
+            saved = self.saved(1)
+            (saved / "attempt").unlink()
+            with self.assertRaises(A.Refuse):
+                self.store.reconcile()
+
+    def test_fd_must_be_right_inode_exclusively_held_not_env_or_independent_open(self):
+        with self.locked():
+            self.prepare()
+            self.store.require_lock()
+            r = self.shell('lc_lock "$1"', self.run)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("busy", r.stderr)
+            self.assertEqual(self.shell('lc_lock "$1"', self.run, pass_fds=(7,)).returncode, 0)
+            r = self.shell('exec 7>>"$2"; python3 -I "$QARGI_TOOL/lib/attempts.py" lock-check "$1"',
+                           self.run, self.store.lock_path)
+            self.assertNotEqual(r.returncode, 0)
+            other = self.root / "qargi.Def456"
+            with self.assertRaisesRegex(A.Refuse, "wrong lifecycle"):
+                A.Store(other).require_lock()
+        fd = self.store.open_lock()
+        try:
+            os.dup2(fd, 7)
+            with mock.patch.dict(os.environ, QARGI_LC_LOCKED="yes"):
+                with self.assertRaisesRegex(A.Refuse, "does not hold"):
+                    self.store.require_lock()
+            fcntl.flock(7, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            with self.assertRaises(A.Refuse):
+                self.store.require_lock()
+        finally:
+            if fd != 7:
+                os.close(fd)
+            os.close(7)
+
     def test_unowned_or_replaced_save_staging_refuses_deletion(self):
         with self.locked():
             self.prepare()
@@ -279,6 +496,8 @@ class Attempts(unittest.TestCase):
                 self.store.clean_finish()
             self.assertTrue(tomb.exists())
 
+
+class StateRecovery(_AttemptCase):
     def test_cleanup_ownership_refuses_links_permissions_and_missing_evidence(self):
         with self.locked():
             self.prepare()
@@ -463,79 +682,6 @@ class Attempts(unittest.TestCase):
             self.assertTrue(tomb.is_dir())
             self.store.clean_work()
             self.assertFalse(tomb.exists())
-
-    def test_init_and_retry_preserve_prepared_authority(self):
-        with self.locked():
-            initial = self.prepare()
-            self.assertEqual(self.store.show(), initial)
-            self.assertEqual(self.store.gate()["phase"], "strict")
-            self.saved(1)
-            self.store.verified(b"verified refs\n")
-            self.assertEqual(self.store.gate()["phase"], "after-verify")
-            self.assertEqual(self.store.gate()["sha256"], A.digest(b"verified refs\n"))
-            self.assertEqual(self.store.saved_copy(), str(self.state / "runs" / self.store.id))
-            pending = self.store.gate_pending(b"gate refs\n", epoch=20)
-            result = self.store.begin(pending, b"gate refs\n")
-            self.assertEqual(result["current"], 2)
-            self.assertEqual(result["prepared"], initial["prepared"])
-            self.assertEqual(result["attempts"][-1]["gate"], "strict")
-            self.assertIsNone(result["attempts"][-1]["verified"])
-            self.assertEqual(result["attempts"][0]["saved"], ["a1.saved.1"])
-            self.assertEqual((Path(self.store.path) / "a1.saved.1/output").read_bytes(), b"kept output\n")
-            with self.assertRaises(A.Refuse):
-                self.store.saved_copy()
-            self.store.end("not-started")
-            self.assertEqual(self.store.gate()["phase"], "strict")
-            self.saved(2)
-            self.store.verified(b"second verified refs")
-            self.assertEqual(self.store.show()["current"], 2)
-            for path in Path(self.store.path).iterdir():
-                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o700 if path.is_dir() else 0o600)
-            (Path(self.store.path) / "a1.saved.1/attempt").unlink()
-            with self.assertRaises(FileNotFoundError):
-                self.store.show()
-
-    def test_first_dispatch_attaches_and_plan_is_state_and_owner_bound(self):
-        with self.locked():
-            self.prepare()
-            pending = self.store.gate_pending(b"accepted", epoch=20)
-            for field, value in (("owner", {"pid": os.getpid(), "token": "0"}),
-                                 ("state_sha256", "0" * 64), ("refs_sha256", "0" * 64)):
-                bad = copy.deepcopy(pending)
-                bad[field] = value
-                with self.subTest(field=field), self.assertRaises(A.Refuse):
-                    self.store.begin(bad, b"accepted")
-            before = self.record.read_bytes()
-            with self.assertRaises(A.Refuse):
-                self.store.begin(pending, b"changed")
-            self.assertEqual(self.record.read_bytes(), before)
-            self.assertEqual(self.store.begin(pending, b"accepted")["current"], 1)
-            with self.assertRaises(A.Refuse):
-                self.store.begin(pending, b"accepted")
-            self.store.end("not-started")
-            next_plan = self.store.gate_pending(b"retry", epoch=30)
-            self.assertEqual(self.store.begin(next_plan, b"retry")["current"], 2)
-
-    def test_registry_marker_alone_decides_legacy_or_missing_authority(self):
-        with self.locked():
-            self.prepare()
-            row = {"run": str(self.run)}
-            self.write(self.state / "local-runs.jsonl", A.encode(row))
-            with self.assertRaises(A.Legacy):
-                self.store.show()
-            for marker in (True, 2, None, "1"):
-                self.register(lifecycle=marker)
-                with self.subTest(marker=marker), self.assertRaises(A.Refuse):
-                    self.store.show()
-            self.register()
-            self.record.unlink()
-            with self.assertRaises(FileNotFoundError):
-                self.store.show()
-            self.write(self.run / "verified", b"forged")
-            self.write(self.run / "refs.before", b"forged")
-            self.saved(1)
-            with self.assertRaises(FileNotFoundError):
-                self.store.show()
 
     def test_legacy_recovery_refuses_every_private_lifecycle_remnant(self):
         with self.locked():
@@ -933,6 +1079,8 @@ class Attempts(unittest.TestCase):
             self.assertIn("cleanup committed", err.getvalue())
             self.assertFalse(Path(self.store.path).exists())
 
+
+class RegistryAndLocks(_AttemptCase):
     def test_base_names_timestamps_and_registry_snapshot(self):
         with self.locked():
             record = self.store.init(b"x", epoch=1, base="réf+@,=#%", base_sha="a" * 40)
@@ -1064,51 +1212,6 @@ class Attempts(unittest.TestCase):
         r = self.shell(code, self.run, other)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("wrong lifecycle", r.stderr)
-
-    def test_verify_failure_and_unknown_saved_copy_never_grant_authority(self):
-        with self.locked():
-            self.prepare()
-            self.saved(1)
-            with mock.patch.object(self.store, "_commit", side_effect=OSError("failed verify")):
-                with self.assertRaises(OSError):
-                    self.store.verified(b"verified")
-            self.assertIsNone(self.store.show()["attempts"][0]["verified"])
-            with self.assertRaises(A.Refuse):
-                self.store.saved_copy()
-            self.store.reconcile()
-            self.assertTrue((Path(self.store.path) / "a1.saved.1").is_dir())
-            saved = self.saved(1)
-            (saved / "attempt").unlink()
-            with self.assertRaises(A.Refuse):
-                self.store.reconcile()
-
-    def test_fd_must_be_right_inode_exclusively_held_not_env_or_independent_open(self):
-        with self.locked():
-            self.prepare()
-            self.store.require_lock()
-            r = self.shell('lc_lock "$1"', self.run)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("busy", r.stderr)
-            self.assertEqual(self.shell('lc_lock "$1"', self.run, pass_fds=(7,)).returncode, 0)
-            r = self.shell('exec 7>>"$2"; python3 -I "$QARGI_TOOL/lib/attempts.py" lock-check "$1"',
-                           self.run, self.store.lock_path)
-            self.assertNotEqual(r.returncode, 0)
-            other = self.root / "qargi.Def456"
-            with self.assertRaisesRegex(A.Refuse, "wrong lifecycle"):
-                A.Store(other).require_lock()
-        fd = self.store.open_lock()
-        try:
-            os.dup2(fd, 7)
-            with mock.patch.dict(os.environ, QARGI_LC_LOCKED="yes"):
-                with self.assertRaisesRegex(A.Refuse, "does not hold"):
-                    self.store.require_lock()
-            fcntl.flock(7, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            with self.assertRaises(A.Refuse):
-                self.store.require_lock()
-        finally:
-            if fd != 7:
-                os.close(fd)
-            os.close(7)
 
     def test_shell_opens_lock_and_nested_exec_keeps_actual_description(self):
         r = self.shell('lc_lock "$1" && exec bash -c \'source "$1/lib/lib.sh"; lc_lock "$2"\' nested "$QARGI_TOOL" "$1"', self.run)
@@ -1348,7 +1451,6 @@ if sys.argv[3] == 'member':
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(registry.read_bytes(), before)
 
-
     def test_schema_one_without_request_stays_unchanged_and_extended_request_survives_retry(self):
         with self.locked():
             original = self.prepare()
@@ -1376,6 +1478,8 @@ if sys.argv[3] == 'member':
             with self.assertRaisesRegex(A.Refuse, "request is missing"):
                 self.store.show()
 
+
+class Receipts(_OutcomeCase):
     def test_clean_leaves_one_receipt_with_the_listed_facts_and_nothing_else(self):
         with self.locked():
             record = self.outcome_run()
@@ -1839,6 +1943,8 @@ if sys.argv[3] == 'member':
         # The lifecycle run beside it left a receipt; the legacy run left none.
         self.assertEqual(os.listdir(self.receipts), ["qargi.Def456.%s.json" % identity])
 
+
+class CleanupOutputs(_OutcomeCase):
     def outputs_run(self):
         """A verified run whose live OUT, saved copy and retained copies each hold a side file."""
         self.outcome_run()

@@ -202,6 +202,7 @@ import provider as P  # noqa: E402
 import paths  # noqa: E402
 import rolecard
 import secret_scan
+import reports
 import procenv as PE  # noqa: E402
 from procenv import clean_path, resolve_on_path  # noqa: E402
 from lead_usage import pointer  # noqa: E402  (the JSON pointer the transcript usage rule of a definition is read with)
@@ -236,7 +237,7 @@ FINAL_NAME = "message.md"
 REPORT = "report.md"      # what the last message is published as, in OUT
 MANIFEST = "manifest.json"
 PREVIOUS = ".previous"    # the report (and the lead's manifest) of an earlier run, set aside under this suffix: no check reads it as a report
-MAX_REPORT = 1 << 20      # the bound of a published report, as qargi local report and review save have it
+MAX_REPORT = reports.MAX_REPORT      # the bound of a published report, as qargi local report and review save have it
 
 
 class Stop(Exception):
@@ -2342,7 +2343,7 @@ def take_final(run, final):
                         text = raw.decode("utf-8")
                     except UnicodeDecodeError:
                         text = None
-                    if len(raw) > MAX_REPORT:
+                    if len(raw) + int(not raw.endswith(b"\n")) > MAX_REPORT:
                         why = "%s is over %d bytes" % (final["path"], MAX_REPORT)
                     elif text is None or "\0" in text:
                         why = "%s is not text" % final["path"]
@@ -3002,14 +3003,8 @@ def gitdir_line(changed, run):
             "(as git(1) advises under SECURITY); qargi restores nothing" % (os.path.join(run, "clone", ".git"), "; ".join(changed)))
 
 
-BLOCKED_FIRST = re.compile(r"[#*_>`\s]*(?:(?i:status)[*_`]*\s*:[#*_>`\s]*)?BLOCKED(?![A-Za-z0-9])")
-
-
 def report_blocked(text):
-    """Does a report say BLOCKED on its first line that is not blank: BLOCKED, or Status: BLOCKED, after any Markdown marks (a heading #, a quote >,
-    emphasis * or _, code `), as **BLOCKED**, # BLOCKED, > BLOCKED or **Status:** BLOCKED? The word is the contract's, in capitals."""
-    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-    return BLOCKED_FIRST.match(first) is not None
+    return reports.status(text) == "BLOCKED"
 
 
 def package(run, out, plan, report, text, outcome, code, started, seconds, previous):
@@ -3027,18 +3022,15 @@ def package(run, out, plan, report, text, outcome, code, started, seconds, previ
     elif report["state"] != "published":
         rec["why"] = "no report was published"
     else:
-        blocked = report_blocked(text.decode("utf-8"))                                            # the report as it was published
         project = " --project " + plan["project"] if plan["project"] else ""
         gate = {"name": "secret-scan", "command": "qargi secret-scan%s --range %s..HEAD" % (project, pk["base_sha"]),
                 "result": "pass", "exit_code": 0, "verdict_line": pk["secret_scan"]}
-        man = {"status": "BLOCKED" if blocked else "DONE", "blocked_reason": "the member's report begins with BLOCKED" if blocked else "",
-               "task": "read-only run %s %s: the report is the member's last message, packaged by the lead (qargi local run)" % (pk["role"], pk["slug"]),
-               "base": {"branch": pk["base"], "sha": pk["base_sha"]}, "branch": "", "scope": [],
-               "done": {"command": "", "exit_code": None, "output_tail": ""}, "gates": [gate], "commits": [], "touched_paths": [],
-               "artifacts": [{"path": REPORT, "kind": "report"}],
-               "run": {"id": os.path.basename(run), "role": pk["role"], "runtime": plan["runtime"], "class": plan["class"], "model": plan["model"],
+        man = reports.manifest(text.decode("utf-8"), pk["base"], pk["base_sha"], pk["role"], pk["slug"], REPORT,
+                               "the report is the member's last message, packaged by the lead (qargi local run)")
+        man["gates"] = [gate]
+        man["run"] = {"id": os.path.basename(run), "role": pk["role"], "runtime": plan["runtime"], "class": plan["class"], "model": plan["model"],
                        "effort": pk["effort"], "effort_native": plan["effort_native"], "started": PE.now(started), "seconds": seconds, "exit": code,
-                       "outcome": outcome, "packaged_by": "qargi local run"}}
+                       "outcome": outcome, "packaged_by": "qargi local run"}
         ofd = sub_fd(run, "out")
         try:
             bad = publish(ofd, MANIFEST, (json.dumps(man, indent=2) + "\n").encode("utf-8"))

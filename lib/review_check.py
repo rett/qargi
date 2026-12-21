@@ -17,7 +17,10 @@ A series whose manifest does not say status DONE is checked as any other (a BLOC
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
 uncommitted is a refusal, never a finished task (untracked files are a warning). The clone is read with lib/local_run.py worktree_changes."""
-import fnmatch, glob, hashlib, json, os, re, stat, sys
+import fnmatch, hashlib, json, os, re, stat, sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import reports
+from reports import registry_line
 from email.utils import parsedate_to_datetime
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -49,7 +52,7 @@ def task_done(out):
     return None, ("the task block %s does not end with its `DONE: ` line: an older or hand-written layout, whose DONE this check does not read; "
                   "re-prepare the run (qargi local prepare --task-file FILE --done CMD)" % path)
 
-def write_facts(report_path, verdict_line, rman):
+def write_facts(text, verdict_line, rman):
     """The facts of a report-only run that the history of the project keeps (lib/history.py), written only when the lead's `qargi review check` asks for them
     (QARGI_REVIEW_FACTS names the file) and never in a member's check (QARGI_MEMBER_RUN, or a current directory in a run): the verdict word, the sha256 of the bytes of the report and the manifest's tests_run.
     The report's text is not copied. A failure to write them is no failure of the check."""
@@ -61,8 +64,7 @@ def write_facts(report_path, verdict_line, rman):
     if marshal_refs.in_member_run():                  # a member of the lead's own session has no QARGI_MEMBER_RUN: its directory is in a run
         return
     try:
-        with open(report_path, "rb") as f:
-            digest = hashlib.sha256(f.read()).hexdigest()
+        digest = hashlib.sha256(text.encode()).hexdigest()
         with open(dest, "w") as f:
             json.dump({"verdict": verdict_line.split(": ", 1)[1], "report_sha256": digest, "tests_run": rman.get("tests_run") if isinstance(rman, dict) else None}, f)
     except (OSError, ValueError, TypeError, IndexError):
@@ -91,6 +93,7 @@ def clean_text(t):
 GATE_RESULTS = ("pass", "not run")   # contract/write.md: gates[] {result pass|fail|not run}; only these two claim no failure
 SECRET_SCAN_NAME = re.compile(r"(?:qargi )?(?:secret scan(?:ner)?|gitleaks)(?: .*)?")   # the name of a secret-scan gate, read by secret_scan_gate
 SECRET_SCAN_PASS = "secret-scan pass "   # how the verdict line of a pass of `qargi secret-scan` starts (lib/secret_scan.py)
+
 RANGE_PASS = re.compile(r"secret-scan pass [0-9]+ commits, [0-9]+ allowed")
 SCAN_PASS = re.compile(r"secret-scan pass (?:[0-9]+ commits|tree), [0-9]+ allowed\b")
 
@@ -102,14 +105,15 @@ def secret_scan_gate(g):
     return isinstance(name, str) and bool(SECRET_SCAN_NAME.fullmatch(re.sub(r"[-_\s]+", " ", name.strip().lower())))
 
 def read_only_run(out):
-    """True when the run beside OUT is read-only: RUN/class says read-only, or RUN/ability says review (the guard reads a run's class the same way).
-    A run with no class file, or one that cannot be read, is a write run: it commits, so it reports its secret scan."""
+    """Prefer the lead's class over a mutable run mirror."""
+    cls = registry_line(out).get("class")
+    if cls in ("read-only", "write"):
+        return cls == "read-only"
     run_dir = os.path.dirname(os.path.abspath(out))
     def word(name):
         try:
-            with open(os.path.join(run_dir, name)) as f:
-                return f.read(200).strip()
-        except (OSError, UnicodeDecodeError):
+            return reports.read(os.path.join(run_dir, name), 200).decode().strip()
+        except (OSError, ValueError):
             return ""
     return word("class") == "read-only" or word("ability") == "review"
 
@@ -175,29 +179,6 @@ def task_field(out, key):
         return None
     m = re.search(r"(?m)^%s:[ \t]*(\S+)[ \t]*$" % re.escape(key), text)
     return m.group(1) if m else None
-
-def registry_line(out):
-    """The lead's registry line of the run beside OUT (STATE/local-runs.jsonl, the last line that names it), found by the real path of the run directory, or
-    for a saved copy (STATE/runs/ID) by its id; {} when there is none or the registry cannot be read. It is only read, never written, in a member's check too."""
-    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-    import paths
-    rd = os.path.realpath(os.path.dirname(os.path.abspath(out)))
-    st = paths.state()
-    saved = os.path.dirname(rd) == os.path.realpath(os.path.join(st, "runs"))
-    found = {}
-    try:
-        with open(os.path.join(st, "local-runs.jsonl"), errors="replace") as f:
-            for line in f:
-                try:
-                    o = json.loads(line)
-                except ValueError:
-                    continue
-                r = o.get("run") if isinstance(o, dict) else None
-                if isinstance(r, str) and r and (os.path.realpath(r) == rd or (saved and os.path.basename(r.rstrip("/")) == os.path.basename(rd))):
-                    found = o
-    except OSError:
-        return {}
-    return found
 
 def run_base(out, reg, man):
     """The commit the series of the run beside OUT is applied on: BASE_SHA of the task block; for a run with no task block, the commit RUN/refs.before
@@ -378,8 +359,12 @@ def red_problems(man):
     return reasons
 
 # a run directory (RUN_DIR) was given where OUT (RUN_DIR/out) is meant: use its out directory, unless the directory is an OUT itself
-if os.path.isdir(os.path.join(run, "out")) and not os.path.isdir(os.path.join(run, "patches")) and not os.path.exists(os.path.join(run, "manifest.json")):
-    run = os.path.join(run, "out")
+requested = os.path.abspath(run)
+try:
+    run = reports.output(requested)
+except (ValueError, OSError) as e:
+    sys.exit("FAIL cannot select OUT: %s" % clean_text(e))
+if run != requested:
     N("checked %s (a run directory was given; the output directory is RUN_DIR/out)" % run)
 
 member = os.environ.get("QARGI_MEMBER_RUN")
@@ -475,17 +460,27 @@ patches = patch_inventory(run)
 if not patches:
     # a review run returns a report, not patches
     # the report is report.md, or PREFIXreport.md when the task block gave an OUT_PREFIX (a team run: review--report.md)
-    for rep in sorted(glob.glob(os.path.join(glob.escape(run), "*report.md"))):
-        text = open(rep, errors="replace").read()
+    try:
+        selected = reports.discover(run)
+    except (OSError, ValueError) as e:
+        F("cannot select one regular report: %s" % clean_text(e))
+        print("\n".join(fails))
+        sys.exit(1)
+    if selected:
+        base, text = selected
         if text.strip() and re.search(r"(?mi)^#+\s*findings\b", text):
             # the report is `# Findings`, `# Checked`, and a last line `verdict: accept` or `verdict: revise`; manifest.json travels with it
-            base = os.path.basename(rep)
             last = [l.strip() for l in text.splitlines() if l.strip()][-1]
             rman = None
             try:
-                rman = json.load(open(os.path.join(run, base[:-len("report.md")] + "manifest.json")))
+                rman = reports.document(os.path.join(run, base[:-len("report.md")] + "manifest.json"))
             except Exception as e:
                 F("%s: %smanifest.json missing or unreadable (%s); a report-only run returns report.md and manifest.json" % (base, base[:-len("report.md")], e))
+            if rman is not None:
+                try:
+                    reports.consistent(text, rman)
+                except ValueError as e:
+                    F("%s: %s" % (base, e))
             if not re.fullmatch(r"verdict: (accept|revise)", last):
                 F("%s: the last line must be `verdict: accept` or `verdict: revise` (it is: %s)" % (base, last[:60]))
             if not re.search(r"(?mi)^#+\s*checked\b", text):
@@ -503,7 +498,7 @@ if not patches:
             uncommitted(run, rman.get("status") if isinstance(rman, dict) else None)
             if fails:
                 print("\n".join(fails + warns + notes)); print("%d fail, %d warn" % (len(fails), len(warns))); sys.exit(1)
-            write_facts(rep, last, rman)
+            write_facts(text, last, rman)
             print("OK report-only run: %s holds a Findings section and ends with its verdict (%d chars)" % (base, len(text)))
             if warns or notes: print("\n".join(warns + notes))
             if last == "verdict: revise":
@@ -513,10 +508,12 @@ if not patches:
                 print(last)
             sys.exit(0)
     try:
-        m0 = json.load(open(os.path.join(run, "manifest.json")))
+        m0 = reports.document(os.path.join(run, "manifest.json"))
     except Exception:
         m0 = None
-    if m0 is not None and m0.get("commits") == [] and (allow_empty or m0.get("status") == "BLOCKED"):
+    if read_only_run(run):
+        F("report has no Findings section" if selected else "read-only run has no report")
+    elif m0 is not None and m0.get("commits") == [] and (allow_empty or m0.get("status") == "BLOCKED"):
         dp = done_problem(m0, run)
         if dp and dp[0] == "FAIL":
             F(dp[1])
@@ -540,7 +537,7 @@ if not patches:
           % (run, os.path.dirname(os.path.abspath(run))))
     sys.exit(1)
 try:
-    man = json.load(open(os.path.join(run, "manifest.json")))
+    man = reports.document(os.path.join(run, "manifest.json"))
 except Exception as e:
     man = {}; F("manifest.json missing or unreadable (%s)" % e)
 

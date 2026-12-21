@@ -2437,6 +2437,9 @@ WRAP
     [ -n "$DISCARD" ] || [ -f "$RUN/out/manifest.json" ] || [ -n "$(find "$RUN/out" -name '*manifest.json' 2>/dev/null | head -1)" ] \
       || { [ "$RCLASS" = read-only ] && out_has_report "$RUN/out"; } \
       || die "$RUN/out holds no manifest: collect the work first, or --discard to drop a run that produced none$([ "$RCLASS" != read-only ] || echo " (a read-only run closes with a plain clean once its OUT holds report.md)")$(out_has_report "$RUN/out" || printf '\n%s' "$NOREPORT_CAUSE")"
+    if [ -z "$DISCARD" ] && [ "$RCLASS" = read-only ]; then
+      python3 -I "$QARGI_TOOL/lib/reports.py" inspect "$RUN/out" || fail "invalid or ambiguous report, so the run is kept"
+    fi
     # A failed comparison is evidence: kept unless explicit --discard acknowledges dropping the run.
     vrc=0; vout=$(QARGI_VERIFY_REFS_ONLY=1 "$0" verify "$RUN" 2>&1 </dev/null) || vrc=$?
     if [ "$vrc" = 3 ]; then   # the registry does not vouch for the run directory: nothing was asked of any repository
@@ -2582,8 +2585,7 @@ $vout}"
     [ -d "$SOUT" ] && [ ! -L "$SOUT" ] || die "$SOUT is a link or not a directory: nothing was written"
     RNAME=report.md; [ -z "$RFIND" ] || RNAME=findings.md
     RMSG=$(mktemp "$SOUT/.report.XXXXXX") || die "could not write in $SOUT: nothing was written"
-    RMAN=''
-    trap 'rm -f -- "${RMSG:-}" "${RMAN:-}"' EXIT
+    trap 'rm -f -- "$RMSG"' EXIT
     if [ -n "$RFROM" ]; then
       case $RFROM in /*) rf=$RFROM;; *) rf=$SOUT/$RFROM;; esac
       [ -f "$rf" ] && [ ! -L "$rf" ] || die "$RFROM is not a regular file under $SOUT (a link, a directory or no such file): nothing was written"
@@ -2591,10 +2593,10 @@ $vout}"
       case $rp in "$SOUT"/*) true;; *) die "$RFROM is not under $SOUT: a report is read from OUT only; nothing was written";; esac
       case $rp in "$SOUT/$RNAME"|"$SOUT/manifest.json") die "$RFROM is the file this writes: give another file; nothing was written";; esac
       [ "$(wc -c < "$rp" | tr -d ' ')" -le "$RMAX" ] || die "$RFROM is too large for a report (over $RMAX bytes): nothing was written"
-      cat -- "$rp" > "$RMSG" || die "could not read $RFROM: nothing was written"
+      head -c $((RMAX + 1)) -- "$rp" > "$RMSG" || fail "could not read $RFROM: nothing was written"
     else
       [ ! -t 0 ] || usage_die "give the report on standard input or with --from FILE: $RUSE"
-      head -c $((RMAX + 1)) > "$RMSG" || die "could not read the report from standard input: nothing was written"
+      head -c $((RMAX + 1)) > "$RMSG" || fail "could not read the report from standard input: nothing was written"
       [ "$(wc -c < "$RMSG" | tr -d ' ')" -le "$RMAX" ] || die "the report on standard input is too large (over $RMAX bytes): nothing was written"
     fi
     grep -q '[^[:space:]]' "$RMSG" || die "the report is empty: nothing was written"
@@ -2602,22 +2604,11 @@ $vout}"
     if [ -z "$RFORCE" ] && { [ -e "$SOUT/$RNAME" ] || [ -L "$SOUT/$RNAME" ]; }; then
       die "$SOUT/$RNAME exists already: nothing was written (--force replaces it)"
     fi
-    chmod 644 "$RMSG"; mv -T -- "$RMSG" "$SOUT/$RNAME" || die "could not write $SOUT/$RNAME"
-    echo "wrote $SOUT/$RNAME ($(wc -c < "$SOUT/$RNAME" | tr -d ' ') bytes)"
-    if [ -e "$SOUT/manifest.json" ] || [ -L "$SOUT/manifest.json" ]; then
-      echo "kept $SOUT/manifest.json (the member wrote one)"
-    else
-      rbase=$(reg_get "$RUN" base)
-      if reg_is "$RUN" 'has("lifecycle")'; then rsha=$(lc_base_sha "$RUN") || exit 3
-      else rsha=$(awk -v b="refs/heads/$rbase" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
-      RMAN=$(mktemp "$SOUT/.manifest.XXXXXX") || die "could not write the manifest in $SOUT"
-      jq -n --arg b "$rbase" --arg s "$rsha" --arg slug "$(reg_get "$RUN" slug)" --arg role "$(reg_get "$RUN" ability)" --arg f "$RNAME" \
-        '{status:"DONE", blocked_reason:"", task:("read-only run " + $role + " " + $slug + ": the report was written by the member (qargi local report)"),
-          base:{branch:$b, sha:$s}, branch:"", scope:[], done:{command:"", exit_code:null, output_tail:""}, gates:[], commits:[], touched_paths:[],
-          artifacts:[{path:$f, kind:"report"}]}' > "$RMAN" || die "could not make the manifest"
-      chmod 644 "$RMAN"; mv -T -- "$RMAN" "$SOUT/manifest.json" || die "could not write $SOUT/manifest.json"
-      echo "wrote $SOUT/manifest.json (status DONE, commits: [])"
-    fi
+    rbase=$(reg_get "$RUN" base)
+    if reg_is "$RUN" 'has("lifecycle")'; then rsha=$(lc_base_sha "$RUN") || exit 3
+    else rsha=$(awk -v b="refs/heads/$rbase" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
+    python3 -I "$QARGI_TOOL/lib/reports.py" publish "$SOUT" "$RMSG" "$RNAME" "$rbase" "$rsha" \
+      "$(reg_get "$RUN" ability)" "$(reg_get "$RUN" slug)" "the report was written by the member (qargi local report)" || exit 1
     echo "next: qargi review check $SOUT --lead";;
   list)
     # read-only: the runs under --scratch DIR (the directories prepare made), else the runs of the registry that still exist; then the runs of the
