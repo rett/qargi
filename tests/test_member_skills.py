@@ -1659,7 +1659,10 @@ class MemberSkills(unittest.TestCase):
             'assert "unrelated_user_setting" not in config\n'
             'skills=sorted(str(p.relative_to(home/"skills")) for p in (home/"skills").rglob("*") if p.is_file())\n'
             'auth.unlink(); auth.write_text("harmless refreshed fixture\\n")\n'
-            'Path(sys.argv[sys.argv.index("-o")+1]).write_text("DONE\\n")\n'
+            'scans=[line for line in sys.stdin.read().splitlines() if line.startswith("SECRET_SCAN=")]\n'
+            'assert len(scans)==1, "expected exactly one SECRET_SCAN= line in stdin"\n'
+            'report="DONE\\n# Findings\\nNone.\\n# Checked\\n"+scans[0]+"\\nverdict: accept\\n"\n'
+            'Path(sys.argv[sys.argv.index("-o")+1]).write_text(report)\n'
             'print(json.dumps({"skills":skills,"auth_copy":True,"config_in_home":True}))\n')
         fake.chmod(0o755)
         self.prepare('--role', 'review')
