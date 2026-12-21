@@ -330,7 +330,11 @@ journal_repo() {
   CREPO=$1 CREPO_KEY='' CURLK=''
   [ -n "$CREPO" ] || return 0
   if [ -z "${JOURNAL_KEYS[$CREPO]+x}" ]; then
-    JOURNAL_KEYS[$CREPO]=$(git_common "$CREPO") || { unset 'JOURNAL_KEYS[$CREPO]'; return 3; }
+    JOURNAL_KEYS[$CREPO]=$(git_common "$CREPO") || {
+      unset 'JOURNAL_KEYS[$CREPO]'
+      echo "qargi: repository identity unavailable for the recorded checkout. Refs were not compared. Preserve the run and inspect the checkout and its Git common directory." >&2
+      return 3
+    }
   fi
   CREPO_KEY=${JOURNAL_KEYS[$CREPO]}
 }

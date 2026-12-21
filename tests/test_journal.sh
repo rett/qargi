@@ -142,7 +142,9 @@ refused "$R" "a journal entry for a different repository"
 R=$(fresh r-old); $F start j3 >/dev/null 2>&1; tamper '.epoch = 1 | .at = "1970-01-01T00:00:01Z"'
 refused "$R" "a journal entry older than the run's start"
 R=$(fresh r-deleted); git -C "$A" branch -D agent/gone >/dev/null
-refused "$R" "a deleted branch that was not journaled"
+out=$(verify "$R"); rc=$?
+[ "$rc" = 2 ] && grep -qF "branch deleted: refs/heads/agent/gone (was $(sha develop)) (not in the lead's ref journal)" <<<"$out" \
+  && ok "verify refuses an observed unjournaled deletion" || no "observed deletion: rc=$rc $out"
 
 # Removing the public mirror cannot return a privately verified run to strict mode.
 git -C "$A" branch agent/pv develop
@@ -846,6 +848,7 @@ for direction in from-linked from-main; do
   A=$writer gpush agent/shared "$new"
   A=$writer jp refs/heads/agent/shared "$old" "$new" feature:finish
   out=$(verify "$run"); rc=$?
+  if [ "$direction" = from-linked ]; then linked_run=$run; fi
   [ "$rc" = 0 ] && grep -qF 'agent/shared moved by qargi feature finish' <<<"$out" \
     && grep -qF 'agent/shared on origin moved by qargi feature finish' <<<"$out" \
     && ok "$direction verifies a move journaled from the other checkout and names the verb" || no "$direction: rc=$rc $out"
@@ -862,9 +865,28 @@ python3 -I "$ROOT/lib/merged.py" "$A" "$new" --state "$T/s" \
 run=$(A=$W mkrun missing-worktree)
 jl "$W" refs/heads/agent/shared "$new" '' branch:prune '' '' strict || no "(setup) journal the deletion"
 git -C "$A" worktree remove "$W" || no "remove linked worktree"
-out=$(verify "$run"); rc=$?
-[ "$rc" = 2 ] && grep -qF "branch deleted: refs/heads/agent/shared (was $new) (not in the lead's ref journal)" <<<"$out" \
-  && ok "verify cannot explain a deletion when Git cannot resolve the checkout" || no "missing worktree: rc=$rc $out"
+for candidate in "$run" "$linked_run"; do
+  id=${candidate##*/}
+  proof=$T/s/attempts/$id
+  saved=$T/s/runs/$id
+  cp -R "$proof" "$T/$id.before" || no "(setup) copy private evidence"
+  if [ "$candidate" = "$linked_run" ]; then
+    cp -R "$saved" "$T/saved.before" && cp "$candidate"/{verified,refs.after,refs.accepted,refs.diff} "$T/" || no "(setup) copy previous verification"
+  fi
+  out=$(verify "$candidate"); rc=$?
+  [ "$rc" = 3 ] && grep -qF "repository identity unavailable" <<<"$out" && grep -qF "Refs were not compared" <<<"$out" \
+    && grep -qF "Preserve the run" <<<"$out" && ! grep -Eq 'deleted|accepted|refs unchanged|--discard' <<<"$out" \
+    && ok "missing checkout blocks comparison without claiming a ref move" || no "missing worktree: rc=$rc $out"
+  diff -r "$T/$id.before" "$proof" || no "private evidence changed without observation"
+  if [ "$candidate" = "$linked_run" ]; then
+    diff -r "$T/saved.before" "$saved" || no "lost previous saved verification"
+    for file in verified refs.after refs.accepted refs.diff; do
+      cmp -s "$T/$file" "$candidate/$file" || no "previous $file changed"
+    done
+  else
+    [ ! -e "$saved" ] && [ ! -e "$candidate/verified" ] && [ ! -e "$candidate/refs.accepted" ] || no "accepted the unobserved run"
+  fi
+done
 
 run=$(fresh r-key)
 git -C "$A" branch agent/key develop
