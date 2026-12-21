@@ -375,7 +375,9 @@ def removal_roots(paths):
     """Shell cleanup may name a relative path. Resolve only its parent."""
     roots = set()
     for path in paths:
-        parent, leaf = os.path.split(os.path.join(os.getcwd(), path).rstrip("/"))
+        if not os.path.isabs(path):
+            path = os.path.join(os.getcwd(), path)
+        parent, leaf = os.path.split(path.rstrip("/"))
         need(leaf not in ("", ".", ".."), "invalid removal root")
         for name in path_spellings(parent or "/", set()):
             roots.add(os.path.join(name, leaf))

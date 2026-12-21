@@ -389,13 +389,14 @@ dir_sync() {
   sync -- "${ps[@]}"
 }
 
-# Check all roots together against the append/rewrite lock. The callback
-# receives the original arguments and never takes another lock. Run
-# verification, Git and registry updates stay outside this subshell.
-guard_removal() (
-  local owner=$1 remove=$2 lock=$DA_STATE/local-runs.jsonl.lock
-  shift 2
-  lock_open9 "$lock" && flock 9 && lock_ok 9 "$lock" || exit 1
+# Call in a subshell so descriptor 9 holds the stable append/rewrite lock
+# for the whole operation. Use the locked helpers inside, never flock again.
+reg_lock() {
+  local lock=$DA_STATE/local-runs.jsonl.lock
+  lock_open9 "$lock" && flock 9 && lock_ok 9 "$lock"
+}
+
+check_removal_locked() { # OWNER ROOT... under reg_lock
   python3 -I -c '
 import os, sys
 sys.path.insert(0, sys.argv[1])
@@ -405,7 +406,15 @@ try:
     A.need(os.path.samestat(os.fstat(fd), os.stat(sys.argv[2])), "ambiguous registry directory")
     A.check_removal(fd, A.removal_roots(sys.argv[4:]), sys.argv[3] or None)
 except (A.Refuse, OSError, ValueError) as e:
-    sys.exit("qargi: " + str(e))' "$QARGI_TOOL/lib" "$DA_STATE" "$owner" "$@" || exit 1
+    sys.exit("qargi: " + str(e))' "$QARGI_TOOL/lib" "$DA_STATE" "$@"
+}
+
+# Check all roots together. The callback receives the original arguments
+# and never takes another lock. Keep verification and Git outside.
+guard_removal() (
+  local owner=$1 remove=$2
+  shift 2
+  reg_lock && check_removal_locked "$owner" "$@" || exit 1
   "$remove" "$@"
 )
 
@@ -456,8 +465,11 @@ saved_aside() {
 # the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, a read of the registry
 # that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
 reg_rewrite() {
+  ( reg_lock && reg_rewrite_locked "$@" )
+}
+reg_rewrite_locked() { # same arguments, already under reg_lock
   local f=$DA_STATE/local-runs.jsonl
-  ( lock_open9 "$f.lock"; flock 9 || exit 1; lock_ok 9 "$f.lock"; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" )
+  file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@"
 }
 _reg_lines() { # FILE [--hit] FN [ARGS...]
   local f=$1 need=0 hits=0 line drop hit regtext reglines=(); shift
