@@ -347,16 +347,22 @@ LBL=lead-one:coord:beta:1 gate_alone review check "$RC"; rc=$?
 [ "$rc" = 2 ] && ok "the early gate refuses the nested run to beta" || no "beta gate on nested alpha rc=$rc"
 selected=$(python3 -I "$LIBD/reports.py" output "$RC")
 [ "$selected" = "$RC/out" ] && ok "the prepared run selects its own OUT" || no "nested OUT: $selected"
-# Move beyond the renewal throttle so a review of the wrong feature would be observable.
-review_now=$(($(date +%s) + 3600))
-beta=$T/s/features/app-beta.json
-before=$(sha256sum "$beta")
-out=$(cd / && QARGI_ACTOR=$LBL QARGI_MARSHAL_NOW=$review_now "$DA" review check "$RC" 2>&1 </dev/null); rc=$?
-[ "$rc" = 1 ] && grep -qF "FAIL no patches found in $RC/out," <<<"$out" \
-  && jq -e --argjson now "$review_now" '.renewed_at == ($now | todate)' "$T/s/features/app-alpha.json" >/dev/null \
-  && [ -n "$before" ] && [ "$before" = "$(sha256sum "$beta")" ] \
-  && ok "review checks alpha's empty OUT and renews only alpha" || no "nested review or lease rc=$rc: $out"
-vec_refused "review check on beta's own OUT" "on a run based on feature/beta" / review check "$RB/out"
+review_renews_only() { # FEATURE OTHER RUN-OR-OUT NOW
+  local feature=$1 other=$T/s/features/app-$2.json target=$3 now=$4 before out rc
+  before=$(sha256sum "$other")
+  out=$(cd / && QARGI_ACTOR=lead-one:coord:$feature:1 QARGI_MARSHAL_NOW=$now "$DA" review check "$target" 2>&1 </dev/null); rc=$?
+  [ "$rc" = 1 ] && grep -qF "FAIL no patches found in ${target%/out}/out," <<<"$out" \
+    && jq -e --argjson now "$now" '.renewed_at == ($now | todate)' "$T/s/features/app-$feature.json" >/dev/null \
+    && [ -n "$before" ] && [ "$before" = "$(sha256sum "$other")" ] \
+    && ok "review checks $feature's empty OUT and renews only $feature at $now" || no "$feature review or lease at $now rc=$rc: $out"
+}
+# Advance past both leases' renewal throttle, then past alpha's new renewal too.
+review_now=$(jq -s 'map(.renewed_at | fromdate) | max + 3600' "$T/s/features/app-"{alpha,beta}.json)
+review_renews_only alpha beta "$RC" "$review_now"
+refusal_now=$((review_now + 3600))
+QARGI_MARSHAL_NOW=$refusal_now gate_alone review check "$RB/out"; rc=$?
+[ "$rc" = 2 ] && ok "the early gate refuses beta's own OUT to alpha" || no "alpha gate on beta's OUT rc=$rc"
+QARGI_MARSHAL_NOW=$refusal_now vec_refused "review check on beta's own OUT" "on a run based on feature/beta" / review check "$RB/out"
 
 # A collected OUT named like alpha, under a copy named like beta. Only the parent has
 # run markers. The early gate sees alpha's id, but review resolves the parent by beta's id.
@@ -365,8 +371,11 @@ collected=$copy/${RC##*/}
 mkdir -p "$collected"
 touch "$copy/refs.before" "$copy/ability"
 echo '{}' > "$collected/manifest.json"
-gate_alone review check "$collected" && ok "the early gate admits the collected OUT by alpha's id" || no "early refusal of the collected OUT"
-vec_refused "review check rechecks the resolved parent" "on a run based on feature/beta" / review check "$collected"
+QARGI_MARSHAL_NOW=$refusal_now gate_alone review check "$collected" && ok "the early gate admits the collected OUT by alpha's id" || no "early refusal of the collected OUT"
+QARGI_MARSHAL_NOW=$refusal_now vec_refused "review check rechecks the resolved parent" "on a run based on feature/beta" / review check "$collected"
+# At the same instant, an authorized review must visibly renew either lease.
+review_renews_only alpha beta "$RC" "$refusal_now"
+review_renews_only beta alpha "$RB/out" "$refusal_now"
 # alpha's run gets the name of beta's, in the other scratch directory: the registry names it so, and the gate reads the physical path of a word with a link before a ".."
 RA=$T/scr2/${RB##*/}; mv "$RA0" "$RA"
 jq -c --arg o "$RA0" --arg n "$RA" 'if .run == $o then .run = $n else . end' "$T/s/local-runs.jsonl" > "$T/s/local-runs.new" && mv "$T/s/local-runs.new" "$T/s/local-runs.jsonl"
