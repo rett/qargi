@@ -4973,7 +4973,7 @@ with \-\-applied or \-\-stale: the directory the runs were prepared in; only the
 .RS
 .TP
 .B \-\-timings
-print one timings: line when it ends with the seconds of each phase (checks, removal, prune; \-\-applied also registry and merged, \-\-stale registry, and the line says runs=N with the phases of all the runs added up).
+print one timings: line with seconds for checks, removal and prune. Bulk cleanup adds registry and totals the phases of completed runs (runs=N). With \-\-applied, merged reports time spent checking private applied tips, including negative results, separately from checks. With \-\-legacy this includes planning and any rechecks before removal. It appears only when a merge check ran. Each run's clean_timings still includes merge time in checks.
 .RE
 .RE
 .RS

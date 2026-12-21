@@ -642,6 +642,51 @@ class Recovery(_AttemptCase):
                 path.write_bytes(old)
             self.assertEqual(A.product_tree(saved), original)
 
+    def test_bulk_merge_timing_splits_only_actual_private_checks(self):
+        cache = self.state / "verify.fixture"
+        cache.mkdir(parents=True)
+        tip = "b" * 40
+        self.write(self.run / "applied", b"agent/reused " + b"a" * 40 + b" now\n")
+        result = self.shell(r"""
+            source <(sed -n '/^declare -A TM=/,/^# plain_v /p; /^check_apply_merge() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            BULK_DIR=$1 QARGI_SNAP_CACHE=$1 RUN=$2 expected=$3 auth=$4
+            tm_now() { echo "$clock"; }
+            reg_val() { printf -v "$1" fixture; }
+            reg_json() { :; }
+            reg_mark() { echo "$2 $3"; }
+            python3() {
+                [[ $2 == */merged.py && $3 == fixture && $4 == "$expected" && $# == 6 ]] || exit 97
+                clock=$((clock + 250000))
+                return "$verdict"
+            }
+            : > "$BULK_DIR/merged"
+            TM_T=0 clock=100000
+            tm_lap registry
+            check_apply_merge null
+            tm_collect
+            echo "empty $(tm_text)"
+            for verdict in 0 0; do
+                (
+                    TM=() TM_ORDER=() TM_T=0 clock=100000
+                    check_apply_merge "$auth" || exit 98
+                    tm_lap checks
+                    clock=400000; tm_lap removal
+                    clock=410000; tm_lap prune
+                    tm_done clean_timings "$RUN"
+                ) || exit 99
+            done
+            # A negative verdict is measured too, without a completed child.
+            verdict=1
+            merged_tip fixture "$expected" "" "$RUN" && exit 96
+            CHECK_DIR='' TIMINGS=1 on_exit
+        """, cache, self.run, tip, json.dumps(dict(branch="agent/reused", tip=tip)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "empty registry=0.100s",
+            "clean_timings checks=0.350s removal=0.050s prune=0.010s",
+            "clean_timings checks=0.350s removal=0.050s prune=0.010s",
+            "timings: runs=2 registry=0.100s merged=0.750s checks=0.200s removal=0.100s prune=0.020s"])
+
     def test_advice_requires_this_runs_private_tip(self):
         saved, row = self.legacy_write()
         applied = dict(run=str(self.run), branch="agent/x", status="done", tip="b"*40,
@@ -1083,6 +1128,28 @@ class Cleanup(_AttemptCase):
                 self.assertFalse(path.exists())
             else:
                 self.assertEqual((path / "out/patches/1.patch").read_bytes(), b"one")
+
+    def test_legacy_plan_times_only_actual_private_checks(self):
+        git, _, private = self.applied_checkout()
+        tip = git("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                  "commit-tree", "-p", "main", "-m", "unmerged", "main^{tree}")
+        self.write(private, A.encode(dict(run=str(self.run), branch="agent/x", status="done", tip=tip)))
+        for root in (self.run, self.state / "runs" / self.store.id):
+            self.write(root / "applied", ("agent/x " + tip + " now\n").encode())
+        cmd = [ROOT / "lib/local.sh", "clean", "--applied", "--legacy", "--scratch", self.root]
+        for timed, marker in ((False, True), (True, True), (True, False)):
+            if not marker:
+                (self.run / "applied").unlink()
+            result = subprocess.run(cmd + (["--timings"] if timed else []),
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual("1 applied and not merged" in result.stdout, marker, result.stdout)
+            lines = [line for line in result.stdout.splitlines() if line.startswith("timings:")]
+            self.assertEqual(len(lines), int(timed), result.stdout)
+            if timed:
+                phase = r"\d+\.\d{3}s"
+                self.assertRegex(lines[0], "^timings: registry=" + phase + (" merged=" + phase if marker else "") + "$")
+            self.assertTrue((self.run / "clone").is_dir())
 
     def test_close_advice_follows_private_tip(self):
         git, row, private = self.applied_checkout(lifecycle=True)

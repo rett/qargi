@@ -306,13 +306,16 @@ SCR2=$T/scr2; mkdir -p "$SCR2"
 W1=$(newrun w1 "$SCR2"); W2=$(newrun w2 "$SCR2")
 { [ -n "$W1" ] && [ -n "$W2" ]; } || { no "setup: two runs for the snapshot count"; exit 1; }
 applied "$W1"; applied "$W2"
+: > "$T/log/python3"
 : > "$T/log/git"
 out=$(PATH="$T/shim:$PATH" $DA local clean --applied --scratch "$SCR2" --timings 2>&1); rcw=$?
 nls=$(grep -c 'ls-remote' "$T/log/git" || true)
 { [ $rcw = 0 ] && [ ! -e "$W1" ] && [ ! -e "$W2" ] && [ "$nls" = 1 ]; } \
   && ok "clean --applied over two runs asks the origin once (ls-remote ran $nls time)" || no "clean --applied, two runs (rc=$rcw, ls-remote $nls times): $out"
 { [ "$(grep -c '^timings:' <<<"$out")" = 1 ] && grep -qE "^timings: runs=2 registry=$PH merged=$PH checks=$PH removal=$PH prune=$PH\$" <<<"$out" \
-  && grep -qE "^checks=$PH removal=$PH prune=$PH\$" <<<"$(jq -r --arg r "$W1" 'select(.run == $r) | .clean_timings // ""' "$S/local-runs.jsonl")"; } \
+  && [ "$(grep -c '^-I .*/merged[.]py ' "$T/log/python3")" = 2 ] && ! grep -q ' merged=0[.]000s' <<<"$out" \
+  && grep -qE "^checks=$PH removal=$PH prune=$PH\$" <<<"$(jq -r --arg r "$W1" 'select(.run == $r) | .clean_timings // ""' "$S/local-runs.jsonl")" \
+  && grep -qE "^checks=$PH removal=$PH prune=$PH\$" <<<"$(jq -r --arg r "$W2" 'select(.run == $r) | .clean_timings // ""' "$S/local-runs.jsonl")"; } \
   && ok "--timings: one timings: line for the whole call (the phases of both runs added up, runs=2), and each run's registry line keeps its own" || no "timings of clean --applied: $out"
 git -C "$REPO" branch -f feature/alpha main >/dev/null 2>&1
 LAB=lead-x:coord:alpha:1

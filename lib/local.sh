@@ -176,7 +176,8 @@ snapshot() { snap_cached repo "$1" snapshot_raw "$@"; }
 # in the order the phases first ran (TM_ORDER). tm_lap NAME ends the phase that began at the last lap. The verb records them in the run's line of the lead's registry (verify_timings,
 # clean_timings: "phase=0.123s ..."; the line outlives the run directory) and, under --timings, prints one `timings:` line when it ends (on_exit). A bulk verb (verify --mine, clean
 # --applied, clean --stale) prints one line for all its runs: each child run adds its phases to BULK_DIR/timings (bulk_dir) and the parent adds them up (tm_collect).
-declare -A TM=(); TM_ORDER=(); TIMINGS=''
+# Only clean --applied splits merge time out of checks in the aggregate. The registry still holds the full checks time for each run.
+declare -A TM=(); TM_ORDER=(); TIMINGS=''; TM_MERGED=0
 tm_now() { if [ -n "${EPOCHREALTIME:-}" ]; then local t=${EPOCHREALTIME/[.,]/}; echo "$t"; else echo $(( $(date +%s%N) / 1000 )); fi; }
 TM_T=$(tm_now)
 tm_lap() { local n; n=$(tm_now); [ -n "${TM[$1]+x}" ] || { TM[$1]=0; TM_ORDER+=("$1"); }; TM[$1]=$(( TM[$1] + n - TM_T )); TM_T=$n; }
@@ -189,22 +190,32 @@ bulk_dir() {
 }
 # tm_done KEY RUN -> the phases of this run recorded in its registry line as KEY, and added to the bulk verb's file when this process is one of its children
 tm_done() {
-  local k b
+  local k b us
   [ "${#TM_ORDER[@]}" -gt 0 ] || return 0
   reg_mark "$2" "$1" "$(tm_text)"
   b=$(bulk_dir)
-  if [ -n "$b" ]; then for k in "${TM_ORDER[@]}"; do printf '%s %s\n' "$k" "${TM[$k]}" >> "$b/timings"; done; printf 'run 1\n' >> "$b/timings"; fi
+  if [ -n "$b" ]; then
+    for k in "${TM_ORDER[@]}"; do
+      us=${TM[$k]}
+      [ "$k" != checks ] || us=$(( us - TM_MERGED ))
+      printf '%s %s\n' "$k" "$us" >> "$b/timings"
+    done
+    printf 'run 1\n' >> "$b/timings"
+  fi
   return 0
 }
 # tm_collect -> adds what the children of a bulk verb wrote (the phases, and the number of runs) to TM
 tm_collect() {
-  local b=${BULK_DIR:-} k v
-  [ -n "$b" ] && [ -f "$b/timings" ] || return 0
-  while read -r k v; do
-    [[ $k =~ ^[a-z]+$ ]] && [[ $v =~ ^[0-9]{1,15}$ ]] || continue
-    [ -n "${TM[$k]+x}" ] || { TM[$k]=0; TM_ORDER+=("$k"); }
-    TM[$k]=$(( TM[$k] + v ))
-  done < "$b/timings"
+  local b=${BULK_DIR:-} k v file
+  [ -n "$b" ] || return 0
+  for file in "$b/merged" "$b/timings"; do
+    [ -f "$file" ] || continue
+    while read -r k v; do
+      [[ $k =~ ^[a-z]+$ ]] && [[ $v =~ ^[0-9]{1,15}$ ]] || continue
+      [ -n "${TM[$k]+x}" ] || { TM[$k]=0; TM_ORDER+=("$k"); }
+      TM[$k]=$(( TM[$k] + v ))
+    done < "$file"
+  done
 }
 # on_exit -> what every exit of verify and clean does: removes the working directories of the verb and, under --timings, prints the line of the phases
 on_exit() {
@@ -218,17 +229,25 @@ on_exit() {
   fi
 }
 
-# merged_tip REPO TIP [BRANCH [RUN]] -> 0 when the commit TIP (the second word of a run's applied file, which a member can write) is on a local branch
+# merged_tip REPO TIP [BRANCH [RUN]] -> 0 when the commit TIP is on a local branch
 # other than agent/*, a worktree-bridge-* branch or a ref the run's answers declare owned, 1 when it is not, 2 when there is no tip that is a full hex object name;
 # the tip of BRANCH's review:apply line in the lead's ref journal replaces TIP when there is one. A tip the lead rewrote (qargi ref record --rewrite: the same
 # tree, journaled as ref:rewrite) counts as merged when the commit it was rewritten to is. The test is lib/merged.py, the one place that knows
 # it: lead compact-check and feature finish (lib/lead_usage.py) ask the same function, so a run is settled for list, clean and compact-check alike.
 merged_tip() {
-  local rc=0 ans=''
+  local rc=0 ans='' b start='' elapsed
   # BRANCH (the first word of the applied file) and RUN: the lead's journal names the tip of that branch's review:apply, and the run's answers in the lead's registry
   # (reg_load first) name the refs that are the runtime's own; neither is read from the run directory
   [ -z "${4:-}" ] || ans=$(reg_json "$4" '.answers // empty') || return 1   # a read that fails is an error, never a run with no answers
+  # Measure the private tip check where it runs, including a negative verdict
+  # and legacy advice in the parent. A refused child never reaches tm_done.
+  b=$(bulk_dir)
+  if [ -n "$b" ] && [ -f "$b/merged" ] && [ ! -L "$b/merged" ]; then start=$(tm_now); fi
   python3 -I "$(dirname "$0")/merged.py" "$1" "$2" --state "$DA_STATE" ${3:+--branch "$3"} ${ans:+--answers "$ans"} || rc=$?
+  if [ -n "$start" ]; then
+    elapsed=$(( $(tm_now) - start ))
+    printf 'merged %s\n' "$elapsed" >> "$b/merged" && TM_MERGED=$(( TM_MERGED + elapsed ))
+  fi
   case $rc in 0|2) return "$rc";; *) return 1;; esac
 }
 
@@ -1576,6 +1595,7 @@ clean_legacy() {
   local -a merged_ok=() elig=() szs=() ents=() fps=()
   local -A LIVE=()
   scr=$(readlink -f "$1"); REG_BULK=1 reg_load
+  tm_lap registry
   for d in "$scr"/qargi.??????; do
     [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/refs.before" ] && [ -f "$d/ability" ] && reg_has "$d" || continue   # a directory prepare made (the registry says so), directly under DIR
     reg_val cl "$d" cleaned; [ -z "$cl" ] || continue
@@ -2623,17 +2643,16 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       [ -z "$CLEAN_RUN$DISCARD" ] || usage_die "clean --applied takes no RUN dir and no --discard: it cleans only what is applied and merged"
       [ -d "$SCR" ] || usage_die "clean --applied needs --scratch DIR, the directory the runs were prepared in"
       [ -z "$APPROVED$PLAN_ARG" ] || [ -n "$LEGACY" ] || usage_die "clean: --plan and --approved are for --orphans and --applied --legacy"
-      if [ -n "$LEGACY" ]; then bulk_begin; clean_legacy "$SCR"; fi
+      bulk_begin   # share the snapshot cache and merge timings with cleanup children
+      [ -z "$TIMINGS" ] || : > "$BULK_DIR/merged" || fail "cannot start timing merge checks"
+      if [ -n "$LEGACY" ]; then clean_legacy "$SCR"; fi
       scr=$(readlink -f "$SCR"); done_n=0; kept_n=0; bad_n=0; leg_n=0; legacy_warned=; REG_BULK=1 reg_load
-      bulk_begin   # the refs of the repository are asked once for all the runs below (QARGI_SNAP_CACHE), and the registry read once by this process
       tm_lap registry
-      cand=(); mp=()
+      cand=()
       for d in "$scr"/qargi.??????; do
         [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/refs.before" ] && [ -f "$d/ability" ] && reg_has "$d" || continue   # a directory prepare made (the registry says so), directly under DIR
-        cand+=("$d"); [ ! -f "$d/applied" ] || mp+=("$d" "$d/applied")
+        cand+=("$d")
       done
-      merged_prefetch ${mp[@]+"${mp[@]}"}   # the state of the work of each applied run, for the reason of one that is kept: one process for all of them
-      tm_lap merged
       for d in ${cand[@]+"${cand[@]}"}; do
         reg_val cl "$d" closed; reg_val rp "$d" repo
         if [ ! -f "$d/applied" ] && [ -z "$cl" ]; then echo "kept $d: its work is not recorded applied"; kept_n=$((kept_n + 1)); continue; fi
