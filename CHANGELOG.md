@@ -188,6 +188,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Ordinary cleanup preserves unexpected read-only patches in every surviving output, including saved and retained copies after RUN removal.
 - For applied work, feature finish and compact-check suggest merging only the recorded branch while it still points to the run’s private commit.
 - `qargi local verify` now explains when Git cannot identify the recorded checkout. It exits 3 before comparing refs and preserves earlier verification evidence.
+- Lead checks now report `inspection failed` when private run evidence cannot be checked. They advise preserving and inspecting the run even when a read-only report is present.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

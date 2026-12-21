@@ -553,6 +553,78 @@ class Check(Base):
         self.assertIn("do not compact now:", out)
         self.assertIn("a local run is prepared and not verified: " + d, out)
 
+    def test_missing_private_state_blocks_both_classes_even_with_a_report(self):
+        runs = []
+        for name, cls in (("qargi.Wri123", "write"), ("qargi.Rev123", "read-only")):
+            d = os.path.join(self.t, name)
+            os.makedirs(os.path.join(d, "out"))
+            with open(os.path.join(d, "out", "report.md"), "w") as f:
+                f.write("DONE\n")
+            self.assertTrue(lead_usage.has_report(d))
+            self.registry({"run": d, "slug": name, "ability": "build", "base": "feature/lc",
+                           "repo": self.repo, "class": cls, "lifecycle": 1})
+            runs.append(d)
+
+        result = self.open_cli()
+        self.assertEqual((result.returncode, result.stderr), (1, ""))
+        rows = [line.split("\t") for line in result.stdout.splitlines()]
+        self.assertEqual([row[0] for row in rows], runs)
+        for row in rows:
+            self.assertEqual(len(row), 5)
+            self.assertEqual(row[3], "inspection failed")
+            self.assertIn("preserve", row[4])
+            self.assertIn("inspect", row[4])
+
+        rc, text, err = self.check()
+        self.assertEqual((rc, err), (1, ""))
+        rc, raw, err = self.check("--json")
+        self.assertEqual((rc, err), (1, ""))
+        data = json.loads(raw)
+        self.assertFalse(data["safe"])
+        self.assertEqual([row["run"] for row in data["open_runs"]], runs)
+        self.assertEqual(len(data["reasons"]), len(runs))
+        for row, reason in zip(data["open_runs"], data["reasons"]):
+            self.assertEqual(set(row), {"run", "slug", "role", "base", "state"})
+            self.assertEqual(row["state"], "inspection failed")
+            self.assertIn(row["run"], reason)
+            self.assertIn("preserve", reason.lower())
+            self.assertIn("inspect the private", reason)
+            self.assertIn(reason, text)
+        for output in (result.stdout, text, raw):
+            self.assertNotRegex(output, r"prepared, not verified|qargi local (verify|clean|close)|discard|close it|qargi review apply|qargi feature merge")
+
+    def test_observation_errors_do_not_leak_or_fall_back_to_report_advice(self):
+        import attempts
+        self.run_dir("writer")
+        self.run_dir("reader", cls="read-only")
+        for error in (attempts.Refuse, OSError, ValueError):
+            with (
+                self.subTest(error=error),
+                patch.object(attempts, "observe_apply", side_effect=error("private-error")),
+                patch.object(lead_usage, "has_report", side_effect=AssertionError("unexpected report lookup")),
+                patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err,
+            ):
+                args = argparse.Namespace(project="app", feature="lc", json=False, advise=False)
+                self.assertEqual(lead_usage.cmd_open_runs(args, self.conf, self.state), 1)
+                self.assertEqual(lead_usage.cmd_check(args, self.conf, self.state), 1)
+                args.json = True
+                self.assertEqual(lead_usage.cmd_check(args, self.conf, self.state), 1)
+                self.assertIn("inspection failed", out.getvalue())
+                self.assertNotIn("private-error", out.getvalue())
+                self.assertEqual(err.getvalue(), "")
+
+    def test_unverified_is_distinct_from_failed_verification_inspection(self):
+        import attempts
+        row = {"run": os.path.join(self.t, "qargi.Wri123"), "repo": self.repo, "class": "write", "lifecycle": 1}
+        with patch.object(attempts, "observe_apply", return_value=(object(), None)), \
+                patch.object(attempts, "current_verified", side_effect=[False, OSError("private-error")]):
+            fresh, = lead_usage.open_runs(self.state, self.repo, "", records=[row])
+            held, = lead_usage.open_runs(self.state, self.repo, "", records=[row])
+        self.assertEqual(fresh[4], "prepared, not verified")
+        self.assertIn("qargi local verify", lead_usage.closing(fresh))
+        self.assertEqual(held[4], "inspection failed")
+        self.assertIn("preserve", lead_usage.closing(held))
+
     def test_a_run_verified_and_not_applied_is_not_safe(self):
         d = self.run_dir("r1", ("verified", "refs"))
         rc, out, _ = self.check()

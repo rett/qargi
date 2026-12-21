@@ -361,6 +361,9 @@ def merged(repo, tip, state, branch=None, answers=None):
     return (sys.modules.get("merged") or load("merged")).merged(repo, tip, state, branch, answers)
 
 
+INSPECTION_FAILED = "inspection failed"
+
+
 class OpenRun(tuple):
     """(run dir, slug, role, base, what), with registry and private apply evidence for closing advice."""
     cls = None
@@ -403,7 +406,7 @@ def open_runs(state, repo, url, records=None):
                 add("verified, not applied" if A.current_verified(store) else "prepared, not verified")
                 continue
         except (A.Refuse, OSError, ValueError):
-            add("prepared, not verified")
+            add(INSPECTION_FAILED)
             continue
         if not os.path.isdir(d):
             continue
@@ -536,6 +539,8 @@ def has_report(d):
 def closing(run):
     """Give a closing command only when the run's evidence supports it."""
     d, slug, role, base, what = run
+    if what == INSPECTION_FAILED:
+        return "preserve the run, keep its output and inspect the private attempt and apply records"
     if getattr(run, "cls", None) not in ("write", "read-only"):
         return "the lead's registry has no valid class for %s; inspect the registry" % d
     if read_only(d, getattr(run, "cls", None)):
@@ -567,7 +572,9 @@ def check(a, conf, state):
     reasons, runs = [], open_runs(state, repo, url)
     for run in runs:
         d, slug, role, base, what = run
-        if run.cls not in ("write", "read-only"):
+        if what == INSPECTION_FAILED:
+            reasons.append("local run inspection failed for %s (%s %s on %s). %s" % (d, role, slug, base, closing(run).capitalize()))
+        elif run.cls not in ("write", "read-only"):
             reasons.append("a local run has an unknown class: %s; the lead's registry has no valid class" % d)
         elif read_only(d, run.cls):
             reasons.append("a read-only local run is open: %s (%s %s on %s, %s); read its report, then close it: %s" % (d, role, slug, base, what, closing(run)))
