@@ -831,6 +831,16 @@
       "message": "cannot inspect commits in {clone}, state is unknown, so the run is kept",
       "next": {"lead": "preserve the clone and resolve the inspection failure", "host": "preserve the clone and resolve the inspection failure"}
     },
+    "clean-refs-unknown": {
+      "rule": "Cleanup needs a completed observation under known ref authority",
+      "why": "a failed observation cannot establish which refs moved",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "cannot establish ref authority or complete observation for {run}. The run is kept",
+      "next": {"lead": "preserve the evidence and resolve the observation failure before retrying", "host": "preserve the evidence and resolve the observation failure before retrying"}
+    },
     "clean-diagnostics-unpublished": {
       "rule": "Ordinary cleanup requires publication of the ref diagnostics",
       "why": "the evidence of a successful comparison would be lost",
@@ -840,6 +850,16 @@
       "fields": {"run": "path"},
       "message": "ref diagnostics for {run} were not published. The run is kept.",
       "next": {"lead": "inspect the diagnostic paths and retry clean", "host": "inspect the diagnostic paths and retry clean"}
+    },
+    "archive-refs-incomplete": {
+      "rule": "Archive removal needs a complete ref comparison",
+      "why": "an interruption is not evidence of ref drift",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"status": "count"},
+      "message": "ref observation did not complete (exit {status})",
+      "next": {"lead": "preserve the archive and retry the comparison", "host": "preserve the archive and retry the comparison"}
     },
     "verify-output-link": {
       "rule": "Verification requires the run's own output directory",

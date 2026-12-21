@@ -3,6 +3,9 @@
 
   owned_refs.py match ANSWERS_FILE REFNAME [--base BRANCH]...     exit 0 and print the pattern when REFNAME is a declared owned ref, 1 when not
                                                                   (ANSWERS_FILE - reads the answers from standard input)
+  With --explicit after REFNAME, a completed non-match prints "no" and exits 0 so the comparison can reject every failed process.
+  owned_refs.py declared                                         read stdin and print yes or no for a nonempty declaration
+  Both queries exit 3 when the answers cannot be read or have the wrong shape.
 
 runs.owned_refs is a list of glob patterns for full ref names (["refs/heads/foo-*"]). `qargi local verify` and `local clean` accept a change of a
 ref that matches one, in either phase, and name the pattern ("accepted: refs/heads/foo-* (owned by the runtime, per runs.owned_refs)"). It is the
@@ -124,14 +127,26 @@ def match(patterns, name, protected=(), bases=()):
 
 
 def answers(path):
-    try:
-        if path == "-":
-            d = json.load(sys.stdin)
-        else:
-            with open(path) as f:
-                d = json.load(f)
-    except (OSError, ValueError):
-        return [], []
+    if path == "-":
+        if sys.stdin is None:
+            raise OSError("closed input")
+        d = json.load(sys.stdin.buffer)
+    else:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    if not isinstance(d, dict):
+        raise ValueError("expected an answers object")
+    # Prepare writes null for absent settings. Check types here, leaving
+    # match() to ignore unsafe patterns individually as before.
+    for section, key in (("runs", "owned_refs"), ("repo", "long_lived")):
+        obj = d.get(section)
+        if obj is None:
+            continue
+        if not isinstance(obj, dict):
+            raise ValueError("expected an object for " + section)
+        value = obj.get(key)
+        if value is not None and (not isinstance(value, list) or not all(isinstance(x, str) for x in value)):
+            raise ValueError("expected a string list for " + section + "." + key)
     return from_answers(d)
 
 
@@ -144,9 +159,13 @@ def from_answers(d):
     return runs.get("owned_refs"), (ll if isinstance(ll, list) else [])
 
 
-def main(argv):
+def query(argv):
+    if argv == ["declared"]:
+        pats, _ = answers("-")
+        print("yes" if pats else "no")
+        return 0
     if len(argv) < 3 or argv[0] != "match":
-        print("usage: owned_refs.py match ANSWERS_FILE REFNAME [--base BRANCH]...", file=sys.stderr)
+        print("usage: owned_refs.py match ANSWERS_FILE REFNAME [--explicit] [--base BRANCH]...", file=sys.stderr)
         return 64
     bases, rest = [], argv[1:]
     while "--base" in rest:
@@ -155,14 +174,23 @@ def main(argv):
             return 64
         bases.append(rest[i + 1])
         rest = rest[:i] + rest[i + 2:]
-    if len(rest) != 2:
+    explicit = rest[2:] == ["--explicit"]
+    if len(rest) != 2 and not explicit:
         return 64
     pats, ll = answers(rest[0])
     hit = match(pats, rest[1], ll, bases)
-    if hit is None:
+    if hit is None and not explicit:
         return 1
-    print(hit)
+    print(hit if hit is not None else "no")
     return 0
+
+
+def main(argv):
+    try:
+        return query(argv)
+    except (OSError, ValueError, RecursionError):
+        print("qargi: cannot read ownership answers", file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":

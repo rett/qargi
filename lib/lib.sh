@@ -549,7 +549,7 @@ reg_record() {
   RUN_REPO='' RUN_URL='' RUN_CRED='' RUN_ANS=''
   reg_has "$1" || { echo "qargi: $1 is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is trusted" >&2; return 1; }
   RUN_REPO=$(reg_get "$1" repo); RUN_URL=$(reg_get "$1" url); RUN_CRED=$(reg_get "$1" cred)
-  RUN_ANS=$(reg_json "$1" 'if (.answers | type) == "object" then .answers else empty end') || return 1
+  RUN_ANS=$(reg_json "$1" 'if has("answers") then .answers else empty end') || return 1
   [ -n "$RUN_REPO" ] || [ -n "$RUN_URL" ] || { echo "qargi: the lead's registry names no repository for $1: it cannot be verified" >&2; return 1; }
 }
 reg_id() {

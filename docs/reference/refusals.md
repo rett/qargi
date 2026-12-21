@@ -258,7 +258,9 @@ compares them with that page.
 | [`clean-merge-repo`](#clean-merge-repo) | state | 1 | live | The merge check needs a local repository |
 | [`clean-commits-uncovered`](#clean-commits-uncovered) | state | 1 | live | The collected history must cover every local branch and HEAD |
 | [`clean-commits-unknown`](#clean-commits-unknown) | state | 1 | live | Ordinary cleanup requires inspectable clone history |
+| [`clean-refs-unknown`](#clean-refs-unknown) | state | 1 | live | Cleanup needs a completed observation under known ref authority |
 | [`clean-diagnostics-unpublished`](#clean-diagnostics-unpublished) | state | 1 | live | Ordinary cleanup requires publication of the ref diagnostics |
+| [`archive-refs-incomplete`](#archive-refs-incomplete) | state | 1 | live | Archive removal needs a complete ref comparison |
 | [`verify-output-link`](#verify-output-link) | state | 1 | live | Verification requires the run's own output directory |
 | [`verify-generation-unsaved`](#verify-generation-unsaved) | state | 1 | live | Passing verification requires a saved generation |
 | [`verify-saved-report`](#verify-saved-report) | state | 1 | live | A recovered report must match the private record |
@@ -2312,6 +2314,15 @@ compares them with that page.
 - Message: `cannot inspect commits in {clone}, state is unknown, so the run is kept`
 - Next, for a lead: preserve the clone and resolve the inspection failure
 
+### clean-refs-unknown
+
+- Rule: Cleanup needs a completed observation under known ref authority.
+- Why: a failed observation cannot establish which refs moved.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `cannot establish ref authority or complete observation for {run}. The run is kept`
+- Next, for a lead: preserve the evidence and resolve the observation failure before retrying
+
 ### clean-diagnostics-unpublished
 
 - Rule: Ordinary cleanup requires publication of the ref diagnostics.
@@ -2320,6 +2331,15 @@ compares them with that page.
 - Fields: `run` (path).
 - Message: `ref diagnostics for {run} were not published. The run is kept.`
 - Next, for a lead: inspect the diagnostic paths and retry clean
+
+### archive-refs-incomplete
+
+- Rule: Archive removal needs a complete ref comparison.
+- Why: an interruption is not evidence of ref drift.
+- Exit 1, live.
+- Fields: `status` (count).
+- Message: `ref observation did not complete (exit {status})`
+- Next, for a lead: preserve the archive and retry the comparison
 
 ### verify-output-link
 

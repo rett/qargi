@@ -479,6 +479,240 @@ class Publication(_ReportCase):
             self.assertEqual([data for _, data in diagnostics()], [b"new"] * 3)
 
 
+class Recovery(_AttemptCase):
+    def test_snapshot_and_compare_propagate_partial_failures(self):
+        self.write(self.run / "refs.before", b"local refs/heads/main old\n")
+        cache = self.state / "verify.cache"
+        cache.mkdir(parents=True)
+        script = r"""
+            source <(sed -n '/^drop_tool_refs()/,/^snapshot() {/p; /^compare() {/,/^}/p;
+                /^check_run() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            declare -A PMC=([x]='') ORC=()
+            LC_SCHEMA=false RUN_REPO=fixture RUN_URL='' QARGI_SNAP_CACHE=$3 failure=$2
+            tm_lap() { :; }
+            on_exit() { :; }
+            run_record() { :; }
+            reg_val() { cls=write; }
+            journal_repo() { :; }
+            journal_warn_bad() { :; }
+            owned_declared() { return 1; }
+            plain_main_fill() { :; }
+            journal_steps() { return 1; }
+            git() {
+                if [ "$3" = remote ]; then return 2; fi
+                echo "local refs/heads/main new"
+                [ "$failure" != refs ] || return 143
+            }
+            if [ "$failure" = keys ]; then
+                sort() { if [ "$1" = -u ]; then return 143; fi; command sort "$@"; }
+            elif [ "$failure" = input ]; then
+                drop_tool_refs() { command cat; return 143; }
+            elif [ "$failure" = cache ]; then
+                cat() { echo partial; return 143; }
+            elif [ "$failure" = url ]; then
+                timeout() { echo partial; return 143; }
+                RUN_URL=fixture RUN_CRED=''
+                url_key() { echo fixture; }
+            fi
+            check_run "$1"
+        """
+        for failure, expected in (("refs", 3), ("url", 3), ("drift", 2), ("cache", 3),
+                                  ("keys", 3), ("input", 3), ("drift", 2)):
+            result = self.shell(script, self.run, failure, cache)
+            self.assertEqual(result.returncode, expected, (failure, result.stderr))
+            if failure in ("refs", "url"):
+                self.assertEqual(list(cache.iterdir()), [])
+        self.write(self.run / "refs.before", b"local refs/heads/main new\n")
+        result = self.shell(script, self.run, "same", cache)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_compare_input_and_diagnostic_failures(self):
+        script = r"""
+            source <(sed -n '/^compare() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            declare -A PMC=([x]='')
+            owned_declared() { return 1; }
+            plain_main_fill() { :; }
+            journal_warn_bad() { :; }
+            journal_steps() { return 1; }
+            git() { return 143; }
+            drop_tool_refs() { cat; }
+            if [ "$1" = keys ]; then
+                sort() { command sort "$@" && printf 'local refs/heads/%090000d\n' 0; }
+            fi
+            trap '' XFSZ
+            ulimit -f 0
+            compare "" "$2" "$3" strict
+        """
+        before, after = self.root / "before", self.root / "after"
+        for mode in ("before", "after", "keys", "symbolic"):
+            with self.subTest(mode=mode):
+                ref = b"local refs/remotes/origin/HEAD " if mode == "symbolic" else b"local refs/heads/main "
+                self.write(before, (ref + b"old\n") * (5000 if mode == "before" else 1))
+                self.write(after, (ref + b"new\n") * (5000 if mode == "after" else 1))
+                result = self.shell(script, mode, before, after)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(result.stdout, "")
+
+
+class Cleanup(_AttemptCase):
+    def applied_checkout(self, *, lifecycle=False):
+        repo = self.root / "repo"
+        repo.mkdir()
+
+        def git(*args):
+            return subprocess.run([R.INSPECTION_GIT, *args], cwd=repo, check=True,
+                                  text=True, capture_output=True).stdout.strip()
+
+        git("init", "-qb", "main")
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base", "--allow-empty")
+        sha = git("rev-parse", "HEAD")
+        shutil.copytree(repo, self.run / "clone")
+        saved = self.state / "runs" / self.store.id
+        row = {"run": str(self.run), "base": "main", "class": "write", "repo": str(repo),
+               "answers": {"runs": {"owned_refs": ["refs/heads/runtime-*"]}}}
+        if lifecycle:
+            with self.locked():
+                self.store.init(f"local refs/heads/main {sha}\n".encode(), epoch=10, base="main", base_sha=sha)
+            row["lifecycle"] = 1
+        self.write(self.state / "local-runs.jsonl", A.encode(row))
+        if not lifecycle:
+            self.write(saved / "record.json", A.encode(row))
+            self.write(saved / "source-head", sha.encode())
+        self.write(self.run / "repo.path", str(repo).encode())
+        self.write(self.run / "ability", b"build")
+        private = self.state / "apply" / (self.store.id + ".json")
+        self.write(private, A.encode(dict(run=str(self.run), branch="agent/x", status="done", tip=sha)))
+        for root in ((self.run,) if lifecycle else (saved, self.run)):
+            self.write(root / "applied", ("agent/x " + sha + " now\n").encode())
+            self.write(root / "out/manifest.json", b"{}")
+            for name in ("refs.before", "verified"):
+                self.write(root / name, ("local refs/heads/main " + sha + "\n").encode())
+        return git, row, private
+
+    def test_ownership_queries_distinguish_absence_from_bad_input(self):
+        for extra, status in (({}, 1), ({"answers": []}, 3), ({"answers": {"runs": False}}, 3)):
+            self.write(self.state / "local-runs.jsonl", A.encode(dict(run=str(self.run), repo="fixture", **extra)))
+            result = self.shell("""
+                source <(sed -n '/^owned_declared() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                declare -A ODC=()
+                reg_load
+                reg_record "$1" && owned_declared
+            """, self.run)
+            self.assertEqual(result.returncode, status, (extra, result.stderr))
+        tool = ["python3", "-I", ROOT / "lib/owned_refs.py"]
+        ref = "refs/heads/runtime-one"
+        patterns = ["refs/heads/rel*", "refs/heads/runtime-*"]
+        valid = {"runs": {"owned_refs": patterns}}
+        for answers, declared, status in (
+                ({}, "no", 1), ({"runs": None, "repo": {"long_lived": None}}, "no", 1),
+                ({"runs": {"owned_refs": None}}, "no", 1), ({"runs": {"owned_refs": []}}, "no", 1),
+                (valid, "yes", 0), (dict(valid, repo={"long_lived": ["runtime-one"]}), "yes", 1),
+                ([], "", 3), (None, "", 3), ({"runs": False}, "", 3),
+                ({"runs": {"owned_refs": "bad"}}, "", 3),
+                ({"runs": {"owned_refs": patterns + [1]}}, "", 3),
+                (dict(valid, repo=[]), "", 3), (dict(valid, repo={"long_lived": False}), "", 3),
+                (dict(valid, repo={"long_lived": [None]}), "", 3)):
+            for args, code, output in ((["declared"], 3 if status == 3 else 0, declared),
+                                       (["match", "-", ref], status, patterns[1] if status == 0 else ""),
+                                       (["match", "-", ref, "--explicit"], 3 if status == 3 else 0,
+                                        {0: patterns[1], 1: "no", 3: ""}[status])):
+                with self.subTest(answers=answers, args=args):
+                    result = subprocess.run(tool + args, input=json.dumps(answers), text=True, capture_output=True)
+                    self.assertEqual((result.returncode, result.stdout.strip()), (code, output), result.stderr)
+
+    def test_archive_child_requires_complete_comparison(self):
+        import legacy_runs
+        git, row, private = self.applied_checkout()
+        git("branch", "agent/accepted")
+        git("branch", "unexpected")
+        archive = Path(legacy_runs.archive(str(self.state), str(self.run), json.dumps(row))[0])
+        original = archive.read_bytes(), private.read_bytes()
+        cache = self.state / "verify.cache"
+        cache.mkdir()
+        shim = self.root / "inject"
+        self.write(shim, br"""
+            if [ "$1" = verify ] && [ "${QARGI_VERIFY_REFS_ONLY:-}" = 1 ]; then
+                python3() {
+                    if [ "${3:-}" = match ]; then
+                        case $FAULT in
+                            matcher) return 143 ;;
+                            startup) return 1 ;;
+                            empty) return 0 ;;
+                            closed) command python3 "$@" 0<&-; return ;;
+                            unreadable) command python3 "$@" 0>/dev/null; return ;;
+                            json) command python3 "$@" <<<'{'; return ;;
+                            schema) command python3 "$@" <<<'{"runs":{"owned_refs":false}}'; return ;;
+                        esac
+                    elif [ "$FAULT" = declaration ] && [ "${3:-}" = declared ]; then
+                        command python3 "$@" <<<'{"runs":[]}'; return
+                    fi
+                    command python3 "$@"
+                }
+                echo() {
+                    if [ "$FAULT" = write ] && [[ $* == "branch created,"* ]]; then return 1; fi
+                    builtin echo "$@"
+                }
+                cat() {
+                    if [ "$FAULT" = read ] && [[ ${1:-} == */refs.diff ]]; then return 1; fi
+                    command cat "$@"
+                }
+                sed() {
+                    if [ "$FAULT" = accepted ] && [[ ${2:-} == */refs.accepted ]]; then return 1; fi
+                    command sed "$@"
+                }
+            fi
+        """)
+        for fault in ("matcher", "startup", "empty", "closed", "unreadable", "json", "schema",
+                      "declaration", "write", "read", "accepted", "none"):
+            env = dict(os.environ, QARGI_ARCHIVE_RUN=str(self.run), QARGI_SNAP_CACHE=str(cache),
+                       BASH_ENV=str(shim), FAULT=fault)
+            result = subprocess.run([ROOT / "lib/local.sh", "clean", self.run, "--discard"],
+                                    env=env, capture_output=True, text=True, timeout=30)
+            if fault == "none":
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("refs/heads/unexpected", result.stdout)
+                self.assertFalse(self.run.exists())
+            else:
+                self.assertNotEqual(result.returncode, 0, (fault, result.stdout, result.stderr))
+                if fault in ("closed", "unreadable", "json", "schema", "declaration"):
+                    self.assertIn("cannot read ownership answers", result.stderr, fault)
+                if fault in ("matcher", "startup", "empty", "closed", "unreadable", "json", "schema", "declaration"):
+                    self.assertIn("clean-refs-unknown", result.stderr, fault)
+                self.assertTrue((self.run / "clone").is_dir())
+                self.assertEqual((archive.read_bytes(), private.read_bytes()), original)
+                self.assertEqual(json.loads((self.state / "local-runs.jsonl").read_bytes()), row)
+
+    def test_archived_observation_never_starts_diagnostic_replacement(self):
+        import legacy_runs
+        names = ("refs.after", "refs.accepted", "refs.diff")
+        for name in names:
+            self.write(self.root / "check" / name, b"new")
+        for blocked in (*names, None):
+            with self.subTest(blocked=blocked):
+                for name in names:
+                    path = self.run / name
+                    if path.is_dir():
+                        path.rmdir()
+                    path.unlink(missing_ok=True)
+                    if name == blocked:
+                        path.mkdir()
+                    else:
+                        self.write(path, b"archived")
+                args = str(self.state), str(self.run), "{}"
+                archive = Path(legacy_runs.archive(*args)[0])
+                before = archive.stat().st_ino, archive.read_bytes()
+                result = self.shell("""
+                    source <(sed -n '/^publish_diagnostics() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                    RUN=$1 SRC=$1 CHECK_DIR=$2 RCLASS=write QARGI_VERIFY_REFS_ONLY=1
+                    mv() { exit 99; }
+                    publish_diagnostics
+                """, self.run, self.root / "check")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(legacy_runs.archive(*args)[0], str(archive))
+                self.assertEqual((archive.stat().st_ino, archive.read_bytes()), before)
+                archive.unlink()
+
+
 class PublicationRecovery(_ReportCase):
     def test_legacy_pin_write_failure_rolls_back_the_save(self):
         self.package_report(1)

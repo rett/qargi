@@ -148,11 +148,15 @@ A legacy run that `clean --applied` keeps because the comparison of the refs fai
 
 `clean --applied --legacy --scratch DIR` is the planned, bulk form for the legacy runs whose work is applied and merged: a plan and a token (which covers each run's path, size and a fingerprint of its tree, so a run whose files changed since the plan is another token and the apply refuses the old one), then, for each run, an archive of `out/`, the run's records and bundle, the lead's saved copy and its registry line at `<state>/runs-archive/NAME.tar.gz`, read back in full and checked against the files (its size, and every entry's name, kind and size) before removal. The archive excludes the clone. Bulk approval leaves a run with a dirty or uninspectable clone in place even after archiving. An archive that is there already is reused when it matches and never replaced when it does not. A run with a live runner or member (`dispatch.json`, or a process whose environment names the run as a member's), a run that is not applied and merged, and a run with a lifecycle marker are not in the plan.
 
-Cleanup inspects the worktree and commit history before refreshing ref diagnostics. If either inspection stops removal, the archived diagnostics still match the surviving run. After preserving the work and resolving the cause, plan again to get a token for the current files. The retry checks and reuses the existing archive.
-
 For legacy runs cleanup checks origin tips against the lead's saved verification snapshot. Repeat verification can advance the base branch in that snapshot. For an applied series, cleanup uses the original base from the completed private apply only after checking the live and saved apply markers, the saved starting ref, the patch count and digest, and the original linear series in the clone. The applied tip may have been rewritten. Extra commits at HEAD or on another local branch still keep the run.
 
 Bulk approval cannot authorize dropping commits outside the collected history or a clone whose history cannot be checked. Only an individual `clean RUN --discard` authorizes dropping that clone.
+
+Cleanup inspects the worktree and commit history before comparing refs. Once the archive exists, the refs-only check still compares and reports the current snapshots. It keeps its diagnostics private so an interruption cannot replace part of the archived evidence. After preserving the work and resolving the cause, plan again to get a token for the current files. The retry checks and reuses the existing archive.
+
+Archive cleanup also requires successful input to the comparison loops, completed ownership and symbolic-ref queries, and successful writing and reading of the comparison diagnostics. A heading alone cannot establish drift.
+
+An unreadable or malformed ownership snapshot stops comparison and preserves the run and archive. Missing settings and the null placeholders written by prepare still mean no declaration. An unsafe glob is ignored individually, so other valid patterns still apply.
 
 A marked run whose state or ownership is missing, corrupt or unsupported fails closed and is never treated as legacy. An unmarked row with private lifecycle remnants also refuses: attempt state, cleanup intents, lifecycle or saved-copy cleanup tombstones, saved attempt markers, or saved records containing a lifecycle marker. These remnants remain evidence, not permission to adopt a run. The stable lifecycle lock alone is not evidence of preparation, since legacy inspections acquire it too.
 # Diagnostic inspection and acceptance

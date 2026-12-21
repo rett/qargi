@@ -184,6 +184,16 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok2" --appro
 tok=$tok4
 # an archive that is there already and is not this run's is never replaced: that run is kept, the other goes
 mkdir -p "$S/runs-archive"; chmod 700 "$S/runs-archive"; echo garbage > "$S/runs-archive/$(basename "$LM2").tar.gz"
+# Stop the refs-only child before a verdict. The retry below must still
+# see the same files, reuse the archive and handle the real difference.
+printf '%s\n' 'if [ "${QARGI_VERIFY_REFS_ONLY:-}" = 1 ] && [ "${1:-}" = verify ]; then exit 143; fi' > "$T/interrupt.sh"
+archive=$S/runs-archive/${LM1##*/}.tar.gz
+out=$(BASH_ENV="$T/interrupt.sh" $DA local clean --applied --legacy --scratch "$SCR" --plan "$tok" --approved "the owner said archive and remove them" 2>"$T/archive.err"); rcs=$?
+{ ! grep -q 'qargi-refusal/1 ' <<<"$out" && grep -q '^qargi-refusal/1 {"code":"archive-refs-incomplete","exit":1,' "$T/archive.err"; } \
+  && ok "legacy cleanup keeps the refusal record on stderr" || no "archive refusal: $out $(cat "$T/archive.err")"
+{ [ "$rcs" = 1 ] && grep -q 'ref observation did not complete (exit 143)' <<<"$out" && [ -d "$LM1/clone" ] && [ -f "$archive" ] \
+  && [ -d "$S/runs/${LM1##*/}" ] && jq -e --arg r "$LM1" 'select(.run == $r and (.cleaned | not))' "$S/local-runs.jsonl" >/dev/null; } \
+  && ok "interrupted observation preserves the archived run, registry and saved product" || no "interruption: $out"
 out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok" --approved "the owner said archive and remove them" 2>&1); rcs=$?
 { [ $rcs = 1 ] && [ ! -e "$LM1" ] && [ -d "$LM2" ] && grep -q "^kept $LM2: not archived, so not removed: qargi: an archive .* is there already and .*it is kept" <<<"$out" && grep -q '^removed 1 legacy run(s), kept 1$' <<<"$out"; } \
   && ok "an archive of the same name that does not match is never replaced: that run is kept, with its reason, and the other one is archived and removed (exit 1)" || no "apply (rc=$rcs): $out"

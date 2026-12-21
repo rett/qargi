@@ -123,20 +123,32 @@ drop_tool_refs() { awk '{ r = ($1 == "local") ? $2 : $3 } r !~ /^refs\/(qargi|ch
 
 # A snapshot is sorted by the bytes of its lines (LC_ALL=C), whatever the lead's locale: the order of a snapshot never depends on the shell that wrote it, so the
 # snapshots of prepare, verify and apply, and the lifecycle's copies of them, are written and compared in one order.
+# Only a complete answer enters the pipeline. Preserve the historical
+# unavailable-remote observation for an unreachable origin or timeout.
+snapshot_remote() {
+  local out rc
+  if out=$(timeout 60 git 7>&- "$@" 2>/dev/null </dev/null); then
+    (set -o pipefail; printf '%s\n' "$out" | sed 's/^/remote /' | drop_tool_refs | LC_ALL=C sort)
+  else
+    rc=$?
+    [ -z "$out" ] && { [ "$rc" = 128 ] || [ "$rc" = 124 ]; } || return 3
+    echo "remote unavailable"
+  fi
+}
+
 snapshot_url_raw() { # url credential-file(optional) -> sorted refs of the remote
-  ( [ -z "${2:-}" ] || git_auth_env "$2"
+  ( [ -z "${2:-}" ] || git_auth_env "$2" || exit 3
     u=$1; [ -z "${2:-}" ] || u=${1/https:\/\//https://x-access-token@}
-    out=$(timeout 60 git 7>&- ls-remote --heads --tags "$u" 2>/dev/null </dev/null) && printf '%s\n' "$out" | sed 's/^/remote /' | drop_tool_refs | LC_ALL=C sort || echo "remote unavailable" )
+    snapshot_remote ls-remote --heads --tags "$u" )
 }
 
 snapshot_raw() { # repo -> sorted refs of the repository and of its remote
-  git -C "$1" for-each-ref --format='local %(refname) %(objectname)' | drop_tool_refs | LC_ALL=C sort
+  (set -o pipefail
+   git -C "$1" for-each-ref --format='local %(refname) %(objectname)' | drop_tool_refs | LC_ALL=C sort) || return 3
   if git -C "$1" remote get-url origin >/dev/null 2>&1; then
-    if out=$(timeout 60 git 7>&- -C "$1" ls-remote --heads --tags origin 2>/dev/null </dev/null); then
-      printf '%s\n' "$out" | sed 's/^/remote /' | drop_tool_refs | LC_ALL=C sort
-    else
-      echo "remote unavailable"
-    fi
+    snapshot_remote -C "$1" ls-remote --heads --tags origin
+  else
+    [ "$?" = 2 ] || return 3  # no such remote
   fi
 }
 
@@ -149,10 +161,11 @@ snap_cached() {
   shift 2
   case ${QARGI_SNAP_CACHE:-} in "$DA_STATE"/verify.*) [ -d "$QARGI_SNAP_CACHE" ] && [ ! -L "$QARGI_SNAP_CACHE" ] && [ -O "$QARGI_SNAP_CACHE" ] && c=$QARGI_SNAP_CACHE;; esac
   if [ -n "$c" ]; then
-    k=$(printf '%s %s' "$kind" "$key" | sha256sum); c=$c/snap.${k:0:40}
-    if [ -f "$c" ] && [ ! -L "$c" ]; then cat -- "$c"; return 0; fi
-    if "$@" > "$c.tmp.$$" && mv -f -- "$c.tmp.$$" "$c"; then cat -- "$c"; return 0; fi
+    k=$(set -o pipefail; printf '%s %s' "$kind" "$key" | sha256sum) || return 3; c=$c/snap.${k:0:40}
+    if [ -f "$c" ] && [ ! -L "$c" ]; then cat -- "$c"; return; fi
+    if "$@" > "$c.tmp.$$" && mv -f -- "$c.tmp.$$" "$c"; then cat -- "$c"; return; fi
     rm -f -- "$c.tmp.$$"
+    return 3
   fi
   "$@"
 }
@@ -284,13 +297,13 @@ journal_warn_bad() {
   echo "qargi: warning: $n line$([ "$n" = 1 ] || echo s) of the ref journal $1 $([ "$n" = 1 ] && echo is || echo are) not JSON (a write that was cut off, or an edit by hand) and $([ "$n" = 1 ] && echo is || echo are) skipped: a change that line explained is not found, and qargi local verify may refuse a run for it" >&2
 }
 
-# Resolve once per repository, including a failed lookup (empty key). A bulk comparison can see many runs of one repository.
+# Cache only successful lookups. A bulk comparison can see many runs of one repository.
 declare -gA JOURNAL_KEYS=()
 journal_repo() {
   CREPO=$1 CREPO_KEY='' CURLK=''
   [ -n "$CREPO" ] || return 0
   if [ -z "${JOURNAL_KEYS[$CREPO]+x}" ]; then
-    JOURNAL_KEYS[$CREPO]=$(git_common "$CREPO") || JOURNAL_KEYS[$CREPO]=''
+    JOURNAL_KEYS[$CREPO]=$(git_common "$CREPO") || { unset 'JOURNAL_KEYS[$CREPO]'; return 3; }
   fi
   CREPO_KEY=${JOURNAL_KEYS[$CREPO]}
 }
@@ -333,7 +346,8 @@ journal_steps() {
            g: (if .why == $g and (((.verb // "") | tostring | startswith("ref:")) | not) then 1 else 0 end)})
     | reduce .[] as $v ([]; (map(.l) | index($v.l)) as $k | if $k == null then . + [$v] else .[$k].g += $v.g end)
     | map(.l + (if .g > 0 then " (\(.g) commit" + (if .g == 1 then "" else "s" end) + " made with git, taken by the verb)" else "" end))
-    | join(", ")' "$f" 2>/dev/null) && [ -n "$out" ] || return 1
+    | join(", ")' "$f" 2>/dev/null) || { [ "$?" = 4 ] && return 1; return 3; }
+  [ -n "$out" ] || return 1
   printf '%s\n' "$out" | LC_ALL=C tr -d '\000-\011\013-\037\177'   # the reason is the lead's text: no control or escape byte reaches the terminal
 }
 
@@ -1101,7 +1115,7 @@ scratch_of() {
 parking_fill() { # sets PKC[the answers] (a function of the answers alone: asked once for each distinct set of them in a process; a bulk verb compares hundreds of runs); call it, not a $( ), to keep the answer
   local p k=x${RUN_ANS:-}
   [ -z "${PKC[$k]+x}" ] || return 0
-  p=$(run_answers | jq -r '((.repo | objects | .parking_branch) // "") | strings' 2>/dev/null) || p=''
+  p=$(set -o pipefail; run_answers | jq -r '((.repo | objects | .parking_branch) // "") | strings' 2>/dev/null) || return 3
   PKC[$k]=${p:-scratch}
 }
 parking_of() { parking_fill; echo "${PKC[x${RUN_ANS:-}]}"; }
@@ -1116,10 +1130,11 @@ plain_main_fill() { # sets PMC[the answers], as parking_fill does for the parkin
 }
 plain_main() { plain_main_fill; [ -z "${PMC[x${RUN_ANS:-}]}" ] || printf '%s\n' "${PMC[x${RUN_ANS:-}]}"; return 0; }
 plain_main_of_answers() {
-  local m
-  m=$(run_answers | jq -r '[.methodology // "gitflow", ((.repo | objects | .long_lived // [])[0] // "")] | join(" ")' 2>/dev/null) || return 0
+  local m flow
+  m=$(set -o pipefail; run_answers | jq -r '[.methodology // "gitflow", ((.repo | objects | .long_lived // [])[0] // "")] | join(" ")' 2>/dev/null) || return 3
   [ "${m%% *}" != gitflow ] && [ "${m#* }" != "$m" ] || return 0
-  [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import methodology as M; print(M.flow(sys.argv[2]))' "$(dirname "$0")" "${m%% *}" 2>/dev/null)" = plain ] && printf '%s\n' "${m#* }"
+  flow=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import methodology as M; print(M.flow(sys.argv[2]))' "$(dirname "$0")" "${m%% *}" 2>/dev/null) || return 3
+  [ "$flow" != plain ] || printf '%s\n' "${m#* }" || return 3
   return 0
 }
 
@@ -1130,13 +1145,16 @@ plain_main_of_answers() {
 bridge_ref() {
   local repo=$1 ref=$2 old=$3 new=$4 s main='' held=0 k p l
   s=${ref#refs/heads/worktree-bridge-}
-  while IFS=$'\t' read -r k p l; do
-    case $k in M) main=$(readlink -f -- "$p");; H) held=1; [ -n "$new" ] || return 1
-      [ -n "$main" ] && [ "$(readlink -f -- "$p")" = "$main/.claude/worktrees/bridge-$s" ] && [ "$l" = locked ] && held=2;; esac
-  done < <(git -C "$repo" worktree list --porcelain 2>/dev/null | awk -v ref="$ref" -v tail="/worktrees/bridge-$s" '
+  local worktrees
+  worktrees=$(set -o pipefail; git -C "$repo" worktree list --porcelain 2>/dev/null | awk -v ref="$ref" -v tail="/worktrees/bridge-$s" '
     function chk() { if (n++ == 0) printf "M\t%s\t\n", p; else if (br == ref || (length(p) > length(tail) && substr(p, length(p) - length(tail) + 1) == tail)) printf "H\t%s\t%s\n", p, (lk ? "locked" : "-")
       p = ""; br = ""; lk = 0; open = 0 }
-    /^worktree / { if (open) chk(); p = substr($0, 10); open = 1; next } /^branch / { br = $2 } /^locked/ { lk = 1 } /^$/ { if (open) chk() } END { if (open) chk() }')
+    /^worktree / { if (open) chk(); p = substr($0, 10); open = 1; next } /^branch / { br = $2 } /^locked/ { lk = 1 } /^$/ { if (open) chk() } END { if (open) chk() }') || return 3
+  while IFS=$'\t' read -r k p l; do
+    case $k in M) main=$(readlink -f -- "$p") || return 3;; H) held=1; [ -n "$new" ] || return 1
+      [ -n "$main" ] && p=$(readlink -f -- "$p") || return 3
+      if [ "$p" = "$main/.claude/worktrees/bridge-$s" ] && [ "$l" = locked ]; then held=2; fi;; esac
+  done <<<"$worktrees" || return 3
   [ -n "$new" ] || return 0                       # gone: no worktree of that name is left
   [ "$held" = 2 ] || return 1
   [ -z "$old" ] || git -C "$repo" merge-base --is-ancestor "$old" "$new" 2>/dev/null
@@ -1148,22 +1166,27 @@ bridge_ref() {
 # pattern may be and whether a ref matches (hardened: a literal prefix of 3 characters, never develop, master, a long-lived branch, the git-flow branches,
 # a tag or a bridge branch).
 owned_declared() {
-  local k=x${RUN_ANS:-}   # a function of the answers alone: asked once for each distinct set of them in a process
+  local declared k=x${RUN_ANS:-}   # asked once for each distinct set of answers in a process
   if [ -z "${ODC[$k]+x}" ]; then
-    if run_answers | jq -e '((.runs | objects | .owned_refs) // []) | type == "array" and length > 0' >/dev/null 2>&1; then ODC[$k]=0; else ODC[$k]=1; fi
+    if [ -z "${RUN_ANS:-}" ]; then ODC[$k]=1
+    else
+      declared=$(python3 -I "$QARGI_TOOL/lib/owned_refs.py" declared <<<"$RUN_ANS") || return 3
+      case $declared in yes) ODC[$k]=0;; no) ODC[$k]=1;; *) return 3;; esac
+    fi
   fi
   return "${ODC[$k]}"
 }
 owned_bases() {
-  local d b
+  local d b closed cleaned
   for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do
-    [ -z "$(reg_get "$d" cleaned)" ] && [ -z "$(reg_get "$d" closed)" ] || continue
-    b=$(reg_get "$d" base); [ -z "$b" ] || printf '%s\n%s\n' --base "$b"
+    cleaned=$(reg_get "$d" cleaned) && closed=$(reg_get "$d" closed) || return 3
+    [ -z "$cleaned$closed" ] || continue
+    b=$(reg_get "$d" base) || return 3; [ -z "$b" ] || printf '%s\n%s\n' --base "$b" || return 3
   done
   return 0
 }
 
-# compare REPO REF AFTER [strict] [ACCEPTED] -> prints each offending change, returns 1 if there is one; each change it accepts is named in
+# compare REPO REF AFTER [strict] [ACCEPTED] -> prints each offending change, returns 2 for differences, 3 on observation failure; each change it accepts is named in
 # the file ACCEPTED, one line each. Refs under refs/qargi/ and refs/check-record/ are not compared (see drop_tool_refs). A change is accepted, in either phase, when
 #   - the lead's ref journal explains it (journal_steps): a branch or a tag of the repository, or a branch or tag of its origin, moved,
 #     created or deleted by qargi's own verbs (feature finish and park, release and hotfix finish, branch prune, review apply, the
@@ -1189,70 +1212,85 @@ compare() {
   local zero=0000000000000000000000000000000000000000 why=" (not in the lead's ref journal)"
   local -A O=() N=() ACC=()
   local ownf='' pat='' obase=() oans='' plainm=''   # oans: the answers of the run (run_answers), read once; plainm: the one long-lived branch of a plain project
-  while read -r a b c; do case $a in local) O["local $b"]=$c;; remote) if [ "$b" = unavailable ] && [ -z "$c" ]; then uo=1; else O["remote $c"]=$b; fi;; esac; done < <(drop_tool_refs < "$ref")
-  while read -r a b c; do case $a in local) N["local $b"]=$c;; remote) if [ "$b" = unavailable ] && [ -z "$c" ]; then un=1; else N["remote $c"]=$b; fi;; esac; done < <(drop_tool_refs < "$aft")
+  local before after keys bases
+  before=$(drop_tool_refs < "$ref") && after=$(drop_tool_refs < "$aft") || return 3
+  while read -r a b c; do case $a in local) O["local $b"]=$c;; remote) if [ "$b" = unavailable ] && [ -z "$c" ]; then uo=1; else O["remote $c"]=$b; fi;; esac; done <<<"$before" || return 3
+  while read -r a b c; do case $a in local) N["local $b"]=$c;; remote) if [ "$b" = unavailable ] && [ -z "$c" ]; then un=1; else N["remote $c"]=$b; fi;; esac; done <<<"$after" || return 3
   if [ "$uo" != "$un" ]; then
-    echo "origin could not be asked $([ -n "$un" ] && echo "now" || echo "when the snapshot was taken"): its refs cannot be compared"; bad=1
+    echo "origin could not be asked $([ -n "$un" ] && echo "now" || echo "when the snapshot was taken"): its refs cannot be compared" || return 3; bad=1
   fi
   if [ -n "$repo" ] && [ -z "$un" ]; then   # does the repository have an origin: asked once for each repository in a process (a bulk verb compares hundreds of runs of one)
-    if [ -z "${ORC[$repo]+x}" ]; then if git -C "$repo" remote get-url origin >/dev/null 2>&1; then ORC[$repo]=1; else ORC[$repo]=''; fi; fi
+    if [ -z "${ORC[$repo]+x}" ]; then if git -C "$repo" remote get-url origin >/dev/null 2>&1; then ORC[$repo]=1; else [ "$?" = 2 ] || return 3; ORC[$repo]=''; fi; fi
     hasr=${ORC[$repo]}
   fi
   dev=${N["local refs/heads/develop"]:-}
   journal_warn_bad "$DA_STATE/ref-journal.jsonl"   # once: journal_steps, called for each change, skips such a line without a word
-  if owned_declared; then ownf=1; oans=$(run_answers); mapfile -t obase < <(owned_bases); fi
-  plain_main_fill; plainm=${PMC[x${RUN_ANS:-}]}
+  if owned_declared; then
+    ownf=1; oans=$(run_answers) && bases=$(owned_bases) || return 3
+    [ -z "$bases" ] || mapfile -t obase <<<"$bases" || return 3
+  else [ "$?" = 1 ] || return 3; fi
+  plain_main_fill || return 3; plainm=${PMC[x${RUN_ANS:-}]}
   allowed() { case $1 in refs/heads/develop|refs/heads/master|refs/heads/agent/*|refs/heads/feature/*|refs/heads/release/*|refs/heads/hotfix/*) return 0;; esac; [ -z "$plainm" ] || [ "$1" != "refs/heads/$plainm" ] || return 0; return 1; }
   shortref() { case $1 in refs/heads/*) echo "${1#refs/heads/}";; refs/tags/*) echo "tag ${1#refs/tags/}";; *) echo "$1";; esac; }
+  keys=$(set -o pipefail; printf '%s\n' "${!O[@]}" "${!N[@]}" | LC_ALL=C sort -u) || return 3
   while read -r k; do
     [ -n "$k" ] || continue
     kind=${k%% *}; name=${k#* }; old=${O[$k]:-}; new=${N[$k]:-}
     [ "$old" != "$new" ] || continue
-    short=$(shortref "$name"); [ "$kind" = local ] || short="$short on origin"
+    short=$(shortref "$name") || return 3; [ "$kind" = local ] || short="$short on origin"
     if [ -z "$old" ]; then a=created; elif [ -z "$new" ]; then a=deleted; else a=moved; fi
     # the lead's ref journal: qargi's own verbs
     case $name in
       *'^{}') if [ "$kind" = remote ] && [ -n "${ACC["remote ${name%'^{}'}"]:-}" ]; then ACC[$k]=1; continue; fi;;
       refs/heads/?*|refs/tags/?*)
-        if steps=$(journal_steps "$kind" "$name" "${old:-$zero}" "${new:-$zero}"); then ACC[$k]=1; echo "$short $a by $steps" >> "$acc"; continue; fi;;
+        if steps=$(journal_steps "$kind" "$name" "${old:-$zero}" "${new:-$zero}"); then ACC[$k]=1; echo "$short $a by $steps" >> "$acc" || return 3; continue; else [ "$?" = 1 ] || return 3; fi;;
     esac
-    if [ "$kind" = local ] && [[ $name == refs/heads/worktree-bridge-?* ]] && bridge_ref "$repo" "$name" "$old" "$new"; then
-      ACC[$k]=1; echo "$short $a (the harness's bridge branch of a worktree bridge-NAME)" >> "$acc"; continue
+    if [ "$kind" = local ] && [[ $name == refs/heads/worktree-bridge-?* ]]; then
+      if bridge_ref "$repo" "$name" "$old" "$new"; then
+        ACC[$k]=1; echo "$short $a (the harness's bridge branch of a worktree bridge-NAME)" >> "$acc" || return 3; continue
+      else [ "$?" = 1 ] || return 3; fi
     fi
-    if [ "$kind" = local ] && [ -n "$ownf" ] && pat=$(python3 -I "$(dirname "$0")/owned_refs.py" match - "$name" ${obase[@]+"${obase[@]}"} <<<"$oans"); then
-      ACC[$k]=1; echo "$short $a; accepted: $pat (owned by the runtime, per runs.owned_refs)" >> "$acc"; continue
+    if [ "$kind" = local ] && [ -n "$ownf" ]; then
+      # Python itself can exit 1 before the matcher starts. Require a
+      # completed answer even for a non-match.
+      pat=$(python3 -I "$QARGI_TOOL/lib/owned_refs.py" match - "$name" --explicit ${obase[@]+"${obase[@]}"} <<<"$oans") || return 3
+      case $pat in
+        no) ;;
+        refs/*) ACC[$k]=1; echo "$short $a; accepted: $pat (owned by the runtime, per runs.owned_refs)" >> "$acc" || return 3; continue ;;
+        *) return 3 ;;
+      esac
     fi
     if [ "$kind" = local ]; then
       # a remote-tracking ref of origin that says what origin has now, and a tag fetched from origin
       case $name in
         refs/remotes/origin/HEAD)
-          tgt=$(git -C "$repo" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) || tgt=''
+          tgt=$(git -C "$repo" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) || { [ "$?" = 1 ] || return 3; tgt=''; }
           if [ -n "$hasr" ] && [ -n "$tgt" ] && [ "$new" = "${N["local $tgt"]:-}" ]; then ACC[$k]=1; continue; fi;;
         refs/remotes/origin/?*)
-          if [ -n "$hasr" ] && [ "$new" = "${N["remote refs/heads/${name#refs/remotes/origin/}"]:-}" ]; then ACC[$k]=1; echo "origin/${name#refs/remotes/origin/} $a to what origin has (a fetch or a push)" >> "$acc"; continue; fi;;
+          if [ -n "$hasr" ] && [ "$new" = "${N["remote refs/heads/${name#refs/remotes/origin/}"]:-}" ]; then ACC[$k]=1; echo "origin/${name#refs/remotes/origin/} $a to what origin has (a fetch or a push)" >> "$acc" || return 3; continue; fi;;
         refs/tags/?*)
-          if [ -n "$hasr" ] && [ -n "$new" ] && [ "$new" = "${N["remote $name"]:-}" ]; then ACC[$k]=1; echo "$short $a as origin has it (fetched)" >> "$acc"; continue; fi;;
+          if [ -n "$hasr" ] && [ -n "$new" ] && [ "$new" = "${N["remote $name"]:-}" ]; then ACC[$k]=1; echo "$short $a as origin has it (fetched)" >> "$acc" || return 3; continue; fi;;
       esac
       # the parking branch fast-forwarded to develop's tip
       if [ -n "$old" ] && [ -n "$new" ] && [ "$new" = "$dev" ] && [[ $name == refs/heads/?* ]]; then
-        [ -n "$park" ] || { parking_fill; park=${PKC[x${RUN_ANS:-}]}; }
+        [ -n "$park" ] || { parking_fill || return 3; park=${PKC[x${RUN_ANS:-}]}; }
         if [ "$name" = "refs/heads/$park" ] && git -C "$repo" merge-base --is-ancestor "$old" "$new" 2>/dev/null; then
-          ACC[$k]=1; echo "$short (the parking branch) fast-forwarded to develop" >> "$acc"; continue
-        fi
+          ACC[$k]=1; echo "$short (the parking branch) fast-forwarded to develop" >> "$acc" || return 3; continue
+        else [ "$?" = 1 ] || return 3; fi
       fi
       # after a passing verify: the lead's fast-forwards and new branches
       if [ -z "$strict" ] && [[ $name == refs/heads/?* ]]; then
         if [ -n "$old" ] && [ -n "$new" ] && allowed "$name"; then
-          if git -C "$repo" merge-base --is-ancestor "$old" "$new" 2>/dev/null; then ACC[$k]=1; echo "$short fast-forwarded (a lead-side move after the run's passing verify)" >> "$acc"; continue; fi
-          echo "branch rewritten (not a fast-forward): $name $old -> $new$why"; bad=1; continue
+          if git -C "$repo" merge-base --is-ancestor "$old" "$new" 2>/dev/null; then ACC[$k]=1; echo "$short fast-forwarded (a lead-side move after the run's passing verify)" >> "$acc" || return 3; continue; else [ "$?" = 1 ] || return 3; fi
+          echo "branch rewritten (not a fast-forward): $name $old -> $new$why" || return 3; bad=1; continue
         fi
         if [ -z "$old" ] && allowed "$name"; then
           # a long-lived branch (develop, master, the plain project's one branch) is fast-forwarded, never created
-          case $name in refs/heads/develop|refs/heads/master) ;; *) if [ -z "$plainm" ] || [ "$name" != "refs/heads/$plainm" ]; then ACC[$k]=1; echo "$short created (a lead-side branch after the run's passing verify)" >> "$acc"; continue; fi;; esac
+          case $name in refs/heads/develop|refs/heads/master) ;; *) if [ -z "$plainm" ] || [ "$name" != "refs/heads/$plainm" ]; then ACC[$k]=1; echo "$short created (a lead-side branch after the run's passing verify)" >> "$acc" || return 3; continue; fi;; esac
         fi
         if [ -z "$new" ]; then echo "branch deleted: $name (was $old)$why"
         elif [ -z "$old" ]; then echo "branch created, not an allowed branch: $name $new$why"
-        else echo "branch moved, not an allowed branch: $name $old -> $new$why"; fi
+        else echo "branch moved, not an allowed branch: $name $old -> $new$why"; fi || return 3
         bad=1; continue
       fi
     fi
@@ -1265,14 +1303,14 @@ compare() {
       local:refs/remotes/*) echo "remote-tracking ref $a: $name ${old:-(none)} -> ${new:-(none)} (it does not say what origin has)";;
       local:*) echo "ref $a: $name ${old:-(none)} -> ${new:-(none)}";;
       remote:*) echo "ref of origin $a: $name ${old:-(none)} -> ${new:-(none)}$why";;
-    esac
+    esac || return 3
     bad=1
-  done < <({ printf '%s\n' "${!O[@]}"; printf '%s\n' "${!N[@]}"; } | LC_ALL=C sort -u)
-  return $bad
+  done <<<"$keys" || return 3
+  [ "$bad" = 0 ] || return 2
 }
 
 # check RUN [DIR] -> compare in CHECK_DIR, never grant verification or touch OUT.
-# 2 means changed refs, 3 means missing authority. DIR is only a legacy baseline.
+# 2 means changed refs, 3 means missing authority or incomplete input. DIR is only a legacy baseline.
 check_run() {
   local run=$1 dir=${2:-$1} ref strict=1 gate cls
   if [ "$dir" = "$run" ]; then run_record "$run" || return 3
@@ -1282,9 +1320,10 @@ check_run() {
   trap on_exit EXIT
   if [ "$LC_SCHEMA" = true ]; then
     gate=$(lc compare-input "$run") || return 3
-    ref=$(jq -r .baseline <<<"$gate")
-    JSTART=$(jq -r .epoch <<<"$gate")
-    [ "$(jq -r .phase <<<"$gate")" != after-verify ] || strict=''
+    local phase
+    ref=$(jq -er .baseline <<<"$gate") && JSTART=$(jq -er .epoch <<<"$gate") &&
+      phase=$(jq -er .phase <<<"$gate") || return 3
+    [ "$phase" != after-verify ] || strict=''
   else
     ref=$dir/refs.before
     # Publishing a diagnostic can unlink a second name for refs.before.
@@ -1294,23 +1333,38 @@ check_run() {
       ref=$CHECK_DIR/refs.before
       python3 -I "$QARGI_TOOL/lib/report_scan.py" refs "$dir" > "$ref" || return 3
     fi
-    JSTART=$(cat "$dir/started" 2>/dev/null || true); [[ $JSTART =~ ^[0-9]{1,12}$ ]] || JSTART=''
+    JSTART=''
+    [ ! -f "$dir/started" ] || JSTART=$(cat "$dir/started") || return 3
+    [[ $JSTART =~ ^[0-9]{1,12}$ ]] || JSTART=''
     [ ! -f "$dir/verified" ] || { ref=$dir/verified; strict=''; }
   fi
-  CHECK_PHASE=strict; [ -n "$strict" ] || CHECK_PHASE=after-verify
-  journal_repo "$RUN_REPO"
+  CHECK_PHASE=strict; [ -n "$strict" ] || CHECK_PHASE='after-verify'
+  journal_repo "$RUN_REPO" || return 3
   tm_lap registry
   if [ -n "$RUN_URL" ]; then
-    CURLK=$(url_key "$RUN_URL")
-    snapshot_url "$RUN_URL" "$RUN_CRED" > "$CHECK_DIR/refs.after"
+    CURLK=$(url_key "$RUN_URL") || return 3
+    snapshot_url "$RUN_URL" "$RUN_CRED" > "$CHECK_DIR/refs.after" || { echo "qargi: ref snapshot failed" >&2; return 3; }
   else
-    snapshot "$RUN_REPO" > "$CHECK_DIR/refs.after"
+    snapshot "$RUN_REPO" > "$CHECK_DIR/refs.after" || { echo "qargi: ref snapshot failed" >&2; return 3; }
   fi
   tm_lap snapshot
-  : > "$CHECK_DIR/refs.accepted"
-  compare "$RUN_REPO" "$ref" "$CHECK_DIR/refs.after" "$strict" "$CHECK_DIR/refs.accepted" > "$CHECK_DIR/refs.diff" || { tm_lap compare; return 2; }
+  : > "$CHECK_DIR/refs.accepted" || return 3
+  local verdict=0
+  compare "$RUN_REPO" "$ref" "$CHECK_DIR/refs.after" "$strict" "$CHECK_DIR/refs.accepted" > "$CHECK_DIR/refs.diff" || verdict=$?
   tm_lap compare
-  return 0
+  case $verdict in 0|2) return "$verdict";; esac
+  echo "qargi: ref comparison did not complete" >&2
+  return 3
+}
+
+# Archive cleanup may accept status 2 only with the full diagnostic.
+show_ref_drift() {
+  [ -s "$CHECK_DIR/refs.diff" ] && [ -f "$CHECK_DIR/refs.accepted" ] || return 3
+  echo "REFS CHANGED or observation unavailable: ref comparison failed (see details):" || return 3
+  cat "$CHECK_DIR/refs.diff" || return 3
+  if [ -s "$CHECK_DIR/refs.accepted" ]; then
+    echo "accepted as the lead's own moves:" && sed 's/^/  /' "$CHECK_DIR/refs.accepted" || return 3
+  fi
 }
 
 # Replacing a diagnostic can remove the only other name of a report or
@@ -1329,6 +1383,12 @@ publish_diagnostics() {
   fi
   if [ "$cls" = read-only ]; then
     python3 -I "$QARGI_TOOL/lib/reports.py" inspect "$SRC/out" --with-manifest || return 1
+  fi
+  # The archive includes all three files. Once it exists even the first
+  # rename could strand a retry after interruption. Keep the comparison
+  # in CHECK_DIR and report it from there as usual.
+  if [ -n "${QARGI_VERIFY_REFS_ONLY:-}" ] && [ -f "$DA_STATE/runs-archive/${RUN##*/}.tar.gz" ]; then
+    return 0
   fi
   for diagnostic in refs.after refs.accepted refs.diff; do
     cp -- "$CHECK_DIR/$diagnostic" "$CHECK_DIR/mirror" && mv -T -- "$CHECK_DIR/mirror" "$SRC/$diagnostic" \
@@ -1385,12 +1445,11 @@ legacy_refs_verdict() {
   [ -f "$ref" ] || return 1
   st=$(cat "$run/started" 2>/dev/null || true); [[ $st =~ ^[0-9]{1,12}$ ]] || st=''
   JSTART=$st
-  journal_repo "$RUN_REPO"
-  if [ -z "${BSNAP[$RUN_REPO]+x}" ]; then BSNAP[$RUN_REPO]=$(snapshot "$RUN_REPO"); fi   # the refs of the repository, asked once for all its runs
-  printf '%s\n' "${BSNAP[$RUN_REPO]}" > "$BULK_DIR/refs.after"
-  : > "$BULK_DIR/refs.accepted"
-  if compare "$RUN_REPO" "$ref" "$BULK_DIR/refs.after" "$strict" "$BULK_DIR/refs.accepted" > "$BULK_DIR/refs.diff"; then return 1; fi
-  return 0
+  journal_repo "$RUN_REPO" || return 1
+  if [ -z "${BSNAP[$RUN_REPO]+x}" ]; then BSNAP[$RUN_REPO]=$(snapshot "$RUN_REPO") || { unset 'BSNAP[$RUN_REPO]'; return 1; }; fi   # the refs of the repository, asked once for all its runs
+  printf '%s\n' "${BSNAP[$RUN_REPO]}" > "$BULK_DIR/refs.after" || return 1
+  : > "$BULK_DIR/refs.accepted" || return 1
+  if compare "$RUN_REPO" "$ref" "$BULK_DIR/refs.after" "$strict" "$BULK_DIR/refs.accepted" > "$BULK_DIR/refs.diff"; then return 1; else [ "$?" = 2 ]; fi
 }
 
 # legacy_kept_line RUN -> the one line clean --applied says for a legacy run kept for its refs: what is the matter and the one command to run next. The state of its work is the
@@ -1481,7 +1540,8 @@ clean_legacy() {
       if why=$("$0" clean "$d" --discard 2>"$err" </dev/null); then
         echo "archived $d: $apath ($abytes bytes, $afiles entries)"; echo "$why"
       else
-        echo "kept $d: archived to $apath, but not removed: $(grep -v '^qargi: warning' "$err" | sed -n 1p | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"; exit 1
+        grep '^qargi-refusal/1 ' "$err" >&2 || :
+        echo "kept $d: archived to $apath, but not removed: $(grep -Ev '^qargi: warning|^qargi-refusal/1 ' "$err" | sed -n 1p | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"; exit 1
       fi
     ); then echo "$out"; rm_n=$((rm_n + 1))
     else echo "$out"; kept_n=$((kept_n + 1)); fi
@@ -1932,13 +1992,13 @@ case $verb in
     [ "$REQUEST" = null ] || printf '%s\n' "$REQUEST" > "$RUN/request.json"   # inspection mirror, never authority
     date +%s > "$RUN/started"   # the epoch the lead's ref journal is read from by `verify`
     if [ -n "$URL" ]; then
-      snapshot_url "$URL" "$CRED" > "$RUN/refs.before"
+      snapshot_url "$URL" "$CRED" > "$RUN/refs.before" || fail "could not capture preparation refs"
       printf '%s\n' "$URL" > "$RUN/repo.url"; [ -z "$CRED" ] || printf '%s\n' "$CRED" > "$RUN/cred.path"   # a path, never the token
       ( [ -z "$CRED" ] || git_auth_env "$CRED"
         u=$URL; [ -z "$CRED" ] || u=${URL/https:\/\//https://x-access-token@}
         git clone -q --bare "$u" "$RUN/bare.git" </dev/null ) || die "could not clone $URL (is the credential valid?)"
     else
-      snapshot "$REPO" > "$RUN/refs.before"
+      snapshot "$REPO" > "$RUN/refs.before" || fail "could not capture preparation refs"
       echo "$REPO" > "$RUN/repo.path"
       git clone -q --bare --no-hardlinks "$REPO" "$RUN/bare.git" || die "bare copy failed"
     fi
@@ -2193,13 +2253,11 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       fi
     fi
     if [ "$crc" = 3 ]; then
-      exit 3   # check_run refused the run or its baseline before asking any repository
+      exit 3   # missing authority or incomplete observation
     elif [ -n "$EMPTY" ]; then
       if [ "$crc" = 0 ]; then echo "refs: comparison passed for observed snapshots (nothing was recorded)" >&2
       else
-        echo "REFS CHANGED or observation unavailable: ref comparison failed (see details):" >&2
-        cat "$CHECK_DIR/refs.diff" >&2
-        if [ -s "$CHECK_DIR/refs.accepted" ]; then echo "accepted as the lead's own moves:" >&2; sed 's/^/  /' "$CHECK_DIR/refs.accepted" >&2; fi
+        show_ref_drift >&2 || exit 3
       fi
       echo "$EMPTY" >&2
       tm_lap save; [ -n "${QARGI_VERIFY_REFS_ONLY:-}" ] || tm_done verify_timings "$RUN"
@@ -2259,18 +2317,24 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         file_rewrite "$SRC/verified" "$CHECK_DIR" fw_file "$CHECK_DIR/refs.after" || echo "qargi: warning: could not write the mirror $SRC/verified" >&2
       fi   # refs-only observation never verifies or saves output
       tm_lap save; [ -n "${QARGI_VERIFY_REFS_ONLY:-}" ] || tm_done verify_timings "$RUN"
+      [ -f "$CHECK_DIR/refs.accepted" ] || exit 3
       if [ -s "$CHECK_DIR/refs.accepted" ]; then
-        if grep -q 'per runs\.owned_refs)$' "$CHECK_DIR/refs.accepted"; then echo "refs differ from the snapshot only by accepted moves and the refs the project declares the runtime's own (runs.owned_refs); observed snapshots only; scope and unavailable remotes: qargi help local verify:"
-        else echo "refs differ from the snapshot only by accepted moves; observed snapshots only; scope and unavailable remotes: qargi help local verify:"; fi
-        sed 's/^/  /' "$CHECK_DIR/refs.accepted"
-      else echo "refs unchanged: observed snapshots only; scope and unavailable remotes: qargi help local verify"; fi
+        if grep -q 'per runs\.owned_refs)$' "$CHECK_DIR/refs.accepted"; then
+          echo "refs differ from the snapshot only by accepted moves and the refs the project declares the runtime's own (runs.owned_refs); observed snapshots only; scope and unavailable remotes: qargi help local verify:" || exit 3
+        else
+          [ "$?" = 1 ] || exit 3
+          echo "refs differ from the snapshot only by accepted moves; observed snapshots only; scope and unavailable remotes: qargi help local verify:" || exit 3
+        fi
+        sed 's/^/  /' "$CHECK_DIR/refs.accepted" || exit 3
+      else echo "refs unchanged: observed snapshots only; scope and unavailable remotes: qargi help local verify" || exit 3; fi
       [ -z "$MEDOUT" ] || printf '%s\n' "$MEDOUT"
     else
-      echo "REFS CHANGED or observation unavailable: ref comparison failed (see details):" >&2
-      cat "$CHECK_DIR/refs.diff" >&2
-      if [ -s "$CHECK_DIR/refs.accepted" ]; then echo "accepted as the lead's own moves:" >&2; sed 's/^/  /' "$CHECK_DIR/refs.accepted" >&2; fi
-      [ "$CHECK_PHASE" = strict ] && echo "(before the run's first passing verify a ref may differ only as far as the lead's ref journal names it, a remote-tracking ref follows origin, or the parking branch is fast-forwarded to develop)" >&2 \
-        || echo "(after a passing verify the lead's fast-forwards and new branches are accepted too; nothing else that the lead's ref journal does not name)" >&2
+      show_ref_drift >&2 || exit 3
+      if [ "$CHECK_PHASE" = strict ]; then
+        echo "(before the run's first passing verify a ref may differ only as far as the lead's ref journal names it, a remote-tracking ref follows origin, or the parking branch is fast-forwarded to develop)" >&2
+      else
+        echo "(after a passing verify the lead's fast-forwards and new branches are accepted too; nothing else that the lead's ref journal does not name)" >&2
+      fi || exit 3
       tm_lap save; [ -n "${QARGI_VERIFY_REFS_ONLY:-}" ] || tm_done verify_timings "$RUN"
       exit 2
     fi;;
@@ -2650,22 +2714,28 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     fi
     # A failed comparison is evidence: kept unless explicit --discard acknowledges dropping the run.
     vrc=0; vout=$(QARGI_VERIFY_REFS_ONLY=1 "$0" verify "$RUN" 2>&1 </dev/null) || vrc=$?
-    if [ "$vrc" = 3 ]; then   # the registry does not vouch for the run directory: nothing was asked of any repository
-      [ -n "$DISCARD" ] || die "${vout#qargi: }"
-      echo "qargi: warning: the lead's registry does not vouch for $RUN; dropped on purpose:" >&2
+    if [ "$vrc" = 3 ]; then
+      [ -n "$DISCARD" ] && [ -z "${QARGI_SNAP_CACHE:-}" ] || { printf '%s\n' "$vout" >&2; refuse clean-refs-unknown run="$(refusal_text "$RUN")"; }
+      echo "qargi: warning: cannot establish ref authority or complete observation for $RUN; dropped on purpose:" >&2
       sed 's/^/  /' <<<"$vout" >&2
     elif [ "$vrc" = 4 ]; then
       [ -n "$DISCARD" ] && [ -z "${QARGI_SNAP_CACHE:-}" ] || { printf '%s\n' "$vout" >&2; refuse clean-diagnostics-unpublished run="$(refusal_text "$RUN")"; }
       echo "qargi: warning: --discard drops the run on purpose:" >&2
       sed 's/^/  /' <<<"$vout" >&2
     elif [ "$vrc" != 0 ]; then
+      if [ -n "${QARGI_SNAP_CACHE:-}" ] && [ -n "$DISCARD" ]; then
+        [ "$vrc" = 2 ] && grep -q '^REFS CHANGED or observation unavailable: ref comparison failed' <<<"$vout" \
+          || refuse archive-refs-incomplete status="$vrc"
+      fi
       [ -n "$DISCARD" ] || die "the refs of the repository changed or could not be compared: keep $RUN as evidence and tell the user (qargi local verify $RUN)"
-      echo "qargi: warning: the refs of the repository changed or could not be compared; dropped on purpose:" >&2
-      sed 's/^/  /' <<<"$vout" >&2
+      # The archive driver prints the child's stdout on successful removal.
+      [ -z "${QARGI_SNAP_CACHE:-}" ] || printf '%s\n' "$vout" || exit 3
+      echo "qargi: warning: the refs of the repository changed or could not be compared; dropped on purpose:" >&2 || exit 3
+      sed 's/^/  /' <<<"$vout" >&2 || exit 3
     elif [ -n "$DISCARD" ]; then
-      printf '%s\n' "$vout"   # even deliberate recovery reports the actual refs verdict
+      printf '%s\n' "$vout" || exit 3   # even deliberate recovery reports the actual refs verdict
     fi
-    acc=''; [ "$vrc" != 0 ] || acc=$(sed -n -e '/per runs\.owned_refs)$/s/^  //p' -e '/per runs\.owned_refs)$/!s/^  /accepted, the lead'"'"'s own move: /p' <<<"$vout")   # what verify accepted, named again when the run is cleaned
+    acc=''; [ "$vrc" != 0 ] || acc=$(sed -n -e '/per runs\.owned_refs)$/s/^  //p' -e '/per runs\.owned_refs)$/!s/^  /accepted, the lead'"'"'s own move: /p' <<<"$vout") || exit 3
     # finished work is never dropped before it is merged: commits in the clone must be applied (review apply) and the applied tip must
     # be on a branch other than agent/*, in the real repository. --discard is the deliberate way to drop them.
     if [ "$LC_SCHEMA" = true ] && [ -z "$DISCARD" ] && [ "$APPLIED_AUTH" != null ]; then
