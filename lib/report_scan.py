@@ -263,6 +263,22 @@ def legacy(row, root, *, stage=False, pair=None):
     check_product(selected, man, scan, row["base"], sha, os.path.basename(run))
 
 
+def preflight(row, root):
+    """Check both sides of a legacy report replacement before publishing diagnostics."""
+    saved = os.path.join(A.paths.state(), "runs", os.path.basename(row["run"]))
+    if os.path.lexists(saved) or "report_scan_sha256" in row:
+        legacy(row, saved)
+    if root != saved:
+        selected = reports.require_report(os.path.join(root, "out"))
+        path = os.path.join(root, "out", selected[0].removesuffix("report.md") + "manifest.json")
+        man = reports.document(path) if os.path.lexists(path) else {}
+        doc = dispatch(root, packaged(man) or "report_scan_sha256" in row)
+        if doc:
+            legacy_live(row, root, selected, man, doc)
+        else:
+            ordinary(root, None)
+
+
 def check(out, row, selected, man):
     root = os.path.dirname(os.path.abspath(out))
     saved = os.path.dirname(root) == os.path.realpath(os.path.join(A.paths.state(), "runs"))
@@ -308,6 +324,9 @@ if __name__ == "__main__":
             sys.stdout.buffer.write(legacy_refs(root))
         else:
             row = A.decode(sys.stdin.buffer.read(A.MAX_RECORD + 1))
-            print(legacy(row, root, stage=action == "stage") or "")
+            if action == "preflight":
+                preflight(row, root)
+            else:
+                print(legacy(row, root, stage=action == "stage") or "")
     except (A.Refuse, KeyError, ValueError, TypeError, OSError) as e:
         sys.exit("qargi: cannot verify legacy report scan: %s" % e)

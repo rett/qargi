@@ -144,6 +144,18 @@ class Inspection(unittest.TestCase):
         for marker in markers:
             marker.write_text(valid)
         self.assertEqual(counts(), (1, 0))
+        tip = self.git(*args, 'rev-parse', 'HEAD').stdout.decode().strip()
+        self.git(*args, 'reset', '--hard', base)
+        self.assertEqual(counts(), (0, 0))
+        for marker in markers:
+            marker.unlink()
+        for status in ('started', 'built'):
+            private.write_bytes(L.A.encode(dict(applied, status=status)))
+            self.assertIsNone(counts())
+        private.write_bytes(L.A.encode(applied))
+        for marker in markers:
+            marker.write_text(valid)
+        self.git(*args, 'reset', '--hard', tip)
         for marker in markers:
             for invalid in ('\n' + valid, 'bad\n' + valid, valid.replace(' ', '\n', 1),
                             valid.replace(rewritten, base), valid + valid):

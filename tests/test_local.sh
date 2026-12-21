@@ -732,7 +732,9 @@ for bad in "--applied" "--applied --scratch $T/ls $LA" "--applied --discard --sc
 done
 [ -d "$LA" ] && [ -d "$LB" ] && [ -d "$LCC" ] && [ -d "$LD" ] && ok "and the refused calls removed nothing" || no "a refused call removed a run"
 mkdir "$T/ls/qargi.zzzzzz"; touch "$T/ls/qargi.zzzzzz/keep"; ln -s "$LD" "$T/ls/qargi.linkdd"
-out=$(./bin/qargi local clean --applied --scratch "$T/ls" 2>&1); rca=$?
+out=$(./bin/qargi local clean --applied --scratch "$T/ls" 2>"$T/applied.err"); rca=$?
+{ ! grep -q 'qargi-refusal/1 ' <<<"$out" && grep -q '^qargi-refusal/1 {"code":"clean-apply-unmerged","exit":1,' "$T/applied.err"; } \
+  && ok "applied cleanup keeps the refusal record on stderr" || no "applied refusal: $out $(cat "$T/applied.err")"
 [ ! -e "$LA" ] && [ ! -e "$TMA" ] && grep -q "^cleaned $LA" <<<"$out" && ok "clean --applied removes a run whose work is applied and merged, with its temporary directory" || no "applied+merged run: $out"
 [ -d "$LB" ] && [ -d "$TMB" ] && [ $rca = 1 ] && grep -q "kept $LB: .*not merged into any branch" <<<"$out" && ok "an applied run that is not merged is kept, named, with the reason (exit 1)" || no "unmerged run (rc=$rca): $out"
 [ -d "$LCC" ] && grep -q "kept $LCC: its work is not recorded applied" <<<"$out" && ok "a run that was never applied is kept" || no "unapplied run: $out"
@@ -945,7 +947,7 @@ RB1=$(rbrun rb1); ID1=$(basename "$RB1"); SV1=$T/s/runs/$ID1
 # a run without a lifecycle record whose save fails (the directory of the saved copies cannot be written) is not verified: verify fails and marks nothing (no
 # RUN/verified, no saved copy, no verified mark in the registry); it exited 0 with a warning and marked the run verified with no copy to apply from
 unmarked() { jq -c --arg r "$1" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"; }
-RBS=$(RBX='unmarked "$r"; chmod 500 "$T/s/runs"' rbrun rbsave); chmod 700 "$T/s/runs"
+RBS=$(RBX='mv "$T/s/attempts/${r##*/}" "$T/rbs-attempt"; unmarked "$r"; chmod 500 "$T/s/runs"' rbrun rbsave); chmod 700 "$T/s/runs"
 nomark() { [ ! -e "$1/verified" ] && [ ! -e "$T/s/runs/${1##*/}" ] && [ "$(jq -r --arg r "$1" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; }
 chmod 500 "$T/s/runs"; out=$(./bin/qargi local verify "$RBS" 2>&1); rc=$?; chmod 700 "$T/s/runs"
 { [ -n "$RBS" ] && [ $rc = 1 ] && grep -q "could not save a copy of $RBS" <<<"$out" && grep -q 'this verify marked nothing verified' <<<"$out" && ! grep -q '^refs unchanged' <<<"$out" && nomark "$RBS"; } \
@@ -993,6 +995,7 @@ for nox in '' 1; do
     || no "publication failure (nox '$nox'): rc=$rc $out; saved: $(ls -A "$SVS" 2>&1 | tr '\n' ' ')"
 done
 chmod -R u+w "$RBS/out/patches" "$SVS" 2>/dev/null
+mv "$T/rbs-attempt" "$T/s/attempts/${RBS##*/}"
 # its marker back, without the copy the unmarked verify saved (which the lifecycle did not make), to clean it
 rm -rf "$T/s/runs/${RBS##*/}"; jq -c --arg r "$RBS" 'if .run == $r then .lifecycle = 1 else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
 out=$(./bin/qargi local clean "$RBS" --discard 2>&1) || no "(teardown) clean $RBS: $out"
@@ -1323,7 +1326,7 @@ out=$(./bin/qargi local clean --stale 7 --scratch "$T/rb" 2>&1); rcs=$?
   && grep -q "^plan: 3 " <<<"$out" && grep -q "$RB3" "$T/s/local-runs.jsonl"; } && ok "clean --stale plans the vanished runs older than DAYS, and changes nothing" || no "stale gone plan (rc=$rcs): $out"
 out=$(./bin/qargi local clean --stale 7 --scratch "$T/rb" --yes 2>&1); rcs=$?
 { [ $rcs = 1 ] && grep -q "kept $RB3: no current copy; retained lifecycle evidence" <<<"$out" && grep -q "cleaned $RB5 (directory gone) and its saved copy" <<<"$out" \
-  && grep -q "kept $RB4: directory gone, and its saved copy .* never applied" <<<"$out" && grep -q '^cleaned 1 run(s), kept 2' <<<"$out" \
+  && grep -q "kept $RB4: run has no completed authoritative apply record; work was never applied" <<<"$out" && grep -q '^cleaned 1 run(s), kept 2' <<<"$out" \
   && [ -n "$(jq -r --arg r "$RB5" 'select(.run == $r) | .cleaned // empty' "$T/s/local-runs.jsonl")" ] && grep -q "$RB3" "$T/s/local-runs.jsonl" && grep -q "$RB4" "$T/s/local-runs.jsonl"; } \
   && ok "stale cleanup keeps missing-current lifecycle evidence and unapplied work, and cleans only applied merged output" || no "stale gone --yes (rc=$rcs): $out"
 rm -rf "$T/rb"
@@ -1549,10 +1552,18 @@ JT=$(git -C "$JU" rev-parse main); JN=$(git -C "$JU" rev-parse agent/x)
 jq -nc --arg r "$JU/.git" --arg t "$JT" '{epoch: 1, verb: "review:apply", repo: $r, ref: "refs/heads/agent/x", old: ("0" * 40), new: $t}' > "$T/js/ref-journal.jsonl"
 jq -nc --arg r "$JU/.git" --arg t "$JT" --arg n "$JN" '{epoch: 1, verb: "feature:finish", repo: $r, ref: "refs/heads/agent/x", old: $t, new: $n}' >> "$T/js/ref-journal.jsonl"
 jrun() { CODE=$1 DA_STATE=$T/js bash -c '. "$1"; shift; eval "$CODE"' _ "$T/jfns.sh" "${@:2}"; }
-hb=$(jrun 'rewrite_hint "$1" agent/x' "$JB"); hu=$(jrun 'rewrite_hint "$1" agent/x' "$JU")
-{ [ -z "$hb" ] && grep -qF "agent/x is at $JN, not at the tip $JT that review apply journaled" <<<"$hu"; } \
-  && ok "rewrite_hint takes no journal line of a repository named with U+FFFD for one named with the byte ff in its place, and still reads that repository's own" \
-  || no "rewrite_hint of a name that is not UTF-8: [$hb] [$hu]"
+hb=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JB" "$JT"); rhb=$?
+hu=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JU" "$JT"); rhu=$?
+hw=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JU" "$JN"); rhw=$?
+ha=$(jrun 'rewrite_hint "$1" agent/x' "$JU"); rha=$?
+[ "$rhb" = 0 ] && [ -z "$hb" ] \
+  && ok "rewrite_hint ignores the U+FFFD journal line for the byte ff repository" || no "rewrite_hint for byte ff: [$rhb $hb]"
+[ "$rhu" = 0 ] && grep -qF "agent/x is at $JN, not at the tip $JT that review apply journaled" <<<"$hu" \
+  && ok "rewrite_hint reads the U+FFFD repository's own journal line" || no "rewrite_hint for U+FFFD: [$rhu $hu]"
+[ "$rhw" = 0 ] && [ -z "$hw" ] \
+  && ok "rewrite_hint gives no advice for a different private tip" || no "rewrite_hint with the wrong private tip: [$rhw $hw]"
+[ "$rha" = 0 ] && [ -z "$ha" ] \
+  && ok "rewrite_hint gives no advice without a private tip" || no "rewrite_hint without a private tip: [$rha $ha]"
 sb=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "$JB" "$JT" "$JN"); rb=$?
 su=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "$JU" "$JT" "$JN"); ru=$?
 { [ "$rb" = 1 ] && [ -z "$sb" ] && [ "$ru" = 0 ] && [ "$su" = "qargi feature finish" ]; } \

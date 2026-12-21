@@ -428,17 +428,17 @@ class TheShellHelpers(unittest.TestCase):
     def test_bulk_keeps_leading_and_later_records_separate(self):
         script = """
             source <(sed -n '/^bulk_kept() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
-            why=$(refuse clean-report-patches run=/fixture 2>&1)
-            later=$(refuse clean-report-missing out=/fixture/out 2>&1)
+            why=$(refuse clean-commits-uncovered clone=/fixture/clone count=1 2>&1)
+            later=$(refuse clean-apply-unmerged run=/fixture tip=123456789abc 2>&1)
             bulk_kept /fixture "$why
 $later"
         """
         rc, out, err = sh(script)
         self.assertEqual(rc, 0, err)
         self.assertEqual([contract(line)["code"] for line in err.splitlines()],
-                         ["clean-report-patches", "clean-report-missing"])
+                         ["clean-commits-uncovered", "clean-apply-unmerged"])
         self.assertEqual(len(out.splitlines()), 1)
-        self.assertRegex(out, r"^kept /fixture: refused .*never patches.*holds no manifest.*The run is kept")
+        self.assertRegex(out, r"^kept /fixture: refused .*never applied.*confirmed merge")
         self.assertNotIn("qargi-refusal/1 ", out)
 
     def test_commit_preservation_reports_counts_and_keeps_plain_resume_advice(self):

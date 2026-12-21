@@ -1403,6 +1403,21 @@ class Store:
         finally:
             os.close(fd)
 
+    def legacy_snapshot(self, row):
+        """Read-only identity check shared by advice and locked cleanup."""
+        need(row.get("run") == self.run and "lifecycle" not in row, "not the registered legacy run")
+        saved = self.root + "/runs/" + self.id
+        fd = directory(saved)
+        try:
+            original = decode(read_at(fd, "record.json", MAX_RECORD))
+            need(type(original) is dict and original.get("run") == self.run and "lifecycle" not in original, "legacy save belongs to another run")
+            need(all(original.get(key) == row.get(key) for key in ("base", "class", "repo", "url"))
+                 and not original.get("closed"), "conflicting or post-close legacy save")
+            refs = read_at(fd, "verified", MAX_REFS)
+        finally:
+            os.close(fd)
+        return refs
+
     def clean_history(self):
         """Private roots and accepted generation for the clone still owned by clean.
 
@@ -1415,13 +1430,7 @@ class Store:
         saved = self.root + "/runs/" + self.id
         if "lifecycle" not in row:
             self.legacy_check()
-            fd = directory(saved)
-            try:
-                original = decode(read_at(fd, "record.json", MAX_RECORD))
-                need(type(original) is dict and original.get("run") == self.run, "legacy save belongs to another run")
-                refs = read_at(fd, "verified", MAX_REFS)
-            finally:
-                os.close(fd)
+            refs = self.legacy_snapshot(row)
             return row, refs, None, saved
 
         pending = self.clean_pending()

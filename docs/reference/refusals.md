@@ -256,16 +256,22 @@ compares them with that page.
 | [`clean-output-link`](#clean-output-link) | state | 1 | live | Cleanup requires the run's own output directory |
 | [`clean-saved-report`](#clean-saved-report) | state | 1 | live | A saved report survives loss of its run directory |
 | [`clean-merge-repo`](#clean-merge-repo) | state | 1 | live | The merge check needs a local repository |
+| [`clean-apply-unmerged`](#clean-apply-unmerged) | state | 1 | live | Cleanup requires a confirmed merge of the privately recorded apply |
 | [`clean-commits-uncovered`](#clean-commits-uncovered) | state | 1 | live | The collected history must cover every local branch and HEAD |
 | [`clean-commits-unknown`](#clean-commits-unknown) | state | 1 | live | Ordinary cleanup requires inspectable clone history |
 | [`clean-refs-unknown`](#clean-refs-unknown) | state | 1 | live | Cleanup needs a completed observation under known ref authority |
 | [`clean-diagnostics-unpublished`](#clean-diagnostics-unpublished) | state | 1 | live | Ordinary cleanup requires publication of the ref diagnostics |
+| [`archive-apply-missing`](#archive-apply-missing) | state | 1 | live | Archive removal requires a completed private apply |
+| [`archive-authority-changed`](#archive-authority-changed) | state | 1 | live | Only the archived legacy write run may be removed |
+| [`archive-run-gone`](#archive-run-gone) | state | 1 | live | The archived run must remain present until removal |
 | [`archive-refs-incomplete`](#archive-refs-incomplete) | state | 1 | live | Archive removal needs a complete ref comparison |
 | [`verify-output-link`](#verify-output-link) | state | 1 | live | Verification requires the run's own output directory |
 | [`verify-generation-unsaved`](#verify-generation-unsaved) | state | 1 | live | Passing verification requires a saved generation |
 | [`verify-saved-report`](#verify-saved-report) | state | 1 | live | A recovered report must match the private record |
+| [`verify-legacy-unsaved`](#verify-legacy-unsaved) | state | 1 | live | A legacy verification must save a consistent copy before recording success |
 | [`close-verify-missing`](#close-verify-missing) | state | 1 | live | Manual close needs a passing verify of the current generation |
 | [`close-output-changed`](#close-output-changed) | state | 1 | live | Manual close requires the verified output to match |
+| [`close-legacy-evidence`](#close-legacy-evidence) | state | 1 | live | Legacy manual close needs matching private evidence and no apply |
 | [`close-diagnostics-unpublished`](#close-diagnostics-unpublished) | state | 1 | live | Manual close requires publication of the ref diagnostics |
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
@@ -2296,6 +2302,15 @@ compares them with that page.
 - Message: `cannot check the apply merge without a local repository for {run}`
 - Next, for a lead: preserve the run and check the original repository
 
+### clean-apply-unmerged
+
+- Rule: Cleanup requires a confirmed merge of the privately recorded apply.
+- Why: a reused branch can name a different commit.
+- Exit 1, live.
+- Fields: `run` (path), `tip` (sha).
+- Message: `cleanup of {run} requires a confirmed merge of {tip}`
+- Next, for a lead: preserve the run and inspect the applied commit before cleaning
+
 ### clean-commits-uncovered
 
 - Rule: The collected history must cover every local branch and HEAD.
@@ -2331,6 +2346,33 @@ compares them with that page.
 - Fields: `run` (path).
 - Message: `ref diagnostics for {run} were not published. The run is kept.`
 - Next, for a lead: inspect the diagnostic paths and retry clean
+
+### archive-apply-missing
+
+- Rule: Archive removal requires a completed private apply.
+- Why: an archive of output does not cover work in the clone.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `archive removal requires a completed private apply for {run}`
+- Next, for a lead: preserve the run and inspect the private apply record
+
+### archive-authority-changed
+
+- Rule: Only the archived legacy write run may be removed.
+- Why: a different run or changed authority invalidates the archive decision.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `archive authority changed for {run}`
+- Next, for a lead: preserve the run and compare the archive and registration
+
+### archive-run-gone
+
+- Rule: The archived run must remain present until removal.
+- Why: removing its record after scratch loss could destroy the remaining copy.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `archived run disappeared ({run})`
+- Next, for a lead: preserve its saved evidence and inspect the archive
 
 ### archive-refs-incomplete
 
@@ -2368,6 +2410,15 @@ compares them with that page.
 - Message: `cannot recover the saved report of {run}`
 - Next, for a lead: preserve the copy and inspect the report and registry evidence
 
+### verify-legacy-unsaved
+
+- Rule: A legacy verification must save a consistent copy before recording success.
+- Why: replacing a conflicting collection or marking an incomplete copy verified would lose evidence.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `this verify marked nothing verified for {run}`
+- Next, for a lead: preserve the existing evidence and resolve the refusal above
+
 ### close-verify-missing
 
 - Rule: Manual close needs a passing verify of the current generation.
@@ -2385,6 +2436,15 @@ compares them with that page.
 - Fields: `run` (path).
 - Message: `output of {run} differs from its saved generation`
 - Next, for a lead: preserve the changed output before manual close
+
+### close-legacy-evidence
+
+- Rule: Legacy manual close needs matching private evidence and no apply.
+- Why: a manual close could mask missing patches or a pending merge.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} needs a matching private verified copy and no apply evidence before manual close`
+- Next, for a lead: preserve the run and inspect its saved series and any apply record
 
 ### close-diagnostics-unpublished
 

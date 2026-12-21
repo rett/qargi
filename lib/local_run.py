@@ -2681,6 +2681,40 @@ def verification_commits(clone, reasons=None):
     return inspect_clone(clone, observe, reasons)
 
 
+def publish_diagnostics(root, check):
+    """Stage the complete comparison before any same-directory rename."""
+    names = ("refs.after", "refs.accepted", "refs.diff")
+    fd = os.open(root, O_DIR)
+    staged = {}
+    try:
+        for name in names:
+            try:
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise InspectionError("preserve linked diagnostic or special file " + name)
+        for name in names:
+            tmp = "." + name + "." + secrets.token_hex(12)
+            target = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600, dir_fd=fd)
+            staged[name] = tmp
+            with os.fdopen(target, "wb") as dest, open(os.path.join(check, name), "rb") as src:
+                shutil.copyfileobj(src, dest)
+                dest.flush()
+                os.fsync(target)
+        for name in names:
+            os.replace(staged[name], name, src_dir_fd=fd, dst_dir_fd=fd)
+            del staged[name]
+        os.fsync(fd)
+    finally:
+        try:
+            for tmp in staged.values():
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(tmp, dir_fd=fd)
+        finally:
+            os.close(fd)
+
+
 def patch_series(root, *, strict=False):
     """The same byte order and digest inputs as review apply."""
     os.close(A.directory(root + "/out", private_leaf=False))
@@ -2779,6 +2813,78 @@ def check_apply_mirrors(applied, *roots):
             check_apply_marker(root, applied)
 
 
+def legacy_apply(run, saved, branch, applied, patches):
+    """Check a completed apply independently of clone availability."""
+    if applied["status"] != "done":
+        raise InspectionError("unfinished legacy apply; preserve the branch and record, then inspect before retrying review apply")
+    if type(applied.get("schema", 1)) is not int or applied.get("schema", 1) != 1:
+        raise InspectionError("unsupported legacy apply record")
+    series = any(key in applied for key in ("base", "series", "npatch"))
+    for root in (run, saved):
+        if root is None:
+            continue
+        # Source-head-only live recovery did not require a saved mirror.
+        if root == saved and run and not series and not os.path.lexists(saved + "/applied"):
+            continue
+        check_apply_marker(root, applied)
+    if not series:
+        if not run or patches is not None or not source_head(saved):
+            raise InspectionError("missing private evidence for the legacy series")
+        return None
+    base = applied.get("base")
+    if (not isinstance(branch, str) or not branch or not isinstance(base, str)
+            or base != report_scan.legacy_base(saved, branch)
+            or type(applied.get("npatch")) is not int or applied["npatch"] < 1
+            or not patches):
+        raise InspectionError("invalid or conflicting legacy apply base or series")
+    check_series(patches[0], base, applied)
+    return base
+
+
+def legacy_product(store, action, staged=None):
+    """Decide whether a legacy write product is already bound, under fd 7."""
+    store.require_lock()
+    row = store.registry()
+    A.need(row and "lifecycle" not in row and row.get("class") == "write", "not a legacy write run")
+    applied = A.applied_record(store)
+    saved = store.root + "/runs/" + store.id
+    live = store.run if os.path.lexists(store.run) else None
+    marked = any(os.path.lexists(root + "/applied") for root in (saved, live) if root)
+    store.legacy_check()
+    if action in ("verify", "observe"):
+        A.need(action == "observe" or not row.get("closed"), "closed legacy run cannot replace its verified product")
+        if not applied and not marked:
+            if os.path.lexists(saved):
+                store.clean_history()
+                previous = patch_series(saved, strict=True)
+                if action == "verify" and previous and previous[0]:
+                    for root in (live, staged):
+                        if root:
+                            A.need(patch_series(root, strict=True) == previous,
+                                   "preserve the previous verified collection before replacement")
+            if staged:
+                A.need(not os.path.lexists(staged + "/applied"), "apply marker appeared during save")
+            return None
+    if action == "close":
+        A.need(live and not row.get("closed"), "manual close needs an open live run")
+        A.need(not applied and not marked, "legacy run has apply evidence; finish review apply before cleanup")
+    A.need(not marked or applied, "legacy applied marker has no private apply record")
+    A.need(not (row.get("closed") and applied), "conflicting manual close and private apply")
+    if not applied and not row.get("closed") and action == "clean" and not live:
+        raise A.Refuse("saved work was never applied: qargi review apply --from-saved " + store.id)
+    # clean_history rejects a save whose captured registry row was
+    # already closed. The private pre-close generation remains frozen.
+    _, _, _, saved = store.clean_history()
+    patches = patch_series(saved, strict=True)
+    if applied:
+        legacy_apply(live, saved, row.get("base"), applied, patches)
+    if live:
+        A.need(patch_series(live, strict=True) == patches, "live patches differ from the verified legacy series")
+    if action == "clean" and not applied and not row.get("closed"):
+        A.need(not patches or not patches[0], "legacy patches were never applied")
+    return applied
+
+
 def lifecycle_product(store, live, *, removing=True):
     """Check the generation independently of any reachable clone commits."""
     pending = store.clean_pending()
@@ -2827,36 +2933,6 @@ def lifecycle_product(store, live, *, removing=True):
     return applied
 
 
-def legacy_collection(gd, run, saved, branch, applied, snapshot_base):
-    """Authenticate the original base before excluding it from cleanup counts."""
-    series = any(key in applied for key in ("base", "series", "npatch"))
-    for root in (run, saved):
-        # Preserve the source-head-only workflow without a saved mirror.
-        # It grants no change to the snapshot roots.
-        if root == saved and not series and not os.path.lexists(saved + "/applied"):
-            continue
-        marker = reports.read(root + "/applied", 4096).decode()
-        match = re.fullmatch(r"(\S+)[ \t]+(\S+)(?:[ \t]+\S+)?\n", marker)
-        if not match or match.groups() != (applied["branch"], applied["tip"]) or "\0" in marker:
-            raise InspectionError("legacy applied marker disagrees with the private apply")
-    if not series:
-        return snapshot_base, collected_source(gd, saved, snapshot_base, applied)
-
-    # Repeat verification advances verified, sometimes to an object absent
-    # from the clone. refs.before is corroboration only: the private digest
-    # and exact reproduction of the parent chain must also agree.
-    base = applied.get("base")
-    if (not isinstance(branch, str) or not branch or not isinstance(base, str)
-            or base != report_scan.legacy_base(saved, branch)
-            or not isinstance(applied.get("series"), str)
-            or type(applied.get("npatch")) is not int or applied["npatch"] < 1):
-        raise InspectionError("invalid or conflicting legacy apply base or series")
-    source = collected_source(gd, saved, base, applied)
-    if not source:
-        raise InspectionError("cannot reproduce the original legacy series")
-    return base, source
-
-
 def cleanup_commits(clone, store, reasons=None):
     """Count all work beyond trusted starting refs and all uncovered work."""
     def counts(gd, wt, *_):
@@ -2890,8 +2966,18 @@ def cleanup_commits(clone, store, reasons=None):
         applied = None
         if write and legacy:
             applied = A.applied_record(store)
-            if applied and applied["status"] == "done":
-                base, source = legacy_collection(gd, store.run, saved, row.get("base"), applied, base)
+            if applied:
+                original = legacy_apply(store.run, saved, row.get("base"), applied, patch_series(saved, strict=True))
+                base = original or base
+                source = collected_source(gd, saved, base, applied)
+                if not source:
+                    raise InspectionError("cannot reproduce the original legacy series")
+            elif row.get("closed"):
+                # refs.before is copied from the member even on a repeat
+                # save. Only the private verification snapshot can vouch
+                # for this exclusion, including for an empty collection.
+                if not base:
+                    raise InspectionError("missing verified manual close base")
         if base:
             roots.add(base.encode("ascii"))
         exclusions = b"".join(b"^" + oid + b"\n" for oid in roots)

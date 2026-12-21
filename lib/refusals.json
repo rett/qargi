@@ -811,6 +811,16 @@
       "message": "cannot check the apply merge without a local repository for {run}",
       "next": {"lead": "preserve the run and check the original repository", "host": "preserve the run and check the original repository"}
     },
+    "clean-apply-unmerged": {
+      "rule": "Cleanup requires a confirmed merge of the privately recorded apply",
+      "why": "a reused branch can name a different commit",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "tip": "sha"},
+      "message": "cleanup of {run} requires a confirmed merge of {tip}",
+      "next": {"lead": "preserve the run and inspect the applied commit before cleaning", "host": "preserve the run and inspect the applied commit before cleaning"}
+    },
     "clean-commits-uncovered": {
       "rule": "The collected history must cover every local branch and HEAD",
       "why": "uncollected commits may be the only copy of the work",
@@ -850,6 +860,36 @@
       "fields": {"run": "path"},
       "message": "ref diagnostics for {run} were not published. The run is kept.",
       "next": {"lead": "inspect the diagnostic paths and retry clean", "host": "inspect the diagnostic paths and retry clean"}
+    },
+    "archive-apply-missing": {
+      "rule": "Archive removal requires a completed private apply",
+      "why": "an archive of output does not cover work in the clone",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "archive removal requires a completed private apply for {run}",
+      "next": {"lead": "preserve the run and inspect the private apply record", "host": "preserve the run and inspect the private apply record"}
+    },
+    "archive-authority-changed": {
+      "rule": "Only the archived legacy write run may be removed",
+      "why": "a different run or changed authority invalidates the archive decision",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "archive authority changed for {run}",
+      "next": {"lead": "preserve the run and compare the archive and registration", "host": "preserve the run and compare the archive and registration"}
+    },
+    "archive-run-gone": {
+      "rule": "The archived run must remain present until removal",
+      "why": "removing its record after scratch loss could destroy the remaining copy",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "archived run disappeared ({run})",
+      "next": {"lead": "preserve its saved evidence and inspect the archive", "host": "preserve its saved evidence and inspect the archive"}
     },
     "archive-refs-incomplete": {
       "rule": "Archive removal needs a complete ref comparison",
@@ -891,6 +931,16 @@
       "message": "cannot recover the saved report of {run}",
       "next": {"lead": "preserve the copy and inspect the report and registry evidence", "host": "preserve the copy and inspect the report and registry evidence"}
     },
+    "verify-legacy-unsaved": {
+      "rule": "A legacy verification must save a consistent copy before recording success",
+      "why": "replacing a conflicting collection or marking an incomplete copy verified would lose evidence",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "this verify marked nothing verified for {run}",
+      "next": {"lead": "preserve the existing evidence and resolve the refusal above", "host": "preserve the existing evidence and resolve the refusal above"}
+    },
     "close-verify-missing": {
       "rule": "Manual close needs a passing verify of the current generation",
       "why": "a previous verification cannot cover replacement patches",
@@ -910,6 +960,16 @@
       "fields": {"run": "path"},
       "message": "output of {run} differs from its saved generation",
       "next": {"lead": "preserve the changed output before manual close", "host": "preserve the changed output before manual close"}
+    },
+    "close-legacy-evidence": {
+      "rule": "Legacy manual close needs matching private evidence and no apply",
+      "why": "a manual close could mask missing patches or a pending merge",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "{run} needs a matching private verified copy and no apply evidence before manual close",
+      "next": {"lead": "preserve the run and inspect its saved series and any apply record", "host": "preserve the run and inspect its saved series and any apply record"}
     },
     "close-diagnostics-unpublished": {
       "rule": "Manual close requires publication of the ref diagnostics",

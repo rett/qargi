@@ -401,6 +401,13 @@ class Publication(_ReportCase):
             SRC=$1 CHECK_DIR=${2%/*}/check
             publish_diagnostics || exit 1
         """
+        dispatch = self.run / "dispatch.json"
+        original = dispatch.read_bytes()
+        self.write(self.root / "snapshot", b"refs")
+        dispatch.write_bytes(A.encode(dict(A.decode(original), report_sha256="c"*64)))
+        self.assertNotEqual(self.legacy_save(hook).returncode, 0)
+        self.assertEqual([(self.run / n).read_bytes() for n in names], [b"old"] * 3)
+        dispatch.write_bytes(original)
         for repeat in (False, True):
             self.write(self.root / "snapshot", b"second" if repeat else b"first")
             before = registry.read_bytes(), A.product_tree(saved) if repeat else None
@@ -480,6 +487,278 @@ class Publication(_ReportCase):
 
 
 class Recovery(_AttemptCase):
+    def legacy_write(self):
+        saved = self.state / "runs" / self.store.id
+        row = {"run": str(self.run), "base": "main", "class": "write", "repo": "fixture"}
+        self.write(self.state / "local-runs.jsonl", A.encode(row))
+        self.write(saved / "record.json", A.encode(row))
+        refs = b"local refs/heads/main " + b"a" * 40 + b"\n"
+        self.write(saved / "verified", refs)
+        self.write(saved / "refs.before", refs)
+        for root in (self.run, saved):
+            self.write(root / "out/patches/1.patch", b"one")
+        return saved, row
+
+    def test_legacy_repeat_preserves_unapplied_collection(self):
+        saved, row = self.legacy_write()
+        stage = self.root / "stage"
+        with self.locked():
+            aside = saved.with_name(".retired." + self.store.id + ".ABC123")
+            saved.rename(aside)
+            self.assertIsNone(R.legacy_product(self.store, "verify"))  # no published save
+            original = A.product_tree(aside)
+            live = self.run / "out/patches/1.patch"
+            live.unlink()
+            result = self.shell("""
+                source <(sed -n '/^legacy_product() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                saved_recover "${1##*/}" && legacy_product "$1" verify
+            """, self.run, pass_fds=(7,))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("previous verified collection", result.stderr)
+            self.assertEqual(A.product_tree(saved), original)
+            self.write(live, b"two")
+            with self.assertRaises(A.Refuse):
+                R.legacy_product(self.store, "verify")
+            self.write(live, b"one")
+            self.write(stage / "out/patches/1.patch", b"two")
+            with self.assertRaises(A.Refuse):
+                R.legacy_product(self.store, "verify", str(stage))
+            self.write(stage / "out/patches/1.patch", b"one")
+            self.assertIsNone(R.legacy_product(self.store, "verify", str(stage)))
+            self.assertEqual(A.product_tree(saved), original)
+            for bad in (dict(row, repo="other"), dict(row, lifecycle=1)):
+                self.write(saved / "record.json", A.encode(bad))
+                with self.assertRaises(A.Refuse):
+                    R.legacy_product(self.store, "verify")
+            shutil.rmtree(saved)
+            self.assertIsNone(R.legacy_product(self.store, "verify"))
+            self.write(self.record, b"{}")
+            with self.assertRaises(A.Refuse):
+                R.legacy_product(self.store, "verify")
+
+    def test_legacy_close_freezes_the_private_product(self):
+        saved, row = self.legacy_write()
+        registry = self.state / "local-runs.jsonl"
+        with self.assertRaises((A.Refuse, OSError)):
+            R.legacy_product(self.store, "close")
+        with self.locked():
+            self.assertIsNone(R.legacy_product(self.store, "verify"))
+            for root in (self.run, saved):
+                self.write(root / "applied", b"unexpected")
+                with self.assertRaises(A.Refuse):
+                    R.legacy_product(self.store, "close")
+                (root / "applied").unlink()
+            private = self.state / "apply" / (self.store.id + ".json")
+            for status in ("started", "built", "done"):
+                self.write(private, A.encode(dict(run=str(self.run), status=status, branch="agent/x", tip="b"*40)))
+                for action in ("verify", "clean", "close"):
+                    with self.subTest(status=status, action=action), self.assertRaises((A.Refuse, ValueError, OSError)):
+                        R.legacy_product(self.store, action)
+            private.unlink()
+            self.assertIsNone(R.legacy_product(self.store, "close"))
+            self.write(registry, A.encode(dict(row, closed="now", closed_by="applied-by-am")))
+            self.assertIsNone(R.legacy_product(self.store, "clean"))
+            original = A.product_tree(saved)
+            self.write(self.run / "out/patches/2.patch", b"later")
+            for action in ("verify", "clean", "close"):
+                with self.assertRaises(A.Refuse):
+                    R.legacy_product(self.store, action)
+            self.assertEqual(A.product_tree(saved), original)
+            shutil.rmtree(self.run)
+            self.assertIsNone(R.legacy_product(self.store, "clean"))
+            # A replacement made by pre-fix verification copied the closed row.
+            self.write(saved / "record.json", registry.read_bytes())
+            with self.assertRaises(A.Refuse):
+                R.legacy_product(self.store, "clean")
+
+    def test_legacy_apply_repeat_and_saved_only_authority(self):
+        saved, row = self.legacy_write()
+        private = self.state / "apply" / (self.store.id + ".json")
+        applied = dict(run=str(self.run), schema=1, branch="agent/x", status="done", tip="b"*40,
+                       base="a"*40, npatch=1, series=A.digest((A.digest(b"one") + "\n").encode()))
+        self.write(private, A.encode(applied))
+        marker = ("agent/x " + applied["tip"] + " now\n").encode()
+        for root in (saved, self.run):
+            self.write(root / "applied", marker)
+        script = """
+            source <(sed -n '/^legacy_product() {/,/^}/p; /^legacy_clean_product() {/,/^}/p;
+                /^check_apply_merge() {/,/^}/p; /^save_run() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            RUN=$1 RCLASS=write CHECK_DIR=$2 nc=0
+            reg_load
+            rc=$3
+            merged_tip() { [ -z "$3" ] || exit 99; printf '%s %s' "$1" "$2"; return "$rc"; }
+            rewrite_hint() { :; }
+            if [ "$3" = verify ]; then save_run "$RUN" "$CHECK_DIR/snapshot"
+            else legacy_clean_product; fi
+        """
+        self.write(self.root / "snapshot", b"later refs")
+        with self.locked():
+            def call(action):
+                return self.shell(script, self.run, self.root, action, pass_fds=(7,))
+
+            inode = saved.stat().st_ino
+            result = call("verify")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(saved.stat().st_ino, inode)
+            self.assertEqual((saved / "verified").read_bytes(), b"later refs")
+            original = A.product_tree(saved)
+            plan = self.shell("""
+                source <(sed -n '/^legacy_archive_tip() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                reg_load
+                legacy_archive_tip "$1" main
+            """, self.run)
+            self.assertEqual((plan.returncode, plan.stdout.strip()), (0, applied["tip"]), plan.stderr)
+            self.write(self.run / "out/patches/2.patch", b"later")
+            self.assertNotEqual(call("verify").returncode, 0)
+            self.assertEqual(A.product_tree(saved), original)
+            (self.run / "out/patches/2.patch").unlink()
+            for gone in (False, True):
+                if gone:
+                    shutil.rmtree(self.run)
+                result = call("1")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("not merged", result.stderr)
+                result = call("0")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "fixture " + applied["tip"])
+                self.assertEqual(A.product_tree(saved), original)
+            for change in (dict(status="started"), dict(status="built"), dict(schema=2),
+                           dict(run="other"), dict(base="c"*40), dict(npatch=True), dict(series="f"*64)):
+                self.write(private, A.encode(dict(applied, **change)))
+                with self.subTest(change=change), self.assertRaises((ValueError, A.Refuse)):
+                    R.legacy_product(self.store, "clean")
+            private.unlink()
+            with self.assertRaises(A.Refuse):
+                R.legacy_product(self.store, "clean")
+            self.write(private, A.encode(applied))
+            for name, bad in (("record.json", A.encode(dict(row, run="other"))),
+                              ("applied", marker + marker), ("applied", marker.replace(b"agent/x", b"other")),
+                              ("out/patches/1.patch", b"two")):
+                path = saved / name
+                old = path.read_bytes()
+                path.write_bytes(bad)
+                with self.subTest(name=name), self.assertRaises((ValueError, A.Refuse)):
+                    R.legacy_product(self.store, "clean")
+                path.write_bytes(old)
+            self.assertEqual(A.product_tree(saved), original)
+
+    def test_advice_requires_this_runs_private_tip(self):
+        saved, row = self.legacy_write()
+        applied = dict(run=str(self.run), branch="agent/x", status="done", tip="b"*40,
+                       base="a"*40, npatch=1, series=A.digest((A.digest(b"one") + "\n").encode()))
+        private = self.state / "apply" / (self.store.id + ".json")
+        for root in (saved, self.run):
+            self.write(root / "applied", ("agent/x " + applied["tip"] + " now\n").encode())
+
+        def advice(rc=0):
+            result = self.shell("""
+                source <(sed -n '/^legacy_kept_line() {/,/^}/p; /^legacy_archive_tip() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                reg_load
+                status=$2 expected=$3
+                merged_tip() { [ "$2" = "$expected" ] || exit 97; [ -z "$3" ] || exit 98; return "$status"; }
+                legacy_kept_line "$1"
+            """, self.run, rc, applied["tip"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        self.assertNotIn("--discard", advice())
+        self.write(private, A.encode(applied))
+        confirmed = advice()
+        self.assertIn("its work is merged", confirmed)
+        self.assertIn("qargi local clean " + str(self.run) + " --discard", confirmed)
+        self.assertIn(applied["tip"], advice(1))
+        self.assertNotIn("--discard", advice(1))
+        self.write(self.state / "local-runs.jsonl", A.encode(dict(row, closed="now", closed_by="applied-by-am")))
+        self.assertNotIn("--discard", advice())
+        private.unlink()
+        self.assertNotIn("--discard", advice())
+        for root in (saved, self.run):
+            (root / "applied").unlink()
+        manual = advice()
+        self.assertIn("closed by hand", manual)
+        self.assertIn("qargi local clean " + str(self.run) + " --discard", manual)
+
+    def test_diagnostic_preflight_and_same_directory_staging(self):
+        check = self.root / "check"
+        names = ("refs.after", "refs.accepted", "refs.diff")
+        for name in names:
+            self.write(check / name, b"new")
+            self.write(self.run / name, b"old")
+
+        def publish():
+            return self.shell("""
+                source <(sed -n '/^publish_diagnostics() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                RUN=$1 SRC=$1 CHECK_DIR=$2 RCLASS=write LC_SCHEMA=true
+                publish_diagnostics
+            """, self.run, check, pass_fds=(7,))
+
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "write"})
+            out = self.run / "out/manifest.json"
+            self.write(out, b"{}")
+            saved = A.save_product(self.store, b"refs")
+            old = A.product_tree(saved)
+            out.write_bytes(b"changed")
+            result = publish()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("OUT changed", result.stderr)
+            self.assertEqual(A.product_tree(saved), old)
+            out.write_bytes(b"{}")
+            last = self.run / names[-1]
+            last.unlink()
+            for create in (lambda: last.symlink_to("missing"), lambda: os.mkfifo(last), last.mkdir):
+                create()
+                self.assertNotEqual(publish().returncode, 0)
+                self.assertEqual((self.run / names[0]).read_bytes(), b"old")
+                last.rmdir() if last.is_dir() else last.unlink()
+            self.write(last, b"old")
+            with mock.patch.object(R.os, "fsync", side_effect=[None, None, OSError("interrupted")]):
+                with self.assertRaises(OSError):
+                    R.publish_diagnostics(self.run, check)
+            self.assertEqual([(self.run / n).read_bytes() for n in names], [b"old"] * 3)
+            self.assertEqual(list(self.run.glob(".refs.*")), [])
+            result = publish()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([(self.run / n).read_bytes() for n in names], [b"new"] * 3)
+
+    def test_write_diagnostics_preserve_links_and_refused_products(self):
+        saved, row = self.legacy_write()
+        check = self.root / "check"
+        names = ("refs.after", "refs.accepted", "refs.diff")
+        for name in names:
+            self.write(check / name, b"new")
+            self.write(self.run / name, b"old")
+
+        def publish(refs=""):
+            return self.shell("""
+                source <(sed -n '/^publish_diagnostics() {/,/^}/p; /^legacy_product() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                RUN=$1 SRC=$1 CHECK_DIR=$2 RCLASS=write LC_SCHEMA=false QARGI_VERIFY_REFS_ONLY=$3
+                publish_diagnostics
+            """, self.run, check, refs, pass_fds=(7,))
+
+        with self.locked():
+            for target in (self.run / "out/patches/1.patch", saved / "out/patches/1.patch", self.run / "applied"):
+                self.write(target, b"one")
+                alias = self.run / names[-1]
+                alias.unlink()
+                alias.hardlink_to(target)
+                for refs in ("", "1"):
+                    self.assertNotEqual(publish(refs).returncode, 0)
+                    self.assertTrue(alias.samefile(target))
+                    self.assertEqual((self.run / names[0]).read_bytes(), b"old")
+                alias.unlink()
+                self.write(alias, b"old")
+            (self.run / "applied").unlink()
+            private = self.state / "apply" / (self.store.id + ".json")
+            self.write(private, A.encode(dict(run=str(self.run), status="started")))
+            self.assertNotEqual(publish().returncode, 0)
+            private.unlink()
+            self.write(self.state / "local-runs.jsonl", A.encode(dict(row, closed="now")))
+            self.assertNotEqual(publish().returncode, 0)
+            self.assertEqual([(self.run / n).read_bytes() for n in names], [b"old"] * 3)
+            self.assertEqual(publish("1").returncode, 0)
+
     def test_snapshot_and_compare_propagate_partial_failures(self):
         self.write(self.run / "refs.before", b"local refs/heads/main old\n")
         cache = self.state / "verify.cache"
@@ -588,6 +867,137 @@ class Cleanup(_AttemptCase):
             for name in ("refs.before", "verified"):
                 self.write(root / name, ("local refs/heads/main " + sha + "\n").encode())
         return git, row, private
+
+    def test_stale_lifecycle_without_compatibility_markers(self):
+        repo = self.root / "repo"
+        repo.mkdir()
+
+        def git(*args):
+            return subprocess.run([R.INSPECTION_GIT, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                   *args], cwd=repo, check=True, text=True, capture_output=True).stdout.strip()
+
+        git("init", "-qb", "main")
+        git("commit", "-qm", "base", "--allow-empty")
+        merged = git("rev-parse", "main")
+        unmerged = git("commit-tree", "-p", "main", "-m", "other", "main^{tree}")
+        registry = self.state / "local-runs.jsonl"
+        rows, saved = [], {}
+        for n, case in enumerate(("merged", "closed", "unapplied", "conflict", "unmerged")):
+            run = self.root / ("qargi.%06d" % n)
+            run.mkdir(mode=0o700)
+            store = A.Store(run)
+            with self.locked(store):
+                store.init(b"lead refs\n", epoch=10, base="main", base_sha="a"*40)
+                row = {"run": str(run), "class": "write", "lifecycle": 1, "repo": str(repo),
+                       "base": "main", "started": "2020-01-01T00:00:00Z"}
+                rows.append(row)
+                self.write(registry, b"".join(map(A.encode, rows)))
+                self.write(run / "out/patches/1.patch", b"one")
+                saved[case] = Path(A.save_product(store, b"refs"))
+                if case == "closed":
+                    row["closed"] = "2020-01-02T00:00:00Z"
+                elif case != "unapplied":
+                    mail = b"other" if case == "conflict" else b"one"
+                    record = dict(F.applied(str(run)), tip=unmerged if case == "unmerged" else merged,
+                                  series=A.digest((A.digest(mail) + "\n").encode()))
+                    self.write(self.state / "apply" / (store.id + ".json"), A.encode(record))
+                self.assertFalse((saved[case] / "applied").exists())
+            shutil.rmtree(run)
+        result = subprocess.run([ROOT / "lib/local.sh", "clean", "--stale", "7", "--scratch", self.root, "--yes"],
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cleaned 2 run(s), kept 3", result.stdout)
+        self.assertIn("never applied", result.stdout)
+        self.assertIn("saved series does not match the completed apply", result.stdout)
+        self.assertNotIn("qargi-refusal/1 ", result.stdout)
+        records = [json.loads(line.split(" ", 1)[1]) for line in result.stderr.splitlines()
+                   if line.startswith("qargi-refusal/1 ")]
+        self.assertEqual([record["code"] for record in records], ["clean-apply-unmerged"])
+        self.assertIn(unmerged, next(line for line in result.stdout.splitlines()
+                                     if line.startswith(f"kept {self.root}/{saved['unmerged'].name}: ")))
+        cleaned = {Path(row["run"]).name for row in map(json.loads, registry.read_bytes().splitlines())
+                   if row.get("cleaned")}
+        self.assertEqual(cleaned, {saved["merged"].name, saved["closed"].name})
+        for case, path in saved.items():
+            if case in ("closed", "merged"):
+                self.assertFalse(path.exists())
+            else:
+                self.assertEqual((path / "out/patches/1.patch").read_bytes(), b"one")
+
+    def test_close_advice_follows_private_tip(self):
+        git, row, private = self.applied_checkout(lifecycle=True)
+        original = git("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                       "commit-tree", "-p", "main", "-m", "original", "main^{tree}")
+        branch = "agent/x"
+        git("branch", branch, original)
+        apply = dict(run=str(self.run), branch=branch, status="done", tip=original)
+        self.write(private, A.encode(apply))
+        marker = self.run / "applied"
+        self.write(marker, b"agent/poisoned " + b"a" * 40 + b" now\n")
+        journal = self.state / "ref-journal.jsonl"
+        entry = dict(repo=row["repo"] + "/.git", ref="refs/heads/agent/x", verb="review:apply", new=original)
+        self.write(journal, A.encode(entry))
+
+        def close():
+            before = private.read_bytes() if private.exists() else None
+            result = subprocess.run([ROOT / "lib/local.sh", "close", self.run, "--applied-by-am"],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertTrue((self.run / "clone").is_dir())
+            self.assertEqual(private.read_bytes() if private.exists() else None, before)
+            self.assertEqual(json.loads((self.state / "local-runs.jsonl").read_bytes()), row)
+            self.assertNotIn("agent/poisoned", result.stderr)
+            return result.stderr
+
+        self.assertIn("feature merge NAME agent/x", close())
+        later = git("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                    "commit-tree", "-p", "main", "-m", "later", "main^{tree}")
+        git("branch", "-f", branch, later)
+        self.assertIn(f"ref record --rewrite {branch} {original} {later}", close())
+        self.write(journal, A.encode(entry) + A.encode(dict(entry, new=git("rev-parse", "main"))))
+        for marker_only in (False, True):
+            if marker_only:
+                private.unlink()
+            output = close()
+            self.assertIn("without private" if marker_only else original, output)
+            self.assertNotRegex(output, "merge that branch|feature merge|branch -f|ref record --rewrite")
+        self.write(private, A.encode(dict(apply, tip=git("rev-parse", "main"))))
+        self.assertIn("qargi local clean " + str(self.run), close())
+
+    def test_bulk_advice_follows_private_tip(self):
+        git, row, private = self.applied_checkout()
+        tip = git("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                  "commit-tree", "-p", "main", "-m", "original", "main^{tree}")
+        self.write(private, A.encode(dict(run=str(self.run), branch="agent/x", status="done", tip=tip)))
+        for root in (self.run, self.state / "runs" / self.store.id):
+            self.write(root / "applied", ("agent/x " + tip + " now\n").encode())
+        git("branch", "agent/x", "main")
+        journal = self.state / "ref-journal.jsonl"
+        entry = dict(repo=row["repo"] + "/.git", ref="refs/heads/agent/x", verb="review:apply", new=tip)
+        self.write(journal, A.encode(entry))
+
+        def clean(*args):
+            result = subprocess.run([ROOT / "lib/local.sh", "clean", *args], capture_output=True,
+                                    text=True, timeout=30)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertTrue(private.exists())
+            return result.stdout + result.stderr
+
+        self.assertIn("ref record --rewrite agent/x " + tip, clean(self.run))
+        # Even a same-tree replacement must not get the old run's rewrite advice.
+        self.write(journal, A.encode(entry) + A.encode(dict(entry, new=git("rev-parse", "main"))))
+        git("branch", "-f", "agent/x", git("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                          "commit-tree", "-p", "main", "-m", "later", "main^{tree}"))
+        for drift in (False, True):
+            if drift:
+                git("branch", "unexpected")
+            with self.subTest(drift=drift):
+                output = clean("--applied", "--scratch", self.root)
+                self.assertEqual("legacy run, refs changed" in output, drift)
+                self.assertIn("merge of applied tip " + tip + " is unconfirmed", output)
+                self.assertNotIn("feature merge NAME", output)
+                self.assertNotIn("ref record --rewrite", output)
+                self.assertNotIn("clean " + str(self.run) + " --discard", output)
 
     def test_ownership_queries_distinguish_absence_from_bad_input(self):
         for extra, status in (({}, 1), ({"answers": []}, 3), ({"answers": {"runs": False}}, 3)):

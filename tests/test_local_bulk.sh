@@ -110,6 +110,9 @@ out=$(QARGI_TOOL=$PWD bash "$T/regtest.sh" "$RT/s" 2>&1)
   && grep -q '^/x/qargi.BBBBBB tmpdir /t/d e$' <<<"$out" && grep -q '^answers of B \[\]$' <<<"$out"; } \
   && ok "reg_get answers from one read of the registry as jq does for each field (a later line replaces an earlier, a bad line and a non-string are passed over, a value with a space is whole)" || no "registry: $out"
 
+# A later run reused agent/x. Its merged tip cannot vouch for LU1.
+jq -nc --arg repo "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)" --arg tip "$sha_m" \
+  '{repo:$repo,ref:"refs/heads/agent/x",verb:"review:apply",new:$tip}' >> "$S/ref-journal.jsonl"
 # --- clean --applied: the refs of the repository are asked once, a legacy run kept for its refs gets one line, the rest is as it was
 : > "$T/log/git"
 out=$(PATH="$T/shim:$PATH" $DA local clean --applied --scratch "$SCR" 2>&1); rca=$?
@@ -123,7 +126,7 @@ nls=$(grep -c 'ls-remote' "$T/log/git" || true)
 one() { grep -c "^kept $1:" <<<"$out"; }
 { [ -d "$LM1" ] && [ "$(one "$LM1")" = 1 ] && grep -q "^kept $LM1: legacy run, refs changed or could not be compared since it was prepared; its work is merged: after its out/ is archived, qargi local clean $LM1 --discard\$" <<<"$out"; } \
   && ok "a legacy run kept for its refs gets one line: what is the matter, and the one command to run (clean RUN --discard once the out/ is archived)" || no "legacy reason: $out"
-{ [ "$(one "$LU1")" = 1 ] && grep -q "^kept $LU1: legacy run, refs changed or could not be compared, and its work is not merged: qargi feature merge NAME agent/x, then archive its out/ and qargi local clean $LU1 --discard\$" <<<"$out"; } \
+{ [ "$(one "$LU1")" = 1 ] && grep -q "^kept $LU1: legacy run, refs changed or could not be compared; merge of applied tip $sha_u is unconfirmed. Preserve it and inspect that commit\$" <<<"$out"; } \
   && ok "one that is not merged says that first" || no "unmerged legacy reason: $out"
 { [ "$(one "$LO1")" = 1 ] && grep -q "^kept $LO1: its work is not recorded applied\$" <<<"$out"; } && ok "a run never applied is kept as it was (open work)" || no "open run: $out"
 { grep -q "^kept $LK1: " <<<"$out" && ! grep -q "^kept $LK1: legacy run, refs changed" <<<"$out" && grep -q "private lifecycle evidence exists for an unmarked run" <<<"$out" && [ -d "$LK1" ]; } \
@@ -294,7 +297,7 @@ cp "$T/journal.keep" "$S/ref-journal.jsonl"; [ -s "$T/journal.keep" ] || rm -f "
 LC1=$(newrun lc1); $DA local close "$LC1" --applied-by-am >/dev/null 2>&1 || no "setup: local close of the run"
 legacy "$LC1"; stale "$LC1"
 out=$($DA local clean --applied --scratch "$SCR" 2>&1)
-{ grep -q "^kept $LC1: legacy run closed by hand (local close --applied-by-am), refs changed" <<<"$out" && grep -q 'clean --applied --legacy does not plan it' <<<"$out" && [ -d "$LC1" ]; } \
+{ grep -q "^kept $LC1: legacy run closed by hand (local close --applied-by-am), refs changed.*clean --applied --legacy does not plan it.*qargi local clean $LC1 --discard\$" <<<"$out" && [ -d "$LC1" ]; } \
   && ok "a run closed by hand and kept for its refs says so, and names the clean RUN --discard that works (the bulk form does not plan it)" || no "closed run line: $(grep "$LC1" <<<"$out")"
 
 # --- one question to the origin for all the runs of one call, never kept for another: clean --applied and verify --mine over two runs each, a git that counts ls-remote

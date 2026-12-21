@@ -162,7 +162,7 @@ full | par | 360 | 30 | python3 tests/test_attempts.py Recovery Cleanup | lib/at
 full | par | 240 | 21 | python3 tests/test_attempts.py StateRecovery RegistryAndLocks | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh bin/qargi lib/local.sh lib/review.sh tests/test_attempts.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
 full | par | 470 | 42 | python3 tests/test_attempts.py Receipts CleanupOutputs | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py tests/test_attempts.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
 fast | par | 60 | 1 | python3 tests/test_local_run_kill.py | lib/local_run.py tests/test_local_run_kill.py
-# tests/test_attempt_integration.py runs as three steps, one per class (its 83 cases are independent: each makes its own repository, state and runs in setUp). Measured
+# tests/test_attempt_integration.py runs as three steps, one per class (its 87 cases are independent: each makes its own repository, state and runs in setUp). Measured
 # alone on this host, one class at a time with a scratch HOME, while other members worked on it (load average 4 to 6): PrepareAndVerify 159 s, ApplyAndSignals 159 s,
 # Cleanup 170 s (the whole file took 590 s alone and 790 s in a whole run before). Timeouts 1200 s, as the whole file had (PrepareAndVerify took 420 s at load 16 to 18). The budgets share the 195 s the step had, in
 # proportion to the measures: the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has no room for ceil(x * 1.1) until the workflow follows.

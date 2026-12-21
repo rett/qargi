@@ -262,24 +262,25 @@ merged_prefetch() {
 # lib/merged.py compares the bytes
 jq_exact() { [ "$(jq -jn --arg t "$1" '$t' 2>/dev/null; echo x)" = "${1}x" ]; }
 
-# rewrite_hint REPO BRANCH -> nothing, or the sentence that names the fix when the lead rewrote the applied branch by hand: BRANCH is at a commit other than the
-# tip of its review:apply line in the lead's ref journal (the tip merged_tip tests), the two commits have the same tree (what qargi ref record --rewrite
-# records), and no rewrite of the journaled tip is recorded yet. The branch and the tips are checked before they reach git or the terminal: BRANCH is the
-# first word of the member's applied file, the journal is the lead's. A repository path or a branch that jq does not give back byte for byte gets no hint (jq_exact).
+# rewrite_hint REPO BRANCH PRIVATE-TIP -> advise a same-tree rewrite only
+# when the branch's latest review:apply journal entry matches this run's
+# private tip and the rewrite has not already been recorded.
 rewrite_hint() {
-  local jt cur rp qb
+  local jt cur rp qb tree other
   [ -n "${1:-}" ] && [ -n "${2:-}" ] && [ -f "$DA_STATE/ref-journal.jsonl" ] || return 0
   git check-ref-format "refs/heads/$2" 2>/dev/null || return 0
   case $2 in agent/?*) ;; *) return 0;; esac   # the one kind of branch qargi ref record --rewrite moves
   rp=$(git_common "$1") || return 0
   jq_exact "$rp" && jq_exact "$2" || return 0
-  jt=$(jq -Rr --arg r "$rp" --arg b "refs/heads/$2" 'fromjson? | select(type == "object" and .verb == "review:apply" and .repo == $r and .ref == $b and (has("remote") | not) and (.new | type) == "string") | .new' \
-    "$DA_STATE/ref-journal.jsonl" 2>/dev/null | tail -n 1)
+  jt=$(set -o pipefail; jq -Rr --arg r "$rp" --arg b "refs/heads/$2" 'fromjson? | select(type == "object" and .verb == "review:apply" and .repo == $r and .ref == $b and (has("remote") | not) and (.new | type) == "string") | .new' \
+    "$DA_STATE/ref-journal.jsonl" 2>/dev/null | tail -n 1) || return 0
   [[ $jt =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 0
+  [ "$jt" = "${3:-}" ] || return 0
   cur=$(git -C "$1" rev-parse -q --verify "refs/heads/$2^{commit}" 2>/dev/null) || return 0
   [ "$cur" != "$jt" ] || return 0
   jq -Re --arg r "$rp" --arg o "$jt" 'fromjson? | select(type == "object" and .verb == "ref:rewrite" and .repo == $r and .old == $o)' "$DA_STATE/ref-journal.jsonl" >/dev/null 2>&1 && return 0   # recorded already
-  [ "$(git -C "$1" rev-parse -q --verify "$jt^{tree}" 2>/dev/null)" = "$(git -C "$1" rev-parse -q --verify "$cur^{tree}" 2>/dev/null)" ] || return 0
+  tree=$(git -C "$1" rev-parse -q --verify "$jt^{tree}" 2>/dev/null) &&
+    other=$(git -C "$1" rev-parse -q --verify "$cur^{tree}" 2>/dev/null) && [ "$tree" = "$other" ] || return 0
   qb=$(printf '%q' "$2")   # the two commands are meant to be pasted: a name with a $ or a ; in it (git allows both) stays one word
   printf '%s' "$2 is at $cur, not at the tip $jt that review apply journaled: it was rewritten by hand (the same tree). Put it back and record the rewrite, so that clean follows it: git branch -f $qb $jt, then qargi ref record --rewrite $qb $jt $cur --why \"...\""
 }
@@ -392,6 +393,17 @@ save_run() {
   fi
   saved_recover "$id" || { echo "qargi: could not save a copy of $run: its previous copy is aside and was not put back" >&2; return 1; }
   [ ! -L "$d" ] && { [ ! -e "$d" ] || [ -d "$d" ]; } || { echo "qargi: could not save a copy of $run: $d is a link or not a directory" >&2; return 1; }
+  if [ "$RCLASS" = write ]; then
+    local apply_record
+    apply_record=$(legacy_product "$run" verify) || return 1
+    if [ "$apply_record" != null ]; then
+      # Matching repeat observation advances the snapshot only. Never
+      # exchange an applied product for a fresh copy of writable OUT.
+      file_rewrite "$d/verified" "$CHECK_DIR" fw_file "$2" || return 1
+      echo "reused the applied legacy product in $d"
+      return 0
+    fi
+  fi
   { mkdir -p "$DA_STATE/runs" && tmp=$(mktemp -d "$DA_STATE/runs/.save.$id.XXXXXX"); } 2>/dev/null || { echo "qargi: could not save a copy of $run in $DA_STATE/runs" >&2; return 1; }
   # each copy and write is checked: a copy that lacks a file of the run, its snapshot or its record is never published
   if { cp -R --no-dereference --preserve=mode,timestamps -- "$run/out" "$tmp/out" \
@@ -404,6 +416,9 @@ save_run() {
         saved_stray_rm "$tmp" 2>/dev/null
         return 1
       fi
+    elif ! legacy_product "$run" verify "$tmp" >/dev/null; then
+      saved_stray_rm "$tmp" 2>/dev/null
+      return 1
     fi
     xrc=''
     if [ ! -e "$d" ]; then
@@ -810,13 +825,43 @@ print(len(changes[0]), len(changes[1]))' "$(dirname "$0")" "$live/clone" "$RUN" 
   echo "qargi: warning: --discard will drop this work on purpose: $detail" >&2
 }
 
+# Validate legacy write evidence under the native run lock.
+legacy_product() {
+  python3 -I -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from local_run import legacy_product, A
+try:
+    print(json.dumps(legacy_product(A.Store(sys.argv[2], cleanup=True), *sys.argv[3:])))
+except (A.Refuse, OSError, ValueError) as e:
+    sys.exit("qargi: cannot establish legacy product: " + str(e))' "$QARGI_TOOL/lib" "$@" </dev/null
+}
+
+# The private tip remains authoritative even if another apply later used
+# the same branch. Pass no branch override, but still follow lead rewrites.
+legacy_clean_product() {
+  local auth
+  auth=$(legacy_product "$RUN" clean) || exit 1
+  if [ -n "${DISCARD:-}" ] && [ "$auth" = null ]; then
+    refuse archive-apply-missing run="$(refusal_text "$RUN")"
+  fi
+  check_apply_merge "$auth"
+}
+
 check_apply_merge() {
-  local auth=$1 branch tip rp
+  local auth=$1 branch tip rp current advice hint
   [ "$auth" != null ] || return 0
   branch=$(jq -er .branch <<<"$auth") && tip=$(jq -er .tip <<<"$auth") || exit 1
   reg_val rp "$RUN" repo
   [ -n "$rp" ] || refuse clean-merge-repo run="$(refusal_text "$RUN")"
-  merged_tip "$rp" "$tip" "" "$RUN" || die "$RUN's work (${tip:0:12}) is not merged into any branch yet: qargi feature merge NAME $branch, then clean (--discard drops it on purpose)$(rwh=$(rewrite_hint "$rp" "$branch"); [ -z "$rwh" ] || printf '\n%s' "$rwh")"
+  merged_tip "$rp" "$tip" "" "$RUN" && return 0
+  advice="merge of applied tip $tip is unconfirmed. Preserve it and inspect that commit"
+  if [ -z "${QARGI_SNAP_CACHE:-}" ] && current=$(git -C "$rp" rev-parse -q --verify "refs/heads/$branch^{commit}" 2>/dev/null) && [ "$current" = "$tip" ]; then
+    printf -v advice 'qargi feature merge NAME %q, then clean' "$branch"
+  fi
+  hint=$(rewrite_hint "$rp" "$branch" "$tip")
+  echo "qargi: $RUN's work (${tip:0:12}) is not merged into any branch yet: $advice${hint:+$'\n'$hint}" >&2
+  refuse clean-apply-unmerged run="$(refusal_text "$RUN")" tip="${tip:0:12}"
 }
 
 # Recheck HEAD and every branch against the same private collection on
@@ -1370,7 +1415,7 @@ show_ref_drift() {
 # Replacing a diagnostic can remove the only other name of a report or
 # manifest. Inspect before the first rename, even on a failed comparison.
 publish_diagnostics() {
-  local diagnostic cls=$RCLASS
+  local cls=$RCLASS
   if [ -z "$cls" ]; then
     # Refs-only recovery can compare an unclassified run. Keep the
     # diagnostics private when we cannot identify its product safely.
@@ -1390,10 +1435,30 @@ publish_diagnostics() {
   if [ -n "${QARGI_VERIFY_REFS_ONLY:-}" ] && [ -f "$DA_STATE/runs-archive/${RUN##*/}.tar.gz" ]; then
     return 0
   fi
-  for diagnostic in refs.after refs.accepted refs.diff; do
-    cp -- "$CHECK_DIR/$diagnostic" "$CHECK_DIR/mirror" && mv -T -- "$CHECK_DIR/mirror" "$SRC/$diagnostic" \
-      || { echo "qargi: could not publish diagnostic $diagnostic" >&2; return 1; }
-  done
+  if [ "${LC_SCHEMA:-}" = true ]; then
+    if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ]; then
+      lc verify-product "$RUN" >/dev/null || return 1
+    fi
+  elif [ "$cls" = write ]; then
+    if [ -n "${QARGI_VERIFY_REFS_ONLY:-}" ]; then
+      legacy_product "$RUN" observe >/dev/null || return 1
+    else
+      saved_recover "${RUN##*/}" || return 1
+      legacy_product "$RUN" verify >/dev/null || return 1
+    fi
+  elif [ -n "$RCLASS" ]; then
+    local run=${RUN:-$SRC}
+    saved_recover "${run##*/}" || return 1
+    python3 -I "$QARGI_TOOL/lib/report_scan.py" preflight "$SRC" <<<"${LRUNS[$run]}" || return 1
+  fi
+  python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from local_run import publish_diagnostics
+try:
+    publish_diagnostics(*sys.argv[2:])
+except (OSError, ValueError) as e:
+    sys.exit("qargi: could not publish diagnostics: " + str(e))' "$QARGI_TOOL/lib" "$SRC" "$CHECK_DIR" </dev/null
 }
 
 # bulk_begin -> BULK_DIR: a private working directory under the state that a verb working through many runs (clean --applied, clean --stale --yes) removes when it ends, and
@@ -1452,32 +1517,62 @@ legacy_refs_verdict() {
   if compare "$RUN_REPO" "$ref" "$BULK_DIR/refs.after" "$strict" "$BULK_DIR/refs.accepted" > "$BULK_DIR/refs.diff"; then return 1; else [ "$?" = 2 ]; fi
 }
 
-# legacy_kept_line RUN -> the one line clean --applied says for a legacy run kept for its refs: what is the matter and the one command to run next. The state of its work is the
-# merged_prefetch answer (MRC); a run closed by hand (local close --applied-by-am) has no tip to follow and counts as merged.
+# Use the same private tip as archive planning. The journal may name a
+# later apply on the same branch, which cannot settle this collection.
 legacy_kept_line() {
-  local d=$1 cl='' ab='' rc
-  reg_val cl "$d" closed
-  if [ -n "$cl" ] && [ ! -f "$d/applied" ]; then   # closed by hand, no applied file: the bulk form plans only runs with one, so it names the one command that does
+  local d=$1 base rp tip
+  reg_val base "$d" base
+  reg_val rp "$d" repo
+  if ! tip=$(legacy_archive_tip "$d" "$base" advice 2>/dev/null); then
+    printf 'kept %s: conflicting or missing legacy evidence; preserve it for inspection\n' "$d"
+  elif [ "$tip" = manual ]; then
     printf 'kept %s: legacy run closed by hand (local close --applied-by-am), refs changed or could not be compared since it was prepared; clean --applied --legacy does not plan it (no applied file): archive its out/ yourself, then qargi local clean %s --discard\n' "$d" "$d"
-    return 0
+  elif merged_tip "$rp" "$tip" "" "$d"; then
+    printf 'kept %s: legacy run, refs changed or could not be compared since it was prepared; its work is merged: after its out/ is archived, qargi local clean %s --discard\n' "$d" "$d"
+  else
+    printf 'kept %s: legacy run, refs changed or could not be compared; merge of applied tip %s is unconfirmed. Preserve it and inspect that commit\n' "$d" "$tip"
   fi
-  rc=${MRC[$d]:-1}; [ -z "$cl" ] || rc=0
-  case $rc in
-    0) printf 'kept %s: legacy run, refs changed or could not be compared since it was prepared; its work is merged: after its out/ is archived, qargi local clean %s --discard\n' "$d" "$d";;
-    2) printf 'kept %s: legacy run, refs changed or could not be compared, and %s/applied names no commit: look at it; qargi local clean %s --discard drops the run on purpose\n' "$d" "$d" "$d";;
-    *) read -r ab _ < "$d/applied" 2>/dev/null || true; plain_v ab "${ab:-BRANCH}"
-       printf 'kept %s: legacy run, refs changed or could not be compared, and its work is not merged: qargi feature merge NAME %s, then archive its out/ and qargi local clean %s --discard\n' "$d" "$ab" "$d";;
-  esac
 }
 
 # clean_legacy SCRATCH -> clean --applied --legacy: the bulk, planned removal of the legacy runs under SCRATCH whose work is applied and merged. Without --approved it prints
 # the plan (each run, its size, what is done to it) and its token and changes nothing; with --plan TOKEN --approved WORDS it archives each run's out/ (lib/legacy_runs.py archive:
 # STATE/runs-archive/NAME.tar.gz, read back and checked against the files before anything is removed) and then removes the run as clean RUN --discard does. A run that is not
 # legacy, not applied, not merged, of a repository URL, or has a runner or member alive, or a run of another directory, is not in the plan and is never touched.
+# Planning is read-only. The child repeats product and merge checks under
+# the run lock before removal. A marker alone is never an apply record.
+legacy_archive_tip() {
+  python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from local_run import A, legacy_apply, patch_series
+try:
+    store = A.Store(sys.argv[2])
+    applied = A.applied_record(store)
+    row = A.decode(sys.stdin.buffer.read(A.MAX_RECORD + 1))
+    A.need(row.get("class") == "write" and not row.get("cleaned"), "not an active write run")
+    store.legacy_snapshot(row)
+    saved = store.root + "/runs/" + store.id
+    patches = patch_series(saved, strict=True)
+    A.need(patch_series(store.run, strict=True) == patches, "changed live series")
+    if row.get("closed"):
+        import os
+        A.need(sys.argv[4:] == ["advice"] and row.get("closed_by") == "applied-by-am"
+               and not applied and not any(os.path.lexists(root + "/applied") for root in (store.run, saved)),
+               "conflicting or unsupported manual close")
+        print("manual")
+    else:
+        A.need(applied, "missing private apply record")
+        legacy_apply(store.run, saved, sys.argv[3], applied, patches)
+        print(applied["tip"])
+except (A.Refuse, OSError, ValueError) as e:
+    sys.exit("qargi: preserve legacy evidence: " + str(e))' "$QARGI_TOOL/lib" "$@" <<<"${LRUNS[$1]}"
+}
+
 clean_legacy() {
   local scr d cl rp rc i n total=0 tok pj p1 sz sizes lv arch apath abytes afiles rest rr why err rm_n=0 kept_n=0 ecode=0
   local n_life=0 n_unap=0 n_url=0 n_unm=0 n_live=0 n_aside=0 out sva
-  local -a cand=() mp=() merged_ok=() elig=() szs=() ents=() fps=()
+  local base tip
+  local -a merged_ok=() elig=() szs=() ents=() fps=()
   local -A LIVE=()
   scr=$(readlink -f "$1"); REG_BULK=1 reg_load
   for d in "$scr"/qargi.??????; do
@@ -1489,11 +1584,12 @@ clean_legacy() {
     if [ -z "$rp" ]; then n_url=$((n_url + 1)); continue; fi
     # a saved copy that a cut-off save left aside is a generation the archive would not hold, and the clean after it would put back and remove: not planned
     if saved_aside "${d##*/}" >/dev/null; then n_aside=$((n_aside + 1)); continue; fi
-    cand+=("$d"); mp+=("$d" "$d/applied")
-  done
-  merged_prefetch ${mp[@]+"${mp[@]}"}
-  for d in ${cand[@]+"${cand[@]}"}; do
-    if [ "${MRC[$d]:-1}" = 0 ]; then merged_ok+=("$d"); else n_unm=$((n_unm + 1)); fi
+    reg_val base "$d" base
+    if ! reg_is "$d" '.class == "write" and (.closed | not)' || ! tip=$(legacy_archive_tip "$d" "$base"); then
+      echo "  not in the plan: $d lacks matching private apply evidence. Preserve it for inspection"
+      n_unap=$((n_unap + 1)); continue
+    fi
+    if merged_tip "$rp" "$tip" "" "$d"; then merged_ok+=("$d"); else n_unm=$((n_unm + 1)); fi
   done
   if [ "${#merged_ok[@]}" -gt 0 ]; then
     lv=$(python3 -I "$(dirname "$0")/legacy_runs.py" live "${merged_ok[@]}") || { echo "qargi: could not tell which legacy runs have a runner or a member alive (legacy_runs.py live failed); nothing was planned or changed" >&2; exit 3; }
@@ -1537,7 +1633,7 @@ clean_legacy() {
       fi
       arch=${arch#archive }; afiles=${arch##* }; rest=${arch% *}; abytes=${rest##* }; apath=${rest% *}
       audit_log "local:clean-legacy" "$d archived to $apath ($abytes bytes, $afiles entries); removing it"   # the line is there before the removal, so a run that was removed is in the log even when the verb is interrupted
-      if why=$("$0" clean "$d" --discard 2>"$err" </dev/null); then
+      if why=$(QARGI_ARCHIVE_RUN="$d" "$0" clean "$d" --discard 2>"$err" </dev/null); then
         echo "archived $d: $apath ($abytes bytes, $afiles entries)"; echo "$why"
       else
         grep '^qargi-refusal/1 ' "$err" >&2 || :
@@ -2195,6 +2291,7 @@ WRAP
     if [ -n "$SAVED" ] && [ "$LC_SCHEMA" = true ]; then lc_saved_copy "$RUN" >/dev/null || exit 3; fi
     RCLASS=''
     if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ]; then RCLASS=$(run_class "$RUN") || exit 3; fi
+    if [ "$LC_SCHEMA" != true ] && [ -n "$RCLASS" ]; then lc legacy-check "$RUN" >/dev/null || exit 3; fi
     if [ -n "$RCLASS" ] && [ -L "$SRC/out" ]; then
       refuse verify-output-link out="$(refusal_text "$SRC/out")"
     fi
@@ -2243,6 +2340,21 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     fi
     tm_lap checks
     reg_load; crc=0; NOREC=$NOREC check_run "$RUN" "$SRC" || crc=$?
+    if [ "$crc" != 3 ]; then
+      if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ] && [ -z "$SAVED" ]; then
+        # the transcript and the report as the run left them: the hashes dispatch.json records (transcript_sha256, report_sha256) are recomputed, and a file that
+        # changed after the run is named and fails the verify, as a failing gate does (nothing is recorded). A run from before they were recorded gets one note.
+        hrc=0; hout=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from local_run import hash_check; st, msgs = hash_check(sys.argv[2]); [print(m) for m in msgs]; sys.exit(st)' "$(dirname "$0")" "$RUN" </dev/null 2>&1) || hrc=$?
+        if [ "$hrc" != 0 ]; then
+          while IFS= read -r hl; do echo "qargi: $hl" >&2; done <<<"$hout"
+          echo "qargi: the transcript or the report of this run is not what the run recorded, so this run is not verified (nothing was recorded): run it again, or read what changed and clean the run" >&2
+          tm_lap save; tm_done verify_timings "$RUN"
+          if [ "$crc" = 2 ]; then cat "$CHECK_DIR/refs.diff" >&2 || exit 3; exit 2; fi
+          exit 1
+        fi
+        [ -z "$hout" ] || while IFS= read -r hl; do echo "qargi: $hl" >&2; done <<<"$hout"
+      fi
+    fi
     if [ "$crc" != 3 ] && ! publish_diagnostics; then
       # Still print a failed comparison from the private copy below.
       if [ "$crc" = 0 ]; then
@@ -2274,18 +2386,6 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
           exit 1
         fi
       fi
-      if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ] && [ -z "$SAVED" ]; then
-        # the transcript and the report as the run left them: the hashes dispatch.json records (transcript_sha256, report_sha256) are recomputed, and a file that
-        # changed after the run is named and fails the verify, as a failing gate does (nothing is recorded). A run from before they were recorded gets one note.
-        hrc=0; hout=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from local_run import hash_check; st, msgs = hash_check(sys.argv[2]); [print(m) for m in msgs]; sys.exit(st)' "$(dirname "$0")" "$RUN" </dev/null 2>&1) || hrc=$?
-        if [ "$hrc" != 0 ]; then
-          while IFS= read -r hl; do echo "qargi: $hl" >&2; done <<<"$hout"
-          echo "qargi: the transcript or the report of this run is not what the run recorded, so this run is not verified (nothing was recorded): run it again, or read what changed and clean the run" >&2
-          tm_lap save; tm_done verify_timings "$RUN"
-          exit 1
-        fi
-        [ -z "$hout" ] || while IFS= read -r hl; do echo "qargi: $hl" >&2; done <<<"$hout"
-      fi
       if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ]; then
         if [ "$LC_SCHEMA" = true ]; then
           if [ -z "$SAVED" ]; then
@@ -2306,7 +2406,10 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
           if [ -n "$SAVED" ] && [ "$RCLASS" = read-only ]; then
             python3 -I "$QARGI_TOOL/lib/report_scan.py" check "$SRC" <<<"${LRUNS[$RUN]}" >/dev/null || refuse verify-saved-report run="$(refusal_text "$RUN")"
           fi
-          [ -n "$SAVED" ] || save_run "$RUN" "$CHECK_DIR/refs.after" || fail "this verify marked nothing verified (the marks and the saved copy of an earlier passing verify, if any, stay as they were): verify again once its copy can be saved"
+          if [ -n "$SAVED" ] && [ "$RCLASS" = write ]; then
+            legacy_product "$RUN" verify >/dev/null || exit 1
+          fi
+          [ -n "$SAVED" ] || save_run "$RUN" "$CHECK_DIR/refs.after" || refuse verify-legacy-unsaved run="$(refusal_text "$RUN")"
           [ -n "$SAVED" ] || medium_saved "$RUN" || { tm_lap save; tm_done verify_timings "$RUN"; exit 1; }
           # RUN/verified is the snapshot the run's next verify compares against: staged in CHECK_DIR (the lead's state) and published by file_rewrite, through a
           # temporary file in the directory of SRC, synced and renamed there, never by a mv across filesystems, which leaves a partial file when it is cut off
@@ -2488,7 +2591,10 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
           lc_lock "$d" >/dev/null 2>&1 || { echo "kept $d: its lock is held by another verb, or cannot be opened"; exit 1; }
           saved_recover "${d##*/}" || { echo "kept $d: its saved copy is aside and could not be put back"; exit 1; }
           sv=$(saved_of "$d")
-          if [ -n "$sv" ] && [ ! -f "$sv/applied" ]; then
+          # The lifecycle marker in the registry selects the locked product
+          # check below. The saved applied file is only a compatibility copy.
+          if [ -n "$sv" ] && [ ! -f "$sv/applied" ] &&
+             ! reg_is "$d" '(.class == "write" and (.lifecycle == 1 or (.lifecycle == null and .closed)))'; then
             reg_val cls "$d" class
             if [ "$cls" = read-only ]; then
               saved_review_steps "${d##*/}" "$sv"
@@ -2497,6 +2603,9 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
             echo "kept $d: directory gone, and its saved copy $sv holds work that was never applied: qargi review apply --from-saved ${d##*/}, or qargi local clean $d --discard"; exit 1
           fi
           if [ -z "$sv" ] && reg_is "$d" 'has("lifecycle")'; then echo "kept $d: no current copy; retained lifecycle evidence requires explicit discard"; exit 1; fi
+          if [ -z "$sv" ] && { [ -e "$DA_STATE/apply/${d##*/}.json" ] || [ -L "$DA_STATE/apply/${d##*/}.json" ]; }; then
+            echo "kept $d: private apply evidence without a saved copy"; exit 1
+          fi
           cargs=("$d"); [ -n "$sv" ] || cargs+=(--discard)   # legacy record only
           out=$("$0" clean "${cargs[@]}" 2>&1 </dev/null) || { bulk_kept "$d" "$out"; exit 1; }
           printf '%s\n' "$out"
@@ -2554,6 +2663,11 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     RUN=$(readlink -m -- "${RUN%/*}")/${RUN##*/}   # resolve the parent, never a replacement at RUN itself
     actor_run_check "local clean" "$RUN" || exit $?   # a coordinator label: the run this clean removes (the path as resolved just above) is of its feature
     lc_ready "$RUN" ready-clean || exit 3
+    if [ -n "${QARGI_ARCHIVE_RUN:-}" ]; then
+      [ "$QARGI_ARCHIVE_RUN" = "$RUN" ] && [ -d "$RUN" ] && [ "$LC_SCHEMA" != true ] \
+        && [ -n "${QARGI_SNAP_CACHE:-}" ] && [ -f "$DA_STATE/runs-archive/${RUN##*/}.tar.gz" ] \
+        || refuse archive-authority-changed run="$(refusal_text "$RUN")"
+    fi
     if [ "$LC_SCHEMA" != true ]; then
       [ ! -L "$RUN" ] || die "clean: $RUN is a link, not a directory prepare made"
       lc legacy-check "$RUN" >/dev/null || exit 3
@@ -2649,6 +2763,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     # a run whose review apply is under way is not removed, --discard or not: the apply reads the run's files and its saved copy, and writes the branch and the record
     if aph=$(apply_lock_holder "$RUN"); then die "a review apply of $RUN is running (process $aph, $DA_STATE/apply/${RUN##*/}.json.run); nothing was removed: let it finish, then clean again"; fi
     if [ -n "$RUN" ] && [ ! -e "$RUN" ] && [ ! -L "$RUN" ]; then
+      [ -z "${QARGI_ARCHIVE_RUN:-}" ] || refuse archive-run-gone run="$(refusal_text "$RUN")"
       # the run directory is gone (a reboot that emptied a tmpfs, or removed by hand): only the registry's record and the saved copy are left
       case ${RUN##*/} in qargi.??????) ;; *) usage_die "clean needs a RUN dir made by prepare";; esac
       reg_has "$RUN" || usage_die "clean needs a RUN dir made by prepare ($RUN is gone and the lead's registry does not name it)"
@@ -2656,7 +2771,9 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       sv=$(saved_of "$RUN")
       if [ "$RCLASS" = read-only ] && [ -n "$DISCARD" ] && [ -n "$sv" ]; then clean_report "$sv/out"; fi
       reg_val rco "$RUN" closed
-      if [ -z "$DISCARD" ] && [ -z "$rco" ]; then   # a closed run (local close) is taken as applied by hand
+      if [ "$LC_SCHEMA" != true ] && [ -z "$DISCARD" ] && [ "$RCLASS" = write ]; then
+        legacy_clean_product
+      elif [ -z "$DISCARD" ] && [ -z "$rco" ]; then   # a closed run (local close) is taken as applied by hand
         [ -n "$sv" ] || die "$RUN is gone (directory gone) and nothing of it was saved: qargi local clean $RUN --discard drops its record"
         if [ "$RCLASS" = read-only ]; then
           saved_review_steps "${RUN##*/}" "$sv"
@@ -2665,15 +2782,8 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         fi
         if [ "$LC_SCHEMA" = true ]; then
           [ "$(jq -r '.status // ""' <<<"$APPLIED_AUTH")" = "done" ] || die "run has no completed authoritative apply record; work was never applied: qargi review apply --from-saved ${RUN##*/}, or apply the original run"
-          _ab=$(jq -r .branch <<<"$APPLIED_AUTH"); atip=$(jq -r .tip <<<"$APPLIED_AUTH")
-        else
-        [ -f "$sv/applied" ] || die "$RUN is gone (directory gone), and its saved copy $sv holds work that was never applied: qargi review apply --from-saved ${RUN##*/}, then qargi feature merge (--discard drops the record and the copy on purpose)"
-        read -r _ab atip _ < "$sv/applied"
+          check_apply_merge "$APPLIED_AUTH"
         fi
-        reg_val rp "$RUN" repo
-        [ -n "$rp" ] || die "$RUN is gone and was made from a repository URL, so whether its work is merged cannot be checked: --discard drops it on purpose"
-        mrc=0; merged_tip "$rp" "${atip:-}" "${_ab:-}" "$RUN" || mrc=$?
-        [ "$mrc" = 0 ] || die "$RUN's work (${atip:0:12}) is not merged into any branch yet: qargi feature merge NAME $_ab, then clean (--discard drops it on purpose)$(rwh=$(rewrite_hint "$rp" "$_ab"); [ -z "$rwh" ] || printf '\n%s' "$rwh")"
       fi
       tm_lap checks
       # the saved copy goes with the run, and its OUT may hold the only copy of a member's side file (a proposed diff): kept like a live OUT, before any cleanup is recorded
@@ -2738,27 +2848,20 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     acc=''; [ "$vrc" != 0 ] || acc=$(sed -n -e '/per runs\.owned_refs)$/s/^  //p' -e '/per runs\.owned_refs)$/!s/^  /accepted, the lead'"'"'s own move: /p' <<<"$vout") || exit 3
     # finished work is never dropped before it is merged: commits in the clone must be applied (review apply) and the applied tip must
     # be on a branch other than agent/*, in the real repository. --discard is the deliberate way to drop them.
-    if [ "$LC_SCHEMA" = true ] && [ -z "$DISCARD" ] && [ "$APPLIED_AUTH" != null ]; then
-      check_apply_merge "$APPLIED_AUTH"
-    elif [ -n "$nc" ] && [ "$nc" -gt 0 ] && [ -n "$(reg_get "$RUN" closed)" ]; then
+    # A reset to the base can leave zero local commits and a pending merge.
+    if [ -n "$DISCARD" ] && [ -n "${QARGI_SNAP_CACHE:-}" ]; then
+      [ "$LC_SCHEMA" != true ] && reg_is "$RUN" '.class == "write"' || refuse archive-authority-changed run="$(refusal_text "$RUN")"
+      legacy_clean_product
+    elif [ "$LC_SCHEMA" != true ] && [ -z "$DISCARD" ] && [ "$RCLASS" = write ]; then
+      legacy_clean_product
+    fi
+    if [ -n "$nc" ] && [ "$nc" -gt 0 ] && [ -n "$(reg_get "$RUN" closed)" ]; then
       echo "qargi: note: $RUN was closed as $(reg_get "$RUN" closed_by): its $nc commit(s) are taken as applied by hand" >&2
-    elif [ -n "$nc" ] && [ "$nc" -gt 0 ]; then
-      if [ -n "$DISCARD" ]; then echo "qargi: dropped $nc unmerged commit(s) of $RUN on purpose" >&2
-      else
-        if [ "$LC_SCHEMA" = true ]; then
-          [ "$(jq -r '.status // ""' <<<"$APPLIED_AUTH")" = "done" ] || die "run has no completed authoritative apply record; work was never applied: qargi review apply --from-saved ${RUN##*/}, or apply the original run"
-          _ab=$(jq -r .branch <<<"$APPLIED_AUTH"); atip=$(jq -r .tip <<<"$APPLIED_AUTH")
-        else
-        [ -f "$RUN/applied" ] || die "$RUN holds $nc commit(s) that were never applied: qargi review apply $RUN, then qargi feature merge, then clean (--discard drops them on purpose)"
-        read -r _ab atip _ < "$RUN/applied"
-        fi
-        reg_val rp "$RUN" repo   # the lead's registry, never RUN/repo.path; read in the verb's shell: a read that fails ends the verb, never skips the merge check
-        if [ -n "$rp" ]; then
-          mrc=0; merged_tip "$rp" "${atip:-}" "${_ab:-}" "$RUN" || mrc=$?
-          [ "$mrc" != 2 ] || die "$RUN/applied does not hold a commit name as its second word, so whether the work is merged cannot be checked: look at it, or --discard drops the run on purpose"
-          [ "$mrc" = 0 ] || die "$RUN's work (${atip:0:12}) is not merged into any branch yet: qargi feature merge NAME $_ab, then clean (--discard drops it on purpose)$(rwh=$(rewrite_hint "$rp" "$_ab"); [ -z "$rwh" ] || printf '\n%s' "$rwh")"
-        fi
-      fi
+    elif [ -n "$nc" ] && [ "$nc" -gt 0 ] && [ -n "$DISCARD" ]; then
+      echo "qargi: dropped $nc unmerged commit(s) of $RUN on purpose" >&2
+    fi
+    if [ "$LC_SCHEMA" = true ] && [ -z "$DISCARD" ]; then
+      check_apply_merge "$APPLIED_AUTH"
     fi
     reg_val rt "$RUN" tmpdir
     rrun=$(readlink -f -- "$RUN" 2>/dev/null) || rrun=$RUN   # the registry's name of the run, taken while the directory is there
@@ -2809,6 +2912,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     reg_load; reg_has "$RUN" || die "$RUN is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is closed"
     RUN=$(readlink -m -- "$RUN")
     lc_ready "$RUN" ready-clean || exit 3
+    reg_load
     reg_val rcl "$RUN" cleaned; [ -z "$rcl" ] || die "$RUN was cleaned already"
     reg_val rco "$RUN" closed; [ -z "$rco" ] || die "$RUN is closed already ($(reg_get "$RUN" closed_by)): qargi local clean $RUN removes its files"
     RCLASS=$(run_class "$RUN") || exit 3
@@ -2817,18 +2921,20 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       APPLIED_AUTH=$(lc applied "$RUN") || exit 3
       if [ "$APPLIED_AUTH" != null ]; then
         [ "$(jq -r '.status // ""' <<<"$APPLIED_AUTH")" = "done" ] || die "run has an authoritative apply record: finish/merge it, then clean"
-        _ab=$(jq -r .branch <<<"$APPLIED_AUTH")
-        die "$RUN was applied with qargi review apply ($_ab): merge that branch (qargi feature merge), then qargi local clean $RUN$(rwh=$(rewrite_hint "$(reg_get "$RUN" repo)" "$_ab"); [ -z "$rwh" ] || printf '\n%s' "$rwh")"
+        check_apply_merge "$APPLIED_AUTH"
+        die "$RUN was applied with qargi review apply and is merged. Use qargi local clean $RUN"
       fi
     fi
-    if [ -f "$RUN/applied" ]; then
-      read -r _ab _ < "$RUN/applied"
-      die "$RUN was applied with qargi review apply ($(cut -d' ' -f1 "$RUN/applied")): merge that branch (qargi feature merge), then qargi local clean $RUN$(rwh=$(rewrite_hint "$(reg_get "$RUN" repo)" "${_ab:-}"); [ -z "$rwh" ] || printf '\n%s' "$rwh")"
+    if [ "$LC_SCHEMA" = true ] && [ -f "$RUN/applied" ]; then
+      die "$RUN has an applied marker without private apply authority. Preserve the run and inspect the evidence"
     fi
     if [ "$LC_SCHEMA" = true ]; then
       lc current "$RUN" >/dev/null || refuse close-verify-missing run="$(refusal_text "$RUN")"
       lc product-matches "$RUN" >/dev/null || refuse close-output-changed run="$(refusal_text "$RUN")"
-    else [ -n "$(reg_get "$RUN" verified)" ] || [ -f "$RUN/verified" ] || die "$RUN has no passing verify: qargi local verify $RUN first (the refs of the repository must be checked before the run is closed)"; fi
+    else
+      saved_recover "${RUN##*/}" || fail "could not recover the verified legacy copy"
+      legacy_product "$RUN" close >/dev/null || refuse close-legacy-evidence run="$(refusal_text "$RUN")"
+    fi
     # the refs are checked again now (a ref may have changed since the first verify): changed refs are evidence, the run stays open
     vrc=0; vout=$(QARGI_VERIFY_REFS_ONLY=1 "$0" verify "$RUN" 2>&1 </dev/null) || vrc=$?
     [ "$vrc" != 4 ] || { printf '%s\n' "$vout" >&2; refuse close-diagnostics-unpublished run="$(refusal_text "$RUN")"; }

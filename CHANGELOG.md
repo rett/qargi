@@ -174,6 +174,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Legacy archive cleanup reports the ref comparison without overwriting archived diagnostics, so an interrupted removal can reuse the archive.
 - Archive cleanup preserves the run and archive when ownership answers cannot be read, decoded or interpreted as lists of ref patterns and protected branches.
 - Ref comparison requires an explicit ownership result even for a non-match. A closed input or a matcher that fails before it can answer keeps the archived run in place.
+- Legacy write runs keep their verified patches after manual close or apply. Cleanup checks the private apply record, patch series and merge even after scratch loss or a clone reset. Interrupted applies block manual close and ordinary cleanup.
+- Lifecycle tests now distinguish a stripped registry marker from a genuine legacy run. They check that refused verification and cleanup leave private evidence intact and that legacy verification grants no dispatch authority.
+- `qargi local close` checks the private applied tip before suggesting a merge or a rewrite. A reused branch or a public marker alone no longer supplies recovery commands.
+- The local journal test now supplies the private tip when comparing repository names byte for byte and checks that a wrong or missing tip suppresses rewrite advice.
+- The journal test checks the exit status of all four rewrite advice calls so a failed command cannot pass as successful silence.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
@@ -246,6 +251,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Cleanup requires prepared gitlinks for populated and retained submodule history and checks retained indexes for staged changes.
 - A failed ref listing, cached read, filter or key sort stops verification and legacy archive removal. Completed comparisons still report drift.
 - Ref comparison stops on failed snapshot or key input, interrupted ownership and symbolic-ref checks, and failed drift or accepted-move diagnostics. Legacy archive cleanup keeps the run for retry.
+- After a legacy manual close, `local clean` uses the private verification snapshot to count work even when a repeat save copied a changed `refs.before` or the patch series was empty.
+- `local verify` checks write diagnostics for hard links and validates legacy apply evidence before replacing any diagnostic, including on a failed comparison. A refused save now asks the lead to preserve evidence and resolve the refusal.
+- Legacy archive planning and removal require the run’s own completed apply and merged tip. An interrupted verifier keeps the archive and run for retry.
+- Repeat legacy verification keeps a previous unapplied patch collection when live or staged mail differs, including after an interrupted replacement.
+- Verification checks accepted output and report bindings before updating diagnostics. It rejects special destinations and stages all three files locally before replacing individual names.
+- Legacy cleanup advice checks the run’s private applied commit. It withholds discard advice when evidence conflicts or the merge is unconfirmed.
+- Bulk cleanup names the original applied commit even when refs pass. Cleanup offers branch merge or rewrite commands only with matching tip evidence.
+- After scratch loss, stale cleanup checks lifecycle write runs under lock even without an applied marker. A matching merged apply or verified manual closure can qualify.
 
 ## [0.3.23] - 2026-12-10
 

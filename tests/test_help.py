@@ -189,8 +189,15 @@ class Render(unittest.TestCase):
             self.assertIn(t, out)
         self.assertNotIn("\033", out)
 
+    def test_local_close_help_limits_branch_advice(self):
+        flat = " ".join(H.show_command("local", "close").split())
+        self.assertIn("only while it points to this run's private applied tip", flat)
+        self.assertIn("latest review:apply entry for that branch to match the private tip", flat)
+        self.assertNotIn("merge that branch", flat)
+
     def test_local_clean_help_describes_source_coverage_and_report_pairs(self):
         flat = " ".join(H.show_command("local", "clean").split())
+        self.assertIn("Merge advice checks the private applied tip", flat)
         self.assertIn("Clean checks HEAD and every local branch", flat)
         self.assertIn("outside the trusted starting refs and verified source history", flat)
         self.assertIn("new work at HEAD after a merged apply", flat)
