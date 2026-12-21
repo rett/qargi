@@ -396,7 +396,7 @@ reg_lock() {
   lock_open9 "$lock" && flock 9 && lock_ok 9 "$lock"
 }
 
-check_removal_locked() { # OWNER ROOT... under reg_lock
+check_removal_locked() { # cleanup|publish OWNER ROOT... under reg_lock
   python3 -I -c '
 import os, sys
 sys.path.insert(0, sys.argv[1])
@@ -404,7 +404,9 @@ import attempts as A
 try:
     fd = A.directory(os.path.abspath(sys.argv[2]), private_leaf=False)
     A.need(os.path.samestat(os.fstat(fd), os.stat(sys.argv[2])), "ambiguous registry directory")
-    A.check_removal(fd, A.removal_roots(sys.argv[4:]), sys.argv[3] or None)
+    mode, owner = sys.argv[3:5]
+    A.need(mode == "cleanup" or (mode == "publish" and owner), "invalid removal check")
+    A.check_removal(fd, A.removal_roots(sys.argv[5:]), owner or None, publication=mode == "publish")
 except (A.Refuse, OSError, ValueError) as e:
     sys.exit("qargi: " + str(e))' "$QARGI_TOOL/lib" "$DA_STATE" "$@"
 }
@@ -414,7 +416,7 @@ except (A.Refuse, OSError, ValueError) as e:
 guard_removal() (
   local owner=$1 remove=$2
   shift 2
-  reg_lock && check_removal_locked "$owner" "$@" || exit 1
+  reg_lock && check_removal_locked cleanup "$owner" "$@" || exit 1
   "$remove" "$@"
 )
 
@@ -442,7 +444,8 @@ saved_recover() {
   [ -n "$best" ] || return 0
   # The rename can hide a registration below the retired name from a
   # subsequent removal check. Bind the owner and protect both names here.
-  owner=$(reg_load && reg_id "$id") && guard_removal "$owner" saved_restore "$best" "$d" || {
+  owner=$(reg_load && reg_id "$id") &&
+    ( reg_lock && check_removal_locked publish "$owner" "$best" "$d" && saved_restore "$best" "$d" ) || {
     echo "qargi: the saved copy of $id that a save of local verify, cut off, left in $best could not be put back in $d" >&2
     return 1
   }

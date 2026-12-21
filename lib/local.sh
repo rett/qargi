@@ -452,11 +452,11 @@ save_run() {
   # through publication, pin or rollback, and disposal of the old bytes.
   (
     reg_lock || { echo "qargi: could not lock the registry; failed save left in $tmp" >&2; exit 1; }
-    if [ -z "$ready" ] || ! check_removal_locked "$run" "$tmp" "$d" ||
+    if [ -z "$ready" ] || ! check_removal_locked publish "$run" "$tmp" "$d" ||
        [ -L "$DA_STATE/runs" ] || [ -L "$tmp" ] || [ ! -d "$tmp" ] ||
        [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then
       # A hold on the destination alone need not strand the stage.
-      check_removal_locked "$run" "$tmp" && saved_stray_rm "$tmp" || echo "qargi: warning: failed save left in $tmp" >&2
+      check_removal_locked publish "$run" "$tmp" && saved_stray_rm "$tmp" || echo "qargi: warning: failed save left in $tmp" >&2
       echo "qargi: could not save a copy of $run in $d" >&2
       exit 1
     fi
@@ -468,7 +468,7 @@ save_run() {
       if [ "$xrc" = 0 ]; then
         pub=1; old=$tmp   # the new copy is in place, the previous one under the staging name
       elif [ "$xrc" = 3 ] && aside=$(mktemp -u "$DA_STATE/runs/.retired.$id.XXXXXX") &&
-           [ ! -e "$aside" ] && [ ! -L "$aside" ] && check_removal_locked "$run" "$aside" &&
+           [ ! -e "$aside" ] && [ ! -L "$aside" ] && check_removal_locked publish "$run" "$aside" &&
            mv -T -- "$d" "$aside" 2>/dev/null; then
         if mv -T -- "$tmp" "$d" 2>/dev/null; then
           # Keep the previous copy recoverable until the registry write succeeds.

@@ -1631,6 +1631,70 @@ class PublicationRecovery(_ReportCase):
         saved = self.state / "runs" / self.run.name
         return registry, row, snapshot, saved
 
+    def test_legacy_save_preserves_own_live_run(self):
+        saved = self.state / "runs" / self.run.name
+        for live in (saved, saved / "scratch" / self.run.name):
+            with self.subTest(live=live):
+                self.run = live
+                registry, row, _, _ = self.legacy_package()
+                sentinel = live / "clone/keep"
+                self.write(sentinel, b"uncollected work")
+                before = A.product_tree(saved)
+                result = self.legacy_save()
+                self.assertTrue(sentinel.exists(), result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("preserve RUN and TMP", result.stderr)
+                self.assertEqual(A.product_tree(saved), before)
+                self.assertEqual(registry.read_bytes(), A.encode(row))
+                self.assertFalse((saved / "verified").exists())
+                self.assertEqual(list(saved.parent.iterdir()), [saved])
+                shutil.rmtree(saved)
+
+    def test_legacy_save_preserves_own_registered_tmp(self):
+        registry, row, snapshot, saved = self.legacy_package()
+        alias = self.root / "alias"
+        alias.symlink_to(saved / "tmp")
+        row["tmpdir"] = str(alias)
+        self.write(registry, A.encode(row))
+        self.write(saved / "tmp/keep", b"temporary work")
+        before = A.product_tree(saved)
+        result = self.legacy_save()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("preserve RUN and TMP", result.stderr)
+        self.assertEqual(A.product_tree(saved), before)
+        self.assertEqual(registry.read_bytes(), A.encode(row))
+
+        # Recovery must not move TMP away from its registered name before
+        # the replacement check sees it.
+        aside = saved.with_name(f".retired.{saved.name}.ABC123")
+        saved.rename(aside)
+        row["tmpdir"] = str(aside / "tmp")
+        self.write(registry, A.encode(row))
+        result = self.legacy_save()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("preserve RUN and TMP", result.stderr)
+        self.assertFalse(saved.exists())
+        self.assertEqual(A.product_tree(aside), before)
+        self.assertEqual(registry.read_bytes(), A.encode(row))
+
+        # An internal TMP outside the destination permits normal publication.
+        (aside / "tmp").rename(self.run / "tmp")
+        row["tmpdir"] = str(self.run / "tmp")
+        self.write(registry, A.encode(row))
+        result = self.legacy_save()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((saved / "verified").read_bytes(), snapshot.read_bytes())
+        self.assertEqual((self.run / "tmp/keep").read_bytes(), b"temporary work")
+
+    def test_legacy_save_requires_owner_even_without_overlap(self):
+        registry, _, _, saved = self.legacy_package()
+        # The cached row still permits staging after the registration disappears.
+        result = self.legacy_save(': > "$DA_STATE/local-runs.jsonl"')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cannot inspect registered RUN and TMP paths", result.stderr)
+        self.assertFalse(saved.exists())
+        self.assertEqual(registry.read_bytes(), b"")
+
     def test_legacy_save_preserves_nested_registrations_and_pin(self):
         registry, _, snapshot, saved = self.legacy_package()
         owner = registry.read_bytes()
