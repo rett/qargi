@@ -190,6 +190,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local verify` now explains when Git cannot identify the recorded checkout. It exits 3 before comparing refs and preserves earlier verification evidence.
 - Lead checks now report `inspection failed` when private run evidence cannot be checked. They advise preserving and inspecting the run even when a read-only report is present.
 - When private evidence cannot be inspected, `qargi feature finish` and its dry run now advise preserving the affected runs and their output. Closing instructions apply only to runs that could be inspected.
+- `qargi lead compact-check` and `qargi feature finish` now advise preserving a run when its RUN or TMP contains or shares another registered run's RUN or TMP, even across projects and features. This changes guidance only. Cleanup behavior is unchanged.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
