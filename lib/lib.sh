@@ -143,12 +143,9 @@ actor_run_check() {
   reg_load
   if reg_has "$2"; then actor_check run-base "$1" "$(reg_get "$2" base)"; else actor_check run-unknown "$1" "$2"; fi
 }
-# out_has_report OUT -> 0 when OUT holds a report: a regular file (not a link) named report.md or *-report.md directly in it. The one test local.sh and
-# lib/lead_usage.py (has_report) share.
+# The same bounded, unambiguous selection as review check and lead advice.
 out_has_report() {
-  local f
-  for f in "$1"/report.md "$1"/*-report.md; do [ -f "$f" ] && [ ! -L "$f" ] && return 0; done
-  return 1
+  python3 -I "$QARGI_TOOL/lib/reports.py" present "$1"
 }
 # The lead's registry of local runs ($DA_STATE/local-runs.jsonl, one JSON line per run, written by `local prepare`, mode 600) is what decides what a run is
 # and where it came from: its directory, slug, base, temporary directory and the repository (repo: a real path; or url and cred: a repository URL and the path
@@ -552,7 +549,7 @@ reg_record() {
   RUN_REPO='' RUN_URL='' RUN_CRED='' RUN_ANS=''
   reg_has "$1" || { echo "qargi: $1 is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is trusted" >&2; return 1; }
   RUN_REPO=$(reg_get "$1" repo); RUN_URL=$(reg_get "$1" url); RUN_CRED=$(reg_get "$1" cred)
-  RUN_ANS=$(reg_json "$1" 'if (.answers | type) == "object" then .answers else empty end') || return 1
+  RUN_ANS=$(reg_json "$1" 'if has("answers") then .answers else empty end') || return 1
   [ -n "$RUN_REPO" ] || [ -n "$RUN_URL" ] || { echo "qargi: the lead's registry names no repository for $1: it cannot be verified" >&2; return 1; }
 }
 reg_id() {
@@ -741,6 +738,24 @@ res_name() {
     deployment) echo "$PROJECT-deployment-$ROLE";;
     *) return 1;;
   esac
+}
+
+# A temporary checkout can hold independent work even after its branch
+# disappears. Only legacy retry may inspect and release a named checkout.
+apply_checkout_guard() {
+  local path
+  [ -r "$DA_STATE" ] && [ -x "$DA_STATE" ] || fail "cannot inspect $DA_STATE for interrupted checkouts"
+  for path in "$DA_STATE"/apply-wt."${1##*/}".*; do
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    [ "$path" = "${2:-}" ] || refuse apply-checkout-remains path="$(refusal_text "$path")"
+  done
+}
+
+# A path or ref can exceed the catalogue's one-line limit. Never turn a
+# refusal into a renderer defect or print a shortened path as a command.
+refusal_text() {
+  if [[ -n $1 && ${#1} -le 200 && $1 != *[[:cntrl:]]* ]]; then printf '%s' "$1"
+  else printf '%s' '(unprintable or too long)'; fi
 }
 
 die() { echo "qargi: $*" >&2; exit 1; }

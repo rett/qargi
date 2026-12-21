@@ -425,6 +425,57 @@ def contract(err):
 
 
 class TheShellHelpers(unittest.TestCase):
+    def test_bulk_keeps_leading_and_later_records_separate(self):
+        script = """
+            source <(sed -n '/^bulk_kept() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            why=$(refuse clean-commits-uncovered clone=/fixture/clone count=1 2>&1)
+            later=$(refuse clean-apply-unmerged run=/fixture tip=123456789abc 2>&1)
+            bulk_kept /fixture "$why
+$later"
+        """
+        rc, out, err = sh(script)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([contract(line)["code"] for line in err.splitlines()],
+                         ["clean-commits-uncovered", "clean-apply-unmerged"])
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertRegex(out, r"^kept /fixture: refused .*never applied.*confirmed merge")
+        self.assertNotIn("qargi-refusal/1 ", out)
+
+    def test_interrupted_checkout_is_a_refusal_even_for_a_long_path(self):
+        with tempfile.TemporaryDirectory() as state:
+            for suffix in ("ABC123", "x" * 200):
+                path = os.path.join(state, "apply-wt.qargi.Abc123." + suffix)
+                os.mkdir(path)
+                rc, out, err = sh('apply_checkout_guard qargi.Abc123', QARGI_STATE=state, QARGI_VERB="local clean")
+                self.assertEqual((rc, out), (1, ""), err)
+                obj = contract(err)
+                self.assertEqual((obj["code"], obj["verb"]), ("apply-checkout-remains", "local clean"))
+                self.assertNotIn(path, obj["detail"])
+                self.assertIn("interrupted checkout remains", err)
+                if suffix == "ABC123" and len(path) <= R.VALUE_MAX:
+                    self.assertEqual(obj["detail"], "path=" + R.digest(path))
+                    self.assertIn(path, err)
+                os.rmdir(path)
+
+    def test_commit_preservation_reports_counts_and_keeps_plain_resume_advice(self):
+        script = """
+            source <(sed -n '/^clean_commits() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            RUN=/fixture/run KEEP_PLAIN=1
+            python3() {
+                if [ "$2" = -c ]; then echo "$COUNTS"; else command python3 "$@"; fi
+            }
+            clean_commits "$RUN" ""
+        """
+        for counts, code in (("3 2", "clean-commits-uncovered"), ("", "clean-commits-unknown")):
+            rc, out, err = sh(script, COUNTS=counts)
+            self.assertEqual((rc, out), (1, ""), err)
+            obj = contract(err)
+            self.assertEqual(obj["code"], code)
+            self.assertNotIn("--discard", err)
+            self.assertEqual(obj["detail"], "clone=" + R.digest("/fixture/run/clone") + (" count=2" if counts else ""))
+            if counts:
+                self.assertIn("2 commit(s) on HEAD or other local branches outside the collected history", err)
+
     def test_refuse_prints_the_refusal_and_exits_with_the_code_status(self):
         rc, out, err = sh('verb=push; refuse plan-stale moved=head,base token=012345012345; echo not-reached', PROJECT="acme", QARGI_ROLE="lead")
         self.assertEqual((rc, out), (1, ""))

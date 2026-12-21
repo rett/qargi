@@ -127,10 +127,12 @@ print('fixture transcript')
 ''')
         self.fake.chmod(0o755)
 
-    def cmd(self, *args, ok=True, input=None):
+    def cmd(self, *args, ok=True, input=None, exit_code=None):
         p = subprocess.run([str(ROOT / "bin/qargi"), *map(str, args)], cwd=self.repo,
                            env=self.env, text=True, input=input, capture_output=True, timeout=30)
-        if ok:
+        if exit_code is not None:
+            self.assertEqual(p.returncode, exit_code, p.stdout + p.stderr)
+        elif ok:
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         else:
             self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -151,6 +153,31 @@ print('fixture transcript')
         self.saved = self.state / "runs" / self.run.name
         self.record = Path(self.store.path) / "state.json"
         return self.run
+
+    def archive_product(self):
+        self.collect()
+        branch = "agent/archive-" + self.run.name
+        self.cmd("review", "apply", self.run, "--branch", branch, "--project", "demo")
+        self.git("branch", "feature/archive-" + self.run.name, branch)
+
+    def collect(self):
+        clone = self.run / "clone"
+        (clone / "result.txt").write_text("result\n")
+        self.git("-c", "user.name=Fixture Member", "-c", "user.email=member@example.invalid", "add", "result.txt", repo=clone)
+        self.git("-c", "user.name=Fixture Member", "-c", "user.email=member@example.invalid", "commit", "-q", "-m", "Add result", "-m",
+                 "Record the offline fixture result for integration testing.", repo=clone)
+        sha = self.git("rev-parse", "HEAD", repo=clone)
+        patches = self.run / "out/patches"
+        patches.mkdir()
+        self.git("format-patch", "--binary", "-o", str(patches), self.sha + "..HEAD", repo=clone)
+        manifest = {"status": "DONE", "commits": [{"sha": sha, "subject": "Add result"}],
+                    "done": {"command": "true", "exit_code": 0},
+                    "gates": [{"name": "secret-scan", "command": "qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", "result": "pass",
+                               "exit_code": 0, "verdict_line": "secret-scan pass 1 commits, 0 allowed"}],
+                    "commit_advice": [{"sha": sha, "why_separate": "fixture", "depends_on": [], "builds_alone": True}],
+                    "patch_groups": [{"name": "fixture", "why": "fixture", "commits": [sha]}]}
+        (self.run / "out/manifest.json").write_text(json.dumps(manifest))
+        (self.run / "out/series.md").write_text("One fixture patch.\n")
 
     def state_json(self):
         return json.loads(self.record.read_text())
@@ -263,9 +290,8 @@ class PrepareAndVerify(Integration):
     def test_legacy_ref_warning_precedes_discard_advice(self):
         self.prepare()
         self.unmark()
-        (self.run / 'out/manifest.json').write_text('{}')
-        (self.run / 'applied').write_text(f'agent/example {self.sha} now\n')
-        with (self.run / 'refs.before').open('a') as f:
+        self.archive_product()
+        with (self.run / 'verified').open('a') as f:
             f.write('local refs/heads/gone ' + self.sha + '\n')
         work = self.run / 'clone/notes'
         work.write_bytes(b'wanted')
@@ -303,7 +329,8 @@ class PrepareAndVerify(Integration):
                     out = self.cmd('local', 'clean', '--stale', '0', '--scratch', self.root,
                                    '--yes', ok=route != 'gone-kept')
                 if route == 'gone-kept':
-                    self.assertIn('work that was never applied', out)
+                    self.assertIn(f'qargi local verify --saved {self.run.name}, then qargi review check {self.saved}/out --lead', out)
+                    self.assertNotIn('review apply --from-saved', out)
                     self.assertTrue((self.saved / 'out/report.md').exists())
                     self.cmd('local', 'clean', self.run, '--discard')
                 else:
@@ -578,17 +605,50 @@ class PrepareAndVerify(Integration):
         self.record.write_text("{broken")
         self.cmd("local", "verify", self.run, ok=False)
         self.record.write_bytes(original)
+
+        # Stripping the marker leaves a complete private generation in place.
         reg = self.state / "local-runs.jsonl"
         row = json.loads(reg.read_text())
         del row["lifecycle"]
         reg.write_text(json.dumps(row) + "\n")
-        self.assertIn("legacy run", self.cmd("local", "verify", self.run))
-        self.assertIn("legacy run", self.cmd("local", "run", self.run, ok=False))
-        before = self.bytes_tree(self.run)
-        tmp = Path((self.run / 'tmpdir').read_text().strip())
-        self.assertIn('ownership unavailable', self.cmd('local', 'clean', self.run, '--discard', ok=False))
-        self.assertEqual(before, self.bytes_tree(self.run))
-        self.assertTrue(tmp.is_dir())
+        tmp = Path(row["tmpdir"])
+        (tmp / "keep").write_bytes(b"temporary evidence")
+        (self.run / "out/report.md").write_bytes(b"member evidence")
+        self.assertTrue(self.record.is_file())
+
+        def evidence():
+            trees = {}
+            for root in (self.run, tmp, Path(self.store.path), self.saved):
+                if root.is_symlink():
+                    trees[root] = root.readlink()
+                elif root.is_dir():
+                    trees[root] = root.lstat().st_mode, self.bytes_tree(root), {
+                        p.relative_to(root): (p.lstat().st_mode, p.readlink() if p.is_symlink() else None)
+                        for p in root.rglob("*")}
+                elif root.exists():
+                    trees[root] = root.lstat().st_mode
+            return reg.read_bytes(), trees
+
+        before = evidence()
+        for args in (("verify", self.run), ("clean", self.run, "--discard")):
+            with self.subTest(verb=args[0]):
+                out = self.cmd("local", *args, exit_code=3)
+                self.assertIn("ownership unavailable: private lifecycle evidence exists for an unmarked run", out)
+                self.assertEqual(before, evidence())
+        self.assertIn("actual runtime dispatch requires re-prepare", self.cmd("local", "run", self.run, exit_code=1))
+        self.assertEqual(before, evidence())
+
+    def test_legacy_verify_succeeds_but_actual_dispatch_requires_reprepare(self):
+        self.prepare()
+        self.unmark()
+        self.assertIn("legacy run: writable snapshots", self.verify())
+        self.assertTrue(self.registry_row()["verified"])
+        self.assertEqual((self.saved / "verified").read_bytes(), (self.run / "verified").read_bytes())
+        before = self.bytes_tree(self.run), self.bytes_tree(self.saved), self.registry_row()
+        out = self.cmd("local", "run", self.run, exit_code=1)
+        self.assertIn("legacy run: actual runtime dispatch requires re-prepare", out)
+        self.assertEqual(before, (self.bytes_tree(self.run), self.bytes_tree(self.saved), self.registry_row()))
+        self.assertFalse(Path(self.store.path).exists())
 
     def test_external_read_only_report_without_dispatch(self):
         self.prepare("review")
@@ -642,6 +702,193 @@ class ApplyAndSignals(Integration):
         self.assertIn("cleaned already", self.cmd("local", "clean", self.run))
         self.assertEqual(os.listdir(receipts), [receipt.name])
 
+    def test_report_publication_status_and_conflict(self):
+        for command in (("review", "save"), ("local", "report")):
+            for status, other in (("BLOCKED", "DONE"), ("DONE", "BLOCKED")):
+                with self.subTest(command=command, status=status):
+                    self.prepare("review")
+                    text = "\n**Status:** " + status + "\n# Findings\nNone\n# Checked\nRead\nverdict: revise\n"
+                    self.cmd(*command, self.run, input=text)
+                    out = self.run / "out"
+                    self.assertEqual(json.loads((out / "manifest.json").read_text())["status"], status)
+                    self.cmd("review", "check", out, ok=False)
+                    self.cmd("review", "check", out, "--lead")
+                    self.cmd(*command, self.run, "--force", input=text.replace(status, other), ok=False)
+                    self.assertEqual((out / "report.md").read_text(), text)
+
+    def test_legacy_external_report_has_only_one_name_before_save(self):
+        self.prepare("review")
+        self.unmark()
+        self.cmd("review", "save", self.run, input="# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+        out = self.run / "out"
+        other = self.root / "second-name"
+        other.hardlink_to(out / "report.md")
+        self.cmd("review", "check", out, "--lead", ok=False)
+        error = self.cmd("local", "verify", self.run, ok=False)
+        self.assertIn("regular file with a single name", error)
+        self.assertFalse(self.saved.exists())
+        self.assertFalse((self.run / "verified").exists())
+        self.assertFalse(self.registry_row().get("verified"))
+        other.unlink()
+        self.verify()
+        self.cmd("review", "check", self.saved / "out", "--lead")
+
+    def test_linked_output_cannot_redirect_review_or_verification(self):
+        alternate = self.root / "alternate"
+        (alternate / "out").mkdir(parents=True)
+        (alternate / "out/report.md").write_text("DONE\n# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+        (alternate / "out/manifest.json").write_text('{"status":"DONE","commits":[]}')
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self.prepare("review")
+                if legacy:
+                    self.unmark()
+                self.cmd("review", "save", self.run, input="# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+                self.verify()
+                for root in (self.run, self.saved):
+                    out = root / "out"
+                    for name in ("manifest.json", "report.md"):
+                        shutil.copyfile(alternate / "out" / name, root / name)
+                    out.rename(root / "original")
+                    self.cmd("review", "check", root, "--lead", ok=False)
+                    out.symlink_to(alternate)
+                    for path in (root, out):
+                        error = self.cmd("review", "check", path, "--lead", ok=False)
+                        self.assertIn("linked output directory", error)
+                    args = (self.run,) if root == self.run else ("--saved", self.run.name)
+                    self.cmd("local", "verify", *args, ok=False)
+                    out.unlink()
+                    (root / "original").rename(out)
+                    self.cmd("review", "check", root, "--lead")
+                    self.cmd("review", "check", out, "--lead")
+
+    def refuse_linked_legacy_base(self):
+        before = self.bytes_tree(self.saved) if self.saved.exists() else None
+        row = self.registry_row()
+        source = self.run / "refs.before"
+        diagnostics = [self.run / name for name in ("refs.after", "refs.accepted", "refs.diff")]
+
+        def evidence():
+            return {p.name: (p.stat().st_ino, p.read_bytes())
+                    for p in [source, self.run / "verified", *diagnostics] if p.exists()}
+
+        for link in [self.root / "second-name", *diagnostics]:
+            with self.subTest(link=link.name, repeat=before is not None):
+                link.unlink(missing_ok=True)
+                link.hardlink_to(source)
+                try:
+                    original = evidence()
+                    self.cmd("review", "check", self.run, "--lead", ok=False)
+                    error = self.cmd("local", "verify", self.run, ok=False)
+                    self.assertIn("regular file with a single name", error)
+                    self.assertTrue(link.samefile(source))
+                    self.assertEqual(evidence(), original)
+                    self.assertEqual(self.registry_row(), row)
+                    if before is not None:
+                        self.assertEqual(self.bytes_tree(self.saved), before)
+                finally:
+                    link.unlink()
+        if before is None:
+            self.assertFalse(self.saved.exists())
+            self.assertFalse((self.run / "verified").exists())
+        else:
+            self.cmd("review", "check", self.saved, "--lead")
+        self.cmd("review", "check", self.run, "--lead")
+
+    def refuse_invalid_legacy_pair(self):
+        manifest = self.run / "out/manifest.json"
+        original = manifest.read_bytes()
+        names = ("refs.after", "refs.accepted", "refs.diff")
+
+        def evidence():
+            return (self.registry_row(), self.bytes_tree(self.saved), self.bytes_tree(self.run),
+                    [p.stat().st_ino for p in [manifest, *(self.run / n for n in names)]])
+
+        # An unrelated branch is an unaccepted ref even after a passing verify.
+        for changed in (False, True):
+            if changed:
+                self.git("branch", "unexpected")
+            try:
+                for bad in (*names, "malformed", "conflict"):
+                    with self.subTest(changed=changed, product=bad):
+                        if bad in names:
+                            path = self.run / bad
+                            previous = path.read_bytes()
+                            path.unlink()
+                            path.hardlink_to(manifest)
+                        else:
+                            manifest.write_bytes(b"{" if bad == "malformed" else b'{"status":"DONE"}')
+                        before = evidence()
+                        out = self.cmd("local", "clean", self.run, ok=False)
+                        self.assertIn("cannot inspect report", out)
+                        self.assertNotIn("refs of the repository changed", out)
+                        with mock.patch.dict(self.env, QARGI_VERIFY_REFS_ONLY="1"):
+                            out = self.cmd("local", "verify", self.run, ok=False)
+                        self.assertIn("REFS CHANGED" if changed else "ref comparison passed", out)
+                        self.assertEqual(evidence(), before)
+                        if bad in names:
+                            self.assertTrue(path.samefile(manifest))
+                            path.unlink()
+                            path.write_bytes(previous)
+                        else:
+                            manifest.write_bytes(original)
+            finally:
+                if changed:
+                    self.git("branch", "-d", "unexpected")
+
+    def test_saved_package_after_scratch_loss(self):
+        self.fake.write_text(f"#!{sys.executable}\n" + """
+import sys
+from pathlib import Path
+if '-o' in sys.argv:
+    scan = next(line for line in sys.stdin if line.startswith('SECRET_SCAN='))
+    Path(sys.argv[sys.argv.index('-o') + 1]).write_text(
+        'BLOCKED\\n# Findings\\nNone\\n# Checked\\n' + scan + 'verdict: revise\\n')
+""")
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self.prepare("review")
+                self.cmd("local", "run", self.run)
+                if legacy:
+                    self.unmark()
+                    self.refuse_linked_legacy_base()
+                verified = self.verify()
+                steps = f"qargi local verify --saved {self.run.name}, then qargi review check {self.saved}/out --lead"
+                self.assertIn(steps, verified)
+                self.assertNotIn("review apply --from-saved", verified)
+                self.assertFalse((self.saved / "dispatch.json").exists())
+                self.assertEqual(json.loads((self.saved / "out/manifest.json").read_text())["status"], "BLOCKED")
+                if legacy:
+                    receipt = self.saved / "report-scan.json"
+                    accepted = receipt.read_bytes()
+                    self.refuse_invalid_legacy_pair()
+                    self.refuse_linked_legacy_base()
+                    self.verify()
+                    self.assertEqual(receipt.read_bytes(), accepted)
+                    self.assertEqual(self.registry_row()["report_scan_sha256"], A.digest(accepted))
+                    # Fail the registry rename after publishing the saved directory.
+                    shim = self.bin / "mv"
+                    real_mv = shutil.which("mv")
+                    shim.write_text('#!/bin/bash\n[ "${!#}" != "$QARGI_STATE/local-runs.jsonl" ] || exit 1\n'
+                                    f'exec {shlex.quote(real_mv)} "$@"\n')
+                    shim.chmod(0o755)
+                    before = self.bytes_tree(self.saved)
+                    error = self.cmd("local", "verify", self.run, ok=False)
+                    shim.unlink()
+                    self.assertIn("legacy report generation was not recorded", error)
+                    self.assertEqual(self.bytes_tree(self.saved), before)
+                    self.assertEqual(self.registry_row()["report_scan_sha256"], A.digest(accepted))
+                shutil.rmtree(self.run)
+                listing = self.cmd("local", "list", "--scratch", self.root)
+                self.assertIn(steps, listing)
+                self.assertNotIn("review apply --from-saved", listing)
+                self.cmd("local", "verify", "--saved", self.run.name)
+                self.cmd("review", "check", self.saved / "out", ok=False)
+                self.assertIn("verdict: revise", self.cmd("review", "check", self.saved / "out", "--lead"))
+                (self.saved / "report-scan.json").unlink()
+                self.cmd("local", "verify", "--saved", self.run.name, ok=False)
+                self.cmd("review", "check", self.saved / "out", "--lead", ok=False)
+
     def test_saved_generation_failure_recovery_and_identity(self):
         self.prepare()
         (self.run / "out/report.md").write_text("C1")
@@ -686,7 +933,7 @@ class ApplyAndSignals(Integration):
         with self.locked():
             refs = (Path(self.store.path) / a["baseline"]).read_bytes()
             pending = self.store.gate_pending(refs, epoch=int(time.time()))
-            plan = {"final": None, "package": None}
+            plan = {"final": None, "package": None, "class": "write"}
             with mock.patch.object(R, "run_started", side_effect=OSError("setup failed")):
                 with self.assertRaises(OSError):
                     R.run_it(plan, str(self.run), {"pending": pending, "refs": refs.decode()})
@@ -727,24 +974,123 @@ class ApplyAndSignals(Integration):
                 self.assertIsNone(self.state_json()['attempts'][-1]['verified'])
                 self.assertFalse(R.group_left(dispatch['member']))
 
-    def collect(self):
+    def test_merged_run_keeps_uncollected_head_then_cleans_rewritten_series(self):
+        self.prepare()
+        self.collect()
+        self.verify()
         clone = self.run / "clone"
-        (clone / "result.txt").write_text("result\n")
-        self.git("-c", "user.name=Fixture Member", "-c", "user.email=member@example.invalid", "add", "result.txt", repo=clone)
-        self.git("-c", "user.name=Fixture Member", "-c", "user.email=member@example.invalid", "commit", "-q", "-m", "Add result", "-m",
-                 "Record the offline fixture result for integration testing.", repo=clone)
-        sha = self.git("rev-parse", "HEAD", repo=clone)
+        source = self.git("rev-parse", "HEAD", repo=clone)
+        self.cmd("review", "apply", self.run, "--project", "demo")
+        self.assertNotEqual(self.git("rev-parse", "agent/example"), source)
+        self.git("merge", "--no-edit", "agent/example")
+        self.git("switch", "-c", "other", repo=clone)
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "uncollected", "--allow-empty", repo=clone)
+        tip = self.git("rev-parse", "HEAD", repo=clone)
+        manifest = self.run / "out/manifest.json"
+        original = manifest.read_bytes()
+        manifest.write_text(json.dumps({"status": "DONE", "commits": [{"sha": tip}]}))
+        evidence = lambda: ([self.bytes_tree(p) for p in (self.run, self.saved, self.state / "attempts",
+                                                          self.state / "apply")], self.registry_row())
+        before = evidence()
+        for args in ((self.run,), ("--applied", "--scratch", self.root), ("--stale", "0", "--yes", "--scratch", self.root)):
+            self.assertIn("outside the collected history", self.cmd("local", "clean", *args, ok=False))
+            self.assertEqual(evidence(), before)
+        manifest.write_bytes(original)
+        self.git("switch", "agent/example", repo=clone)
+        self.git("branch", "-D", "other", repo=clone)
+        self.cmd("local", "clean", self.run)
+        self.assertFalse(self.run.exists())
+
+    def test_legacy_manual_close_does_not_cover_a_later_collection(self):
+        self.prepare()
+        self.unmark()
+        self.collect()
+        self.verify()
+        self.cmd("local", "close", self.run, "--applied-by-am")
+        saved = self.bytes_tree(self.saved)
+        clone = self.run / "clone"
+        (clone / "result.txt").write_text("later\n")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qam", "later work", repo=clone)
+        extra = self.git("rev-parse", "HEAD", repo=clone)
         patches = self.run / "out/patches"
-        patches.mkdir()
-        self.git("format-patch", "--binary", "-o", str(patches), self.sha + "..HEAD", repo=clone)
-        manifest = {"status": "DONE", "commits": [{"sha": sha, "subject": "Add result"}],
-                    "done": {"command": "true", "exit_code": 0},
-                    "gates": [{"name": "secret-scan", "command": "qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", "result": "pass",
-                               "exit_code": 0, "verdict_line": "secret-scan pass 1 commits, 0 allowed"}],
-                    "commit_advice": [{"sha": sha, "why_separate": "fixture", "depends_on": [], "builds_alone": True}],
-                    "patch_groups": [{"name": "fixture", "why": "fixture", "commits": [sha]}]}
-        (self.run / "out/manifest.json").write_text(json.dumps(manifest))
-        (self.run / "out/series.md").write_text("One fixture patch.\n")
+        self.git("format-patch", "--binary", "--start-number=2", "-o", str(patches), "HEAD~..HEAD", repo=clone)
+        before = self.bytes_tree(patches)
+        self.assertEqual(len(list(patches.glob("*.patch"))), 2)
+        self.assertIn("closed legacy run", self.cmd("local", "verify", self.run, ok=False))
+        self.assertIn("outside the collected history", self.cmd("local", "clean", self.run, ok=False))
+        self.assertEqual(self.git("rev-parse", "HEAD", repo=clone), extra)
+        self.assertEqual(self.bytes_tree(patches), before)
+        self.assertEqual(self.bytes_tree(self.saved), saved)
+        self.assertFalse(self.registry_row().get("cleaned"))
+
+    def test_legacy_saved_only_cleanup_checks_the_private_series(self):
+        self.prepare()
+        self.unmark(started="2020-01-01T00:00:00Z")
+        self.collect()
+        self.verify()
+        self.cmd("review", "apply", self.run, "--project", "demo")
+        self.git("merge", "--ff-only", "agent/example")
+        shutil.rmtree(self.run)
+        stale = ("--stale", "0", "--yes", "--scratch", self.root)
+        for path in (self.saved / "applied", next((self.saved / "out/patches").glob("*.patch"))):
+            original = path.read_bytes()
+            path.write_bytes(original + b"extra\n")
+            before = self.bytes_tree(self.saved), self.bytes_tree(self.state / "apply"), self.registry_row()
+            for args in ((self.run,), stale):
+                self.assertIn("legacy product", self.cmd("local", "clean", *args, ok=False))
+                self.assertEqual((self.bytes_tree(self.saved), self.bytes_tree(self.state / "apply"),
+                                  self.registry_row()), before)
+            path.write_bytes(original)
+        self.cmd("local", "clean", *stale)
+        self.assertFalse(self.saved.exists())
+
+    def test_legacy_cleanup_after_reverification_of_a_rewritten_apply(self):
+        self.prepare()
+        self.unmark()
+        self.collect()
+        self.verify()
+        clone = self.run / "clone"
+        source = self.git("rev-parse", "HEAD", repo=clone)
+        alias = self.root / "scratch-alias"
+        alias.symlink_to(self.run.parent, target_is_directory=True)
+        self.cmd("review", "apply", alias / self.run.name, "--project", "demo")
+        private = self.state / "apply" / (self.run.name + ".json")
+        original = private.read_bytes()
+        applied = json.loads(original)
+        self.assertNotEqual(applied["tip"], source)
+        self.assertEqual(applied["base"], self.sha)
+        self.assertEqual(applied["status"], "done")
+        self.assertRegex(applied["series"], r"^[0-9a-f]{64}$")
+        self.git("merge", "--ff-only", "agent/example")
+        advanced = self.commit()
+        self.verify()
+        self.assertIn("local refs/heads/develop " + advanced, (self.saved / "verified").read_text())
+        self.assertEqual(private.read_bytes(), original)
+
+        def evidence():
+            return (self.bytes_tree(self.run), self.bytes_tree(self.saved),
+                    self.bytes_tree(self.state / "apply"), self.registry_row())
+
+        self.git("switch", "-c", "other", repo=clone)
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "extra", "--allow-empty", repo=clone)
+        extra = self.git("rev-parse", "HEAD", repo=clone)
+        private.write_bytes(A.encode(dict(applied, base=extra)))
+        before = evidence()
+        self.assertIn("cannot inspect commits", self.cmd("local", "clean", self.run, ok=False))
+        self.assertEqual(evidence(), before)
+        private.write_bytes(original)
+        for branch in ("other", "agent/example"):
+            self.git("switch", branch, repo=clone)
+            before = evidence()
+            self.assertIn("outside the collected history", self.cmd("local", "clean", self.run, ok=False))
+            self.assertEqual(evidence(), before)
+        self.git("branch", "-D", "other", repo=clone)
+        self.cmd("local", "clean", alias / self.run.name)
+        self.assertFalse(self.run.exists() or self.saved.exists())
+        self.assertTrue(self.registry_row().get("cleaned"))
 
     def test_merged_run_with_dirty_clone_survives_bulk_cleanup(self):
         self.prepare()
@@ -816,6 +1162,65 @@ class ApplyAndSignals(Integration):
         self.assertIn("closed", self.dispatch(ok=False))
         self.cmd("local", "clean", self.run)
         self.cmd("local", "run", self.run, "--again", ok=False)
+
+    def test_reset_does_not_authorize_removal_of_a_collection(self):
+        self.prepare()
+        self.collect()
+        self.verify()
+        self.git("reset", "--hard", self.sha, repo=self.run / "clone")
+        self.assertIn("never applied", self.cmd("local", "clean", self.run, ok=False))
+        self.cmd("review", "apply", self.run, "--project", "demo")
+        self.assertIn("not merged", self.cmd("local", "clean", self.run, ok=False))
+        self.git("merge", "--no-edit", "agent/example")
+        self.cmd("local", "clean", self.run)
+        self.assertFalse(self.run.exists())
+
+    def test_ordinary_resume_keeps_changed_mail_and_rechecks_merge_after_run_loss(self):
+        self.prepare()
+        self.collect()
+        self.verify()
+        self.cmd("review", "apply", self.run, "--project", "demo")
+        self.git("branch", "feature/landed", "agent/example")
+        private = self.state / "apply" / (self.run.name + ".json")
+        intent = self.state / "attempts" / self.store.clean_name
+        with self.locked():
+            self.store.clean_begin()
+            self.store.clean_stage()
+            self.store.clean_work()
+        tomb = self.saved.with_name(".clean." + self.run.name)
+        mail, = (tomb / "out/patches").glob("*.patch")
+        original = mail.read_bytes()
+
+        def evidence():
+            return self.bytes_tree(tomb), self.bytes_tree(self.state / "attempts"), self.bytes_tree(self.state / "apply"), self.registry_row()
+
+        def refuse_change():
+            mail.write_bytes(original + b"changed")
+            before = evidence()
+            self.assertIn("changed patches", self.cmd("local", "clean", self.run, ok=False))
+            self.cmd("local", "clean", self.run, "--discard", ok=False)
+            self.assertEqual(evidence(), before)
+            mail.write_bytes(original)
+
+        refuse_change()
+        self.assertTrue(private.is_file())
+        with self.locked():
+            p = subprocess.run(["bash", "-c", '. "$1/lib/lib.sh"; reg_edit "$2" cleaned exact',
+                                "test", str(ROOT), str(self.run)], env=self.env, capture_output=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            row = self.store.clean_pending()
+            row["phase"] = "deleting"
+            self.store._clean_commit(row)
+        (tomb / "attempt").unlink()
+        private.unlink()
+        refuse_change()
+        self.git("branch", "-D", "feature/landed")
+        before = evidence()
+        self.assertIn("not merged", self.cmd("local", "clean", self.run, ok=False))
+        self.assertEqual(evidence(), before)
+        self.git("branch", "feature/restored", "agent/example")
+        self.assertIn("finished interrupted cleanup", self.cmd("local", "clean", self.run))
+        self.assertFalse(tomb.exists() or intent.exists())
 
     def test_saved_apply_after_directory_loss(self):
         self.prepare()
@@ -940,12 +1345,12 @@ class ApplyAndSignals(Integration):
                 refs = (Path(self.store.path) / "prepared.refs").read_bytes()
                 pending = self.store.gate_pending(refs, epoch=int(time.time()))
                 original = A.Store.begin
-                def begin(store, *args):
-                    result = original(store, *args)
+                def begin(store, *args, **kwargs):
+                    result = original(store, *args, **kwargs)
                     os.kill(os.getpid(), signum)
                     return result
                 with mock.patch.object(A.Store, "begin", begin), mock.patch.object(R, "run_started") as started:
-                    rc = R.run_it({"final": None, "package": None}, str(self.run),
+                    rc = R.run_it({"final": None, "package": None, "class": "write"}, str(self.run),
                                   {"pending": pending, "refs": refs.decode()})
                 self.assertEqual(rc, 128 + signum)
                 started.assert_not_called()
@@ -1187,16 +1592,17 @@ class Cleanup(Integration):
             refs = (Path(self.store.path) / 'prepared.refs').read_bytes()
             pending = self.store.gate_pending(refs, epoch=int(time.time()))
             original = A.Store.begin
-            def begin(store, *args):
-                result = original(store, *args)
+            def begin(store, *args, **kwargs):
+                result = original(store, *args, **kwargs)
                 os.kill(os.getpid(), signal.SIGTERM)
                 return result
             with mock.patch.object(A.Store, 'begin', begin), mock.patch.object(R, 'run_started') as started:
-                rc = R.run_it({'final': None, 'package': None}, str(self.run),
+                rc = R.run_it({'final': None, 'package': None, 'class': 'read-only'}, str(self.run),
                               {'pending': pending, 'refs': refs.decode()})
         self.assertEqual(rc, 128 + signal.SIGTERM)
         started.assert_not_called()
         self.assertEqual(self.state_json()['attempts'][-1]['dispatch']['outcome'], 'not-started')
+        self.assertIs(self.state_json()['attempts'][-1]['dispatch']['report_scan_required'], False)
         tmp = Path((self.run / 'tmpdir').read_text().strip())
         (tmp / 'wanted-evidence').write_text('keep')
         self.assertTrue((Path(self.store.path) / 'a1.saved.1/out').is_dir())
@@ -1209,6 +1615,86 @@ class Cleanup(Integration):
         self.cmd('local', 'clean', self.run, '--discard')
         self.assertFalse(tmp.exists())
         self.assertFalse(self.run.exists())
+
+    def test_clean_requires_a_nonempty_live_review_even_after_verification(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self.prepare('review')
+                if legacy:
+                    self.unmark()
+                tmp = Path((self.run / 'tmpdir').read_text().strip())
+                report = self.run / 'out/report.md'
+                self.cmd('review', 'save', self.run, input='# Findings\nNone.\nverdict: accept\n')
+                self.verify()
+                saved = self.bytes_tree(self.saved)
+                report.unlink()
+                for body in (None, '', ' \t\n'):
+                    if body is not None:
+                        report.write_text(body)
+                    out = self.cmd('local', 'clean', self.run, ok=False)
+                    self.assertIn('missing or empty read-only report', out)
+                    self.assertTrue(tmp.exists() and (self.run / 'clone').exists())
+                    self.assertEqual(self.bytes_tree(self.saved), saved)
+                    self.assertFalse(self.registry_row().get('cleaned'))
+                self.cmd('local', 'clean', self.run, '--discard')
+                self.assertFalse(self.run.exists() or self.saved.exists())
+                self.assertIn(f'{self.run}: --discard requested for read-only output',
+                              (self.state / 'audit.log').read_text())
+
+    def test_clean_and_close_refuse_failed_publication_after_passing_comparison(self):
+        self.prepare()
+        (self.run / "out/manifest.json").write_text("{}")
+        self.verify()
+        target = self.run / "refs.after"
+        target.unlink()
+        target.mkdir()
+        saved = self.bytes_tree(self.saved)
+        row = self.registry_row()
+        for args in (("clean", self.run), ("close", self.run, "--applied-by-am")):
+            out = self.cmd("local", *args, ok=False)
+            self.assertIn("ref comparison passed but could not publish diagnostics", out)
+            self.assertNotIn("refs of the repository changed", out)
+            self.assertTrue(target.is_dir())
+            self.assertEqual(self.registry_row(), row)
+            self.assertEqual(self.bytes_tree(self.saved), saved)
+        target.rmdir()
+        self.cmd("local", "close", self.run, "--applied-by-am")
+        self.cmd("local", "clean", self.run)
+
+    def test_resume_requires_the_report_at_the_owned_path(self):
+        for point in ('intent', 'rename', 'staged'):
+            with self.subTest(point=point):
+                self.prepare('review')
+                self.cmd('review', 'save', self.run, input='# Findings\nNone.\nverdict: accept\n')
+                self.verify()
+                if point == 'intent':
+                    with self.locked():
+                        self.store.clean_begin()
+                    live, saved = self.run, self.saved
+                else:
+                    _, live = self.interrupted_work_cleanup('run', point, discard=False)
+                    saved = self.saved.with_name('.clean.' + self.run.name)
+                report = live / 'out/report.md'
+                original = report.read_bytes()
+                report.unlink()
+                out = self.cmd('local', 'clean', self.run, ok=False)
+                self.assertIn('missing or empty read-only report', out)
+                self.assertNotIn('--discard', out)
+                self.assertEqual((saved / 'out/report.md').read_bytes(), original)
+                self.assertTrue((live / 'clone').is_dir())
+                self.assertFalse(self.registry_row().get('cleaned'))
+                report.write_bytes(original)
+                manifest = live / 'out/manifest.json'
+                valid = manifest.read_bytes()
+                for invalid in (b'{', b'{"status":"INVALID"}'):
+                    manifest.write_bytes(invalid)
+                    before = self.bytes_tree(live), self.bytes_tree(saved), self.registry_row()
+                    out = self.cmd('local', 'clean', self.run, ok=False)
+                    self.assertIn('cannot inspect report', out)
+                    self.assertEqual((self.bytes_tree(live), self.bytes_tree(saved), self.registry_row()), before)
+                manifest.write_bytes(valid)
+                self.cmd('local', 'clean', self.run)
+                self.assertFalse(live.exists() or saved.exists())
 
     def test_clean_keeps_the_side_files_of_every_retained_generation_it_deletes(self):
         self.prepare('review')
@@ -1250,6 +1736,177 @@ class Cleanup(Integration):
         self.assertFalse(tomb.exists())
         self.assertEqual((source / 'out/foreign.diff').read_text(), 'not this run')
 
+    def test_legacy_marker_alone_cannot_plan_removal(self):
+        self.prepare()
+        self.unmark()
+        (self.run / 'out/manifest.json').write_text('{}')
+        self.verify()
+        (self.run / 'applied').write_text('agent/example %s now\n' % self.sha)
+        with (self.run / 'verified').open('a') as f:
+            f.write('local refs/heads/gone ' + self.sha + '\n')
+        advice = self.cmd('local', 'clean', '--applied', '--scratch', self.root, ok=False)
+        self.assertIn('conflicting or missing legacy evidence', advice)
+        self.assertNotIn('its work is merged', advice)
+        self.assertNotIn(f'qargi local clean {self.run} --discard', advice)
+        plan = self.cmd('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
+        self.assertNotIn('plan token:', plan)
+        self.assertIn('private apply evidence', plan)
+        self.assertTrue(self.run.exists())
+
+    def test_legacy_archive_keeps_a_clean_clone_when_commit_inspection_fails(self):
+        self.prepare()
+        self.unmark()
+        (self.run / 'out/manifest.json').write_text('{}')
+        self.verify()
+        self.archive_product()
+        args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
+        token = self.cmd(*args).split('plan token: ')[1].split()[0]
+        shim = self.bin / 'git'
+        shim.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                        "if 'rev-list' in sys.argv: sys.exit(128)\n"
+                        f"os.execv({R.INSPECTION_GIT!r}, sys.argv)\n")
+        shim.chmod(0o755)
+        out = self.cmd(*args, '--plan', token, '--approved', 'archive fixture', ok=False)
+        self.assertIn('but not removed', out)
+        self.assertTrue((self.run / 'clone').is_dir())
+        self.assertFalse(self.registry_row().get('cleaned'))
+        self.assertIn('commit state is unknown', self.cmd('local', 'clean', self.run, '--discard'))
+        self.assertFalse(self.run.exists())
+
+    def secondary_commit(self, clone):
+        tip = self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                       'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'other work', repo=clone)
+        self.git('branch', 'other', tip, repo=clone)
+        self.assertEqual(self.git('status', '--porcelain', repo=clone), '')
+        return clone / '.git/objects' / tip[:2] / tip[2:]
+
+    def test_legacy_archive_keeps_work_only_on_another_branch(self):
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                self.prepare()
+                self.unmark()
+                (self.run / 'out/manifest.json').write_text('{}')
+                self.verify()
+                self.archive_product()
+                clone = self.run / 'clone'
+                obj = self.secondary_commit(clone)
+                if missing:
+                    obj.unlink()
+                args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
+                token = self.cmd(*args).split('plan token: ')[1].split()[0]
+                out = self.cmd(*args, '--plan', token, '--approved', 'archive fixture', ok=False)
+                self.assertIn('but not removed', out)
+                self.assertIn('inspection:' if missing else 'other local branches', out)
+                self.assertTrue(clone.is_dir())
+                self.assertFalse(self.registry_row().get('cleaned'))
+                self.cmd('local', 'clean', self.run, '--discard')
+                self.assertFalse(self.run.exists())
+
+    def test_legacy_archive_retry_after_commit_refusal(self):
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                self.prepare()
+                self.unmark()
+                (self.run / 'out/manifest.json').write_text('{}')
+                self.verify()
+                self.archive_product()
+                for name in ('refs.after', 'refs.accepted', 'refs.diff'):
+                    (self.run / name).write_text('prior observation\n')
+                clone = self.run / 'clone'
+                obj = self.secondary_commit(clone)
+                contents = obj.read_bytes()
+                if missing:
+                    obj.unlink()
+                else:
+                    self.git('switch', 'other', repo=clone)
+                args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
+                before = self.bytes_tree(self.run), self.bytes_tree(self.saved), self.registry_row()
+                token = self.cmd(*args).split('plan token: ')[1].split()[0]
+                out = self.cmd(*args, '--plan', token, '--approved', 'archive fixture', ok=False)
+                self.assertIn('but not removed', out)
+                self.assertEqual((self.bytes_tree(self.run), self.bytes_tree(self.saved), self.registry_row()), before)
+                archive = self.state / 'runs-archive' / (self.run.name + '.tar.gz')
+                original = archive.stat().st_ino, archive.read_bytes()
+                if missing:
+                    obj.write_bytes(contents)
+                else:
+                    self.git('switch', 'agent/example', repo=clone)
+                self.git('branch', '-D', 'other', repo=clone)
+                token = self.cmd(*args).split('plan token: ')[1].split()[0]
+                self.cmd(*args, '--plan', token, '--approved', 'retry archive fixture')
+                self.assertFalse(self.run.exists())
+                self.assertEqual((archive.stat().st_ino, archive.read_bytes()), original)
+
+    def test_resume_keeps_new_commits_at_head(self):
+        for point in ('intent', 'rename', 'staged'):
+            with self.subTest(point=point):
+                self.prepare()
+                (self.run / 'out/manifest.json').write_text('{}')
+                self.verify()
+                if point == 'intent':
+                    with self.locked():
+                        self.store.clean_begin()
+                    live = self.run
+                else:
+                    _, live = self.interrupted_work_cleanup('run', point, discard=False)
+                clone = live / 'clone'
+                self.secondary_commit(clone)
+                self.git('switch', 'other', repo=clone)
+                before = self.bytes_tree(clone)
+                self.assertIn('outside the collected history', self.cmd('local', 'clean', self.run, ok=False))
+                self.assertEqual(self.bytes_tree(clone), before)
+                self.assertFalse(self.registry_row().get('cleaned'))
+                self.git('switch', 'agent/example', repo=clone)
+                self.git('branch', '-D', 'other', repo=clone)
+                self.cmd('local', 'clean', self.run)
+                self.assertTrue(self.registry_row().get('cleaned'))
+
+    def test_resume_protects_secondary_commits_and_unreadable_history(self):
+        for point in ('intent', 'rename', 'staged', 'legacy-intent'):
+            with self.subTest(point=point):
+                self.prepare()
+                (self.run / 'out/manifest.json').write_text('{}')
+                self.verify()
+                tmp = Path((self.run / 'tmpdir').read_text().strip())
+                if point in ('intent', 'legacy-intent'):
+                    live = self.run
+                    with self.locked():
+                        row = self.store.clean_begin()
+                        if point == 'legacy-intent':
+                            for key in ('discard', 'kept', 'kept_files'):
+                                del row[key]
+                            self.store._clean_commit(row)
+                else:
+                    _, live = self.interrupted_work_cleanup('run', point, discard=point == 'staged')
+                    # RUN staging follows TMP deletion. A replacement must survive.
+                    tmp.mkdir(mode=0o700)
+                (tmp / 'keep').write_text('keep')
+                clone = live / 'clone'
+                obj = self.secondary_commit(clone)
+                contents = obj.read_bytes()
+                for missing in (False, True):
+                    if missing:
+                        obj.unlink()
+                    snapshot = lambda: ([self.bytes_tree(p) for p in
+                                         (clone, tmp, self.state / 'runs', self.state / 'attempts')], self.registry_row())
+                    before = snapshot()
+                    out = self.cmd('local', 'clean', self.run, ok=False)
+                    self.assertIn('cannot inspect commits' if missing else 'other local branches', out)
+                    if point in ('intent', 'rename'):
+                        self.assertNotIn('--discard', out)
+                        self.cmd('local', 'clean', self.run, '--discard', ok=False)
+                    self.assertEqual(snapshot(), before)
+                obj.write_bytes(contents)
+                if point in ('staged', 'legacy-intent'):
+                    self.cmd('local', 'clean', self.run, '--discard')
+                    self.assertIn(str(clone) + ' holds 1 commit(s) on HEAD or other local branches outside the collected history',
+                                  (self.state / 'audit.log').read_text())
+                else:
+                    self.git('branch', '-D', 'other', repo=clone)
+                    self.cmd('local', 'clean', self.run)
+                self.assertFalse(live.exists())
+                self.assertTrue(self.registry_row().get('cleaned'))
+
     def test_dirty_clean_needs_explicit_logged_discard(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
@@ -1267,7 +1924,7 @@ class Cleanup(Integration):
                 if legacy:
                     # The bulk archive covers OUT alone. Its internal discard
                     # cannot stand in for consent to lose the clone.
-                    (self.run / 'applied').write_text('agent/example %s now\n' % self.sha)
+                    self.archive_product()
                     args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
                     plan = self.cmd(*args)
                     token = plan.split('plan token: ')[1].split()[0]
@@ -1453,6 +2110,17 @@ class Cleanup(Integration):
         (self.root / 'metadata').rename(metadata)
         self.cmd('local', 'clean', self.run)
         self.assertFalse(self.run.exists() or marker.exists())
+
+        self.prepare()
+        clone = self.run / 'clone'
+        (self.run / 'out/manifest.json').write_text('{}')
+        self.secondary_commit(clone / path)
+        self.git('submodule', 'deinit', '--', path, repo=clone)
+        self.assertEqual(list((clone / path).iterdir()), [])
+        before = self.bytes_tree(clone)
+        self.assertIn('uncovered submodule branch history', self.cmd('local', 'clean', self.run, ok=False))
+        self.assertEqual(self.bytes_tree(clone), before)
+        self.cmd('local', 'clean', self.run, '--discard')
 
         self.prepare()
         clone = self.run / 'clone'

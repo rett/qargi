@@ -265,7 +265,7 @@ if [ $rc = 1 ] && grep -q "not merged into any branch yet" <<<"$out" && grep -qF
   ok "clean of a run whose applied branch was rewritten by hand names qargi ref record --rewrite with the branch and both tips"
 else no "clean hint: rc=$rc $out"; fi
 out=$($DA local close "$RH" --applied-by-am 2>&1); rc=$?
-if [ $rc = 1 ] && grep -q "merge that branch" <<<"$out" && grep -qF "qargi ref record --rewrite agent/rwh $ht $ht2 --why" <<<"$out" && [ -d "$RH" ]; then
+if [ $rc = 1 ] && grep -qF "merge of applied tip $ht is unconfirmed" <<<"$out" && ! grep -q "feature merge" <<<"$out" && grep -qF "qargi ref record --rewrite agent/rwh $ht $ht2 --why" <<<"$out" && [ -d "$RH" ]; then
   ok "close --applied-by-am names the same fix"
 else no "close hint: rc=$rc $out"; fi
 # The public mirror is member-writable; the completed private record supplies the diagnostic.
@@ -317,7 +317,7 @@ RN=$(seriesrun rwn rwn.go feature/rwf); $DA review apply "$RN" >/dev/null 2>&1 |
 out=$($DA local clean "$RN" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "not merged into any branch yet: qargi feature merge NAME agent/rwn" <<<"$out" && ! grep -q "rewrite" <<<"$out" && ok "an unmerged branch at its journaled tip: the refusal is as before, no rewrite is named" || no "plain refusal: rc=$rc $out"
 out=$($DA local close "$RN" --applied-by-am 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "merge that branch" <<<"$out" && ! grep -q "rewrite" <<<"$out" && ok "close of an applied run at its journaled tip: as before" || no "plain close refusal: rc=$rc $out"
+[ $rc = 1 ] && grep -q "qargi feature merge NAME agent/rwn" <<<"$out" && ! grep -q "rewrite" <<<"$out" && ok "close names the branch while it still points to the private tip" || no "plain close refusal: rc=$rc $out"
 
 # --- qargi ref record --rewrite of a release or hotfix branch: allowed while origin has no branch of that name (asked live), the same tree, journaled as any rewrite
 git -C "$A" branch release/9.0.0 "$(git -C "$A" commit-tree -p develop -m "release: a fix" "$(git -C "$A" rev-parse 'develop^{tree}')")"   # one commit on top of develop, so that same() has a parent to reuse

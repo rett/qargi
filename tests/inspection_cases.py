@@ -47,6 +47,235 @@ class Inspection(unittest.TestCase):
         self.assertEqual(L.clone_commits(str(self.clone)), 1)
         self.assertEqual(L.clone_commits(str(self.clone), branches=True), 1)
 
+    def test_cleanup_counts_branches_outside_the_collected_series(self):
+        args = ('-C', str(self.clone))
+        base = self.git(*args, 'rev-parse', 'HEAD').stdout.decode().strip()
+        saved = self.root / 'saved'
+        saved.mkdir(mode=0o700)
+        patches = saved / 'out/patches'
+        patches.mkdir(parents=True)
+        row = {'class': 'write', 'lifecycle': 1}
+        class History:
+            def clean_history(self):
+                return row, b'local refs/heads/main ' + base.encode(), base, str(saved)
+        def counts():
+            why = []
+            result = L.cleanup_commits(self.clone, History(), why)
+            return result, why
+        self.assertEqual(counts(), ((0, 0), []))
+        (self.clone / 'data').write_text('work\n')
+        self.git(*args, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                 'commit', '-qam', 'work')
+        self.git(*args, 'branch', 'extra')
+        tip = self.git(*args, 'rev-parse', 'extra').stdout.decode().strip()
+        self.assertEqual(L.verification_commits(self.clone), (1, tip))
+        source = saved / 'source-head'
+        source.write_text(tip)
+        source.chmod(0o600)
+        self.git(*args, 'format-patch', '-q', '--binary', '-o', str(patches), base + '..HEAD')
+        mail = next(patches.iterdir())
+        applied = dict(status='done', tip='f' * 40, base=base,
+                       series=L.A.digest((L.file_sha256(mail) + '\n').encode()))
+        # A matching envelope alone cannot vouch for different patch bytes.
+        original = mail.read_bytes()
+        mail.write_bytes(original.replace(b'+work\n', b'+different\n'))
+        self.assertNotEqual(original, mail.read_bytes())
+        with patch.object(L.A, 'applied_record', return_value=None):
+            row['closed'] = 'by hand'
+            self.assertEqual(counts(), ((1, 1), []))
+            mail.write_bytes(original)
+            self.assertEqual(counts(), ((1, 0), []))
+            del row['closed']
+        with patch.object(L.A, 'applied_record', return_value=applied):
+            self.assertEqual(counts(), ((1, 0), []))
+            self.git(*args, 'switch', '--detach', 'origin/main')
+            self.assertEqual(counts(), ((1, 0), []))
+            with patch.object(L.A, 'applied_record', return_value=None):
+                self.assertEqual(counts(), ((1, 1), []))
+            self.git(*args, 'switch', 'extra')
+            self.git(*args, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                     'commit', '-qm', 'not collected', '--allow-empty')
+            self.git(*args, 'update-ref', 'refs/remotes/origin/extra', 'HEAD')
+            self.assertEqual(counts(), ((2, 1), []))
+            self.git(*args, 'switch', '--detach')
+            self.assertEqual(counts(), ((2, 1), []))
+            mail.write_bytes(mail.read_bytes() + b'changed')
+            self.assertIsNone(counts()[0])
+            mail.write_bytes(original)
+            (self.gd / 'objects' / tip[:2] / tip[2:]).unlink()
+            self.assertIsNone(counts()[0])
+
+    def test_legacy_apply_proves_the_base_even_before_a_zero_count(self):
+        args = ('-C', str(self.clone))
+        base = self.git(*args, 'rev-parse', 'HEAD').stdout.decode().strip()
+        saved = self.root / 'saved'
+        saved.mkdir(mode=0o700)
+        patches = saved / 'out/patches'
+        patches.mkdir(parents=True)
+        snapshot = saved / 'refs.before'
+        snapshot.write_text('local refs/heads/main ' + base + '\n')
+        identity = ('-c', 'user.name=t', '-c', 'user.email=t@example.invalid')
+        (self.clone / 'data').write_text('collected\n')
+        self.git(*args, *identity, 'commit', '-qam', 'collected')
+        self.git(*args, 'format-patch', '-q', '--binary', '-o', str(patches), base + '..HEAD')
+        mail, = patches.iterdir()
+        rewritten = 'f' * 40
+        verified = b'local refs/heads/main ' + rewritten.encode()
+
+        class History:
+            root = str(self.root)
+            run = str(self.clone.parent)
+            id = 'run'
+
+            def clean_history(self):
+                return {'class': 'write', 'base': 'main'}, verified, None, str(saved)
+
+        def counts():
+            return L.cleanup_commits(self.clone, History())
+
+        private = self.root / 'apply/run.json'
+        private.parent.mkdir(mode=0o700)
+        applied = dict(run=History.run, status='done', branch='agent/example', tip=rewritten,
+                       base=base, npatch=1, series=L.A.digest((L.file_sha256(mail) + '\n').encode()))
+        private.write_bytes(L.A.encode(applied))
+        private.chmod(0o600)
+        markers = self.clone.parent / 'applied', saved / 'applied'
+        valid = 'agent/example ' + rewritten + ' now\n'
+        for marker in markers:
+            marker.write_text(valid)
+        self.assertEqual(counts(), (1, 0))
+        tip = self.git(*args, 'rev-parse', 'HEAD').stdout.decode().strip()
+        self.git(*args, 'reset', '--hard', base)
+        self.assertEqual(counts(), (0, 0))
+        for marker in markers:
+            marker.unlink()
+        for status in ('started', 'built'):
+            private.write_bytes(L.A.encode(dict(applied, status=status)))
+            self.assertIsNone(counts())
+        private.write_bytes(L.A.encode(applied))
+        for marker in markers:
+            marker.write_text(valid)
+        self.git(*args, 'reset', '--hard', tip)
+        for marker in markers:
+            for invalid in ('\n' + valid, 'bad\n' + valid, valid.replace(' ', '\n', 1),
+                            valid.replace(rewritten, base), valid + valid):
+                with self.subTest(marker=marker, invalid=invalid):
+                    marker.write_text(invalid)
+                    self.assertIsNone(counts())
+            marker.unlink()
+            self.assertIsNone(counts())
+            marker.symlink_to(private)
+            self.assertIsNone(counts())
+            marker.unlink()
+            marker.write_text(valid)
+
+        self.git(*args, *identity, 'commit', '-qm', 'uncollected', '--allow-empty')
+        extra = self.git(*args, 'rev-parse', 'HEAD').stdout.decode().strip()
+        self.assertEqual(counts(), (2, 1))
+        # Even matching snapshots cannot make HEAD the original parent.
+        verified = b'local refs/heads/main ' + extra.encode()
+        private.write_bytes(L.A.encode(dict(applied, base=extra)))
+        self.assertIsNone(counts())
+        snapshot.write_bytes(verified)
+        self.assertIsNone(counts())
+        snapshot.write_text('local refs/heads/main ' + base + '\n')
+        for change in (dict(series='0' * 64), dict(npatch=True), dict(base=None), dict(run='other')):
+            private.write_bytes(L.A.encode(dict(applied, **change)))
+            self.assertIsNone(counts())
+        private.write_bytes(L.A.encode(applied))
+        self.git(*args, 'update-ref', 'refs/remotes/origin/main', extra)
+        self.assertEqual(counts(), (2, 1))
+
+        # A manual close has no private apply record. A repeat save
+        # copied refs.before from RUN, but observed the real base.
+        private.unlink()
+        for marker in markers:
+            marker.unlink()
+        verified = b'local refs/heads/main ' + base.encode()
+        snapshot.write_bytes(verified)
+        with patch.object(History, 'clean_history', side_effect=lambda: (
+                {'class': 'write', 'base': 'main', 'closed': 'now'}, verified, None, str(saved))):
+            self.assertEqual(counts(), (2, 1))
+            snapshot.write_text('local refs/heads/main ' + extra + '\n')
+            self.assertEqual(counts(), (2, 1))
+            mail.unlink()
+            self.assertEqual(counts(), (2, 2))
+            self.git(*args, 'reset', '--hard', base)
+            self.assertEqual(counts(), (0, 0))
+
+    def test_populated_submodule_with_private_branch(self):
+        sub = self.clone / 'lib'
+        metadata = self.gd / 'modules/lib'
+        metadata.parent.mkdir()
+        self.git('init', '-q', '-b', 'main', '--separate-git-dir', str(metadata), str(sub))
+        (sub / '.git').write_text('gitdir: ../.git/modules/lib\n')
+        args = ('-C', str(sub), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid')
+        self.git(*args, 'commit', '-qm', 'dependency', '--allow-empty')
+        oid = self.git(*args, 'rev-parse', 'HEAD').stdout.decode().strip()
+        self.git('-C', str(self.clone), 'update-index', '--add', '--cacheinfo', '160000,' + oid + ',lib')
+        self.git('-C', str(self.clone), *args[2:], 'commit', '-qm', 'gitlink')
+        base = self.git('-C', str(self.clone), 'rev-parse', 'HEAD').stdout.decode().strip()
+
+        class History:
+            def clean_history(self):
+                return {}, b'', base, None
+
+        def cleanup():
+            return L.worktree_changes(self.clone, cleanup=History())
+
+        self.git(*args, 'branch', 'other')
+        self.assertEqual(cleanup(), ([], []))
+        extra = self.git(*args, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unique').stdout.decode().strip()
+        self.git(*args, 'branch', '-f', 'other', extra)
+        self.git(*args, 'update-ref', 'refs/remotes/origin/other', extra)
+        self.assertEqual(self.git(*args, 'status', '--porcelain').stdout, b'')
+        why = []
+        self.assertIsNone(L.worktree_changes(self.clone, why))
+        self.assertIn('uncovered submodule branch history', why)
+        self.assertEqual(self.git(*args, 'rev-parse', 'other').stdout.decode().strip(), extra)
+
+        # Even a clean collected parent cannot transfer the new module commit.
+        self.git(*args, 'update-ref', 'refs/heads/main', extra)
+        parent = ('-C', str(self.clone), *args[2:])
+        self.git(*parent, 'add', 'lib')
+        self.git(*parent, 'commit', '-qm', 'collected link')
+        self.assertEqual(L.worktree_changes(self.clone), ([], []))
+        self.assertIsNone(cleanup())
+        self.assertEqual(self.git(*args, 'rev-parse', 'HEAD').stdout.decode().strip(), extra)
+
+        # Deinitialization removes the gitfile but leaves a repository,
+        # potentially under a name unrelated to the checkout path.
+        (sub / '.git').unlink()
+        custom = metadata.parent / 'vendor/custom'
+        custom.parent.mkdir()
+        metadata.rename(custom)
+        self.assertIsNone(cleanup())
+        (custom / 'refs/heads/main').write_text(oid + '\n')
+        self.git(*parent, 'reset', '--hard', base)
+        why = []
+        self.assertIsNone(L.worktree_changes(self.clone, why))
+        self.assertIn('uncovered submodule branch history', why)
+        refs = custom / 'refs/heads/other'
+        self.assertEqual(refs.read_text().strip(), extra)
+        refs.write_text(oid + '\n')
+        self.assertEqual(cleanup(), ([], []))
+        private = ('--git-dir=' + str(custom), '--work-tree=' + str(sub))
+        self.git(*private, 'update-index', '--add', '--cacheinfo', '160000,' + extra + ',staged')
+        self.assertIsNone(cleanup())
+        self.git(*private, 'read-tree', 'HEAD')
+        self.assertEqual(cleanup(), ([], []))
+        nested = custom / 'modules/nested'
+        shutil.copytree(custom, self.root / 'copy')
+        nested.parent.mkdir()
+        (self.root / 'copy').rename(nested)
+        (nested / 'refs/heads/other').write_text(extra + '\n')
+        self.assertIsNone(L.worktree_changes(self.clone))
+        custom.rename(self.root / 'elsewhere')
+        custom.symlink_to(self.root / 'elsewhere')
+        self.assertIsNone(L.worktree_changes(self.clone))
+        custom.unlink()
+        self.assertEqual(L.worktree_changes(self.clone), ([], []))
+
     def test_case_collisions_use_both_ignore_views(self):
         nested = self.clone / 'src/odd\nname'
         nested.mkdir(parents=True)

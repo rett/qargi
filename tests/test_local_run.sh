@@ -1373,6 +1373,13 @@ out=$($DA review check "$OUT" 2>&1); rc=$?
 out=$($DA local verify "$RUN" 2>&1); grep -q 'holds no report' <<<"$out" && ok "missing report: local verify says OUT holds no report" || no "pk2 verify: $out"
 out=$($DA local clean "$RUN" 2>&1); rc=$?
 { [ "$rc" != 0 ] && grep -q 'holds no manifest' <<<"$out" && [ -d "$RUN" ]; } && ok "missing report: local clean refuses it, as before" || no "pk2 clean: rc=$rc $out"
+printf 'DONE\n# Findings\nNone\n# Checked\nRead\nverdict: accept\n' | $DA review save "$RUN" >/dev/null || no "pk2 external save"
+out=$($DA review check "$OUT" --lead 2>&1); rc=$?
+rm -f "$RUN/dispatch.json"
+verify_out=$($DA local verify "$RUN" 2>&1); vrc=$?
+after=$($DA review check "$OUT" --lead 2>&1); arc=$?
+{ [ "$rc" != 0 ] && [ "$vrc" != 0 ] && [ "$arc" != 0 ] && grep -q 'no private report scan' <<<"$verify_out" && [ ! -e "$QARGI_STATE/runs/${RUN##*/}" ]; } \
+  && ok "an empty scanned dispatch cannot gain verification through review save" || no "pk2 substitution: $out $verify_out $after"
 rm -f "$T/stub-final"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ -f "$OUT/manifest.json" ] && [ ! -e "$OUT/manifest.json.previous" ] && [ ! -e "$OUT/report.md.previous" ] && grep -q '^PREVIOUS_MANIFEST=replaced' <<<"$out"; } \
