@@ -741,6 +741,96 @@
       "message": "qargi review widen refuses {run} ({reason}); nothing was changed",
       "next": {"lead": "the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in", "host": "the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in"}
     },
+    "clean-report-patches": {
+      "rule": "A read-only run returns a report",
+      "why": "patches may contain work the report cannot preserve",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "{run} is a read-only run and its output holds patches. A read-only run's product is a report, never patches. Nothing was removed",
+      "next": {"lead": "preserve the patches outside the run and inspect the report before cleaning", "host": "preserve the patches outside the run and inspect the report before cleaning"}
+    },
+    "clean-report-missing": {
+      "rule": "A read-only run needs a usable report",
+      "why": "cleaning could lose the only remaining evidence of the review",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"out": "path"},
+      "message": "{out} holds no manifest and no usable report.md or NAME-report.md. The run is kept",
+      "next": {"lead": "recover the member's report before cleaning", "host": "recover the member's report before cleaning"}
+    },
+    "clean-report-invalid": {
+      "rule": "The report and its paired manifest must be unambiguous",
+      "why": "cleanup cannot establish which findings to keep",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"out": "path"},
+      "message": "missing, invalid or ambiguous report or paired manifest in {out}, so the run is kept",
+      "next": {"lead": "preserve the output and inspect the report and its manifest", "host": "preserve the output and inspect the report and its manifest"}
+    },
+    "clean-manifest-missing": {
+      "rule": "A write run needs a manifest before ordinary cleanup",
+      "why": "a report alone cannot account for the returned patches",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"out": "path"},
+      "message": "{out} holds no manifest",
+      "next": {"lead": "collect the work first, or use --discard to drop a run that produced none", "host": "collect the work first, or use --discard to drop a run that produced none"}
+    },
+    "clean-output-link": {
+      "rule": "Cleanup requires the run's own output directory",
+      "why": "a link could point to unrelated evidence",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"out": "path"},
+      "message": "linked output directory at {out}. The run is kept",
+      "next": {"lead": "preserve the run and inspect the link without following it", "host": "preserve the run and inspect the link without following it"}
+    },
+    "clean-saved-report": {
+      "rule": "A saved report survives loss of its run directory",
+      "why": "the saved copy may be the only copy of the findings",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "saved": "path"},
+      "message": "{run} is gone (directory gone), saved report in {saved}",
+      "next": {"lead": "verify the saved copy and preserve the report before discarding the run", "host": "verify the saved copy and preserve the report before discarding the run"}
+    },
+    "verify-output-link": {
+      "rule": "Verification requires the run's own output directory",
+      "why": "a link could substitute another product",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"out": "path"},
+      "message": "linked output directory, cannot verify {out}",
+      "next": {"lead": "inspect the link and recover the original output", "host": "inspect the link and recover the original output"}
+    },
+    "verify-generation-unsaved": {
+      "rule": "Passing verification requires a saved generation",
+      "why": "the ref observation must remain bound to the verified output",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "saving verification failed for {run}. Re-verification required",
+      "next": {"lead": "preserve the evidence and verify again once the generation can be saved", "host": "preserve the evidence and verify again once the generation can be saved"}
+    },
+    "verify-saved-report": {
+      "rule": "A recovered report must match the private record",
+      "why": "an unrelated report cannot stand in for the verified review",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "cannot recover the saved report of {run}",
+      "next": {"lead": "preserve the copy and inspect the report and registry evidence", "host": "preserve the copy and inspect the report and registry evidence"}
+    },
     "apply-not-done": {
       "rule": "review apply applies only a series whose verified manifest says status DONE",
       "why": "review check passes a BLOCKED manifest, because it is the honest record of a failed task, but no review or judge overrides a failed check: patches of a run that did not finish its task, or whose report claims no known status, would put unfinished or failed work on a task branch",

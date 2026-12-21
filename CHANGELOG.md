@@ -149,6 +149,18 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Report writers agree on first-line BLOCKED. Review checks reject conflicting statuses and use the same bounded, single-report selection as cleanup and lead advice.
 - Review checks keep the requested OUT when its manifest is missing and refuse an absent read-only report even with `--allow-empty` or status BLOCKED.
 - `qargi review check RUN` always checks the live or saved run's `out` directory. A second report and manifest at the top of RUN can no longer bypass the registered checks.
+- Saved packaged reviews retain the dispatcher’s secret-scan verdict after scratch loss and reject changed evidence or a receipt from another generation.
+- Verification and review enforce the dispatch scan requirement even after an empty final message. Live legacy reports must match their pinned publication. Recovery refuses substituted pipes without waiting for a writer.
+- Saved read-only runs now point to `local verify --saved` and `review check --lead` after scratch loss. Patch runs keep their apply instructions.
+- `qargi report` uses the registered class to show how to recover a saved review and includes `class` in local run JSON.
+- Verification and review refuse linked output directories before a nested report can redirect checks away from the run and its scan evidence.
+- Ordinary read-only cleanup and lead advice require a nonblank report in OUT, even with a manifest or saved copy. Resumed cleanup checks surviving output at the owned path.
+- Repeat verification of an unchanged legacy review reuses its pinned receipt. A failed registry write restores the previous saved copy.
+- Legacy read-only verification rejects hard-linked reports and manifests before copying them into saved output.
+- Legacy read-only verification rejects linked `refs.before` snapshots on initial and repeat saves, preserving any previously accepted copy and registry pin.
+- Legacy read-only verification now checks `refs.before` before comparing refs or replacing `refs.after`, `refs.accepted` or `refs.diff`. A hard link at any of those names can no longer disappear before verification detects it.
+- Read-only verification checks the report and manifest before replacing ref diagnostics, preserving evidence of hard links on initial and repeat saves.
+- Bulk cleanup writes each `qargi-refusal/1` record to standard error and keeps the human reason on the `kept RUN` line on standard output.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

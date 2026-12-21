@@ -203,6 +203,7 @@ import paths  # noqa: E402
 import rolecard
 import secret_scan
 import reports
+import report_scan
 import procenv as PE  # noqa: E402
 from procenv import clean_path, resolve_on_path  # noqa: E402
 from lead_usage import pointer  # noqa: E402  (the JSON pointer the transcript usage rule of a definition is read with)
@@ -3039,6 +3040,7 @@ def package(run, out, plan, report, text, outcome, code, started, seconds, previ
         finally:
             os.close(ofd)
         if bad is None:
+            pk["report_scan"] = report_scan.publication(man, text.decode(), pk["secret_scan"])
             rec.update(state="written", manifest=os.path.join(out, MANIFEST), status=man["status"])
         else:
             rec["why"] = "it could not be written as %s: %s" % (os.path.join(out, MANIFEST), bad)
@@ -3111,7 +3113,7 @@ def run_owned_lane(plan, run, pending, sig, pre):
         check_own(os.path.join(out, name), "the transcript")
     if pk:                                              # no attempt or output replacement on scan failure, including --again
         verdict = review_scan(run, plan["project"], pk["base_sha"])
-        if not verdict.startswith("secret-scan pass "):
+        if not report_scan.PASS.fullmatch(verdict):
             print(verdict, file=sys.stderr)
             return 1
         pk["secret_scan"] = verdict
@@ -3123,7 +3125,10 @@ def run_owned_lane(plan, run, pending, sig, pre):
                 fail("the prompt with the secret scan verdict is too long for an argument; use a runtime whose dispatch.prompt.via is stdin or file")
             plan["argv"] = [arg.replace(original, plan["prompt"]) for arg in plan["argv"]]
     store = A.Store(run)
-    store.begin(pending["pending"], pending["refs"].encode())
+    record = store.begin(pending["pending"], pending["refs"].encode(),
+                         report_scan_required=bool(pk) if plan["class"] == "read-only" else None)
+    if pk:
+        pk["attempt"] = record["current"]
     dispatch_state = {"spawned": False, "recorded": False, "interrupted": False}
     result = None
     try:
@@ -3142,7 +3147,8 @@ def run_owned_lane(plan, run, pending, sig, pre):
         if not dispatch_state["spawned"]:
             store.end("not-started")
         elif dispatch_state["recorded"]:
-            store.end("cancelled" if dispatch_state["interrupted"] else "ok" if result == 0 else "failed")
+            outcome = "cancelled" if dispatch_state["interrupted"] else "ok" if result == 0 else "failed"
+            store.end(outcome, (pk or {}).get("report_scan") if outcome == "ok" else None)
         # If Popen succeeded but member() did not commit, do not invent identity.
         # The foundation deliberately refuses recovery of that unknown window.
 
@@ -3473,6 +3479,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     begun = dict(head, started=PE.now(started), outcome="running", runner=os.getpid(), runner_start=LN.token(os.getpid()) or "", member=None, lock_wait_s=round(waited0, 2))
     if pk:
         begun["secret_scan"] = pk["secret_scan"]
+        begun["report_attempt"] = pk["attempt"]
     if plan.get("member_skills"):
         begun["member_skills"] = plan["member_skills"]
     checkout = (plan.get("prepared") or {}).get("checkout_skills")

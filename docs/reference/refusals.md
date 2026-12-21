@@ -249,6 +249,15 @@ compares them with that page.
 | [`clean-plain-resume-discard`](#clean-plain-resume-discard) | state | 1 | live | A cleanup that began as a plain clean is finished as a plain clean |
 | [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
 | [`widen-refused`](#widen-refused) | state | 1 | live | A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet |
+| [`clean-report-patches`](#clean-report-patches) | state | 1 | live | A read-only run returns a report |
+| [`clean-report-missing`](#clean-report-missing) | state | 1 | live | A read-only run needs a usable report |
+| [`clean-report-invalid`](#clean-report-invalid) | state | 1 | live | The report and its paired manifest must be unambiguous |
+| [`clean-manifest-missing`](#clean-manifest-missing) | state | 1 | live | A write run needs a manifest before ordinary cleanup |
+| [`clean-output-link`](#clean-output-link) | state | 1 | live | Cleanup requires the run's own output directory |
+| [`clean-saved-report`](#clean-saved-report) | state | 1 | live | A saved report survives loss of its run directory |
+| [`verify-output-link`](#verify-output-link) | state | 1 | live | Verification requires the run's own output directory |
+| [`verify-generation-unsaved`](#verify-generation-unsaved) | state | 1 | live | Passing verification requires a saved generation |
+| [`verify-saved-report`](#verify-saved-report) | state | 1 | live | A recovered report must match the private record |
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
@@ -2214,6 +2223,87 @@ compares them with that page.
 - Fields: `verb` (verb), `run` (path), `reason` (enum:read-only,taken-in,no-scope,path,nothing-to-add,no-reason).
 - Message: `qargi review widen refuses {run} ({reason}); nothing was changed`
 - Next, for a lead: the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in
+
+### clean-report-patches
+
+- Rule: A read-only run returns a report.
+- Why: patches may contain work the report cannot preserve.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} is a read-only run and its output holds patches. A read-only run's product is a report, never patches. Nothing was removed`
+- Next, for a lead: preserve the patches outside the run and inspect the report before cleaning
+
+### clean-report-missing
+
+- Rule: A read-only run needs a usable report.
+- Why: cleaning could lose the only remaining evidence of the review.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `{out} holds no manifest and no usable report.md or NAME-report.md. The run is kept`
+- Next, for a lead: recover the member's report before cleaning
+
+### clean-report-invalid
+
+- Rule: The report and its paired manifest must be unambiguous.
+- Why: cleanup cannot establish which findings to keep.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `missing, invalid or ambiguous report or paired manifest in {out}, so the run is kept`
+- Next, for a lead: preserve the output and inspect the report and its manifest
+
+### clean-manifest-missing
+
+- Rule: A write run needs a manifest before ordinary cleanup.
+- Why: a report alone cannot account for the returned patches.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `{out} holds no manifest`
+- Next, for a lead: collect the work first, or use --discard to drop a run that produced none
+
+### clean-output-link
+
+- Rule: Cleanup requires the run's own output directory.
+- Why: a link could point to unrelated evidence.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `linked output directory at {out}. The run is kept`
+- Next, for a lead: preserve the run and inspect the link without following it
+
+### clean-saved-report
+
+- Rule: A saved report survives loss of its run directory.
+- Why: the saved copy may be the only copy of the findings.
+- Exit 1, live.
+- Fields: `run` (path), `saved` (path).
+- Message: `{run} is gone (directory gone), saved report in {saved}`
+- Next, for a lead: verify the saved copy and preserve the report before discarding the run
+
+### verify-output-link
+
+- Rule: Verification requires the run's own output directory.
+- Why: a link could substitute another product.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `linked output directory, cannot verify {out}`
+- Next, for a lead: inspect the link and recover the original output
+
+### verify-generation-unsaved
+
+- Rule: Passing verification requires a saved generation.
+- Why: the ref observation must remain bound to the verified output.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `saving verification failed for {run}. Re-verification required`
+- Next, for a lead: preserve the evidence and verify again once the generation can be saved
+
+### verify-saved-report
+
+- Rule: A recovered report must match the private record.
+- Why: an unrelated report cannot stand in for the verified review.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `cannot recover the saved report of {run}`
+- Next, for a lead: preserve the copy and inspect the report and registry evidence
 
 ### apply-not-done
 

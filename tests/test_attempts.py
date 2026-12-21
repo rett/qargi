@@ -125,6 +125,76 @@ class _ReportCase(_AttemptCase):
                             "review", "example", "qargi review save")
         return out
 
+    def linked_output(self, root):
+        out = root / "out"
+        alternate = root / "alternate"
+        self.write(alternate / "out/report.md", b"DONE\n# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+        self.write(alternate / "out/manifest.json", A.encode(dict(status="DONE", commits=[])))
+        # A competing standalone product cannot hide a failed scan or missing OUT.
+        for name in ("report.md", "manifest.json"):
+            shutil.copyfile(alternate / "out" / name, root / name)
+        report = out / "report.md"
+        original = report.read_bytes()
+        report.write_bytes(original + b"\n")
+        self.check_report(root, 1, "--lead")
+        report.write_bytes(original)
+        self.check_report(root, 0, "--lead")
+        out.rename(root / "original")
+        self.check_report(root, 1, "--lead")
+        out.symlink_to(alternate)
+        try:
+            for path in (root, out, str(out) + "/"):
+                error = self.check_report(path, 1, "--lead")
+                self.assertIn("linked output directory", error)
+                self.assertNotIn("Traceback", error)
+        finally:
+            out.unlink()
+            (root / "original").rename(out)
+            (root / "report.md").unlink()
+            (root / "manifest.json").unlink()
+
+    def nested_report(self, saved):
+        out = saved / "out"
+        self.check_report(saved)
+        self.linked_output(saved)
+        self.write(out / "out/report.md", b"DONE\n# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+        self.write(out / "out/manifest.json", A.encode(dict(status="DONE", commits=[])))
+        manifest = out / "manifest.json"
+        original = manifest.read_bytes()
+        manifest.unlink()
+        receipt = saved / "report-scan.json"
+        evidence = receipt.read_bytes()
+        receipt.unlink()
+        for path in (out, saved):
+            self.check_report(path, 1, "--lead")
+        self.write(manifest, original)
+        self.write(receipt, evidence)
+
+    def package_report(self, n, status="DONE"):
+        out = self.run / "out"
+        scan = "secret-scan pass 1 commits, 0 allowed"
+        text = ("%s\n# Findings\nAttempt %d\n# Checked\nSECRET_SCAN=%s\nverdict: accept\n" % (status, n, scan)).encode()
+        self.write(out / "report.md", text)
+        pk = dict(registered=True, base_sha="a" * 40, base="feature/example", slug="example",
+                  role="review", effort=None, secret_scan=scan)
+        plan = {"package": pk, "project": "demo", "runtime": "stub", "class": "read-only",
+                "model": "fixture", "effort_native": None}
+        rec = R.package(str(self.run), str(out), plan, {"state": "published"}, text, "ok", 0, 10, 2, False)
+        self.assertEqual(rec["status"], status)
+        doc = dict(secret_scan=scan, outcome="ok", report_attempt=n, report_sha256=A.digest(text),
+                   argv=["private argument"], home={"env": "private environment"})
+        self.write(self.run / "dispatch.json", A.encode(doc))
+        return pk["report_scan"]
+
+    def legacy_save(self, hook=""):
+        """Exercise the shell publication and Python scan together without a runtime."""
+        return self.shell("""
+            source <(sed -n '/^save_rollback() {/,/^}/p; /^save_run() {/,/^}/p; /^saved_review_steps() {/,/^}/p;
+                /^runs_root() {/p; /^tree_has_mount() {/,/^}/p; /^saved_stray_rm() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            reg_load
+            RCLASS=read-only
+        """ + hook + '\nsave_run "$1" "$2"', self.run, self.root / "snapshot")
+
 
 class Publication(_ReportCase):
     def test_report_selection_and_status(self):
@@ -201,6 +271,299 @@ class Publication(_ReportCase):
         out.rename(standalone)
         self.write(standalone / "out/manifest.json", b"invalid")
         self.check_report(standalone, 0, "--lead")
+
+    def test_external_report_needs_no_dispatch(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "read-only"})
+            out = self.external_report()
+            self.check_report(out)
+            report = out / "report.md"
+            report.rename(out / "draft")
+            with self.assertRaisesRegex(A.Refuse, "missing read-only report"):
+                A.save_product(self.store, b"refs")
+            (out / "draft").rename(report)
+            extra = out / "other-report.md"
+            extra.write_text("extra")
+            with self.assertRaisesRegex(ValueError, "multiple reports"):
+                A.save_product(self.store, b"refs")
+            extra.unlink()
+            saved = Path(A.save_product(self.store, b"refs"))
+            self.assertFalse((saved / "report-scan.json").exists())
+            shutil.rmtree(self.run)
+            self.check_report(saved)
+            self.assertEqual(self.store.saved_copy(), str(saved))
+
+    def test_packaged_report_survives_loss_and_rejects_tamper_and_replay(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "read-only"})
+            for n in (1, 2):
+                self.store.begin(self.store.gate_pending(b"refs", epoch=20+n), b"refs")
+                child = dict(token="1", ppid=os.getpid(), pgid=12345)
+                probe = A.process
+                with mock.patch.object(A, "process", side_effect=lambda pid: child if pid == 12345 else probe(pid)):
+                    self.store.member(12345)
+                scan = self.package_report(n, "DONE" if n == 1 else "BLOCKED")
+                with mock.patch.object(A, "group_alive", return_value=False):
+                    self.store.end("ok", scan)
+                live = self.run / "out"
+                self.check_report(live)
+                dispatch = self.run / "dispatch.json"
+                original = dispatch.read_bytes()
+                for change in (dict(secret_scan="secret-scan fail"), dict(secret_scan="secret-scan pass 2 commits, 0 allowed"),
+                               dict(report_attempt=0), dict(report_sha256="0"*64), dict(secret_scan=None)):
+                    dispatch.write_bytes(A.encode(dict(json.loads(original), **change)))
+                    self.check_report(live, 1, "--lead")
+                    with self.assertRaises(A.Refuse):
+                        A.save_product(self.store, b"observed")
+                dispatch.write_bytes(original)
+                saved = Path(A.save_product(self.store, b"observed"))
+                self.assertFalse((saved / "dispatch.json").exists())
+                receipt = saved / "report-scan.json"
+                self.assertNotIn(b"private", receipt.read_bytes())
+                self.assertEqual(json.loads(receipt.read_text())["attempt"], n)
+                if n == 1:
+                    previous = receipt.read_bytes()
+            self.linked_output(self.run)
+            shutil.rmtree(self.run)
+            out = saved / "out"
+            self.check_report(out)
+            self.assertEqual(A.save_product(self.store, b"again"), str(saved))
+            for path in (receipt, saved / "attempt"):
+                original = path.read_bytes()
+                path.unlink()
+                os.mkfifo(path, 0o600)
+                self.check_report(out, 1, "--lead")
+                p = subprocess.run([sys.executable, "-I", ROOT / "lib/attempts.py", "saved-copy", self.run],
+                                   capture_output=True, text=True, timeout=5, pass_fds=(7,))
+                self.assertEqual(p.returncode, 1, p.stderr)
+                self.assertIn("not a bounded plain lifecycle file", p.stderr)
+                path.unlink()
+                self.write(path, original)
+            for path, data in ((receipt, previous), (saved / "attempt", b"wrong"),
+                               (receipt, b"{}"), (out / "report.md", b"\n" + (out / "report.md").read_bytes()),
+                               (out / "manifest.json", (out / "manifest.json").read_bytes().replace(b"a"*40, b"b"*40))):
+                original = path.read_bytes()
+                path.write_bytes(data)
+                self.check_report(out, 1, "--lead")
+                with self.assertRaises(A.Refuse):
+                    self.store.saved_copy()
+                path.write_bytes(original)
+            receipt.rename(out / receipt.name)
+            self.check_report(out, 1)
+            receipt.symlink_to(out / receipt.name)
+            self.check_report(out, 1)
+            receipt.unlink()
+            (out / receipt.name).rename(receipt)
+            self.nested_report(saved)
+
+    def test_legacy_save_refuses_hard_links_outside_output(self):
+        out = self.external_report()
+        self.write(self.run / "refs.before", b"original refs")
+        registry = self.state / "local-runs.jsonl"
+        self.write(registry, A.encode({"run": str(self.run), "class": "read-only"}))
+        snapshot = self.root / "snapshot"
+        self.write(snapshot, b"previous refs")
+        saved = self.state / "runs" / self.run.name
+        result = self.legacy_save()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        snapshot.write_bytes(b"new refs")
+        link = self.root / "another-name"
+        for source in (out / "report.md", out / "manifest.json", self.run / "refs.before"):
+            with self.subTest(name=source.name):
+                link.hardlink_to(source)
+                try:
+                    result = self.legacy_save()
+                    self.assertTrue(link.samefile(source))
+                finally:
+                    link.unlink()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("regular file with a single name", result.stderr)
+                self.assertEqual((saved / "verified").read_bytes(), b"previous refs")
+                self.assertEqual(list(saved.parent.iterdir()), [saved])
+        result = self.legacy_save()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((saved / "verified").read_bytes(), b"new refs")
+
+    def test_legacy_diagnostics_cannot_unlink_a_product_before_save(self):
+        self.package_report(1)
+        registry = self.state / "local-runs.jsonl"
+        self.write(registry, A.encode({"run": str(self.run), "base": "feature/example", "class": "read-only"}))
+        self.write(self.run / "refs.before", b"local refs/heads/feature/example " + b"a"*40 + b"\n")
+        saved = self.state / "runs" / self.run.name
+        names = ("refs.after", "refs.accepted", "refs.diff")
+        for name in names:
+            self.write(self.run / name, b"old")
+            self.write(self.root / "check" / name, b"new")
+        hook = """
+            source <(sed -n '/^publish_diagnostics() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            SRC=$1 CHECK_DIR=${2%/*}/check
+            publish_diagnostics || exit 1
+        """
+        for repeat in (False, True):
+            self.write(self.root / "snapshot", b"second" if repeat else b"first")
+            before = registry.read_bytes(), A.product_tree(saved) if repeat else None
+            for product in ("manifest.json", "report.md"):
+                source = self.run / "out" / product
+                for name in names:
+                    with self.subTest(product=product, diagnostic=name, repeat=repeat):
+                        link = self.run / name
+                        link.unlink()
+                        link.hardlink_to(source)
+                        originals = [(self.run / n).stat().st_ino for n in names]
+                        result = self.legacy_save(hook)
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn("regular file with a single name", result.stderr)
+                        self.assertEqual([(self.run / n).stat().st_ino for n in names], originals)
+                        self.assertTrue(link.samefile(source))
+                        self.assertEqual((registry.read_bytes(), A.product_tree(saved) if saved.exists() else None), before)
+                        link.unlink()
+                        self.write(link, b"old")
+            result = self.legacy_save(hook)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((saved / "verified").read_bytes(), (self.root / "snapshot").read_bytes())
+
+
+class PublicationRecovery(_ReportCase):
+    def test_legacy_pin_write_failure_rolls_back_the_save(self):
+        self.package_report(1)
+        registry = self.state / "local-runs.jsonl"
+        row = {"run": str(self.run), "base": "feature/example", "class": "read-only"}
+        self.write(registry, A.encode(row))
+        self.write(self.run / "refs.before", b"local refs/heads/feature/example " + b"a"*40 + b"\n")
+        snapshot = self.root / "snapshot"
+        self.write(snapshot, b"previous refs")
+        saved = self.state / "runs" / self.run.name
+        fail_pin = """
+            mv() {
+                if [ "${!#}" = "$DA_STATE/local-runs.jsonl" ]; then return 1; fi
+                command mv "$@"
+            }
+        """
+        result = self.legacy_save(fail_pin)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("legacy report generation was not recorded", result.stderr)
+        self.assertEqual(json.loads(registry.read_bytes()), row)
+        self.assertEqual(list(saved.parent.iterdir()), [])
+
+        result = self.legacy_save()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = (saved / "report-scan.json").read_bytes()
+        pin = json.loads(registry.read_bytes())["report_scan_sha256"]
+        self.assertEqual(pin, A.digest(receipt))
+        snapshot.write_bytes(b"new refs")
+        for exchange in ("", "dir_exchange() { return 3; }"):
+            with self.subTest(exchange=exchange):
+                result = self.legacy_save(fail_pin + exchange)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("legacy report generation was not recorded", result.stderr)
+                self.assertEqual(json.loads(registry.read_bytes())["report_scan_sha256"], pin)
+                self.assertEqual(list(saved.parent.iterdir()), [saved])
+                self.assertEqual((saved / "report-scan.json").read_bytes(), receipt)
+                self.assertEqual((saved / "verified").read_bytes(), b"previous refs")
+        shutil.rmtree(self.run)
+        self.check_report(saved / "out")
+
+    def test_legacy_repeat_stage_survives_interruption_before_pin_update(self):
+        import report_scan
+        self.package_report(1)
+        row = {"run": str(self.run), "base": "feature/example", "class": "read-only"}
+        saved = self.state / "runs" / self.run.name
+        stage = saved.with_name("stage")
+        self.write(self.run / "refs.before", b"local refs/heads/feature/example " + b"a"*40 + b"\n")
+        saved.mkdir(mode=0o700, parents=True)
+        shutil.copytree(self.run / "out", saved / "out")
+        row["report_scan_sha256"] = report_scan.legacy(row, str(saved), stage=True)
+        self.write(self.state / "local-runs.jsonl", A.encode(row))
+        receipt = saved / report_scan.FILE
+        original = receipt.read_bytes()
+        stage.mkdir(mode=0o700)
+        shutil.copytree(self.run / "out", stage / "out")
+
+        receipt.write_bytes(A.encode(dict(json.loads(original), generation="0"*32)))
+        with self.assertRaisesRegex(A.Refuse, "unaccepted legacy report generation"):
+            report_scan.legacy(row, str(stage), stage=True)
+        receipt.write_bytes(original)
+        manifest = stage / "out/manifest.json"
+        data = manifest.read_bytes()
+        manifest.write_bytes(A.encode(dict(json.loads(data), task="changed")))
+        with self.assertRaisesRegex(A.Refuse, "changed since verification"):
+            report_scan.legacy(row, str(stage), stage=True)
+        manifest.write_bytes(data)
+
+        # Either directory must work with the original pin if publication stops here.
+        pin = report_scan.legacy(row, str(stage), stage=True)
+        self.assertEqual(pin, row["report_scan_sha256"])
+        self.assertEqual((stage / report_scan.FILE).read_bytes(), original)
+        saved.rename(saved.with_name("previous"))
+        stage.rename(saved)
+        shutil.rmtree(self.run)
+        report_scan.legacy(row, str(saved))
+        self.check_report(saved / "out")
+
+    def test_legacy_report_is_bound_to_registry_after_loss(self):
+        import report_scan
+        self.package_report(1)
+        row = dict(run=str(self.run), base="feature/example")
+        saved = self.state / "runs" / self.run.name
+        saved.mkdir(mode=0o700, parents=True)
+        shutil.copytree(self.run / "out", saved / "out")
+        self.write(self.run / "refs.before", b"local refs/heads/feature/example " + b"a"*40 + b"\n")
+        receipt = saved / report_scan.FILE
+        self.write(self.run / report_scan.FILE, b"member receipt")
+        self.write(saved / "out" / report_scan.FILE, b"member receipt")
+        dispatch = self.run / "dispatch.json"
+        original = dispatch.read_bytes()
+        dispatch.unlink()
+        with self.assertRaises(FileNotFoundError):
+            report_scan.legacy(row, str(saved), stage=True)
+        old_dispatch = json.loads(original)
+        del old_dispatch["report_attempt"]
+        old_dispatch["started"] = R.PE.now(10)
+        dispatch.write_bytes(A.encode(old_dispatch))
+        row["report_scan_sha256"] = report_scan.legacy(row, str(saved), stage=True)
+        self.assertEqual(json.loads(receipt.read_bytes())["attempt"], R.PE.now(10))
+        self.write(self.state / "local-runs.jsonl", A.encode(row))
+        self.assertEqual((saved / "refs.before").read_bytes(), (self.run / "refs.before").read_bytes())
+        live = self.run / "out"
+        self.check_report(live)
+        self.linked_output(self.run)
+        dispatch.unlink()
+        self.check_report(live, 1)
+        man = json.loads((live / "manifest.json").read_bytes())
+        del man["run"]["packaged_by"]
+        self.write(live / "manifest.json", A.encode(man))
+        self.write(live / "report.md", b"DONE\n# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+        self.check_report(live, 1, "--lead")
+        self.write(dispatch, A.encode(old_dispatch))
+        self.check_report(live, 1)
+        self.package_report(2)
+        self.check_report(live, 1, "--lead")
+        # Even a consistent substitution sharing the historical start must fail.
+        old_dispatch["report_sha256"] = A.digest((live / "report.md").read_bytes())
+        self.write(dispatch, A.encode(old_dispatch))
+        self.check_report(live, 1)
+        stage = self.state / "runs" / "stage"
+        stage.mkdir(mode=0o700)
+        shutil.copytree(live, stage / "out")
+        with self.assertRaisesRegex(A.Refuse, "changed since verification"):
+            report_scan.legacy(row, str(stage), stage=True)
+        shutil.rmtree(self.run)
+        self.check_report(saved / "out")
+        self.nested_report(saved)
+        self.assertNotIn(b"private", receipt.read_bytes())
+        old = receipt.read_bytes()
+        for wrong in (dict(attempt=True), dict(generation=1), dict(attempt="bad"), dict(secret_scan=None)):
+            receipt.write_bytes(A.encode(dict(json.loads(old), **wrong)))
+            self.write(self.state / "local-runs.jsonl", A.encode(dict(row, report_scan_sha256=A.digest(receipt.read_bytes()))))
+            self.check_report(saved / "out", 1, "--lead")
+        self.write(self.state / "local-runs.jsonl", A.encode(row))
+        receipt.write_bytes(old.replace(b"pass 1", b"pass 2"))
+        self.check_report(saved / "out", 1)
+        receipt.write_bytes(old)
+        self.write(self.state / "local-runs.jsonl", A.encode(dict(row, report_scan_sha256="0"*64)))
+        self.check_report(saved / "out", 1)
 
 
 class _OutcomeCase(_AttemptCase):
@@ -416,6 +779,39 @@ class Attempts(_ReportCase):
             self.saved(1)
             with self.assertRaises(FileNotFoundError):
                 self.store.show()
+
+    def test_unpublished_dispatch_cannot_become_external(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "read-only"})
+            self.store.begin(self.store.gate_pending(b"refs", epoch=20), b"refs", report_scan_required=True)
+            child = dict(token="1", ppid=os.getpid(), pgid=12345)
+            probe = A.process
+            with mock.patch.object(A, "process", side_effect=lambda pid: child if pid == 12345 else probe(pid)):
+                self.store.member(12345)
+            with mock.patch.object(A, "group_alive", return_value=False):
+                record = self.store.end("ok")
+            dispatch = self.run / "dispatch.json"
+            self.write(dispatch, A.encode(dict(outcome="ok", secret_scan="secret-scan pass 0 commits, 0 allowed")))
+            out = self.external_report()
+            for historical in (False, True):
+                if historical:
+                    del record["attempts"][-1]["dispatch"]["report_scan_required"]
+                    self.store._commit(record)
+                self.check_report(out, 1, "--lead")
+                with self.assertRaisesRegex(A.Refuse, "no private report scan"):
+                    A.save_product(self.store, b"refs")
+                dispatch.unlink(missing_ok=True)
+                self.check_report(out, 1, "--lead")
+                with self.assertRaisesRegex(A.Refuse, "no private report scan"):
+                    A.save_product(self.store, b"refs")
+                self.assertFalse((self.state / "runs" / self.store.id).exists())
+                self.assertIsNone(self.store.show()["attempts"][-1]["verified"])
+            # An explicitly unscanned command path still accepts an ordinary report.
+            record["attempts"][-1]["dispatch"]["report_scan_required"] = False
+            self.store._commit(record)
+            self.check_report(out)
+            self.check_report(Path(A.save_product(self.store, b"refs")))
 
     def test_verify_failure_and_unknown_saved_copy_never_grant_authority(self):
         with self.locked():
@@ -2096,6 +2492,24 @@ class CleanupOutputs(_OutcomeCase):
             self.assertEqual((out["pending"], out["discard"], out["kept"]), (True, None, None))
             self.assertEqual(self.store.clean_pending(), row)
             self.finish_clean()
+
+    def test_pending_review_checks_owned_out_until_recursive_deletion(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "read-only"})
+            self.store.clean_begin()
+            self.store.clean_stage()
+            row = self.store.clean_pending()
+            item = row["work"]["run"]
+            tomb = Path(self.store._work_tomb(item, row["identity"]))
+            self.run.rename(tomb)
+            self.write(self.run / "out/report.md", b"replacement")
+            self.assertEqual(self.store.clean_outputs()["report"], str(tomb / "out"))
+            item["phase"] = "staged"
+            self.store._clean_commit(row)
+            self.assertIsNone(self.store.clean_outputs()["report"])
+            (tomb / "out").symlink_to(self.run / "out")
+            self.assertEqual(self.store.clean_outputs()["report"], str(tomb / "out"))
 
     def test_clean_outputs_lists_the_owned_run_where_cleanup_moved_it_and_never_a_replacement(self):
         with self.locked():

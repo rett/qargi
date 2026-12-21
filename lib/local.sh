@@ -337,6 +337,21 @@ journal_steps() {
   printf '%s\n' "$out" | LC_ALL=C tr -d '\000-\011\013-\037\177'   # the reason is the lead's text: no control or escape byte reaches the terminal
 }
 
+# Undo publication after a failed registry write. Leave the failed copy in
+# the staging directory. In the two-rename case saved_recover can restore
+# the retired copy even if the rollback itself is interrupted.
+save_rollback() {
+  local d=$1 tmp=$2 old=$3
+  if [ "$old" = "$tmp" ]; then
+    dir_exchange "$tmp" "$d" || return 1
+  else
+    mv -T -- "$d" "$tmp" || return 1
+    [ -z "$old" ] || mv -T -- "$old" "$d" || return 1
+    dir_sync "$tmp" || echo "qargi: warning: rollback of $d could not be synced" >&2
+  fi
+  saved_stray_rm "$tmp" || echo "qargi: warning: failed save left in $tmp" >&2
+}
+
 # save_run RUN VERIFIED -> a copy of what a passed run returned, in the lead's state: $DA_STATE/runs/<run id>/ holds out/ (the run's OUT, links copied as links,
 # never followed), run.bundle (when the run directory has one beside OUT), the snapshots and records verify and apply read (refs.before, started, ability,
 # class, profile, applied, task.md: its SCOPE line is the limit review check applies), verified (the file VERIFIED: the snapshot of the verify that saves,
@@ -349,10 +364,18 @@ journal_steps() {
 # reason on stderr: verify then fails and writes no new verified mark. A previous copy that cannot be removed once the new one is in place is said, and left
 # under the staging name, which clean --orphans removes once the run is cleaned (saved_orphan_scan).
 save_run() {
-  local run id d tmp f rr old='' aside xrc pub=''
+  local run id d tmp f rr old='' aside xrc pub='' pin=''
+  local -a records=(started ability class profile applied task.md)
   run=$(readlink -f -- "$1") && id=${run##*/} || { echo "qargi: could not save a copy of $1: its directory cannot be resolved" >&2; return 1; }
   d=$DA_STATE/runs/$id
   case $id in qargi.??????) ;; *) echo "qargi: could not save a copy of $run: it is not a run directory local prepare made (qargi.XXXXXX)" >&2; return 1;; esac
+  if [ "$RCLASS" = read-only ]; then
+    # Copying loses hard links outside OUT. Check the live files as well as the staged product.
+    python3 -I "$QARGI_TOOL/lib/reports.py" inspect "$run/out" --with-manifest || return 1
+    # report_scan.py stages refs.before from the checked source descriptor.
+  else
+    records+=(refs.before)
+  fi
   saved_recover "$id" || { echo "qargi: could not save a copy of $run: its previous copy is aside and was not put back" >&2; return 1; }
   [ ! -L "$d" ] && { [ ! -e "$d" ] || [ -d "$d" ]; } || { echo "qargi: could not save a copy of $run: $d is a link or not a directory" >&2; return 1; }
   { mkdir -p "$DA_STATE/runs" && tmp=$(mktemp -d "$DA_STATE/runs/.save.$id.XXXXXX"); } 2>/dev/null || { echo "qargi: could not save a copy of $run in $DA_STATE/runs" >&2; return 1; }
@@ -360,8 +383,14 @@ save_run() {
   if { cp -R --no-dereference --preserve=mode,timestamps -- "$run/out" "$tmp/out" \
     && { [ ! -f "$run/run.bundle" ] || [ -L "$run/run.bundle" ] || cp -- "$run/run.bundle" "$tmp/run.bundle"; } \
     && cp -- "$2" "$tmp/verified" \
-    && ( for f in refs.before started ability class profile applied task.md; do { [ ! -f "$run/$f" ] || [ -L "$run/$f" ] || cp -- "$run/$f" "$tmp/$f"; } || exit 1; done ) \
+    && ( for f in "${records[@]}"; do { [ ! -f "$run/$f" ] || [ -L "$run/$f" ] || cp -- "$run/$f" "$tmp/$f"; } || exit 1; done ) \
     && rr=$(readlink -m -- "$run") && printf '%s\n' "${LRUNS[$rr]:-}" > "$tmp/record.json"; } 2>/dev/null; then
+    if [ "$RCLASS" = read-only ]; then
+      if ! pin=$(python3 -I "$QARGI_TOOL/lib/report_scan.py" stage "$tmp" < "$tmp/record.json"); then
+        saved_stray_rm "$tmp" 2>/dev/null
+        return 1
+      fi
+    fi
     xrc=''
     if [ ! -e "$d" ]; then
       mv -T -- "$tmp" "$d" 2>/dev/null && pub=1
@@ -371,9 +400,8 @@ save_run() {
         pub=1; old=$tmp   # the new copy is in place, the previous one under the staging name
       elif [ "$xrc" = 3 ] && aside=$(mktemp -u "$DA_STATE/runs/.retired.$id.XXXXXX") && mv -T -- "$d" "$aside" 2>/dev/null; then
         if mv -T -- "$tmp" "$d" 2>/dev/null; then
-          # the previous copy takes the staging name before it is removed: a removal cut off part way leaves no part of a copy that saved_recover would put back
+          # Keep the previous copy recoverable until the registry write succeeds.
           pub=1; old=$aside
-          if mv -T -- "$aside" "$tmp" 2>/dev/null; then old=$tmp; fi
         else
           # the new copy did not go into place: the previous one goes back where it was
           mv -T -- "$aside" "$d" 2>/dev/null || echo "qargi: the previous saved copy of $run could not be put back from $aside" >&2
@@ -381,9 +409,30 @@ save_run() {
       fi
     fi
     if [ -n "$pub" ]; then
+      # The first receipt needs the registry pin. A repeat already matches
+      # that pin even if interrupted here. On write failure restore the whole
+      # previous copy, including its verified snapshot and side files.
+      if [ -n "$pin" ]; then
+        reg_rewrite --hit _reg_mark_line "$rr" "$run" report_scan_sha256 "$pin" || {
+          save_rollback "$d" "$tmp" "$old" ||
+            echo "qargi: could not undo the save in $d${old:+, previous copy in $old}" >&2
+          echo "qargi: legacy report generation was not recorded, verify the live run again" >&2
+          return 1
+        }
+      fi
+      # Never partially remove a copy under a name saved_recover can restore.
+      if [ -n "$old" ] && [ "$old" != "$tmp" ]; then
+        if mv -T -- "$old" "$tmp" 2>/dev/null; then old=$tmp
+        else echo "qargi: warning: the previous saved copy of $run is left in $old" >&2; old=''; fi
+      fi
       # renames are durable once runs/ is synced (dir_exchange syncs its own): a sync that fails is said, and the copy in place stays
       [ "$xrc" = 0 ] || dir_sync "$d" || echo "qargi: warning: the saved copy in $d could not be synced to disk" >&2
-      echo "saved a copy of the run's output in $d (qargi review apply --from-saved $id applies it if the run directory is lost)"
+      if [ "$RCLASS" = read-only ]; then
+        saved_review_steps "$id" "$d"
+        echo "saved a copy of the run's output in $d (after scratch loss, $REVIEW_STEPS)"
+      else
+        echo "saved a copy of the run's output in $d (qargi review apply --from-saved $id applies it if the run directory is lost)"
+      fi
       if [ -n "$old" ]; then
         saved_stray_rm "$old" 2>/dev/null || echo "qargi: warning: the previous saved copy of $run could not be removed; it is left in $old" >&2
       fi
@@ -396,6 +445,10 @@ save_run() {
 }
 # saved_of RUN -> the lead's saved copy of RUN ($DA_STATE/runs/<run id>), when there is one (a directory, not a link)
 saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; *) return 0;; esac; [ -d "$d" ] && [ ! -L "$d" ] && echo "$d"; return 0; }
+
+saved_review_steps() {
+  printf -v REVIEW_STEPS 'qargi local verify --saved %q, then qargi review check %q --lead' "$1" "$2/out"
+}
 # keep_side_files RUN DISCARD [LABEL OUT]...: before clean removes the output of RUN, copy every regular file in it that is not part of the standard set (patches/,
 # manifest.json, series.md, log.txt, run.bundle, report.md, report.md.previous (the lead's set-aside of an earlier report), transcript, transcript.err) to
 # $DA_STATE/runs-kept/<run id>/, at the path it had in OUT (a member's proposed-*.diff, notes, a copy of a file it changed: what the lead may still need), and print one
@@ -680,10 +733,11 @@ kept_files_proved() {
 # deleted); a legacy run has the live OUT and the saved copy.
 run_generations() {
   local run=$1 j l o sv
-  RGENS=() RDISCARD=null RKEPT=null RKFILES=null RINSPECT=''
+  RGENS=() RDISCARD=null RKEPT=null RKFILES=null RINSPECT='' RREPORT=''
   if [ "$LC_SCHEMA" = true ]; then
     j=$(lc clean-outputs "$run") || return 1
     RINSPECT=$(jq -er 'select(has("inspect")) | if .inspect == null then "" else .inspect | strings | select(startswith("/")) end' <<<"$j") || return 1
+    RREPORT=$(jq -er 'select(has("report")) | if .report == null then "" else .report | strings | select(startswith("/")) end' <<<"$j") || return 1
     RDISCARD=$(jq -r '.discard' <<<"$j"); RKEPT=$(jq -c '.kept' <<<"$j"); RKFILES=$(jq -c '.kept_files' <<<"$j")
     while IFS= read -r -d '' l && IFS= read -r -d '' o; do RGENS+=("$l" "$o"); done < <(jq -j '.generations[] | .label, "\u0000", .out, "\u0000"' <<<"$j")
   else
@@ -692,6 +746,26 @@ run_generations() {
   fi
   return 0
 }
+clean_report() {
+  local out=$1
+  if [ -n "$DISCARD" ] && [ -z "${QARGI_SNAP_CACHE:-}" ]; then
+    audit_log "local:clean-discard" "$RUN: --discard requested for read-only output in $out" || fail "could not record discard of $RUN"
+    return 0
+  fi
+  if [ -n "$(find "$out" -maxdepth 2 \( -name '*.patch' -o -name run.bundle \) 2>/dev/null | head -1)" ]; then
+    [ -n "$KEEP_PLAIN${QARGI_SNAP_CACHE:-}" ] || echo "qargi: --discard drops the run on purpose" >&2
+    refuse clean-report-patches run="$(refusal_text "$RUN")"
+  fi
+  if ! python3 -I "$QARGI_TOOL/lib/reports.py" inspect "$out" --with-manifest; then
+    if [ ! -L "$out" ] && [ -z "$(find "$out" -maxdepth 1 -name '*manifest.json' -print -quit 2>/dev/null)" ]; then
+      echo "$NOREPORT_CAUSE" >&2
+      [ -n "$KEEP_PLAIN${QARGI_SNAP_CACHE:-}" ] || echo "qargi: --discard drops it on purpose" >&2
+      refuse clean-report-missing out="$(refusal_text "$out")"
+    fi
+    refuse clean-report-invalid out="$(refusal_text "$out")"
+  fi
+}
+
 # Check the owned clone before cleanup starts or resumes. A bulk command's
 # internal --discard (legacy archive or gone record) cannot authorize loss of
 # clone work. Neither can a previous discard when resumed without the flag.
@@ -708,7 +782,7 @@ if changes is None:
     sys.exit("inspection: " + "; ".join(why))
 print(len(changes[0]), len(changes[1]))' "$(dirname "$0")" "$live/clone" </dev/null) || ! [[ $counts =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
     [ -n "$discard" ] || die "cannot inspect worktree in $live/clone: state is unknown, so the run and all its artifacts are kept$(discard_hint '--discard drops them on purpose')"
-    audit_log "local:clean-discard" "$RUN: --discard requested, worktree state is unknown in $live/clone" || die "could not record discard of $live, nothing was removed"
+    audit_log "local:clean-discard" "$RUN: --discard requested, worktree state is unknown in $live/clone" || fail "could not record discard of $live, nothing was removed"
     echo "qargi: warning: worktree state is unknown; $live is dropped on purpose" >&2
     return 0
   fi
@@ -716,7 +790,7 @@ print(len(changes[0]), len(changes[1]))' "$(dirname "$0")" "$live/clone" </dev/n
   [ "$counts" != "0 0" ] || return 0
   detail="$live/clone holds $untracked untracked file(s) and $tracked uncommitted change(s) to tracked files"
   [ -n "$discard" ] || die "$detail. Nothing was removed. Copy the work outside the run and TMP before restoring a clean clone, then retry clean. Never run git in a write member's clone$(discard_hint 'only use --discard to drop the work on purpose')"
-  audit_log "local:clean-discard" "$RUN: --discard requested, $detail" || die "could not record discard of $live, nothing was removed"
+  audit_log "local:clean-discard" "$RUN: --discard requested, $detail" || fail "could not record discard of $live, nothing was removed"
   echo "qargi: warning: --discard will drop this work on purpose: $detail" >&2
 }
 
@@ -1158,7 +1232,7 @@ compare() {
 # check RUN [DIR] -> compare in CHECK_DIR, never grant verification or touch OUT.
 # 2 means changed refs, 3 means missing authority. DIR is only a legacy baseline.
 check_run() {
-  local run=$1 dir=${2:-$1} ref strict=1 gate
+  local run=$1 dir=${2:-$1} ref strict=1 gate cls
   if [ "$dir" = "$run" ]; then run_record "$run" || return 3
   else reg_record "$run" || return 3; fi
   # All comparisons, including diagnostics, are built in private lead paths.
@@ -1171,6 +1245,13 @@ check_run() {
     [ "$(jq -r .phase <<<"$gate")" != after-verify ] || strict=''
   else
     ref=$dir/refs.before
+    # Publishing a diagnostic can unlink a second name for refs.before.
+    # Check it even when verified supplies the comparison baseline.
+    reg_val cls "$run" class
+    if [ "$cls" = read-only ]; then
+      ref=$CHECK_DIR/refs.before
+      python3 -I "$QARGI_TOOL/lib/report_scan.py" refs "$dir" > "$ref" || return 3
+    fi
     JSTART=$(cat "$dir/started" 2>/dev/null || true); [[ $JSTART =~ ^[0-9]{1,12}$ ]] || JSTART=''
     [ ! -f "$dir/verified" ] || { ref=$dir/verified; strict=''; }
   fi
@@ -1190,12 +1271,38 @@ check_run() {
   return 0
 }
 
+# Replacing a diagnostic can remove the only other name of a report or
+# manifest. Inspect before the first rename, even on a failed comparison.
+publish_diagnostics() {
+  local diagnostic
+  if [ "$RCLASS" = read-only ]; then
+    python3 -I "$QARGI_TOOL/lib/reports.py" inspect "$SRC/out" --with-manifest || return 1
+  fi
+  for diagnostic in refs.after refs.accepted refs.diff; do
+    cp -- "$CHECK_DIR/$diagnostic" "$CHECK_DIR/mirror" && mv -T -- "$CHECK_DIR/mirror" "$SRC/$diagnostic" \
+      || echo "qargi: warning: could not publish diagnostic $diagnostic" >&2
+  done
+}
+
 # bulk_begin -> BULK_DIR: a private working directory under the state that a verb working through many runs (clean --applied, clean --stale --yes) removes when it ends, and
 # QARGI_SNAP_CACHE, which the child clean and verify of each run read (snap_cached): the refs of a repository and of its origin are asked once, not once for each run.
 bulk_begin() {
   BULK_DIR=$(mktemp -d "$DA_STATE/verify.XXXXXX") || { echo "qargi: could not make a working directory in $DA_STATE; nothing was done" >&2; exit 3; }
   trap on_exit EXIT
   QARGI_SNAP_CACHE=$BULK_DIR; export QARGI_SNAP_CACHE
+}
+
+# A child can print several diagnostics, including a refusal record before
+# its human explanation. Keep each record intact and the whole reason on one line.
+bulk_kept() {
+  local run=$1 line reason=''
+  while IFS= read -r line; do
+    case $line in
+      'qargi-refusal/1 '*) printf '%s\n' "$line" >&2 ;;
+      *) reason+="${reason:+ }${line#qargi: }" ;;
+    esac
+  done <<<"$2"
+  printf 'kept %s: %s\n' "$run" "$reason"
 }
 
 # legacy_remnants RUN -> 0 when the lead's state holds private lifecycle evidence for the unmarked run RUN: attempt state, a cleanup intent or tombstone, a saved attempt marker, a
@@ -1539,6 +1646,8 @@ medium_saved() {
 }
 
 verb=${1:-}; shift || true
+# shellcheck disable=SC2034  # lib.sh uses the full verb in the refusal contract
+QARGI_VERB="local $verb"
 case $verb in
   prepare)
     REPO='' URL='' CRED='' BASE='' SLUG='' SCR='' ROLE=build PROFILE='' RTOPT='' TASKF='' TASK_TEXT='' DONE='' SCOPES=() MEDIUM='' MEDIUM_HASH='' MEDIUM_VER='' MEDSEC=''
@@ -1974,6 +2083,9 @@ WRAP
     if [ -n "$SAVED" ] && [ "$LC_SCHEMA" = true ]; then lc_saved_copy "$RUN" >/dev/null || exit 3; fi
     RCLASS=''
     if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ]; then RCLASS=$(run_class "$RUN") || exit 3; fi
+    if [ -n "$RCLASS" ] && [ -L "$SRC/out" ]; then
+      refuse verify-output-link out="$(refusal_text "$SRC/out")"
+    fi
     # a read-only run's product is a report, never patches: patches in its output are not to be applied or accepted
     if [ "$RCLASS" = read-only ] && [ -n "$(find "$SRC/out" -maxdepth 2 \( -name '*.patch' -o -name run.bundle \) 2>/dev/null | head -1)" ]; then
       echo "qargi: $RUN is a read-only run ($(cat "$SRC/ability" 2>/dev/null || echo review)) and its output holds patches. A read-only run's product is a report, never patches: read $SRC/out/report.md, and do not apply or accept the patches." >&2
@@ -1996,7 +2108,7 @@ WRAP
         NOREC=1
       fi
     fi
-    # a read-only run's product is its report: none in OUT is said (a note; the refs verdict below is the exit status), with the likely cause
+    # Explain the missing report before comparing refs. Saving also checks the report.
     if [ -z "$SAVED" ] && [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ] && [ "$RCLASS" = read-only ] && ! out_has_report "$RUN/out"; then
       echo "qargi: note: OUT of the read-only run $RUN holds no report (report.md or NAME-report.md). $NOREPORT_CAUSE" >&2
     fi
@@ -2007,14 +2119,12 @@ WRAP
     fi
     tm_lap checks
     reg_load; crc=0; NOREC=$NOREC check_run "$RUN" "$SRC" || crc=$?
-    if [ "$crc" != 3 ]; then
-      for diagnostic in refs.after refs.accepted refs.diff; do
-        cp -- "$CHECK_DIR/$diagnostic" "$CHECK_DIR/mirror" && mv -T -- "$CHECK_DIR/mirror" "$SRC/$diagnostic" \
-          || echo "qargi: warning: could not publish diagnostic $diagnostic" >&2
-      done
+    if [ "$crc" != 3 ] && ! publish_diagnostics; then
+      # Still print a failed comparison from the private copy below.
+      [ "$crc" != 0 ] || exit 1
     fi
     if [ "$crc" = 3 ]; then
-      exit 3   # run_record said why: the registry does not vouch for this run directory, so no repository was asked
+      exit 3   # check_run refused the run or its baseline before asking any repository
     elif [ -n "$EMPTY" ]; then
       if [ "$crc" = 0 ]; then echo "refs: comparison passed for observed snapshots (nothing was recorded)" >&2
       else
@@ -2052,16 +2162,23 @@ WRAP
       if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ]; then
         if [ "$LC_SCHEMA" = true ]; then
           if [ -z "$SAVED" ]; then
-            jq -nc --rawfile refs "$CHECK_DIR/refs.after" '{refs:$refs}' | lc save-product "$RUN" >/dev/null || die "saving verification failed; re-verification required"
+            jq -nc --rawfile refs "$CHECK_DIR/refs.after" '{refs:$refs}' | lc save-product "$RUN" >/dev/null || refuse verify-generation-unsaved run="$(refusal_text "$RUN")"
             medium_saved "$RUN" || { tm_lap save; tm_done verify_timings "$RUN"; exit 1; }
             echo "saved a copy of the run's output in $DA_STATE/runs/${RUN##*/} (current verified generation; repeated observation reuses it)"
+            if [ "$RCLASS" = read-only ]; then
+              saved_review_steps "${RUN##*/}" "$DA_STATE/runs/${RUN##*/}"
+              echo "after scratch loss, $REVIEW_STEPS"
+            fi
           else
             lc current "$RUN" >/dev/null || exit 3
-            jq -nc --rawfile refs "$CHECK_DIR/refs.after" '{refs:$refs}' | lc save-product "$RUN" >/dev/null || die "saving verification failed; re-verification required"
+            jq -nc --rawfile refs "$CHECK_DIR/refs.after" '{refs:$refs}' | lc save-product "$RUN" >/dev/null || refuse verify-generation-unsaved run="$(refusal_text "$RUN")"
           fi
         else
           # the copy first, with the snapshot of this verify in it: a save that fails ends the verify with no new verified mark (RUN/verified, the
           # registry), and the run keeps the saved copy and the marks of its last passing verify, if it has one
+          if [ -n "$SAVED" ] && [ "$RCLASS" = read-only ]; then
+            python3 -I "$QARGI_TOOL/lib/report_scan.py" check "$SRC" <<<"${LRUNS[$RUN]}" >/dev/null || refuse verify-saved-report run="$(refusal_text "$RUN")"
+          fi
           [ -n "$SAVED" ] || save_run "$RUN" "$CHECK_DIR/refs.after" || fail "this verify marked nothing verified (the marks and the saved copy of an earlier passing verify, if any, stay as they were): verify again once its copy can be saved"
           [ -n "$SAVED" ] || medium_saved "$RUN" || { tm_lap save; tm_done verify_timings "$RUN"; exit 1; }
           # RUN/verified is the snapshot the run's next verify compares against: staged in CHECK_DIR (the lead's state) and published by file_rewrite, through a
@@ -2215,7 +2332,7 @@ WRAP
         age=$(( (nowe - st) / 86400 )); [ "$age" -ge "$STALE" ] || continue
         st=verified; [ ! -f "$d/applied" ] || st=applied
         if [ -z "$YES" ]; then echo "would clean $d ($st, ${age}d old)"; plan_n=$((plan_n + 1)); continue; fi
-        if ! why=$("$0" clean "$d" 2>&1 </dev/null); then echo "kept $d: ${why#qargi: }"; kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue; fi
+        if ! why=$("$0" clean "$d" 2>&1 </dev/null); then bulk_kept "$d" "$why"; kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue; fi
         echo "$why"; done_n=$((done_n + 1))
       done
       # the runs whose directory is gone: their record (and a saved copy whose work is applied and merged, or none) is dropped; a saved copy whose work
@@ -2239,11 +2356,16 @@ WRAP
           saved_recover "${d##*/}" || { echo "kept $d: its saved copy is aside and could not be put back"; exit 1; }
           sv=$(saved_of "$d")
           if [ -n "$sv" ] && [ ! -f "$sv/applied" ]; then
+            reg_val cls "$d" class
+            if [ "$cls" = read-only ]; then
+              saved_review_steps "${d##*/}" "$sv"
+              echo "kept $d: directory gone, saved report in $sv ($REVIEW_STEPS)"; exit 1
+            fi
             echo "kept $d: directory gone, and its saved copy $sv holds work that was never applied: qargi review apply --from-saved ${d##*/}, or qargi local clean $d --discard"; exit 1
           fi
           if [ -z "$sv" ] && reg_is "$d" 'has("lifecycle")'; then echo "kept $d: no current copy; retained lifecycle evidence requires explicit discard"; exit 1; fi
           cargs=("$d"); [ -n "$sv" ] || cargs+=(--discard)   # legacy record only
-          out=$("$0" clean "${cargs[@]}" 2>&1 </dev/null) || { echo "kept $d: ${out#qargi: }"; exit 1; }
+          out=$("$0" clean "${cargs[@]}" 2>&1 </dev/null) || { bulk_kept "$d" "$out"; exit 1; }
           printf '%s\n' "$out"
         ); then echo "$why"; done_n=$((done_n + 1))
         else echo "$why"; kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); fi
@@ -2284,7 +2406,7 @@ WRAP
           kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); [ ! -f "$d/applied" ] || leg_n=$((leg_n + 1))
           continue
         fi
-        if ! why=$("$0" clean "$d" 2>&1 </dev/null); then echo "kept $d: ${why#qargi: }"; kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue; fi
+        if ! why=$("$0" clean "$d" 2>&1 </dev/null); then bulk_kept "$d" "$why"; kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue; fi
         echo "$why"; done_n=$((done_n + 1))
       done
       echo "cleaned $done_n run(s), kept $kept_n"
@@ -2325,7 +2447,10 @@ WRAP
           refuse clean-plain-resume-discard run="$RUN"
         fi
         [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
-        [ -z "$RINSPECT" ] || clean_worktree "$RINSPECT" "$DISCARD"
+        if [ -n "$RINSPECT" ]; then
+          clean_worktree "$RINSPECT" "$DISCARD"
+        fi
+        [ -z "$RREPORT" ] || clean_report "$RREPORT"
         # the generations hold what was kept of them, and runs-kept still holds what was kept there: nothing is kept again. When the generations are as the intent
         # saw them but a kept file was edited or removed in runs-kept since, what is missing is kept again (under the next free name, never over the lead's edit), by
         # the decision the intent recorded, which saw exactly these contents; anything else is kept again by this command's decision. A plain resume that keeps again by
@@ -2369,12 +2494,10 @@ WRAP
       die "unfinished apply: Git-child liveness is unknown; nothing was removed"
     fi
     RCLASS=''
-    if [ -z "$DISCARD" ]; then RCLASS=$(run_class "$RUN") || exit 3; fi
-    # Refs-only observation grants no product permission: ordinary clean keeps
-    # an invalid read-only product even when the clone holds no extra commits.
-    if [ -z "$DISCARD" ] && [ "$RCLASS" = read-only ] \
-      && [ -n "$(find "$RUN/out" -maxdepth 2 \( -name '*.patch' -o -name run.bundle \) 2>/dev/null | head -1)" ]; then
-      die "$RUN is a read-only run and its output holds patches. A read-only run's product is a report, never patches; nothing was removed (--discard drops the run on purpose)"
+    if [ -z "$DISCARD" ]; then
+      RCLASS=$(run_class "$RUN") || exit 3
+    elif reg_is "$RUN" '.class == "read-only"'; then
+      RCLASS=read-only
     fi
     # Observe the worktree before clean changes state; commit inspection below also gates removal.
     if [ -d "$RUN" ] && [ ! -L "$RUN" ]; then
@@ -2389,9 +2512,15 @@ WRAP
       reg_has "$RUN" || usage_die "clean needs a RUN dir made by prepare ($RUN is gone and the lead's registry does not name it)"
       reg_val rcl "$RUN" cleaned; [ -z "$rcl" ] || die "$RUN was cleaned already"
       sv=$(saved_of "$RUN")
+      if [ "$RCLASS" = read-only ] && [ -n "$DISCARD" ] && [ -n "$sv" ]; then clean_report "$sv/out"; fi
       reg_val rco "$RUN" closed
       if [ -z "$DISCARD" ] && [ -z "$rco" ]; then   # a closed run (local close) is taken as applied by hand
         [ -n "$sv" ] || die "$RUN is gone (directory gone) and nothing of it was saved: qargi local clean $RUN --discard drops its record"
+        if [ "$RCLASS" = read-only ]; then
+          saved_review_steps "${RUN##*/}" "$sv"
+          echo "qargi: $REVIEW_STEPS" >&2
+          refuse clean-saved-report run="$(refusal_text "$RUN")" saved="$(refusal_text "$sv")"
+        fi
         if [ "$LC_SCHEMA" = true ]; then
           [ "$(jq -r '.status // ""' <<<"$APPLIED_AUTH")" = "done" ] || die "run has no completed authoritative apply record; work was never applied: qargi review apply --from-saved ${RUN##*/}, or apply the original run"
           _ab=$(jq -r .branch <<<"$APPLIED_AUTH"); atip=$(jq -r .tip <<<"$APPLIED_AUTH")
@@ -2432,13 +2561,14 @@ WRAP
     [ ! -L "$RUN" ] || die "clean: $RUN is a link, not a directory prepare made"
     [ -f "$RUN/refs.before" ] && [ -f "$RUN/ability" ] && case $(basename "$RUN") in qargi.??????) ;; *) false;; esac \
       || usage_die "clean needs a RUN dir made by prepare"
-    # a read-only run (its class in the lead's registry: an advisor, a review) returns a report and no manifest: its OUT holds a report.md (or NAME-report.md, a
-    # regular file). Plain clean still requires a passing comparison, no clone commit and no retained lifecycle evidence requiring explicit disposition.
-    [ -n "$DISCARD" ] || [ -f "$RUN/out/manifest.json" ] || [ -n "$(find "$RUN/out" -name '*manifest.json' 2>/dev/null | head -1)" ] \
-      || { [ "$RCLASS" = read-only ] && out_has_report "$RUN/out"; } \
-      || die "$RUN/out holds no manifest: collect the work first, or --discard to drop a run that produced none$([ "$RCLASS" != read-only ] || echo " (a read-only run closes with a plain clean once its OUT holds report.md)")$(out_has_report "$RUN/out" || printf '\n%s' "$NOREPORT_CAUSE")"
-    if [ -z "$DISCARD" ] && [ "$RCLASS" = read-only ]; then
-      python3 -I "$QARGI_TOOL/lib/reports.py" inspect "$RUN/out" || fail "invalid or ambiguous report, so the run is kept"
+    # Refs-only observation grants no product permission. A manifest
+    # cannot substitute for a read-only report, even after verification.
+    if [ "$RCLASS" = read-only ]; then
+      clean_report "$RUN/out"
+    elif [ -z "$DISCARD" ]; then
+      [ ! -L "$RUN/out" ] || refuse clean-output-link out="$(refusal_text "$RUN/out")"
+      [ -f "$RUN/out/manifest.json" ] || [ -n "$(find "$RUN/out" -name '*manifest.json' 2>/dev/null | head -1)" ] \
+        || { out_has_report "$RUN/out" || echo "$NOREPORT_CAUSE" >&2; refuse clean-manifest-missing out="$(refusal_text "$RUN/out")"; }
     fi
     # A failed comparison is evidence: kept unless explicit --discard acknowledges dropping the run.
     vrc=0; vout=$(QARGI_VERIFY_REFS_ONLY=1 "$0" verify "$RUN" 2>&1 </dev/null) || vrc=$?
@@ -2770,7 +2900,14 @@ $vout}"
         list_row "$dd" "$ab" "$sl" "$ages" "$ap" "$mg" "$rtj" unknown 0 "$rpj" 1 "$sv"   # no directory, so no record of a runner: unknown
         continue
       fi
-      printf -v gtxt '%s  directory gone%s' "$d" "${sv:+, saved copy $sv (qargi review apply --from-saved ${d##*/})}"; plain_v gtxt "$gtxt"
+      reg_val cls "$d" class
+      if [ "$cls" = read-only ]; then
+        saved_review_steps "${d##*/}" "$sv"
+        advice=$REVIEW_STEPS
+      else
+        advice="qargi review apply --from-saved ${d##*/}"
+      fi
+      printf -v gtxt '%s  directory gone%s' "$d" "${sv:+, saved copy $sv ($advice)}"; plain_v gtxt "$gtxt"
       rt_cell_v rtc "$d"; list_fields_v lfv "$d"; rt_note_v rnv "$d"
       printf '%-10s %-18s %-10s %-6s %-8s %-9s %s%s%s\n' "$ab" "$sl" "$ag" "$ap" "$mg" unknown "$rtc$gtxt" "$lfv" "$rnv"
     done

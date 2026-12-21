@@ -303,7 +303,8 @@ class PrepareAndVerify(Integration):
                     out = self.cmd('local', 'clean', '--stale', '0', '--scratch', self.root,
                                    '--yes', ok=route != 'gone-kept')
                 if route == 'gone-kept':
-                    self.assertIn('work that was never applied', out)
+                    self.assertIn(f'qargi local verify --saved {self.run.name}, then qargi review check {self.saved}/out --lead', out)
+                    self.assertNotIn('review apply --from-saved', out)
                     self.assertTrue((self.saved / 'out/report.md').exists())
                     self.cmd('local', 'clean', self.run, '--discard')
                 else:
@@ -656,6 +657,137 @@ class ApplyAndSignals(Integration):
                     self.cmd(*command, self.run, "--force", input=text.replace(status, other), ok=False)
                     self.assertEqual((out / "report.md").read_text(), text)
 
+    def test_legacy_external_report_has_only_one_name_before_save(self):
+        self.prepare("review")
+        self.unmark()
+        self.cmd("review", "save", self.run, input="# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+        out = self.run / "out"
+        other = self.root / "second-name"
+        other.hardlink_to(out / "report.md")
+        self.cmd("review", "check", out, "--lead", ok=False)
+        error = self.cmd("local", "verify", self.run, ok=False)
+        self.assertIn("regular file with a single name", error)
+        self.assertFalse(self.saved.exists())
+        self.assertFalse((self.run / "verified").exists())
+        self.assertFalse(self.registry_row().get("verified"))
+        other.unlink()
+        self.verify()
+        self.cmd("review", "check", self.saved / "out", "--lead")
+
+    def test_linked_output_cannot_redirect_review_or_verification(self):
+        alternate = self.root / "alternate"
+        (alternate / "out").mkdir(parents=True)
+        (alternate / "out/report.md").write_text("DONE\n# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+        (alternate / "out/manifest.json").write_text('{"status":"DONE","commits":[]}')
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self.prepare("review")
+                if legacy:
+                    self.unmark()
+                self.cmd("review", "save", self.run, input="# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+                self.verify()
+                for root in (self.run, self.saved):
+                    out = root / "out"
+                    for name in ("manifest.json", "report.md"):
+                        shutil.copyfile(alternate / "out" / name, root / name)
+                    out.rename(root / "original")
+                    self.cmd("review", "check", root, "--lead", ok=False)
+                    out.symlink_to(alternate)
+                    for path in (root, out):
+                        error = self.cmd("review", "check", path, "--lead", ok=False)
+                        self.assertIn("linked output directory", error)
+                    args = (self.run,) if root == self.run else ("--saved", self.run.name)
+                    self.cmd("local", "verify", *args, ok=False)
+                    out.unlink()
+                    (root / "original").rename(out)
+                    self.cmd("review", "check", root, "--lead")
+                    self.cmd("review", "check", out, "--lead")
+
+    def refuse_linked_legacy_base(self):
+        before = self.bytes_tree(self.saved) if self.saved.exists() else None
+        row = self.registry_row()
+        source = self.run / "refs.before"
+        diagnostics = [self.run / name for name in ("refs.after", "refs.accepted", "refs.diff")]
+
+        def evidence():
+            return {p.name: (p.stat().st_ino, p.read_bytes())
+                    for p in [source, self.run / "verified", *diagnostics] if p.exists()}
+
+        for link in [self.root / "second-name", *diagnostics]:
+            with self.subTest(link=link.name, repeat=before is not None):
+                link.unlink(missing_ok=True)
+                link.hardlink_to(source)
+                try:
+                    original = evidence()
+                    self.cmd("review", "check", self.run, "--lead", ok=False)
+                    error = self.cmd("local", "verify", self.run, ok=False)
+                    self.assertIn("regular file with a single name", error)
+                    self.assertTrue(link.samefile(source))
+                    self.assertEqual(evidence(), original)
+                    self.assertEqual(self.registry_row(), row)
+                    if before is not None:
+                        self.assertEqual(self.bytes_tree(self.saved), before)
+                finally:
+                    link.unlink()
+        if before is None:
+            self.assertFalse(self.saved.exists())
+            self.assertFalse((self.run / "verified").exists())
+        else:
+            self.cmd("review", "check", self.saved, "--lead")
+        self.cmd("review", "check", self.run, "--lead")
+
+    def test_saved_package_after_scratch_loss(self):
+        self.fake.write_text(f"#!{sys.executable}\n" + """
+import sys
+from pathlib import Path
+if '-o' in sys.argv:
+    scan = next(line for line in sys.stdin if line.startswith('SECRET_SCAN='))
+    Path(sys.argv[sys.argv.index('-o') + 1]).write_text(
+        'BLOCKED\\n# Findings\\nNone\\n# Checked\\n' + scan + 'verdict: revise\\n')
+""")
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self.prepare("review")
+                self.cmd("local", "run", self.run)
+                if legacy:
+                    self.unmark()
+                    self.refuse_linked_legacy_base()
+                verified = self.verify()
+                steps = f"qargi local verify --saved {self.run.name}, then qargi review check {self.saved}/out --lead"
+                self.assertIn(steps, verified)
+                self.assertNotIn("review apply --from-saved", verified)
+                self.assertFalse((self.saved / "dispatch.json").exists())
+                self.assertEqual(json.loads((self.saved / "out/manifest.json").read_text())["status"], "BLOCKED")
+                if legacy:
+                    receipt = self.saved / "report-scan.json"
+                    accepted = receipt.read_bytes()
+                    self.refuse_linked_legacy_base()
+                    self.verify()
+                    self.assertEqual(receipt.read_bytes(), accepted)
+                    self.assertEqual(self.registry_row()["report_scan_sha256"], A.digest(accepted))
+                    # Fail the registry rename after publishing the saved directory.
+                    shim = self.bin / "mv"
+                    real_mv = shutil.which("mv")
+                    shim.write_text('#!/bin/bash\n[ "${!#}" != "$QARGI_STATE/local-runs.jsonl" ] || exit 1\n'
+                                    f'exec {shlex.quote(real_mv)} "$@"\n')
+                    shim.chmod(0o755)
+                    before = self.bytes_tree(self.saved)
+                    error = self.cmd("local", "verify", self.run, ok=False)
+                    shim.unlink()
+                    self.assertIn("legacy report generation was not recorded", error)
+                    self.assertEqual(self.bytes_tree(self.saved), before)
+                    self.assertEqual(self.registry_row()["report_scan_sha256"], A.digest(accepted))
+                shutil.rmtree(self.run)
+                listing = self.cmd("local", "list", "--scratch", self.root)
+                self.assertIn(steps, listing)
+                self.assertNotIn("review apply --from-saved", listing)
+                self.cmd("local", "verify", "--saved", self.run.name)
+                self.cmd("review", "check", self.saved / "out", ok=False)
+                self.assertIn("verdict: revise", self.cmd("review", "check", self.saved / "out", "--lead"))
+                (self.saved / "report-scan.json").unlink()
+                self.cmd("local", "verify", "--saved", self.run.name, ok=False)
+                self.cmd("review", "check", self.saved / "out", "--lead", ok=False)
+
     def test_saved_generation_failure_recovery_and_identity(self):
         self.prepare()
         (self.run / "out/report.md").write_text("C1")
@@ -700,7 +832,7 @@ class ApplyAndSignals(Integration):
         with self.locked():
             refs = (Path(self.store.path) / a["baseline"]).read_bytes()
             pending = self.store.gate_pending(refs, epoch=int(time.time()))
-            plan = {"final": None, "package": None}
+            plan = {"final": None, "package": None, "class": "write"}
             with mock.patch.object(R, "run_started", side_effect=OSError("setup failed")):
                 with self.assertRaises(OSError):
                     R.run_it(plan, str(self.run), {"pending": pending, "refs": refs.decode()})
@@ -954,12 +1086,12 @@ class ApplyAndSignals(Integration):
                 refs = (Path(self.store.path) / "prepared.refs").read_bytes()
                 pending = self.store.gate_pending(refs, epoch=int(time.time()))
                 original = A.Store.begin
-                def begin(store, *args):
-                    result = original(store, *args)
+                def begin(store, *args, **kwargs):
+                    result = original(store, *args, **kwargs)
                     os.kill(os.getpid(), signum)
                     return result
                 with mock.patch.object(A.Store, "begin", begin), mock.patch.object(R, "run_started") as started:
-                    rc = R.run_it({"final": None, "package": None}, str(self.run),
+                    rc = R.run_it({"final": None, "package": None, "class": "write"}, str(self.run),
                                   {"pending": pending, "refs": refs.decode()})
                 self.assertEqual(rc, 128 + signum)
                 started.assert_not_called()
@@ -1201,16 +1333,17 @@ class Cleanup(Integration):
             refs = (Path(self.store.path) / 'prepared.refs').read_bytes()
             pending = self.store.gate_pending(refs, epoch=int(time.time()))
             original = A.Store.begin
-            def begin(store, *args):
-                result = original(store, *args)
+            def begin(store, *args, **kwargs):
+                result = original(store, *args, **kwargs)
                 os.kill(os.getpid(), signal.SIGTERM)
                 return result
             with mock.patch.object(A.Store, 'begin', begin), mock.patch.object(R, 'run_started') as started:
-                rc = R.run_it({'final': None, 'package': None}, str(self.run),
+                rc = R.run_it({'final': None, 'package': None, 'class': 'read-only'}, str(self.run),
                               {'pending': pending, 'refs': refs.decode()})
         self.assertEqual(rc, 128 + signal.SIGTERM)
         started.assert_not_called()
         self.assertEqual(self.state_json()['attempts'][-1]['dispatch']['outcome'], 'not-started')
+        self.assertIs(self.state_json()['attempts'][-1]['dispatch']['report_scan_required'], False)
         tmp = Path((self.run / 'tmpdir').read_text().strip())
         (tmp / 'wanted-evidence').write_text('keep')
         self.assertTrue((Path(self.store.path) / 'a1.saved.1/out').is_dir())
@@ -1223,6 +1356,57 @@ class Cleanup(Integration):
         self.cmd('local', 'clean', self.run, '--discard')
         self.assertFalse(tmp.exists())
         self.assertFalse(self.run.exists())
+
+    def test_clean_requires_a_nonempty_live_review_even_after_verification(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self.prepare('review')
+                if legacy:
+                    self.unmark()
+                tmp = Path((self.run / 'tmpdir').read_text().strip())
+                report = self.run / 'out/report.md'
+                self.cmd('review', 'save', self.run, input='# Findings\nNone.\nverdict: accept\n')
+                self.verify()
+                saved = self.bytes_tree(self.saved)
+                report.unlink()
+                for body in (None, '', ' \t\n'):
+                    if body is not None:
+                        report.write_text(body)
+                    out = self.cmd('local', 'clean', self.run, ok=False)
+                    self.assertIn('missing or empty read-only report', out)
+                    self.assertTrue(tmp.exists() and (self.run / 'clone').exists())
+                    self.assertEqual(self.bytes_tree(self.saved), saved)
+                    self.assertFalse(self.registry_row().get('cleaned'))
+                self.cmd('local', 'clean', self.run, '--discard')
+                self.assertFalse(self.run.exists() or self.saved.exists())
+                self.assertIn(f'{self.run}: --discard requested for read-only output',
+                              (self.state / 'audit.log').read_text())
+
+    def test_resume_requires_the_report_at_the_owned_path(self):
+        for point in ('intent', 'rename', 'staged'):
+            with self.subTest(point=point):
+                self.prepare('review')
+                self.cmd('review', 'save', self.run, input='# Findings\nNone.\nverdict: accept\n')
+                self.verify()
+                if point == 'intent':
+                    with self.locked():
+                        self.store.clean_begin()
+                    live, saved = self.run, self.saved
+                else:
+                    _, live = self.interrupted_work_cleanup('run', point, discard=False)
+                    saved = self.saved.with_name('.clean.' + self.run.name)
+                report = live / 'out/report.md'
+                original = report.read_bytes()
+                report.unlink()
+                out = self.cmd('local', 'clean', self.run, ok=False)
+                self.assertIn('missing or empty read-only report', out)
+                self.assertNotIn('--discard', out)
+                self.assertEqual((saved / 'out/report.md').read_bytes(), original)
+                self.assertTrue((live / 'clone').is_dir())
+                self.assertFalse(self.registry_row().get('cleaned'))
+                report.write_bytes(original)
+                self.cmd('local', 'clean', self.run)
+                self.assertFalse(live.exists() or saved.exists())
 
     def test_clean_keeps_the_side_files_of_every_retained_generation_it_deletes(self):
         self.prepare('review')

@@ -209,6 +209,11 @@ def integer(value, lo=1, hi=MAX_ATTEMPTS):
     return type(value) is int and lo <= value <= hi
 
 
+def review_attempt(record, row):
+    d = record["attempts"][-1]["dispatch"] or {}
+    return row.get("class") == "read-only" or "report_scan" in d or "report_scan_required" in d
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -322,7 +327,7 @@ def directory(path, create=False, tighten=False, private_leaf=True):
 
 
 def read_at(fd, name, limit, mode=None):
-    f = os.open(name, os.O_RDONLY | NOFOLLOW, dir_fd=fd)
+    f = os.open(name, os.O_RDONLY | os.O_NONBLOCK | NOFOLLOW, dir_fd=fd)
     try:
         st = os.fstat(f)
         need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= limit,
@@ -607,7 +612,20 @@ class Store:
                     os.close(saved)
             d = a["dispatch"]
             if d is not None:
-                shape(d, "started runner member ended outcome")
+                optional = ("report_scan", "report_scan_required")
+                shape(d, "started runner member ended outcome" + "".join(
+                    " " + k for k in optional if type(d) is dict and k in d))
+                if "report_scan_required" in d:
+                    need(type(d["report_scan_required"]) is bool and
+                         (d["report_scan_required"] or "report_scan" not in d), "invalid report scan requirement")
+                if "report_scan" in d:
+                    import report_scan
+                    scan = d["report_scan"]
+                    shape(scan, "secret_scan report_sha256 manifest_sha256")
+                    need(d["outcome"] == "ok" and isinstance(scan["secret_scan"], str)
+                         and report_scan.PASS.fullmatch(scan["secret_scan"]) and len(scan["secret_scan"]) <= 128
+                         and all(isinstance(scan[k], str) and re.fullmatch(r"[0-9a-f]{64}", scan[k])
+                                 for k in ("report_sha256", "manifest_sha256")), "invalid report scan")
                 stamp(d["started"])
                 identity(d["runner"])
                 if d["member"] is not None:
@@ -887,7 +905,7 @@ class Store:
                     phase="after-verify" if v else "strict",
                     opens_new=v is not None or a["dispatch"] is not None)
 
-    def begin(self, pending, refs):
+    def begin(self, pending, refs, *, report_scan_required=None):
         """Commit before any accepted output mutation, including report rotation."""
         self.require_lock()
         self.authority(True)
@@ -911,6 +929,8 @@ class Store:
             record["attempts"].append(a)
             record["current"] = n
         a["dispatch"] = dict(started=now(), runner=owner(), member=None, ended=None, outcome=None)
+        if report_scan_required is not None:
+            a["dispatch"]["report_scan_required"] = report_scan_required
         a["save_nonce"] = None
         need(len(encode(record)) + DISPATCH_HEADROOM <= MAX_RECORD, "lifecycle record has insufficient dispatch headroom")
         self._commit(record)
@@ -933,7 +953,7 @@ class Store:
         self._commit(record)
         return record
 
-    def end(self, outcome):
+    def end(self, outcome, scan=None):
         self.require_lock()
         self.authority(True)
         record = self.show()
@@ -943,6 +963,8 @@ class Store:
             need(outcome == "not-started", "member liveness unknown; only not-started can end without a member")
         else:
             need(outcome != "not-started" and not group_alive(d["member"]["pid"]), "member process group is busy")
+        if scan is not None:
+            d["report_scan"] = scan
         d.update(ended=now(), outcome=outcome)
         self._commit(record)
         return record
@@ -1129,10 +1151,13 @@ class Store:
 
     def saved_copy(self):
         self.require_lock()
-        self.authority(True)
+        row = self.authority(True)
         record = self.show()
         v = record["attempts"][-1]["verified"]
         need(v is not None and self._saved_marker(record) == (record["current"], v["nonce"]), "no current verified saved copy")
+        if review_attempt(record, row):
+            import report_scan
+            report_scan.lifecycle(record, self.root + "/runs/" + self.id)
         if 'skills' in record['prepared']:
             import member_skills as MS
             MS.manifest(self, record['prepared']['skills'], full=True)
@@ -1386,12 +1411,20 @@ class Store:
         # Only a committed RUN staging phase permits partial recursive deletion.
         # Even with clone gone, live/out can still hold files we must keep.
         inspect = live
+        # A replacement at RUN must never supply the class or the report.
+        # Once recursive removal began, OUT itself may already be gone.
+        report = live + "/out" if live and row and self.authority().get("class") == "read-only" else None
         if live is not None and row is not None and row["work"]["run"]["phase"] == "staged":
             try:
                 os.lstat(live + "/clone")
             except FileNotFoundError:
                 inspect = None
-        return dict(live=live, inspect=inspect, pending=row is not None, discard=row.get("discard") if row is not None else None,
+            if report:
+                try:
+                    os.lstat(report)
+                except FileNotFoundError:
+                    report = None
+        return dict(live=live, inspect=inspect, report=report, pending=row is not None, discard=row.get("discard") if row is not None else None,
                     kept=row.get("kept") if row is not None else None,
                     kept_files=row.get("kept_files") if row is not None else None,
                     generations=[dict(label=label, out=out) for label, out in self.output_generations(row, live)])
@@ -1972,7 +2005,7 @@ def copy_product(src, dst):
                     if stat.S_ISLNK(st.st_mode):
                         os.symlink(os.readlink(name, dir_fd=sfd), name, dir_fd=tfd)
                         continue
-                    child = os.open(name, os.O_RDONLY | NOFOLLOW, dir_fd=sfd)
+                    child = os.open(name, os.O_RDONLY | os.O_NONBLOCK | NOFOLLOW, dir_fd=sfd)
                     try:
                         st = os.fstat(child)
                         if stat.S_ISDIR(st.st_mode):
@@ -2008,20 +2041,27 @@ def save_product(store, refs):
     new dispatch (or explicit recovery after an interrupted save).
     """
     store.require_lock()
-    prepared = store.show()['prepared']
+    record = store.show()
+    prepared = record["prepared"]
     if 'skills' in prepared:
         import member_skills as MS
         MS.manifest(store, prepared['skills'], full=True)
-    d = store.show()["attempts"][-1]["dispatch"]
+    d = record["attempts"][-1]["dispatch"]
     need(d is None or d["outcome"] == "ok",
          "dispatch did not succeed; output cannot be attributed to this attempt; re-prepare")
+    review = review_attempt(record, store.authority())
+    if os.path.lexists(store.run) and review:
+        import report_scan
+        report_scan.lifecycle(record, store.run)
     product_matches(store)
     try:
-        if current_verified(store):
-            store.verified(refs)
-            return store.saved_copy()
+        accepted = current_verified(store)
     except FileNotFoundError:
-        pass
+        accepted = False
+    if accepted:
+        saved = store.saved_copy()
+        store.verified(refs)
+        return saved
     marker = store.prepare_save()  # Keep its newline; no shell decoding.
     runs = store.root + "/runs"
     os.close(directory(runs, True, tighten=True))
@@ -2031,7 +2071,7 @@ def save_product(store, refs):
         for name in ("run.bundle", "ability", "class", "profile", "task.md"):
             src = store.run + "/" + name
             if os.path.isfile(src) and not os.path.islink(src):
-                child = os.open(src, os.O_RDONLY | NOFOLLOW)
+                child = os.open(src, os.O_RDONLY | os.O_NONBLOCK | NOFOLLOW)
                 with os.fdopen(child, "rb") as source, open(tmp + "/" + name, "xb") as target:
                     need(stat.S_ISREG(os.fstat(child).st_mode), "run metadata changed kind")
                     shutil.copyfileobj(source, target)
@@ -2060,6 +2100,9 @@ def save_product(store, refs):
         finally:
             os.close(fd)
             os.close(source)
+        if review:
+            import report_scan
+            report_scan.lifecycle(record, tmp, stage=True)
         target = runs + "/" + store.id
         need(not os.path.lexists(target), "saved target unexpectedly exists")
         os.rename(tmp, target)
@@ -2146,6 +2189,8 @@ def main(argv=None):
                 need(isinstance(args["refs"], str), "refs must be a string")
                 args["refs"] = args["refs"].encode()
             need(cmd in ("init", "gate-pending", "begin", "member", "end", "verified", "save-product", "make-tmp", "tmp-drop"), "unknown lifecycle command")
+            if cmd == "end":
+                shape(args, "outcome")
             if cmd == "gate-pending":
                 args.setdefault("owner_pid", os.getppid())
             if cmd == "make-tmp":
@@ -2167,4 +2212,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # Helpers importing attempts must share this module's Refuse type.
+    sys.modules["attempts"] = sys.modules[__name__]
     sys.exit(main())

@@ -94,9 +94,6 @@ GATE_RESULTS = ("pass", "not run")   # contract/write.md: gates[] {result pass|f
 SECRET_SCAN_NAME = re.compile(r"(?:qargi )?(?:secret scan(?:ner)?|gitleaks)(?: .*)?")   # the name of a secret-scan gate, read by secret_scan_gate
 SECRET_SCAN_PASS = "secret-scan pass "   # how the verdict line of a pass of `qargi secret-scan` starts (lib/secret_scan.py)
 
-RANGE_PASS = re.compile(r"secret-scan pass [0-9]+ commits, [0-9]+ allowed")
-SCAN_PASS = re.compile(r"secret-scan pass (?:[0-9]+ commits|tree), [0-9]+ allowed\b")
-
 def secret_scan_gate(g):
     """True for a gates[] entry that reports the secret scan: its name, in lower case with each run of `-`, `_` and blanks read as one blank, is `secret scan`,
     `secret scanner` or `gitleaks`, alone or before other words (`secret-scan`, `Secret scan (gitleaks)`, `qargi secret-scan`). A check whose name only holds the
@@ -117,45 +114,14 @@ def read_only_run(out):
             return ""
     return word("class") == "read-only" or word("ability") == "review"
 
-def report_scan_problem(man, out, text):
-    """A no-write review quotes the dispatcher's verdict under Checked. A different or absent quote cannot turn a failed scan green."""
-    meta = man.get("run") if isinstance(man, dict) else None
-    packaged = isinstance(meta, dict) and meta.get("packaged_by") == "qargi local run"
-    path = os.path.join(os.path.dirname(os.path.abspath(out)), "dispatch.json")
-    recorded = None
-    if packaged or os.path.lexists(path):
-        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-        import local_run
-        try:
-            dispatch = json.loads(local_run.read_run_file(path, 8 << 20, "dispatch.json") or "{}")
-            if not isinstance(dispatch, dict):
-                raise ValueError
-        except (local_run.Stop, OSError, ValueError):
-            return "cannot read the secret scan record in dispatch.json"
-        if packaged or "secret_scan" in dispatch:
-            recorded = dispatch.get("secret_scan")
-            if not isinstance(recorded, str) or not RANGE_PASS.fullmatch(recorded):
-                return "the secret scan recorded in dispatch.json did not pass: %s" % clean_text(recorded)
-    checked = False
-    quotes = []
-    for line in text.splitlines():
-        if re.match(r"^#+\s", line):
-            checked = bool(re.match(r"^#+\s+checked\b", line, re.I))
-        elif checked:
-            if recorded is not None:
-                # A recorded verdict may appear in prose or markup. Count each occurrence,
-                # including a conflicting or malformed SECRET_SCAN= on the same line.
-                for m in re.finditer(r"SECRET_SCAN=(?:secret-scan )?|secret-scan (?:pass|fail)\b", line):
-                    quotes.append(line[m.start():].removeprefix("SECRET_SCAN="))
-            else:
-                quote = line.lstrip(" \t>-*+`")
-                if quote.startswith(("SECRET_SCAN=", "secret-scan pass ", "secret-scan fail")):
-                    quotes.append(quote.removeprefix("SECRET_SCAN="))
-    if recorded is not None and (len(quotes) != 1 or not quotes[0].startswith(recorded)):
-        return "quote the SECRET_SCAN= line from dispatch.json once under # Checked"
-    if any(not SCAN_PASS.match(line) for line in quotes):
-        return "the secret scan under # Checked did not pass"
-    return None
+def check_scan(out, selected, man):
+    import report_scan
+    from attempts import Refuse
+    try:
+        report_scan.check(out, registry_line(out), selected, man)
+    except (Refuse, OSError, ValueError, KeyError, TypeError) as e:
+        F("report secret scan: %s" % clean_text(e))
+
 
 def missing_scan_problems(man, out):
     """The reason (one line) a manifest of a write run (read_only_run is False: build, write or test, or a run with no class file) that reports a result of
@@ -492,9 +458,8 @@ if not patches:
                 F(dp[1])
             for why in red_problems(rman):
                 F(why)
-            problem = report_scan_problem(rman, run, text)
-            if problem:
-                F("%s: %s" % (base, problem))
+            if rman is not None:
+                check_scan(run, selected, rman)
             uncommitted(run, rman.get("status") if isinstance(rman, dict) else None)
             if fails:
                 print("\n".join(fails + warns + notes)); print("%d fail, %d warn" % (len(fails), len(warns))); sys.exit(1)
@@ -514,6 +479,7 @@ if not patches:
     if read_only_run(run):
         F("report has no Findings section" if selected else "read-only run has no report")
     elif m0 is not None and m0.get("commits") == [] and (allow_empty or m0.get("status") == "BLOCKED"):
+        check_scan(run, selected, m0)
         dp = done_problem(m0, run)
         if dp and dp[0] == "FAIL":
             F(dp[1])

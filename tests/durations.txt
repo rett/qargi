@@ -184,7 +184,7 @@
 0 python3 tests/test_prose_lint.py
 12 bash tests/test_audit_lock.sh
 12 python3 tests/test_attempts.py Attempts
-39 python3 tests/test_attempts.py Publication
+39 python3 tests/test_attempts.py Publication PublicationRecovery
 39 python3 tests/test_attempts.py StateRecovery RegistryAndLocks
 102 python3 tests/test_attempts.py Receipts CleanupOutputs
 1 python3 tests/test_local_run_kill.py

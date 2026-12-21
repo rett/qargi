@@ -425,6 +425,22 @@ def contract(err):
 
 
 class TheShellHelpers(unittest.TestCase):
+    def test_bulk_keeps_leading_and_later_records_separate(self):
+        script = """
+            source <(sed -n '/^bulk_kept() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            why=$(refuse clean-report-patches run=/fixture 2>&1)
+            later=$(refuse clean-report-missing out=/fixture/out 2>&1)
+            bulk_kept /fixture "$why
+$later"
+        """
+        rc, out, err = sh(script)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([contract(line)["code"] for line in err.splitlines()],
+                         ["clean-report-patches", "clean-report-missing"])
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertRegex(out, r"^kept /fixture: refused .*never patches.*holds no manifest.*The run is kept")
+        self.assertNotIn("qargi-refusal/1 ", out)
+
     def test_refuse_prints_the_refusal_and_exits_with_the_code_status(self):
         rc, out, err = sh('verb=push; refuse plan-stale moved=head,base token=012345012345; echo not-reached', PROJECT="acme", QARGI_ROLE="lead")
         self.assertEqual((rc, out), (1, ""))

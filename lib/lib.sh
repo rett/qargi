@@ -740,6 +740,13 @@ res_name() {
   esac
 }
 
+# A path or ref can exceed the catalogue's one-line limit. Never turn a
+# refusal into a renderer defect or print a shortened path as a command.
+refusal_text() {
+  if [[ -n $1 && ${#1} -le 200 && $1 != *[[:cntrl:]]* ]]; then printf '%s' "$1"
+  else printf '%s' '(unprintable or too long)'; fi
+}
+
 die() { echo "qargi: $*" >&2; exit 1; }
 # fail MESSAGE...: a failure that is not a rule (a tool that did not run, a file that cannot be written): the output and the exit status of die. tests/refusal-sites.txt
 # counts the die calls that are not yet either this or a refusal, and the count may only go down.
