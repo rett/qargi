@@ -368,7 +368,7 @@ class Check(Base):
             for r in runs:
                 f.write(json.dumps(r) + "\n")
 
-    def run_dir(self, name, *files, base="feature/lc", repo=None, slug=None, cls="write"):
+    def run_dir(self, name, *files, base="feature/lc", repo=None, slug=None, cls="write", **fields):
         d = os.path.join(self.t, name)
         os.makedirs(d)
         for fn, text in files:
@@ -377,7 +377,7 @@ class Check(Base):
         rec = {"run": d, "slug": slug or name, "ability": "build", "base": base, "started": "1", "repo": repo or self.repo}
         if cls is not None:
             rec["class"] = cls                                                                            # the class prepare records in the lead's registry
-        self.registry(rec)
+        self.registry(dict(rec, **fields))
         return d
 
     def check(self, *args, **env):
@@ -596,32 +596,32 @@ class Check(Base):
         for output in (result.stdout, text, raw):
             self.assertNotRegex(output, r"prepared, not verified|qargi local (verify|clean|close)|discard|close it|qargi review apply|qargi feature merge")
 
-    def test_feature_finish_preserves_runs_when_inspection_fails(self):
+    def finish_refusal(self, runs, *flags):
         import refusal
-        self.git("branch", "feature/lc")
         refs = self.git("show-ref")
+        rc, out, err = self.run_cli("feature", "finish", "lc", *flags)
+        self.assertEqual(rc, 1, err)
+        self.assertEqual(self.git("show-ref"), refs)
+        self.assertIn("qargi-refusal/1 ", err)
+        record = json.loads(err.split("qargi-refusal/1 ", 1)[1].splitlines()[0])
+        self.assertEqual((record["code"], record["exit"], record["verb"]), ("feature-runs-open", 1, "feature finish"))
+        names = ",".join(os.path.basename(d) for d in runs)
+        detail = "count=%d runs=%s" % (len(runs), refusal.digest(names))
+        self.assertEqual(record["detail"], ("dry=1 " if flags else "") + detail)
+        if flags:  # the fixture also lacks a passing suite, an independent refusal
+            self.assertIn("dry-run: 2 would refuse; nothing was changed", out)
+        self.assertIn("Nothing was changed.", err)
+        return err
 
-        def finish(runs, *flags):
-            rc, out, err = self.run_cli("feature", "finish", "lc", *flags)
-            self.assertEqual(rc, 1, err)
-            self.assertEqual(self.git("show-ref"), refs)
-            self.assertIn("qargi-refusal/1 ", err)
-            record = json.loads(err.split("qargi-refusal/1 ", 1)[1].splitlines()[0])
-            self.assertEqual((record["code"], record["exit"], record["verb"]), ("feature-runs-open", 1, "feature finish"))
-            names = ",".join(os.path.basename(d) for d in runs)
-            detail = "count=%d runs=%s" % (len(runs), refusal.digest(names))
-            self.assertEqual(record["detail"], ("dry=1 " if flags else "") + detail)
-            if flags:  # the fixture also lacks a passing suite, an independent refusal
-                self.assertIn("dry-run: 2 would refuse; nothing was changed", out)
-            self.assertIn("Nothing was changed.", err)
-            return err
-
+    def test_feature_finish_preserves_runs_when_inspection_fails(self):
+        self.git("branch", "feature/lc")
         writer = self.run_dir("fresh")
-        err = finish([writer])
-        self.assertIn("finish it when they are taken in or dropped", err)
-        self.assertIn("close it: qargi local verify " + writer, err)
-        self.assertIn("qargi local clean RUN", err)
-        self.assertIn("qargi local close RUN --applied-by-am", err)
+        for flags in ((), ("--dry-run",)):
+            err = self.finish_refusal([writer], *flags)
+            self.assertIn("finish it when they are taken in or dropped", err)
+            self.assertIn("close it: qargi local verify " + writer, err)
+            self.assertIn("qargi local clean RUN", err)
+            self.assertIn("qargi local close RUN --applied-by-am", err)
 
         fresh, = lead_usage.registry_snapshot(self.state)
         failed = self.runs_missing_private_state()
@@ -631,7 +631,7 @@ class Check(Base):
             runs = [writer, *failed] if mixed else failed
             for flags in ((), ("--dry-run",)):
                 with self.subTest(mixed=mixed, flags=flags):
-                    err = finish(runs, *flags)
+                    err = self.finish_refusal(runs, *flags)
                     for d in failed:
                         self.assertIn(f"{d} (build {os.path.basename(d)}): inspection failed\n"
                                       "    preserve the run, keep its output and inspect the private attempt and apply records", err)
@@ -641,6 +641,126 @@ class Check(Base):
                         self.assertIn(f"{writer} (build fresh): prepared, not verified\n" + advice, err)
                         err = err.replace(advice, "", 1)
                     self.assertNotRegex(err.replace(self.t, ""), r"close it|qargi local (verify|clean|close)|discard|drop|taken? in|qargi review apply|qargi feature merge")
+
+    def test_nested_runs_hold_both_classes_before_project_and_feature_filtering(self):
+        import attempts
+        self.git("branch", "feature/lc")
+        writer = self.run_dir("outer", ("verified", "refs"))
+        nested = self.run_dir("outer/qargi.Bad123", slug="nested", base="feature/other", lifecycle=1)
+        tmp = os.path.join(self.t, "external")
+        reader = self.run_dir("reader", cls="read-only", tmpdir=tmp)
+        os.mkdir(os.path.join(reader, "out"))
+        report = os.path.join(reader, "out", "report.md")
+        with open(report, "w") as f:
+            f.write("DONE\n")
+        self.assertTrue(lead_usage.has_report(reader))
+        self.run_dir("external/qargi.Hid123", slug="private-slug", repo=self.t, lifecycle=1)
+        sibling = self.run_dir("outer-extra", tmpdir=os.path.join(self.t, "outer-extra", "tmp"))
+
+        def evidence():
+            paths = [os.path.join(self.state, "local-runs.jsonl"), report, os.path.join(writer, "verified")]
+            result = []
+            for path in paths:
+                with open(path, "rb") as f:
+                    result.append(f.read())
+            return result
+
+        before = evidence()
+        with patch.object(attempts, "observe_apply", wraps=attempts.observe_apply) as observed:
+            with patch("sys.stdout", io.StringIO()):
+                self.assertEqual(lead_usage.cmd_open_runs(argparse.Namespace(project="app", feature="lc"),
+                                                         self.conf, self.state), 1)
+            self.assertTrue(all(call.args[1]["run"] in (writer, reader, sibling) for call in observed.call_args_list))
+        result = self.open_cli()
+        self.assertEqual((result.returncode, result.stderr), (1, ""))
+        rows = [line.split("\t") for line in result.stdout.splitlines()]
+        self.assertEqual([r[0] for r in rows], [writer, reader, sibling])
+        self.assertTrue(rows[2][4].startswith("qargi local verify " + sibling))
+        rc, text, err = self.check()
+        self.assertEqual((rc, err), (1, ""))
+        rc, raw, err = self.check("--json")
+        self.assertEqual((rc, err), (1, ""))
+        data = json.loads(raw)
+        self.assertFalse(data["safe"])
+        self.assertEqual([(r["run"], r["state"]) for r in data["open_runs"]],
+                         [(writer, "nested run hold"), (nested, "inspection failed"),
+                          (reader, "nested run hold"), (sibling, "prepared, not verified")])
+        self.assertIn("inspect the private", data["reasons"][1])
+        self.assertIn("qargi local verify " + sibling, data["reasons"][3])
+        for row, reason in zip(rows[:2], data["reasons"][::2], strict=True):
+            self.assertEqual(len(row), 5)
+            self.assertEqual(row[3], "nested run hold")
+            self.assertIn(row[0], reason)
+            self.assertIn(reason, text)
+            for advice in (row[4], reason.lower()):
+                self.assertIn("preserve", advice)
+                self.assertIn("inspect", advice)
+                self.assertNotRegex(advice, r"qargi (local|review|feature)|discard|close it|clean it")
+        for output in (result.stdout, raw, text):
+            self.assertNotRegex(output, r"private-slug|qargi\.Hid123|external/")
+        for flags in ((), ("--dry-run",)):
+            err = self.finish_refusal([writer, reader, sibling], *flags)
+            for d, slug, role, state, advice in rows[:2]:
+                self.assertIn(f"{d} ({role} {slug}): {state}\n    {advice}", err)
+            self.assertIn("close it: " + rows[2][4], err)
+            self.assertNotRegex(err.replace("close it: " + rows[2][4], ""),
+                                r"close it|qargi local (verify|clean|close)|discard|drop|taken in|qargi review apply|qargi feature merge|private-slug|Bad123|Hid123")
+        self.assertEqual(evidence(), before)
+
+    def test_registered_tmp_reserves_ancestors_and_equal_paths_even_when_closed(self):
+        tmp = os.path.join(self.t, "external")
+        os.mkdir(tmp)
+        alias = os.path.join(self.t, "alias")
+        os.symlink(tmp, alias)
+        outer = self.run_dir("outer", tmpdir=tmp)
+        row, = lead_usage.registry_snapshot(self.state)
+        other = dict(row, run=os.path.join(self.t, "elsewhere"), repo=self.t, closed="1")
+        os.mkdir(other["run"])
+        for path in (tmp, alias, os.path.join(alias, "child"), os.path.join(outer, "tmp", "child"), outer):
+            for cleaned in ("", "1"):
+                with self.subTest(path=path, cleaned=cleaned):
+                    records = [dict(other, tmpdir=path, cleaned=cleaned), row]
+                    run, = lead_usage.open_runs(self.state, self.repo, "", records=records)
+                    self.assertEqual(run[4], "prepared, not verified" if cleaned else "nested run hold")
+        for path in (tmp + "-suffix", outer + "-suffix"):
+            records = [row, dict(other, tmpdir=path)]
+            run, = lead_usage.open_runs(self.state, self.repo, "", records=records)
+            self.assertIn("qargi local verify", lead_usage.closing(run))
+
+    def test_invalid_path_evidence_stops_advice_without_disclosing_it(self):
+        self.run_dir("outer")
+        self.run_dir("foreign", repo=self.t, tmpdir=["private-path"])
+        path = os.path.join(self.state, "local-runs.jsonl")
+        for damaged in (False, True):
+            if damaged:
+                with open(path, "a") as f:
+                    f.write("{private-error\n")
+            result = self.open_cli()
+            self.assertEqual((result.returncode, result.stdout), (2, ""))
+            rc, raw, err = self.check("--json")
+            self.assertEqual((rc, err), (1, ""))
+            data = json.loads(raw)
+            self.assertFalse(data["safe"])
+            self.assertIn("open runs: unknown", raw)
+            self.assertNotRegex(result.stderr + raw, r"private-(path|error)|Traceback|qargi local (verify|clean|close)")
+
+    def test_nested_invalid_apply_keeps_its_own_inspection_failure(self):
+        os.chmod(self.state, 0o700)
+        shared = os.path.join(self.t, "shared")
+        outer = self.run_dir("outer", tmpdir=shared)
+        child = self.run_dir("outer/qargi.Bad123", slug="child", tmpdir=shared)
+        os.mkdir(os.path.join(self.state, "apply"), 0o700)
+        path = os.path.join(self.state, "apply", "qargi.Bad123.json")
+        with open(path, "w") as f:
+            json.dump(dict(run=child, status="private-error"), f)
+        os.chmod(path, 0o600)
+        result = self.open_cli()
+        self.assertEqual((result.returncode, result.stderr), (1, ""))
+        rows = [line.split("\t") for line in result.stdout.splitlines()]
+        self.assertEqual([(r[0], r[3]) for r in rows], [(outer, "nested run hold"), (child, "inspection failed")])
+        self.assertNotRegex(result.stdout, r"private-error|qargi local|discard")
+        with open(path) as f:
+            self.assertEqual(json.load(f), dict(run=child, status="private-error"))
 
     def test_observation_errors_do_not_leak_or_fall_back_to_report_advice(self):
         import attempts

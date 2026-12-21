@@ -4,7 +4,7 @@
   lead_usage.py usage         [--project P] [--session ID | --transcript FILE] [--json]
   lead_usage.py compact-check [--project P] [--advise] [--json]
   lead_usage.py advice        [--project P] [--feature NAME]        (the one line the stage verbs print)
-  lead_usage.py open-runs     [--project P] --feature NAME          (the open runs of feature/NAME, one per line: run, slug, role, state, the command that closes it; exit 1 when there are some)
+  lead_usage.py open-runs     [--project P] --feature NAME          (the open runs of feature/NAME, one per line: run, slug, role, state, advice; exit 1 when there are some)
 
 The lead's own context is the cost the owner cares about most, so qargi measures it and says when a compact (the owner's /compact; no
 hook can run it) is safe. Where the transcripts are and how to read the context in use from one come from the project's local runtime
@@ -287,10 +287,10 @@ def show_usage(u):
 # ---- is it safe to compact -----------------------------------------------------------------------------------------
 
 class OpenRunsError(Exception):
-    """A fixed refusal reason for the strict finishing command."""
+    """A fixed refusal reason safe to show when enumeration failed."""
 
 
-def registry_snapshot(state):
+def registry_snapshot(state, *, strict=True):
     """Parse and validate one complete snapshot; a missing new registry is empty."""
     path = os.path.join(state, "local-runs.jsonl")
     try:
@@ -306,13 +306,16 @@ def registry_snapshot(state):
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 raise OpenRunsError("cannot read the open-run registry (not a regular file)")
             snapshot = f.read()
-        rows = {}
+        rows = []
         def text(value):
             return isinstance(value, str) and bool(value.strip()) and clean(value) == value
         for line in snapshot.splitlines():
             r = json.loads(line)
-            if (not isinstance(r, dict) or not text(r.get("run")) or not os.path.isabs(r["run"])
-                    or not text(r.get("base")) or not text(r.get("slug")) or not text(r.get("ability") or r.get("role"))):
+            if not isinstance(r, dict) or not text(r.get("run")) or not os.path.isabs(r["run"]):
+                raise ValueError()
+            # Compact can display runs without all the labels required by the
+            # finish TSV, but neither reader can safely skip a damaged line.
+            if strict and not (text(r.get("base")) and text(r.get("slug")) and text(r.get("ability") or r.get("role"))):
                 raise ValueError()
             for key in ("repo", "url", "ability", "role", "cleaned", "closed"):
                 if r.get(key) is not None and (not isinstance(r[key], str) or clean(r[key]) != r[key]):
@@ -331,28 +334,16 @@ def registry_snapshot(state):
                     raise ValueError()
             if r.get("answers") is not None and not isinstance(r["answers"], dict):
                 raise ValueError()
-            rows[os.path.realpath(r["run"])] = r  # same last-record rule as the shell registry
-        return list(rows.values())
-    except (OSError, ValueError, UnicodeError):
+            rows.append(r)
+        if strict:  # Finish uses the same last-record rule as the shell registry.
+            return list({os.path.realpath(r["run"]): r for r in rows}.values())
+        return rows
+    except (OSError, ValueError, RecursionError):
         raise OpenRunsError("cannot read the open-run registry (unreadable or malformed records)") from None
 
 
 def registry(state, strict=False):
-    if strict:
-        return registry_snapshot(state)
-    out = []
-    try:
-        with open(os.path.join(state, "local-runs.jsonl"), errors="replace") as f:
-            for ln in f:
-                try:
-                    r = json.loads(ln)
-                except ValueError:
-                    continue
-                if isinstance(r, dict) and isinstance(r.get("run"), str):
-                    out.append(r)
-    except OSError:
-        pass
-    return out
+    return registry_snapshot(state, strict=strict)
 
 
 def merged(repo, tip, state, branch=None, answers=None):
@@ -362,6 +353,41 @@ def merged(repo, tip, state, branch=None, answers=None):
 
 
 INSPECTION_FAILED = "inspection failed"
+NESTED_HOLD = "nested run hold"
+
+
+def nested_holds(records):
+    """Indices whose RUN or TMP contains another registration, including an equal path.
+
+    Reserve both spellings before filtering. Closed runs can still have evidence.
+    Each ancestor records the sole row below it, or None for multiple rows. This
+    counts a run and its own TMP together and never probes paths pairwise.
+    """
+    roots, owners = {}, {}
+    try:
+        for i, row in enumerate(records):
+            if row.get("cleaned"):
+                continue
+            roots[i] = set()
+            for key in ("run", "tmpdir"):
+                if key not in row:
+                    continue
+                path = row[key]
+                if not isinstance(path, str) or not os.path.isabs(path) or clean(path) != path:
+                    raise ValueError()
+                resolved = os.path.realpath(path, strict=getattr(os.path, "ALLOW_MISSING", False))
+                roots[i].update((os.path.normpath(path), resolved))
+            for path in roots[i]:
+                while True:
+                    if owners.setdefault(path, i) != i:
+                        owners[path] = None
+                    parent = os.path.dirname(path)
+                    if parent == path:
+                        break
+                    path = parent
+    except (OSError, ValueError, RecursionError):
+        raise OpenRunsError("cannot inspect registered RUN and TMP paths; preserve the runs and inspect the registry") from None
+    return {i for i, paths in roots.items() if any(owners[path] is None for path in paths)}
 
 
 class OpenRun(tuple):
@@ -370,16 +396,20 @@ class OpenRun(tuple):
     apply_status = private_tip = private_branch = repo = None
 
 
-def open_runs(state, repo, url, records=None):
+def open_runs(state, repo, url, records=None, feature=None):
     """The runs of this project that still need the lead: [OpenRun (run dir, slug, role, base, what)]."""
     sys.path.insert(0, HERE)
     import attempts as A
     rp = os.path.realpath(repo) if repo else ""
+    records = registry(state) if records is None else list(records)
+    held = nested_holds(records)
     res = []
-    for r in registry(state) if records is None else records:
+    for i, r in enumerate(records):
         d = r["run"]
         if r.get("cleaned") or r.get("closed"):
             continue                                      # cleaned, or closed (local close --applied-by-am: taken in by hand)
+        if feature is not None and r.get("base") != "feature/" + feature:
+            continue
         local = r.get("repo") and rp and os.path.realpath(r["repo"]) == rp
         same = local or (r.get("url") and url and r["url"] == url)
         if not same:
@@ -398,12 +428,16 @@ def open_runs(state, repo, url, records=None):
             res.append(run)
         try:
             store, applied = A.observe_apply(state, r)
+            verified = not applied and "lifecycle" in r and A.current_verified(store)
+            if i in held:
+                add(NESTED_HOLD)
+                continue
             if applied:
                 if applied["status"] != "done" or not merged(repo, applied["tip"], state, answers=r.get("answers")):
                     add("applied, not merged", applied)
                 continue
             if "lifecycle" in r:
-                add("verified, not applied" if A.current_verified(store) else "prepared, not verified")
+                add("verified, not applied" if verified else "prepared, not verified")
                 continue
         except (A.Refuse, OSError, ValueError):
             add(INSPECTION_FAILED)
@@ -541,6 +575,8 @@ def closing(run):
     d, slug, role, base, what = run
     if what == INSPECTION_FAILED:
         return "preserve the run, keep its output and inspect the private attempt and apply records"
+    if what == NESTED_HOLD:
+        return "preserve RUN, TMP and their contents and inspect the overlapping registrations"
     if getattr(run, "cls", None) not in ("write", "read-only"):
         return "the lead's registry has no valid class for %s; inspect the registry" % d
     if read_only(d, getattr(run, "cls", None)):
@@ -569,11 +605,19 @@ def check(a, conf, state):
     answers = answers_of(conf, project)
     repo = repo_of(answers)
     url = (answers.get("repo") or {}).get("url") if isinstance(answers.get("repo"), dict) else ""
-    reasons, runs = [], open_runs(state, repo, url)
+    reasons, registry_error = [], False
+    try:
+        runs = open_runs(state, repo, url)
+    except OpenRunsError as e:
+        reasons.append(str(e))
+        registry_error = True
+        runs = []
     for run in runs:
         d, slug, role, base, what = run
         if what == INSPECTION_FAILED:
             reasons.append("local run inspection failed for %s (%s %s on %s). %s" % (d, role, slug, base, closing(run).capitalize()))
+        elif what == NESTED_HOLD:
+            reasons.append("%s for %s (%s %s on %s): %s" % (what, d, role, slug, base, closing(run)))
         elif run.cls not in ("write", "read-only"):
             reasons.append("a local run has an unknown class: %s; the lead's registry has no valid class" % d)
         elif read_only(d, run.cls):
@@ -607,6 +651,8 @@ def check(a, conf, state):
         restart.append("  3. no feature branch is open")
     if runs:
         restart.append("  4. open runs (qargi local list): " + "; ".join("%s %s [%s]" % (r[2], r[1], r[4]) for r in runs))
+    elif registry_error:
+        restart.append("  4. open runs: unknown")
     else:
         restart.append("  4. open runs: none")
     return {"safe": not reasons, "reasons": reasons, "restart": restart, "open_runs": [{"run": r[0], "slug": r[1], "role": r[2], "base": r[3], "state": r[4]} for r in runs], "features": feats}
@@ -664,7 +710,7 @@ def cmd_check(a, conf, state):
 
 
 def cmd_open_runs(a, conf, state):
-    """The open runs of feature/NAME, which finishing the feature refuses on: "RUN<TAB>SLUG<TAB>ROLE<TAB>STATE<TAB>CLOSING COMMAND" each; exit 1 when there are some."""
+    """The open runs of feature/NAME, which finishing the feature refuses on: "RUN<TAB>SLUG<TAB>ROLE<TAB>STATE<TAB>ADVICE" each; exit 1 when there are some."""
     try:
         if not a.project or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.project):
             raise OpenRunsError("open-run project identity is unknown")
@@ -680,7 +726,7 @@ def cmd_open_runs(a, conf, state):
         if not (repo.strip() or url.strip()):
             raise OpenRunsError("open-run project repository identity is unknown")
         records = registry(state, strict=True)
-        found = [r for r in open_runs(state, repo, url, records=records) if r[3] == "feature/" + a.feature]
+        found = open_runs(state, repo, url, records=records, feature=a.feature)
     except OpenRunsError as e:
         print("qargi: " + str(e), file=sys.stderr)
         return 2
@@ -700,7 +746,7 @@ def cmd_advice(a, conf, state):
         if a.feature:
             repo = repo_of(answers)
             url = (answers.get("repo") or {}).get("url") if isinstance(answers.get("repo"), dict) else ""
-            if any(r[3] == "feature/" + a.feature for r in open_runs(state, repo, url)):
+            if open_runs(state, repo, url, feature=a.feature):
                 return 0
         ns = argparse.Namespace(project=a.project, session=None, transcript=None, cwd=a.cwd, json=False, advise=False)
         u = measure(ns, conf)

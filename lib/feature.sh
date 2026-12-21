@@ -165,12 +165,12 @@ run_verified_gate() {
   refuse feature-merge-unverified verb="$2" branch="$1" count="$n" runs="$(IFS=,; echo "${names[*]}")"
 }
 # open_run_gate NAME -> refuses with the count, names and advice for each open run of feature/NAME.
-# lead_usage.py open-runs lists the same runs as compact-check. A failed inspection keeps a run open
+# lead_usage.py open-runs lists the same runs as compact-check. A failed inspection or a nested run keeps a run open
 # and rules out general cleanup advice. A failure of the reader itself stops the gate before rendering.
 # In a dry run this refusal is independent, so the checks that follow go on.
 # shellcheck disable=SC2034  # REFUSE_MORE and DRY_INDEP are read by refuse (lib/gitflow.sh)
 open_run_gate() {
-  local out rc=0 d sl ro st cmd extra n=0 lines='' rname inspection_failed=''
+  local out rc=0 d sl ro st cmd extra n=0 lines='' rname preserve=''
   local -a names=()
   # The strict command validates and enumerates one snapshot. This gate does not
   # coordinate new preparation through the eventual merge.
@@ -182,8 +182,8 @@ open_run_gate() {
     [ -n "$sl" ] && [ -n "$ro" ] && [ -n "$st" ] && [ -n "$cmd" ] && [ -z "$extra" ] \
       || die "could not list the open runs of feature/$1 (invalid reader output); finish refused. Nothing was changed."
     n=$((n + 1)); lines+="  $d ($ro $sl): $st"$'\n'
-    if [ "$st" = "inspection failed" ]; then
-      inspection_failed=1
+    if [ "$st" = "inspection failed" ] || [ "$st" = "nested run hold" ]; then
+      preserve=1
       lines+="    $cmd"$'\n'
     else
       lines+="    close it: $cmd"$'\n'
@@ -192,7 +192,7 @@ open_run_gate() {
     rname=${d%/}; rname=$(printf '%s' "${rname##*/}" | tr -d '[:cntrl:]' | tr ',' '_' | cut -c1-200); names+=("${rname:-run}")
   done <<<"$out"
   [ "$n" -gt 0 ] || die "could not list the open runs of feature/$1 (empty reader output); finish refused. Nothing was changed."
-  if [ -n "$inspection_failed" ]; then
+  if [ -n "$preserve" ]; then
     REFUSE_MORE="feature $1 has $n open run(s):"$'\n'"${lines}Nothing was changed."
   else
     REFUSE_MORE="feature $1 has $n open run(s); finish it when they are taken in or dropped:"$'\n'"${lines}A read-only run (a report, no patches) closes with qargi local clean RUN; a run of work with qargi local clean RUN after its work is applied and merged (--discard drops it on purpose), or qargi local close RUN --applied-by-am when you applied its patches by hand (git am). Nothing was changed."
