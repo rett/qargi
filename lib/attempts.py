@@ -371,6 +371,17 @@ def ancestors(path):
         path = parent
 
 
+def removal_roots(paths):
+    """Shell cleanup may name a relative path. Resolve only its parent."""
+    roots = set()
+    for path in paths:
+        parent, leaf = os.path.split(os.path.join(os.getcwd(), path).rstrip("/"))
+        need(leaf not in ("", ".", ".."), "invalid removal root")
+        for name in path_spellings(parent or "/", set()):
+            roots.add(os.path.join(name, leaf))
+    return roots
+
+
 def check_removal(fd, roots, owner=None):
     """Under the registry lock. Never collapse duplicate rows or filter by project."""
     try:

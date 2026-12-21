@@ -1178,6 +1178,47 @@ class Cleanup(_AttemptCase):
         self.assertTrue(self.run.is_dir())
         self.assertFalse(self.store.registry().get("cleaned"))
 
+    def legacy_clean(self, *args, state=None):
+        return subprocess.run([ROOT / "lib/local.sh", "clean", *args], cwd=self.root,
+                              env=dict(os.environ, QARGI_STATE=state or str(self.state)),
+                              capture_output=True, text=True, timeout=60)
+
+    def test_legacy_clean_normalizes_state_for_live_and_saved_roots(self):
+        _, row, _ = self.applied_checkout()
+        registry = self.state / "local-runs.jsonl"
+        saved = self.state / "runs" / self.store.id
+        for state, root in ((str(self.state) + "/", self.run), ("./state/", saved)):
+            with self.subTest(state=state):
+                if root == saved:
+                    self.run.rename(self.root / "gone")
+                foreign = dict(run=str(self.root / "qargi.Xyz789"), tmpdir=str(root / "nested"))
+                self.write(root / "nested/keep", b"keep")
+                self.write(registry, A.encode(row) + A.encode(foreign))
+                result = self.legacy_clean(self.run, "--discard", state=state)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("nested run hold", result.stderr)
+                self.assertEqual((root / "nested/keep").read_bytes(), b"keep")
+                self.assertEqual(registry.read_bytes(), A.encode(row) + A.encode(foreign))
+        self.write(registry, A.encode(row))
+        result = self.legacy_clean(self.run, "--discard", state="state")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(saved.exists())
+
+    def test_removal_roots_resolve_parent_but_never_a_replaced_leaf(self):
+        alias = self.root / "alias"
+        alias.symlink_to(self.run)
+        leaf = self.run / "saved"
+        leaf.symlink_to(leaf)
+        path = alias / "saved"
+        self.assertEqual(A.removal_roots([os.path.relpath(path) + "/"]), {str(path), str(leaf)})
+
+    def test_legacy_clean_accepts_trailing_slash_state(self):
+        self.applied_checkout()
+        result = self.legacy_clean(self.run, "--discard", state=str(self.state) + "/")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.run.exists())
+        self.assertFalse((self.state / "runs" / self.store.id).exists())
+
     def applied_checkout(self, *, lifecycle=False):
         repo = self.root / "repo"
         repo.mkdir()
