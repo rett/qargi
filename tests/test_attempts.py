@@ -1219,6 +1219,79 @@ class Cleanup(_AttemptCase):
         self.assertFalse(self.run.exists())
         self.assertFalse((self.state / "runs" / self.store.id).exists())
 
+    def retired_copy(self):
+        self.state.mkdir(mode=0o700)
+        saved = self.state / "runs" / self.store.id
+        aside = saved.with_name(".retired." + self.store.id + ".ABC123")
+        self.write(aside / "out/qargi.Xyz789/report.md", b"keep")
+        self.write(aside / "verified", b"refs")
+        row = {"run": str(self.run), "started": "2020-01-01T00:00:00Z", "class": "write"}
+        self.write(aside / "record.json", A.encode(row))
+        self.write(self.state / "local-runs.jsonl", A.encode(row))
+        return saved, aside
+
+    def test_legacy_recovery_protects_both_names_on_retry_and_stale_clean(self):
+        saved, aside = self.retired_copy()
+        self.run.rmdir()
+        registry = self.state / "local-runs.jsonl"
+        owner = registry.read_bytes()
+        before = A.product_tree(aside)
+        for root in (aside, saved):
+            child = str(root / "out/qargi.Xyz789")
+            for foreign in (dict(run=child), dict(run=str(self.root / "other"), tmpdir=child)):
+                rows = owner + A.encode(foreign)
+                self.write(registry, rows)
+                for args in ((self.run,), (self.run, "--discard"),
+                             ("--stale", "7", "--scratch", self.root, "--yes")):
+                    with self.subTest(root=root, foreign=foreign, args=args):
+                        result = self.legacy_clean(*args, state="./state/")
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn("nested run hold", result.stderr)
+                        self.assertFalse(saved.exists())
+                        self.assertEqual(A.product_tree(aside), before)
+                        self.assertEqual(registry.read_bytes(), rows)
+        self.write(registry, owner)
+        result = self.legacy_clean("--stale", "7", "--scratch", self.root, "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("never applied", result.stdout)
+        self.assertEqual(A.product_tree(saved), before)
+        self.assertFalse(aside.exists())
+
+    def test_live_discard_preserves_retired_copy_and_respects_busy_lock_first(self):
+        saved, aside = self.retired_copy()
+        before = A.product_tree(aside)
+        registry = self.state / "local-runs.jsonl"
+        rows = registry.read_bytes() + A.encode(dict(run=str(aside / "out/qargi.Xyz789")))
+        self.write(registry, rows)
+        with self.locked():
+            result = self.legacy_clean(self.run, "--discard")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("lock", result.stderr)
+            self.assertNotIn("nested run hold", result.stderr)
+        result = self.legacy_clean(self.run, "--discard")
+        self.assertIn("nested run hold", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.run.is_dir())
+        self.assertEqual(A.product_tree(aside), before)
+        self.assertFalse(saved.exists())
+        self.assertEqual(registry.read_bytes(), rows)
+
+    def test_legacy_recovery_holds_registry_lock_at_rename(self):
+        saved, aside = self.retired_copy()
+        before = A.product_tree(aside)
+        with self.locked():
+            result = self.shell("""
+                mv() {
+                    flock -n -E 42 "$DA_STATE/local-runs.jsonl.lock" true
+                    [ "$?" = 42 ] || return 1
+                    command mv "$@"
+                }
+                saved_recover "${1##*/}"
+            """, self.run, pass_fds=(7,))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(A.product_tree(saved), before)
+        self.assertFalse(aside.exists())
+
     def applied_checkout(self, *, lifecycle=False):
         repo = self.root / "repo"
         repo.mkdir()

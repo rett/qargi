@@ -388,13 +388,40 @@ dir_sync() {
   done
   sync -- "${ps[@]}"
 }
+
+# Check all roots together against the append/rewrite lock. The callback
+# receives the original arguments and never takes another lock. Run
+# verification, Git and registry updates stay outside this subshell.
+guard_removal() (
+  local owner=$1 remove=$2 lock=$DA_STATE/local-runs.jsonl.lock
+  shift 2
+  lock_open9 "$lock" && flock 9 && lock_ok 9 "$lock" || exit 1
+  python3 -I -c '
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import attempts as A
+try:
+    fd = A.directory(os.path.abspath(sys.argv[2]), private_leaf=False)
+    A.need(os.path.samestat(os.fstat(fd), os.stat(sys.argv[2])), "ambiguous registry directory")
+    A.check_removal(fd, A.removal_roots(sys.argv[4:]), sys.argv[3] or None)
+except (A.Refuse, OSError, ValueError) as e:
+    sys.exit("qargi: " + str(e))' "$QARGI_TOOL/lib" "$DA_STATE" "$owner" "$@" || exit 1
+  "$remove" "$@"
+)
+
+# Recheck both names under the registry lock after waiting for it.
+saved_restore() {
+  [ ! -L "$DA_STATE/runs" ] && [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] &&
+    [ ! -L "$2" ] && [ ! -e "$2" ] && mv -T -- "$1" "$2" 2>/dev/null
+}
+
 # saved_recover ID: put back the saved copy of the run ID ($DA_STATE/runs/ID) that a save of local verify, cut off between its two renames, left aside: on a
 # file system that cannot exchange two directories (dir_exchange) save_run renames the previous copy to runs/.retired.ID.XXXXXX and then the new one into
 # place, and only a whole copy ever carries that name. Only when runs/ID is not there; of several such copies, the one last changed. Says on stderr what it put
 # back. 0 when there was nothing to put back too; 1 when a copy is aside and cannot be put back. The caller decides that the run is one the copy may come back for.
-# Callers: save_run (local verify), review apply --from-saved and local clean RUN, each before it reads or removes the saved copy.
+# Verify, close, review apply --from-saved and clean (including stale) all recover here.
 saved_recover() {
-  local id=$1 d c best='' bt=-1 t
+  local id=$1 d c best='' bt=-1 t owner
   case $id in qargi.??????) ;; *) return 0;; esac
   d=$DA_STATE/runs/$id
   [ ! -e "$d" ] && [ ! -L "$d" ] || return 0
@@ -404,7 +431,12 @@ saved_recover() {
     [ "$t" -le "$bt" ] || { best=$c; bt=$t; }
   done
   [ -n "$best" ] || return 0
-  mv -T -- "$best" "$d" 2>/dev/null || { echo "qargi: the saved copy of $id that a save of local verify, cut off, left in $best could not be put back in $d" >&2; return 1; }
+  # The rename can hide a registration below the retired name from a
+  # subsequent removal check. Bind the owner and protect both names here.
+  owner=$(reg_load && reg_id "$id") && guard_removal "$owner" saved_restore "$best" "$d" || {
+    echo "qargi: the saved copy of $id that a save of local verify, cut off, left in $best could not be put back in $d" >&2
+    return 1
+  }
   echo "qargi: note: put back the saved copy of $id that a save of local verify, cut off, left in $best" >&2
   # the rename is durable once runs/ is synced; a sync that fails is said and the copy stays put back
   dir_sync "$d" || echo "qargi: warning: the saved copy put back in $d could not be synced to disk" >&2
