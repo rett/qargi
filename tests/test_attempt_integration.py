@@ -1577,11 +1577,19 @@ class Cleanup(Integration):
                 self.assertTrue(self.run.exists())
 
     def test_internal_tmp_cleanup_never_traverses_replacement_run(self):
-        self.env['QARGI_RUN_TMP'] = str(self.root / 'unavailable')
+        parent = self.root
         for point in ('rename', 'staged', 'delete', 'removed'):
             for kind in ('directory', 'symlink'):
                 with self.subTest(point=point, kind=kind):
+                    # A replacement symlink leaves two registry names for one directory.
+                    # Keep that evidence out of the next prepare, including its in-process Store.
+                    self.root = parent / (point + '-' + kind)
+                    self.root.mkdir(mode=0o700)
+                    self.state = self.root / 'state'
+                    self.env['QARGI_STATE'] = os.environ['QARGI_STATE'] = str(self.state)
+                    self.env['QARGI_RUN_TMP'] = str(self.root / 'unavailable')
                     self.prepare()
+                    self.assertEqual(self.registry_row()['tmpdir'], str(self.run / 'tmp'))
                     identity = self.state_json()['prepared']['identity']
                     source, tomb = self.interrupted_work_cleanup('run', point)
                     decoy = self.root / ('decoy-' + point + '-' + kind)
