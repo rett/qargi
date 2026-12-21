@@ -238,6 +238,28 @@ def decode(data):
         raise Refuse("malformed lifecycle JSON") from e
 
 
+def validate_clean_product(product):
+    """Ordinary write cleanup can outlive both its saved marker and apply record."""
+    shape(product, "apply closed mail marker source")
+    need(product["marker"] is None or (type(product["marker"]) is str and KEPT_DIGEST.fullmatch(product["marker"])),
+         "invalid cleanup marker evidence")
+    need(product["source"] is None or (type(product["source"]) is str
+         and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", product["source"])), "invalid cleanup source evidence")
+    applied = product["apply"]
+    if applied is not None:
+        shape(applied, "branch tip status digest")
+        need(applied["status"] == "done" and isinstance(applied["branch"], str) and applied["branch"]
+             and isinstance(applied["tip"], str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", applied["tip"])
+             and isinstance(applied["digest"], str) and KEPT_DIGEST.fullmatch(applied["digest"]),
+             "invalid cleanup apply evidence")
+    need(type(product["closed"]) is bool and not (product["closed"] and applied), "invalid cleanup close evidence")
+    mail = product["mail"]
+    need(type(mail) is dict and all(KEPT_LABEL.fullmatch(label) and type(entries) is list and
+         all(type(entry) is str and KEPT_DIGEST.fullmatch(entry) for entry in entries)
+         for label, entries in mail.items()), "invalid cleanup patch evidence")
+    need(applied or product["closed"] or not any(mail.values()), "uncovered cleanup patches")
+
+
 def kept_map(value):
     """A record of what clean kept ({generation label: digest}), or None; anything else is refused."""
     need(value is None or (type(value) is dict and all(
@@ -1186,11 +1208,15 @@ class Store:
         fd = directory(self.area)
         try:
             try:
-                row = decode(read_at(fd, self.clean_name, 32768, 0o600))
+                row = decode(read_at(fd, self.clean_name, MAX_REGISTRY, 0o600))
             except FileNotFoundError:
                 return None
             shape(row, "run identity state saved phase work" + (" discard kept" if type(row) is dict and "discard" in row else "")
-                  + (" kept_files" if type(row) is dict and "kept_files" in row else ""))
+                  + (" kept_files" if type(row) is dict and "kept_files" in row else "")
+                  + (" product" if type(row) is dict and "product" in row else ""))
+            if "product" in row:
+                need(row.get("discard") is not True, "discard intent with ordinary cleanup evidence")
+                validate_clean_product(row["product"])
             if "discard" in row:
                 need(row["discard"] is None or type(row["discard"]) is bool, "invalid cleanup discard decision")
                 kept_map(row["kept"])
@@ -1216,7 +1242,7 @@ class Store:
         finally:
             os.close(fd)
 
-    def clean_check(self, discard=False):
+    def clean_check(self, discard=False, *, product=None):
         """Read-only authorization before shell inspection can write into RUN."""
         self.require_lock()
         need(self.clean_pending() is None, "cleanup already in progress")
@@ -1254,7 +1280,7 @@ class Store:
                 item['phase'] = 'source' if os.path.lexists(item['path']) else 'removed'
         if not discard and self.authority().get("class") == "write":
             from local_run import lifecycle_product
-            lifecycle_product(self, self._cleanup_run(None))
+            lifecycle_product(self, self._cleanup_run(None), product=product)
         return record, work
 
     def legacy_check(self):
@@ -1426,7 +1452,7 @@ class Store:
             os.close(fd)
         return refs
 
-    def clean_history(self):
+    def clean_history(self, *, product=False):
         """Private roots and accepted generation for the clone still owned by clean.
 
         On resume either rename may have committed without its phase change.
@@ -1479,7 +1505,7 @@ class Store:
             saved = None
         # Discard can bypass the merge check. Its plain resume has no
         # authority over positive history, even with a verified generation.
-        if pending and pending.get("discard") is not False:
+        if pending and pending.get("discard") is not False and not product:
             saved = None
         return row, refs, record["prepared"]["base_sha"], saved
 
@@ -1519,11 +1545,13 @@ class Store:
         below runs-kept that hold it (kept_files)."""
         kept = kept_map(kept)
         files = kept_files(files)
-        record, work = self.clean_check(discard)
+        product = {}
+        record, work = self.clean_check(discard, product=product)
         self.recover_stage()
         saved = self.root + "/runs/" + self.id
+        marker = None
         if os.path.lexists(saved):
-            self._saved_marker(record)
+            marker = digest(self._marker(record, *self._saved_marker(record)))
             saved_id = self._dir_identity(saved)
         else:
             saved_id = None
@@ -1537,6 +1565,11 @@ class Store:
             row["kept_files"] = None   # too long to be read back: a resumed clean keeps again, which is safe
         if len(encode(row)) > 24576:
             row["kept"] = None
+        if product:
+            product["marker"] = marker
+            validate_clean_product(product)
+            row["product"] = product
+            need(len(encode(row)) + 1024 <= MAX_REGISTRY, "cleanup patch evidence too large; preserve the run")
         # Last step before the intent: a refusal here leaves the run untouched,
         # and a resumed clean starts after the intent, so it never comes back.
         self._receipt(record, discard)
@@ -1682,6 +1715,11 @@ class Store:
         self._clean_commit(row)
 
     def clean_finish(self):
+        self.clean_remove()
+        self.clean_forget()
+
+    def clean_remove(self):
+        """Remove owned tombstones, leaving the intent until shell bookkeeping has finished."""
         row = self.clean_pending()
         need(bool(self.authority().get("cleaned")), "registry must commit cleaned before lifecycle cleanup")
         need(row is not None and row["phase"] in ("staged", "deleting"), "cleanup was not staged")
@@ -1702,6 +1740,19 @@ class Store:
                     sync_dir(fd, "cleanup")
                 finally:
                     os.close(fd)
+
+    def clean_forget(self):
+        row = self.clean_pending()
+        need(row and row["phase"] == "deleting" and self.authority().get("cleaned")
+             and all(item is None or item["phase"] == "removed" for item in row["work"].values()),
+             "cleanup has not completed")
+        for parent, src, dst, _ in self._clean_paths(row):
+            for name in (src, dst):
+                try:
+                    os.lstat(parent + "/" + name)
+                except FileNotFoundError:
+                    continue
+                raise Refuse("unexpected replacement during cleanup")
         fd = directory(self.area)
         try:
             os.unlink(self.clean_name, dir_fd=fd)
@@ -1844,6 +1895,9 @@ class Store:
             if os.path.lexists(tomb):
                 need(expected is not None and self._dir_identity(tomb) == expected,
                      'cleanup tombstone ownership mismatch')
+        if "product" in row:
+            from local_run import lifecycle_product
+            lifecycle_product(self, self._cleanup_run(row))
         with contextlib.ExitStack() as stack:
             parents, tombs, present = {}, {}, {}
             run = row['work']['run']
@@ -2267,7 +2321,17 @@ def main(argv=None):
         elif cmd == "clean-product":
             from local_run import lifecycle_product
             pending = store.clean_pending()
-            result = lifecycle_product(store, store._cleanup_run(pending))
+            row = store.authority()
+            need(pending is not None, "no recorded cleanup intent")
+            if row.get("class") == "read-only" and "product" not in pending:
+                result = None
+            else:
+                result = lifecycle_product(store, store._cleanup_run(pending))
+                if result:
+                    # A replacement symlink at RUN cannot select a different
+                    # registry row for the merge check.
+                    result = dict(branch=result["branch"], tip=result["tip"],
+                                  repo=row.get("repo"), answers=row.get("answers"))
         elif cmd in ("product-matches", "verify-product"):
             product_matches(store)
             if cmd == "verify-product" and os.path.lexists(store.run):
@@ -2291,7 +2355,7 @@ def main(argv=None):
                     need(type(doc) is dict and set(doc) == {"kept", "files"}, "invalid record of what was kept")
                     kept, files = doc["kept"], doc["files"]
             result = store.clean_begin(discard=cmd == "clean-discard", kept=kept, files=files)
-        elif cmd in ("clean-pending", "clean-stage", "clean-work", "clean-finish", "clean-outputs", "legacy-check"):
+        elif cmd in ("clean-pending", "clean-stage", "clean-work", "clean-finish", "clean-remove", "clean-forget", "clean-outputs", "legacy-check"):
             result = getattr(store, cmd.replace("-", "_"))()
         elif cmd == "saved-copy":
             try:

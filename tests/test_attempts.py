@@ -1939,6 +1939,117 @@ class Attempts(_ReportCase):
                 self.store.clean_check(discard=True)
                 copy.write_bytes(b"one")
 
+    def test_plain_resume_proves_each_surviving_patch_without_run_or_apply(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "write"})
+            saved = self.saved(1)
+            retained = Path(self.store.path) / "a1.saved.1"
+            for root in (self.run, saved, retained):
+                for name in ("one", "two"):
+                    self.write(root / ("out/patches/" + name + ".patch"), name.encode())
+            self.store.verified(b"verified")
+            private = self.state / "apply" / (self.store.id + ".json")
+            hashes = "".join(A.digest(data) + "\n" for data in (b"one", b"two"))
+            applied = dict(F.applied(str(self.run)), npatch=2, series=A.digest(hashes.encode()))
+            self.write(private, A.encode(applied))
+            self.run.rename(self.root / "aside")
+            self.store.clean_begin()
+            intent = self.state / "attempts" / self.store.clean_name
+
+            def check(root):
+                mail = root / "out/patches/two.patch"
+                before = intent.read_bytes()
+                self.assertEqual(R.lifecycle_product(self.store, None)["tip"], applied["tip"])
+                mail.write_bytes(b"changed")
+                with self.assertRaisesRegex(A.Refuse, "changed patches"):
+                    R.lifecycle_product(self.store, None)
+                self.assertEqual(mail.read_bytes(), b"changed")
+                self.assertEqual(intent.read_bytes(), before)
+                mail.write_bytes(b"two")
+                added = mail.with_name("extra.patch")
+                added.write_bytes(b"two")
+                with self.assertRaisesRegex(A.Refuse, "changed patches"):
+                    R.lifecycle_product(self.store, None)
+                added.unlink()
+
+            check(saved)
+            self.store.clean_stage()
+            self.store.clean_work()
+            saved = saved.with_name(".clean." + saved.name)
+            retained = Path(self.store.path + ".clean") / retained.name
+            check(saved)
+            check(retained)
+            self.assertEqual(json.loads(private.read_bytes()), applied)
+            self.register(**{"class": "write", "cleaned": "now"})
+            self.write(private, A.encode(dict(applied, tip="c"*40)))
+            with self.assertRaisesRegex(A.Refuse, "apply evidence"):
+                R.lifecycle_product(self.store, None)
+            private.unlink()
+            check(saved)
+            pending = self.store.clean_pending()
+            pending["phase"] = "deleting"
+            self.store._clean_commit(pending)
+            (saved / "attempt").unlink()
+            for root in (saved, retained):
+                (root / "out/patches/one.patch").unlink()
+                check(root)
+            mail = retained / "out/patches/two.patch"
+            mail.write_bytes(b"late")
+            with self.assertRaisesRegex(A.Refuse, "changed patches"):
+                self.store.clean_finish()
+            self.assertEqual(mail.read_bytes(), b"late")
+            self.assertTrue(saved.exists())
+            mail.write_bytes(b"two")
+            saved.rename(self.root / "removed")
+            check(retained)
+            self.store.clean_finish()
+            self.assertFalse(intent.exists())
+
+    def test_resume_with_and_without_an_inventory(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "write"})
+            saved = self.saved(1)
+            for root in (self.run, saved):
+                self.write(root / "out/patches/one.patch", b"one")
+            self.store.verified(b"verified")
+            private = self.state / "apply" / (self.store.id + ".json")
+            applied = dict(F.applied(str(self.run)), series=A.digest((A.digest(b"one") + "\n").encode()))
+            self.write(private, A.encode(applied))
+            self.store.clean_begin()
+            self.store.clean_stage()
+            pending = self.store.clean_pending()
+            item = pending["work"]["run"]
+            live = Path(self.store._work_tomb(item, pending["identity"]))
+            self.run.rename(live)
+            item["phase"] = "staged"
+            self.store._clean_commit(pending)
+            mail = live / "out/patches/one.patch"
+            mail.write_bytes(b"new")
+            with self.assertRaisesRegex(A.Refuse, "changed patches"):
+                R.lifecycle_product(self.store, str(live))
+            mail.unlink()
+            self.assertEqual(R.lifecycle_product(self.store, str(live))["tip"], applied["tip"])
+            self.store.clean_work()
+            pending = self.store.clean_pending()
+            del pending["product"]  # a prior intent still has the complete private apply
+            self.store._clean_commit(pending)
+            self.assertEqual(R.lifecycle_product(self.store, None), applied)
+            pending["phase"] = "deleting"
+            self.store._clean_commit(pending)
+            saved = saved.with_name(".clean." + saved.name)
+            (saved / "attempt").unlink()
+            self.assertEqual(R.lifecycle_product(self.store, None), applied)
+            mail = saved / "out/patches/one.patch"
+            mail.write_bytes(b"late")
+            with self.assertRaisesRegex(ValueError, "series"):
+                R.lifecycle_product(self.store, None)
+            private.unlink()
+            with self.assertRaisesRegex(A.Refuse, "missing private"):
+                R.lifecycle_product(self.store, None)
+            self.assertEqual(mail.read_bytes(), b"late")
+
     def test_unowned_or_replaced_save_staging_refuses_deletion(self):
         with self.locked():
             self.prepare()

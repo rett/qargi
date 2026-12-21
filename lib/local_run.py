@@ -2715,7 +2715,7 @@ def publish_diagnostics(root, check):
             os.close(fd)
 
 
-def patch_series(root, *, strict=False):
+def patch_series(root, *, strict=False, fingerprints=None):
     """The same byte order and digest inputs as review apply."""
     os.close(A.directory(root + "/out", private_leaf=False))
     try:
@@ -2730,6 +2730,8 @@ def patch_series(root, *, strict=False):
                 data = A.read_at(fd, name, remaining)
                 remaining -= len(data)
                 series.append(A.digest(data))
+                if fingerprints is not None:
+                    fingerprints.append(A.digest(os.fsencode(name) + b"\0" + series[-1].encode()))
             elif strict:
                 raise InspectionError("unexpected content in patch directory")
         return series, data[:71]  # Only the final mail's From line supplies a candidate tip.
@@ -2942,11 +2944,82 @@ def legacy_product(store, action, staged=None):
     return applied
 
 
-def lifecycle_product(store, live, *, removing=True):
+def apply_proof(applied):
+    if applied is None:
+        return None
+    return dict(branch=applied["branch"], tip=applied["tip"], status=applied["status"],
+                digest=A.digest(A.encode(applied)))
+
+
+def resumed_product(store, pending, live):
+    """Check every surviving mail against the private intent, even after recursive removal began."""
+    row = store.authority()
+    A.need(row.get("class") == "write", "not a lifecycle write run")
+    deleting = pending["phase"] == "deleting"
+    proof = pending.get("product")
+    applied = A.applied_record(store)
+    A.need(not applied or applied["status"] == "done", "unfinished apply; preserve the run")
+    A.need(not (row.get("closed") and applied), "conflicting manual close and private apply")
+    if applied:
+        A.need(type(applied.get("schema", 1)) is int and applied.get("schema", 1) == 1,
+               "unsupported private apply record")
+    if proof:
+        A.need(bool(row.get("closed")) == proof["closed"] and
+               (not applied or apply_proof(applied) == proof["apply"]), "cleanup apply evidence changed")
+        applied = proof["apply"]
+    if not deleting:
+        # Before private deletion the original state and marker must still
+        # validate. Ownership alone cannot establish a verified generation.
+        _, _, _, saved = store.clean_history(product=True)
+        A.need(saved or not (applied or row.get("closed")), "missing verified cleanup generation")
+        check_apply_mirrors(applied, saved, live)
+        if proof["source"]:
+            A.need(source_head(saved) == proof["source"], "saved source changed during cleanup")
+
+    seen = {}
+    for label, out in store.output_generations(pending, live):
+        root = os.path.dirname(out)
+        check_apply_mirrors(applied, root)
+        if deleting and proof and label == "saved":
+            fd = A.directory(root)
+            try:
+                try:
+                    marker = A.read_at(fd, "attempt", 96, 0o600)
+                except FileNotFoundError:
+                    pass  # Any part of a generation may have been removed.
+                else:
+                    A.need(A.digest(marker) == proof["marker"], "cleanup attempt marker changed")
+                if proof["source"]:
+                    A.need(source_head(root) in (None, proof["source"]), "saved source changed during cleanup")
+            finally:
+                os.close(fd)
+        entries = seen[label] = []
+        series = patch_series(root, strict=True, fingerprints=entries)
+        if not entries:
+            continue
+        if proof:
+            A.need(set(entries) <= set(proof["mail"].get(label, [])),
+                   "new or changed patches in " + label + "; preserve the run")
+        else:
+            # A deleting intent without per-file proof can still establish a
+            # complete series from the private apply. Never infer a subset.
+            A.need(applied and type(applied.get("npatch")) is int and type(applied.get("base")) is str
+                   and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", applied["base"]),
+                   "missing private cleanup patch evidence; preserve the run")
+            check_series(series[0], applied["base"], applied)
+    if not deleting:
+        for label, expected in proof["mail"].items():
+            if label == "live" and (not live or pending["work"]["run"]["phase"] == "staged"):
+                continue
+            A.need(seen.get(label, []) == expected, "missing cleanup patches in " + label)
+    return applied
+
+
+def lifecycle_product(store, live, *, removing=True, product=None):
     """Check the generation independently of any reachable clone commits."""
     pending = store.clean_pending()
-    if pending and pending["phase"] == "deleting":
-        return None  # Recursive deletion of private evidence already started.
+    if pending and ("product" in pending or pending["phase"] == "deleting"):
+        return resumed_product(store, pending, live)
     row, _, base, saved = store.clean_history()
     A.need("lifecycle" in row and row.get("class") == "write", "not a lifecycle write run")
     applied = A.applied_record(store)
@@ -2954,7 +3027,16 @@ def lifecycle_product(store, live, *, removing=True):
     A.need(not (closed and applied), "conflicting manual close and private apply")
     A.need(not applied or applied["status"] == "done", "unfinished apply; preserve the run")
     check_apply_mirrors(applied, live, saved)
-    series = patch_series(saved, strict=True) if saved else None
+
+    def collect(label, root):
+        # Record only the mail read by the checks below. Never learn a new
+        # baseline from an interrupted removal or from a second read of OUT.
+        fingerprints = product["mail"].setdefault(label, []) if product is not None else None
+        return patch_series(root, strict=True, fingerprints=fingerprints)
+
+    if product is not None:
+        product.update(apply=apply_proof(applied), closed=bool(closed), mail={}, source=None)
+    series = collect("saved", saved) if saved else None
     # Before an intent, even an interrupted save can hold unique patches.
     # A discard resumed without the flag has no verified exclusion.
     for label, out in store.output_generations(pending, live):
@@ -2964,12 +3046,12 @@ def lifecycle_product(store, live, *, removing=True):
         root = os.path.dirname(out)
         check_apply_mirrors(applied, root)
         if removing:
-            other = patch_series(root, strict=True)
+            other = collect(label, root)
             A.need(not other or not other[0] or other == series,
                    "unverified patches remain in " + label + "; preserve the run")
     current = None
     if live and os.path.lexists(live + "/out"):
-        current = patch_series(live, strict=True)
+        current = collect("live", live)
     if not applied and not closed:
         A.need(not any(p and p[0] for p in (series, current)),
                "collected patches were never applied; use qargi review apply " +
@@ -2986,7 +3068,10 @@ def lifecycle_product(store, live, *, removing=True):
                    "missing verified patches or apply count; preserve the run")
             check_series(series[0], base, applied)
         else:
-            A.need(series is None and source_head(saved), "missing verified source for private apply")
+            source = source_head(saved)
+            A.need(series is None and source, "missing verified source for private apply")
+            if product is not None:
+                product["source"] = source
     return applied
 
 

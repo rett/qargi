@@ -1175,6 +1175,53 @@ if '-o' in sys.argv:
         self.cmd("local", "clean", self.run)
         self.assertFalse(self.run.exists())
 
+    def test_ordinary_resume_keeps_changed_mail_and_rechecks_merge_after_run_loss(self):
+        self.prepare()
+        self.collect()
+        self.verify()
+        self.cmd("review", "apply", self.run, "--project", "demo")
+        self.git("branch", "feature/landed", "agent/example")
+        private = self.state / "apply" / (self.run.name + ".json")
+        intent = self.state / "attempts" / self.store.clean_name
+        with self.locked():
+            self.store.clean_begin()
+            self.store.clean_stage()
+            self.store.clean_work()
+        tomb = self.saved.with_name(".clean." + self.run.name)
+        mail, = (tomb / "out/patches").glob("*.patch")
+        original = mail.read_bytes()
+
+        def evidence():
+            return self.bytes_tree(tomb), self.bytes_tree(self.state / "attempts"), self.bytes_tree(self.state / "apply"), self.registry_row()
+
+        def refuse_change():
+            mail.write_bytes(original + b"changed")
+            before = evidence()
+            self.assertIn("changed patches", self.cmd("local", "clean", self.run, ok=False))
+            self.cmd("local", "clean", self.run, "--discard", ok=False)
+            self.assertEqual(evidence(), before)
+            mail.write_bytes(original)
+
+        refuse_change()
+        self.assertTrue(private.is_file())
+        with self.locked():
+            p = subprocess.run(["bash", "-c", '. "$1/lib/lib.sh"; reg_edit "$2" cleaned exact',
+                                "test", str(ROOT), str(self.run)], env=self.env, capture_output=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            row = self.store.clean_pending()
+            row["phase"] = "deleting"
+            self.store._clean_commit(row)
+        (tomb / "attempt").unlink()
+        private.unlink()
+        refuse_change()
+        self.git("branch", "-D", "feature/landed")
+        before = evidence()
+        self.assertIn("not merged", self.cmd("local", "clean", self.run, ok=False))
+        self.assertEqual(evidence(), before)
+        self.git("branch", "feature/restored", "agent/example")
+        self.assertIn("finished interrupted cleanup", self.cmd("local", "clean", self.run))
+        self.assertFalse(tomb.exists() or intent.exists())
+
     def test_saved_apply_after_directory_loss(self):
         self.prepare()
         self.collect()

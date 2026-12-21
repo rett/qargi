@@ -235,7 +235,7 @@ on_exit() {
 # tree, journaled as ref:rewrite) counts as merged when the commit it was rewritten to is. The test is lib/merged.py, the one place that knows
 # it: lead compact-check and feature finish (lib/lead_usage.py) ask the same function, so a run is settled for list, clean and compact-check alike.
 merged_tip() {
-  local rc=0 ans='' b start='' elapsed
+  local rc=0 ans=${5:-} b start='' elapsed
   # BRANCH (the first word of the applied file) and RUN: the lead's journal names the tip of that branch's review:apply, and the run's answers in the lead's registry
   # (reg_load first) name the refs that are the runtime's own; neither is read from the run directory
   [ -z "${4:-}" ] || ans=$(reg_json "$4" '.answers // empty') || return 1   # a read that fails is an error, never a run with no answers
@@ -791,7 +791,6 @@ run_generations() {
   RGENS=() RDISCARD=null RKEPT=null RKFILES=null RINSPECT='' RREPORT=''
   if [ "$LC_SCHEMA" = true ]; then
     j=$(lc clean-outputs "$run") || return 1
-    RLIVE=$(jq -r '.live // empty' <<<"$j") || return 1
     RINSPECT=$(jq -er 'select(has("inspect")) | if .inspect == null then "" else .inspect | strings | select(startswith("/")) end' <<<"$j") || return 1
     RREPORT=$(jq -er 'select(has("report")) | if .report == null then "" else .report | strings | select(startswith("/")) end' <<<"$j") || return 1
     RDISCARD=$(jq -r '.discard' <<<"$j"); RKEPT=$(jq -c '.kept' <<<"$j"); RKFILES=$(jq -c '.kept_files' <<<"$j")
@@ -875,12 +874,17 @@ legacy_clean_product() {
 }
 
 check_apply_merge() {
-  local auth=$1 branch tip rp current advice hint
+  local auth=$1 branch tip rp current advice hint run=$RUN answers=''
   [ "$auth" != null ] || return 0
   branch=$(jq -er .branch <<<"$auth") && tip=$(jq -er .tip <<<"$auth") || exit 1
-  reg_val rp "$RUN" repo
+  if [ "${2:-}" = resume ]; then
+    run=''
+    rp=$(jq -r '.repo | strings' <<<"$auth") && answers=$(jq -c '.answers // empty' <<<"$auth") || exit 1
+  else
+    reg_val rp "$RUN" repo
+  fi
   [ -n "$rp" ] || refuse clean-merge-repo run="$(refusal_text "$RUN")"
-  merged_tip "$rp" "$tip" "" "$RUN" && return 0
+  merged_tip "$rp" "$tip" "" "$run" "$answers" && return 0
   advice="merge of applied tip $tip is unconfirmed. Preserve it and inspect that commit"
   if [ -z "${QARGI_SNAP_CACHE:-}" ] && current=$(git -C "$rp" rev-parse -q --verify "refs/heads/$branch^{commit}" 2>/dev/null) && [ "$current" = "$tip" ]; then
     printf -v advice 'qargi feature merge NAME %q, then clean' "$branch"
@@ -960,6 +964,14 @@ apply_tmp_rm() {
   if [ -n "$gc" ]; then git --git-dir="$gc" worktree prune >/dev/null 2>&1 || true; fi
   return 0
 }
+# Keep the apply record until all owned products are gone and the intent
+# until bookkeeping is complete. Either interruption can then be retried.
+finish_cleanup() {
+  lc clean-remove "$1" >/dev/null || exit 3
+  apply_state_drop "$1"
+  lc clean-forget "$1" >/dev/null || exit 3
+}
+
 # apply_state_drop RUN: remove what `review apply` keeps in the lead's state for a run that clean removes: its apply record (apply/RUN-ID.json, the path rule of
 # apply_rec_file in review.sh, and the locks beside it) and the temporary directories of an apply that was killed, which carry the run's id in their names
 # (apply-in.RUN-ID.*). Never recursively remove an interrupted checkout here.
@@ -2727,9 +2739,9 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
           clean_commits "$RINSPECT" "$DISCARD"
         fi
         reg_load
-        if [ -z "$DISCARD" ] && [ -n "$RLIVE" ] && reg_is "$RUN" '.class == "write"'; then
+        if [ -z "$DISCARD" ]; then
           APPLIED_AUTH=$(lc clean-product "$RUN") || exit 3
-          check_apply_merge "$APPLIED_AUTH"
+          check_apply_merge "$APPLIED_AUTH" resume
         fi
         [ -z "$RREPORT" ] || clean_report "$RREPORT"
         # the generations hold what was kept of them, and runs-kept still holds what was kept there: nothing is kept again. When the generations are as the intent
@@ -2754,9 +2766,8 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         lc clean-stage "$RUN" >/dev/null || exit 3
         lc clean-work "$RUN" >/dev/null || exit 3
         scrub_ok_drop "$RUN"
-        apply_state_drop "$RUN"
         reg_edit "$RUN" cleaned exact || die "could not commit cleanup in the registry"
-        lc clean-finish "$RUN" >/dev/null || exit 3
+        finish_cleanup "$RUN"
         echo "finished interrupted cleanup of $RUN"
         exit 0
       fi
@@ -2827,11 +2838,11 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       fi
       tm_lap removal
       scrub_ok_drop "$RUN"
-      apply_state_drop "$RUN"   # the apply record, and what a killed apply of the run left in the state
       if [ "$LC_SCHEMA" = true ]; then
         reg_edit "$RUN" cleaned exact || die "could not commit cleanup in the registry"
-        lc clean-finish "$RUN" >/dev/null || exit 3
+        finish_cleanup "$RUN"
       else
+        apply_state_drop "$RUN"
         reg_edit "$RUN" drop || die "could not drop the record of $RUN from $DA_STATE/local-runs.jsonl"
       fi
       tm_lap prune; [ "$LC_SCHEMA" != true ] || tm_done clean_timings "$RUN"   # a legacy run of this branch has its line dropped just above: nothing to record it in
@@ -2915,10 +2926,12 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       [ -z "$sv" ] || saved_stray_rm "$sv" || fail "removed $RUN, but could not remove its saved copy $sv completely; not recorded as cleaned: fix the mount or permission and rerun clean"
     fi
     scrub_ok_drop "$RUN"   # the record of a passed scrub that review check kept for a run never applied
-    apply_state_drop "$RUN"   # the apply record of the run, and the temporary directories of a killed apply of it
+    if [ "$LC_SCHEMA" != true ]; then apply_state_drop "$RUN"; fi
     if [ "$LC_SCHEMA" = true ]; then reg_edit "$rrun" cleaned exact
     else reg_edit "$rrun" cleaned; fi || die "could not commit cleanup in the registry; rerun local clean"
-    [ "$LC_SCHEMA" != true ] || lc clean-finish "$rrun" >/dev/null || exit 3
+    if [ "$LC_SCHEMA" = true ]; then
+      finish_cleanup "$rrun"
+    fi
     tm_lap prune; tm_done clean_timings "$rrun"   # a legacy run keeps its cleaned line too, so it records its phases like a lifecycle run
     [ -z "$acc" ] || printf '%s\n' "$acc"
     echo "cleaned $RUN${rt:+ and $rt}";;
