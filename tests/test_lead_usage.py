@@ -727,6 +727,15 @@ class Check(Base):
             run, = lead_usage.open_runs(self.state, self.repo, "", records=records)
             self.assertIn("qargi local verify", lead_usage.closing(run))
 
+    def test_shared_parent_link_does_not_hold_siblings(self):
+        alias = os.path.join(self.t, "alias")
+        os.symlink(self.t, alias)
+        siblings = [dict(run=os.path.join(alias, name)) for name in ("one", "two")]
+        self.assertEqual(lead_usage.nested_holds(siblings), set())
+        with patch.object(os, "lstat", side_effect=PermissionError("private")):
+            with self.assertRaises(lead_usage.OpenRunsError):
+                lead_usage.nested_holds(siblings)
+
     def test_invalid_path_evidence_stops_advice_without_disclosing_it(self):
         self.run_dir("outer")
         self.run_dir("foreign", repo=self.t, tmpdir=["private-path"])
