@@ -188,6 +188,8 @@ Archive planning and removal check the run’s own private applied tip, even aft
 
 Local list, compact-check and feature finish use the private applied tip even when RUN or its marker is gone. A later application on the same branch cannot settle the earlier run. A recorded rewrite of that commit still counts. Only a legacy run without private apply evidence uses the marker and branch journal fallback.
 
+Feature finish takes the last record for each exact RUN name. Distinct names stay separate even if a link makes them resolve to the same directory. A cleaned alias cannot hide a run whose private state needs inspection. Finish and compact-check both treat duplicate JSON keys or unreadable registered paths as unknown evidence and withhold closing advice.
+
 Passing refs give no assurance that an applied branch still belongs to this run. Individual cleanup and manual close suggest merging the branch only while it points to the private tip. Feature finish and compact-check also check the local branch recorded by the completed private apply, including a custom `--branch`. If it moved, disappeared or cannot be checked, preserve and inspect the named commit. Inspect an unfinished apply before proceeding. A rewrite hint requires the latest apply journal entry for the branch to name that tip and both commit trees to agree. If only an applied marker remains, preserve the run and inspect the evidence.
 
 Archive cleanup also requires successful input to the comparison loops, completed ownership and symbolic-ref queries, and successful writing and reading of the comparison diagnostics. A heading alone cannot establish drift.

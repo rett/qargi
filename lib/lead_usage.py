@@ -292,6 +292,8 @@ class OpenRunsError(Exception):
 
 def registry_snapshot(state, *, strict=True):
     """Parse and validate one complete snapshot; a missing new registry is empty."""
+    sys.path.insert(0, HERE)
+    import attempts as A
     path = os.path.join(state, "local-runs.jsonl")
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
@@ -310,16 +312,20 @@ def registry_snapshot(state, *, strict=True):
         def text(value):
             return isinstance(value, str) and bool(value.strip()) and clean(value) == value
         for line in snapshot.splitlines():
-            r = json.loads(line)
+            r = A.decode(line)
             if not isinstance(r, dict) or not text(r.get("run")) or not os.path.isabs(r["run"]):
                 raise ValueError()
             # Compact can display runs without all the labels required by the
             # finish TSV, but neither reader can safely skip a damaged line.
             if strict and not (text(r.get("base")) and text(r.get("slug")) and text(r.get("ability") or r.get("role"))):
                 raise ValueError()
-            for key in ("repo", "url", "ability", "role", "cleaned", "closed"):
-                if r.get(key) is not None and (not isinstance(r[key], str) or clean(r[key]) != r[key]):
+            for key in ("run", "repo", "url", "base", "slug", "ability", "role", "cleaned", "closed"):
+                value = r.get(key)
+                if value is None:
+                    continue
+                if not isinstance(value, str) or clean(value) != value:
                     raise ValueError()
+                value.encode("utf-8")  # Reject escaped lone surrogates before path lookup or output.
             if not (text(r.get("repo")) or text(r.get("url"))):
                 # Identity is needed to attribute work that can still exist.
                 # Confirm absence without following a final link; an unreadable
@@ -335,10 +341,10 @@ def registry_snapshot(state, *, strict=True):
             if r.get("answers") is not None and not isinstance(r["answers"], dict):
                 raise ValueError()
             rows.append(r)
-        if strict:  # Finish uses the same last-record rule as the shell registry.
-            return list({os.path.realpath(r["run"]): r for r in rows}.values())
+        if strict:  # Only an identical registered name replaces a row. Links can change.
+            return list({r["run"]: r for r in rows}.values())
         return rows
-    except (OSError, ValueError, RecursionError):
+    except (A.Refuse, OSError, ValueError, RecursionError):
         raise OpenRunsError("cannot read the open-run registry (unreadable or malformed records)") from None
 
 
