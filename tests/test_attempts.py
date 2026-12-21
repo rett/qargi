@@ -1039,6 +1039,145 @@ class Recovery(_AttemptCase):
 
 
 class Cleanup(_AttemptCase):
+    def test_nested_registration_preserves_both_roots_even_on_discard(self):
+        with self.locked(), mock.patch.dict(os.environ, QARGI_RUN_TMP=str(self.root)):
+            tmp = self.store.make_tmp(str(self.root))
+            self.store.init(b"refs", epoch=10, base="main", base_sha="a" * 40, tmp=tmp)
+            self.register(tmpdir=tmp["path"])
+            registry = self.state / "local-runs.jsonl"
+            parent = registry.read_bytes()
+            other = dict(run=str(self.root / "qargi.Xyz789"), project="other", base="feature/b", closed="1")
+            alias = self.root / "alias"
+            alias.symlink_to(self.run / "missing")
+            child = self.run / "nested/qargi.Xyz789"
+            self.write(child / "out/report.md", b"keep")
+            external = Path(tmp["path"])
+            self.write(external / "keep", b"scratch")
+            for foreign in (dict(other, run=str(child)), dict(other, run=str(external / "qargi.Xyz789")),
+                            dict(other, tmpdir=str(self.run)), dict(other, tmpdir=str(alias / "gone/child")),
+                            dict(other, tmpdir=str(external)), dict(other, tmpdir=str(external / "child"))):
+                with self.subTest(foreign=foreign):
+                    self.write(registry, parent + A.encode(foreign))
+                    with self.assertRaisesRegex(A.Refuse, "nested run hold"):
+                        self.store.clean_check(discard=True)
+                    with self.assertRaisesRegex(A.Refuse, "nested run hold.*preserve.*inspect"):
+                        self.store.clean_begin(discard=True)
+                    self.assertIsNone(self.store.clean_pending())
+                    self.assertEqual((child / "out/report.md").read_bytes(), b"keep")
+                    self.assertEqual((external / "keep").read_bytes(), b"scratch")
+            sibling = dict(other, tmpdir=str(external) + "-sibling")
+            self.write(registry, parent + A.encode(sibling) + A.encode(dict(run=str(child), cleaned="1")))
+            self.store.clean_begin(discard=True)
+            self.store.clean_stage()
+            self.store.clean_work()
+            self.assertFalse(self.run.exists() or external.exists())
+
+    def test_plain_cleanup_rechecks_all_rows_before_staging(self):
+        with self.locked():
+            self.prepare()
+            self.store.clean_begin()
+            registry = self.state / "local-runs.jsonl"
+            parent = registry.read_bytes()
+            child = dict(run=str(self.run / "qargi.Xyz789"))
+            self.write(registry, parent + A.encode(child) + A.encode(dict(child, cleaned="1")))
+            with self.assertRaisesRegex(A.Refuse, "nested run hold"):
+                self.store.clean_stage()
+            self.assertTrue(self.record.is_file())
+            self.write(registry, parent + parent)
+            with self.assertRaisesRegex(A.Refuse, "ambiguous.*preserve.*inspect"):
+                self.store.clean_stage()
+            self.assertTrue(self.record.is_file())
+
+    def test_interrupted_cleanup_rechecks_original_and_staged_names(self):
+        with self.locked():
+            self.prepare()
+            row = self.store.clean_begin(discard=True)
+            self.store.clean_stage()
+            registry = self.state / "local-runs.jsonl"
+            parent = registry.read_bytes()
+            tomb = Path(self.store._work_tomb(row["work"]["run"], row["identity"]))
+            self.write(self.run / "out/live", b"keep")
+            self.run.rename(tomb)
+            for phase in ("source", "staged"):
+                row["phase"] = "staged"
+                row["work"]["run"]["phase"] = phase
+                self.store._clean_commit(row)
+                for root in (self.run, tomb):
+                    self.write(registry, parent + A.encode(dict(run=str(root / "qargi.Xyz789"))))
+                    with self.assertRaisesRegex(A.Refuse, "nested run hold"):
+                        self.store.clean_work()
+                    self.assertEqual((tomb / "out/live").read_bytes(), b"keep")
+            self.write(registry, parent)
+            remove = subprocess.run
+
+            def locked_remove(*args, **kwargs):
+                with open(str(registry) + ".lock") as probe, self.assertRaises(BlockingIOError):
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return remove(*args, **kwargs)
+
+            with mock.patch.object(A.subprocess, "run", side_effect=locked_remove) as rm:
+                self.store.clean_work()
+                rm.assert_called_once()
+            self.assertFalse(tomb.exists())
+
+    def test_removal_needs_complete_path_evidence(self):
+        with self.locked():
+            self.prepare()
+            self.store.clean_begin(discard=True)
+            self.store.clean_stage()
+            registry = self.state / "local-runs.jsonl"
+            parent = registry.read_bytes()
+            loop = self.root / "loop"
+            loop.symlink_to(loop)
+            for bad in (b"{private\n", b'{"run":"/one","run":"/two"}\n', A.encode({}),
+                        A.encode(dict(run=str(loop))), A.encode(dict(run="/other", tmpdir=[])),
+                        A.encode(dict(run="/other", cleaned=True))):
+                self.write(registry, parent + bad)
+                with self.assertRaisesRegex(A.Refuse, "preserve.*inspect"):
+                    self.store.clean_work()
+                self.assertTrue(self.run.is_dir())
+
+    def test_cleanup_rechecks_external_tomb_before_removing_live_output(self):
+        with self.locked(), mock.patch.dict(os.environ, QARGI_RUN_TMP=str(self.root)):
+            tmp = self.store.make_tmp(str(self.root))
+            self.store.init(b"refs", epoch=10, base="main", base_sha="a" * 40, tmp=tmp)
+            self.register(tmpdir=tmp["path"])
+            self.store.clean_begin(discard=True)
+            self.store.clean_stage()
+            row = self.store.clean_pending()
+            del row["discard"], row["kept"]
+            self.store._clean_commit(row)
+            tomb = Path(self.store._work_tomb(row["work"]["tmp"], row["identity"]))
+            Path(tmp["path"]).rename(tomb)
+            self.write(tomb / "child/report", b"keep")
+            self.write(self.run / "out/late", b"live")
+            self.register(tmpdir=tmp["path"], cleaned="1")
+            registry = self.state / "local-runs.jsonl"
+            self.write(registry, registry.read_bytes() + A.encode(dict(run=str(tomb / "child"))))
+            with self.assertRaisesRegex(A.Refuse, "nested run hold"):
+                self.store.clean_finish()
+            self.assertEqual((tomb / "child/report").read_bytes(), b"keep")
+            self.assertEqual((self.run / "out/late").read_bytes(), b"live")
+            self.assertEqual(self.store.clean_pending(), row)
+
+    def test_legacy_discard_cannot_remove_foreign_tmp(self):
+        _, row, _ = self.applied_checkout()
+        tmp = self.root / "qargi-run.Abc123"
+        self.write(tmp / "keep", b"keep")
+        row["tmpdir"] = str(tmp)
+        foreign = dict(run=str(self.root / "qargi.Xyz789"), tmpdir=str(tmp / "nested"))
+        registry = self.state / "local-runs.jsonl"
+        self.write(registry, A.encode(row) + A.encode(foreign))
+        result = subprocess.run([ROOT / "lib/local.sh", "clean", self.run, "--discard"],
+                                env=dict(os.environ, QARGI_RUN_TMP=str(self.root)),
+                                capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("nested run hold", result.stderr)
+        self.assertEqual((tmp / "keep").read_bytes(), b"keep")
+        self.assertFalse((self.run / "refs.after").exists())
+        self.assertTrue(self.run.is_dir())
+        self.assertFalse(self.store.registry().get("cleaned"))
+
     def applied_checkout(self, *, lifecycle=False):
         repo = self.root / "repo"
         repo.mkdir()

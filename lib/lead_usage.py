@@ -363,28 +363,18 @@ def nested_holds(records):
     Each ancestor records the sole row below it, or None for multiple rows. This
     counts a run and its own TMP together and never probes paths pairwise.
     """
+    from attempts import ancestors, registered_paths
     roots, owners = {}, {}
     try:
         for i, row in enumerate(records):
             if row.get("cleaned"):
                 continue
-            roots[i] = set()
-            for key in ("run", "tmpdir"):
-                if key not in row:
-                    continue
-                path = row[key]
-                if not isinstance(path, str) or not os.path.isabs(path) or clean(path) != path:
-                    raise ValueError()
-                resolved = os.path.realpath(path, strict=getattr(os.path, "ALLOW_MISSING", False))
-                roots[i].update((os.path.normpath(path), resolved))
-            for path in roots[i]:
-                while True:
+            # A shared parent link is a dependency, never a removal root.
+            roots[i], paths = registered_paths(row)
+            for name in paths:
+                for path in ancestors(name):
                     if owners.setdefault(path, i) != i:
                         owners[path] = None
-                    parent = os.path.dirname(path)
-                    if parent == path:
-                        break
-                    path = parent
     except (OSError, ValueError, RecursionError):
         raise OpenRunsError("cannot inspect registered RUN and TMP paths; preserve the runs and inspect the registry") from None
     return {i for i, paths in roots.items() if any(owners[path] is None for path in paths)}

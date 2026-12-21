@@ -937,6 +937,32 @@ print(*counts)' "$(dirname "$0")" "$live/clone" "$RUN" </dev/null) && [[ $counts
   echo "qargi: warning: $detail; $live is dropped on purpose" >&2
 }
 
+# Check all roots together against the append/rewrite lock. The callback
+# receives just those canonical paths and never takes another lock. Run
+# verification, Git and registry updates stay outside this subshell.
+guard_removal() (
+  local owner=$1 remove=$2 lock=$DA_STATE/local-runs.jsonl.lock
+  shift 2
+  lock_open9 "$lock" && flock 9 && lock_ok 9 "$lock" || exit 1
+  python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import attempts as A
+try:
+    fd = A.directory(sys.argv[2], private_leaf=False)
+    A.check_removal(fd, set(sys.argv[4:]), sys.argv[3] or None)
+except (A.Refuse, OSError, ValueError) as e:
+    sys.exit("qargi: " + str(e))' "$QARGI_TOOL/lib" "$DA_STATE" "$owner" "$@" || exit 1
+  "$remove" "$@"
+)
+
+remove_tree() { rm -rf --one-file-system -- "$1"; }
+
+legacy_remove_work() {
+  if [ -n "${2:-}" ]; then remove_tree "$2" || return 1; fi
+  remove_tree "$1"
+}
+
 # The released recovery contract uses the registry's TMP, never RUN/tmpdir.
 # It records no identity and cannot prove process quiescence. Keep its confinement
 # and one-filesystem deletion separate from current lifecycle ownership.
@@ -958,7 +984,7 @@ legacy_run_tmp() {
       esac
     fi
   fi
-  if [ -z "$rt" ] && [ -n "$t" ]; then echo "qargi: note: left $t alone: it is not a directory prepare makes under /dev/shm, QARGI_RUN_TMP or the run" >&2; fi
+  if [ -z "$rt" ] && [ -n "$t" ] && [ "${2:-}" != preflight ]; then echo "qargi: note: left $t alone: it is not a directory prepare makes under /dev/shm, QARGI_RUN_TMP or the run" >&2; fi
   [ -z "$rt" ] || printf '%s\n' "$rt"
 }
 # scrub_ok_drop RUN: remove the record `review check` keeps for a run whose take-in scrub passed (scrub_ok/RUN-ID in the lead's state, the path rule of
@@ -972,7 +998,7 @@ apply_tmp_rm() {
   [ -d "$d" ] && [ ! -L "$d" ] || return 1
   rp=$(realpath -- "$d" 2>/dev/null) && sr=$(realpath -- "$DA_STATE" 2>/dev/null) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
   if [ -f "$rp/.git" ]; then gc=$(git -C "$rp" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || gc=''; fi
-  rm -rf --one-file-system -- "$rp" || return 1
+  guard_removal '' remove_tree "$rp" || return 1
   if [ -n "$gc" ]; then git --git-dir="$gc" worktree prune >/dev/null 2>&1 || true; fi
   return 0
 }
@@ -992,7 +1018,8 @@ apply_state_drop() {
   case $id in qargi.??????) ;; *) return 0;; esac
   apply_checkout_guard "$1"
   rm -f -- "$DA_STATE/apply/$id.json" "$DA_STATE/apply/$id.json.lock"
-  rm -rf -- "$DA_STATE/apply/$id.json.run"   # the pid lock of an apply (a directory with the pid in it)
+  d=$DA_STATE/apply/$id.json.run   # the pid lock of an apply (a directory with the pid in it)
+  if [ -e "$d" ] || [ -L "$d" ]; then guard_removal '' remove_tree "$d" || return 1; fi
   for d in "$DA_STATE"/apply-in."$id".*; do
     [ -e "$d" ] || [ -L "$d" ] || continue
     apply_tmp_rm "$d" || echo "qargi: warning: could not remove $d, a temporary directory of a killed review apply of $id" >&2
@@ -2566,7 +2593,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         rp=$(realpath -- "$e" 2>/dev/null) || rp=''
         named=''; for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do reg_val t "$d" tmpdir; if [ -n "$t" ] && [ "$(readlink -m -- "$t")" = "$e" ]; then named=$d; fi; done
         if [ -L "$e" ] || [ "$rp" != "$e" ] || [ "$(dirname -- "$rp")" != "$oroot" ] || [ -n "$named" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
-        if rm -rf --one-file-system -- "$rp"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
+        if guard_removal '' remove_tree "$rp"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       for ent in ${aorph[@]+"${aorph[@]}"}; do
         e=${ent% *}; reg_load
@@ -2583,7 +2610,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -z "$id" ] || [ -n "$live" ] || [ "$(stat -c %Y -- "$e" 2>/dev/null)" != "${ent##* }" ]; then
           echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue
         fi
-        if saved_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
+        if guard_removal '' saved_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       for ent in ${porph[@]+"${porph[@]}"}; do
         e=${ent% *}; reg_load
@@ -2848,9 +2875,11 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
         clean_lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null || exit $?
         lc clean-stage "$RUN" >/dev/null || exit 3
+        # RUN may be gone while an external TMP still needs protection.
+        clean_lc clean-work "$RUN" >/dev/null || exit $?
       else
         # the saved copy keeps the modes of OUT (a read-only directory or file): made writable first, and a copy not all removed stops the clean before its record goes
-        [ -z "$sv" ] || saved_stray_rm "$sv" || fail "could not remove the saved copy $sv of $RUN completely; its record is kept: fix the mount or permission and rerun clean"
+        [ -z "$sv" ] || guard_removal "$RUN" saved_stray_rm "$sv" || fail "could not remove the saved copy $sv of $RUN completely; its record is kept: fix the mount or permission and rerun clean"
       fi
       tm_lap removal
       scrub_ok_drop "$RUN"
@@ -2877,6 +2906,12 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       [ ! -L "$RUN/out" ] || refuse clean-output-link out="$(refusal_text "$RUN/out")"
       [ -f "$RUN/out/manifest.json" ] || [ -n "$(find "$RUN/out" -name '*manifest.json' 2>/dev/null | head -1)" ] \
         || { out_has_report "$RUN/out" || echo "$NOREPORT_CAUSE" >&2; refuse clean-manifest-missing out="$(refusal_text "$RUN/out")"; }
+    fi
+    # Like clean-check, protect RUN before verify can publish diagnostics.
+    # Leave the registry unlocked during verification and recheck at removal.
+    if [ "$LC_SCHEMA" != true ]; then
+      rt=$(legacy_run_tmp "$RUN" preflight) || fail "could not tell the temporary directory of $RUN: nothing was removed"
+      guard_removal "$RUN" : "$RUN" ${rt:+"$rt"} || exit 3
     fi
     # A failed comparison is evidence: kept unless explicit --discard acknowledges dropping the run.
     vrc=0; vout=$(QARGI_VERIFY_REFS_ONLY=1 "$0" verify "$RUN" 2>&1 </dev/null) || vrc=$?
@@ -2934,13 +2969,13 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     if [ "$LC_SCHEMA" = true ]; then clean_lc clean-work "$RUN" >/dev/null || exit $?
     else
       rt=$(legacy_run_tmp "$RUN") || fail "could not tell the temporary directory of $RUN: nothing was removed"
-      { [ -z "$rt" ] || rm -rf --one-file-system -- "$rt"; } && rm -rf --one-file-system -- "$RUN" || die "could not remove $RUN or its temporary directory completely; not recorded as cleaned: fix the mount or permission and rerun clean"
+      guard_removal "$RUN" legacy_remove_work "$RUN" ${rt:+"$rt"} || die "could not remove $RUN or its temporary directory completely; not recorded as cleaned: inspect the registry, mount and permissions before retrying"
     fi
     tm_lap removal
     [ -z "$res" ] || echo "qargi: note: removed with the run what its run home held: $(paste -sd ';' - <<<"$res" | LC_ALL=C tr -d '\000-\037\177')" >&2
     if [ "$LC_SCHEMA" != true ]; then
       sv=$(saved_of "$RUN")
-      [ -z "$sv" ] || saved_stray_rm "$sv" || fail "removed $RUN, but could not remove its saved copy $sv completely; not recorded as cleaned: fix the mount or permission and rerun clean"
+      [ -z "$sv" ] || guard_removal "$RUN" saved_stray_rm "$sv" || fail "removed $RUN, but could not remove its saved copy $sv completely; not recorded as cleaned: fix the mount or permission and rerun clean"
     fi
     scrub_ok_drop "$RUN"   # the record of a passed scrub that review check kept for a run never applied
     if [ "$LC_SCHEMA" != true ]; then apply_state_drop "$RUN"; fi

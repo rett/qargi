@@ -310,6 +310,102 @@ def canonical(path, *, follow=True):
     return path
 
 
+PRESERVE = "preserve RUN and TMP and inspect the registry"
+
+
+def path_spellings(path, links):
+    """Reserve the registered spelling and its target, even below missing parents.
+
+    Python 3.11 lacks realpath(ALLOW_MISSING). Follow links component by
+    component so only ENOENT is tolerated, including in a link's target.
+    Keep intermediate link names too: removing one breaks the registration.
+    """
+    if not isinstance(path, str) or not path.startswith("/") or re.search(r"[\x00-\x1f\x7f]", path):
+        raise ValueError("invalid registered path")
+    names = {os.path.normpath("/" + path.lstrip("/"))}
+    parts = path.split("/")[::-1]
+    resolved = "/"
+    hops = 0
+    while parts:
+        part = parts.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            resolved = os.path.dirname(resolved)
+            continue
+        entry = os.path.join(resolved, part)
+        try:
+            link = stat.S_ISLNK(os.lstat(entry).st_mode)
+        except FileNotFoundError:
+            link = False
+        if not link:
+            resolved = entry
+            continue
+        hops += 1
+        if hops > 40:
+            raise ValueError("too many symbolic links")
+        links.add(entry)
+        target = os.readlink(entry)
+        if target.startswith("/"):
+            resolved = "/"
+        parts.extend(reversed(target.split("/")))
+    names.add(resolved)
+    return names
+
+
+def registered_paths(row):
+    """Possible removal roots, and every name another cleanup must preserve."""
+    links = set()
+    paths = path_spellings(row["run"], links)
+    if "tmpdir" in row:
+        paths.update(path_spellings(row["tmpdir"], links))
+    return paths, paths | links
+
+
+def ancestors(path):
+    while True:
+        yield path
+        parent = os.path.dirname(path)
+        if parent == path:
+            return
+        path = parent
+
+
+def check_removal(fd, roots, owner=None):
+    """Under the registry lock. Never collapse duplicate rows or filter by project."""
+    try:
+        try:
+            data = read_at(fd, "local-runs.jsonl", MAX_REGISTRY)
+        except FileNotFoundError:
+            if owner is None:
+                return
+            raise
+        need(len(data) == os.stat("local-runs.jsonl", dir_fd=fd).st_size, "short registry read")
+        found = False
+        held = False
+        for line in data.splitlines():
+            need(len(line) <= MAX_RECORD, "oversized registry line")
+            row = decode(line.decode("utf-8"))
+            need(type(row) is dict and isinstance(row.get("run"), str), "missing registered run")
+            if owner is not None and os.path.basename(row["run"]) == os.path.basename(owner):
+                need(row["run"] == owner and not found, "ambiguous cleanup owner")
+                found = True
+                continue
+            cleaned = row.get("cleaned")
+            need(cleaned is None or (type(cleaned) is str and not re.search(r"[\x00-\x1f\x7f]", cleaned)),
+                 "invalid cleaned marker")
+            if cleaned:
+                continue
+            _, paths = registered_paths(row)
+            for path in paths:
+                if any(parent in roots for parent in ancestors(path)):
+                    held = True
+        need(owner is None or found, "missing cleanup owner")
+    except (Refuse, OSError, ValueError, RecursionError):
+        raise Refuse("cannot inspect registered RUN and TMP paths; " + PRESERVE) from None
+    need(not held, "nested run hold; " + PRESERVE)
+
+
 def private(st, mode):
     need(st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == mode,
          "lifecycle state must be lead-owned with private permissions")
@@ -531,7 +627,8 @@ class Store:
         finally:
             os.close(probe)
 
-    def registry(self, require_file=False):
+    @contextlib.contextmanager
+    def _registry_lock(self, mode):
         fd = directory(self.root)
         try:
             lock = os.open("local-runs.jsonl.lock", os.O_RDWR | os.O_CREAT | NOFOLLOW, 0o600, dir_fd=fd)
@@ -541,16 +638,20 @@ class Store:
                      "not an owner-owned plain registry lock")
                 if stat.S_IMODE(st.st_mode) != 0o600:
                     os.fchmod(lock, 0o600)
-                fcntl.flock(lock, fcntl.LOCK_SH)
-                try:
-                    data = read_at(fd, "local-runs.jsonl", MAX_REGISTRY, 0o600)
-                except FileNotFoundError:
-                    need(not require_file, "registry file is missing")
-                    return None
+                fcntl.flock(lock, mode)
+                yield fd, lock
             finally:
                 os.close(lock)
         finally:
             os.close(fd)
+
+    def registry(self, require_file=False):
+        with self._registry_lock(fcntl.LOCK_SH) as (fd, _):
+            try:
+                data = read_at(fd, "local-runs.jsonl", MAX_REGISTRY, 0o600)
+            except FileNotFoundError:
+                need(not require_file, "registry file is missing")
+                return None
         found = None
         for line in data.splitlines():
             need(len(line) <= MAX_RECORD, "oversized registry line")
@@ -567,9 +668,14 @@ class Store:
                 found = row
         return found
 
-    def authority(self, active=False):
-        row = self.registry()
-        need(row is not None, "run is absent from the lead registry")
+    def authority(self, active=False, *, cleanup=False):
+        try:
+            row = self.registry()
+            need(row is not None, "run is absent from the lead registry")
+        except (Refuse, OSError) as e:
+            if not cleanup:
+                raise
+            raise Refuse(f"{e}; {PRESERVE}") from e
         if "lifecycle" not in row:
             raise Legacy("legacy run: re-prepare, or clean --discard; no lifecycle adoption")
         need(type(row["lifecycle"]) is int and row["lifecycle"] == 1, "unsupported registry lifecycle marker")
@@ -1093,10 +1199,14 @@ class Store:
         self._retain(record)
         return record
 
-    def recover_stage(self):
+    def recover_stage(self, *, cleanup=None):
         """Only the locked Python owner writes staging; it has no copy child."""
         self.require_lock()
         record = self.show()
+        with self._removal_guard(*cleanup) if cleanup else contextlib.nullcontext():
+            self._recover_stage(record)
+
+    def _recover_stage(self, record):
         fd = directory(self.path)
         try:
             try:
@@ -1208,7 +1318,7 @@ class Store:
 
     def clean_pending(self):
         self.require_lock()
-        self.authority()
+        self.authority(cleanup=True)
         fd = directory(self.area)
         try:
             try:
@@ -1284,6 +1394,10 @@ class Store:
                 item['phase'] = 'source' if os.path.lexists(item['path']) else 'removed'
         if not discard:
             self.clean_product(None, product=product)
+        # Refs-only verification may publish diagnostics in RUN. This
+        # preflight expires immediately. Recheck under lock at every effect.
+        with self._removal_guard(work, record["prepared"]["identity"]):
+            pass
         return record, work
 
     def legacy_check(self):
@@ -1295,7 +1409,7 @@ class Store:
         """
         self.require_lock()
         try:
-            self.authority()
+            self.authority(cleanup=True)
         except Legacy:
             pass
         else:
@@ -1574,7 +1688,7 @@ class Store:
         files = kept_files(files)
         product = {}
         record, work = self.clean_check(discard, product=product)
-        self.recover_stage()
+        self.recover_stage(cleanup=(work, record["prepared"]["identity"]))
         saved = self.root + "/runs/" + self.id
         marker = None
         if os.path.lexists(saved):
@@ -1718,11 +1832,31 @@ class Store:
         return [(self.root + "/runs", self.id, ".clean." + self.id, row["saved"]),
                 (self.area, self.id, self.id + ".clean", row["state"])]
 
+    @contextlib.contextmanager
+    def _removal_guard(self, work, identity):
+        # All roots are canonical, anchored names. Do not follow a replacement
+        # at the original RUN on retry. A pre-rename registration can still
+        # name the source even when its files now live under the tombstone.
+        roots = {self.path, self.path + ".clean", self.root + "/runs/" + self.id,
+                 self.root + "/runs/.clean." + self.id}
+        for item in work.values():
+            if item and item["phase"] != "removed":
+                roots.update((item["path"], self._work_tomb(item, identity)))
+        # The caller already holds the run lock. No authority queries or
+        # product verification inside this leaf lock (registration takes EX).
+        with self._registry_lock(fcntl.LOCK_EX) as (fd, lock):
+            check_removal(fd, roots, self.run)
+            yield lock
+
     def clean_stage(self):
         row = self.clean_pending()
         need(row is not None, "no recorded cleanup intent")
         if row["phase"] == "deleting":
             return
+        with self._removal_guard(row["work"], row["identity"]):
+            self._stage_owned(row)
+
+    def _stage_owned(self, row):
         for parent, src, dst, expected in self._clean_paths(row):
             original, tomb = parent + "/" + src, parent + "/" + dst
             if expected is None:
@@ -1752,6 +1886,10 @@ class Store:
         need(row is not None and row["phase"] in ("staged", "deleting"), "cleanup was not staged")
         self.clean_work()
         row = self.clean_pending()
+        with self._removal_guard(row["work"], row["identity"]):
+            self._remove_owned(row)
+
+    def _remove_owned(self, row):
         row["phase"] = "deleting"
         self._clean_commit(row)
         need(shutil.rmtree.avoids_symlink_attacks, "safe cleanup unavailable")
@@ -1912,7 +2050,8 @@ class Store:
         An owned tombstone also proves staging after a crash before phase commit.
         Internal TMP is visited only through the still-owned original RUN; once
         RUN has moved, its recorded TMP completion is authoritative. rm keeps the
-        one-filesystem rule and inherits only the anchored parent descriptor.
+        one-filesystem rule. Pass the registry lock with the parent so even
+        an interrupted caller bars registration until its rm has stopped.
         """
         row = self.clean_pending()
         need(row is not None and row['phase'] in ('staged', 'deleting'), 'cleanup was not staged')
@@ -1972,6 +2111,7 @@ class Store:
                 present[key] = self._work_probe(item, parent, tombs[key])
 
             # All remaining original sources/tombstones passed before any deletion.
+            lock = stack.enter_context(self._removal_guard(row["work"], row["identity"]))
             for key in ('tmp', 'run'):
                 item = row['work'][key]
                 if item is None:
@@ -2004,7 +2144,7 @@ class Store:
                     if staged:
                         subprocess.run(['rm', '-rf', '--one-file-system', '--',
                                         '/proc/self/fd/%d/%s' % (parent, tomb)],
-                                       env={'PATH': clean_path()}, close_fds=True, pass_fds=(parent,), check=True)
+                                       env={'PATH': clean_path()}, close_fds=True, pass_fds=(parent, lock), check=True)
                         need(self._work_entry(parent, tomb) is None,
                              'work cleanup incomplete; retained mounted filesystem')
                         sync_dir(parent, 'work cleanup deletion')
@@ -2019,7 +2159,7 @@ def ready(store, *, closed=False):
     """Shared entry gate. Legacy inspection is explicit; runtime never adopts it."""
     store.require_lock()
     try:
-        row = store.authority()
+        row = store.authority(cleanup=closed)
     except Legacy:
         print("qargi: warning: legacy run: writable snapshots provide limited inspection/recovery only; re-prepare before runtime dispatch", file=sys.stderr)
         return False
