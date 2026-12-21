@@ -188,6 +188,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The model and provider guides qualify `runtime-profile-model` by project configuration and explain when local selection, list and review output includes sandbox, runtime and requested model details.
 - Command launches recheck the resolved program and pinned script after waiting for allocations, including before version queries and sign-in refreshes.
 - Per-call launches recheck the prepared TMP and open registration after waiting for allocations, before starting the sandbox helper.
+- The host file guard checks all state registries before allowing a writer exception. Invalid cleanup markers, duplicate keys and conflicting run registrations stop the call.
+- The guard now counts registry checks and sandbox visibility against the same five-second budget as the rest of a host file call.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

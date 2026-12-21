@@ -57,7 +57,11 @@ For example, use `~/.cache/qargi-runs` in the account home for scratch and leave
 
 Runs can share a parent. A past scratch parent stays masked and off limits to tool binds even after cleanup. A later RUN or external TMP can live beneath it. Neither may contain the parent or overlap another run, its TMP, a tool bind or a protected site. For registered checkouts and worktree roots, qargi checks both the normalized spelling and the location reached by following links before processing `..`. Closed runs reserve their paths until cleanup.
 
-Preparation and sandbox setup refuse duplicate JSON keys in the registry and ambiguous lifecycle records. Each lifecycle ID must match the generated name (a `qargi.` prefix and six ASCII letters or digits). Each ID must identify one resolved RUN and vice versa. A legacy entry cannot take over either claim. Aliases for the same lifecycle ID and directory retain the latest cleanup status. Qargi leaves the records unchanged.
+Preparation, sandbox setup and host file calls refuse duplicate JSON keys in the registry and ambiguous lifecycle records. Each lifecycle ID must match the generated name (a `qargi.` prefix and six ASCII letters or digits). Each ID must identify one resolved RUN and vice versa. A legacy entry cannot take over either claim. Aliases for the same lifecycle ID and directory retain the latest cleanup status. Qargi leaves the records unchanged.
+
+Before allowing a host file call, even for an accepted writer, the guard checks the registries in the configured state directory, the qargi home’s state directory and the default state directory. Each registry must be a regular file of at most 8 MiB. Missing registries are allowed. The last entry for each resolved RUN counts within a registry. If registries disagree on that entry, the guard refuses the call because it cannot order updates across files.
+
+Registry validation, sandbox visibility and the ordinary file checks share one five-second budget. The guard refuses a host file call that exceeds it.
 
 For legacy-only histories, the last record for the resolved RUN determines cleanup even when an alias has a different name. When present, `closed` and `cleaned` must be valid UTC timestamps in the form `2026-01-02T00:00:00Z`. Only `cleaned` releases a reservation. Invalid markers stop preparation and launch.
 

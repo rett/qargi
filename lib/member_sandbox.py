@@ -53,13 +53,17 @@ def check_binds(paths, protected, home=None):
         raise Refused("member bind conflicts with a protected path") from None
 
 
-def _reservations(current=None, *, expected_tmp=None):
+def _reservations(current=None, *, expected_tmp=None, tick=None):
     try:
-        parents, runs, tmps = paths_doc.sandbox_run_roots(current, expected_tmp=expected_tmp)
-        scratch = frozenset((p, os.path.realpath(p)) for p in parents)
+        parents, runs, tmps = paths_doc.sandbox_run_roots(current, expected_tmp=expected_tmp, tick=tick)
+        scratch = set()
+        for p in parents:
+            if tick:
+                tick()
+            scratch.add((p, os.path.realpath(p)))
         if any(real == "/" for _, real in scratch) or "/" in runs or "/" in tmps:
             raise ValueError("cannot hide the filesystem root")
-        return scratch, runs, tmps
+        return frozenset(scratch), runs, tmps
     except (OSError, ValueError):
         raise Refused("cannot resolve the run registry for the member sandbox") from None
 
@@ -331,12 +335,12 @@ def _site_paths(roots, checkouts, logins):
                                 state_dirs=private + logins + checkouts)
 
 
-def _base(roots, modes, checkouts, repo=None):
+def _base(roots, modes, checkouts, repo=None, *, tick=None):
     hidden = [p.format(**roots) for p in POLICY["hide"]]
     logins = _login_paths(roots)
     if repo:
         checkouts = checkouts + _path_forms([repo])
-    scratch, runs, foreign = _reservations(roots.get("RUN"), expected_tmp=roots.get("TMP"))
+    scratch, runs, foreign = _reservations(roots.get("RUN"), expected_tmp=roots.get("TMP"), tick=tick)
     protected = _site_paths(roots, checkouts, logins)
     parents = sorted({path for pair in scratch for path in pair})
     if roots.get("RUN"):
@@ -355,12 +359,16 @@ def _base(roots, modes, checkouts, repo=None):
     # parent or keep TMP under an area the gate already hides.
     masks = set(gate._tmpfs_targets(box))
     for path in sorted(registered):  # ancestors before descendants
+        if tick:
+            tick()
         if not _covered(path, masks):
             box.protected.append(path)
             if os.path.isdir(path):
                 masks.add(path)
     masks = set(gate._tmpfs_targets(box))
     for path in logins + foreign + runs:
+        if tick:
+            tick()
         try:
             target = os.path.realpath(path, strict=True)
         except FileNotFoundError:
@@ -456,7 +464,7 @@ def view(run_record, shape, runtime_sandbox=None, *, env_pass=(), home=None, exe
     return box
 
 
-def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, executable=None):
+def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, executable=None, *, tick=None):
     if not isinstance(run_record, dict) or "closed" in run_record or "cleaned" in run_record:
         raise Refused("expected an open registry row")
     run = _directory(run_record.get("run"))
@@ -479,7 +487,7 @@ def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, execu
     repo = run_record.get("repo")
     if repo and not paths_doc.is_abs_normal(repo):
         raise Refused("invalid registered repository")
-    box = _base(roots, modes, checkouts, repo)
+    box = _base(roots, modes, checkouts, repo, tick=tick)
     if shape == "per_call" and "lifecycle" in run_record:
         box.per_call_row = dict(run_record)
     box.env = _environment(roots, member, env_pass, home)
@@ -515,14 +523,17 @@ def _view(run_record, shape, runtime_sandbox=None, env_pass=(), home=None, execu
     return box
 
 
-def visible(path, run_record, write=False, *, search=False):
+def visible(path, run_record, write=False, *, search=False, tick=None):
     """Can a host file tool access this resolved path? Synthetic files, private tmpfs and the lead's procfs have no host equivalent."""
     try:
-        box = _view(run_record, "per_call")
+        box = _view(run_record, "per_call", tick=tick)
         target = os.path.realpath(os.path.join(box.clone, path))
         # A host tool accesses just its target. No wider bind is mounted.
-        if any(paths_doc.below(target, tmp) or (search and paths_doc.below(tmp, target)) for tmp in box.foreign_tmps):
-            return False
+        for tmp in box.foreign_tmps:
+            if tick:
+                tick()
+            if paths_doc.below(target, tmp) or (search and paths_doc.below(tmp, target)):
+                return False
         # A host search walks the real tree without the shell's masking mounts.
         if search and any(paths_doc.below(login, target) for login in box.logins):
             return False

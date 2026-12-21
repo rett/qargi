@@ -7261,13 +7261,23 @@ class BraceBudget(HookCase):
         def unmemoized(word, limit=G.MAX_BRACE):
             return memo.__wrapped__(word, limit)
         unmemoized.cache_clear = lambda: None
+        decide = G.decide_call
+        counts = []
+
+        def measure(call):
+            result = decide(call)
+            counts.append(G._BRACE_WORK[0])
+            return result
+
         real = G.MAX_BRACE_WORK
         G.MAX_BRACE_WORK = 1000
         try:
             for G.brace_expand in (memo, unmemoized):
-                r = self.bash(cmd, XP=self.clone)
+                counts.clear()
+                with patch.object(G, "decide_call", measure):
+                    r = self.bash(cmd, XP=self.clone)
                 self.assertEqual(r.returncode, 0, (G.brace_expand, r.stderr[:200]))
-                self.assertEqual(G._BRACE_WORK[0], 3 * 256, G.brace_expand)
+                self.assertEqual(counts, [3 * 256], G.brace_expand)
                 r = self.bash(cmd, XP=os.path.join(self.clone, "[q]"))
                 self.assertEqual(r.returncode, 2, (G.brace_expand, r.stderr[:200]))
                 self.assertIn("brace expression", r.stderr)
@@ -11884,6 +11894,137 @@ class SandboxPaths(HookCase):
         with open(os.path.join(w.state, "local-runs.jsonl"), "a") as stream:
             stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=w.tmps["beta"], lifecycle=1, command_request=1)) + "\n")
         self.refused([("Read", {"file_path": w.tmps["beta"] + "/other"})], "target run", QARGI_MEMBER_RUN=mark)
+
+    def test_accepted_file_calls_require_valid_registry_history(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        path = w.state + "/local-runs.jsonl"
+        with open(path) as stream:
+            original = stream.read()
+        run = w.runs["beta"]
+        tmp = self.clone + "/reserved"
+        command = dict(run=run, tmpdir=tmp, lifecycle=1, command_request=1)
+        stamp = "2026-01-01T00:00:00Z"
+        cleanup = json.dumps(command | {"cleaned": stamp})
+        alias = w.t + "/qargi.OTH123"
+        os.symlink(run, alias)
+        cases = [("Read", {"file_path": tmp + "/file"}), ("Write", {"file_path": tmp + "/new"}),
+                 ("Grep", {"path": self.clone}), ("Glob", {"pattern": self.clone + "/**"})]
+        invalid = [json.dumps(command | {key: bad}) for key in ("closed", "cleaned")
+                   for bad in ("false", True, None, "2026-02-30T00:00:00Z")]
+        invalid.extend([cleanup[:-1] + ', "cleaned": "' + stamp + '"}',
+                        cleanup[:-1] + ', "answers": {"x":1,"x":2}}',
+                        json.dumps(command | {"run": alias}), json.dumps(command | {"lifecycle": True}),
+                        json.dumps(dict(run=run, tmpdir=tmp)), json.dumps(command | {"run": w.t + "/bad"}),
+                        json.dumps(command | {"run": w.t + "/" + os.path.basename(run)}),
+                        "{", "[]", "NaN"])
+        for line in invalid:
+            with self.subTest(line=line):
+                put_text(path, original + line)
+                self.refused(cases, "[member-box-run]")
+                put_text(path, original + line + "\n" + cleanup)
+                self.refused(cases, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])
+        put_text(path, original + json.dumps(command | {"closed": stamp}))
+        self.refused(cases, "[member-box-run]")
+        put_text(path, original + cleanup)
+        self.allowed(cases)
+        for key in ("closed", "cleaned"):
+            w.register_build(**{key: stamp})
+            self.refused(cases, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])
+
+    def test_accepted_file_calls_check_every_state_before_an_exception(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        env = dict(QARGI_HOME=w.t + "/custom", QARGI_MEMBER_RUN=w.runs["build"])
+        paths = [d + "/state/local-runs.jsonl" for d in (env["QARGI_HOME"], w.home + "/.qargi")]
+        tmp = w.t + "/external"
+        run = w.t + "/absent/qargi.ABC123"
+        command = dict(run=run, tmpdir=tmp, lifecycle=1, command_request=1)
+        stamp = "2026-01-01T00:00:00Z"
+        cases = [("Read", {"file_path": tmp + "/file"}), ("Glob", {"pattern": tmp + "/**"}),
+                 ("Read", {"file_path": run + "/clone/file"}), ("Grep", {"path": os.path.dirname(run)})]
+        for first, second in (paths, paths[::-1]):
+            put_text(first, json.dumps(command))
+            self.refused(cases, "[member-box-run]", **env)
+            self.allowed([("Read", {"file_path": tmp + "-other/file"})], **env)
+            put_text(second, json.dumps(command))
+            self.allowed([("Read", {"file_path": tmp + "-other/file"})], **env)
+            for change in ({"cleaned": stamp}, {"run": w.t + "/qargi.ABC123"}, {"tmpdir": w.t + "/other"}):
+                put_text(second, json.dumps(command | change))
+                self.refused(cases, "[member-box-run]", **env)
+                self.refused([("Read", {"file_path": tmp + "-other/file"})], "[member-box-run]", **env)
+            os.unlink(second)
+            put_text(first, json.dumps(command) + "\n" + json.dumps(command | {"cleaned": stamp}))
+            self.allowed(cases, **env)
+            os.unlink(first)
+
+    def test_file_screening_and_judgment_share_one_deadline(self):
+        G = self.J.m
+        cases = [("Read", {"file_path": self.clone + "/src/a.py"})]
+        registry, decide = G.file_registry, G.decide_call
+        now = 0
+
+        def spend(fn):
+            def delayed(*args):
+                nonlocal now
+                result = fn(*args)
+                now += G.BUDGET * 0.6
+                return result
+            return delayed
+
+        with patch.object(G, "_CLOCK", [lambda: now]), patch.object(G, "file_registry", spend(registry)):
+            self.allowed(cases)
+            with patch.object(G, "decide_call", spend(decide)):
+                self.refused(cases, BUDGET_REFUSAL)
+            self.assertIsNone(G._DEADLINE[0])
+            self.assertIsNone(G._FILE_RUNS[0])
+            self.allowed(cases)
+
+    def test_visibility_checks_the_deadline_during_registry_traversal(self):
+        G = self.J.m
+        paths = self.J.run(lambda: __import__("paths_doc"))
+        rows = paths._registry_rows
+        passes = 0
+        now = 0
+
+        def delayed(states, tick):
+            nonlocal passes, now
+            passes += 1
+            if passes == 2:  # configured state during visible()
+                now += G.BUDGET + 1
+                yield from rows(states, tick)
+                self.fail("visibility finished reading an expired registry")
+            yield from rows(states, tick)
+
+        with patch.object(G, "_CLOCK", [lambda: now]), patch.object(paths, "_registry_rows", delayed):
+            self.refused([("Read", {"file_path": self.clone + "/src/a.py"})], BUDGET_REFUSAL)
+        self.assertEqual(passes, 2)
+
+    def test_file_registry_bounds_and_legacy_alias_cleanup(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        path = w.home + "/.qargi/state/local-runs.jsonl"
+        tmp = self.clone + "/reserved"
+        run = w.t + "/old"
+        alias = w.t + "/other"
+        os.symlink(run, alias)
+        row = dict(run=run, tmpdir=tmp, command_request=1)
+        cases = [("Read", {"file_path": tmp + "/file"})]
+        put_text(path, json.dumps(row))
+        self.refused(cases, "[member-box-run]")
+        put_text(path, json.dumps(row) + "\n" + json.dumps(row | {"run": alias, "cleaned": "2026-01-01T00:00:00Z"}))
+        self.allowed(cases)
+        with self.J.budget(1):
+            self.refused(cases, "[member-box-run]")
+        paths_doc = self.J.run(lambda: __import__("paths_doc"))
+        with patch.object(paths_doc, "REGISTRY_MAX", 4096):
+            put_text(path, " " * 4097)
+            self.refused(cases, "[member-box-run]")
+        os.unlink(path)
+        os.symlink(w.state + "/local-runs.jsonl", path)
+        self.refused(cases, "[member-box-run]")
+        os.unlink(path)
+        self.allowed(cases)
 
     def test_strong_caller_cannot_read_a_visible_command_tmp(self):
         self.visible_scratch_parent()
