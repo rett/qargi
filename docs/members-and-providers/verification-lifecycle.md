@@ -24,6 +24,8 @@ A member's own red check stops the take-in. `qargi review check` fails a manifes
 
 When inspection of private attempt or apply evidence fails, the run stays open with state `inspection failed`. This blocks feature finish and `qargi lead compact-check`. The open-run listing and compact check, including its JSON output, give preservation advice for both write and read-only runs. Preserve the run, output and saved copies and inspect the private records. A readable report alone cannot resolve the failure. A successful inspection that finds an unverified run still reports `prepared, not verified`.
 
+`qargi feature finish` and its `--dry-run` form list the advice for each open run under `feature-runs-open`. If any inspection failed, the refusal omits general cleanup instructions. Commands listed for other runs apply only to those runs.
+
 Report discovery in `review check`, cleanup and lead advice requires one regular file directly in OUT named `report.md` or `NAME-report.md`. Use UTF-8 without NUL, at most 1 MiB including the final newline. Blank reports, links, special files and multiple candidates fail selection. A team report such as `review--report.md` pairs with `review--manifest.json`.
 
 Ordinary read-only cleanup requires the live report even when a manifest or a verified copy remains. A paired manifest is optional. When present, it must be a regular file with a single name, contain a JSON object with status DONE or BLOCKED and agree with any explicit report status. These checks also apply on resume at the owned RUN or tombstone. After RUN staging, cleanup can finish if recursive deletion has already removed OUT entirely. Preserve wanted reports before authorizing an individual `--discard`. Clean logs the request before dropping read-only output.

@@ -164,13 +164,13 @@ run_verified_gate() {
   REFUSE_MORE="the refs of the repository were never checked for ${n} run(s) of $1; verify each, then merge:"$'\n'"${lines%$'\n'}"
   refuse feature-merge-unverified verb="$2" branch="$1" count="$n" runs="$(IFS=,; echo "${names[*]}")"
 }
-# open_run_gate NAME -> refuses (feature-runs-open: the count and the names of the runs, and a `more:` line that lists each run with the command that closes it) when a run of
-# feature/NAME is open: prepared and not verified, verified and not applied, or applied and not merged (lead_usage.py open-runs, the list compact-check reads). A cleaned run, a
-# discarded one (clean --discard), a closed one (local close --applied-by-am) and an applied run whose branch is merged are not open. Nothing is changed. In a dry run the refusal
-# is listed and the checks that follow go on (it is declared independent of them). A reader that fails is a failure, not this refusal.
+# open_run_gate NAME -> refuses with the count, names and advice for each open run of feature/NAME.
+# lead_usage.py open-runs lists the same runs as compact-check. A failed inspection keeps a run open
+# and rules out general cleanup advice. A failure of the reader itself stops the gate before rendering.
+# In a dry run this refusal is independent, so the checks that follow go on.
 # shellcheck disable=SC2034  # REFUSE_MORE and DRY_INDEP are read by refuse (lib/gitflow.sh)
 open_run_gate() {
-  local out rc=0 d sl ro st cmd extra n=0 lines='' rname
+  local out rc=0 d sl ro st cmd extra n=0 lines='' rname inspection_failed=''
   local -a names=()
   # The strict command validates and enumerates one snapshot. This gate does not
   # coordinate new preparation through the eventual merge.
@@ -181,12 +181,22 @@ open_run_gate() {
     [ -n "$d" ] || continue
     [ -n "$sl" ] && [ -n "$ro" ] && [ -n "$st" ] && [ -n "$cmd" ] && [ -z "$extra" ] \
       || die "could not list the open runs of feature/$1 (invalid reader output); finish refused. Nothing was changed."
-    n=$((n + 1)); lines+="  $d ($ro $sl): $st"$'\n'"    close it: ${cmd:-qargi local clean $d}"$'\n'
+    n=$((n + 1)); lines+="  $d ($ro $sl): $st"$'\n'
+    if [ "$st" = "inspection failed" ]; then
+      inspection_failed=1
+      lines+="    $cmd"$'\n'
+    else
+      lines+="    close it: $cmd"$'\n'
+    fi
     # the name of a run is its directory's: a value the lead chose, so it is shown, and only a digest of the list reaches the contract line (no comma: it separates the names)
     rname=${d%/}; rname=$(printf '%s' "${rname##*/}" | tr -d '[:cntrl:]' | tr ',' '_' | cut -c1-200); names+=("${rname:-run}")
   done <<<"$out"
   [ "$n" -gt 0 ] || die "could not list the open runs of feature/$1 (empty reader output); finish refused. Nothing was changed."
-  REFUSE_MORE="feature $1 has $n open run(s); finish it when they are taken in or dropped:"$'\n'"${lines%$'\n'}"$'\n'"A read-only run (a report, no patches) closes with qargi local clean RUN; a run of work with qargi local clean RUN after its work is applied and merged (--discard drops it on purpose), or qargi local close RUN --applied-by-am when you applied its patches by hand (git am). Nothing was changed."
+  if [ -n "$inspection_failed" ]; then
+    REFUSE_MORE="feature $1 has $n open run(s):"$'\n'"${lines}Nothing was changed."
+  else
+    REFUSE_MORE="feature $1 has $n open run(s); finish it when they are taken in or dropped:"$'\n'"${lines}A read-only run (a report, no patches) closes with qargi local clean RUN; a run of work with qargi local clean RUN after its work is applied and merged (--discard drops it on purpose), or qargi local close RUN --applied-by-am when you applied its patches by hand (git am). Nothing was changed."
+  fi
   DRY_INDEP=1
   refuse feature-runs-open verb="feature finish" count="$n" runs="$(IFS=,; echo "${names[*]}")"
   DRY_INDEP=''
