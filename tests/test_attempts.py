@@ -662,6 +662,13 @@ with allocation_locks(Path(root)):
             with self.assertRaises(FileNotFoundError):
                 self.store.show()
 
+    def test_active_authority_refuses_false_or_null_closure_markers(self):
+        for key in ("closed", "cleaned"):
+            for value in (False, None):
+                self.register(**{key: value})
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(A.Refuse, "closed or cleaned"):
+                    self.store.authority(active=True)
+
     def test_legacy_recovery_refuses_every_private_lifecycle_remnant(self):
         with self.locked():
             self.write(self.state / 'local-runs.jsonl', A.encode({'run': str(self.run)}))
@@ -1483,10 +1490,15 @@ if sys.argv[3] == 'member':
             tmp = self.store.make_tmp()
             self.store.init(b"refs\n", epoch=10, base="main", base_sha="a" * 40, tmp=tmp)
         original = self.record.read_bytes()
-        command = dict(definition=dict(dispatch=dict(mode="command", argv=["fake"])))
+        client = self.root / "providers/fake/bin/client"
+        self.write(client, b"#!/bin/sh\nexit 1\n")
+        client.chmod(0o700)
+        command = dict(definition=dict(dispatch=dict(mode="command", argv=["bin/client"])))
         self.enterContext(mock.patch.object(R.P, "compose", return_value=command))
         self.enterContext(mock.patch.object(R, "models_values", return_value=("balanced", None, [])))
-        find = self.enterContext(mock.patch.object(R, "find_command", return_value=("fake", "fixture", [], None)))
+        self.enterContext(mock.patch.object(R.P, "PROVIDERS", str(self.root / "providers")))
+        self.enterContext(mock.patch.object(R.P, "origin", return_value="shipped"))
+        find = self.enterContext(mock.patch.object(R, "find_command", wraps=R.find_command))
         args = (str(self.run), "demo", "fake", "write", None, None, None, None, False)
         self.register(tmpdir=tmp["path"], in_session_runtime="claude-code")
         for dry in (True, False):
@@ -1494,7 +1506,9 @@ if sys.argv[3] == 'member':
                 R.build(*args, dry=dry)
         find.assert_not_called()
         self.register(tmpdir=tmp["path"])
-        self.assertEqual(R.build(*args)["model"], "balanced")
+        plan = R.build(*args)
+        self.assertEqual(plan["model"], "balanced")
+        self.assertEqual(plan["exe_ident"], R.file_ident(client.stat()))
         self.assertEqual(self.record.read_bytes(), original)
 
     def test_schema_one_without_request_stays_unchanged_and_extended_request_survives_retry(self):

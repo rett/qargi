@@ -645,12 +645,10 @@ os.execv(args[0], args)
 
 
 def check_prepared_run(row):
-    """Per-call launches have private TMP evidence but no command lifecycle lock."""
+    """Per-call launches have private RUN and TMP evidence but no command lifecycle lock."""
     store = local_run.A.Store(row["run"])
-    if local_run.launch_tmp(store, row["run"]) != row["tmpdir"]:
+    if local_run.launch_tmp(store, row["run"], expected_row=row) != row["tmpdir"]:
         raise ValueError("TMP does not match the registry")
-    if store.authority(active=True) != row:
-        raise ValueError("run registry changed during launch")
 
 
 def _launch(box, command, stdout, stderr, timeout=None):

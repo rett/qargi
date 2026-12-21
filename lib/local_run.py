@@ -1590,6 +1590,19 @@ def find_command(runtime, exe, run, keep, project=None):
     return os.path.realpath(path), "shipped with %s" % runtime, [], None
 
 
+def command_plan(runtime, word, run, keep, project):
+    """Keep definition-relative identity private to the plan. Only the
+    resolution ladder supplies a launch record for reporting and argv."""
+    exe, how, notes, launch = find_command(runtime, word, run, keep, project)
+    command = dict(exe=exe, exe_from=how, launch=launch, prefix=launch["prefix"] if launch else [])
+    if launch is None:
+        try:
+            command["exe_ident"] = file_ident(os.stat(exe))
+        except OSError as e:
+            fail("the command '%s' of runtime %s changed while it was resolved (%s)" % (word, runtime, e.strerror or e), 1)
+    return command, notes
+
+
 def registry_line(run):
     """The lead's registry line ($QARGI_STATE/local-runs.jsonl, written by prepare) for this run directory, the last one wins, or {}. What it says
     of a run is believed over the run's own files: a member can write the run directory (the same rule as `local clean`)."""
@@ -1615,7 +1628,7 @@ def registry_tmp(run):
     return (t.rstrip("/") or "") if isinstance(t, str) and os.path.isabs(t) else ""
 
 
-def launch_tmp(store, run, real=True):
+def launch_tmp(store, run, real=True, *, expected_row=None, command=False):
     """The directory a launch hands the runtime as the run's writable TMP: the one `local prepare` made, else a refusal (Stop, exit 2).
 
     The registry names the pathname and private work.json (written once by prepare, read as lifecycle state) records the directory itself: its device and inode,
@@ -1635,7 +1648,22 @@ def launch_tmp(store, run, real=True):
     no lifecycle marker, nothing is given to a runtime. The pathname of the registry (or RUN/tmp) is the answer of a dry run (real false) of a run that has no
     such record, never of a launch."""
     registered = registry_tmp(run)
-    row = store.registry()
+    if expected_row is None:
+        row = store.registry()
+    else:
+        # This shared registry lock can block. Check both directories and
+        # the token only after it returns, with no further registry wait.
+        row = store.authority(active=True)
+        if command:
+            store.require_lock()
+            # Beginning an attempt can remove the verification mirror.
+            if "verified" in expected_row and "verified" not in row:
+                expected_row = expected_row.copy()
+                del expected_row["verified"]
+        # Sorted JSON preserves field presence and distinguishes true, 1
+        # and 1.0 even in nested values that Python considers equal.
+        if A.encode(row) != A.encode(expected_row):
+            fail("run registry changed during launch")
     if row is None or "lifecycle" not in row:
         if real:
             fail("the lead's registry has no lifecycle record for %s: its TMP cannot be shown to be the directory prepare made, and nothing is given to a runtime; re-prepare" % run)
@@ -1673,6 +1701,8 @@ def launch_tmp(store, run, real=True):
             fail("the TMP of the run (%s) is owned by uid %d with mode %o, not the lead with 700 as prepare made it; it is not given to a runtime as writable"
                  % (path, st.st_uid, stat.S_IMODE(st.st_mode)))
         store._validate_work(work)                       # the record is well formed and names a path prepare could have made (a link was named above)
+        if expected_row is not None and store._work_identity(run) != work["run"]:
+            fail("prepared RUN ownership changed")
         if now != {k: item[k] for k in ("path", "inode", "parent")}:
             fail("the TMP of the run (%s) was replaced by another directory since prepare (device and inode or parent differ); it is not given to a runtime as writable" % path)
         want = item.get("generation")
@@ -1958,10 +1988,10 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     real = os.path.realpath(cwd)
     if real != os.path.realpath(clone) and not real.startswith(os.path.realpath(clone) + os.sep):
         fail("dispatch.cwd of %s is %s, outside the clone" % (runtime, cwd))
-    exe, how, exe_notes, launch = find_command(runtime, argv[0], run, keep, project)
+    command, exe_notes = command_plan(runtime, argv[0], run, keep, project)
     watched = git_watch(argv_t, class_extra(disp, cls, runtime), cls, argv, clone)
-    return {"runtime": runtime, "class": cls, "project": project, "argv": argv, "exe": exe, "exe_from": how, "launch": launch,
-            "prefix": launch["prefix"] if launch else [], "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
+    return {"runtime": runtime, "class": cls, "project": project, "argv": argv, **command,
+            "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
             "timeout_s": to, "timeout_from": "timeout-option" if timeout is not None else "definition" if "timeout_s" in disp else "default", "env_pass": passed, "env": child_env(run, tmp, passed, home), "exit": ex, "model": mname, "effort_native": native,
             "home": home, "skills": skills, "member_skills": notice, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
             "output_format": (disp.get("output") or {}).get("format", "text"), "usage": (disp.get("output") or {}).get("usage"), "run_config": rcfg,
@@ -2988,13 +3018,16 @@ def launch_problem(plan):
     exe = plan["exe"]
     if not os.path.isfile(exe) or os.path.realpath(exe) != exe:
         return "the resolved runtime program changed"
-    for path, ident in ((plan.get("launch") or {}).get("ident") or {}).items():
+    identities = dict((plan.get("launch") or {}).get("ident") or {})
+    if "exe_ident" in plan:
+        identities.setdefault(exe, plan["exe_ident"])
+    for path, ident in identities.items():
         try:
-            same = file_ident(os.stat(path)) == ident
+            same = os.path.realpath(path, strict=True) == path and file_ident(os.stat(path)) == ident
         except OSError:
             same = False
         if not same:
-            return "the resolved runtime program changed: %s is not the file that was resolved (device, inode, size or modification time)" % path
+            return "the resolved runtime program changed: %s is not the file that was resolved (path, device, inode, size or modification time)" % path
     return ""
 
 
@@ -3064,10 +3097,9 @@ def check_launch_tmp(plan, row):
     """A lane or allocation wait can outlast the directory checked by build."""
     try:
         store = A.Store(row["run"])
-        store.require_lock()
-        path = launch_tmp(store, row["run"])
+        path = launch_tmp(store, row["run"], expected_row=row, command=True)
     except (Stop, A.Refuse, OSError, ValueError):
-        sandbox_off("cannot verify prepared TMP ownership under the lifecycle lock")
+        sandbox_off("cannot verify prepared RUN and TMP ownership under the lifecycle lock")
     if path != plan["env"]["TMPDIR"] or path != row["tmpdir"]:
         sandbox_off("prepared TMP changed before launch")
 
@@ -3082,14 +3114,8 @@ def check_writer_launch(plan):
         # Only these two roots are reserved for the unboxed writer.
         box.binds = {box.run: "ro", box.tmp: "rw"}
         box.hold_directories(plan["bind_locks"])
-        current = A.Store(row["run"]).authority(active=True)
-        # Beginning an attempt can clear verified. Compare only the fields
-        # that identify the reservation and its launch policy.
-        fields = ("run", "tmpdir", "project", "class", "repo", "lifecycle", "in_session_runtime", "command_request", "runtime")
-        if any((k in current, current.get(k)) != (k in row, row.get(k)) for k in fields):
-            sandbox_off("the accepted run registration changed")
-        check_launch_tmp(plan, current)
-        if (current["class"] not in P.SANDBOX_EXCEPTION_CLASSES
+        check_launch_tmp(plan, row)
+        if (row["class"] not in P.SANDBOX_EXCEPTION_CLASSES
                 or not P.sandbox_acceptance(plan["project"], plan["runtime"])):
             sandbox_off("the sandbox exception is no longer authorized")
         check_launch_files(plan)
@@ -3159,8 +3185,6 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
         elif final:
             box.binds[os.path.dirname(final["path"])] = "rw"
         box.hold_directories(plan["bind_locks"], refresh_source=source)
-        check_launch_tmp(plan, row)
-        check_launch_files(plan)
         box.clone = cwd
         expect = sandbox._expect(box)
         spec = dict(expect=expect, cwd=cwd, env=box.env, argv=argv)
@@ -3177,6 +3201,8 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
             files.callback(os.close, writer)
             try:
                 args = sandbox.argv(box, writer, spec_fd, data, expect=expect, refresh_source=source)
+                check_launch_tmp(plan, row)
+                check_launch_files(plan)
                 proc = subprocess.Popen(args, env={"QARGI_MEMBER_RUN": row["run"]},
                                         pass_fds=(*locks, writer, spec_fd, *data), **options)
             except BaseException:

@@ -1009,11 +1009,109 @@ class Policy(Scratch):
         self.start.assert_not_called()
         self.version.assert_not_called()
 
+    def test_command_authority_after_helper_setup_and_allocation(self):
+        self.launch_fixture()
+        runner = M.local_run
+        authority = runner.A.Store.authority
+        argv = M.argv
+
+        def wait(store, active=False):
+            row = authority(store, active)
+            self.assertTrue(active)
+            if ready:
+                self.run_dir.rename(self.root / "old")
+                self.run_dir.mkdir(mode=0o700)
+            return row
+
+        def setup(*args, **kwargs):
+            nonlocal ready
+            result = argv(*args, **kwargs)
+            ready = True
+            return result
+
+        for strong in (False, True):
+            plan = self.launch_plan(PROCESS, strong)
+            ready = not strong
+            with (self.subTest(strong=strong), mock.patch.object(runner.A.Store, "authority", wait),
+                  mock.patch.object(M, "argv", setup), self.assertRaisesRegex(runner.Stop, "TMP ownership")):
+                runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None)
+            self.run_dir.rmdir()
+            (self.root / "old").rename(self.run_dir)
+        self.start.assert_not_called()
+
+    def test_final_command_registration_before_client_entry(self):
+        self.row.update(ability="build", profile="worker", verified="2026-01-01T00:00:00Z")
+        self.launch_fixture()
+        runner = M.local_run
+        hold = M.View.hold_directories
+        registry = runner.A.Store.registry
+        self.start.return_value.communicate.return_value = (b"fixture", None)
+        self.enterContext(mock.patch.object(runner, "runtime_exit", return_value=0))
+
+        def allocate(box, *args, **kwargs):
+            nonlocal ready
+            hold(box, *args, **kwargs)
+            ready = True
+
+        def read(store):
+            nonlocal final_reads
+            if ready:
+                final_reads += 1
+                put(self.registry, json.dumps(late))
+            return registry(store)
+
+        def start():
+            if action == "version":
+                self.assertEqual(runner.client_record(plan)["version"], "fixture")
+            else:
+                _, reader = runner.start_runtime(plan, ["fixture"], stdin=None, stdout=None, stderr=None)
+                if reader is not None:
+                    os.close(reader)
+
+        changes = [self.row | update for update in (
+            {"closed": False}, {"closed": None}, {"cleaned": False}, {"cleaned": None},
+            {"command_request": True}, {"command_request": 1.0}, {"lifecycle": True},
+            {"ability": "review"}, {"profile": "other"}, {"runtime": None}, {"in_session_runtime": None},
+        )]
+        changes.extend({k: v for k, v in self.row.items() if k != key}
+                       for key in ("ability", "profile", "command_request"))
+        cleared = self.row.copy()
+        del cleared["verified"]
+        for strong in (False, True):
+            plan = self.launch_plan(PROCESS, strong)
+            for action in ("version", "dispatch"):
+                for late in [*changes, cleared]:
+                    ready, final_reads = False, 0
+                    with (self.subTest(strong=strong, action=action, late=late),
+                          mock.patch.object(M.View, "hold_directories", allocate),
+                          mock.patch.object(runner.A.Store, "registry", read)):
+                        if late is cleared:
+                            start()
+                            client = self.version if action == "version" and not strong else self.start
+                            client.assert_called_once()
+                        else:
+                            with self.assertRaisesRegex(runner.Stop, "member-sandbox-off.*TMP ownership"):
+                                start()
+                            self.start.assert_not_called()
+                            self.version.assert_not_called()
+                        self.assertEqual(final_reads, 1)
+                    self.start.reset_mock()
+                    self.version.reset_mock()
+                    put(self.registry, json.dumps(self.row))
+
     def test_pinned_files_after_each_allocation_wait(self):
         self.launch_fixture()
         runner = M.local_run
-        script = put(self.tools / "script", "inert")
+        script = put(self.tools / "scripts/script", "inert")
         files = [self.client, script]
+        relative = put(self.tools / "bin/client", "\x7fELF")
+        relative.chmod(0o755)
+        with (mock.patch.object(runner.P, "PROVIDERS", str(self.home)),
+              mock.patch.object(runner.P, "origin", return_value="shipped")):
+            definition, _ = runner.command_plan("tools", "bin/client", self.row["run"], [], "p")
+        self.assertIsNone(definition["launch"])
+        self.assertEqual(runner.launch_argv(definition, ["arg"]), [str(relative), "arg"])
+        self.assertIsNone(runner.client_record(definition))
         source = put(self.home / ".codex-members/marker", "fixture")
         work = self.tmp / "refresh/work"
         work.mkdir(parents=True)
@@ -1033,27 +1131,44 @@ class Policy(Scratch):
 
         def replace(box, *args, **kwargs):
             hold(box, *args, **kwargs)
-            target.rename(self.tools / "original")
-            put(self.tools / "replacement", "changed").replace(target)
+            target.rename(original)
+            if link:
+                target.symlink_to(original)
+                self.assertTrue(target.samefile(original))
+            else:
+                put(target, "changed").chmod(0o755)
 
+        original = self.tools / "original"
+        pinned = dict(source="answer", prefix=[str(script)], chain=[], passed=[], notes=[],
+                      files=list(map(str, files)), ident={str(p): runner.file_ident(p.stat()) for p in files})
         for modes, strong in ((None, False), (PROCESS, False), (PROCESS, True)):
-            plan = self.launch_plan(modes, strong)
-            plan["prefix"] = [str(script)]
-            plan["launch"] = dict(source="answer", prefix=plan["prefix"], chain=[], passed=[], notes=[],
-                                  files=list(map(str, files)), ident={str(p): runner.file_ident(p.stat()) for p in files})
-            for action in ("version", "dispatch", "refresh"):
-                for target in files:
-                    with (self.subTest(modes=modes, strong=strong, action=action, target=target),
-                          mock.patch.object(M.View, "hold_directories", replace),
-                          self.assertRaisesRegex(runner.Stop, "member-sandbox-off.*runtime program changed")):
-                        start()
-                    self.start.assert_not_called()
-                    self.version.assert_not_called()
-                    (self.tools / "original").replace(target)
-                start()
-                client = self.version if action == "version" and not strong else self.start
-                client.assert_called_once()
-                client.reset_mock()
+            base = self.launch_plan(modes, strong)
+            for command, changes in ((dict(launch=pinned, prefix=pinned["prefix"]),
+                                      [(self.client, False), (script, False), (script, True), (script.parent, True)]),
+                                     (definition, [(relative, False)])):
+                plan = base | command
+                for action in ("version", "dispatch", "refresh"):
+                    for target, link in changes:
+                        with (self.subTest(modes=modes, strong=strong, action=action, target=target, link=link),
+                              mock.patch.object(M.View, "hold_directories", replace),
+                              self.assertRaisesRegex(runner.Stop, "member-sandbox-off.*runtime program changed")):
+                            start()
+                        self.start.assert_not_called()
+                        self.version.assert_not_called()
+                        target.unlink()
+                        original.rename(target)
+                    start()
+                    client = self.version if action == "version" and not strong else self.start
+                    client.assert_called_once()
+                    client.reset_mock()
+
+    def test_missing_definition_executable_at_identity_capture_is_a_refusal(self):
+        runner = M.local_run
+        missing = str(self.tools / "gone")
+        with (mock.patch.object(runner, "find_command", return_value=(missing, "shipped", [], None)),
+              self.assertRaisesRegex(runner.Stop, "changed while it was resolved") as refusal):
+            runner.command_plan("fixture", "bin/client", self.row["run"], [], "p")
+        self.assertEqual(refusal.exception.code, 1)
 
     def test_standalone_refresh_needs_no_member_allocation(self):
         runner = M.local_run
@@ -1070,6 +1185,7 @@ class Policy(Scratch):
         fcntl.flock(7, fcntl.LOCK_UN)  # Per-call dispatch holds no command lifecycle lock.
         del self.row["command_request"]
         self.row["in_session_runtime"] = "fixture"
+        self.row["answers"] = {"limit": 1}
         put(self.registry, json.dumps(self.row))
         token = self.tmp / M.local_run.A.TMP_TOKEN
         saved = token.read_text()
@@ -1090,9 +1206,26 @@ class Policy(Scratch):
             elif change == "runtime":
                 put(self.registry, json.dumps(self.row | {"in_session_runtime": "other"}))
 
-        for change in ("replace", "token", "close", "runtime", None):
+        store_type = M.local_run.A.Store
+        authority = store_type.authority
+
+        def registry_wait(store, active=False):
+            if change == "typed answer":
+                put(self.registry, json.dumps(self.row | {"answers": {"limit": True}}))
+            row = authority(store, active)
+            self.assertTrue(active)
+            if change == "late token":
+                token.unlink()
+            elif change == "external TMP":
+                self.run_dir.rename(self.root / "old")
+                self.run_dir.mkdir(mode=0o700)
+            return row
+
+        for change in ("replace", "token", "close", "runtime", "late token", "external TMP", "typed answer", None):
             row = member_box.open_run(str(self.run_dir))
             with (self.subTest(change=change), mock.patch.object(M.View, "hold_directories", wait),
+                  mock.patch.object(store_type, "authority", registry_wait),
+                  mock.patch.object(store_type, "registry", autospec=True, side_effect=store_type.registry) as read,
                   contextlib.redirect_stderr(io.StringIO()) as err):
                 status = M.run(row, "inert")
                 if change:
@@ -1103,11 +1236,15 @@ class Policy(Scratch):
                 else:
                     self.assertEqual(status, 23, err.getvalue())
                     launch.assert_called_once()
+                    read.assert_called_once()  # active authority is the final shared lock
             if change == "replace":
                 token.unlink()
                 self.tmp.rmdir()
                 (self.root / "old").rename(self.tmp)
-            if change == "token":
+            if change == "external TMP":
+                self.run_dir.rmdir()
+                (self.root / "old").rename(self.run_dir)
+            if change in ("token", "late token"):
                 put(token, saved).chmod(0o600)
             put(self.registry, json.dumps(self.row))
 

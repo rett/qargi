@@ -555,7 +555,7 @@ class Store:
             raise Legacy("legacy run: re-prepare, or clean --discard; no lifecycle adoption")
         need(type(row["lifecycle"]) is int and row["lifecycle"] == 1, "unsupported registry lifecycle marker")
         if active:
-            need(not row.get("closed") and not row.get("cleaned"), "lifecycle run is closed or cleaned")
+            need("closed" not in row and "cleaned" not in row, "lifecycle run is closed or cleaned")
         return row
 
     def _validate(self, record, fd):
@@ -660,7 +660,7 @@ class Store:
             if "request" in record["prepared"]:
                 request = record["prepared"]["request"]
                 # the registry line of a project with extra runtimes names the run's runtime, which the request binds; a line without the key was prepared without
-                # extras and is not compared. model and model_confirmed of the line are display fields: no check reads them.
+                # extras and is not compared. model and model_confirmed are display fields, not inputs to request validation.
                 need(all(row.get(k) == request[v] for k, v in (
                     ("project", "project"), ("ability", "role"), ("class", "class"), ("profile", "profile")) + ((("runtime", "runtime"),) if "runtime" in row else ())),
                      "prepared command request disagrees with lead registry; re-prepare")

@@ -69,7 +69,9 @@ Concurrent preparations share a state directory lock through registration or rol
 
 For a writer accepted without an outer sandbox, qargi rechecks the owner’s permission, current reservations and protected sites before the attempt and before each sign-in refresh, client version query and dispatch. It holds directory locks on RUN and TMP through dispatch. A failed check stops the launch.
 
-After the allocation wait, both strong and accepted command launches recheck the resolved program and any pinned script before each sign-in refresh, version query and dispatch. Qargi also rechecks the prepared TMP under the lifecycle lock. Replacing the directory or losing its generation token stops the launch even when the registered path stays the same.
+At the final registry read, prepared commands and per-call launches require an open registration with the same fields, values and JSON types. This includes the role (`ability`), profile and runtime markers. Any `closed` or `cleaned` key stops launch, even with a value of `false` or `null`. Starting a command attempt can remove the `verified` field. No other registration change is allowed.
+
+After the allocation wait, both strong and accepted command launches recheck the resolved program and any pinned script before each sign-in refresh, version query and dispatch. This includes programs shipped in a runtime definition or copied from a sealed pack. A link at the pinned path or in a parent directory stops launch even if it reaches the original file. Qargi also rechecks the prepared RUN and TMP under the lifecycle lock. Replacing either directory or losing the TMP generation token stops the launch even when the registered paths stay the same.
 
 For a lifecycle run, `local clean` accepts trailing slashes on a TMP path that matches the recorded ownership. Later preparations and sandbox launches accept that spelling only for another run with a valid `cleaned` timestamp. The generated RUN and TMP must both be gone, with no links at either name or in their parents. The paths must otherwise be canonical. The sandbox still hides the scratch parent. It grants no access and leaves the registry unchanged.
 
@@ -100,7 +102,7 @@ The opening quote keeps expansion inside the sandbox. Put nothing before the ope
 
 The hook checks the envelope, open run, project, role and class, then judges the body as a command in CLONE. It reports `member-box-envelope` for a malformed call and `member-box-run` for a run mismatch. Report refusals with their codes. The launcher takes the run and TMP from the lead's registry, checks prepared run identity and starts Bash in CLONE with null standard input. A setup failure reports `qargi box:` and exits 125. A started script returns its own status, which may itself be 125.
 
-For a run with a lifecycle record, the launcher rechecks TMP ownership and the open registration after waiting for allocations. A changed registration, replaced TMP or missing generation token stops the call before Bash starts.
+For a run with a lifecycle record, both per-call and command launches wait for allocations and confirm the active registration before checking the prepared RUN and TMP directories and the TMP generation token. Replacing RUN stops launch even when an external TMP stays intact. The launcher makes no further registry read before handoff.
 
 Each call gets fresh process and private network namespaces, minimal devices and no nested user namespaces. **Run a test server and its client in one script.** Have the test harness start the server on loopback, wait for readiness, run the client and stop the server before returning. A later call cannot connect to that listener. Run the entire call through the runtime's background facility for a long test. Shell variables, directory changes and private temporary mounts also disappear between calls.
 
