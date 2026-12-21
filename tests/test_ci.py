@@ -9,6 +9,7 @@ Run: python3 tests/test_ci.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import ast, glob, math, os, re, shutil, subprocess, tempfile, unittest
 import unittest.mock
+from functools import cache
 
 try:
     import yaml
@@ -48,6 +49,17 @@ def shard_totals(*extra):
     """The planned seconds of each of the five shards, as the runner prints its plan."""
     head, _ = plan("--shard", "1/%d" % SHARDS, *extra)
     return [int(x) for x in re.findall(r"=(\d+)s\(", head)]
+
+
+@cache
+def suite_plans():
+    """Share the unweighted plan and CI shard commands between the timeout and coverage checks."""
+    _, whole = plan()
+    shards = []
+    for i in range(1, SHARDS + 1):
+        _, steps = plan("--shard", "%d/%d" % (i, SHARDS), "--durations", "tests/durations.txt")
+        shards.append([command for _, command in steps])
+    return whole, shards
 
 
 def text(path):
@@ -474,6 +486,14 @@ class Workflow(unittest.TestCase):
         said_fast = int(re.search(r"fast tier's budgets add up to\n# (\d+) s,", text(WF)).group(1))
         self.assertLessEqual(abs(said_fast - fast), fast * 0.05, "the comment says %d s, the fast tier plans %d s" % (said_fast, fast))
 
+    def test_suite_timeout_covers_the_budgets_of_the_duration_selected_shards(self):
+        whole, shards = suite_plans()
+        budgets = {command: budget for budget, command in whole}
+        totals = [sum(budgets[command] for command in shard) for shard in shards]
+        seconds = SLOW * max(totals) + SETUP
+        self.assertGreaterEqual(self.doc["jobs"]["suite"]["timeout-minutes"], math.ceil(seconds / 60),
+                                "suite: shard budgets %s s require %g s (%.2f min)" % (totals, seconds, seconds / 60))
+
 
 class Pins(unittest.TestCase):
     def test_every_action_is_pinned_to_a_full_commit_sha_with_a_version_comment(self):
@@ -847,10 +867,8 @@ class Durations(unittest.TestCase):
         self.assertLessEqual(max(t) / min(t), 1.3, "planned seconds per shard: %s" % t)
 
     def test_the_shards_together_are_the_whole_manifest(self):
-        _, whole = plan()
-        parts = []
-        for i in range(1, SHARDS + 1):
-            parts += [c for _, c in plan("--shard", "%d/%d" % (i, SHARDS), "--durations", "tests/durations.txt")[1]]
+        whole, shards = suite_plans()
+        parts = [command for shard in shards for command in shard]
         self.assertEqual(sorted(parts), sorted(c for _, c in whole))
 
 
