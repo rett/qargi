@@ -200,6 +200,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Legacy `qargi local clean` can remove a saved copy at an absolute path after deleting the working directory it started in.
 - Legacy `qargi local verify` preserves the previous save and its report pin when publishing a replacement would move or remove another registered RUN or TMP.
 - Legacy saves and recovery now refuse to move or replace the run's own live directory or registered TMP. Using `STATE/runs` as scratch could previously cause verification to delete the clone.
+- CI now allows 90 minutes per suite shard, up from 85. The timeout check sums the step budgets in each shard CI selects by recorded duration. The pull request and smoke job limits stay unchanged.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
