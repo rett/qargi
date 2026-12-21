@@ -344,6 +344,21 @@ class Rendering(unittest.TestCase):
         text, _ = self.render([("ref", "x")])
         self.assertIn("  next: lead: fix x\n", text)
 
+    def test_feature_runs_open_gives_neutral_advice_to_lead_and_host(self):
+        cat = real()
+        entry = cat["codes"]["feature-runs-open"]
+        self.assertEqual(entry["fields"], {"verb": "verb", "count": "count", "runs": "name-list"})
+        pairs = [("verb", "feature finish"), ("count", "2"), ("runs", "report,work")]
+        text, rc = R.render(cat, "feature-runs-open", pairs)
+        self.assertEqual(rc, 1)
+        self.assertNotRegex(text, r"patches|verify|merge|discard|drop|close|clean|take .* in|review apply")
+        # No context field on this refusal. Both templates must give the rendered advice.
+        for who in ("lead", "host"):
+            advice = R.fill(entry["next"][who], entry["fields"], dict(pairs), entry["fields"])
+            self.assertIn("  next: " + advice + "\n", text)
+            self.assertIn("preserve", advice)
+            self.assertIn("inspect the private", advice)
+
     def test_an_absent_verb_reads_this_verb_and_an_absent_field_a_question_mark(self):
         text, _ = self.render([])
         self.assertIn("this verb moved ? at ?", text.split("\n")[1])

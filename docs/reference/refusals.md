@@ -526,11 +526,11 @@ compares them with that page.
 ### feature-runs-open
 
 - Rule: A feature is finished when none of its runs is open.
-- Why: an open run holds patches that are not taken in.
+- Why: finishing now could leave work, reports or unreadable run records unresolved.
 - Exit 1, live.
 - Fields: `verb` (verb), `count` (count), `runs` (name-list).
 - Message: `{count} run(s) of this feature are still open: {runs}`
-- Next, for a lead: take each run in (qargi local verify, then merge it), or close it: qargi local clean RUN once its work is merged (--discard drops it on purpose), qargi local close RUN --applied-by-am when its patches were applied by hand; then run {verb} again
+- Next, for a lead: follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records
 
 ### feature-merge-unverified
 

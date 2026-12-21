@@ -553,7 +553,7 @@ class Check(Base):
         self.assertIn("do not compact now:", out)
         self.assertIn("a local run is prepared and not verified: " + d, out)
 
-    def test_missing_private_state_blocks_both_classes_even_with_a_report(self):
+    def runs_missing_private_state(self):
         runs = []
         for name, cls in (("qargi.Wri123", "write"), ("qargi.Rev123", "read-only")):
             d = os.path.join(self.t, name)
@@ -564,7 +564,10 @@ class Check(Base):
             self.registry({"run": d, "slug": name, "ability": "build", "base": "feature/lc",
                            "repo": self.repo, "class": cls, "lifecycle": 1})
             runs.append(d)
+        return runs
 
+    def test_missing_private_state_blocks_both_classes_even_with_a_report(self):
+        runs = self.runs_missing_private_state()
         result = self.open_cli()
         self.assertEqual((result.returncode, result.stderr), (1, ""))
         rows = [line.split("\t") for line in result.stdout.splitlines()]
@@ -592,6 +595,52 @@ class Check(Base):
             self.assertIn(reason, text)
         for output in (result.stdout, text, raw):
             self.assertNotRegex(output, r"prepared, not verified|qargi local (verify|clean|close)|discard|close it|qargi review apply|qargi feature merge")
+
+    def test_feature_finish_preserves_runs_when_inspection_fails(self):
+        import refusal
+        self.git("branch", "feature/lc")
+        refs = self.git("show-ref")
+
+        def finish(runs, *flags):
+            rc, out, err = self.run_cli("feature", "finish", "lc", *flags)
+            self.assertEqual(rc, 1, err)
+            self.assertEqual(self.git("show-ref"), refs)
+            self.assertIn("qargi-refusal/1 ", err)
+            record = json.loads(err.split("qargi-refusal/1 ", 1)[1].splitlines()[0])
+            self.assertEqual((record["code"], record["exit"], record["verb"]), ("feature-runs-open", 1, "feature finish"))
+            names = ",".join(os.path.basename(d) for d in runs)
+            detail = "count=%d runs=%s" % (len(runs), refusal.digest(names))
+            self.assertEqual(record["detail"], ("dry=1 " if flags else "") + detail)
+            if flags:  # the fixture also lacks a passing suite, an independent refusal
+                self.assertIn("dry-run: 2 would refuse; nothing was changed", out)
+            self.assertIn("Nothing was changed.", err)
+            return err
+
+        writer = self.run_dir("fresh")
+        err = finish([writer])
+        self.assertIn("finish it when they are taken in or dropped", err)
+        self.assertIn("close it: qargi local verify " + writer, err)
+        self.assertIn("qargi local clean RUN", err)
+        self.assertIn("qargi local close RUN --applied-by-am", err)
+
+        fresh, = lead_usage.registry_snapshot(self.state)
+        failed = self.runs_missing_private_state()
+        for mixed in (True, False):
+            if not mixed:
+                self.registry(dict(fresh, cleaned="1"))
+            runs = [writer, *failed] if mixed else failed
+            for flags in ((), ("--dry-run",)):
+                with self.subTest(mixed=mixed, flags=flags):
+                    err = finish(runs, *flags)
+                    for d in failed:
+                        self.assertIn(f"{d} (build {os.path.basename(d)}): inspection failed\n"
+                                      "    preserve the run, keep its output and inspect the private attempt and apply records", err)
+                    if mixed:
+                        advice = (f"    close it: qargi local verify {writer} "
+                                  f"(then take its work in, or drop it with qargi local clean {writer} --discard)")
+                        self.assertIn(f"{writer} (build fresh): prepared, not verified\n" + advice, err)
+                        err = err.replace(advice, "", 1)
+                    self.assertNotRegex(err.replace(self.t, ""), r"close it|qargi local (verify|clean|close)|discard|drop|taken? in|qargi review apply|qargi feature merge")
 
     def test_observation_errors_do_not_leak_or_fall_back_to_report_advice(self):
         import attempts
