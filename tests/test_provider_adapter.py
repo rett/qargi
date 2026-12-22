@@ -114,14 +114,14 @@ class Resolve(Tree):
                 self.assertEqual(len(out["notes"]), 1)
                 self.assertIn("no effort control", out["notes"][0])
                 self.assertIn("max", out["notes"][0])
-                self.assertEqual(out["model"], "claude-opus-5-5")
+                self.assertEqual(out["model"], CATALOG["tiers"]["deep"]["model"])
 
     def test_inline_models_in_a_definition_are_read_too(self):
         def inline(d):
             d["models"] = {"pattern": CATALOG["pattern"], "tiers": CATALOG["tiers"], "effort": dict(CATALOG["effort"], max=None)}
         self.definition("claude-code", inline)
         rc, out = run(self.code, "resolve", {"surface": "local", "tier": "deep", "effort": "max"})
-        self.assertEqual((rc, out["effort_native"], out["model"]), (0, None, "claude-opus-5-5"))
+        self.assertEqual((rc, out["effort_native"], out["model"]), (0, None, CATALOG["tiers"]["deep"]["model"]))
         self.assertEqual(run(self.platform, "resolve", {"surface": "cloud", "tier": "deep", "effort": "max"})[1]["effort_native"], "max")
 
     def test_no_effort_asked_is_null_without_a_note(self):
@@ -300,7 +300,8 @@ class Dispatch(Tree):
 
     def test_spawn_names_the_agent_type_the_model_alias_and_the_native_effort(self):
         base = {"member": "forge", "abilities": ["build"], "class": "write", "effort": "xhigh"}
-        for model, alias in (("sonnet", "sonnet"), ("claude-opus-5-5", "opus"), ("claude-odd-9", None)):
+        for model, alias in (("sonnet", "sonnet"), ("claude-opus-5-6", "opus"), ("claude-sonnet-5-6", "sonnet"),
+                             ("claude-opus-5-5", None), ("claude-sonnet-5-5", None), ("claude-odd-9", None)):
             rc, out = run(CODE, "dispatch-local", dict(base, model=model))
             self.assertEqual((rc, out["spawn"]), (0, {"agent_type": "forge", "model_alias": alias, "effort": "xhigh"}), model)
         self.assertIsNone(run(CODE, "dispatch-local", dict(base, model="sonnet", effort=None))[1]["spawn"]["effort"])
@@ -453,7 +454,7 @@ class AgentAdd(Tree):
         rc, out = self.qargi("agent", "add", "judge", "--roles", "review", "--project", "alpha")
         self.assertEqual(rc, 0, out)
         with open(os.path.join(self.repo, ".claude", "agents", "judge.md")) as f:
-            self.assertEqual(plain(f.read()), plain(sed_render("judge", ["review"], "claude-opus-5-5", "high", "read-only", "alpha")))
+            self.assertEqual(plain(f.read()), plain(sed_render("judge", ["review"], "claude-opus-5-6", "high", "read-only", "alpha")))
 
     def test_refresh_without_a_recorded_model_uses_the_balanced_alias_of_the_provider(self):
         self.project()
@@ -545,17 +546,17 @@ class Derived(Tree):
         a["roles"]["build"]["model"] = "gpt"
         rc, out = self.validate(a)
         self.assertEqual(rc, 1)
-        self.assertIn("roles.build.model: a model id like claude-sonnet-5-5", out)
+        self.assertIn("roles.build.model: a model id like claude-sonnet-5-6", out)
         a["roles"]["build"]["model"] = "claude-sonnet-5-5"
         a["profiles"] = {"tiny": {"base": "worker", "model": "gpt"}}
-        self.assertIn("profiles.tiny.model: haiku, sonnet, opus, fable or a model id like claude-sonnet-5-5", self.validate(a)[1])
+        self.assertIn("profiles.tiny.model: haiku, sonnet, opus, fable or a model id like claude-sonnet-5-6", self.validate(a)[1])
         a["profiles"] = {"tiny": {"base": "worker", "model": "fable"}}
         self.assertEqual(self.validate(a)[0], 0)
         a["profiles"] = {"tiny": {"base": "worker", "tier": "ultra"}}
         self.assertIn("profiles.tiny.tier: one of fast, balanced, deep, frontier", self.validate(a)[1])
         a.pop("profiles")
         a["teams"] = {"duo": {"members": ["build", "write"]}}
-        self.assertIn("lead.model: a model id like claude-opus-5-5", self.validate(a)[1])
+        self.assertIn("lead.model: a model id like claude-opus-5-6", self.validate(a)[1])
 
     def test_validate_follows_the_model_pattern_and_aliases_of_the_projects_provider(self):
         self.other()
@@ -609,7 +610,7 @@ class Derived(Tree):
         a = detect("--provider-local", "claude-code", "--provider-cloud", "claude-platform")["answers"]
         self.assertEqual(a["models"], {"provider": BOTH})
         models = {r["model"] for r in a["roles"].values()}
-        self.assertEqual(models, {"claude-sonnet-5-5"})
+        self.assertEqual(models, {"claude-sonnet-5-6"})
         self.catalog(lambda c: c["tiers"]["balanced"].update(model="claude-sonnet-9-9"))
         self.assertEqual({r["model"] for r in detect("--provider-local", "claude-code", "--provider-cloud", "claude-platform")["answers"]["roles"].values()}, {"claude-sonnet-9-9"})
 
@@ -625,7 +626,7 @@ class Derived(Tree):
             self.assertEqual(rc, 0, out)
             with open(os.path.join(self.env["QARGI_STATE"], "provision", name, "agents", name, "agent.md")) as f:
                 return re.search(r"^  id: .*$", f.read(), re.M).group(0)
-        self.assertIn("claude-sonnet-5-5", agent_model("zed-build"))
+        self.assertIn("claude-sonnet-5-6", agent_model("zed-build"))
         self.catalog(lambda c: c["tiers"]["balanced"].update(model="claude-sonnet-9-9"))
         self.assertIn("claude-sonnet-9-9", agent_model("zed-build"))
 
@@ -693,6 +694,8 @@ class StartSession(Tree):
                 self.assertIsInstance(m, dict)
                 self.assertEqual(set(m), {"id", "effort"})
                 self.assertTrue(m["id"].startswith("claude-"))
+                if model.startswith("claude-"):
+                    self.assertEqual(m["id"], model)
 
     def test_an_alias_becomes_the_id_of_its_tier(self):
         for tier, row in CATALOG["tiers"].items():
