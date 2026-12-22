@@ -2412,6 +2412,54 @@ if sys.argv[3] == 'member':
                     self.assertEqual(record.read_bytes(), kept)
                     self.assertTrue((self.run / "clone" / "work").exists())
 
+    def test_a_resumed_cleanup_from_before_the_identity_needs_the_marker_of_the_saved_copy(self):
+        """The saved copy is asked for its attempt marker only while it is at its own name: a tombstone is named by this run instead."""
+        for label, change in (("another run", lambda p: p.write_bytes(b"0" * 32 + p.read_bytes()[32:])), ("no marker", lambda p: p.unlink())):
+            with self.subTest(marker=label), self.locked():
+                record = self.stopped_clean("intent")
+                self.reboot(record, legacy=True)
+                saved = self.state / "runs" / self.store.id
+                self.store.clean_pending()                              # with its marker the record passes
+                change(saved / "attempt")
+                kept = record.read_bytes()
+                with self.assertRaisesRegex(A.Refuse, "ownership mismatch: %s is not shown.*its attempt marker is not of this run" % saved):
+                    self.store.clean_stage()
+                self.assertEqual(record.read_bytes(), kept)
+                self.assertTrue((saved / "output").exists() and (self.run / "clone" / "work").exists() and self.work.exists())
+
+    def test_a_tmp_recorded_without_a_token_is_cleaned_after_a_reboot(self):
+        """A record from before the token: the other evidence decides, and the file of the token in TMP is not asked."""
+        with self.locked():
+            self.remounted_run(legacy=True, tmp=True)
+            self.edit(self.work, lambda d: d["tmp"].pop("generation"))
+            (self.run / "tmp" / A.TMP_TOKEN).unlink()
+            good = self.work.read_text()
+            self.edit(self.work, lambda d: d["tmp"]["inode"].__setitem__(1, 1))
+            self.refused_clean("another directory")
+            self.work.write_text(good)
+            self.store.clean_begin(discard=True)
+            self.finish()
+
+    def test_a_cleanup_cut_off_before_its_tmp_and_the_directory_of_tmp_were_lost_refuses(self):
+        """QARGI_RUN_TMP below the mount point of a tmpfs: after the reboot the parent of TMP is gone, or was made again as another directory."""
+        shm = self.root / "shm"
+        for again, expect in ((False, "parent missing before completion"), (True, "parent ownership mismatch")):
+            with self.subTest(again=again), self.locked(), mock.patch.dict(os.environ, QARGI_RUN_TMP=str(shm)):
+                shm.mkdir(exist_ok=True)
+                inner = self.store.make_tmp
+                with mock.patch.object(self.store, "make_tmp", lambda: inner(str(shm))):
+                    record = self.stopped_clean("source", tmp=True)
+                self.reboot(record, legacy=False)
+                shm.rename(self.root / "shm.gone")                      # moved, not removed: its inode number is not given out again
+                if again:
+                    shm.mkdir()
+                kept = record.read_bytes()
+                with self.assertRaisesRegex(A.Refuse, expect):
+                    self.store.clean_work()
+                self.assertEqual(record.read_bytes(), kept)
+                self.assertTrue((self.run / "clone" / "work").exists())
+                shutil.rmtree(self.root / "shm.gone")
+
     def test_a_directory_a_cleanup_does_not_find_after_a_reboot_is_named_once(self):
         """Nothing is deleted for a RUN that was renamed by hand, and clean says so; in the same boot it finishes without a word, as ever."""
         for point in ("before", "source"):
