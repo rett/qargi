@@ -2509,14 +2509,26 @@ assert sys.stdin.read() == "prompt"
 
 
 LIVE_TEST = r'''
-import json, os, socket
+import errno, json, os, pty, socket
 from pathlib import Path
 env = os.environ
 out, tmp, clone, home, run, conf, state = [Path(env[k]) for k in ("OUT", "TMP", "CLONE", "HOME", "RUN_DIR", "QARGI_CONF", "QARGI_STATE")]
 params = json.loads((out / "inputs").read_text())
 assert not any(os.path.exists(p) for p in params["paths"])
 assert "PRIVATE_CANARY" not in env
-assert Path.cwd() == clone and not Path("/dev/tty").exists()
+assert Path.cwd() == clone
+# Terminals of its own: none of the host's shows, there is no controlling one, and a new pair works.
+assert os.listdir("/dev/pts") == ["ptmx"] and not Path("/dev/console").exists()
+try:
+    os.close(os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY))
+except OSError as e:
+    assert e.errno == errno.ENXIO
+else:
+    raise AssertionError("a controlling terminal")
+master, slave = pty.openpty()
+assert os.ttyname(slave) == "/dev/pts/0" and os.write(slave, b"x") == 1 and os.read(master, 9) == b"x"
+assert set(os.listdir("/dev")) <= {"core", "fd", "full", "null", "ptmx", "pts", "random", "shm", "stderr", "stdin", "stdout",
+                                   "tty", "urandom", "zero"}
 assert [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]] == ["lo"]
 assert not Path("/proc", str(params["pid"])).exists()
 with socket.socket(socket.AF_UNIX) as s:
