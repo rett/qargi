@@ -450,7 +450,10 @@ refusal changes nothing.
    `--ignore-checks "<words>"` at the call is recorded as before. `release plan VERSION` again, and `release status`, show which
    steps ran. `--again` discards the record. When finish is next, reopening the plan points to
    `qargi release status VERSION` (add `--hotfix` for a hotfix) for current pull request and signing
-   instructions. The single verbs and their own tokens work as before.
+   instructions. If the cut was approved without a push and the repository still has no origin,
+   `release start` and `release status` suggest finishing locally with the cut token. If origin was
+   added after approval or removed from a cut that requires a push, the next step advises reviewing
+   a separate finish plan. The single verbs and their own tokens work as before.
    A fix after `start`, and what the cut's approval covers of it:
    - `qargi release fix VERSION --record` journals the commits you made with git on the release (or hotfix) branch. It is a record of
      fact, like `ref note`: the lead's (exit 2 in a member run), with no plan, no token and no approval, and exclusive with `--push`,

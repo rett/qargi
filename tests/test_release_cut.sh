@@ -476,10 +476,19 @@ out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); lt=$(tok <<<"$out")
 grep -q "^4. site: build the documentation site of the tag 0.2.0 and commit it on gh-pages (the repository has no origin, so this cut does not cover pushing it" <<<"$out" && ok "the plan of a cut with no origin says the cut does not cover pushing the site" || no "step 4 without origin: $out"
 $REL plan 0.2.0 --date 2026-03-04 --plan "$lt" --approved "ship it" >/dev/null 2>&1
 [ "$(jq -r '.site_push' "$T/s/release/lateorigin-0.2.0.cut.json")" = false ] && ok "the approval of a cut with no origin records site_push false" || no "site_push without origin: $(cat "$T/s/release/lateorigin-0.2.0.cut.json")"
-$REL start 0.2.0 --plan "$lt" >/dev/null 2>&1; $REL verify 0.2.0 >/dev/null 2>&1
+out=$($REL start 0.2.0 --plan "$lt" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "next in the cut $lt: qargi release finish 0.2.0 --plan $lt" <<<"$out" \
+  && ok "start suggests finishing locally with the cut token" || no "local start: rc=$rc $out"
+$REL verify 0.2.0 >/dev/null 2>&1
+out=$($REL status 0.2.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "next in the cut $lt: qargi release finish 0.2.0 --plan $lt" <<<"$out" \
+  && ok "status still suggests the cut token while the finish is local" || no "local status: rc=$rc $out"
 LO=$T/lateorigin-origin.git; git init -q --bare "$LO"; git -C "$R" remote add origin "$LO"; git -C "$R" push -q origin master develop gh-pages
 G0=$(git -C "$R" rev-parse gh-pages)
 git -C "$R" push -q origin release/0.2.0
+out=$($REL status 0.2.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'origin was added.*separate finish plan' <<<"$out" && ! grep -Eq 'next in the cut|release finish .*--plan' <<<"$out" \
+  && ok "status withholds the cut token when origin appears" || no "late origin status: rc=$rc $out"
 # the plan said nothing is pushed, so an origin added since is a push the approval did not cover: finish under the cut is refused before it merges, tags or pushes anything, and the
 # release takes its own plan
 out=$($REL finish 0.2.0 --plan "$lt" 2>&1); rc=$?
@@ -493,6 +502,9 @@ out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); lo=$(tok <<<"$out")
 $REL plan 0.2.0 --date 2026-03-04 --plan "$lo" --approved "ship it" >/dev/null 2>&1
 $REL start 0.2.0 --plan "$lo" >/dev/null 2>&1; $REL push 0.2.0 --plan "$lo" >/dev/null 2>&1
 git -C "$T/lostorigin" remote remove origin
+out=$($REL status 0.2.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'origin was removed.*separate finish plan' <<<"$out" && ! grep -Eq 'next in the cut|release finish .*--plan' <<<"$out" \
+  && ok "status withholds the cut token when the required origin disappears" || no "lost origin status: rc=$rc $out"
 out=$($REL finish 0.2.0 --plan "$lo" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$T/lostorigin" tag -l 0.2.0)" ] && [ "$(git -C "$T/lostorigin" rev-parse master)" = "$(git -C "$T/lostorigin-origin.git" rev-parse master)" ] \
   && ok "a cut planned with an origin and the origin removed later: finish under the cut is refused before anything is merged or tagged" || no "lost origin: rc=$rc $out"
