@@ -98,6 +98,7 @@ PROFILES='{"cx-build":{"base":"worker","tier":"balanced","effort":"high","runtim
 mkproj two "$CC" '["fakecx","fakeins"]' "$PROFILES"
 mkproj plain "$CC" null "$PROFILES"
 mkproj cmdplain '{"local":"fakeown"}' null "$PROFILES"
+mkproj pins '{"local":"codex"}' null '{"sol":{"base":"reviewer","model":"gpt-6.1-sol"},"astra":{"base":"reviewer","model":"gpt-6-astra"}}'
 mkproj cmdtwo '{"local":"fakeown"}' '["fakecx"]' "$PROFILES"
 mkproj cmdpin '{"local":"fakeown"}' null '{"pin":{"base":"worker","model":"claude-haiku-5-5"}}'
 
@@ -135,6 +136,8 @@ AFJ pingptcx build --project two --profile pin-gpt --runtime fakecx
 AFJ plainpin build --project plain --profile pin-gpt
 AFJ cmdpin build --project cmdpin --profile pin
 AFJ cmdplain build --project cmdplain
+AFJ oldsol review --project pins --profile sol
+AFJ oldastra review --project pins --profile astra
 AFJ cmdtwo1 build --project cmdtwo
 AFJ cmdtwo2 build --project cmdtwo --profile cx-build --runtime fakeown
 AFJ cmdtwo3 build --project cmdtwo --profile cx-build
@@ -167,7 +170,7 @@ out=$(res optprof)
 out=$(res optown)
 [ "$out" = "worker gpt-6.1-terra high build fakecx" ] && ok resolve-option-over-own || no "option over own: $out"
 out=$(res revopt); out2=$(res revprof)
-{ [ "$out" = "reviewer gpt-6.1-sol high review fakecx" ] && [ "$out2" = "reviewer gpt-6.1-sol medium cx-review fakecx" ]; } && ok resolve-read-only-role || no "review: $out | $out2"
+{ [ "$out" = "reviewer gpt-6.2-sol high review fakecx" ] && [ "$out2" = "reviewer gpt-6.2-sol medium cx-review fakecx" ]; } && ok resolve-read-only-role || no "review: $out | $out2"
 # the profile is resolved in the runtime that serves it: the same tier is another model there, and the effort the profile names is kept
 out=$(res fast); out2=$(res fastcx)
 { [ "$out" = "worker haiku low cc-fast claude-code" ] && [ "$out2" = "worker gpt-6-luna low cc-fast fakecx" ]; } && ok resolve-tier-in-runtime || no "tier in runtime: $out | $out2"
@@ -221,6 +224,9 @@ out=$(res cmdpin); rc=$(rc_of cmdpin)
   && ok resolve-no-extras-profile-model-message-kept || no "no extras, a model of a command runtime: rc=$rc $out"
 
 # --- a project whose own runtime is a command runtime: the same order, and the answer names the own runtime when there are extras
+out=$(res oldsol); out2=$(res oldastra)
+{ [ "$(rc_of oldsol)" = 0 ] && [ "$(rc_of oldastra)" = 0 ] && [ "$out" = "reviewer gpt-6.1-sol medium sol" ] && [ "$out2" = "reviewer gpt-6-astra medium astra" ]; } \
+  && ok resolve-previous-codex-ids || no "pinned Codex profiles: $out | $out2"
 out=$(res cmdplain)
 [ "$out" = "worker gpt-6.1-terra high build" ] && ok resolve-command-own-no-extras || no "command own, no extras: $out"
 out=$(res cmdtwo1); out2=$(res cmdtwo2); out3=$(res cmdtwo3)
@@ -232,7 +238,7 @@ out=$(res mtwo)
 { grep -q "^runtimes: claude-code (the project's own), fakecx, fakeins\$" <<<"$out" \
   && grep -E '^ *build ' <<<"$out" | grep -q 'claude-code *balanced -> sonnet -> claude-sonnet-5-6' \
   && grep -E '^ *cx-build ' <<<"$out" | grep -q 'fakecx *gpt-6.1-terra/high' \
-  && grep -E '^ *cx-review ' <<<"$out" | grep -q 'fakecx *gpt-6.1-sol/medium' \
+  && grep -E '^ *cx-review ' <<<"$out" | grep -q 'fakecx *gpt-6.2-sol/medium' \
   && grep -E '^ *cx-pin ' <<<"$out" | grep -q 'fakecx .*! refused: .*model claude-haiku-5-5 is not in the catalog of fakecx' \
   && grep -E '^ *gone ' <<<"$out" | grep -q 'nosuch .*! refused: the runtime nosuch is not enabled for this project' \
   && grep -E '^ *unusable ' <<<"$out" | grep -q 'fakeins .*! refused: the runtime fakeins cannot be used' \

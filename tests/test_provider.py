@@ -103,18 +103,22 @@ class Shipped(Tree):
 
     def test_the_openai_catalog_validates_and_every_tier_resolves_to_a_model_of_its_pattern(self):
         cat = shipped("catalogs/openai.json")
+        self.assertEqual(cat["version"], "2026-12-22")
         self.assertEqual(fails(cat, "openai"), [])
         self.assertEqual(P.catalog("openai"), cat)
         self.assertEqual((cat["family"], cat["pattern"]), ("openai", "^gpt-[a-z0-9.-]+$"))
         self.assertEqual(set(cat["tiers"]), set(P.TIERS))                       # every tier named, none left to '*'
         self.assertEqual({t: v["model"] for t, v in cat["tiers"].items()},
-                         {"fast": "gpt-6-luna", "balanced": "gpt-6.1-terra", "deep": "gpt-6.1-sol", "frontier": "gpt-6-astra"})
+                         {"fast": "gpt-6-luna", "balanced": "gpt-6.1-terra", "deep": "gpt-6.2-sol", "frontier": "gpt-6.3-astra"})
         for t, row in cat["tiers"].items():
             with self.subTest(t):
                 self.assertRegex(row["model"], cat["pattern"])
                 self.assertIsNone(row["alias"])                                 # the runtimes of the family pass the id
                 self.assertIsNone(row["verified_on"])                           # not verified until a real run
         self.assertEqual(cat["effort"], {e: e for e in ("low", "medium", "high", "xhigh", "max")})
+        for previous in ("gpt-6.1-sol", "gpt-6-astra"):
+            self.assertRegex(previous, cat["pattern"])
+            self.assertNotIn(previous, [r["model"] for r in cat["tiers"].values()])
         broken = copy.deepcopy(cat)
         broken["tiers"]["deep"]["model"] = "o9-deep"
         self.assertTrue(any("does not match pattern" in m for m in fails(broken, "openai")), fails(broken, "openai"))
@@ -183,7 +187,7 @@ class Shipped(Tree):
         self.assertIn("/dev/shm", d["hidden_paths"]["note"])
         self.assertEqual(P.hidden_paths_problems(d), [])
         m = P.models_of("codex", "local")
-        self.assertEqual([P.model_for(m, t) for t in P.TIERS], ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra"])   # ids: the runtime passes ids
+        self.assertEqual([P.model_for(m, t) for t in P.TIERS], ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"])   # ids: the runtime passes ids
         self.assertEqual(P.contract_addenda("codex", "local")[0].splitlines()[0], "# In a Codex run")
         self.assertEqual(sorted(cx["notes"]), ["commands", "exploration", "identity", "message", "session-model", "skills-dir", "spawn"])
 
@@ -670,7 +674,7 @@ class Cli(CliBase):
         self.assertNotIn("the review role cannot be served", out)                       # the sandbox barrier is dated: partial, a review role is held
         self.assertRegex(out, r"(?m)^  local: per_dispatch_model_override\s+unverified \(counts as no\)$")
         self.assertNotRegex(out, r"(?m)^  local: (read_only_barrier|headless_dispatch|cost_report)\s")
-        for t, m in (("fast", "gpt-6-luna"), ("balanced", "gpt-6.1-terra"), ("deep", "gpt-6.1-sol"), ("frontier", "gpt-6-astra")):
+        for t, m in (("fast", "gpt-6-luna"), ("balanced", "gpt-6.1-terra"), ("deep", "gpt-6.2-sol"), ("frontier", "gpt-6.3-astra")):
             self.assertEqual(q("model", "codex", "local", t)[:2], (0, m + "\n"), t)
 
 
