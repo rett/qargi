@@ -2732,7 +2732,7 @@ COMMANDS = {
                                 "the context in use is the input, cache-read and cache-creation tokens of the last assistant turn. The window is the project answer "
                                 "lead.context_window (tokens), else the one the runtime's definition gives for the model id of that turn (resources.transcripts.windows), else the "
                                 "definition's single window, which is only a guess. The table in the runtime's definition lists the model families, per the vendor's "
-                                "models overview of 2026-11-17: 1,000,000 tokens for Fable and Mythos 5, 5.1 and 5.2, Opus 4.6, 4.7, 4.8, 5 and 5.5, Sonnet 4.6, 5 and 5.5, "
+                                "models overview of 2026-11-17 and, for 5.6, its model configuration page of 2026-12-22: 1,000,000 tokens for Fable and Mythos 5, 5.1 and 5.2, Opus 4.6, 4.7, 4.8, 5, 5.5 and 5.6, Sonnet 4.6, 5, 5.5 and 5.6, "
                                 "Haiku 5.5 and ids that end in [1m] or -1m; 200,000 for Opus 4, 4.1 and 4.5, Sonnet 4 and 4.5 and Haiku 4.5. A dated id takes its family's "
                                 "window, and any other id is assumed at 200,000. The table gives the API's window, which the product may cap lower on some plans, so "
                                 "lead.context_window overrides it. While the window is only assumed the line shows the tokens in use and says window unknown; set "
