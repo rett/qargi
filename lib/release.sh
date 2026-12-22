@@ -2098,6 +2098,11 @@ cut_next() {
   [ -f "$CUTREC" ] || return 0
   n=$(jq -r '. as $r | [.steps[] | select($r.done[.] == null)] | first // empty' "$CUTREC"); tk=$(cut_get .token)
   if [ -z "$n" ]; then echo "the cut $tk of $VER is complete: every step is done (publish is not in the cut: qargi release publish $VER has its own plan, and is not needed when the tag's release workflow publishes the GitHub release)"; return 0; fi
+  # Reopening a plan reads the cut record without checking the PR or signing state.
+  if [ "$n" = finish ] && [ "$verb" = plan ]; then
+    echo "for current finish instructions: qargi release status $VER$([ "$(cut_get .kind)" = hotfix ] && echo ' --hotfix')"
+    return 0
+  fi
   if [ "$n" = site ] && [ "$(cut_get '.site_push // false')" != true ]; then
     echo "next: qargi release site $VER (with its own plan: the cut $tk was approved without the push of the site branch, so its token does not cover it)"; return 0
   fi
@@ -2117,8 +2122,10 @@ cut_report() {
     # Once prepared, the next step belongs to the owner or to push recovery.
     # The cut token covers neither signing nor the signed push.
     [ -z "$TS_HELD" ] || return 0
+    # A push under its own plan updates the scope but leaves the cut's target fixed.
     if jq -e '.done.push != null' "$CUTREC" >/dev/null &&
-       { [ "${PRC_STATE:-}" = invalid ] || [ "$PR_SCOPE" != "$(cut_get '.done.push.pr_scope // empty')" ]; }; then
+       { [ "${PRC_STATE:-}" = invalid ] || [ "$PR_TARGET" != "$(cut_get '.pr_target // empty')" ] ||
+         [ "$PR_SCOPE" != "$(cut_get '.done.push.pr_scope // empty')" ]; }; then
       echo "warning: cannot confirm the pull request recorded by the cut. Review a separate finish plan."
       return 0
     fi

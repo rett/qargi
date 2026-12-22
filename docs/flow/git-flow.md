@@ -267,9 +267,11 @@ refusal changes nothing.
    in for it. A missing or changed branch gives a `release-pr-identity` refusal.
    A read error, including failure to read the origin URL, stops the finish without a refusal code.
    These remote reads cannot prevent changes after the last
-   observation. A cut records the target at approval and the
-   pull request identity at push. A changed identity requires a new approval. If status cannot confirm
-   the recorded identity before preparation, it points to a separate finish plan. Once prepared,
+   observation. A cut records the target at approval and the pull request identity at push.
+   A changed identity requires a new approval. A separately approved push updates the recorded
+   identity but leaves the cut's approved target in place.
+   Before preparation, `release status` points to a separate finish plan if it cannot confirm both
+   the approved target and the identity recorded by the push. Once prepared,
    follow the signing or recovery instructions. The cut token cannot approve the signed push.
    Once the push has reached origin,
    recovery completes the local steps even if the pull request has closed. Recovery after a signed push
@@ -446,7 +448,9 @@ refusal changes nothing.
    that way, with `release fix --push`); the cut
    records that and goes on from the new state. `finish` is still the push and tag gate: the approval words are the owner's, and
    `--ignore-checks "<words>"` at the call is recorded as before. `release plan VERSION` again, and `release status`, show which
-   steps ran; `--again` discards the record. The single verbs and their own tokens work as before.
+   steps ran. `--again` discards the record. When finish is next, reopening the plan points to
+   `qargi release status VERSION` (add `--hotfix` for a hotfix) for current pull request and signing
+   instructions. The single verbs and their own tokens work as before.
    A fix after `start`, and what the cut's approval covers of it:
    - `qargi release fix VERSION --record` journals the commits you made with git on the release (or hotfix) branch. It is a record of
      fact, like `ref note`: the lead's (exit 2 in a member run), with no plan, no token and no approval, and exclusive with `--push`,

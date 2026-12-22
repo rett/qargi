@@ -452,7 +452,12 @@ grep -q "the owner then signs the tag on their signing machine (qargi release si
   && ok "the plan of the cut names only --request then --signature FILE with owner.signing request" || no "cut plan hint under request: $out"
 out=$(REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes 2>&1); ct=$(tok <<<"$out")
 grep -q "release.tag_sign: the cut's approval covers finish up to its preparation" <<<"$out" && ok "the plan of the cut says it covers the preparation, not the push of the signed tag" || no "cut plan: $out"
-REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes --plan "$ct" --approved "ship it" >/dev/null 2>&1; REL start 0.6.0 --plan "$ct" >/dev/null 2>&1
+setup REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes --plan "$ct" --approved "ship it"
+out=$(REL plan 0.6.0 2>&1) && grep -qF "next in the cut $ct: qargi release start 0.6.0 --plan $ct" <<<"$out" &&
+  ok "reopening the cut still offers start" || no "reopen before start: $out"
+setup REL start 0.6.0 --plan "$ct"
+out=$(REL plan 0.6.0 2>&1) && grep -qF "next in the cut $ct: qargi release push 0.6.0 --plan $ct" <<<"$out" &&
+  ok "reopening the cut still offers push" || no "reopen before push: $out"
 out=$(PR_TEST_REF_RC=1 REL push 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ "$rc" = 1 ] && ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'pushed release/0.6.0, but could not confirm' <<<"$out" &&
   grep -q 'no pull request was created' <<<"$out" && ! grep -q 'pr create .*--head release/0.6.0 ' "$T/gh.log" &&
@@ -460,6 +465,13 @@ out=$(PR_TEST_REF_RC=1 REL push 0.6.0 --plan "$ct" 2>&1); rc=$?
   jq -e '.done.push == null' "$T/s/release/app-0.6.0.cut.json" >/dev/null &&
   ok "failed hosted ref lookup leaves the cut push incomplete" || no "cut ref: rc=$rc $out"
 REL push 0.6.0 --plan "$ct" >/dev/null 2>&1
+reopen_finish() {
+  local report
+  report=$(REL plan 0.6.0 2>&1) && grep -qxF '  finish: pending' <<<"$report" &&
+    grep -qF 'qargi release status 0.6.0' <<<"$report" && ! grep -Eq 'next in the cut|--plan' <<<"$report" &&
+    ok "reopening the cut points to status for $1" || no "reopen for $1: $report"
+}
+PR_TEST_NUM=9 reopen_finish "a replacement PR"
 out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
 o2=$(QARGI_GH=false REL status 0.6.0 2>&1); rc2=$?
 [ "$rc" = 0 ] && [ "$rc2" = 0 ] && grep -q '^pull request scope: .* #9$' <<<"$out" &&
@@ -473,6 +485,21 @@ grep -qF "next in the cut $ct: qargi release finish 0.6.0 --plan $ct" <<<"$out" 
 out=$(PR_TEST_NUM=9 REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '"code":"cut-not-covering"' <<<"$out" && grep -q "pull request identity differs" <<<"$out" && [ "$(state release-0.6.0)" = none ] \
   && ok "the cut binds finish to the PR recorded by push" || no "cut PR changed: rc=$rc $out"
+# A separately approved push can record a matching PR at a different target.
+jq '.repo.url = "https://github.com/acme/other"' "$T/app.pre" > "$T/c/projects/app.json"
+rpush 0.6.0
+scope="github.com/acme/other master release/0.6.0 $(rev "$R" release/0.6.0) #1"
+out=$(REL status 0.6.0 2>&1) &&
+  jq -e --arg scope "$scope" '.pr_target == "github.com/acme/app master release/0.6.0" and
+    .done.push.via == "own" and .done.push.pr_scope == $scope' "$T/s/release/app-0.6.0.cut.json" >/dev/null &&
+  grep -qxF "pull request scope: $scope" <<<"$out" && grep -q 'pull request checks of release/0.6.0: all passed' <<<"$out" &&
+  grep -q 'separate finish plan' <<<"$out" && ! grep -Eq 'next in the cut|--plan' <<<"$out" &&
+  ok "matching the latest push alone cannot authorize a cut retry at another target" || no "changed cut target: $out"
+reopen_finish "a different target"
+cp "$T/app.pre" "$T/c/projects/app.json"
+rpush 0.6.0
+out=$(REL status 0.6.0 2>&1) && grep -qF "next in the cut $ct: qargi release finish 0.6.0 --plan $ct" <<<"$out" &&
+  ok "a separate push to the approved target restores the finish instruction" || no "restored cut target: $out"
 cp "$T/c/projects/app.json" "$T/app.pre"; jq '.owner.signing = "request"' "$T/app.pre" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"
 out=$(REL finish 0.6.0 2>&1); cp "$T/app.pre" "$T/c/projects/app.json"; out2=$(REL finish 0.6.0 2>&1)
 grep -q "the owner signs the tag on their signing machine (qargi release sign-tag 0.6.0 --request, then --signature FILE), and finish then shows the plan of the push" <<<"$out" && ! grep -q -- "--key" <<<"$out" \
@@ -480,6 +507,7 @@ grep -q "the owner signs the tag on their signing machine (qargi release sign-ta
   && ok "the plan of finish names only --request then --signature FILE with owner.signing request, and --key FILE without it" || no "finish plan hint: $out / $out2"
 out=$(REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 4 ] && [ "$(state release-0.6.0)" = prepared ] && ok "finish under the cut prepares (exit 4)" || no "finish under the cut: rc=$rc $out"
+reopen_finish "a prepared tag"
 git -C "$R" remote rename origin saved
 unconfirmed_status 0.6.0 prepared "origin missing under the cut"
 git -C "$R" remote rename saved origin
@@ -495,6 +523,7 @@ git -C "$R" branch -m saved release/0.6.0
 out=$(REL status 0.6.0 2>&1)
 grep -q 'plan of the push' <<<"$out" && ! grep -Eq 'next in the cut|--plan' <<<"$out" &&
   ok "a signed push needs its own plan even on the original PR" || no "signed cut status: $out"
+reopen_finish "a signed tag"
 out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q 'tag_sign: signed.*qargi release finish 0.6.0.*separate plan to abandon' <<<"$out" &&
   ! grep -Eq 'plan of the push|next in the cut|--plan' <<<"$out" &&
@@ -503,6 +532,8 @@ out=$(REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '"code":"cut-not-covering"' <<<"$out" && [ "$(rev "$O" refs/tags/0.6.0)" = none ] && [ "$(state release-0.6.0)" = signed ] && ok "the cut's token is refused for the push of the signed tag (cut-not-covering)" || no "cut token for the push: rc=$rc $out"
 resume 0.6.0 >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(rev "$O" "refs/tags/0.6.0^{commit}")" = "$(rev "$R" master)" ] && [ "$(jq -r '.done.finish != null' "$T/s/release/app-0.6.0.cut.json")" = true ] && ok "its own plan and the owner's words push it, and the cut records finish" || no "push after the cut: rc=$rc"
+out=$(REL plan 0.6.0 2>&1) && grep -qF "the cut $ct of 0.6.0 is complete" <<<"$out" &&
+  ok "reopening the finished cut still reports completion" || no "reopen after finish: $out"
 fi
 
 if part recovery; then

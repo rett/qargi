@@ -145,6 +145,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `release finish` distinguishes failing or pending checks and rejected CI evidence from GitHub CLI, API and decoder errors. A failed command that printed results can no longer cause a `release-pr-checks` refusal.
 - If Git cannot read the origin URL at final confirmation, `release finish` stops with a plain error. Only a successful remote lookup can establish that the release branch is missing or changed.
 - `release finish` now confirms the exact local branch and commit together. A tag that shadows a missing branch or a symbolic ref pointing elsewhere can no longer satisfy final confirmation, even with `--ignore-checks`.
+- `release status` now checks the cut's approved target as well as the latest push's pull request identity before suggesting a finish with the cut token. When finish is next, reopening `release plan VERSION` points to status for current signing and recovery instructions.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.
