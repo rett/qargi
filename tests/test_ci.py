@@ -828,6 +828,17 @@ class Manifest(unittest.TestCase):
     def test_a_file_run_in_parts_has_every_part_in_exactly_one_step(self):
         self.assertEqual(split_problems(text(os.path.join(ROOT, "tests", "suite.txt")), lambda p: text(os.path.join(ROOT, p))), [])
 
+    def test_release_parts_reject_uppercase(self):
+        # Both scripts cd before setup. Stop there if an invalid selector gets through.
+        probe = 'cd() { exit 99; }; source "$0"'
+        for script, part in (("tests/test_release_ci.sh", "PR"), ("tests/test_release_tag_sign.sh", "RECOVERY")):
+            for options in ([], ["-O", "nocasematch"]):
+                with self.subTest(script=script, options=options):
+                    result = subprocess.run(["bash", *options, "-c", probe, script, part], cwd=ROOT,
+                                            env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("usage: " + script, result.stderr)
+
     def test_the_parts_check_finds_a_part_left_out_named_twice_or_unknown(self):
         files = {
             "tests/test_u.py": "import unittest\nclass Fixture(unittest.TestCase):\n    def setUp(self): pass\n"

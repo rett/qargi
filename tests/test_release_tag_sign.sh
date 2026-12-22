@@ -17,6 +17,7 @@
 set -u
 # Both parts start with the same fresh repository and keys. With no argument
 # the blocks run in version order, sharing a single fixture as before.
+shopt -u nocasematch  # Selector validation must be case-sensitive like part().
 PARTS="recovery requests"
 PART=${1-all}
 [[ $# -le 1 && $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_release_tag_sign.sh [all|${PARTS// /|}]" >&2; exit 2; }
