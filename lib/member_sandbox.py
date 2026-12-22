@@ -730,6 +730,9 @@ def probe(shape=None, runtime_sandbox=None, *, nested=False, require_policy=Fals
         for kind in (shape,) if shape else ("per_call", "process"):
             checking_policy = True
             box = _probe_view(kind, runtime_sandbox if kind == "process" else None)
+            # A gate helper this module no longer matches is a defect here,
+            # not a host that cannot run the sandbox.
+            _helper(box, _expect(box))
             checking_policy = False
             command = None
             if kind == "process" and nested:

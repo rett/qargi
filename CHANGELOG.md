@@ -296,6 +296,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local prepare` requires both `--scratch` and any external TMP parent to be under permanent sandbox masks so an already running member cannot see a later run’s clone, private home or TMP.
 - The member guard refuses host searches above directories hidden by the sandbox, including registered checkouts. Grep and Glob can still search visible siblings and the member’s clone.
 - Per-call sandbox launches compute their masks after the allocation wait, as command launches do, so a registered checkout directory created during the wait is masked and no longer makes the sandbox helper refuse the call.
+- A command launch no longer falls back to the owner's sandbox exception when qargi's own sandbox helper does not match its policy code. Only a missing sandbox mode or a host that cannot run it selects the exception.
 
 ## [0.3.23] - 2026-12-10
 

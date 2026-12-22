@@ -848,6 +848,20 @@ class Policy(Scratch):
                 with self.assertRaisesRegex(M.Refused, "registry"):
                     M._probe_view("process", PROCESS)
 
+    def test_writer_exception_does_not_cover_engine_drift(self):
+        runner = M.local_run
+        plan = dict(sandbox=PROCESS, project="p", env={"TMPDIR": str(self.tmp)}, runtime="codex", **{"class": "write"})
+        accepted = {"by": "owner", "at": "then", "reason": "fixture"}
+        with (mock.patch.object(runner.P, "sandbox_acceptance", return_value=accepted),
+              mock.patch.object(runner.A.Store, "authority", return_value=self.row),
+              mock.patch.object(M, "_helper", side_effect=M.Refused("unknown gate helper id check")),
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            with self.assertRaisesRegex(runner.Stop, "member-sandbox-off") as err:
+                runner.prepare_sandbox(plan, str(self.run_dir))
+        self.assertNotIn("SANDBOX=", out.getvalue())
+        self.assertNotIn("weak_row", plan)
+        self.assertNotIn(str(self.root), str(err.exception))
+
     def test_writer_exception_requires_safe_reservations(self):
         runner = M.local_run
         plan = dict(runtime="fixture", project="p", env={"TMPDIR": str(self.tmp)}) | {"class": "write"}
@@ -1964,6 +1978,25 @@ class Policy(Scratch):
             self.assertFalse(ok)
             self.assertIn("user namespaces disabled", why)
             self.assertIn("user.max_user_namespaces", why)
+
+    def test_engine_drift_is_no_unavailable_host(self):
+        """The owner's exception is for a host that cannot run the sandbox, never for a gate engine this module no longer matches."""
+        helper = M.gate.helper_command
+        for shape, modes, removed in (("process", PROCESS, "rows != "), ("process", PRIVATE, "code = 127 if"), ("per_call", None, "code = 127 if")):
+            def drifted(*args, **kwargs):
+                *head, script = helper(*args, **kwargs)
+                self.assertIn(removed, script)
+                return [*head, script.replace(removed, "drifted ")]
+
+            with (self.subTest(shape=shape, modes=modes), mock.patch.object(M.gate, "probe_namespaces", return_value=(True, "")),
+                  mock.patch.object(M.gate, "helper_command", drifted), mock.patch.object(M.gate, "launch") as launch):
+                self.assertEqual(M.probe(shape, modes), (False, "cannot establish member sandbox policy"))
+                with self.assertRaisesRegex(M.Refused, "sandbox policy"):
+                    M.probe(shape, modes, require_policy=True)
+                launch.assert_not_called()
+        # A host without bwrap is still an unavailable host.
+        with mock.patch.object(M.gate, "find_bwrap", return_value=None):
+            self.assertEqual(M.probe("process", PROCESS, require_policy=True), (False, "bwrap is not installed"))
 
     def test_leak_ids_only(self):
         canary = secrets.token_hex()
