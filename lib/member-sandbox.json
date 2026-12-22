@@ -2,7 +2,7 @@
   "enforcer": "bwrap",
   "native": {"linux": ["7f454c46"]},
   "unshare": ["cgroup", "ipc", "net", "pid", "uts"],
-  "per_call": {"net": "private", "userns": "disabled", "dev": "minimal", "stdin": "null"},
+  "per_call": {"net": "private", "userns": "disabled", "dev": "full", "stdin": "null"},
   "process": {
     "stdin": "inherit",
     "runtime": {"net": ["private", "host"], "userns": ["disabled", "nested"], "dev": ["minimal", "full"]},
