@@ -2114,6 +2114,16 @@ cut_next() {
       echo "for current finish instructions: qargi release status $VER$([ "$kind" = hotfix ] && echo ' --hotfix')"
       return 0
     fi
+    # Match cut_why on origin before checking the PR. A local cut has no push step.
+    if jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null; then
+      if ! g remote get-url origin >/dev/null 2>&1; then
+        echo "warning: origin was removed, but the cut requires a push. Review a separate finish plan."
+        return 0
+      fi
+    elif g remote get-url origin >/dev/null 2>&1; then
+      echo "warning: origin was added, but the cut covers only a local finish. Review a separate finish plan."
+      return 0
+    fi
     # A push under its own plan updates the scope but leaves the cut's target fixed.
     if jq -e '.done.push != null' "$CUTREC" >/dev/null &&
        { [ "${PR_STATE:-}" != found ] || [ "${PRC_STATE:-}" = invalid ] ||
