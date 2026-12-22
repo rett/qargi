@@ -1704,12 +1704,15 @@ def launch_tmp(store, run, real=True, *, expected_row=None, command=False):
         store._validate_work(work)                       # the record is well formed and names a path prepare could have made (a link was named above)
         fs = item.get("fs")
         own = None if expected_row is None else store._work_identity(run)
+        run_fs = work["run"].get("fs")                   # RUN has no token: every part of its fs is compared, and work_remounted says what a difference means
         if now["inode"][0] != item["inode"][0] or fs and fs[:2] != A.fs_identity(dfd)[:2] \
-                or own is not None and own["inode"][0] != work["run"]["inode"][0]:   # the same directory only when its file system was mounted again
+                or own is not None and (own["inode"][0] != work["run"]["inode"][0] or run_fs and run_fs != store._dir_fs(run)):
             try:
                 store.work_remounted(work, store.show()["prepared"])
             except A.Refuse as e:
                 fail("the TMP of the run (%s) is not given to a runtime as writable; re-prepare: %s" % (path, e))
+            if own is not None:
+                own = store._work_identity(run)          # show() read the registry again and may have waited: RUN as it is after that
         if own is not None and own != {k: work["run"][k] for k in ("path", "inode", "parent")}:
             fail("prepared RUN ownership changed")
         if now != {k: item[k] for k in ("path", "inode", "parent")}:
@@ -3107,8 +3110,8 @@ def check_launch_tmp(plan, row):
     try:
         store = A.Store(row["run"])
         path = launch_tmp(store, row["run"], expected_row=row, command=True)
-    except (Stop, A.Refuse, OSError, ValueError):
-        sandbox_off("cannot verify prepared RUN and TMP ownership under the lifecycle lock")
+    except (Stop, A.Refuse, OSError, ValueError) as e:
+        sandbox_off("cannot verify prepared RUN and TMP ownership under the lifecycle lock: %s" % " ".join(str(e).split())[:300])
     if path != plan["env"]["TMPDIR"] or path != row["tmpdir"]:
         sandbox_off("prepared TMP changed before launch")
 

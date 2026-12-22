@@ -2734,8 +2734,34 @@ if sys.argv[3] == 'member':
                 work["tmp"][key] = value
             self.work.write_text(json.dumps(work))
             self.assertEqual(R.launch_tmp(self.store, str(self.run), expected_row=row), tmp)
+            self.edit(self.work, lambda d: d["run"].update(now))
+            for part, other in ((0, "6" * 16), (1, "6" * 32), (2, 1)):                 # another file system or time, by chance with the same numbers
+                was = json.loads(self.work.read_text())["run"]["fs"][part]
+                self.edit(self.work, lambda d: d["run"]["fs"].__setitem__(part, type(was)(other)))
+                with self.assertRaisesRegex(R.Stop, "not shown to be the recorded directory"):
+                    R.launch_tmp(self.store, str(self.run), expected_row=row)
+                self.edit(self.work, lambda d: d["run"]["fs"].__setitem__(part, was))
             self.edit(self.work, lambda d: d["run"].update(now, inode=[now["inode"][0], now["inode"][1] + 1]))
             with self.assertRaisesRegex(R.Stop, "prepared RUN ownership changed"):
+                R.launch_tmp(self.store, str(self.run), expected_row=row)
+
+    def test_a_member_launch_refuses_another_directory_where_run_was_before_a_remount(self):
+        with self.locked():
+            self.remounted_run(legacy=False, tmp=True)
+            row = self.store.registry()
+            self.assertEqual(R.launch_tmp(self.store, str(self.run), expected_row=row, command=True), str(self.run / "tmp"))
+            self.edit(self.work, lambda d: d["run"]["fs"].__setitem__(1, "6" * 32))
+            with self.assertRaisesRegex(R.Stop, "another file system, subvolume or snapshot"):
+                R.launch_tmp(self.store, str(self.run), expected_row=row)
+            self.edit(self.work, lambda d: d["run"]["fs"].__setitem__(1, "5" * 32))
+            self.edit(self.work, lambda d: d["run"]["inode"].__setitem__(1, d["run"]["inode"][1] + 1))
+            with self.assertRaisesRegex(R.Stop, "another directory or none"):
+                R.launch_tmp(self.store, str(self.run), expected_row=row)
+            self.remounted_run(legacy=True, tmp=True)
+            row = self.store.registry()
+            self.assertEqual(R.launch_tmp(self.store, str(self.run), expected_row=row), str(self.run / "tmp"))
+            (self.run / "started").write_text("11\n")
+            with self.assertRaisesRegex(R.Stop, "refs.before or started"):
                 R.launch_tmp(self.store, str(self.run), expected_row=row)
 
     def test_a_list_of_kept_files_too_long_to_record_is_left_out_and_the_digests_stay(self):
