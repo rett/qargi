@@ -136,7 +136,7 @@ grep -Fq 'qargi doctor PROJECT' "$T/e"
 "$DA" doctor demo > "$T/o" 2> "$T/e" || true
 grep -Fq 'fail  member-sandbox-checkouts: project other: repo.path is not a directory; project other: worktrees.root cannot be resolved (ENOTDIR).' "$T/o"
 corrected() { # KEY DIR: the command doctor printed, with DIR filled in
-  grep -Fq "fix: qargi project set other $1 DIR" "$T/o"
+  grep -Eq "fix: (make the path reachable again, or )?qargi project set other $1 DIR" "$T/o"
   "$DA" project set other "$1" "$2" >/dev/null
 }
 corrected repo.path "$T/repo"
