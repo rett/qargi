@@ -822,7 +822,9 @@ models_extras() { # project own-runtime answers runtimes-json -> the table of a 
     | .runtimes = $xr
     | .profiles |= with_entries(.key as $n | ($rts[$n] // $own) as $rt
         | if $rt == $own then .value += {runtime: $rt}
-            | if ($cmd | not) and .value.tier == null and .value.model == null and .value.model_id != null and (.value.model_id | test($pd.model_pattern // "^.+$") | not)
+            # As in resolve_for, only the explicit profile model must fit here. A role model may belong to the cloud runtime.
+            | if ($cmd | not) and (.value.via_roles | not) and .value.tier == null and .value.model == null
+                 and .value.model_id != null and (.value.model_id | test($pd.model_pattern // "^.+$") | not)
               then .value.refused = "the \($n) profile is refused on \($own): model \(.value.model_id) is not in the catalog of \($own) and does not match its pattern"
                 | .value.flags = ["refused: " + .value.refused] else . end
           elif $ex[$rt] != null then .value = (($ex[$rt].profiles[$n] // .value) + {runtime: $rt})

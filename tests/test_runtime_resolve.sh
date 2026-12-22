@@ -102,6 +102,13 @@ mkproj pins '{"local":"codex"}' null '{"sol":{"base":"reviewer","model":"gpt-6.1
 mkproj cmdtwo '{"local":"fakeown"}' '["fakecx"]' "$PROFILES"
 mkproj cmdpin '{"local":"fakeown"}' null '{"pin":{"base":"worker","model":"claude-haiku-5-5"}}'
 
+# The same cloud-only ID is a role answer for build and an explicit model for pin.
+fake_runtime "$SRC" "$TOOL" fakecloud cloud '.models = {pattern:"^fake-cloud-.+$",
+  tiers:{"*":{model:"fake-cloud-m",alias:null,verified_on:null,source:"test"}},effort:null}' || exit 1
+mkproj mixed '{"local":"claude-code","cloud":"fakecloud"}' '["fakecx"]' '{"pin":{"base":"worker","model":"fake-cloud-m"}}'
+jq '.roles.build += {model:"fake-cloud-m",effort:"low"} | .roles.review.effort = "high"' "$T/c/projects/mixed.json" > "$T/mixed.json" \
+  && mv "$T/mixed.json" "$T/c/projects/mixed.json"
+
 # the commands of the next groups, started together
 nx_launch s nxsession; nx_launch c nxcommand
 nx_request nxcommand codex > "$T/request.out" 2>&1 &
@@ -146,6 +153,9 @@ AMJ mtwojson --project two --json
 AMJ mcmdtwo --project cmdtwo
 AMJ mplain --project plain
 AMJ mplainjson --project plain --json
+AFJ mixed build --project mixed --json
+AFJ mixedpin build --project mixed --profile pin --json
+AMJ mmixed --project mixed --json
 wait
 
 ok() { echo "ok $1"; }            # the named cases below print `ok NAME`
@@ -249,6 +259,16 @@ jq -e '.runtimes == {primary: "claude-code", extra: ["fakecx", "fakeins"]} and .
   and .profiles.build.runtime == "claude-code" and .profiles.build.model == "sonnet" and .profiles.gone.runtime == "nosuch" and (.profiles.gone.refused | test("not enabled"))
   and ([.warnings[] | select(.kind == "profile" and .name == "cx-pin")] | length == 1) and (.members | length == 1) and ([.profiles[] | .runtime] | all(type == "string"))' <<<"$out" >/dev/null \
   && ok models-json-runtime || no "models json: $out"
+out=$(res mmixed)
+{ [ "$(rc_of mmixed)" = 0 ] && [ "$(rc_of mixed)" = 0 ] && jq -e --slurpfile dispatch "$T/jobs/mixed.out" '
+    def selection: {runtime,base,class,tier,model,model_id,effort};
+    .profiles.build as $b | $b.via_roles and $b.refused == null and ($b.flags | any(contains("has no alias")))
+    and ($b | selection) == ($dispatch[0] | selection) and $dispatch[0].member == "worker"
+    and ($b | selection) == {runtime:"claude-code",base:"worker",class:"write",tier:null,model:null,model_id:"fake-cloud-m",effort:"low"}' <<<"$out" >/dev/null; } \
+  && ok models-foreign-role-fallback || no "foreign role: $(res mixed) | $(jq .profiles.build <<<"$out")"
+{ [ "$(rc_of mixedpin)" = 1 ] && [ "$(refusal_code "$(res mixedpin)")" = runtime-profile-model ] \
+  && jq -e '.profiles.pin.refused | contains("model fake-cloud-m is not in the catalog of claude-code")' <<<"$out" >/dev/null; } \
+  && ok models-foreign-profile-refused || no "foreign profile: $(res mixedpin) | $(jq .profiles.pin <<<"$out")"
 out=$(res mcmdtwo)
 { grep -q "^runtimes: fakeown (the project's own), fakecx\$" <<<"$out" && grep -E '^ *build ' <<<"$out" | grep -q 'fakeown *gpt-6.1-terra/high' && ! grep -q '^members' <<<"$out"; } \
   && ok models-command-own-with-extras || no "models, command own: $out"
