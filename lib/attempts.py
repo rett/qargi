@@ -1247,15 +1247,20 @@ class Store:
             same = all(old[0] == now_.st_dev for old, now_ in zip(olds, (st, pst)))
             found = fd is not None and all(old[1] == now_.st_ino for old, now_ in zip(olds, (st, pst)))
             late = found and live[2] is not None and live[2] > born_by
-            if same and (not found or (was == live if was else not before or (live[1] is None and not late))):
+            # with every number the same, a part of fs that one side has not (another kernel or C library, an ioctl a sandbox denies) is no difference;
+            # with a changed device number every part must be there and equal
+            differs = [w != v and None not in (w, v) for w, v in zip(was or (), live)]
+            if same and (not found or (not any(differs) if was else not before or (live[1] is None and not late))):
                 return
-            if was and was[:2] != live[:2]:
+            if any(differs[:2]):
                 why = 'it is on another file system, subvolume or snapshot than the recorded one'
             elif not found:
                 why = 'what is there now is another directory or none (its inode number or that of its parent differs)'
-            elif was and was[2] != live[2]:
+            elif any(differs):
                 why = 'it was created at another time than the recorded one, whose inode number it has'
-            elif not same and live[1] is None:
+            elif was and was != live:
+                why = 'its device number changed, and a part of its identity is known only to the record or only to this host'
+            elif not same and (live[1] is None or was and live[0] is None):
                 why = 'its device number changed, and this file system has no identity that is stable across mounts'
             elif not was and not same and not before:
                 why = 'its device number changed, and ' + ('by its time the record is not older than the start of this host' if boot

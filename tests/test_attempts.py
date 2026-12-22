@@ -2238,6 +2238,45 @@ if sys.argv[3] == 'member':
                         self.reboot(self.work, legacy=False, shift=shift)
                         self.refused_clean(expect)
 
+    def test_a_part_of_the_identity_that_one_side_has_not_counts_only_with_a_changed_device_number(self):
+        """A kernel or C library that reads more or less of it than the one that made the record: no difference while device and inode numbers are the
+        same, a refusal when the device number changed. A part both sides have decides in either case."""
+        real = A.fs_identity
+        with self.locked():
+            self.remounted_run(legacy=False)
+            good = self.work.read_text()
+            for gone in ((0,), (1,), (2,), (0, 1, 2)):
+                for side in ("record", "host", "both"):
+                    for shift in (-1000, 0):                            # the same number again, and a changed one
+                        with self.subTest(gone=gone, side=side, changed=not shift):
+                            self.work.write_text(good)
+                            if side != "host":
+                                self.edit(self.work, lambda d: d["run"].update(fs=[None if n in gone else v for n, v in enumerate(d["run"]["fs"])]))
+                            self.reboot(self.work, legacy=False, shift=shift)
+
+                            def host(fd):
+                                return [None if side != "record" and n in gone else v for n, v in enumerate(real(fd))]
+                            with mock.patch.object(A, "fs_identity", host):
+                                if shift:
+                                    self.store.clean_check(discard=True)
+                                else:
+                                    self.refused_clean("known only to the record or only to this host" if side != "both" else
+                                                       "its creation time is not known" if gone == (2,) else "no identity that is stable across mounts")
+            # one part unknown, another one different: refused with the reason of the one that differs
+            for gone, index, value, expect in ((1, 0, "0" * 15 + "1", "another file system"), (0, 1, "6" * 32, "another file system"),
+                                               (1, 2, 12345, "created at another time"), (2, 1, "6" * 32, "another file system")):
+                with self.subTest(gone=gone, differs=index):
+                    self.work.write_text(good)
+                    self.edit(self.work, lambda d: (d["run"]["fs"].__setitem__(gone, None), d["run"]["fs"].__setitem__(index, value)))
+                    self.reboot(self.work, legacy=False, shift=-1000)
+                    self.refused_clean(expect)
+            self.work.write_text(good)
+            self.edit(self.work, lambda d: d["run"]["inode"].__setitem__(1, 1))    # the same device number, another inode number
+            self.edit(self.work, lambda d: d["run"].update(fs=[None, None, None]))
+            self.reboot(self.work, legacy=False, shift=-1000)
+            with self.assertRaisesRegex(A.Refuse, "ownership mismatch"):
+                self.store.clean_begin(discard=True)
+
     def test_a_file_system_without_a_stable_identity_keeps_the_strict_device_check(self):
         with self.locked():
             self.remounted_run(legacy=False)
@@ -2464,6 +2503,8 @@ if sys.argv[3] == 'member':
                 with self.assertRaisesRegex(R.Stop, "another file system, subvolume or snapshot"):
                     R.launch_tmp(self.store, str(self.run))
             self.edit(self.work, lambda d: d["tmp"]["fs"].__setitem__(1, "5" * 32))
+            self.edit(self.work, lambda d: d["tmp"]["fs"].__setitem__(0, None))   # a part the record has not, with the numbers of this mount
+            self.assertEqual(R.launch_tmp(self.store, str(self.run)), str(self.run / "tmp"))
             (self.run / "tmp" / A.TMP_TOKEN).write_text("0" * 32 + "\n")
             with self.assertRaisesRegex(R.Stop, "token differs"):
                 R.launch_tmp(self.store, str(self.run))
