@@ -90,6 +90,10 @@ longer in runs-kept as kept_files records it is kept again, by the decision of t
 kept null): everything is kept again, by the decision of the command that resumes it.
 Errors exit 1 with qargi: diagnostics; successful JSON goes to stdout.
 
+Directory identities: work.json, ID.clean.json and save-stage.json name a directory by device and inode, and by fs (fs_identity). btrfs gives a new
+device number at each mount, so clean_pending, clean_check, recover_stage and a launch first pass what they read through _remounted, which brings a
+proven directory to the numbers of this mount in memory; every later comparison stays strict. An older reader refuses the key fs.
+
 Outcome receipt: clean_begin, after every check and before it commits the
 cleanup intent, writes <state>/attempts/.receipts/ID.PREPARED.json (mode 600
 in a mode 700 directory), which no clean removes. PREPARED is prepared.identity
@@ -148,7 +152,9 @@ stderr what it did. Legacy runs have no lifecycle state: their clean keeps
 its documented behaviour and gets no receipt. No command reads receipts yet
 and nothing removes them.
 """
+import calendar
 import contextlib
+import ctypes
 import fcntl
 import hashlib
 import json
@@ -158,8 +164,10 @@ import secrets
 import shutil
 import stat
 import string
+import struct
 import subprocess
 import sys
+import time
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -282,6 +290,50 @@ def canonical(path, *, follow=True):
 def private(st, mode):
     need(st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == mode,
          "lifecycle state must be lead-owned with private permissions")
+
+
+def subvolume(fd):
+    """(uuid, creation time in ns) of the btrfs subvolume the open directory fd is in, or None: another file system, or a kernel that does not say.
+    BTRFS_IOC_GET_SUBVOL_INFO needs no privilege. A snapshot is another subvolume, with a uuid and a creation time of its own."""
+    try:
+        info = fcntl.ioctl(fd, 0x81F8943C, bytes(504))
+    except OSError:
+        return None
+    seconds, ns = struct.unpack_from("=QI", info, 392)
+    return info[296:312].hex(), seconds * 10**9 + ns
+
+
+def fs_identity(fd):
+    """[file system, subvolume, birth] of the open directory fd: what a record holds beside device and inode, since btrfs gives a new device number at
+    each mount. File system: f_fsid of statvfs in hex, None for 0 (the file system has none). Subvolume: the uuid of the btrfs subvolume, None elsewhere;
+    only with one is the identity stable across mounts AND apart from every snapshot (ext4 repeats f_fsid in a volume snapshot, xfs derives it from
+    the device number, tmpfs makes a new one at each mount, overlay may pass on that of a layer), so only with one can a changed device number be
+    accepted. Birth: the creation time of the directory in ns, which no call sets, None when the file system does not say; it tells a directory from a
+    later one that was given its inode number."""
+    fsid, sub, born = os.statvfs(fd).f_fsid, subvolume(fd), None
+    with contextlib.suppress(AttributeError):            # statx: a C library without it says nothing
+        buf = ctypes.create_string_buffer(256)
+        if ctypes.CDLL(None).statx(fd, b"", 0x1000, 0x800, buf) == 0 and struct.unpack_from("=I", buf)[0] & 0x800:   # AT_EMPTY_PATH, STATX_BTIME
+            seconds, ns = struct.unpack_from("=qI", buf, 80)
+            born = seconds * 10**9 + ns
+    return ["%016x" % fsid if fsid else None, sub and sub[0], born]
+
+
+def fs_record(value):
+    """Refuse a recorded fs_identity that is malformed; None (a record from before it, or nothing that could be read) is allowed."""
+    need(value is None or (type(value) is list and len(value) == 3
+         and all(v is None or (type(v) is str and re.fullmatch(p, v)) for v, p in zip(value, (r"[0-9a-f]{16}", r"[0-9a-f]{32}")))
+         and (value[2] is None or type(value[2]) is int)), "invalid file system identity")
+    return value
+
+
+def boot_time():
+    """When this host started, in seconds; 0 when it cannot be read, so that no record counts as older than the boot."""
+    try:
+        with open("/proc/stat", "rb") as stream:
+            return next((int(line.split()[1]) for line in stream if line.startswith(b"btime ")), 0)
+    except (OSError, ValueError, IndexError):
+        return 0
 
 
 def sync_dir(fd, effect):
@@ -460,6 +512,7 @@ class Store:
         self.lock_path = self.area + "/.locks/" + self.id + ".lock"
         self.clean_name = self.id + ".clean.json"
         self.receipts = self.area + "/.receipts"
+        self._unfound = []   # RUN and TMP that this cleanup counts as removed only because a reboot later they are not found (_clean_commit says so)
 
     def open_lock(self):
         """Create only private directories and a permanent, nontruncated lock."""
@@ -712,7 +765,9 @@ class Store:
         qargi-run.XXXXXX directory in parent (/dev/shm or QARGI_RUN_TMP, resolved), or RUN/tmp when parent is None; mode 700, made
         and opened through the descriptor of its parent without following a link, its identity read from those two descriptors, and
         the generation token written into the directory just opened. init compares the directory it finds with this evidence, so a
-        directory put in TMP's place between the two is refused rather than adopted. On a failure nothing made here is left."""
+        directory put in TMP's place between the two is refused rather than adopted. On a failure nothing made here is left.
+        prepare hands the evidence on through jq, which may hold a number as a double (jq before 1.7, or built without decNumber) and then
+        rounds an integer above 2^53: a creation time in ns does not survive that, so fs is not in the evidence and init reads it itself."""
         excluded, historical = check_allocation(os.path.dirname(self.run), parent)
         need(not any(paths_doc.below(p, self.run) for p in historical),
              "new RUN contains a historical scratch parent")
@@ -775,7 +830,8 @@ class Store:
 
     def _tmp_unchanged(self, tmp):
         """Refuse (TmpReplaced) when the directory at TMP's path is not the one make_tmp made: the same device and inode in the same
-        parent, lead-owned with mode 700, holding the token it wrote."""
+        parent, lead-owned with mode 700, holding the token it wrote. Returns the fs_identity of that directory, read from the descriptor
+        these checks were made on."""
         path = tmp['path']
         try:
             fd, now_ = self.open_work(path)
@@ -793,6 +849,7 @@ class Store:
                     path, 'missing' if isinstance(e, FileNotFoundError) else str(e)[:120])) from e
             if not secrets.compare_digest(got.encode(), tmp['generation'].encode()):
                 raise TmpReplaced('TMP %s holds another generation token than the one prepare wrote' % path)
+            return fs_identity(fd)
         finally:
             os.close(fd)
 
@@ -861,11 +918,12 @@ class Store:
                     record['prepared']['checkout_skills'] = list(checkout_skills)
                 self._commit(record)
                 work = dict(run=self._work_identity(self.run), tmp=None)
+                work['run']['fs'] = self._dir_fs(self.run)
                 if tmp is not None:
                     # the evidence make_tmp read when it made TMP: the directory there now must be that one, never adopted as found
                     self._tmp_evidence(tmp)
-                    self._tmp_unchanged(tmp)
-                    work['tmp'] = {k: tmp[k] for k in ('path', 'inode', 'parent', 'generation')}
+                    fs = self._tmp_unchanged(tmp)
+                    work['tmp'] = dict({k: tmp[k] for k in ('path', 'inode', 'parent', 'generation')}, fs=fs)
                 fd = directory(self.path)
                 try:
                     atomic(fd, 'work.json', encode(work))
@@ -1073,10 +1131,11 @@ class Store:
                 need(not os.path.lexists(self.path + "/save.stage"),
                      "unowned save staging; preserve it for investigation")
                 return
-            shape(stage, "identity device inode")
+            shape(stage, "identity device inode" + (" fs" if type(stage) is dict and "fs" in stage else ""))
             need(stage["identity"] == record["prepared"]["identity"]
                  and type(stage["device"]) is int and type(stage["inode"]) is int,
                  "invalid save staging ownership")
+            self._stage_remounted(fd, stage)
             try:
                 child = directory(self.path + "/save.stage")
             except FileNotFoundError:
@@ -1104,7 +1163,8 @@ class Store:
             os.mkdir("save.stage", 0o700, dir_fd=fd)
             st = os.stat("save.stage", dir_fd=fd, follow_symlinks=False)
             atomic(fd, "save-stage.json", encode(dict(identity=record["prepared"]["identity"],
-                                                      device=st.st_dev, inode=st.st_ino)))
+                                                      device=st.st_dev, inode=st.st_ino,
+                                                      fs=self._dir_fs(self.path + "/save.stage"))))
         finally:
             os.close(fd)
         return self.path + "/save.stage"
@@ -1171,9 +1231,177 @@ class Store:
         finally:
             os.close(fd)
 
+    @staticmethod
+    def _dir_fs(path):
+        fd = directory(path)
+        try:
+            return fs_identity(fd)
+        finally:
+            os.close(fd)
+
+    def _remounted(self, item, tomb, recorded, born_by, devices, proof, lost=None):
+        """Bring the identity ITEM (path, inode, perhaps parent, fs, phase) to the device numbers of this mount, in memory, when the directory at its
+        path (or at TOMB, where cleanup put it) is shown to be the recorded one though its file system was mounted again. Without a remount nothing
+        changes and the strict comparisons that follow decide as ever; they decide after a remount too, now with the numbers of this mount. Anything
+        less than all of the evidence is a refusal that says what differs. RECORDED (seconds) is when the record was made, BORN_BY (ns) the
+        latest creation time it allows, DEVICES the old and new numbers of the record so far, PROOF(fd, in_place) says what in the
+        directory disagrees with the lead's private state (only asked for a record without fs), LOST why that state proves nothing at all."""
+        parent, name = os.path.split(item['path'])
+        try:
+            pfd = directory(parent, private_leaf=False)
+        except (OSError, Refuse):
+            return
+        fd = None
+        try:
+            boot = boot_time()
+            before = recorded < boot
+            pst = os.fstat(pfd)
+            staged = tomb is not None and self._work_entry(pfd, tomb) is not None
+            if not staged and (item.get('phase', 'source') != 'source' or self._work_entry(pfd, name) is None):
+                if before and 'phase' in item and pst.st_ino == item['parent'][1]:
+                    item['phase'] = 'removed'            # a cleanup the reboot cut off, and neither name is there (TMP on a tmpfs): nothing is left to delete
+                    self._unfound.append(item['path'])
+                return
+            with contextlib.suppress(OSError):           # a link or a file: never the recorded directory
+                fd = os.open(tomb if staged else name, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW, dir_fd=pfd)
+            st = os.fstat(pfd if fd is None else fd)
+            was, live, olds = item.get('fs'), fs_identity(pfd if fd is None else fd), [item[k] for k in ('inode', 'parent') if k in item]
+            same = all(old[0] == now_.st_dev for old, now_ in zip(olds, (st, pst)))
+            found = fd is not None and all(old[1] == now_.st_ino for old, now_ in zip(olds, (st, pst)))
+            late = found and live[2] is not None and live[2] > born_by
+            # with every number the same, a part of fs that one side has not (another kernel or C library, an ioctl a sandbox denies) is no difference;
+            # with a changed device number every part must be there and equal
+            differs = [w != v and None not in (w, v) for w, v in zip(was or (), live)]
+            if same and (not found or (not any(differs) if was else not before or (live[1] is None and not late))):
+                return
+            if any(differs[:2]):
+                why = 'it is on another file system, subvolume or snapshot than the recorded one'
+            elif not found:
+                why = 'what is there now is another directory or none (its inode number or that of its parent differs)'
+            elif any(differs):
+                why = 'it was created at another time than the recorded one, whose inode number it has'
+            elif was and was != live:
+                why = 'its device number changed, and a part of its identity is known only to the record or only to this host'
+            elif not same and (live[1] is None or was and live[0] is None):
+                why = 'its device number changed, and this file system has no identity that is stable across mounts'
+            elif not was and not same and not before:
+                why = 'its device number changed, and ' + ('by its time the record is not older than the start of this host' if boot
+                                                           else 'the time this host started cannot be read')
+            elif not was and lost:
+                why = lost
+            elif live[2] is None or (not was and late):
+                why = 'it was not created before the record was made, or its creation time is not known'
+            elif st.st_dev != pst.st_dev or any(devices.setdefault(old[0], st.st_dev) != st.st_dev for old in olds) \
+                    or len(set(devices.values())) != len(devices):
+                why = 'the device numbers of the recorded directories did not all change in the same way'
+            elif not was and subvolume(fd)[1] >= live[2]:
+                why = 'the subvolume mounted there is newer than the directory: a snapshot or a restored copy'
+            else:
+                why = None if was else proof(fd, not staged)
+            need(why is None, 'work cleanup ownership mismatch: %s is not shown to be the recorded directory: %s. '
+                 'It is left as it is: look at it, save what you need, and %s' % (parent + '/' + (tomb if staged else name), why,
+                 'when it is yours to remove, move or remove it by hand and run the command again' if 'parent' in item
+                 else 'preserve it and the lifecycle state for manual recovery'))
+            for old in olds:
+                old[0] = st.st_dev
+            item['fs'] = live
+        finally:
+            if fd is not None:
+                os.close(fd)
+            os.close(pfd)
+
+    @staticmethod
+    def _prepared_at(prepared):
+        return calendar.timegm(time.strptime(prepared['at'], '%Y-%m-%dT%H:%M:%SZ'))
+
+    def work_remounted(self, work, prepared, recorded=None, devices=None):
+        """_remounted for RUN and TMP of work.json or of a cleanup record (which passes when it was made). PREPARED is the prepared part of the
+        run's private state, or what _row_remounted puts in its place when there is none: then lost says why."""
+        made = self._prepared_at(prepared)
+        recorded, devices = made if recorded is None else recorded, {} if devices is None else devices
+
+        def run_proof(fd, in_place):
+            """RUN holds what prepare wrote there, as the private state has it (a tombstone is named by the private identity). clone, out and tmp
+            are a member's to write and are not asked."""
+            if not in_place:
+                return None
+            applied = applied_record(self)
+            own = b'local refs/heads/%s ' % ((applied or {}).get('branch') or ' ').encode()   # review apply adds its branch to refs.before
+
+            def lines(data):
+                return {line for line in data.splitlines() if not line.startswith(own)}
+            state = directory(self.path if os.path.lexists(self.path) else self.path + '.clean')
+            try:
+                if lines(read_at(fd, 'refs.before', MAX_REFS)) == lines(read_at(state, prepared['refs'], MAX_REFS, 0o600)) \
+                        and read_at(fd, 'started', 32) == b'%d\n' % prepared['epoch']:
+                    return None
+            except (OSError, Refuse):
+                pass
+            finally:
+                os.close(state)
+            return 'its refs.before or started is not what the private state holds'
+
+        def tmp_proof(fd, in_place):
+            try:
+                if not in_place or 'generation' not in work['tmp'] or self.tmp_generation(fd) == work['tmp']['generation']:
+                    return None
+            except (OSError, Refuse):
+                pass
+            return 'its generation token is not the recorded one'
+
+        for key, proof in (('run', run_proof), ('tmp', tmp_proof)):
+            item = work[key]
+            if item is not None and item.get('phase') != 'removed':
+                self._remounted(item, os.path.basename(self._work_tomb(item, prepared['identity'])), recorded,
+                                (made + 1) * 10**9, devices, proof, prepared.get('lost'))
+
+    def _stage_remounted(self, fd, stage):
+        """_remounted for the staging of a save, whose record is in the state directory fd and names the prepared identity."""
+        fs_record(stage.get('fs'))
+        made = os.stat('save-stage.json', dir_fd=fd, follow_symlinks=False).st_mtime
+        item = dict(path=self.path + '/save.stage', inode=[stage['device'], stage['inode']], fs=stage.get('fs'))
+        self._remounted(item, None, made, (int(made) + 1) * 10**9, {}, lambda *_: None)
+        stage['device'] = item['inode'][0]
+
+    def _row_remounted(self, row, recorded):
+        """_remounted for every directory a cleanup record names: RUN and TMP, the lifecycle state and the saved copy."""
+        devices = {}
+        try:
+            fd = directory(self.path if os.path.lexists(self.path) else self.path + '.clean')
+            try:
+                state = decode(read_at(fd, 'state.json', MAX_RECORD, 0o600))
+                need(type(state) is dict and state.get('run') == self.run and type(state.get('prepared')) is dict
+                     and state['prepared'].get('identity') == row['identity'], 'it is of another run')
+                need('epoch' in state['prepared'], 'it does not say when the run was prepared')
+                stamp(state['prepared'].get('at'))
+                prepared = state['prepared']
+            finally:
+                os.close(fd)
+        except (OSError, Refuse) as e:                   # without the state, no record from before fs passes after a reboot
+            prepared = dict(identity=row['identity'], at='1970-01-01T00:00:00Z', lost="the state.json of the run's private state " + (
+                'is missing' if isinstance(e, FileNotFoundError) else 'proves nothing: ' + str(e)[:200]))
+        self.work_remounted(row['work'], prepared, recorded, devices)
+
+        def saved_proof(fd, in_place):
+            try:
+                if not in_place or read_at(fd, 'attempt', 96, 0o600).startswith(row['identity'].encode() + b' '):
+                    return None
+            except (OSError, Refuse):
+                pass
+            return 'its attempt marker is not of this run'
+
+        proofs = dict(saved=saved_proof, state=lambda *_: prepared.get('lost'))
+        for (parent, src, dst, expected), key in zip(self._clean_paths(row), ('saved', 'state')):
+            if expected is not None:
+                item = dict(path=parent + '/' + src, inode=expected, fs=(row.get('fs') or {}).get(key))
+                self._remounted(item, dst, recorded, (int(recorded) + 1) * 10**9, devices, proofs[key])
+                if item['fs'] is not None:
+                    row['fs'] = dict(row.get('fs') or dict(state=None, saved=None), **{key: item['fs']})
+
     def clean_pending(self):
         self.require_lock()
         self.authority()
+        self._unfound = []
         fd = directory(self.area)
         try:
             try:
@@ -1181,7 +1409,7 @@ class Store:
             except FileNotFoundError:
                 return None
             shape(row, "run identity state saved phase work" + (" discard kept" if type(row) is dict and "discard" in row else "")
-                  + (" kept_files" if type(row) is dict and "kept_files" in row else ""))
+                  + (" kept_files" if type(row) is dict and "kept_files" in row else "") + (" fs" if type(row) is dict and "fs" in row else ""))
             if "discard" in row:
                 need(row["discard"] is None or type(row["discard"]) is bool, "invalid cleanup discard decision")
                 kept_map(row["kept"])
@@ -1196,6 +1424,11 @@ class Store:
                      (type(value) is list and len(value) == 2 and all(type(n) is int and n >= 0 for n in value)),
                      "invalid cleanup ownership")
             self._validate_work(row['work'], cleaning=True)
+            if "fs" in row:
+                shape(row["fs"], "state saved")
+                for value in row["fs"].values():
+                    fs_record(value)
+            self._row_remounted(row, os.stat(self.clean_name, dir_fd=fd, follow_symlinks=False).st_mtime)
             return row
         finally:
             os.close(fd)
@@ -1206,6 +1439,11 @@ class Store:
             atomic(fd, self.clean_name, encode(row))
         finally:
             os.close(fd)
+        unfound, self._unfound = self._unfound, []
+        for path in unfound:
+            with contextlib.suppress(OSError):           # the phase is committed, even if stderr is broken
+                print('qargi: lifecycle: note: %s was not found after this host started again (a tmpfs is empty then): the cleanup counts it as '
+                      'removed and deletes nothing for it; if it was moved or renamed, it is still there' % path, file=sys.stderr)
 
     def clean_check(self, discard=False):
         """Read-only authorization before shell inspection can write into RUN."""
@@ -1235,12 +1473,17 @@ class Store:
         need((work['tmp'] is None and not registered) or
              (work['tmp'] is not None and isinstance(registered, str) and registered.rstrip('/') == work['tmp']['path']),
              'TMP registry and prepared ownership disagree; nothing was removed')
+        self.work_remounted(work, record['prepared'])
         for item in work.values():
             if item is not None:
                 self._check_work(item)
                 tomb = self._work_tomb(item, record['prepared']['identity'])
                 need(not os.path.lexists(tomb), 'unowned work cleanup tombstone')
                 item['phase'] = 'source' if os.path.lexists(item['path']) else 'removed'
+                if item['phase'] == 'removed' and self._prepared_at(record['prepared']) < boot_time():
+                    self._unfound.append(item['path'])
+                if item['phase'] == 'source' and not item.get('fs'):
+                    item['fs'] = self._dir_fs(item['path'])
         return record, work
 
     def legacy_check(self):
@@ -1378,8 +1621,13 @@ class Store:
                 st = os.stat("save.stage", dir_fd=fd, follow_symlinks=False)
             except FileNotFoundError:
                 return
-            if (type(stage) is dict and set(stage) == {"identity", "device", "inode"}
-                    and stage["identity"] == self.show()["prepared"]["identity"]
+            if type(stage) is not dict or set(stage) - {"fs"} != {"identity", "device", "inode"}:
+                return
+            try:
+                self._stage_remounted(fd, stage)
+            except Refuse:
+                return
+            if (stage["identity"] == self.show()["prepared"]["identity"]
                     and stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == (stage["device"], stage["inode"])):
                 add("staged", self.path + "/save.stage/out")
         finally:
@@ -1417,7 +1665,8 @@ class Store:
              "unowned cleanup tombstone; preserve it for investigation")
         row = dict(run=self.run, identity=record["prepared"]["identity"],
                    state=self._dir_identity(self.path), saved=saved_id, phase="intent", work=work,
-                   discard=bool(discard), kept=kept, kept_files=files)
+                   discard=bool(discard), kept=kept, kept_files=files,
+                   fs=dict(state=self._dir_fs(self.path), saved=self._dir_fs(saved) if saved_id else None))
         if len(encode(row)) > 24576:
             row["kept_files"] = None   # too long to be read back: a resumed clean keeps again, which is safe
         if len(encode(row)) > 24576:
@@ -1661,10 +1910,11 @@ class Store:
             if key == 'tmp' and item is None:
                 continue
             # the generation token of TMP is in the record of a run prepared since it exists; cleanup needs none, so a record without one is cleaned as well
-            shape(item, ('path inode parent phase' if cleaning else 'path inode parent')
+            shape(item, ('path inode parent phase' if cleaning else 'path inode parent') + (' fs' if type(item) is dict and 'fs' in item else '')
                   + (' generation' if key == 'tmp' and type(item) is dict and 'generation' in item else ''))
             need(key != 'tmp' or 'generation' not in item
                  or (type(item['generation']) is str and re.fullmatch(r'[0-9a-f]{32}', item['generation'])), 'invalid TMP generation')
+            fs_record(item.get('fs'))
             # A cleanup record names the original object, not today's path target.
             canonical(item['path'], follow=not cleaning)
             need(item['path'] == self.run if key == 'run' else
