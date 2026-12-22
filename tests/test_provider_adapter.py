@@ -30,9 +30,10 @@ def run(adapter, verb, req, env=None, raw=None):
     return r.returncode, json.loads(lines[0])
 
 
-def sed_render(name, abilities, model, effort, cls):
-    """What lib/agent.sh rendered with sed before the adapter did: the golden text."""
-    ga = " --class read-only" if cls == "read-only" else ""
+def sed_render(name, abilities, model, effort, cls, project=None):
+    """What lib/agent.sh rendered with sed before the adapter did: the golden text. With a project, the hook command names the project and
+    the roles of the member before its class, as guard_command of lib/agent.sh writes it."""
+    ga = (" --project %s --roles %s" % (project, ",".join(abilities)) if project else "") + (" --class read-only" if cls == "read-only" else "")
     el = "/^{{EFFORT_LINE}}$/d" if not effort else "s/^{{EFFORT_LINE}}$/effort: %s/" % effort
     ab = ",".join(abilities).replace(",", ", ")
     out = subprocess.run(["sed", "-e", el, "-e", "s/{{GUARD_ARGS}}/%s/g" % ga, "-e", "s/{{NAME}}/%s/g" % name, "-e", "s/{{ABILITIES}}/%s/g" % ab,
@@ -113,14 +114,14 @@ class Resolve(Tree):
                 self.assertEqual(len(out["notes"]), 1)
                 self.assertIn("no effort control", out["notes"][0])
                 self.assertIn("max", out["notes"][0])
-                self.assertEqual(out["model"], "claude-opus-5-5")
+                self.assertEqual(out["model"], CATALOG["tiers"]["deep"]["model"])
 
     def test_inline_models_in_a_definition_are_read_too(self):
         def inline(d):
             d["models"] = {"pattern": CATALOG["pattern"], "tiers": CATALOG["tiers"], "effort": dict(CATALOG["effort"], max=None)}
         self.definition("claude-code", inline)
         rc, out = run(self.code, "resolve", {"surface": "local", "tier": "deep", "effort": "max"})
-        self.assertEqual((rc, out["effort_native"], out["model"]), (0, None, "claude-opus-5-5"))
+        self.assertEqual((rc, out["effort_native"], out["model"]), (0, None, CATALOG["tiers"]["deep"]["model"]))
         self.assertEqual(run(self.platform, "resolve", {"surface": "cloud", "tier": "deep", "effort": "max"})[1]["effort_native"], "max")
 
     def test_no_effort_asked_is_null_without_a_note(self):
@@ -224,20 +225,63 @@ class Protocol(Tree):
 
 
 class Dispatch(Tree):
+    def test_copied_barrier_uses_its_own_sandbox_exception(self):
+        self.runtime("copied", lambda d: None)
+        conf, state, cwd = (os.path.join(self.tmp, n) for n in ("conf", "state", "work"))
+        os.makedirs(os.path.join(conf, "projects"))
+        os.mkdir(state)
+        os.mkdir(cwd)
+        env = dict(os.environ, QARGI_CONF=conf, QARGI_STATE=state)
+        for marker in ("ability", "refs.before"):
+            with open(os.path.join(cwd, marker), "w") as f:
+                f.write("build\n")
+
+        def register(runtime):
+            with open(os.path.join(state, "local-runs.jsonl"), "w") as f:
+                json.dump({"run": cwd, "class": "write", "project": "alpha", "in_session_runtime": runtime}, f)
+
+        accepted = {"by": "owner", "at": "2026-01-01T00:00:00Z", "reason": "fixture"}
+        with open(os.path.join(conf, "projects", "alpha.json"), "w") as f:
+            json.dump({"models": {"accept_no_sandbox": {"local": {"claude-code": accepted}}}}, f)
+        req = {"surface": "local", "class": "write", "tool_call": {"tool": "Bash", "command": "true", "cwd": cwd}}
+        register("claude-code")
+        self.assertEqual(run(self.code, "barrier-check", req, env), (0, {"decision": "allow", "reason": ""}))
+        copied = os.path.join(self.tool, "lib", "providers", "copied", "adapter")
+        rc, out = run(copied, "barrier-check", req, env)
+        self.assertEqual((rc, out["decision"]), (0, "deny"))
+        self.assertIn("[member-box-run]", out["reason"])
+
+        register("copied")
+        rc, out = run(copied, "barrier-check", req, env)
+        self.assertEqual((rc, out["decision"]), (0, "deny"))
+        self.assertIn("[member-box-envelope]", out["reason"])
+
     def test_the_definition_is_what_sed_rendered_for_a_worker(self):
-        req = {"member": "forge", "abilities": ["build", "write", "test"], "class": "write", "model": "claude-sonnet-5-5", "effort": "high"}
+        req = {"member": "forge", "abilities": ["build", "write", "test"], "class": "write", "model": "claude-sonnet-5-5", "effort": "high",
+               "project": "alpha"}
         rc, out = run(CODE, "dispatch-local", req)
         self.assertEqual(rc, 0)
-        self.assertEqual(out["definition"]["text"], sed_render("forge", ["build", "write", "test"], "claude-sonnet-5-5", "high", "write"))
+        self.assertEqual(out["definition"]["text"], sed_render("forge", ["build", "write", "test"], "claude-sonnet-5-5", "high", "write", "alpha"))
+        self.assertIn('command: "qargi __guard --project alpha --roles build,write,test"', out["definition"]["text"])
         self.assertNotIn("--class", out["definition"]["text"])
         self.assertNotIn("{{", out["definition"]["text"])
 
     def test_the_definition_is_what_sed_rendered_for_a_reviewer(self):
-        req = {"member": "judge", "abilities": ["review"], "class": "read-only", "model": "haiku", "effort": "low"}
+        req = {"member": "judge", "abilities": ["review"], "class": "read-only", "model": "haiku", "effort": "low", "project": "alpha"}
         rc, out = run(CODE, "dispatch-local", req)
         self.assertEqual(rc, 0)
-        self.assertEqual(out["definition"]["text"], sed_render("judge", ["review"], "haiku", "low", "read-only"))
-        self.assertIn('command: "qargi __guard --class read-only"', out["definition"]["text"])
+        self.assertEqual(out["definition"]["text"], sed_render("judge", ["review"], "haiku", "low", "read-only", "alpha"))
+        self.assertIn('command: "qargi __guard --project alpha --roles review --class read-only"', out["definition"]["text"])
+
+    def test_without_a_project_the_hook_names_only_the_class(self):
+        """The hook of an older member file, as guard_command of lib/agent.sh writes it with no project: the guard refuses its calls in a run."""
+        for cls, hook in (("write", 'command: "qargi __guard"'), ("read-only", 'command: "qargi __guard --class read-only"')):
+            with self.subTest(cls):
+                rc, out = run(CODE, "dispatch-local", {"member": "judge", "abilities": ["review"], "class": cls, "model": "haiku", "effort": "low"})
+                self.assertEqual(rc, 0)
+                self.assertEqual(out["definition"]["text"], sed_render("judge", ["review"], "haiku", "low", cls))
+                self.assertIn(hook + "\n", out["definition"]["text"])
+                self.assertNotIn("--project", out["definition"]["text"])
 
     def test_no_effort_drops_the_effort_line_as_sed_did(self):
         for effort in (None, ""):
@@ -256,7 +300,8 @@ class Dispatch(Tree):
 
     def test_spawn_names_the_agent_type_the_model_alias_and_the_native_effort(self):
         base = {"member": "forge", "abilities": ["build"], "class": "write", "effort": "xhigh"}
-        for model, alias in (("sonnet", "sonnet"), ("claude-opus-5-5", "opus"), ("claude-odd-9", None)):
+        for model, alias in (("sonnet", "sonnet"), ("claude-opus-5-6", "opus"), ("claude-sonnet-5-6", "sonnet"),
+                             ("claude-opus-5-5", None), ("claude-sonnet-5-5", None), ("claude-odd-9", None)):
             rc, out = run(CODE, "dispatch-local", dict(base, model=model))
             self.assertEqual((rc, out["spawn"]), (0, {"agent_type": "forge", "model_alias": alias, "effort": "xhigh"}), model)
         self.assertIsNone(run(CODE, "dispatch-local", dict(base, model="sonnet", effort=None))[1]["spawn"]["effort"])
@@ -264,7 +309,9 @@ class Dispatch(Tree):
     def test_a_bad_request_is_exit_1(self):
         ok = {"member": "forge", "abilities": ["build"], "class": "write", "model": "sonnet", "effort": "high"}
         for label, patch in (("name", {"member": "Forge"}), ("no name", {"member": None}), ("abilities", {"abilities": []}), ("ability", {"abilities": ["a b"]}),
-                             ("class", {"class": "root"}), ("model", {"model": "a/b"}), ("effort", {"effort": "turbo"}), ("project_dir", {"project_dir": 3})):
+                             ("class", {"class": "root"}), ("model", {"model": "a/b"}), ("effort", {"effort": "turbo"}), ("project_dir", {"project_dir": 3}),
+                             ("project", {"project": "Alpha"}), ("project dash", {"project": "my-proj"}), ("project type", {"project": 3}), ("project newline", {"project": "alpha\n"}), ("ability newline", {"abilities": ["build\n"]}),
+                             ("empty project", {"project": ""}), ("long project", {"project": "p" * 25})):
             with self.subTest(label):
                 self.assertEqual(run(CODE, "dispatch-local", dict(ok, **patch))[0], 1)
 
@@ -290,7 +337,8 @@ class Barrier(unittest.TestCase):
         rc, out = self.check("read-only", "Edit", path=os.path.join(self.clone, "src", "a.go"))
         self.assertEqual((rc, out["decision"]), (0, "deny"))
         self.assertIn("review", out["reason"])
-        self.assertEqual(self.check("read-only", "Write", path=os.path.join(self.t, "elsewhere.txt"))[1]["decision"], "deny")
+        # A synthetic path outside every run. The test directory can itself be a member's writable TMP.
+        self.assertEqual(self.check("read-only", "Write", path="/nonexistent/elsewhere.txt")[1]["decision"], "deny")
 
     def test_a_read_only_member_may_not_redirect_into_the_clone_or_change_the_history(self):
         for command in ("echo x > src/a.go", "printf y >> %s/README" % self.clone, "sed -i s/a/b/ src/a.go", "git commit -am fix", "git checkout -- ."):
@@ -377,6 +425,22 @@ class AgentAdd(Tree):
             with open(conf) as f:
                 self.assertNotIn("forge", json.load(f).get("projects", {}).get("alpha", {}))
 
+    def test_copied_hook_matches_the_member_renderer(self):
+        self.runtime("copied", lambda d: None)
+        self.project(dict(BOTH, local="copied"))
+        adapter = os.path.join(self.tool, "lib", "providers", "copied", "adapter")
+        for member, role, cls in (("forge", "build", "write"), ("judge", "review", "read-only")):
+            with self.subTest(cls=cls):
+                rc, out = self.qargi("agent", "add", member, "--roles", role, "--project", "alpha")
+                self.assertEqual(rc, 0, out)
+                with open(os.path.join(self.repo, ".claude", "agents", member + ".md")) as f:
+                    command = re.search(r'command: "?(qargi __guard[^"\n]+)', f.read()).group(1)
+                self.assertIn("--provider copied", command)
+                req = {"member": member, "abilities": [role], "class": cls, "model": "sonnet", "effort": "high", "project": "alpha"}
+                rc, out = run(adapter, "dispatch-local", req, self.env)
+                self.assertEqual(rc, 0, out)
+                self.assertIn('command: "' + command + '"', out["definition"]["text"])
+
     def test_the_file_written_says_what_the_adapters_template_says(self):
         """The member file is made from the renderers.agent data of claude-code, no longer by the adapter's dispatch-local; the template
         (agents/member.md) stays for that verb. Both say the same: the same lines once the quotes the strict emitter leaves off are set aside."""
@@ -386,11 +450,11 @@ class AgentAdd(Tree):
         rc, out = self.qargi("agent", "add", "forge", "--roles", "build,test", "--project", "alpha")
         self.assertEqual(rc, 0, out)
         with open(os.path.join(self.repo, ".claude", "agents", "forge.md")) as f:
-            self.assertEqual(plain(f.read()), plain(sed_render("forge", ["build", "test"], "claude-sonnet-5-5", "high", "write")))
+            self.assertEqual(plain(f.read()), plain(sed_render("forge", ["build", "test"], "claude-sonnet-5-5", "high", "write", "alpha")))
         rc, out = self.qargi("agent", "add", "judge", "--roles", "review", "--project", "alpha")
         self.assertEqual(rc, 0, out)
         with open(os.path.join(self.repo, ".claude", "agents", "judge.md")) as f:
-            self.assertEqual(plain(f.read()), plain(sed_render("judge", ["review"], "claude-opus-5-5", "high", "read-only")))
+            self.assertEqual(plain(f.read()), plain(sed_render("judge", ["review"], "claude-opus-5-6", "high", "read-only", "alpha")))
 
     def test_refresh_without_a_recorded_model_uses_the_balanced_alias_of_the_provider(self):
         self.project()
@@ -482,17 +546,17 @@ class Derived(Tree):
         a["roles"]["build"]["model"] = "gpt"
         rc, out = self.validate(a)
         self.assertEqual(rc, 1)
-        self.assertIn("roles.build.model: a model id like claude-sonnet-5-5", out)
+        self.assertIn("roles.build.model: a model id like claude-sonnet-5-6", out)
         a["roles"]["build"]["model"] = "claude-sonnet-5-5"
         a["profiles"] = {"tiny": {"base": "worker", "model": "gpt"}}
-        self.assertIn("profiles.tiny.model: haiku, sonnet, opus, fable or a model id like claude-sonnet-5-5", self.validate(a)[1])
+        self.assertIn("profiles.tiny.model: haiku, sonnet, opus, fable or a model id like claude-sonnet-5-6", self.validate(a)[1])
         a["profiles"] = {"tiny": {"base": "worker", "model": "fable"}}
         self.assertEqual(self.validate(a)[0], 0)
         a["profiles"] = {"tiny": {"base": "worker", "tier": "ultra"}}
         self.assertIn("profiles.tiny.tier: one of fast, balanced, deep, frontier", self.validate(a)[1])
         a.pop("profiles")
         a["teams"] = {"duo": {"members": ["build", "write"]}}
-        self.assertIn("lead.model: a model id like claude-opus-5-5", self.validate(a)[1])
+        self.assertIn("lead.model: a model id like claude-opus-5-6", self.validate(a)[1])
 
     def test_validate_follows_the_model_pattern_and_aliases_of_the_projects_provider(self):
         self.other()
@@ -546,7 +610,7 @@ class Derived(Tree):
         a = detect("--provider-local", "claude-code", "--provider-cloud", "claude-platform")["answers"]
         self.assertEqual(a["models"], {"provider": BOTH})
         models = {r["model"] for r in a["roles"].values()}
-        self.assertEqual(models, {"claude-sonnet-5-5"})
+        self.assertEqual(models, {"claude-sonnet-5-6"})
         self.catalog(lambda c: c["tiers"]["balanced"].update(model="claude-sonnet-9-9"))
         self.assertEqual({r["model"] for r in detect("--provider-local", "claude-code", "--provider-cloud", "claude-platform")["answers"]["roles"].values()}, {"claude-sonnet-9-9"})
 
@@ -562,7 +626,7 @@ class Derived(Tree):
             self.assertEqual(rc, 0, out)
             with open(os.path.join(self.env["QARGI_STATE"], "provision", name, "agents", name, "agent.md")) as f:
                 return re.search(r"^  id: .*$", f.read(), re.M).group(0)
-        self.assertIn("claude-sonnet-5-5", agent_model("zed-build"))
+        self.assertIn("claude-sonnet-5-6", agent_model("zed-build"))
         self.catalog(lambda c: c["tiers"]["balanced"].update(model="claude-sonnet-9-9"))
         self.assertIn("claude-sonnet-9-9", agent_model("zed-build"))
 
@@ -630,6 +694,8 @@ class StartSession(Tree):
                 self.assertIsInstance(m, dict)
                 self.assertEqual(set(m), {"id", "effort"})
                 self.assertTrue(m["id"].startswith("claude-"))
+                if model.startswith("claude-"):
+                    self.assertEqual(m["id"], model)
 
     def test_an_alias_becomes_the_id_of_its_tier(self):
         for tier, row in CATALOG["tiers"].items():

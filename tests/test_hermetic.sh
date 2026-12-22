@@ -99,6 +99,48 @@ print(os.path.dirname(d) == os.path.join(hermetic.ROOT, "tmp"), os.environ["TZ"]
 [ "$out" = "True UTC C.UTF-8 0o22 /dev/null False False 1 dumb True" ] && ok "hermetic.py: the same environment, and tempfile works in the test's own directory" || no "hermetic.py environment: $out"
 [ -z "$(ls -A "$T/outer")" ] && ok "hermetic.py: nothing is left in the caller's TMPDIR" || no "hermetic.py left: $(ls -A "$T/outer")"
 
+# 6b. the native stops: the first program on PATH named after a runtime's client is a native program of HERMETIC/stop, right after HERMETIC/bin,
+# that says the real tool is not available and exits 127. A local run's ladder passes over a script first on PATH and follows a plain launcher
+# further down: with the stop in place it stops there and never reaches a host client (here a launcher of a copy of false, which exits 1).
+names=$(python3 -I -c 'import json, glob, sys
+n = {"ant", "claude", "codex", "gemini", "grok"}
+for p in glob.glob(sys.argv[1] + "/lib/providers/*.json"):
+    d = json.load(open(p)); a = (d.get("dispatch") or {}).get("argv") or [None]
+    n.update(w for w in (d.get("provider"), a[0]) if isinstance(w, str) and "/" not in w)
+print(" ".join(sorted(n)))' "$SRC")
+[ "$(ls "$HERMETIC/stop" | tr '\n' ' ')" = "$names " ] && ok "native stops: one for each client and each runtime and command word of lib/providers ($names)" \
+  || no "native stops: have $(ls "$HERMETIC/stop" | tr '\n' ' '), want $names"
+case ":$PATH:" in
+  ":$HERMETIC/bin:$HERMETIC/stop:"*) ok "native stops: their directory is on PATH right after HERMETIC/bin";;
+  *) no "native stops: PATH does not start with HERMETIC/bin and HERMETIC/stop: $PATH";;
+esac
+bad=''
+for n in $names; do
+  out=$("$n" exec --json -C /nowhere 2>&1); rc=$?
+  if [ "$(uname -sm)" = "Linux x86_64" ]; then
+    [ "$rc" = 127 ] && [ "$out" = "hermetic test: the real $n is not available; put a fake first on PATH (a native stop of tests/hermetic.py)" ] || bad="$bad $n:$rc:$out"
+  else
+    [ "$rc" != 0 ] || bad="$bad $n:$rc"
+  fi
+  [ "$(head -c 4 "$HERMETIC/stop/$n" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || bad="$bad $n:not-native"
+done
+[ -z "$bad" ] && ok "native stops: each is a native program that prints that the real tool is not available and exits 127, whatever its arguments" || no "native stops:$bad"
+mkdir -p "$T/stop/script" "$T/stop/host" "$T/stop/real"
+printf '#!/bin/sh\necho a script stub\n' > "$T/stop/script/codex"
+cp "$(readlink -f "$(type -P false)")" "$T/stop/real/codex"
+printf '#!/bin/sh\nexec %s "$@"\n' "$T/stop/real/codex" > "$T/stop/host/codex"
+chmod 755 "$T/stop/script/codex" "$T/stop/host/codex" "$T/stop/real/codex"
+out=$(PATH="$T/stop/script:$PATH:$T/stop/host" python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import runtime_exec as R
+r = R.resolve("codex"); print(r["program"], r["source"], len(r["passed"]))' "$SRC/lib" 2>&1)
+[ "$out" = "$HERMETIC/stop/codex path 1" ] && ok "native stops: the ladder passes over a script stub and stops at the native stop, before a host client's launcher further down PATH" \
+  || no "native stops: the ladder resolved $out"
+out=$(cd / && env TMPDIR="$T/outer" python3 -I -c 'import os, subprocess, sys
+sys.path.insert(0, sys.argv[1]); import hermetic
+p = os.environ["PATH"].split(os.pathsep)
+r = subprocess.run(["codex", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+print(p[:2] == [os.path.join(hermetic.ROOT, "bin"), os.path.join(hermetic.ROOT, "stop")], sorted(os.listdir(p[1])) == hermetic.stop_names(), r.returncode != 0)' "$SRC/tests" 2>&1)
+[ "$out" = "True True True" ] && ok "hermetic.py: the same native stops, right after ROOT/bin on PATH" || no "hermetic.py native stops: $out"
+
 # 7. spawn_bg records the pid of a background process and kill_bg (the EXIT trap of hermetic.sh) kills it by pid
 cat > "$T/bg.sh" <<EOF
 #!/usr/bin/env bash

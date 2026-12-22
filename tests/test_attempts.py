@@ -24,6 +24,7 @@ import attempts as A
 import local_run as R
 import attempt_fixture as F
 from attempt_fixture import ForkAfterEnumeration
+from test_member_sandbox import allocation_locks
 
 
 class Attempts(unittest.TestCase):
@@ -31,6 +32,7 @@ class Attempts(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        self.enterContext(allocation_locks(self.root))
         self.state = self.root / "state"
         self.run = self.root / "qargi.Abc123"
         self.run.mkdir(mode=0o700)
@@ -356,6 +358,129 @@ class Attempts(unittest.TestCase):
     def init_with(self, evidence):
         return self.store.init(b'lead refs\n', epoch=10, base='feature/example', base_sha='a' * 40, tmp=evidence)
 
+    def test_tmp_allocation_checks_the_registry_again_and_allows_shared_parents(self):
+        other = self.root / "qargi.Other1"
+        clone = other / "clone"
+        clone.mkdir(parents=True)
+        tmp = self.root / "qargi-run.Other2"
+        tmp.mkdir()
+        row = dict(run=str(other), tmpdir=str(tmp), closed="2026-01-01T00:00:00Z", lifecycle=1)
+        parent_alias = self.root / "parent-alias"
+        parent_alias.symlink_to(other.parent)
+        A.check_allocation(str(self.root), str(clone))
+        self.register(**row)
+        for parent in (clone, tmp, self.run):
+            with self.subTest(parent=parent), mock.patch.dict(os.environ, QARGI_RUN_TMP=str(parent)):
+                with self.assertRaisesRegex(A.Refuse, "QARGI_RUN_TMP"):
+                    self.store.make_tmp(str(parent))
+                self.assertEqual(list(parent.iterdir()), [])
+        nested = clone / "qargi.Nested"
+        nested.mkdir()
+        with self.assertRaisesRegex(A.Refuse, "unsafe --scratch"):
+            A.Store(nested).make_tmp()
+        self.assertFalse((nested / "tmp").exists())
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(self.root)):
+            evidence = self.store.make_tmp(str(self.root))
+            self.assertTrue(self.store.drop_tmp(evidence))
+        # Lifecycle cleanup must preserve both the generated ID and the resolved RUN.
+        shutil.rmtree(other)
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(tmp)):
+            with self.assertRaisesRegex(A.Refuse, "unsafe QARGI_RUN_TMP"):
+                self.store.make_tmp(str(tmp))
+            with (self.state / "local-runs.jsonl").open("ab") as stream:
+                stream.write(A.encode(dict(row, run=str(parent_alias / other.name), cleaned="2026-01-02T00:00:00Z")))
+            evidence = self.store.make_tmp(str(tmp))
+            self.assertEqual(Path(evidence["path"]).parent, tmp)
+            self.assertTrue(self.store.drop_tmp(evidence))
+
+    def removed_run_alias(self):
+        other = self.root / "qargi.Other1"
+        other.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(other)
+        tmp = self.root / "qargi-run.Other2"
+        tmp.mkdir()
+        row = dict(run=str(other), tmpdir=str(tmp), closed="2026-01-01T00:00:00Z")
+        other.rmdir()
+        return tmp, row, dict(row, run=str(alias), cleaned="2026-01-02T00:00:00Z")
+
+    def test_tmp_allocation_refuses_legacy_alias_cleanup_of_lifecycle_run(self):
+        tmp, row, cleaned = self.removed_run_alias()
+        registry = self.state / "local-runs.jsonl"
+        data = A.encode(dict(row, lifecycle=1)) + A.encode(cleaned)
+        self.write(registry, data)
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(tmp)):
+            with self.assertRaisesRegex(A.Refuse, "run registry"):
+                self.store.make_tmp(str(tmp))
+        self.assertEqual(list(tmp.iterdir()), [])
+        self.assertEqual(list(self.run.iterdir()), [])
+        self.assertEqual(registry.read_bytes(), data)
+
+    def test_tmp_allocation_allows_legacy_alias_cleanup_after_run_removal(self):
+        # Legacy rows identify RUN by resolved path alone.
+        tmp, row, cleaned = self.removed_run_alias()
+        registry = self.state / "local-runs.jsonl"
+        self.write(registry, A.encode(row))
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(tmp)):
+            with self.assertRaisesRegex(A.Refuse, "unsafe QARGI_RUN_TMP"):
+                self.store.make_tmp(str(tmp))
+            with registry.open("ab") as stream:
+                stream.write(A.encode(cleaned))
+            evidence = self.store.make_tmp(str(tmp))
+            self.assertEqual(Path(evidence["path"]).parent, tmp)
+            self.assertTrue(self.store.drop_tmp(evidence))
+
+    def allocation_cli(self):
+        # Give the allocation subprocess the same fixture boundary. Importing
+        # the test helper starts a new hermetic environment, so restore ours.
+        code = """
+import os, runpy, sys
+from pathlib import Path
+from unittest import mock
+_, tests, root, *sys.argv = sys.argv
+sys.path.insert(0, tests)
+with mock.patch.dict(os.environ):
+    from test_member_sandbox import allocation_locks
+with allocation_locks(Path(root)):
+    runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        return [sys.executable, "-I", "-c", code, str(ROOT / "tests"), str(self.root), A.__file__]
+
+    def test_tmp_preflight_before_the_first_run(self):
+        def check(parent, scratch=self.root):
+            return subprocess.run(self.allocation_cli() + ["check-tmp", str(scratch)],
+                                  input=A.encode(parent), capture_output=True, timeout=10)
+
+        for parent in (None, str(self.root), "/dev/shm"):  # hermetic: allow tmp (read-only default check)
+            if parent is None or os.path.isdir(parent):
+                result = check(parent)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        fd = os.open(self.root, os.O_DIRECTORY)
+        try:
+            R.sandbox._directory_lock(fd, fcntl.F_OFD_SETLK, fcntl.F_RDLCK)
+            result = check(None)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"locked directory", result.stderr)
+        finally:
+            os.close(fd)
+        for scratch, place, option in ((self.root, "/", b"unsafe QARGI_RUN_TMP"),
+                                       ("/", None, b"unsafe --scratch"),
+                                       ("/", str(self.root), b"unsafe --scratch"),
+                                       ("/", "/", b"unsafe --scratch")):
+            result = check(place, scratch)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(option, result.stderr)
+        self.assertFalse(self.state.exists())
+
+    def test_tmp_policy_is_only_for_new_allocations(self):
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(self.root)):
+            evidence = self.store.make_tmp(str(self.root))
+            with mock.patch.object(R.sandbox, "allocation_roots", return_value=[]):
+                for place in (str(self.root), None):
+                    with self.assertRaisesRegex(A.Refuse, "outside permanent"):
+                        self.store.make_tmp(place)
+                self.assertTrue(self.store.drop_tmp(evidence))
+
     def test_make_tmp_reads_the_identity_and_stamps_the_token_in_the_step_that_makes_tmp(self):
         shm = self.root / 'shm'
         shm.mkdir()
@@ -372,7 +497,10 @@ class Attempts(unittest.TestCase):
             with self.locked():
                 self.init_with(ev)
             work = json.loads((Path(self.store.path) / 'work.json').read_text())
-            self.assertEqual(work['tmp'], ev)                         # the evidence is the record: the shape a launch reads
+            self.assertEqual(set(ev), {'path', 'inode', 'parent', 'generation'})
+            fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+            self.addCleanup(os.close, fd)
+            self.assertEqual(work['tmp'], dict(ev, fs=A.fs_identity(fd)))   # the evidence, and the file system identity init read itself
             # a place prepare does not make TMP in is refused before anything is made there
             other = self.root / 'other'
             other.mkdir()
@@ -429,7 +557,7 @@ class Attempts(unittest.TestCase):
     def test_cli_init_exits_3_for_a_replaced_tmp(self):
         env = dict(os.environ)
         cli = [sys.executable, '-I', str(ROOT / 'lib/attempts.py')]
-        made = subprocess.run(cli + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True,
+        made = subprocess.run(self.allocation_cli() + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True,
                               env=env, timeout=30)
         self.assertEqual(made.returncode, 0, made.stderr)
         ev = json.loads(made.stdout)
@@ -447,6 +575,28 @@ class Attempts(unittest.TestCase):
                                  env=env, timeout=30)
         self.assertEqual((dropped.returncode, dropped.stdout.strip()), (0, 'false'))
         self.assertTrue(tmp.is_dir())
+
+    def test_a_run_is_cleaned_when_jq_kept_the_numbers_of_the_evidence_as_doubles(self):
+        """prepare hands make-tmp's evidence to init through jq, and a jq before 1.7 (or one built without decNumber) prints an integer above
+        2^53 as another one: nothing in the record may come from such a number, or the first clean refuses a directory nobody touched."""
+        def jq(*args):
+            made = subprocess.run(['jq', '-nc', *args], capture_output=True, text=True, timeout=30, check=True).stdout
+            return subprocess.run(['jq', '-c', 'walk(if type == "number" then . + 0 else . end)'], input=made, capture_output=True,
+                                  text=True, timeout=30, check=True).stdout
+        self.assertNotEqual(jq('--argjson', 'n', '1797925849084839910', '$n').strip(), '1797925849084839910')   # it does round
+        cli = [sys.executable, '-I', str(ROOT / 'lib/attempts.py')]
+        made = subprocess.run(cli + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True, timeout=30)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.write(self.run / 'refs.before', b'lead refs\n')
+        req = jq('--rawfile', 'refs', str(self.run / 'refs.before'), '--argjson', 'epoch', '10', '--arg', 'base', 'main', '--arg', 'base_sha',
+                 'a' * 40, '--argjson', 'tmp', made.stdout, '--argjson', 'request', 'null', '--argjson', 'sd', 'null', '--argjson', 'cks', 'null',
+                 '{refs:$refs,epoch:$epoch,base:$base,base_sha:$base_sha,tmp:$tmp,request:$request,skills_digest:$sd,checkout_skills:$cks}')
+        with self.locked():
+            init = subprocess.run(cli + ['init', str(self.run)], input=req, capture_output=True, text=True, timeout=30, pass_fds=(7,))
+            self.assertEqual(init.returncode, 0, init.stderr)
+            self.register(tmpdir=str(self.run / 'tmp'))
+            self.store.clean_check(discard=True)
+            self.store.clean_begin(discard=True)
 
     def test_cleanup_failed_rm_keeps_owned_tombstone_for_retry(self):
         with self.locked():
@@ -536,6 +686,13 @@ class Attempts(unittest.TestCase):
             self.saved(1)
             with self.assertRaises(FileNotFoundError):
                 self.store.show()
+
+    def test_active_authority_refuses_false_or_null_closure_markers(self):
+        for key in ("closed", "cleaned"):
+            for value in (False, None):
+                self.register(**{key: value})
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(A.Refuse, "closed or cleaned"):
+                    self.store.authority(active=True)
 
     def test_legacy_recovery_refuses_every_private_lifecycle_remnant(self):
         with self.locked():
@@ -1349,6 +1506,36 @@ if sys.argv[3] == 'member':
         self.assertEqual(registry.read_bytes(), before)
 
 
+    def test_requestless_command_and_in_session_dispatch_are_disjoint(self):
+        (self.run / "clone").mkdir()
+        for name in ("refs.before", "task.md", "ability", "profile", "contract/core.md", "contract/write.md"):
+            self.write(self.run / name, b"build\n")
+        self.write(self.root / "conf/projects/demo.json", b"{}")
+        with self.locked():
+            tmp = self.store.make_tmp()
+            self.store.init(b"refs\n", epoch=10, base="main", base_sha="a" * 40, tmp=tmp)
+        original = self.record.read_bytes()
+        client = self.root / "providers/fake/bin/client"
+        self.write(client, b"#!/bin/sh\nexit 1\n")
+        client.chmod(0o700)
+        command = dict(definition=dict(dispatch=dict(mode="command", argv=["bin/client"])))
+        self.enterContext(mock.patch.object(R.P, "compose", return_value=command))
+        self.enterContext(mock.patch.object(R, "models_values", return_value=("balanced", None, [])))
+        self.enterContext(mock.patch.object(R.P, "PROVIDERS", str(self.root / "providers")))
+        self.enterContext(mock.patch.object(R.P, "origin", return_value="shipped"))
+        find = self.enterContext(mock.patch.object(R, "find_command", wraps=R.find_command))
+        args = (str(self.run), "demo", "fake", "write", None, None, None, None, False)
+        self.register(tmpdir=tmp["path"], in_session_runtime="claude-code")
+        for dry in (True, False):
+            with self.assertRaisesRegex(R.Stop, "prepared for in-session"):
+                R.build(*args, dry=dry)
+        find.assert_not_called()
+        self.register(tmpdir=tmp["path"])
+        plan = R.build(*args)
+        self.assertEqual(plan["model"], "balanced")
+        self.assertEqual(plan["exe_ident"], R.file_ident(client.stat()))
+        self.assertEqual(self.record.read_bytes(), original)
+
     def test_schema_one_without_request_stays_unchanged_and_extended_request_survives_retry(self):
         with self.locked():
             original = self.prepare()
@@ -2076,6 +2263,506 @@ if sys.argv[3] == 'member':
             self.store.clean_begin(kept={"live": "a" * 64}, files=[])
             self.assertEqual(self.store.clean_pending()["kept_files"], [])
             self.finish_clean()
+
+    # Records that outlive the mount they were made under. btrfs gives a new device number at each mount, which no test can cause without root: the record is edited
+    # instead (it holds N+1000, the disk answers N), and the two readers of the host, subvolume() and boot_time(), are patched.
+
+    def btrfs(self, uuid="5" * 32, made=1):
+        """The directories of the test read as a btrfs subvolume UUID that was made MADE ns after the epoch, on a host that has not started again."""
+        for name, value in (("subvolume", lambda fd: uuid and (uuid, made)), ("boot_time", lambda: 0)):
+            patch = mock.patch.object(A, name, value, create=True)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def remounted_run(self, *, legacy, tmp=False, **registry):
+        """A prepared run with what prepare writes in RUN; with TMP, RUN/tmp. Its work.json is put before a reboot."""
+        self.btrfs()
+        for left in [*self.root.glob("*qargi.*"), self.root / "away", *(self.state / "attempts").glob("qargi.*"), self.state / "runs"]:
+            shutil.rmtree(left, ignore_errors=True) if left.is_dir() else left.unlink(missing_ok=True)
+        (self.state / "local-runs.jsonl").unlink(missing_ok=True)      # what an earlier case of the test left; the lock stays
+        self.run.mkdir(mode=0o700)
+        ev = self.store.make_tmp() if tmp else None
+        self.write(self.run / "refs.before", b"local refs/heads/develop 1\nlocal refs/heads/main 2\n")
+        self.write(self.run / "started", b"10\n")
+        self.write(self.run / "clone" / "work", b"the user's work\n")
+        record = self.store.init((self.run / "refs.before").read_bytes(), epoch=10, base="main", base_sha="a" * 40, tmp=ev)
+        self.identity = record["prepared"]["identity"]
+        self.registered = dict(registry, **(dict(tmpdir=ev["path"]) if tmp else {}))
+        self.register(**self.registered)
+        self.work = Path(self.store.path) / "work.json"
+        self.reboot(self.work, legacy=legacy)
+
+    def reboot(self, path, *, legacy, shift=1000):
+        """The host started again since the record at PATH was made, and each of its device numbers is now another one; LEGACY: a record from before fs."""
+        doc = json.loads(path.read_text())
+
+        def visit(value):
+            if type(value) is dict:
+                if legacy:
+                    value.pop("fs", None)
+                for key, v in value.items():
+                    if key in ("inode", "parent", "state", "saved") and type(v) is list and type(v[0]) is int:
+                        v[0] += shift
+                    elif key == "device":
+                        value[key] += shift
+                    else:
+                        visit(v)
+        visit(doc)
+        times = path.stat()
+        path.write_text(json.dumps(doc))
+        os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
+        A.boot_time = lambda: int(time.time()) + 100          # the patch of btrfs() puts the real one back
+
+    def edit(self, path, change):
+        doc = json.loads(path.read_text())
+        change(doc)
+        path.write_text(json.dumps(doc))
+
+    def refused_clean(self, expect):
+        """Clean refuses with EXPECT in its reason, and RUN, TMP and the private state are as they were."""
+        def tree():
+            return {str(p): p.read_bytes() if p.is_file() and not p.is_symlink() else None for top in (self.run, Path(self.store.area)) for p in top.rglob("*")}
+        before = tree()
+        with self.assertRaisesRegex(A.Refuse, "ownership mismatch.*" + expect) as caught:
+            self.store.clean_begin(discard=True)
+        self.assertRegex(str(caught.exception), "left as it is: look at it, save what you need")
+        self.assertEqual(before, tree())
+        self.assertTrue((self.run / "clone" / "work").exists() or (self.root / "away" / "clone" / "work").exists())
+
+    def finish(self):
+        self.store.clean_stage()
+        self.store.clean_work()
+        self.register(**dict(self.registered, cleaned="2026-01-01T00:00:00Z"))
+        self.store.clean_finish()
+        self.assertFalse(self.run.exists() or Path(self.store.path).exists() or Path(self.store.path + ".clean").exists())
+        self.assertIsNone(self.store.clean_pending())
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith(".clean.")], [])
+
+    def test_fs_identity_has_a_subvolume_exactly_on_btrfs(self):
+        for path in (ROOT, self.root):
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                got = A.fs_identity(fd)
+                self.assertEqual(got, A.fs_identity(fd))
+                kind = subprocess.run(["stat", "-f", "-c", "%T", str(path)], capture_output=True, text=True, check=True).stdout.strip()
+                self.assertEqual(got[1] is not None, kind == "btrfs")
+                born = subprocess.run(["stat", "-c", "%.9W", str(path)], capture_output=True, text=True, check=True).stdout.strip().replace(".", "")
+                self.assertEqual(got[2] or 0, int(born))
+            finally:
+                os.close(fd)
+
+    def test_clean_accepts_a_run_whose_device_number_changed_at_a_reboot(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), self.locked():
+                self.remounted_run(legacy=legacy, tmp=True)
+                kept = self.work.read_bytes()
+                self.store.clean_check(discard=True)
+                self.assertEqual(self.work.read_bytes(), kept)          # a check rewrites no record
+                row = self.store.clean_begin(discard=True)
+                self.assertEqual(row["work"]["run"]["inode"][0], self.run.stat().st_dev)
+                self.assertEqual(self.work.read_bytes(), kept)
+                self.finish()
+
+    def test_a_remount_without_a_reboot_needs_the_identity_in_the_record(self):
+        with self.locked():
+            self.remounted_run(legacy=False)
+            A.boot_time = lambda: 0
+            self.store.clean_check(discard=True)
+            self.edit(self.work, lambda d: d["run"].pop("fs"))
+            self.refused_clean("its device number changed, and the time this host started cannot be read")
+            A.boot_time = lambda: int(time.time()) - 100
+            self.refused_clean("its device number changed, and by its time the record is not older than the start of this host")
+
+    def test_clean_accepts_an_applied_run_from_before_the_identity_was_recorded(self):
+        """review apply adds the line of its branch to RUN/refs.before; every other line is still the private snapshot's."""
+        with self.locked():
+            self.remounted_run(legacy=True)
+            refs = self.run / "refs.before"
+            refs.write_bytes(b"local refs/heads/agent/x " + b"b" * 40 + b"\n" + refs.read_bytes())
+            self.refused_clean("refs.before or started")
+            self.write(self.state / "apply" / (self.store.id + ".json"),
+                       A.encode(dict(run=str(self.run), status="done", branch="agent/x", tip="b" * 40)))
+            self.store.clean_begin(discard=True)
+            self.finish()
+
+    def test_clean_refuses_a_recorded_identity_that_differs(self):
+        """A record with fs: each part of it decides alone, with the device number changed and with one that by chance is the same again."""
+        parts = ((0, "0" * 15 + "1", "another file system, subvolume or snapshot"), (1, "6" * 32, "another file system, subvolume or snapshot"),
+                 (2, 12345, "created at another time"))
+        with self.locked():
+            self.remounted_run(legacy=False)
+            good = self.work.read_text()
+            for shift in (0, -1000):
+                for index, value, expect in parts:
+                    with self.subTest(part=index, same_number=bool(shift)):
+                        self.work.write_text(good)
+                        self.edit(self.work, lambda d: d["run"]["fs"].__setitem__(index, value))
+                        self.reboot(self.work, legacy=False, shift=shift)
+                        self.refused_clean(expect)
+
+    def test_a_part_of_the_identity_that_one_side_has_not_counts_only_with_a_changed_device_number(self):
+        """A kernel or C library that reads more or less of it than the one that made the record: no difference while device and inode numbers are the
+        same, a refusal when the device number changed. A part both sides have decides in either case."""
+        real = A.fs_identity
+        with self.locked():
+            self.remounted_run(legacy=False)
+            good = self.work.read_text()
+            for gone in ((0,), (1,), (2,), (0, 1, 2)):
+                for side in ("record", "host", "both"):
+                    for shift in (-1000, 0):                            # the same number again, and a changed one
+                        with self.subTest(gone=gone, side=side, changed=not shift):
+                            self.work.write_text(good)
+                            if side != "host":
+                                self.edit(self.work, lambda d: d["run"].update(fs=[None if n in gone else v for n, v in enumerate(d["run"]["fs"])]))
+                            self.reboot(self.work, legacy=False, shift=shift)
+
+                            def host(fd):
+                                return [None if side != "record" and n in gone else v for n, v in enumerate(real(fd))]
+                            with mock.patch.object(A, "fs_identity", host):
+                                if shift:
+                                    self.store.clean_check(discard=True)
+                                else:
+                                    self.refused_clean("known only to the record or only to this host" if side != "both" else
+                                                       "its creation time is not known" if gone == (2,) else "no identity that is stable across mounts")
+            # one part unknown, another one different: refused with the reason of the one that differs
+            for gone, index, value, expect in ((1, 0, "0" * 15 + "1", "another file system"), (0, 1, "6" * 32, "another file system"),
+                                               (1, 2, 12345, "created at another time"), (2, 1, "6" * 32, "another file system")):
+                with self.subTest(gone=gone, differs=index):
+                    self.work.write_text(good)
+                    self.edit(self.work, lambda d: (d["run"]["fs"].__setitem__(gone, None), d["run"]["fs"].__setitem__(index, value)))
+                    self.reboot(self.work, legacy=False, shift=-1000)
+                    self.refused_clean(expect)
+            self.work.write_text(good)
+            self.edit(self.work, lambda d: d["run"]["inode"].__setitem__(1, 1))    # the same device number, another inode number
+            self.edit(self.work, lambda d: d["run"].update(fs=[None, None, None]))
+            self.reboot(self.work, legacy=False, shift=-1000)
+            with self.assertRaisesRegex(A.Refuse, "ownership mismatch"):
+                self.store.clean_begin(discard=True)
+
+    def test_a_file_system_without_a_stable_identity_keeps_the_strict_device_check(self):
+        with self.locked():
+            self.remounted_run(legacy=False)
+            A.subvolume = lambda fd: None
+            for legacy in (False, True):
+                with self.subTest(legacy=legacy):
+                    self.edit(self.work, (lambda d: d["run"].pop("fs")) if legacy else (lambda d: d["run"]["fs"].__setitem__(1, None)))
+                    self.refused_clean("no identity that is stable across mounts")
+            self.reboot(self.work, legacy=True, shift=-1000)
+            self.store.clean_check(discard=True)                        # the same number: accepted, as ever
+            self.edit(Path(self.store.path) / "state.json", lambda d: d["prepared"].update(at="2026-01-01T00:00:00Z"))
+            self.refused_clean("not created before the record")         # but not a directory that is younger than the record
+
+    def test_clean_refuses_a_run_from_before_the_identity_without_all_of_the_evidence(self):
+        state = Path(self.store.path) / "state.json"
+
+        def replaced():
+            self.run.rename(self.root / "away")
+            shutil.copytree(self.root / "away", self.run)               # what a restored copy looks like: the content, another inode
+            self.run.chmod(0o700)
+
+        def work(key, field, index, value):
+            return lambda: self.edit(self.work, lambda d: d[key][field].__setitem__(index, value))
+        cases = {
+            "a copy at the path": (replaced, "another directory"),
+            "another parent": (work("run", "parent", 1, 1), "another directory"),
+            "created after the record (a reused inode number)": (
+                lambda: self.edit(state, lambda d: d["prepared"].update(at="2026-01-01T00:00:00Z")), "not created before the record"),
+            "a record made since the boot": (lambda: setattr(A, "boot_time", lambda: int(self.run.stat().st_ctime) - 5), "not older than the start of this host"),
+            "a snapshot, another device number": (lambda: setattr(A, "subvolume", lambda fd: ("6" * 32, time.time_ns())), "a snapshot or a restored copy"),
+            "a snapshot, by chance the same number": (
+                lambda: (self.reboot(self.work, legacy=True, shift=-1000), setattr(A, "subvolume", lambda fd: ("6" * 32, time.time_ns()))),
+                "a snapshot or a restored copy"),
+            "the parent's number changed in another way": (work("run", "parent", 0, 7), "did not all change in the same way"),
+            "the number of TMP changed in another way": (work("tmp", "parent", 0, 7), "did not all change in the same way"),
+            "other refs": (lambda: (self.run / "refs.before").write_bytes(b"local refs/heads/main 3\n"), "refs.before or started"),
+            "no refs": (lambda: (self.run / "refs.before").unlink(), "refs.before or started"),
+            "another start": (lambda: (self.run / "started").write_bytes(b"11\n"), "refs.before or started"),
+            "another token": (lambda: (self.run / "tmp" / A.TMP_TOKEN).write_text("0" * 32 + "\n"), "generation token"),
+        }
+        for label, (change, expect) in cases.items():
+            with self.subTest(case=label), self.locked():
+                self.remounted_run(legacy=True, tmp=True)
+                change()
+                self.refused_clean(expect)
+
+    def stopped_clean(self, point, tmp=False):
+        """A clean of a run with a saved copy, cut off at POINT; returns the path of its record."""
+        self.remounted_run(legacy=False, tmp=tmp)
+        self.reboot(self.work, legacy=False, shift=-1000)
+        A.boot_time = lambda: 0
+        self.saved(1)
+        self.store.clean_begin(discard=True)
+        if point != "intent":
+            self.store.clean_stage()
+        real_rm, commit = A.subprocess.run, self.store._clean_commit
+
+        def rm(argv, **kwargs):
+            if point == "staged":                                       # half of the tombstone was deleted
+                shutil.rmtree(argv[-1] + "/clone", ignore_errors=True)
+                os.unlink(argv[-1] + "/refs.before")
+                raise OSError("cut off")
+            return real_rm(argv, **kwargs)
+
+        def stop(row):
+            if point == "renamed" and row["work"]["run"]["phase"] == "staged":
+                raise OSError("cut off")
+            commit(row)
+            if point == "removed" and row["work"]["run"]["phase"] == "removed":
+                raise OSError("cut off")
+        if point in ("renamed", "staged", "removed"):
+            with mock.patch.object(A.subprocess, "run", rm), mock.patch.object(self.store, "_clean_commit", stop):
+                with self.assertRaisesRegex(OSError, "cut off"):
+                    self.store.clean_work()
+        if point == "deleting":
+            self.register(**dict(self.registered, cleaned="2026-01-01T00:00:00Z"))
+            with mock.patch.object(A.shutil, "rmtree", mock.Mock(side_effect=OSError("cut off"), avoids_symlink_attacks=True)):
+                with self.assertRaisesRegex(OSError, "cut off"):
+                    self.store.clean_finish()
+        return Path(self.store.area) / self.store.clean_name
+
+    def test_a_cleanup_cut_off_before_a_reboot_is_finished_after_it(self):
+        for legacy in (False, True):
+            for point in ("intent", "source", "renamed", "staged", "removed", "deleting"):
+                with self.subTest(legacy=legacy, point=point), self.locked():
+                    record = self.stopped_clean(point)
+                    self.reboot(record, legacy=legacy)
+                    kept = record.read_bytes()
+                    labels = [g["label"] for g in self.store.clean_outputs()["generations"]]
+                    self.assertEqual(labels, [])                        # no out/ in this run; the walk itself takes the identities
+                    self.assertEqual(record.read_bytes(), kept)         # reading rewrites nothing
+                    self.finish()
+
+    def test_a_resumed_cleanup_refuses_what_is_not_the_recorded_directory(self):
+        for legacy in (False, True):
+            for point, name in (("source", "run"), ("staged", "run"), ("intent", "state"), ("deleting", "state"), ("deleting", "saved")):
+                with self.subTest(legacy=legacy, point=point, name=name), self.locked():
+                    record = self.stopped_clean(point)
+                    self.reboot(record, legacy=legacy)
+                    tomb = Path(self.store._work_tomb(json.loads(record.read_text())["work"]["run"], self.identity))
+                    path = {"run": self.run if point == "source" else tomb, "saved": self.state / "runs" / (".clean." + self.store.id),
+                            "state": Path(self.store.path + ("" if point == "intent" else ".clean"))}[name]
+                    path.rename(self.root / "away")
+                    shutil.copytree(self.root / "away", path)
+                    path.chmod(0o700)
+                    kept = record.read_bytes()
+                    with self.assertRaisesRegex(A.Refuse, "ownership mismatch.*another directory"):
+                        self.store.clean_pending()
+                    self.assertEqual(record.read_bytes(), kept)
+                    self.assertTrue(path.exists())
+
+    def test_a_resumed_cleanup_from_before_the_identity_needs_the_private_state(self):
+        with self.locked():
+            record = self.stopped_clean("source")
+            self.reboot(record, legacy=True)
+            state = Path(self.store.path + ".clean") / "state.json"
+            good = json.loads(state.read_text())
+            for label, change, expect in (
+                    ("another run", lambda d: d.update(run=str(self.root / "qargi.Zzz999")), "state.json of the run's private state proves nothing: it is of another run"),
+                    ("another use of the run id", lambda d: d["prepared"].update(identity="0" * 32), "proves nothing: it is of another run"),
+                    ("no epoch", lambda d: d["prepared"].pop("epoch"), "proves nothing: it does not say when the run was prepared"),
+                    ("missing", None, "state.json of the run's private state is missing")):
+                with self.subTest(state=label):
+                    if change is None:
+                        state.unlink()
+                    else:
+                        doc = copy.deepcopy(good)
+                        change(doc)
+                        state.write_text(json.dumps(doc))
+                    kept = record.read_bytes()
+                    with self.assertRaisesRegex(A.Refuse, "ownership mismatch: %s is not shown.*%s" % (self.run, expect)):
+                        self.store.clean_pending()
+                    self.assertEqual(record.read_bytes(), kept)
+                    self.assertTrue((self.run / "clone" / "work").exists())
+
+    def test_a_resumed_cleanup_from_before_the_identity_needs_the_marker_of_the_saved_copy(self):
+        """The saved copy is asked for its attempt marker only while it is at its own name: a tombstone is named by this run instead."""
+        for label, change in (("another run", lambda p: p.write_bytes(b"0" * 32 + p.read_bytes()[32:])), ("no marker", lambda p: p.unlink())):
+            with self.subTest(marker=label), self.locked():
+                record = self.stopped_clean("intent")
+                self.reboot(record, legacy=True)
+                saved = self.state / "runs" / self.store.id
+                self.store.clean_pending()                              # with its marker the record passes
+                change(saved / "attempt")
+                kept = record.read_bytes()
+                with self.assertRaisesRegex(A.Refuse, "ownership mismatch: %s is not shown.*its attempt marker is not of this run" % saved):
+                    self.store.clean_stage()
+                self.assertEqual(record.read_bytes(), kept)
+                self.assertTrue((saved / "output").exists() and (self.run / "clone" / "work").exists() and self.work.exists())
+
+    def test_a_tmp_recorded_without_a_token_is_cleaned_after_a_reboot(self):
+        """A record from before the token: the other evidence decides, and the file of the token in TMP is not asked."""
+        with self.locked():
+            self.remounted_run(legacy=True, tmp=True)
+            self.edit(self.work, lambda d: d["tmp"].pop("generation"))
+            (self.run / "tmp" / A.TMP_TOKEN).unlink()
+            good = self.work.read_text()
+            self.edit(self.work, lambda d: d["tmp"]["inode"].__setitem__(1, 1))
+            self.refused_clean("another directory")
+            self.work.write_text(good)
+            self.store.clean_begin(discard=True)
+            self.finish()
+
+    def test_a_cleanup_cut_off_before_its_tmp_and_the_directory_of_tmp_were_lost_refuses(self):
+        """QARGI_RUN_TMP below the mount point of a tmpfs: after the reboot the parent of TMP is gone, or was made again as another directory."""
+        shm = self.root / "shm"
+        for again, expect in ((False, "parent missing before completion"), (True, "parent ownership mismatch")):
+            with self.subTest(again=again), self.locked(), mock.patch.dict(os.environ, QARGI_RUN_TMP=str(shm)):
+                shm.mkdir(exist_ok=True)
+                inner = self.store.make_tmp
+                with mock.patch.object(self.store, "make_tmp", lambda: inner(str(shm))):
+                    record = self.stopped_clean("source", tmp=True)
+                self.reboot(record, legacy=False)
+                shm.rename(self.root / "shm.gone")                      # moved, not removed: its inode number is not given out again
+                if again:
+                    shm.mkdir()
+                kept = record.read_bytes()
+                with self.assertRaisesRegex(A.Refuse, expect):
+                    self.store.clean_work()
+                self.assertEqual(record.read_bytes(), kept)
+                self.assertTrue((self.run / "clone" / "work").exists())
+                shutil.rmtree(self.root / "shm.gone")
+
+    def test_a_directory_a_cleanup_does_not_find_after_a_reboot_is_named_once(self):
+        """Nothing is deleted for a RUN that was renamed by hand, and clean says so; in the same boot it finishes without a word, as ever."""
+        for point in ("before", "source"):
+            for rebooted in (True, False):
+                with self.subTest(point=point, rebooted=rebooted), self.locked():
+                    record = self.stopped_clean("source") if point == "source" else self.remounted_run(legacy=False)
+                    if record and rebooted:
+                        self.reboot(record, legacy=False)
+                    if not rebooted:
+                        A.boot_time = lambda: 0
+                    self.run.rename(self.root / "away")
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr):
+                        if record:
+                            self.store.clean_outputs()                  # a read names nothing
+                            self.assertEqual(stderr.getvalue(), "")
+                        else:
+                            self.store.clean_begin(discard=True)
+                        self.finish()
+                    said = "note: %s was not found after this host started again" % self.run
+                    self.assertEqual((stderr.getvalue().count("\n"), said in stderr.getvalue()), (1, True) if rebooted else (0, False))
+                    self.assertTrue((self.root / "away" / "clone" / "work").exists())
+
+    def test_tmp_on_a_tmpfs_is_gone_after_the_reboot_and_run_is_not(self):
+        shm = self.root / "shm"
+        for legacy in (False, True):
+            for point in ("before", "source"):
+                with self.subTest(legacy=legacy, point=point), self.locked(), mock.patch.dict(os.environ, QARGI_RUN_TMP=str(shm)):
+                    shm.mkdir()
+                    inner = self.store.make_tmp
+                    with mock.patch.object(self.store, "make_tmp", lambda: inner(str(shm))):
+                        record = self.stopped_clean("source", tmp=True) if point == "source" else self.remounted_run(legacy=legacy, tmp=True)
+                    if record:
+                        self.reboot(record, legacy=legacy)
+                    shutil.rmtree(self.registered["tmpdir"])
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr):
+                        if not record:
+                            self.store.clean_begin(discard=True)
+                        self.finish()
+                    self.assertRegex(stderr.getvalue(), r"\A.*note: %s was not found after this host started again.*\n\Z" % self.registered["tmpdir"])
+                    shm.rmdir()
+
+    def test_save_staging_outlives_a_reboot_only_as_the_recorded_directory(self):
+        for legacy in (False, True):
+            for case in ("same", "replaced", "snapshot"):
+                with self.subTest(legacy=legacy, case=case), self.locked():
+                    self.remounted_run(legacy=legacy)
+                    A.boot_time = lambda: 0
+                    stage = Path(self.store.stage_product())
+                    (stage / "out").mkdir()
+                    self.reboot(Path(self.store.path) / "save-stage.json", legacy=legacy)
+                    if case == "replaced":
+                        stage.rename(stage.with_name("kept"))
+                        stage.mkdir(mode=0o700)
+                    elif case == "snapshot":
+                        A.subvolume = lambda fd: ("6" * 32, time.time_ns())
+                    listed = [g["label"] for g in self.store.clean_outputs()["generations"]]
+                    self.assertEqual(listed, ["staged"] if case == "same" else [])
+                    if case == "same":
+                        self.store.recover_stage()
+                        self.assertFalse(stage.exists())
+                    else:
+                        with self.assertRaisesRegex(A.Refuse, "ownership mismatch"):
+                            self.store.recover_stage()
+                        self.assertTrue(stage.exists())
+
+    def test_records_with_the_identity_have_a_key_an_older_reader_refuses(self):
+        """An older qargi reads each of these records with an exact set of keys, so it refuses one with fs rather than delete by the device number alone."""
+        with self.locked():
+            self.remounted_run(legacy=False, tmp=True)
+            self.store.stage_product()
+            work = json.loads(self.work.read_text())
+            self.assertEqual(set(work["run"]), {"path", "inode", "parent", "fs"})
+            self.assertEqual(set(work["tmp"]), {"path", "inode", "parent", "generation", "fs"})
+            self.assertEqual(set(json.loads((self.work.parent / "save-stage.json").read_text())), {"identity", "device", "inode", "fs"})
+            self.assertEqual(set(self.store.clean_begin(discard=True)["fs"]), {"state", "saved"})
+        for bad in ([], ["x", None, None], [None, None, "1"], "x", [None, "5" * 31, None]):
+            with self.subTest(bad=bad), self.assertRaisesRegex(A.Refuse, "invalid file system identity"):
+                A.fs_record(bad)
+
+    def test_launch_takes_tmp_after_a_remount_only_as_the_recorded_directory(self):
+        with self.locked():
+            self.remounted_run(legacy=False, tmp=True)
+            self.assertEqual(R.launch_tmp(self.store, str(self.run)), str(self.run / "tmp"))
+            self.edit(self.work, lambda d: d["tmp"]["fs"].__setitem__(1, "6" * 32))
+            for shift in (0, -1000):                                    # another number, and by chance the same one
+                self.reboot(self.work, legacy=False, shift=shift)
+                with self.assertRaisesRegex(R.Stop, "another file system, subvolume or snapshot"):
+                    R.launch_tmp(self.store, str(self.run))
+            self.edit(self.work, lambda d: d["tmp"]["fs"].__setitem__(1, "5" * 32))
+            self.edit(self.work, lambda d: d["tmp"]["fs"].__setitem__(0, None))   # a part the record has not, with the numbers of this mount
+            self.assertEqual(R.launch_tmp(self.store, str(self.run)), str(self.run / "tmp"))
+            (self.run / "tmp" / A.TMP_TOKEN).write_text("0" * 32 + "\n")
+            with self.assertRaisesRegex(R.Stop, "token differs"):
+                R.launch_tmp(self.store, str(self.run))
+
+    def test_a_member_launch_takes_run_after_a_remount_only_as_the_recorded_directory(self):
+        """The member launch paths pass the registry row and have RUN compared too: by the numbers of this mount, and its fs is no difference."""
+        with self.locked():
+            self.remounted_run(legacy=False, tmp=True)
+            row = self.store.registry()
+            tmp = str(self.run / "tmp")
+            self.assertEqual(R.launch_tmp(self.store, str(self.run), expected_row=row), tmp)
+            work = json.loads(self.work.read_text())
+            now = A.Store._work_identity(str(self.run))
+            for item, key in ((work["run"], "inode"), (work["run"], "parent")):         # only RUN has other numbers, TMP those of this mount
+                item[key][0] = now[key][0] + 1000
+            for key, value in A.Store._work_identity(tmp).items():
+                work["tmp"][key] = value
+            self.work.write_text(json.dumps(work))
+            self.assertEqual(R.launch_tmp(self.store, str(self.run), expected_row=row), tmp)
+            self.edit(self.work, lambda d: d["run"].update(now))
+            for part, other in ((0, "6" * 16), (1, "6" * 32), (2, 1)):                 # another file system or time, by chance with the same numbers
+                was = json.loads(self.work.read_text())["run"]["fs"][part]
+                self.edit(self.work, lambda d: d["run"]["fs"].__setitem__(part, type(was)(other)))
+                with self.assertRaisesRegex(R.Stop, "not shown to be the recorded directory"):
+                    R.launch_tmp(self.store, str(self.run), expected_row=row)
+                self.edit(self.work, lambda d: d["run"]["fs"].__setitem__(part, was))
+            self.edit(self.work, lambda d: d["run"].update(now, inode=[now["inode"][0], now["inode"][1] + 1]))
+            with self.assertRaisesRegex(R.Stop, "prepared RUN ownership changed"):
+                R.launch_tmp(self.store, str(self.run), expected_row=row)
+
+    def test_a_member_launch_refuses_another_directory_where_run_was_before_a_remount(self):
+        with self.locked():
+            self.remounted_run(legacy=False, tmp=True)
+            row = self.store.registry()
+            self.assertEqual(R.launch_tmp(self.store, str(self.run), expected_row=row, command=True), str(self.run / "tmp"))
+            self.edit(self.work, lambda d: d["run"]["fs"].__setitem__(1, "6" * 32))
+            with self.assertRaisesRegex(R.Stop, "another file system, subvolume or snapshot"):
+                R.launch_tmp(self.store, str(self.run), expected_row=row)
+            self.edit(self.work, lambda d: d["run"]["fs"].__setitem__(1, "5" * 32))
+            self.edit(self.work, lambda d: d["run"]["inode"].__setitem__(1, d["run"]["inode"][1] + 1))
+            with self.assertRaisesRegex(R.Stop, "another directory or none"):
+                R.launch_tmp(self.store, str(self.run), expected_row=row)
+            self.remounted_run(legacy=True, tmp=True)
+            row = self.store.registry()
+            self.assertEqual(R.launch_tmp(self.store, str(self.run), expected_row=row), str(self.run / "tmp"))
+            (self.run / "started").write_text("11\n")
+            with self.assertRaisesRegex(R.Stop, "refs.before or started"):
+                R.launch_tmp(self.store, str(self.run), expected_row=row)
 
     def test_a_list_of_kept_files_too_long_to_record_is_left_out_and_the_digests_stay(self):
         kept = {"live": "a" * 64}

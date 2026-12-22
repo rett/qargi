@@ -502,9 +502,19 @@ rm -rf "$TM6" "$T/elsewhere"
 # link leads to), a link inside its path, and a run directory that is itself a link all leave that other directory as it was
 VIC=$T/victim; mkdir -p "$VIC/sub"; echo keep > "$VIC/sub/precious"
 fi
-mkc() { ./bin/qargi local prepare --repo "$T/r2" --base main --slug "$1" --scratch "$T" | sed -n '1,/^$/s/^\(RUN\|TMP\)=//p' | paste -sd' '; }
+mkc() { # SLUG RUN_VAR [TMP_VAR] — stop before a failed prepare can turn a write into an absolute path.
+  local result run tmp parent
+  result=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug "$1" --scratch "$T") || { no "prepare $1"; exit 1; }
+  run=$(runof <<<"$result")
+  tmp=$(sed -n '1,/^$/s/^TMP=//p' <<<"$result")
+  parent=$(readlink -f -- "$T") || exit 1
+  [[ $run == "$parent"/qargi.?????? && $tmp == "$parent"/qargi-run.?????? && -d $run/out && -d $tmp ]] ||
+    { no "prepare $1 returned unexpected paths: RUN=$run TMP=$tmp"; exit 1; }
+  printf -v "$2" '%s' "$run"
+  if [ "$#" = 3 ]; then printf -v "$3" '%s' "$tmp"; fi
+}
 if part refs; then
-read -r CU _ <<<"$(mkc unknown-git)"; echo '{}' > "$CU/out/manifest.json"
+mkc unknown-git CU; echo '{}' > "$CU/out/manifest.json"
 printf 'corrupt head\n' > "$CU/clone/.git/HEAD"
 out=$(./bin/qargi local verify "$CU" 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q 'state is unknown' <<<"$out" && [ ! -f "$CU/verified" ] \
@@ -515,7 +525,7 @@ out=$(./bin/qargi local clean "$CU" 2>&1); rc=$?
 out=$(./bin/qargi local clean "$CU" --discard 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -e "$CU" ] && grep -q 'commit state is unknown' <<<"$out" \
   && ok "discard explicitly drops a clone with unknown commit state" || no "discard corrupt clone: rc=$rc $out"
-read -r CI _ <<<"$(mkc indirect-git)"; echo '{}' > "$CI/out/manifest.json"
+mkc indirect-git CI; echo '{}' > "$CI/out/manifest.json"
 external_before=$(git -C "$T/r2" show-ref)
 for meta in commondir config.worktree objects/info/alternates objects/info/http-alternates; do
   mkdir -p "$(dirname "$CI/clone/.git/$meta")"
@@ -548,7 +558,7 @@ ln -s "$VIC" "$T/qargi-run.abcde"; ln -s "$VIC" "$T/qargi-run.abcdef"
 mkdir -p "$T/realroot/qargi-run.ghijkl"; touch "$T/realroot/qargi-run.ghijkl/precious"; ln -s "$T/realroot" "$T/linkroot"
 n=0
 for form in 'T/qargi-run.abcde/' 'T/qargi-run.abcde' 'T/qargi-run.abcdef' 'T/qargi-run.abcdef/' 'T/qargi-run.abcdef//' 'RUN/tmp/' 'RUN/tmp' 'T/linkroot/qargi-run.ghijkl' 'T/linkroot/qargi-run.ghijkl/'; do
-  n=$((n + 1)); read -r CV TV <<<"$(mkc "lk$n")"
+  n=$((n + 1)); mkc "lk$n" CV TV
   case $form in
     RUN/tmp*) ln -s "$VIC" "$CV/tmp"; rec="$CV/${form#RUN/}";;
     T/*) rec="$T/${form#T/}";;
@@ -559,22 +569,23 @@ for form in 'T/qargi-run.abcde/' 'T/qargi-run.abcde' 'T/qargi-run.abcdef' 'T/qar
   settmp "$CV" "$TV"; out=$(./bin/qargi local clean "$CV" --discard 2>&1) || no "discard restored link-test ownership (rc=$?): $out"
   rm -rf "$TV"
 done
-read -r CV TV <<<"$(mkc lk-slash)"; touch "$TV/x"; settmp "$CV" "$TV/"
-./bin/qargi local clean "$CV" --discard >/dev/null 2>&1
-[ ! -e "$TV" ] && [ ! -e "$CV" ] && ok "a real temporary directory recorded with a trailing slash is removed" || no "trailing slash tmpdir not removed"
-read -r CV TV <<<"$(mkc lk-run)"; echo '{}' > "$CV/out/manifest.json"; mv "$CV" "$T/real-$(basename "$CV")"; ln -s "$T/real-$(basename "$CV")" "$CV"
+mkc lk-slash CV TV; touch "$TV/x"; settmp "$CV" "$TV/"
+./bin/qargi local clean "$CV" --discard >/dev/null 2>&1 && [ ! -e "$TV" ] && [ ! -e "$CV" ] &&
+  regline "$CV" | jq -e --arg tmp "$TV/" '.cleaned and .tmpdir == $tmp' >/dev/null &&
+  ok "clean removes a real TMP and keeps its trailing slash in the registry" || no "trailing slash cleanup: $(regline "$CV")"
+mkc lk-run CV TV; echo '{}' > "$CV/out/manifest.json"; mv "$CV" "$T/real-$(basename "$CV")"; ln -s "$T/real-$(basename "$CV")" "$CV"
 ./bin/qargi local clean "$CV/" >/dev/null 2>&1; ./bin/qargi local clean "$CV" >/dev/null 2>&1
 [ -f "$T/real-$(basename "$CV")/refs.before" ] && ok "a run directory that is a link is not cleaned, with or without a trailing slash" || no "a linked run dir was cleaned"
 rm -f "$CV"; rm -rf "$T/real-$(basename "$CV")" "$TV" "$T/qargi-run.abcde" "$T/qargi-run.abcdef" "$T/linkroot" "$T/realroot"
 # the run's own tmpdir file is not trusted: it names another run's temporary directory (also written with // and with a trailing slash), and clean of this run
 # removes this run's directory from the registry and leaves the other alone
-read -r CX TX <<<"$(mkc fg-x)"; read -r CY TY <<<"$(mkc fg-y)"; touch "$TY/precious"
+mkc fg-x CX TX; mkc fg-y CY TY; touch "$TY/precious"
 for form in "$TY" "$TY/" "${TY%/*}//${TY##*/}" "${TY%/*}/./${TY##*/}"; do
   printf '%s\n' "$form" > "$CX/tmpdir"; mkdir -p "$TX"
   ./bin/qargi local clean "$CX" --discard >/dev/null 2>&1
   [ -f "$TY/precious" ] && [ ! -e "$CX" ] && [ ! -e "$TX" ] && ok "a tmpdir file naming another run's temporary directory ('$form') is ignored: the other run's is untouched and this run's own is removed" \
     || no "forged tmpdir file '$form': other=$(ls "$TY" 2>&1) run=$(ls -d "$CX" 2>&1) own=$(ls -d "$TX" 2>&1)"
-  read -r CX TX <<<"$(mkc fg-x)"
+  mkc fg-x CX TX
 done
 # A run with no registry line is refused, even with --discard.
 jq -c --arg r "$CX" 'select(.run != $r)' "$T/s/local-runs.jsonl" > "$T/s/lr.new" && mv "$T/s/lr.new" "$T/s/local-runs.jsonl"
@@ -585,7 +596,7 @@ out=$(./bin/qargi local clean "$CX" --discard 2>&1); rc=$?
 rm -rf "$CX" "$TX" "$TY" "$CY"
 # the repository, its URL and the credential path come from the lead's registry, never from the run directory (repo.path, repo.url and cred.path are a member's
 # to write): a run whose files disagree with the registry is refused by verify, clean and run before any git is run for it
-read -r CF TF <<<"$(mkc rf-a)"; echo '{}' > "$CF/out/manifest.json"
+mkc rf-a CF TF; echo '{}' > "$CF/out/manifest.json"
 [ "$(jq -r 'select(.slug=="rf-a") | .repo' "$T/s/local-runs.jsonl")" = "$(readlink -f "$T/r2")" ] && [ "$(jq -r 'select(.slug=="rf-a") | has("url")' "$T/s/local-runs.jsonl")" = false ] \
   && [ "$(stat -c %a "$T/s/local-runs.jsonl")" = 600 ] && [ "$(cat "$CF/repo.path")" = "$(readlink -f "$T/r2")" ] \
   && ok "prepare records the repository's real path in the registry (mode 600), the same text as RUN/repo.path" || no "registry repo: $(grep rf-a "$T/s/local-runs.jsonl")"
@@ -629,12 +640,12 @@ out=$(PATH="$T/fg:$PATH" ./bin/qargi local verify "$CF" 2>&1)
 cp "$T/lr.keep" "$T/s/local-runs.jsonl"; cp "$T/repo.path.keep" "$CF/repo.path"; rm -f "$CF/repo.url" "$CF/cred.path"
 ./bin/qargi local clean "$CF" --discard >/dev/null 2>&1; rm -rf "$TF" "$T/evil" "$T/fg" "$T/repo.path.keep" "$T/repo.path.gone" "$T/lr.keep" "$T/secret.txt"
 # list prints no control or escape byte a run's files hold
-read -r CZ TZ <<<"$(mkc ls-ctl)"; printf 'bui\033]0;pwn\007ld\n' > "$CZ/ability"
+mkc ls-ctl CZ TZ_TMP; printf 'bui\033]0;pwn\007ld\n' > "$CZ/ability"
 jq -c --arg r "$CZ" 'if .run == $r then .slug = "s\u001b[2Jl\u0007ug" else . end' "$T/s/local-runs.jsonl" > "$T/s/lr.new" && mv "$T/s/lr.new" "$T/s/local-runs.jsonl"
 out=$(./bin/qargi local list --scratch "$T"); outr=$(./bin/qargi local list)
 { ! LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" <<<"$out" && ! LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" <<<"$outr" && grep -q 'bui\]0;pwnld' <<<"$out" && grep -q 's\[2Jlug' <<<"$outr"; } \
   && ok "list prints the files of a run without control or escape bytes (also the slug the registry holds)" || no "list printed raw bytes: $(cat -v <<<"$out" | grep ls-ctl)"
-rm -rf "$CZ" "$TZ"
+rm -rf "$CZ" "$TZ_TMP"
 fi
 # list and clean --applied: the runs of one scratch directory
 git init -q -b main "$T/r6" && $LC -C "$T/r6" commit -q --allow-empty -m one
@@ -706,7 +717,7 @@ out=$(./bin/qargi local list --scratch "$T/nonexistent" --json 2>&1); rcj=$?
 { [ $rcj != 0 ] && ! grep -q '"kind"' <<<"$out"; } && ok "list --json of a directory that does not exist prints no document" || no "json of a missing directory: rc=$rcj $out"
 kill "$SLP" 2>/dev/null; rm -f "$LA/dispatch.json" "$LB/dispatch.json" "$LCC/dispatch.json" "$T/lj.json" "$T/lj2.json" "$T/lj3.json" "$T/lj.err"
 # --timings: verify and clean print one timings: line only when asked; the seconds of each phase are recorded in the run's registry line either way (it outlives the run directory)
-read -r TMR _ <<<"$(mkc timings)"; echo '{}' > "$TMR/out/manifest.json"
+mkc timings TMR; echo '{}' > "$TMR/out/manifest.json"
 PH='[0-9]+\.[0-9]{3}s'
 out=$(./bin/qargi local verify "$TMR" 2>&1); rcv=$?
 { [ $rcv = 0 ] && ! grep -q 'timings' <<<"$out" && grep -qE "^checks=$PH registry=$PH snapshot=$PH compare=$PH save=$PH\$" <<<"$(jq -r --arg r "$TMR" 'select(.run == $r) | .verify_timings // ""' "$T/s/local-runs.jsonl")"; } \
@@ -898,6 +909,20 @@ out=$($Q local prepare --repo "$T/r" --base main --slug pf2 --scratch "$T" --rol
 out=$($Q local prepare --repo "$T/r" --base main --slug pf3 --scratch "$T" --role build 2>&1); P3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 grep -qx 'PROFILE=build' <<<"$out" && ! grep -q '^MODEL=' <<<"$out" && [ ! -e "$P3/profile" ] && [ "$(jq -r 'select(.slug=="pf3") | .profile' "$T/s/local-runs.jsonl")" = build ] \
   && ok "without --profile: PROFILE=<role> and nothing else changes" || no "no profile: $out"
+# a pinned ID with no alias is dropped in session (the member's definition runs): prepare says so on standard error, once; a tier, a profile with no model and a model with an alias do not
+cp "$T/c/projects/rproj.json" "$T/rproj.pin"
+jq '.profiles = {pinold:{base:"reviewer",model:"claude-opus-5-5",effort:"high"}, pintier:{base:"reviewer",tier:"deep",effort:"high"}, pinnone:{base:"reviewer",effort:"high"}, pinalias:{base:"reviewer",model:"opus",effort:"high"}}' "$T/rproj.pin" > "$T/c/projects/rproj.json"
+for pp in pinold pintier pinnone pinalias; do
+  $Q local prepare --repo "$T/r" --base main --slug "$pp" --scratch "$T" --role review --profile "$pp" >"$T/pp.out" 2>"$T/pp.err"; rcp=$?
+  nw=$(grep -c 'qargi: warning: the pinned model' "$T/pp.err")
+  case $pp in
+    pinold) { [ $rcp = 0 ] && [ "$nw" = 1 ] && grep -q 'the pinned model claude-opus-5-5 of profile pinold is not used' "$T/pp.err" && grep -q 'definition of member reviewer applies' "$T/pp.err" \
+      && grep -qx 'MODEL=-' "$T/pp.out" && ! grep -q 'warning' "$T/pp.out"; } \
+      && ok "prepare --profile: a pinned ID with no alias is named on standard error with the member whose definition applies, once, and MODEL stays -" || no "pinned id (rc=$rcp, $nw warnings): $(cat "$T/pp.err") $(cat "$T/pp.out")";;
+    *) { [ $rcp = 0 ] && [ "$nw" = 0 ]; } && ok "prepare --profile $pp: no pinned-ID warning" || no "$pp warned (rc=$rcp, $nw): $(cat "$T/pp.err")";;
+  esac
+done
+cp "$T/rproj.pin" "$T/c/projects/rproj.json"
 fi
 
 if part saved; then

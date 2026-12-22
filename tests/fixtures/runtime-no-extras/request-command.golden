@@ -28,13 +28,13 @@
     "composition": "-",
     "policy": "75668ef7870a2cf7b2ad8e964229ce62ad20fe325e0b1ebb8493b65c46488aaa",
     "runtime": "-",
-    "selection": "326139f6f20606376a13972a8d1e505abe8b4a045a7208dbfe3101dcb87ca1ac"
+    "selection": "2d289209953724e499a2f621f15c28fbd5e0898d54d4a5e9fe77761d31abf435"
   },
   "class": "read-only",
   "effort": "high",
   "mode": "command",
-  "model": "gpt-6.1-sol",
-  "model_id": "gpt-6.1-sol",
+  "model": "gpt-6.2-sol",
+  "model_id": "gpt-6.2-sol",
   "profile": "review",
   "project": "nxcommand",
   "role": "review",

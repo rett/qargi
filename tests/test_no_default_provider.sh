@@ -29,6 +29,9 @@ DA=$TOOL/bin/qargi
 # (tests/fakeprov.sh), with a catalog of its own (models, aliases, a pattern) and a reserved name of its own
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+# Give local selection and prepare a working probe even on hosts without namespaces.
+fake_process_bwrap "$T/bin/bwrap"
+export QARGI_BWRAP=$T/bin/bwrap
 FT='{fast: "fake-s-1", balanced: "fake-m-1", deep: "fake-l-1", frontier: "fake-xl-1"}'
 FA='{fast: "tiny", balanced: "mid", deep: "big", frontier: "huge"}'
 fake_family "$SRC" "$TOOL" fakeprov \
@@ -107,16 +110,16 @@ out=$(cd "$T" && "$DA" agent for build 2>&1); rc=$?
 "$DA" agent list >/dev/null 2>&1 && ok "agent list needs no provider" || no "agent list"
 
 out=$("$DA" agent add mc --project cl 2>&1); rc=$?
-{ [ "$rc" = 0 ] && [ "$(jq -r '.projects.cl.mc.model' "$T/c/agents.json")" = claude-sonnet-5-5 ]; } && ok "agent add: claude, the model default is its balanced model" || no "agent add claude: rc=$rc $out"
+{ [ "$rc" = 0 ] && [ "$(jq -r '.projects.cl.mc.model' "$T/c/agents.json")" = claude-sonnet-5-6 ]; } && ok "agent add: claude, the model default is its balanced model" || no "agent add claude: rc=$rc $out"
 out=$("$DA" agent add mf --project fk 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -r '.projects.fk.mf.model' "$T/c/agents.json")" = fake-m-1 ]; } && ok "agent add: the fake provider, the model default is its balanced model" || no "agent add fake: rc=$rc $out"
 "$DA" agent add fake-builtin --project fk >/dev/null 2>&1 && no "a reserved name of the fake provider was accepted" || ok "agent add: the reserved names are the project's provider's"
 "$DA" agent add general-purpose --project fk >/dev/null 2>&1 && ok "and claude's reserved names are not reserved for another provider" || no "claude's reserved name refused for the fake provider"
-out=$("$DA" agent models --project cl --json 2>&1); { [ "$(jq -r .provider <<<"$out")" = claude-code ] && jq -e '.profiles[] | select(.name == "build") | .model_id == "claude-sonnet-5-5"' <<<"$out" >/dev/null; } && ok "agent models: claude" || no "models claude: $out"
+out=$("$DA" agent models --project cl --json 2>&1); { [ "$(jq -r .provider <<<"$out")" = claude-code ] && jq -e '.profiles[] | select(.name == "build") | .model_id == "claude-sonnet-5-6"' <<<"$out" >/dev/null; } && ok "agent models: claude" || no "models claude: $out"
 out=$("$DA" agent models --project fk --json 2>&1); { [ "$(jq -r .provider <<<"$out")" = fakeprov-local ] && jq -e '.profiles[] | select(.name == "build") | .model_id == "fake-m-1"' <<<"$out" >/dev/null; } && ok "agent models: the fake provider" || no "models fake: $out"
 noclaude "agent models --project fk names no claude" "$(jq -c 'del(.members)' <<<"$out")"
 "$DA" agent add worker --project fk >/dev/null 2>&1; out=$("$DA" agent for build --project fk --json 2>&1); { jq -e '.model_id == "fake-m-1"' <<<"$out" >/dev/null && ! grep -qi claude <<<"$out"; } && ok "agent for: the fake provider's model, no claude" || no "for fake: $out"
-"$DA" agent add worker --project cl >/dev/null 2>&1; out=$("$DA" agent for build --project cl --json 2>&1); jq -e '.model_id == "claude-sonnet-5-5"' <<<"$out" >/dev/null && ok "agent for: claude's model" || no "for claude: $out"
+"$DA" agent add worker --project cl >/dev/null 2>&1; out=$("$DA" agent for build --project cl --json 2>&1); jq -e '.model_id == "claude-sonnet-5-6"' <<<"$out" >/dev/null && ok "agent for: claude's model" || no "for claude: $out"
 # refresh and rename: a member needs its project's provider; the provider is looked up again at refresh
 out=$("$DA" agent refresh mc 2>&1); rc=$?; { [ "$rc" = 0 ] && grep -q 'current' <<<"$out"; } && ok "agent refresh: claude" || no "refresh claude: rc=$rc $out"
 out=$("$DA" agent refresh mf 2>&1); rc=$?; { [ "$rc" = 0 ] && grep -q 'current' <<<"$out"; } && ok "agent refresh: the fake provider" || no "refresh fake: rc=$rc $out"
@@ -136,7 +139,7 @@ grep -qw 'apply' "$FAKE/ant.log" 2>/dev/null && no "ant was asked to apply" || o
 out=$("$DA" provision plan --project nosuch --role build 2>&1); rc=$?
 { [ "$rc" != 0 ] && ! grep -qi claude <<<"$out"; } && ok "provision plan: a project that is not stored is refused, with no claude in the message" || no "provision plan nosuch: rc=$rc $out"
 out=$("$DA" provision plan --project cl --role build 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q 'claude-sonnet-5-5' <<<"$(mdl cl)"; } && ok "provision plan: claude, the balanced model" || no "provision claude: rc=$rc [$(mdl cl)] $(head -5 <<<"$out")"
+{ [ "$rc" = 0 ] && grep -q 'claude-sonnet-5-6' <<<"$(mdl cl)"; } && ok "provision plan: claude, the balanced model" || no "provision claude: rc=$rc [$(mdl cl)] $(head -5 <<<"$out")"
 out=$("$DA" provision plan --project fk --role build 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q 'fake-m-1' <<<"$(mdl fk)"; } && ok "provision plan: the fake provider's balanced model" || no "provision fake: rc=$rc [$(mdl fk)] $(head -5 <<<"$out")"
 out=$("$DA" provision plan --project np --role build --model fake-m-1 2>&1); rc=$?
@@ -196,13 +199,13 @@ out=$("$DA" project attach "$T/att" --name att --provider-local claude-code --pr
 { [ "$rc" = 0 ] && ! grep -q '^finding:' <<<"$out" && grep -q '"local": "claude-code"' <<<"$out" && grep -q '"cloud": "claude-platform"' <<<"$out"; } && ok "attach with claude's two runtimes: the plan shows them and there is no finding" || no "attach claude plan: rc=$rc $out"
 tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 "$DA" project attach "$T/att" --name att --provider-local claude-code --provider-cloud claude-platform --plan "$tok" --approved "go" >/dev/null 2>&1
-{ jq -e '.models.provider == {"local":"claude-code","cloud":"claude-platform"}' "$T/c/projects/att.json" >/dev/null && jq -e '[.roles[].model] | all(. == "claude-sonnet-5-5")' "$T/c/projects/att.json" >/dev/null; } && ok "and it stores models.provider and claude's models" || no "stored claude: $(jq -c '[.models, .roles]' "$T/c/projects/att.json")"
+{ jq -e '.models.provider == {"local":"claude-code","cloud":"claude-platform"}' "$T/c/projects/att.json" >/dev/null && jq -e '[.roles[].model] | all(. == "claude-sonnet-5-6")' "$T/c/projects/att.json" >/dev/null; } && ok "and it stores models.provider and claude's models" || no "stored claude: $(jq -c '[.models, .roles]' "$T/c/projects/att.json")"
 rm -f "$T/c/projects/att.json"
 out=$("$DA" project attach "$T/att" --name att --provider claude 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q "^finding: models.provider is the single name 'claude'; on the local surface it resolves to claude-code" <<<"$out" && grep -q '"provider": "claude"' <<<"$out"; } && ok "attach --provider claude: claude is the family of both runtimes, so the plan says it resolves through the family" || no "attach family plan: rc=$rc $out"
 tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 "$DA" project attach "$T/att" --name att --provider claude --plan "$tok" --approved "go" >/dev/null 2>&1
-{ [ "$(jq -r .models.provider "$T/c/projects/att.json")" = claude ] && jq -e '[.roles[].model] | all(. == "claude-sonnet-5-5")' "$T/c/projects/att.json" >/dev/null; } && ok "attach --provider claude stores the family name and claude's models" || no "stored claude family: $(jq -c '[.models, .roles]' "$T/c/projects/att.json")"
+{ [ "$(jq -r .models.provider "$T/c/projects/att.json")" = claude ] && jq -e '[.roles[].model] | all(. == "claude-sonnet-5-6")' "$T/c/projects/att.json" >/dev/null; } && ok "attach --provider claude stores the family name and claude's models" || no "stored claude family: $(jq -c '[.models, .roles]' "$T/c/projects/att.json")"
 rm -f "$T/c/projects/att.json"
 out=$("$DA" project attach "$T/att" --name att --provider fakeprov 2>&1); tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 "$DA" project attach "$T/att" --name att --provider fakeprov --plan "$tok" --approved "go" >/dev/null 2>&1
@@ -241,7 +244,7 @@ out=$(v '.roles.build.model = "any-model-1"'); rc=$?
 { [ "$rc" = 0 ] && grep -q '^finding: models.provider is not set' <<<"$out"; } && ok "validate: no provider, a model id is only checked to look like one; the finding stays, exit 0" || no "validate no provider: rc=$rc $out"
 out=$(v '.roles.build.model = "NOT VALID"'); rc=$?; [ "$rc" = 1 ] && ok "validate: no provider, a model that cannot be an id is still refused" || no "bad model without provider: rc=$rc $out"
 noclaude "validate with no provider names no claude" "$(v '.')"
-out=$(v '.models.provider = {"local":"claude-code","cloud":"claude-platform"} | .roles.build.model = "gpt"'); rc=$?; { [ "$rc" = 1 ] && grep -q 'claude-sonnet-5-5' <<<"$out"; } && ok "validate: claude, its pattern applies" || no "bad model with claude: rc=$rc $out"
+out=$(v '.models.provider = {"local":"claude-code","cloud":"claude-platform"} | .roles.build.model = "gpt"'); rc=$?; { [ "$rc" = 1 ] && grep -q 'claude-sonnet-5-6' <<<"$out"; } && ok "validate: claude, its pattern applies" || no "bad model with claude: rc=$rc $out"
 out=$(v '.models.provider = {"local":"fakeprov-local","cloud":"fakeprov-cloud"} | .roles.build.model = "claude-sonnet-5-5"'); rc=$?; { [ "$rc" = 1 ] && grep -q 'fake-m-1' <<<"$out" && ! grep -qi claude <<<"$(grep -v '^roles' <<<"$out")" ; } && ok "validate: the fake provider's pattern applies, and its own example is shown" || no "bad model with the fake: rc=$rc $out"
 out=$(v '.models.provider = {"local":"fakeprov-local","cloud":"fakeprov-cloud"} | .roles.build.model = "fake-m-1"'); rc=$?; { [ "$rc" = 0 ] && ! grep -q '^finding:' <<<"$out"; } && ok "validate: the fake provider's model is accepted" || no "good model with the fake: rc=$rc $out"
 out=$(v '.models.provider = "nosuchprov"'); rc=$?
@@ -277,7 +280,7 @@ out=$( . "$TOOL/lib/lib.sh"; DA_CONF=$T/c; project_provider oc local 2>&1 ); ref
 out=$("$DA" agent models --project ob --json 2>&1); [ "$(jq -r .provider <<<"$out" 2>/dev/null)" = fakeprov-local ] && ok "ob: agent models shows the local runtime" || no "ob models: $out"
 "$DA" agent add worker --project ob >/dev/null 2>&1; out=$("$DA" agent for build --project ob --json 2>&1); jq -e '.model_id == "fake-m-1"' <<<"$out" >/dev/null && ok "ob: agent for resolves on the local runtime" || no "ob for: $out"
 out=$("$DA" provision plan --project ob --role build 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q 'claude-sonnet-5-5' <<<"$(mdl ob)" && ! grep -q 'fake-m-1' <<<"$(mdl ob)"; } && ok "ob: provision plan takes the cloud runtime's balanced model" || no "ob provision: rc=$rc [$(mdl ob)] $(head -3 <<<"$out")"
+{ [ "$rc" = 0 ] && grep -q 'claude-sonnet-5-6' <<<"$(mdl ob)" && ! grep -q 'fake-m-1' <<<"$(mdl ob)"; } && ok "ob: provision plan takes the cloud runtime's balanced model" || no "ob provision: rc=$rc [$(mdl ob)] $(head -3 <<<"$out")"
 jq '. + {"ob-worker": .["np-worker"], "ol-worker": .["np-worker"], "ol-review": .["np-review"], "oc-worker": .["np-worker"], "oc-review": .["np-review"]}' "$T/c/instances.json" > "$T/i.tmp" && mv "$T/i.tmp" "$T/c/instances.json"
 # only local named: members work, everything on the cloud surface is refused with the surface and the command
 "$DA" agent add mol --project ol >/dev/null 2>&1; [ "$(jq -r '.projects.ol.mol.model // "none"' "$T/c/agents.json")" = fake-m-1 ] && ok "ol: a member works on the local runtime" || no "ol member: $(jq -c .projects.ol.mol "$T/c/agents.json")"
@@ -292,7 +295,7 @@ out=$("$DA" agent models --project oc 2>&1); refuses_s "oc: agent models is refu
 out=$(prep "$T/repo-oc" rv5 review); refuses_s "oc: local prepare --role review is refused (the local barrier)" "$?" "$out" oc local
 out=$(prep "$T/repo-oc" b2 build); [ "$?" = 0 ] && ok "oc: a write role needs no provider: prepare goes on" || no "oc build prepare: $out"
 out=$("$DA" provision plan --project oc --role build 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q 'claude-sonnet-5-5' <<<"$(mdl oc)"; } && ok "oc: provision plan works on the cloud runtime" || no "oc provision: rc=$rc [$(mdl oc)] $(head -3 <<<"$out")"
+{ [ "$rc" = 0 ] && grep -q 'claude-sonnet-5-6' <<<"$(mdl oc)"; } && ok "oc: provision plan works on the cloud runtime" || no "oc provision: rc=$rc [$(mdl oc)] $(head -3 <<<"$out")"
 out=$(QARGI_DRY_RUN=1 "$DA" start oc-worker --role build --asked "start" 2>&1); rc=$?
 { [ "$rc" = 0 ] && jq -e '.agent.type == "agent_with_overrides"' <<<"$out" >/dev/null; } && ok "oc: a base session is built on the cloud runtime" || no "oc start: rc=$rc $(head -c 300 <<<"$out")"
 out=$(QARGI_DRY_RUN=1 "$DA" start ob-worker --role build --asked "start" 2>&1); rc=$?
@@ -312,6 +315,13 @@ out=$(python3 -I "$TOOL/lib/provider.py" of fm --conf "$T/c" --surface local 2>"
 { [ "$rc" = 0 ] && [ "$out" = fam-cli ] && grep -q "models.provider is the single name 'fam'; on the local surface it resolves to fam-cli through the family" "$T/err" && grep -q 'qargi project set fm models.provider.local fam-cli' "$T/err"; } \
   && ok "a family name: the runtime of the surface, and the notice says what to set" || no "of fm local: rc=$rc $out $(cat "$T/err")"
 out=$(python3 -I "$TOOL/lib/provider.py" of fm --conf "$T/c" --surface cloud 2>/dev/null); [ "$out" = fam-hosted ] && ok "and the family has another runtime on the other surface" || no "of fm cloud: $out"
+# The command runtime needs a process sandbox before prepare checks its read-only barrier.
+out=$(prep "$T/repo-fm" unboxed review); rc=$?
+{ [ "$rc" = 1 ] && grep -Fq 'refused [member-sandbox-off] local prepare' <<<"$out" && ! grep -q '^RUN=' <<<"$out"; } \
+  && ok "fm: prepare refuses a review without a declared sandbox" || no "fm unboxed: rc=$rc $out"
+jq '.dispatch.sandbox = {net:"private", userns:"disabled", dev:"minimal"}' "$LIB/fam-cli/definition.json" > "$T/boxed.json" &&
+  mv "$T/boxed.json" "$LIB/fam-cli/definition.json" &&
+  python3 -I "$SRC/tests/handseal.py" "$LIB/fam-cli" || no "could not reseal fam-cli with its sandbox"
 out=$(prep "$T/repo-fm" rv6 review); rc=$?
 { [ "$rc" = 2 ] && grep -q "resolves to fam-cli through the family" <<<"$out" && grep -q 'qargi provider accept fam-cli --surface local --no-barrier --project fm' <<<"$out"; } \
   && ok "a verb on a string family name works on the runtime and prints the notice (here the barrier is refused for it)" || no "fm prepare: rc=$rc $out"
@@ -358,7 +368,7 @@ out=$("$DA" project set sc models.provider.cloud 2>&1); rc=$?; [ "$rc" != 0 ] &&
 vo() { jq "$1" "$T/ob.json" > "$T/v.json"; "$DA" project validate "$T/v.json" 2>&1; }
 out=$(vo '.roles.build.model = "fake-m-1"'); rc=$?; [ "$rc" = 0 ] && ok "validate: a model of the local runtime is accepted" || no "validate ob fake: rc=$rc $out"
 out=$(vo '.roles.build.model = "claude-sonnet-5-5"'); rc=$?; [ "$rc" = 0 ] && ok "validate: a model of the cloud runtime is accepted" || no "validate ob claude: rc=$rc $out"
-out=$(vo '.roles.build.model = "gpt"'); rc=$?; { [ "$rc" = 1 ] && grep -q 'fake-m-1' <<<"$out" && grep -q 'claude-sonnet-5-5' <<<"$out"; } && ok "validate: a model neither accepts is refused, with the example of each" || no "validate ob gpt: rc=$rc $out"
+out=$(vo '.roles.build.model = "gpt"'); rc=$?; { [ "$rc" = 1 ] && grep -q 'fake-m-1' <<<"$out" && grep -q 'claude-sonnet-5-6' <<<"$out"; } && ok "validate: a model neither accepts is refused, with the example of each" || no "validate ob gpt: rc=$rc $out"
 out=$(vo '.models.provider = {"local": "fakeprov-local", "moon": "claude-platform"}'); rc=$?; { [ "$rc" = 1 ] && grep -q 'models.provider.moon: not a surface' <<<"$out"; } && ok "validate: an unknown surface key is an error" || no "validate moon: rc=$rc $out"
 out=$(vo '.models.provider = {"local": "fakeprov-local"}'); rc=$?
 { [ "$rc" = 0 ] && grep -q '^finding: models.provider.cloud is not set' <<<"$out" && ! grep -q 'models.provider.local is not set' <<<"$out"; } && ok "validate: one surface left out is a finding for that surface only (exit 0)" || no "validate one surface: rc=$rc $out"

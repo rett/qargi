@@ -12,15 +12,21 @@ lib=$root/lib
 PYMOD_SRC='import sys; sys.path.insert(0, sys.argv.pop(1)); m = __import__(sys.argv.pop(1)); sys.argv[0] = m.__file__; sys.exit(m.main(sys.argv if m.__name__ == "gates" else sys.argv[1:]))'
 usage() { python3 -I -c "$PYMOD_SRC" "$lib" help show >&2; exit 2; }
 
-area=${1:-}; [ -n "$area" ] || usage; shift
-case $area in
-  help|-h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show "$@";;
-  __complete) exec python3 -I -c "$PYMOD_SRC" "$lib" help complete "$@";;
+# Internal member entry points run before public command handling or project setup.
+case ${1:-} in
   # The guard runs on every tool call of a member, so its start-up is the one that counts: guard.py is imported, not run as a script (python
   # compiles a script on every run, a cache only an imported module gets: 235 KB, about 60 ms). The cache is the __pycache__ next to the
   # source, which every install.sh (--user and --project) and qargi upgrade fill (compileall); where the tool is read-only and nothing filled it, python skips the
   # write and the guard compiles as before, only slower. sys.argv is what the script had: the lib directory taken off the front.
-  __guard) exec python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); import guard; sys.exit(guard.main())' "$lib" "$@";;
+  __guard) shift; exec python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); import guard; sys.exit(guard.main())' "$lib" "$@";;
+  # The escape corpus uses a fixed PATH, bypassing the test wrapper that adds -B.
+  __box) shift; exec python3 -I -B -c "$PYMOD_SRC" "$lib" member_box "$@";;
+esac
+
+area=${1:-}; [ -n "$area" ] || usage; shift
+case $area in
+  help|-h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show "$@";;
+  __complete) exec python3 -I -c "$PYMOD_SRC" "$lib" help complete "$@";;
   version|--version) printf '%s\nsource: %s\n' "$(cat "$root/VERSION")" "$root"; exit 0;;
 esac
 # The coordinator label (QARGI_ACTOR; qargi help coordinator): a session that carries one is narrowed to a coordinator's verbs, and a value that is not a label

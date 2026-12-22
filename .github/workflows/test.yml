@@ -1,4 +1,5 @@
 # The test suite.
+#   Every run also tests the member sandbox with bubblewrap on a runner that allows unprivileged user namespaces.
 #   pull request into a branch other than master: the fast tier plus the steps whose `covers` globs match the files the pull
 #     request changed (tests/run.sh --tier fast --changed-from). The label `full-suite` on the pull request runs the whole suite
 #     instead.
@@ -64,6 +65,8 @@ concurrency:
 # The smoke job runs the fast tier alone, one step after the other at the slow limit as a ceiling: the fast tier's budgets add up to
 # 1555 s, 1.5 x 1555 s + 600 s of setup = 2932.5 s = 48.88 min, and the job has 60 min. The carry job reads the list of runs and reads
 # the git history, a few seconds each, and has 5 min.
+# Member sandbox runs the sandbox, box, escape corpus and local run fake steps in sequence.
+# 1.5 x (9 + 17 + 4 + 76) s + 600 s = 759 s = 12.65 min, rounded up to 15 min.
 # tests/test_ci.py recomputes the limit from the manifest and fails when the limit here falls below it.
 jobs:
   # push only. First the proof step: does the merge message of this commit hold the proof line of `qargi feature finish` that
@@ -222,11 +225,57 @@ jobs:
       - name: Tests
         run: bash tests/run.sh --tier fast
 
-  # one verdict for the run: red when a part failed or was cancelled, and when nothing ran at all; a carried verdict or an accepted proof
+  member-sandbox:
+    name: member-sandbox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: ./.github/actions/tools
+        with:
+          packages: jq python3-yaml shellcheck bubblewrap
+      - name: Allow unprivileged user namespaces for bubblewrap
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+      - name: Git identity for the tests that commit
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      - name: Test the member sandbox
+        shell: bash
+        env:
+          QARGI_TEST_REQUIRE_SANDBOX: '1'
+        run: |
+          HOME=$(mktemp -d -p "$RUNNER_TEMP")
+          export HOME
+          {
+            python3 tests/test_member_sandbox.py
+            python3 tests/test_member_box.py
+            python3 tests/test_escape_corpus.py
+            bash tests/test_local_run.sh fake
+          } 2>&1 | tee "$RUNNER_TEMP/member-sandbox.log"
+      - name: Fail on a skipped member sandbox
+        if: always()
+        run: |
+          if grep -F 'skip member sandbox' "$RUNNER_TEMP/member-sandbox.log"; then
+            exit 1
+          else
+            test "$?" -eq 1  # only a clean search with no match passes
+          fi
+
+  # one verdict for the run: require the member sandbox and a passing suite selection; a carried verdict or an accepted proof
   # line passes only with the fast tier green, and the lines name what the verdict stands on (the run it came from, or the claim)
   result:
     if: always()
-    needs: [pr, carry, suite, smoke]
+    needs: [pr, carry, suite, smoke, member-sandbox]
     name: result
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -236,6 +285,7 @@ jobs:
           PR: ${{ needs.pr.result }}
           SUITE: ${{ needs.suite.result }}
           SMOKE: ${{ needs.smoke.result }}
+          SANDBOX: ${{ needs.member-sandbox.result }}
           FAST: ${{ needs.carry.result == 'success' && needs.carry.outputs.fast == 'true' }}
           CARRIED: ${{ needs.carry.outputs.carried == 'true' && needs.carry.outputs.carried_from != '' }}
           SOURCE: ${{ needs.carry.outputs.carried_from }}
@@ -243,6 +293,8 @@ jobs:
           PROOF_TREE: ${{ needs.carry.outputs.proof_tree }}
         run: |
           echo "fast tier and changed areas: $PR; whole suite (5 shards): $SUITE; fast tier of a carried or claimed verdict: $SMOKE"
+          echo "member sandbox: $SANDBOX"
+          [ "$SANDBOX" = success ] || exit 1
           for r in "$PR" "$SUITE" "$SMOKE"; do
             case $r in failure|cancelled) echo "a part of the suite did not pass"; exit 1;; esac
           done

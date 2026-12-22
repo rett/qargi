@@ -10,10 +10,13 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
-T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
+T=$(mktemp -d) || exit 1
+# agr protects all of T as its worktree root. Keep orun's RUN and TMP parents beside it.
+run_root=$(mktemp -d -p "$TMPDIR") || exit 1
+fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
-trap 'rm -rf "$T" "$HERMETIC"' EXIT
+trap 'rm -rf -- "$T" "$run_root" "$HERMETIC"' EXIT
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_LEAD=lead GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/bin"
 cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs below would be refused as a member's
@@ -298,14 +301,30 @@ s0=$(snap); $F finish fa >/dev/null 2>&1
 # and +N, the older text (each run with the command that closes it) follows as `more:`; a dry run lists the refusal and goes on to the checks after it
 mkproj orun with-origin
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/c/projects/orun.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/orun.json"
-export QARGI_RUN_TMP=$T/shm; mkdir -p "$T/shm" "$T/scr"
-mkrun() { $DA local prepare --repo "$R" --base "$2" --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
+export QARGI_RUN_TMP=$run_root/shm
+mkdir "$QARGI_RUN_TMP" "$run_root/scr" || exit 1
+scratch=$(readlink -f -- "$run_root/scr") || exit 1
+mkrun() {
+  local prepared run
+  prepared=$("$DA" local prepare --repo "$R" --base "$2" --slug "$1" --scratch "$scratch") || {
+    no "(setup) orun $1 ($2): local prepare failed" >&2; return 1
+  }
+  # Read exactly one RUN from the assignments before the blank line.
+  if ! run=$(awk '/^$/ {exit} /^RUN=/ {if (seen++) exit 1; print substr($0, 5)}' <<<"$prepared") ||
+     [[ ${run%/*} != "$scratch" || ! ${run##*/} =~ ^qargi\.[a-zA-Z0-9]{6}$ || ! -d $run || -L $run ]]; then
+    no "(setup) orun $1 ($2): local prepare returned a missing or invalid RUN" >&2; return 1
+  fi
+  printf '%s\n' "$run"
+}
 $F start fa >/dev/null 2>&1; task t1 feature/fa; $F merge fa agent/t1 >/dev/null 2>&1; $F verify fa >/dev/null 2>&1
-rm1=$(mkrun r1 feature/fa); rm2=$(mkrun r2 feature/fa); rm3=$(mkrun r3 feature/fa); rm4=$(mkrun r4 feature/fa)
+rm1=$(mkrun r1 feature/fa) || exit 1
+rm2=$(mkrun r2 feature/fa) || exit 1
+rm3=$(mkrun r3 feature/fa) || exit 1
+rm4=$(mkrun r4 feature/fa) || exit 1
 refs0=$(git -C "$R" for-each-ref | md5sum)
 out=$($F finish fa 2>&1); rc=$?
 c=$(grep -m1 '^qargi-refusal/1 ' <<<"$out")
-[ "$rc" = 1 ] && [ "$(head -n 1 <<<"$out")" = "$c" ] && grep -q '"code":"feature-runs-open","exit":1,"verb":"feature finish"' <<<"$c" && grep -Eq '"detail":"count=4 runs=sha256:[0-9a-f]{12}"' <<<"$c" && ! grep -q "$T/scr" <<<"$c" \
+[ "$rc" = 1 ] && [ "$(head -n 1 <<<"$out")" = "$c" ] && grep -q '"code":"feature-runs-open","exit":1,"verb":"feature finish"' <<<"$c" && grep -Eq '"detail":"count=4 runs=sha256:[0-9a-f]{12}"' <<<"$c" && ! grep -Fq "$scratch" <<<"$c" \
   && grep -Eq "^qargi: refused \[feature-runs-open\] 4 run\(s\) of this feature are still open: [^ ,]+, [^ ,]+, [^ ,]+ \+1$" <<<"$out" && grep -q "^  more: feature fa has 4 open run(s); finish it when they are taken in or dropped:" <<<"$out" \
   && grep -q "^  $rm1 (build r1): prepared, not verified$" <<<"$out" && [ "$(grep -c '^    close it: ' <<<"$out")" = 4 ] && grep -q "Nothing was changed" <<<"$out" && [ "$refs0" = "$(git -C "$R" for-each-ref | md5sum)" ] \
   && ok "feature finish with four runs open: feature-runs-open, the contract line first with the count and a digest of the names, three names and +1, each run with the way to close it" || no "feature-runs-open: rc=$rc $out"
@@ -316,7 +335,8 @@ ft=$(tok < "$T/do"); dry $F finish fa --dry-run --plan "$ft"
 [ "$rc" = 1 ] && contract | grep -Eq '"code":"feature-runs-open".*"detail":"dry=1 count=4 ' && ! grep -q "is the one shown" "$T/do" && grep -q "^not run in a dry run: the finish itself" "$T/do" && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
   && ok "feature finish --dry-run --plan with a refusal counted: it does not say the apply would go on" || no "dry run with the token and a refusal: rc=$rc $(cat "$T/do" "$T/de")"
 # a feature with no passing run and a run open: both are listed, 2 would refuse
-$F start fb >/dev/null 2>&1; task t2 feature/fb; $F merge fb agent/t2 >/dev/null 2>&1; rm5=$(mkrun r5 feature/fb)
+$F start fb >/dev/null 2>&1; task t2 feature/fb; $F merge fb agent/t2 >/dev/null 2>&1
+rm5=$(mkrun r5 feature/fb) || exit 1
 dry $F finish fb --dry-run
 [ "$rc" = 1 ] && contract | grep -Eq '"code":"feature-runs-open".*"detail":"dry=1 count=1 runs=sha256:' && grep -q "the whole suite has no passing run at the head of feature/fb" "$T/de" && [ "$(lastline)" = "dry-run: 2 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
   && ok "an open run and a feature with no passing run: both are listed, 2 would refuse" || no "feature-runs-open and no passing run: rc=$rc $(cat "$T/do" "$T/de")"

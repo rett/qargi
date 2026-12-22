@@ -420,7 +420,7 @@ class LinkedWorktree(unittest.TestCase):
             view = G.View(os.path.join(priv, "clone"), os.path.join(priv, "home"), os.path.join(priv, "tmp"), os.path.join(priv, "pins"),
                           protected=self.protected(main_worktree), home=os.path.join(self.d, "home"), xdg_runtime_dir="")
             with mock.patch.object(G, "SHARED_TMP", ()), mock.patch.object(G.pwd, "getpwuid", return_value=pw):
-                return G._hidden_areas(view), G.bwrap_argv("/usr/bin/bwrap", G.parse_profile(prof()), view, ["cmd"])
+                return G.hidden_areas(view), G.bwrap_argv("/usr/bin/bwrap", G.parse_profile(prof()), view, ["cmd"])
         areas, argv = hidden(self.main)
         self.assertIn(self.main, areas)
         self.assertIn(self.wt, areas)
@@ -446,6 +446,112 @@ class Environment(unittest.TestCase):
         self.assertEqual(G.shell(SYS_PATH)[1], "bash -e -o pipefail -c" if shutil.which("bash", path=SYS_PATH) else "sh -e -c")
         self.assertEqual(G.shell("/nonexistent"), (["sh", "-e", "-c"], "sh -e -c"))
         self.assertEqual(G.shell(None)[1], "sh -e -c")
+
+
+class GateGolden(unittest.TestCase):
+    def invocation(self, data):
+        """Capture the actual bwrap argv and memfd bytes without starting bwrap. Fix host inputs and descriptor numbers."""
+        profile = G.parse_profile(data)
+        view = G.View("/work/clone", "/work/home", "/work/temp", "/work/pins", objects=["/repo/objects"],
+                      protected=["/work", "/repo"], home="/caller", xdg_runtime_dir="/runtime",
+                      overlays={"/var/cache/build": ("/work/upper", "/work/overlay-work")})
+        captured = {}
+
+        def capture(argv, *, pass_fds, stdin, **kwargs):
+            self.assertEqual(stdin, subprocess.DEVNULL)
+            self.assertEqual(argv[-2:], list(map(str, pass_fds)))
+            captured["argv"] = argv[:-2] + ["4", "5"]
+            with os.fdopen(pass_fds[1], "rb", closefd=False) as f:
+                captured["spec"] = f.read().decode("ascii")
+            raise OSError("captured")
+
+        with (mock.patch.object(os, "getuid", return_value=1001), mock.patch.object(os, "getgid", return_value=1002),
+              mock.patch.object(G.pwd, "getpwuid", return_value=mock.Mock(pw_dir="/caller")),
+              mock.patch.object(os.path, "isdir", return_value=True), mock.patch.object(os.path, "realpath", side_effect=lambda p: p),
+              mock.patch.object(os, "readlink", side_effect=lambda p: os.path.basename(p) + ":[1]"),
+              mock.patch.object(G, "_host_devs", side_effect=lambda paths: dict.fromkeys(paths, "8:1")),
+              mock.patch.object(subprocess, "Popen", side_effect=capture)):
+            G.run_sandboxed(profile, view, ["sh", "-c", "true"], {"PATH": SYS_PATH}, 2, bwrap="/usr/bin/bwrap", python="/usr/bin/python3")
+        return captured
+
+    def golden(self):
+        cases = {"default": self.invocation(G.DEFAULT_BYTES), "build": self.invocation(BUILD)}
+        return (json.dumps(cases, indent=2) + "\n").encode("ascii")
+
+    def test_gate_invocations(self):
+        with open(os.path.join(ROOT, "tests", "fixtures", "gate-sandbox.golden"), "rb") as f:
+            self.assertEqual(self.golden(), f.read())
+
+
+class EngineModes(unittest.TestCase):
+    def setUp(self):
+        self.profile = G.parse_profile(G.DEFAULT_BYTES)
+        self.view = G.View("/work/clone", "/work/home", "/work/temp", "/work/pins")
+
+    def test_only_the_requested_flag_and_expectation_change(self):
+        base = G.expect(self.profile, self.view)
+        argv = G.bwrap_argv("bwrap", self.profile, self.view, ["cmd"])
+        self.assertEqual(G.expect(self.profile, self.view, userns="disabled", net="private", stdin="null"), base)
+        for setting, flag in (({"userns": "nested-allowed"}, "--disable-userns"), ({"net": "host"}, "--unshare-net"),
+                              ({"stdin": "inherit"}, None)):
+            with self.subTest(setting=setting):
+                exp = G.expect(self.profile, self.view, **setting)
+                self.assertEqual(exp, dict(base, **setting))
+                actual = G.bwrap_argv("bwrap", self.profile, self.view, ["cmd"], expect=exp)
+                self.assertEqual(actual, [arg for arg in argv if arg != flag])
+                with mock.patch.object(subprocess, "Popen") as start:
+                    G.launch(lambda w, m: actual, {"expect": exp}, 1, 2)
+                self.assertEqual(start.call_args.kwargs["stdin"], None if setting.get("stdin") == "inherit" else subprocess.DEVNULL)
+
+    def test_unknown_values_are_refused_before_launch(self):
+        for key in ("userns", "net", "stdin"):
+            bad = {key: "unknown"}
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, key):
+                    G.expect(self.profile, self.view, **bad)
+                with self.assertRaisesRegex(ValueError, key):
+                    G.bwrap_prefix("bwrap", self.profile, expect=bad)
+                with self.assertRaisesRegex(ValueError, key):
+                    G.launch(None, {"expect": bad}, 1, 2)
+
+    def test_helper_checks_host_net_and_passes_stdin(self):
+        """Exercise just the containment and step blocks with fake namespaces, mounts and processes."""
+        exp = G.expect(self.profile, self.view, net="host", userns="nested-allowed", stdin="inherit")
+        source = G.helper_command("python3", expect=exp)[-1]
+        compile(source, "<helper>", "exec")
+        checks = source[source.index("host_net ="):source.index("left = []")]
+        fake = mock.Mock(ST_RDONLY=1)
+        fake.statvfs.return_value.f_flag = 1
+        fake.readlink.side_effect = lambda path: exp["ns"]["net"] if path.endswith("/net") else "private"
+        spec = {"expect": dict(exp, tmpfs=[]), "argv": ["cmd"], "env": {}, "cwd": "/"}
+
+        def refuse(why):
+            raise G.Refused(why)
+
+        scope = dict(os=fake, exp=spec["expect"], spec=spec, open=mock.mock_open(), say=mock.Mock(), refuse=refuse)
+        with mock.patch.object(subprocess, "Popen") as start:
+            start.return_value.wait.return_value = 0
+            exec(checks, scope)
+            fake.fork.assert_not_called()
+            start.assert_called_once_with(["cmd"], env={}, stdin=None, close_fds=True)
+            del spec["expect"]["stdin"]
+            exec(checks, scope)
+            self.assertEqual(start.call_args.kwargs["stdin"], subprocess.DEVNULL)
+            start.reset_mock()
+            del spec["expect"]["net"]
+            with self.assertRaisesRegex(G.Refused, "net namespace is the gate's"):
+                exec(checks, scope)
+            spec["expect"]["net"] = "host"
+            del spec["expect"]["userns"]
+            fake.waitpid.return_value = (42, 256)
+            fake.WIFEXITED.return_value = True
+            fake.WEXITSTATUS.return_value = 1
+            with self.assertRaisesRegex(G.Refused, "nested user namespace"):
+                exec(checks, scope)
+            fake.readlink.side_effect = lambda path: "private"
+            with self.assertRaisesRegex(G.Refused, "net namespace is not the host's"):
+                exec(checks, scope)
+            start.assert_not_called()
 
 
 class ViewArgv(unittest.TestCase):
@@ -529,7 +635,7 @@ class ViewArgv(unittest.TestCase):
         self.assertEqual(a[i - 1:i + 2], ["--ro-bind", os.path.join(xdg, "sock-dir"), os.path.join(xdg, "sock-dir")])
         self.assertGreater(i, max(j for j, _ in tmpfs))                                            # over the tmpfs that hides it
         self.assertLess(i, a.index(os.path.join(self.d, "repo/.git/objects")))                     # before item 4
-        exp = G._expect(G.parse_profile(prof(expose=[os.path.join(xdg, "sock-dir")])), G.View("/", "/", "/", "/", xdg_runtime_dir=xdg))
+        exp = G.expect(G.parse_profile(prof(expose=[os.path.join(xdg, "sock-dir")])), G.View("/", "/", "/", "/", xdg_runtime_dir=xdg))
         self.assertEqual(exp["expose"], [os.path.join(xdg, "sock-dir")])
         self.assertNotIn(os.path.join(xdg, "sock-dir"), exp["writable"])
         if os.path.isdir(RUN):
@@ -926,17 +1032,17 @@ class Live(StepBase):
 
     def test_the_helper_refuses_a_view_it_cannot_prove(self):
         """The helper's own checks have teeth: an expectation the sandbox does not meet is no-containment, and the step never runs."""
-        real = G._expect
+        real = G.expect
         marker = os.path.join(self.priv, "home", "ran")
         for key, bad, said in (("writable", [], "read-write"), ("tmpfs", ["/usr"], "not hidden"), ("uid", os.getuid() + 1, "ids"),
                                ("expose", ["/usr"], "not a read-only mount")):
-            with mock.patch.object(G, "_expect", lambda p, v, step=True, key=key, bad=bad: dict(real(p, v, step), **{key: bad})):
+            with mock.patch.object(G, "expect", lambda p, v, step=True, key=key, bad=bad: dict(real(p, v, step), **{key: bad})):
                 r = self.step('touch "%s"' % marker)
             self.assertEqual(r["reason"], "no-containment", (key, r))
             self.assertIn(said, r["detail"], key)
             self.assertFalse(os.path.exists(marker), "the step ran although the helper refused (%s)" % key)
         # rev 3 D1: a bwrap line without the new network namespace, or without the tmpfs over /run, is refused from inside
-        real_prefix, real_base = G.bwrap_prefix, G._view_base
+        real_prefix, real_base = G.bwrap_prefix, G.view_base
 
         def no_net(*a, **kw):
             return [x for x in real_prefix(*a, **kw) if x != "--unshare-net"]
@@ -952,7 +1058,7 @@ class Live(StepBase):
             return out
         cases = [("bwrap_prefix", no_net, "net namespace is the gate's")]
         if os.path.isdir(RUN):
-            cases.append(("_view_base", no_run_tmpfs, "%s is not hidden" % os.path.realpath(RUN)))
+            cases.append(("view_base", no_run_tmpfs, "%s is not hidden" % os.path.realpath(RUN)))
         for name, fake, said in cases:
             with mock.patch.object(G, name, fake):
                 r = self.step('touch "%s"' % marker)

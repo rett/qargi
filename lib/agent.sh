@@ -53,6 +53,7 @@ AGENT_PY=$(cat <<'PYEOF'
 #                                                     the member file the runtime of PROV renders: {runtime, path, content, sha256, inputs_hash, notes, agents}
 #                                                     With a PROJECT the runtime is the one composed with the extensions the project enabled (its
 #                                                     renderer and agents resource, and the extensions in the inputs hash); without, the runtime's own
+#   current PROJECT RUNTIME REPO COPIES_DIR           verify the selected member (resolution on stdin) in the active checkout
 #   put BASE FILE                                     standard input into FILE, below the directory BASE: every directory between them is
 #                                                     opened (or made) without following a link, the bytes go to a temporary name made
 #                                                     exclusively in FILE's directory and that is renamed onto FILE (a link at FILE is
@@ -63,6 +64,7 @@ AGENT_PY=$(cat <<'PYEOF'
 import hashlib
 import json
 import os
+import re
 import sys
 
 LIB = sys.argv[1]
@@ -99,13 +101,15 @@ def render_runtime(prov, project=None):
 
 
 def guard_command(rt, cls, project=None, abilities=()):
-    """The hook command of a member: it names the runtime only when that runtime's hook protocol is not the one the guard assumes, and the project
-    and the roles of the member only when the member has MCP tools (an MCP call names no path the guard could find the run by, so the hook command
-    says whose member it is and the guard holds the call to the tool packs of those roles)."""
+    """The hook command of a member: only the default runtime may omit its name, even if another uses the same protocol. Always name the
+    project and the roles of the member (a member file is rendered for one project, so it carries that one). The guard reads from them whether the
+    member sandbox holds the member, with no run to fall back on (a call that finds no run is refused), and holds an MCP call, which names no path
+    the guard could find the run by, to the tool packs of those roles. A hook command that names no project is an older member file: in a member's
+    run the guard refuses every call of it until the member is refreshed."""
     cmd = "qargi __guard"
     try:
         import guard
-        plain = guard.hook_of(rt) == guard.CLAUDE_HOOK
+        plain = rt == guard.DEFAULT_RUNTIME and guard.hook_of(rt) == guard.DEFAULT_HOOK
     except Exception:
         plain = False
     if not plain:
@@ -172,7 +176,7 @@ def render_member(prov, name, abilities, cls, model, effort, project=None):
                 f["tool_map"].update({"mcp:" + n: n for n in mcp})
     inst = {"name": name, "description": meta["description"].replace("{abilities}", ", ".join(abilities)), "abilities": list(abilities),
             "class": cls, "tier": tier, "model": model, "effort": effort or None, "tools": tools,
-            "barrier": {"class": cls, "guard_command": guard_command(rt, cls, project if mcp else None, abilities)},
+            "barrier": {"class": cls, "guard_command": guard_command(rt, cls, project, abilities)},
             "body": body.replace("{skills_dir}", (res.get("skills") or {}).get("project_dir") or "skills")}
     try:
         extra = {"runtime": rt, "definition": P.definition_hash(rt)}
@@ -189,6 +193,38 @@ def render_member(prov, name, abilities, cls, model, effort, project=None):
 def sha256_of(path):
     with open(path, "rb") as fh:
         return hashlib.sha256(fh.read()).hexdigest()
+
+
+def current_member(project, runtime, repo, copies, selection):
+    """Check the selected registration and the file the session will load."""
+    import linker
+    import paths
+    import project_link
+
+    rec, out = selection["record"], selection["out"]
+    if rec.get("provider") != runtime:
+        return False
+    # Reproduce the installed definition before per-dispatch overrides.
+    now = render_member(runtime, out["member"], rec["roles"], out["class"],
+                        rec.get("model") or "", rec.get("effort") or "", project)
+    path, digest = now["path"], now["sha256"]
+    if now["runtime"] != runtime or rec.get("render") != dict(path=path, hash=digest, inputs_hash=now["inputs_hash"]):
+        return False
+    agents = now["agents"]
+    directory = os.path.join(repo, agents["project_dir"])
+    if (agents.get("link") or {}).get("project", "none") != "none":
+        directory = project_link.members_dir(paths.state(), project, runtime)
+    registered = os.path.join(directory, path)
+    # Shell concatenation in agents_dir can double a separator after repo.path.
+    # Keep every component literal, including .. across a possible link.
+    recorded = rec.get("file")
+    if (not isinstance(recorded, str) or re.sub(r"/+", "/", recorded) != re.sub(r"/+", "/", registered)
+            or os.path.islink(registered)):
+        return False
+    # Direct installations also need a matching file in a linked worktree.
+    active = os.path.join(linker.resolve_checkout(repo), agents["project_dir"], path)
+    files = {registered, os.path.join(copies, project, path), active}
+    return all(os.path.isfile(f) and sha256_of(f) == digest for f in files)
 
 
 def states(members_file, rc, copies):
@@ -272,6 +308,11 @@ def main(argv):
             print((P.composed(a[0], "local", (a[1] if len(a) == 2 else "") or None).get("dispatch") or {}).get("mode") or "")
         elif verb == "render" and len(a) in (6, 7):
             print(json.dumps(render_member(a[0], a[1], [x for x in a[2].split(",") if x], a[3], a[4], a[5], (a[6] if len(a) == 7 else "") or None)))
+        elif verb == "current" and len(a) == 4:
+            try:
+                return 0 if current_member(*a, json.load(sys.stdin)) else 1
+            except (OSError, ValueError):
+                return 1
         elif verb == "put" and len(a) == 2:
             put(a[0], a[1], sys.stdin.buffer.read())
         elif verb == "states" and len(a) == 3:
@@ -577,7 +618,7 @@ def profiles:
   | ($m.base // null) as $base
   | (if $p.model then {k: "m", v: $p.model} elif $p.tier then {k: "t", v: $p.tier} elif $lg.model then {k: "m", v: $lg.model}
      else {k: "t", v: ($m.tier // "balanced")} end) as $sel
-  | (if $sel.k == "m" then tier_of($sel.v) as $t | {tier: ($t // $m.tier // null), alias: (if $t then ($aliases[$t] // null) else null end), id: (if $t then ($tiers[$t] // null) else $sel.v end)}
+  | (if $sel.k == "m" then tier_of($sel.v) as $t | {tier: $t, alias: (if $t then ($aliases[$t] // null) else null end), id: (if $t then ($tiers[$t] // null) else $sel.v end)}
      else {tier: $sel.v, alias: ($aliases[$sel.v] // null), id: ($tiers[$sel.v] // null)} end) as $r
   | (if $base == null then (if $n == "lead" then null else "no base: give base worker or reviewer" end)
      elif $bases[$base] == null then "base \($base) is not a base (\($bases | keys | join(", ")))"
@@ -651,7 +692,7 @@ models() { # the bases, the profiles with the project's own merged in, the escal
          | .value += {flags: (if .value.registered then [] else ["no \($k): \(.value.abilities | join(",")) profiles cannot dispatch"] end)})),
        profiles: ([profiles | .flags = ([if .refused then "refused: \(.refused)" else empty end,
            if .tier != null and ($aliases[.tier] // null) == null then "tier \(.tier) has no alias" else empty end,
-           if .tier == null and .model_id != null then "model \(.model_id) has no alias; the definition of the member applies" else empty end]) | {key: .name, value: .}] | from_entries),
+           if .base != null and .tier == null and .model_id != null then "model \(.model_id) has no alias; the definition of the member applies" else empty end]) | {key: .name, value: .}] | from_entries),
        escalate: ($d[0].escalate | with_entries(.value = {tier: .value, model: $tiers[.value]})),
        members: [$all | sort_by(.seq // 0)[] | .name as $k | .project as $mp | mclass as $c | .roles as $ab | ($mp + "/" + $k) as $sk
          | {name: $k, roles: $ab, class: $c, model: (.model // null),
@@ -704,10 +745,10 @@ RESOLVEJQ="$RESOLVE_HEAD"'
   def mclass: if ((.roles // []) | length) > 0 and all((.roles // [])[]; $rc[.] == "read-only") then "read-only" else "write" end;
   (if $proj == "" then [] else (($m[0].projects // {})[$proj] // {}) | to_entries | sort_by(.value.seq // 0) end) as $E
   | refusal // (
-      # only the base the profile names serves, and only when it belongs to the project and is of the right class
-      ([$E[] | select(.key == $p.base and (.value | (any((.roles // [])[]; $rc[.] == $rclass)) and mclass == $p.class))][0]) as $sel
-      | if $sel == null then {code: 1, err: "no member of project \($proj) serves the \($role) role: the \($p.base) base is not registered for it (qargi agent add \($p.base) --project \($proj))"}
-        else {code: 0, out: {role: $role, class: $rclass, profile: $pn,
+      # Class fallback selects a profile. The registered member must still serve this role.
+      ([$E[] | select(.key == $p.base and (.value | any((.roles // [])[]; . == $role and $rc[.] == $rclass) and mclass == $p.class))][0]) as $sel
+      | if $sel == null then {code: 1, err: "no member of project \($proj) serves the \($role) role: the \($p.base) base is not registered for it (include \($role) in --roles when registering with qargi agent add \($p.base) --project \($proj))"}
+        else {code: 0, record: $sel.value, out: {role: $role, class: $rclass, profile: $pn,
           profile_source: (if $want == null then "class-fallback" elif $p.source == "project" then "project" else "shipped" end),
           base: $p.base, member: $sel.key,
           tier: $p.tier, model: $p.model, model_id: $p.model_id, effort: $p.effort, opt_in: $p.opt_in, purpose: $p.purpose}} end
@@ -822,7 +863,9 @@ models_extras() { # project own-runtime answers runtimes-json -> the table of a 
     | .runtimes = $xr
     | .profiles |= with_entries(.key as $n | ($rts[$n] // $own) as $rt
         | if $rt == $own then .value += {runtime: $rt}
-            | if ($cmd | not) and .value.tier == null and .value.model == null and .value.model_id != null and (.value.model_id | test($pd.model_pattern // "^.+$") | not)
+            # As in resolve_for, only the explicit profile model must fit here. A role model may belong to the cloud runtime.
+            | if ($cmd | not) and (.value.via_roles | not) and .value.tier == null and .value.model == null
+                 and .value.model_id != null and (.value.model_id | test($pd.model_pattern // "^.+$") | not)
               then .value.refused = "the \($n) profile is refused on \($own): model \(.value.model_id) is not in the catalog of \($own) and does not match its pattern"
                 | .value.flags = ["refused: " + .value.refused] else . end
           elif $ex[$rt] != null then .value = (($ex[$rt].profiles[$n] // .value) + {runtime: $rt})
@@ -893,18 +936,47 @@ resolve_command() { # role profile-or-empty project runtime -> the logical base,
     fi
     echo "qargi: $(jq -r .err <<<"$res")" >&2; exit "$code"
   fi
-  if [ -n "$JSON" ]; then jq --arg x "${HASX:-}" --arg rt "${RT:-}" '.out | if $x != "" then . + {runtime: $rt} else . end' <<<"$res"; return 0; fi
+  if [ -n "$JSON" ]; then local_answer "$res"; return; fi
   jq -r --arg rt "${HASX:+ $RT}" '.out | "\(.member) \(.model // .model_id) \(.effort // "default") \(.profile)\($rt)"' <<<"$res"
 }
 
+local_answer() { # The same JSON for either mode. Prepare reuses this probe when it asks for a profile.
+  jq --arg x "$HASX" --arg rt "$RT" --arg sandbox "$sandbox" \
+    '.out | if $sandbox != "" then . + {sandbox: $sandbox} else . end
+          | if $x != "" then . + {runtime: $rt} else . end' <<<"$1"
+}
+
+request_lookup() {
+  # prepared_request hashes a read-only profile lookup during prepare and run.
+  # The outer verb checks the box. DA_NOSETUP alone must never exempt a public call.
+  [ "${DA_NOSETUP:-}" = 1 ] && [ -n "$JSON" ] && [ "$1" = command ] || return 1
+  local -a caller
+  mapfile -d '' -t caller < "/proc/$PPID/cmdline" || return 1
+  local arg
+  for arg in "${caller[@]:1}"; do
+    case $arg in
+      -B|-I) continue;;
+      "$root/lib/prepared_request.py"|"$root/lib/local_run.py") return 0;;
+      *) return 1;;
+    esac
+  done
+  return 1
+}
+
 resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, or the reason on stderr (exit 1, or 2 for a refusal)
-  local role=$1 prof=$2 proj=$3 pf prov pd res code noeff=false mem mm want ov mode own bad
+  local role=$1 prof=$2 proj=$3 pf prov pd res code noeff=false mem mm want ov mode own bad repo attached=''
   # shellcheck disable=SC2034  # refuse (lib/lib.sh) names the verb and the project of its contract line from these
   PROJECT=$proj QARGI_VERB="agent for"
   pf=$(pf_json "$proj"); own=$(provider_for "$proj" local) || exit $?
   pick_runtime "$role" "$prof" "$proj" "$own" "$pf"
   prov=$RT
   mode=$(apy dmode "$prov") || exit 1
+  sandbox=''
+  if ! request_lookup "$mode"; then
+    sandbox=$(pymod rolecard sandbox "$proj" "$prov" "$(role_class "$role")" attached) || refuse member-sandbox-off verb="agent for"
+    # A second line says that the sandbox attaches, whatever level the owner's exception leaves the run.
+    case $sandbox in *$'\n'attached) attached=1 sandbox=${sandbox%$'\n'attached};; esac
+  fi
   if [ "$mode" = command ]; then resolve_command "$role" "$prof" "$proj" "$prov"; return; fi
   ! no_effort "$prov" local || noeff=true
   pd=$(pdesc "$prov" local) || exit 1
@@ -921,25 +993,30 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
   # a provider that cannot set the model per dispatch runs the member's own model and no other
   ov=$(pymod provider effective "$prov" local per_dispatch_model_override ${proj:+--project "$proj"} 2>/dev/null) || ov=no
   if [ "$ov" = no ]; then
-    mem=$(jq -r .out.member <<<"$res"); mm=$(jq -r --arg p "$proj" --arg m "$mem" '.projects[$p][$m].model // ""' "$MEMBERS_FILE")
+    mem=$(jq -r .out.member <<<"$res"); mm=$(jq -r '.record.model // ""' <<<"$res")
     want=$(jq -r '.out.model // .out.model_id // ""' <<<"$res")
     if [ -n "$mm" ] && [ -n "$want" ] && [ "$mm" != "$want" ] && [ "$mm" != "$(jq -r '.out.model_id // ""' <<<"$res")" ]; then
       echo "qargi: the provider $prov cannot set the model per dispatch (per_dispatch_model_override is not supported on local), so member $mem (model $mm) cannot run the $(jq -r .out.profile <<<"$res") profile (model $want). Give the $mem base that model (qargi agent remove $mem --project $proj, then qargi agent add $mem --model $want --project $proj), or choose a profile with the model of the member" >&2
       exit 2
     fi
   fi
-  if [ -n "$JSON" ]; then jq --arg x "$HASX" --arg rt "$prov" '.out | if $x != "" then . + {runtime: $rt} else . end' <<<"$res"; return 0; fi
+  if [ -n "$attached" ]; then
+    if ! repo=$(repo_path "$proj") || ! apy current "$proj" "$prov" "$repo" "$COPIES" <<<"$res"; then
+      echo "qargi: cannot verify the member file for $prov. Check the current checkout and refresh the selected member (qargi agent refresh $(jq -r .out.member <<<"$res") --project $proj) before dispatch" >&2
+      exit 1
+    fi
+  fi
+  if [ -n "$JSON" ]; then local_answer "$res"; return; fi
   jq -r --arg rt "${HASX:+ $prov}" '.out | "\(.member) \(.model // "-") \(.effort // "default") \(.profile)\($rt)"' <<<"$res"
   if [ "$(jq -r '.out.model // ""' <<<"$res")" = "" ]; then
     echo "qargi: warning: model $(jq -r '.out.model_id' <<<"$res") has no alias; the definition of member $(jq -r .out.member <<<"$res") applies. To pass an alias, give the profile a tier that has one in place of the model, such as tier: frontier" >&2
   fi
 }
 
-# the cloud resolver, in jq (with $PJQ and RESOLVE_HEAD): one role, one profile -> the profile's base, tier, model id and effort, or the
-# refusal. Which instance runs it is decided by resolve_cloud, from the registry.
+# Keep the declared tier separate from a pinned ID's catalog tier. Only a foreign ID needs the fallback.
 CLOUDJQ="$RESOLVE_HEAD"'
-  refusal // {code: 0, out: {role: $role, class: $rclass, profile: $pn, base: $p.base, tier: $p.tier, model: $p.model, model_id: $p.model_id,
-    effort: $p.effort, opt_in: $p.opt_in}}'
+  refusal // {code: 0, out: {class: $rclass, profile: $pn, base: $p.base, tier: $p.tier, model_id: $p.model_id,
+    fallback_tier: (pprofiles[$pn].tier // $d[0].profiles[$pn].tier), effort: $p.effort, opt_in: $p.opt_in}}'
 
 cloud_inst() { # name -> the registry record when the name is a registered cloud instance, else nothing (inst_get dies on a miss: in a subshell)
   [ -f "$REG" ] || return 0
@@ -948,7 +1025,7 @@ cloud_inst() { # name -> the registry record when the name is a registered cloud
 
 resolve_cloud() { # role profile-or-empty project -> prints INSTANCE MODEL EFFORT PROFILE (or --json), or the reason on stderr (exit 1, or 2 for a refusal)
   local role=$1 prof=$2 proj=$3 pf prov pd res code noeff=false base cls model effort req out rc ovm=no ove=yes
-  local inst='' why='' ov
+  local inst='' why='' ov tier matches
   [ -n "$proj" ] || usage_die "--surface cloud needs --project (the bases are named <project>-worker and <project>-reviewer)"
   pf=$(pf_json "$proj"); prov=$(provider_for "$proj" cloud) || exit $?
   ! no_effort "$prov" cloud || noeff=true
@@ -959,14 +1036,26 @@ resolve_cloud() { # role profile-or-empty project -> prints INSTANCE MODEL EFFOR
   code=$(jq -r .code <<<"$res")
   if [ "$code" != 0 ]; then echo "qargi: $(jq -r .err <<<"$res")" >&2; exit "$code"; fi
   prof=$(jq -r .out.profile <<<"$res"); base=$(jq -r .out.base <<<"$res"); cls=$(jq -r .out.class <<<"$res")
+  tier=$(jq -r '.out.tier // empty' <<<"$res"); model=$(jq -r '.out.model_id // empty' <<<"$res")
+  if [ -z "$tier" ]; then
+    # Use the same regex engine and whole-ID match as project.sh, on the cloud provider alone.
+    matches=$(python3 -I -c 'import json, re, sys
+print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) else "no")' "$model" <<<"$pd" 2>/dev/null) \
+      || fail "could not check the model $model: the definition of $prov has no usable model pattern (qargi provider check $prov)"
+    if [ "$matches" = no ]; then
+      tier=$(jq -r '.out.fallback_tier // empty' <<<"$res")
+      [ -n "$tier" ] || usage_die "the model of the $prof profile does not match the cloud provider and the profile has no tier"
+      model=$(jq -r --arg t "$tier" '.tiers[$t] // empty' <<<"$pd")
+    fi
+  fi
   if [ "$(jq -r .out.opt_in <<<"$res")" = true ] && [ -z "$OPTIN" ]; then
     echo "qargi: the $prof profile is opt-in (it runs the frontier model on a cloud session): pass --opt-in when you or the person who dispatches the task names it" >&2; exit 2
   fi
   # the model id and the effort come from the provider's adapter (the profile's tier, on the cloud surface); a model with no tier is used as it is
-  model=$(jq -r '.out.model_id // empty' <<<"$res"); effort=$(jq -r '.out.effort // empty' <<<"$res")
-  if [ -n "$(jq -r '.out.tier // empty' <<<"$res")" ] && [ -n "$model" ]; then
+  effort=$(jq -r '.out.effort // empty' <<<"$res")
+  if [ -n "$tier" ] && [ -n "$model" ]; then
     adapter_run "$prov" cloud resolve --check || exit $?
-    req=$(jq -nc --arg t "$(jq -r .out.tier <<<"$res")" --arg e "$effort" --arg p "$prof" '{surface: "cloud", tier: $t, effort: (if $e == "" then null else $e end), profile: $p}')
+    req=$(jq -nc --arg t "$tier" --arg e "$effort" --arg p "$prof" '{surface: "cloud", tier: $t, effort: (if $e == "" then null else $e end), profile: $p}')
     out=$(adapter_run "$prov" cloud resolve <<<"$req") && rc=0 || rc=$?
     [ "$rc" = 0 ] || die "the adapter of the provider '$prov' could not resolve the $prof profile on the cloud surface (exit $rc): $(jq -r '.error // empty' <<<"$out" 2>/dev/null)"
     model=$(jq -r .model <<<"$out"); effort=$(jq -r '.effort_native // empty' <<<"$out")
@@ -1103,7 +1192,8 @@ case $verb in
     [ -z "$RUNTIME" ] || printf '%s' "$RUNTIME" | grep -Eq '^[a-z][a-z0-9-]{0,40}$' || usage_die "--runtime: a runtime name (lower-case letters, digits and '-', at most 41)"
     [ -n "$PROJ" ] || PROJ=$(pymod help infer)
     case $SURFACE in
-      ''|local) resolve_for "$a" "$PROFILE" "$PROJ";;
+      ''|local) resolve_for "$a" "$PROFILE" "$PROJ" || exit $?
+        [ -n "$JSON" ] || echo "SANDBOX=$sandbox";;
       cloud) [ -z "$RUNTIME" ] || usage_die "--runtime is for the local surface: a cloud instance runs on its own platform"
         [ -n "$PROJ" ] || PROJ=$(pymod help infer); resolve_cloud "$a" "$PROFILE" "$PROJ";;
       *) usage_die "--surface: local or cloud";;

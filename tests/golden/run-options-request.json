@@ -2,9 +2,9 @@
  "base": "worker",
  "binding": {
   "catalog": "0e4c4993038a3c56e0fea5da59ceacca63399c79f6646c2c92a733901035f70c",
-  "composition": "e4407df4f3a0e4000f3171a7a492472ddcee074dc9f32ec7e43c34ebf944765e",
+  "composition": "fdffafdb164cd2f786ba5b8556be7f66e90bfcfe638189d18142ff5b58ebfb24",
   "policy": "289d5fb8fad66cecf04349ebef37454de22e87c969e734532aa0de95ae314c48",
-  "runtime": "159373a3a03996fff094b67ba84d3d1ea94bba27b5404ead5f1e5caf3b50369a",
+  "runtime": "ff88dc8293ff87d18458d0bdb589a51ac5489b2ab9b1503c102ee1dfcc534339",
   "selection": "0f172a3394df5c3dca49389ce9aa9cda872158ce190b0ccd677e0dc0be570fba"
  },
  "class": "write",

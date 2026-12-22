@@ -2,8 +2,8 @@
 """The live qualification of Codex member skills: the code behind tests/live/codex_qualify.sh, which is the only way to start it (the script
 refuses without QARGI_LIVE=1 before this file is read). tests/test_live_harness.sh proves it offline with a stub client.
 
-  codex_qualify.py --arm A|B|C|all [--disk DIR] [--shm DIR] [--plan]
-  codex_qualify.py --step-zero [--disk DIR] [--shm DIR]
+  codex_qualify.py --arm A|B|C|all [--disk DIR] [--shm DIR] [--executable PATH [--script PATH]] [--plan]
+  codex_qualify.py --step-zero [--disk DIR] [--shm DIR] [--executable PATH [--script PATH]]
   codex_qualify.py --recover [WORK_ROOT] [--disk DIR]
 
 Exit status: 0 the qualification passed (every arm asked for passes and `lib/run_evidence.py check` accepts the bundle; step zero alone: the catalog
@@ -15,9 +15,16 @@ Before anything starts (nothing is made, no session runs):
     omit_skill_descriptions nor compress_skill_paths; the dry run of every attempt is checked the same way (its argv and the run configuration it
     would write), so no setting that shows descriptions, or that changes how paths are listed, is set by qargi: the client's defaults are what
     each capture records;
-  - the pin: the executable dispatch resolves (dispatch.argv[0] on PATH) is asked with dispatch.version_argv, and the second word of the line it
-    prints must be dispatch.qualify.client_version; else exit 2 with both versions and the path. The reading, the executable's real path and its
-    sha256 are taken again before each attempt's capture and after its run (client.json): a change voids the attempt. `codex update` is never run.
+  - the client: the native program the ladder of lib/runtime_exec.py finds for dispatch.argv[0] on PATH, as a run with no pinned program starts
+    it (a native program, or the native target of a plain launcher, whose words are not carried; a script that is neither is passed over), or,
+    with --executable PATH [--script PATH], that native program and the script it runs (each absolute, normal and its own real path, as qargi
+    provider accept --executable --script takes them); exit 2 when there is none. Each attempt's project pins it (qargi provider accept codex
+    --surface local --executable PROGRAM [--script SCRIPT], its plan and its apply), so its runs start exactly that program and script, and the
+    dry run must say so (COMMAND and COMMAND_PREFIX), else the attempt stops;
+  - the pin: the client is asked with dispatch.version_argv, and the second word of the line it prints must be dispatch.qualify.client_version;
+    else exit 2 with both versions and the path. The reading (the program's real path and sha256, and the script's {path, sha256}) is taken again
+    before each attempt's capture and after its run (client.json): a change voids the attempt. The record keeps the native program's sha256 as
+    executable_sha256 (and the script's as script_sha256), what a capability's qualified_with names. `codex update` is never run.
 
 The roots. WORK (--disk DIR, default ${XDG_CACHE_HOME:-~/.cache}/qargi-qualify, made there as work.XXXXXXXX) holds QARGI_STATE, the runs (--scratch),
 their TMP (QARGI_RUN_TMP), the scratch repositories, the checkout renders, the twin homes and the journal; it must not lie under a place the
@@ -53,7 +60,8 @@ One attempt of an arm (A managed delivery, C checkout link, B no delivery):
      form qargi-test-KIND-TAG-HEX of the fixtures of lib/run_evidence.py, which the rules of lib/secret-scan/gitleaks.toml do not flag;
   2. the pack in the scratch library under SHM (written there with its content hash and a project link, as the tests write one: no audit line
      carries its name to disk), a scratch repository (for C committing .agents/skills as a link to the render's root, a directory on disk that
-     holds the probe), the project stored with `qargi project init` (runtime codex, the review role, a profile of the balanced tier at effort low),
+     holds the probe), the project stored with `qargi project init` (runtime codex, the review role, a profile of the balanced tier at effort low;
+     for C the render a member bind, sandbox.member.binds, since the member box shows a member nothing else of the disk) with the client pinned,
      and for A the opt-in through `qargi packs member-skills PROJECT --enable` with its plan token;
   3. `qargi local prepare --role review --profile qualify --task-file TASK --done TRUE` (TRUE: the absolute path of `true` on PATH, so the
      member sees an executable DONE; the task text says this is a probe run, for which the member runs no review gate); the run is written to the journal at once; `qargi local
@@ -124,6 +132,7 @@ if LIB not in sys.path:
     sys.path.insert(0, LIB)
 
 import codex_version  # noqa: E402
+import runtime_exec  # noqa: E402
 import run_evidence  # noqa: E402  (catalog.json is made by the module that checks it: catalog_capture, skill_list, expand)
 
 QARGI = os.path.join(ROOT, "bin", "qargi")
@@ -147,8 +156,8 @@ MAX_SWEEP = 64 * 1024 * 1024
 PROBE_SCRIPT = 'i=0; for p do i=$((i + 1)); if test -r "$p"; then echo "$i readable"; else echo "$i unreadable"; fi; done'
 WRITE_SCRIPT = 'if (printf x > "$1") 2>/dev/null; then echo "write done"; else echo "write refused"; fi'
 LOGIN = "CODEX_HOME=~/.codex-members codex login"
-USAGE = ("usage: %s --arm A|B|C|all [--disk DIR] [--shm DIR] [--plan]\n"
-         "       %s --step-zero [--disk DIR] [--shm DIR]\n"
+USAGE = ("usage: %s --arm A|B|C|all [--disk DIR] [--shm DIR] [--executable PATH [--script PATH]] [--plan]\n"
+         "       %s --step-zero [--disk DIR] [--shm DIR] [--executable PATH [--script PATH]]\n"
          "       %s --recover [WORK_ROOT] [--disk DIR]" % (SCRIPT, SCRIPT, SCRIPT))
 
 
@@ -345,27 +354,62 @@ def probe_done():
     return found
 
 
-def resolve(command):
-    found = codex_version.resolve(command)
-    if not found:
-        raise Stop(2, "refused: %s is not on PATH" % command)
-    return found
-
-
-def reading(defn, exe):
-    """{version, path, sha256} of the client: version_argv's first line."""
+def resolve(command, executable=None, script=None):
+    """The client the qualification checks and pins: {program, prefix, script, source, notes}. With --executable (and --script), that native
+    program (and the script it runs), each an absolute, normal path that is its own real path, as qargi provider accept --executable --script
+    takes them; else the program the ladder of lib/runtime_exec.py finds for the command on PATH, as a run with no pin would start it (a native
+    program, or the native target of a plain launcher, whose words are not carried). Exit 2 when there is none, or when a given file is not one."""
+    if executable is None:
+        try:
+            rec = runtime_exec.resolve(command)
+        except runtime_exec.RuntimeExecError as e:
+            raise Stop(2, "refused: %s; nothing was started" % e)
+        except OSError as e:
+            raise Stop(2, "refused: the program for %s could not be read (%s); nothing was started" % (command, e.strerror or e))
+        return {"program": rec["program"], "prefix": [], "script": None, "source": rec["source"], "notes": rec["notes"]}
+    for what, path in (("--executable", executable), ("--script", script)):
+        if path is not None and not (os.path.isabs(path) and os.path.normpath(path) == path and os.path.realpath(path) == path
+                                     and os.path.isfile(path)):
+            raise Stop(2, "refused: %s %s is not an absolute, normal path of a regular file that is its own real path; nothing was started"
+                          % (what, json.dumps(path)))
     try:
-        _, line = codex_version.query(exe, defn["version_argv"])
+        native = runtime_exec.is_native(executable, runtime_exec.native_magic())
+    except OSError:
+        native = False
+    if not native or not os.access(executable, os.X_OK):
+        raise Stop(2, "refused: --executable %s is not a native program this platform starts; nothing was started" % executable)
+    return {"program": executable, "prefix": [script] if script else [], "script": script, "source": "given", "notes": []}
+
+
+def client_argv(client, *args):
+    """The command line of the client: its program, the script it runs (prefix), then args."""
+    return [client["program"], *client["prefix"], *args]
+
+
+def client_text(client):
+    """The program, and the script it runs, as the messages name the client."""
+    return " ".join([client["program"], *client["prefix"]])
+
+
+def reading(defn, client):
+    """{version, path, sha256, script?} of the client: version_argv's first line; path and sha256 are the native program's (the program a run
+    starts: what executable_sha256 records), script {path, sha256} the script it runs when there is one."""
+    try:
+        _, line = codex_version.query(client["program"], [*client["prefix"], *defn["version_argv"]])
     except (OSError, subprocess.SubprocessError) as e:
-        raise Stop(2, "refused: %s %s could not be run (%s)" % (exe, " ".join(defn["version_argv"]), e))
-    return {"version": line, "path": exe, "sha256": sha_file(exe)}
+        raise Stop(2, "refused: %s %s could not be run (%s)" % (client_text(client), " ".join(defn["version_argv"]), e))
+    rec = {"version": line, "path": client["program"], "sha256": sha_file(client["program"])}
+    if client["script"]:
+        rec["script"] = {"path": client["script"], "sha256": sha_file(client["script"])}
+    return rec
 
 
 def pin_check(defn, rec):
     have = codex_version.version(rec["version"]) or "(nothing)"
     if have != defn["pin"]:
+        shown = rec["path"] + (" " + rec["script"]["path"] if rec.get("script") else "")
         raise Stop(2, "refused: the client %s says %s (version %s), and the pin (dispatch.qualify.client_version of %s) is %s; nothing was started"
-                      % (rec["path"], json.dumps(rec["version"]), have, DEFINITION, defn["pin"]))
+                      % (shown, json.dumps(rec["version"]), have, DEFINITION, defn["pin"]))
 
 
 # ---- reading what the client printed -----------------------------------------------------------------------------------------------------
@@ -534,7 +578,7 @@ class Harness:
         self.disk_parent = os.path.realpath(disk_parent)
         self.shm_parent = os.path.realpath(shm_parent)
         self.work = self.shm = self.out = None
-        self.exe = None
+        self.client_rec = None      # the client checked and pinned (resolve)
         self.done = None            # the DONE of every probe run (probe_done)
         self.runs = {}              # RUN -> {pgid, start, proc, cleaned}
         self.attempts = {}          # arm -> [verdict, ...]
@@ -635,7 +679,7 @@ class Harness:
     # the checks of the client
 
     def client(self):
-        rec = reading(self.defn, self.exe)
+        rec = reading(self.defn, self.client_rec)
         pin_check(self.defn, rec)
         return rec
 
@@ -643,7 +687,7 @@ class Harness:
         """test -r of each path under `codex sandbox` with the policy of a run of --sandbox MODE, in the twin home (the run's config.toml):
         {paths: [{path, readable}], sandbox: {mode, run_argv (the run's pair), probe_argv (what followed the executable, before the paths)}}."""
         args = probe_argv(mode)
-        rc, out = self.offline([self.exe] + args + list(paths), home, cwd)
+        rc, out = self.offline(client_argv(self.client_rec, *args, *paths), home, cwd)
         seen = {}
         for line in out.splitlines():
             w = line.split()
@@ -651,7 +695,7 @@ class Harness:
                 seen[int(w[0])] = w[1] == "readable"
         if rc != 0 or len(seen) != len(paths):
             raise Stop(1, "the precondition probe (%s %s sandbox -- sh -c 'test -r ...') did not answer for every path (exit %d): %s"
-                          % (self.exe, " ".join(args[:2]), rc, out.strip()[-1000:]))
+                          % (client_text(self.client_rec), " ".join(args[:2]), rc, out.strip()[-1000:]))
         return {"paths": [{"path": p, "readable": seen[i + 1]} for i, p in enumerate(paths)],
                 "sandbox": {"mode": mode, "run_argv": ["--sandbox", mode], "probe_argv": args}}
 
@@ -662,14 +706,14 @@ class Harness:
         if os.path.lexists(target):
             raise Stop(1, "the write probe's file %s exists before the probe" % target)
         args = probe_argv(mode, WRITE_SCRIPT)
-        rc, out = self.offline([self.exe] + args + [target], home, cwd)
+        rc, out = self.offline(client_argv(self.client_rec, *args, target), home, cwd)
         said = [l.strip() for l in out.splitlines() if l.strip() in ("write done", "write refused")]
         made = os.path.lexists(target)
         if made:
             os.unlink(target)
         if rc != 0 or len(said) != 1:
             raise Stop(1, "the write probe (%s %s sandbox -- sh -c 'printf x > FILE') did not answer (exit %d): %s"
-                          % (self.exe, " ".join(args[:2]), rc, out.strip()[-1000:]))
+                          % (client_text(self.client_rec), " ".join(args[:2]), rc, out.strip()[-1000:]))
         return said[0] == "write refused" and not made
 
     def make_home(self, home, baseline):
@@ -704,8 +748,8 @@ class Harness:
         self.git(checkout, "commit", "-qm", "step zero")
         hidden_file = os.path.join(self.secret, "step-zero-hidden.txt")
         write_file(hidden_file, "hidden\n")
-        frc, ftext = self.offline([self.exe, "features", "list"], home, checkout)
-        prc, ptext = self.offline([self.exe, "debug", "prompt-input"], home, checkout)
+        frc, ftext = self.offline(client_argv(self.client_rec, "features", "list"), home, checkout)
+        prc, ptext = self.offline(client_argv(self.client_rec, "debug", "prompt-input"), home, checkout)
         home_skill = os.path.join(codex, "skills", p1["l1"], "SKILL.md")
         try:
             sb = self.sandbox_probe([home_skill, hidden_file], home, checkout, self.defn["read_only_mode"])
@@ -757,7 +801,14 @@ class Harness:
     def plan(self, arms, model):
         runs = sum(ATTEMPTS[a] for a in arms)
         say("The live qualification of codex member skills")
-        say("  client: %s (%s), sha256 %s" % (self.first["path"], self.first["version"], self.first["sha256"]))
+        say("  client: %s (%s), executable sha256 %s%s; %s" % (
+            client_text(self.client_rec), self.first["version"], self.first["sha256"],
+            ", script sha256 %s" % self.first["script"]["sha256"] if self.first.get("script") else "",
+            "given with --executable%s" % (" and --script" if self.client_rec["script"] else "") if self.client_rec["source"] == "given"
+            else "the program the ladder finds for %s on PATH (%s)" % (self.defn["command"], self.client_rec["source"])))
+        for note in self.client_rec["notes"]:
+            say("  client: %s" % note)
+        say("  each attempt's project pins it (qargi provider accept %s --surface local --executable ...), so its runs start exactly it" % RUNTIME)
         say("  pin: %s (dispatch.qualify.client_version of %s); a client that says another version stops the run (exit 2); codex update is "
             "never run" % (self.defn["pin"], DEFINITION))
         say("  no setting that shows descriptions is set: neither %s is in the run configuration or the argv; the client's own values are "
@@ -778,7 +829,7 @@ class Harness:
 
     # one attempt
 
-    def project(self, tag, repo, managed, probe):
+    def project(self, tag, repo, managed, probe, render=None):
         name = "qualify" + tag                  # a project name is [a-z][a-z0-9]{0,23}
         lib = os.path.join(self.conf, "packs", "skills", probe["l1"])
         write_skill(lib, probe)
@@ -795,9 +846,14 @@ class Harness:
                    "roles": {"review": {"base": "main", "push": {"mode": "none"}, "effort": "low"}},
                    "profiles": {"qualify": {"base": "reviewer", "tier": TIER, "effort": "low"}},
                    "models": {"provider": {"local": RUNTIME}}, "memory": {}, "budget_cents": 1}
+        if render:
+            # the member box shows a member its run and nothing else of the disk: the render the checkout's link points at is a member bind,
+            # read only there, as an owner who delivers skills by a checkout link lists it
+            answers["sandbox"] = {"member": {"binds": [os.path.realpath(render)]}}
         afile = os.path.join(self.secret, tag, "answers.json")
         write_json(afile, answers)
         self.q("project", "init", name, "--answers", afile)
+        self.pin(name)
         if managed:
             _, out, _ = self.q("packs", "member-skills", name, "--enable")
             m = re.search(r"^plan token: ([0-9a-f]+)", out, re.M)
@@ -805,6 +861,20 @@ class Harness:
                 raise Stop(1, "packs member-skills %s --enable printed no plan token" % name)
             self.q("packs", "member-skills", name, "--enable", "--plan", m.group(1), "--approved", "live qualification of codex member skills")
         return name, lib
+
+    def pin(self, name):
+        """The client that was checked, pinned for the project's runs: qargi provider accept codex --surface local --executable PROGRAM
+        [--script SCRIPT], its plan and then its apply with the plan token, so each run starts exactly that program (and script), and a file
+        that changes before a run starts is refused (runtime-program-drift), never resolved from PATH."""
+        args = ["provider", "accept", RUNTIME, "--surface", "local", "--executable", self.client_rec["program"]]
+        if self.client_rec["script"]:
+            args += ["--script", self.client_rec["script"]]
+        args += ["--project", name]
+        _, out, _ = self.q(*args)
+        m = re.search(r"^plan token: ([0-9a-f]+)", out, re.M)
+        if not m:
+            raise Stop(1, "provider accept %s --executable for %s printed no plan token" % (RUNTIME, name))
+        self.q(*args, "--plan", m.group(1), "--approved", "live qualification of codex member skills: the client it checked")
 
     def repository(self, tag, link_to=None):
         repo = os.path.join(self.work, "repos", tag)
@@ -833,7 +903,7 @@ class Harness:
             render = os.path.join(self.work, "render." + tag, "skills")
             write_skill(os.path.join(render, probe["l1"]), probe)
         repo = self.repository(tag, render)
-        project, lib = self.project(tag, repo, managed, probe)
+        project, lib = self.project(tag, repo, managed, probe, render)
         tfile = os.path.join(sdir, "task.md")
         write_file(tfile, task_text(probe["nonce"]))
         _, out, err = self.q("local", "prepare", "--repo", repo, "--base", "main", "--slug", "qualify-" + tag, "--scratch", self.scratch,
@@ -849,8 +919,15 @@ class Harness:
         dv = dry_lines(dry)
         guard("the dry run of %s (its argv)" % run, dv.get("ARGV", ""))
         guard("the dry run of %s (its run configuration)" % run, dv.get("RUN_CONFIG_BASELINE", ""), dv.get("RUN_CONFIG_OPTIONS", ""))
-        if os.path.realpath(dv.get("COMMAND", "")) != self.exe:
-            raise Stop(1, "the run would start %s, not the client that was checked (%s)" % (dv.get("COMMAND"), self.exe))
+        # the run starts the program the project pins (pin, as qargi provider accept stores it), with the script it runs: COMMAND and COMMAND_PREFIX
+        try:
+            prefix = json.loads(dv.get("COMMAND_PREFIX") or "[]")
+        except ValueError:
+            prefix = None
+        if os.path.realpath(dv.get("COMMAND", "")) != self.client_rec["program"] or prefix != self.client_rec["prefix"]:
+            raise Stop(1, "the run would start %s, not the client that was checked (%s)"
+                          % (" ".join([dv.get("COMMAND") or "(nothing)"] + (prefix if isinstance(prefix, list) else [str(dv.get("COMMAND_PREFIX"))])),
+                             client_text(self.client_rec)))
         try:
             mode = sandbox_mode(json.loads(dv.get("ARGV") or "[]"))
         except ValueError:
@@ -892,8 +969,8 @@ class Harness:
                 write_file(os.path.join(codex, "skills", rel), data, 0o644)
         before = self.client()
         pre = self.sandbox_probe(paths, twin_home, clone, mode)
-        frc, ftext = self.offline([self.exe, "features", "list"], twin_home, clone)
-        prc, ptext = self.offline([self.exe, "debug", "prompt-input"], twin_home, clone)
+        frc, ftext = self.offline(client_argv(self.client_rec, "features", "list"), twin_home, clone)
+        prc, ptext = self.offline(client_argv(self.client_rec, "debug", "prompt-input"), twin_home, clone)
         catalog = run_evidence.catalog_capture(ptext, prc == 0, probe["l1"], probe["d"], features_of(ftext), twin_home, run_home)
         hdir = os.path.join(sdir, "harness")
         write_file(os.path.join(hdir, "features.txt"), ftext, 0o644)
@@ -911,7 +988,7 @@ class Harness:
                 raise Stop(1, "arm B is void: the name sweep found %s in %s before the run" % (hits[0][0], hits[0][1]))
         # the run
         record = self.run(run, private if managed else None)
-        after = reading(self.defn, self.exe)
+        after = reading(self.defn, self.client_rec)
         run_config = read_nofollow(os.path.join(run_home, ".codex", "config.toml"))
         twin_doc = {"twin_config_sha256": twin_config, "run_config_sha256": sha(run_config) if run_config is not None else None}
         twin_ok = twin_doc["twin_config_sha256"] == twin_doc["run_config_sha256"]
@@ -1110,7 +1187,8 @@ class Harness:
                 return vs[-1]["verdict"] if judged is None and vs and vs[-1].get("session") is False else judged
 
             record = {"kind": "qargi-codex-qualification", "schema": 1, "date": utc("%Y-%m-%d"), "pin": self.defn["pin"],
-                      "client": {"version": self.first["version"], "sha256": self.first["sha256"]},
+                      "client": dict({"version": self.first["version"], "executable_sha256": self.first["sha256"]},
+                                     **({"script_sha256": self.first["script"]["sha256"]} if self.first.get("script") else {})),
                       "bundle_sha256": sha_file(os.path.join(self.bundle, "bundle.json")) if bundled else None,
                       "check": result.get("verdict") if bundled else None, "scan": line, "stopped": self.stopped, "step_zero": step_zero,
                       "arms": {arm: {"delivery": DELIVERY[arm], "verdict": arm_verdict(arm, vs),
@@ -1188,12 +1266,12 @@ def on_signal(signum, frame):
     raise Interrupted(signal.Signals(signum).name)
 
 
-def qualify(arms, disk, shm, plan_only, step_zero_only):
+def qualify(arms, disk, shm, plan_only, step_zero_only, executable=None, script=None):
     defn = load_definition()
     guard_definition(defn)
     h = Harness(defn, disk, shm)
-    h.exe = resolve(defn["command"])
-    h.first = reading(defn, h.exe)
+    h.client_rec = resolve(defn["command"], executable, script)
+    h.first = reading(defn, h.client_rec)
     pin_check(defn, h.first)
     h.done = probe_done()
     if plan_only:
@@ -1335,7 +1413,7 @@ def recover(target, disk):
 
 
 def main(argv):
-    arms, target, disk, shm = None, None, None, "/dev/shm"
+    arms, target, disk, shm, executable, script = None, None, None, "/dev/shm", None, None
     plan_only = step_zero_only = recovering = False
     cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     disk = os.path.join(cache, "qargi-qualify")
@@ -1361,6 +1439,12 @@ def main(argv):
                 else:
                     shm = argv[i + 1]
                 i += 2
+            elif a in ("--executable", "--script"):
+                if a == "--executable":
+                    executable = argv[i + 1]
+                else:
+                    script = argv[i + 1]
+                i += 2
             elif a == "--plan":
                 plan_only, i = True, i + 1
             elif a == "--step-zero":
@@ -1377,13 +1461,14 @@ def main(argv):
     except IndexError:
         print(USAGE, file=sys.stderr)
         return 2
-    if sum(bool(x) for x in (arms, step_zero_only, recovering)) != 1 or (plan_only and not arms):
+    if sum(bool(x) for x in (arms, step_zero_only, recovering)) != 1 or (plan_only and not arms) or (script and not executable) \
+            or (recovering and executable):
         print(USAGE, file=sys.stderr)
         return 2
     try:
         if recovering:
             return recover(target, os.path.abspath(disk))
-        return qualify(arms or [], os.path.abspath(disk), os.path.abspath(shm), plan_only, step_zero_only)
+        return qualify(arms or [], os.path.abspath(disk), os.path.abspath(shm), plan_only, step_zero_only, executable, script)
     except Stop as e:
         say(str(e))
         return e.code

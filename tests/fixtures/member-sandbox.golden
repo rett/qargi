@@ -1,0 +1,202 @@
+{
+  "per_call": {
+    "write": {
+      "argv": [
+        "--unshare-user",
+        "--uid", "UID",
+        "--gid", "GID",
+        "--disable-userns",
+        "--unshare-cgroup",
+        "--unshare-ipc",
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-uts",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop", "ALL",
+        "--clearenv",
+        "--chdir", "$ROOT/scratch/qargi.abcdef/clone",
+        "--ro-bind", "/", "/",
+        "--proc", "/proc",
+        "--tmpfs", "/dev",
+        "--dev-bind", "/dev/full", "/dev/full",
+        "--dev-bind", "/dev/null", "/dev/null",
+        "--dev-bind", "/dev/random", "/dev/random",
+        "--dev-bind", "/dev/urandom", "/dev/urandom",
+        "--dev-bind", "/dev/zero", "/dev/zero",
+        "--symlink", "/proc/self/fd", "/dev/fd",
+        "--symlink", "/proc/self/fd/0", "/dev/stdin",
+        "--symlink", "/proc/self/fd/1", "/dev/stdout",
+        "--symlink", "/proc/self/fd/2", "/dev/stderr",
+        "--dir", "/dev/shm",
+        "--remount-ro", "/dev",
+        "--tmpfs", "/dev/shm",
+        "--tmpfs", "$ROOT",
+        "--ro-bind", "$ROOT/scratch/qargi.abcdef", "$ROOT/scratch/qargi.abcdef",
+        "--bind", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/scratch/qargi.abcdef/clone",
+        "--bind", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/scratch/qargi.abcdef/out",
+        "--bind", "$ROOT/temporary", "$ROOT/temporary",
+        "--bind", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/home",
+        "--ro-bind", "$ROOT/conf/projects/p.json", "$ROOT/conf/projects/p.json",
+        "--ro-bind", "$ROOT/conf/secret-scan/p.allow", "$ROOT/conf/secret-scan/p.allow",
+        "--ro-bind", "$ROOT/conf/install.json", "$ROOT/conf/install.json",
+        "--ro-bind", "$ROOT/lead/tools", "$ROOT/lead/tools",
+        "--ro-bind", "$ROOT/lead/installed", "$ROOT/lead/installed",
+        "--ro-bind-data", "FD", "$ROOT/conf/instances.json",
+        "--ro-bind-data", "FD", "$ROOT/conf/agents.json",
+        "--ro-bind-data", "FD", "$ROOT/state/sessions.json",
+        "--ro-bind-data", "FD", "$ROOT/state/local-runs.jsonl",
+        "--"
+      ],
+      "writable": [
+        "$ROOT", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/temporary", "/dev/full", "/dev/null", "/dev/random", "/dev/shm", "/dev/urandom", "/dev/zero", "/proc"
+      ],
+      "exposed": [
+        "$ROOT/conf/agents.json", "$ROOT/conf/install.json", "$ROOT/conf/instances.json", "$ROOT/conf/projects/p.json", "$ROOT/conf/secret-scan/p.allow", "$ROOT/lead/installed", "$ROOT/lead/tools", "$ROOT/scratch/qargi.abcdef", "$ROOT/state/local-runs.jsonl", "$ROOT/state/sessions.json"
+      ]
+    },
+    "read-only": {
+      "argv": [
+        "--unshare-user",
+        "--uid", "UID",
+        "--gid", "GID",
+        "--disable-userns",
+        "--unshare-cgroup",
+        "--unshare-ipc",
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-uts",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop", "ALL",
+        "--clearenv",
+        "--chdir", "$ROOT/scratch/qargi.abcdef/clone",
+        "--ro-bind", "/", "/",
+        "--proc", "/proc",
+        "--tmpfs", "/dev",
+        "--dev-bind", "/dev/full", "/dev/full",
+        "--dev-bind", "/dev/null", "/dev/null",
+        "--dev-bind", "/dev/random", "/dev/random",
+        "--dev-bind", "/dev/urandom", "/dev/urandom",
+        "--dev-bind", "/dev/zero", "/dev/zero",
+        "--symlink", "/proc/self/fd", "/dev/fd",
+        "--symlink", "/proc/self/fd/0", "/dev/stdin",
+        "--symlink", "/proc/self/fd/1", "/dev/stdout",
+        "--symlink", "/proc/self/fd/2", "/dev/stderr",
+        "--dir", "/dev/shm",
+        "--remount-ro", "/dev",
+        "--tmpfs", "/dev/shm",
+        "--tmpfs", "$ROOT",
+        "--ro-bind", "$ROOT/scratch/qargi.abcdef", "$ROOT/scratch/qargi.abcdef",
+        "--ro-bind", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/scratch/qargi.abcdef/clone",
+        "--bind", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/scratch/qargi.abcdef/out",
+        "--bind", "$ROOT/temporary", "$ROOT/temporary",
+        "--bind", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/home",
+        "--ro-bind", "$ROOT/conf/projects/p.json", "$ROOT/conf/projects/p.json",
+        "--ro-bind", "$ROOT/conf/secret-scan/p.allow", "$ROOT/conf/secret-scan/p.allow",
+        "--ro-bind", "$ROOT/conf/install.json", "$ROOT/conf/install.json",
+        "--ro-bind", "$ROOT/lead/tools", "$ROOT/lead/tools",
+        "--ro-bind", "$ROOT/lead/installed", "$ROOT/lead/installed",
+        "--ro-bind-data", "FD", "$ROOT/conf/instances.json",
+        "--ro-bind-data", "FD", "$ROOT/conf/agents.json",
+        "--ro-bind-data", "FD", "$ROOT/state/sessions.json",
+        "--ro-bind-data", "FD", "$ROOT/state/local-runs.jsonl",
+        "--"
+      ],
+      "writable": [
+        "$ROOT", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/temporary", "/dev/full", "/dev/null", "/dev/random", "/dev/shm", "/dev/urandom", "/dev/zero", "/proc"
+      ],
+      "exposed": [
+        "$ROOT/conf/agents.json", "$ROOT/conf/install.json", "$ROOT/conf/instances.json", "$ROOT/conf/projects/p.json", "$ROOT/conf/secret-scan/p.allow", "$ROOT/lead/installed", "$ROOT/lead/tools", "$ROOT/scratch/qargi.abcdef", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/state/local-runs.jsonl", "$ROOT/state/sessions.json"
+      ]
+    }
+  },
+  "process": {
+    "write": {
+      "argv": [
+        "--unshare-user",
+        "--uid", "UID",
+        "--gid", "GID",
+        "--unshare-cgroup",
+        "--unshare-ipc",
+        "--unshare-pid",
+        "--unshare-uts",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop", "ALL",
+        "--clearenv",
+        "--chdir", "$ROOT/scratch/qargi.abcdef/clone",
+        "--ro-bind", "/", "/",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/dev/shm",
+        "--tmpfs", "$ROOT",
+        "--ro-bind", "/run/resolver", "/run/resolver",
+        "--ro-bind", "$ROOT/scratch/qargi.abcdef", "$ROOT/scratch/qargi.abcdef",
+        "--bind", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/scratch/qargi.abcdef/clone",
+        "--bind", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/scratch/qargi.abcdef/out",
+        "--bind", "$ROOT/temporary", "$ROOT/temporary",
+        "--bind", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/home",
+        "--ro-bind", "$ROOT/conf/projects/p.json", "$ROOT/conf/projects/p.json",
+        "--ro-bind", "$ROOT/conf/secret-scan/p.allow", "$ROOT/conf/secret-scan/p.allow",
+        "--ro-bind", "$ROOT/conf/install.json", "$ROOT/conf/install.json",
+        "--ro-bind", "$ROOT/lead/tools", "$ROOT/lead/tools",
+        "--ro-bind", "$ROOT/lead/installed", "$ROOT/lead/installed",
+        "--ro-bind-data", "FD", "$ROOT/conf/instances.json",
+        "--ro-bind-data", "FD", "$ROOT/conf/agents.json",
+        "--ro-bind-data", "FD", "$ROOT/state/sessions.json",
+        "--ro-bind-data", "FD", "$ROOT/state/local-runs.jsonl",
+        "--"
+      ],
+      "writable": [
+        "$ROOT", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/temporary", "/dev", "/dev/full", "/dev/null", "/dev/pts", "/dev/random", "/dev/shm", "/dev/tty", "/dev/urandom", "/dev/zero", "/proc"
+      ],
+      "exposed": [
+        "$ROOT/conf/agents.json", "$ROOT/conf/install.json", "$ROOT/conf/instances.json", "$ROOT/conf/projects/p.json", "$ROOT/conf/secret-scan/p.allow", "$ROOT/lead/installed", "$ROOT/lead/tools", "$ROOT/scratch/qargi.abcdef", "$ROOT/state/local-runs.jsonl", "$ROOT/state/sessions.json", "/run/resolver"
+      ]
+    },
+    "read-only": {
+      "argv": [
+        "--unshare-user",
+        "--uid", "UID",
+        "--gid", "GID",
+        "--unshare-cgroup",
+        "--unshare-ipc",
+        "--unshare-pid",
+        "--unshare-uts",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop", "ALL",
+        "--clearenv",
+        "--chdir", "$ROOT/scratch/qargi.abcdef/clone",
+        "--ro-bind", "/", "/",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/dev/shm",
+        "--tmpfs", "$ROOT",
+        "--ro-bind", "/run/resolver", "/run/resolver",
+        "--ro-bind", "$ROOT/scratch/qargi.abcdef", "$ROOT/scratch/qargi.abcdef",
+        "--ro-bind", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/scratch/qargi.abcdef/clone",
+        "--bind", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/scratch/qargi.abcdef/out",
+        "--bind", "$ROOT/temporary", "$ROOT/temporary",
+        "--bind", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/home",
+        "--ro-bind", "$ROOT/conf/projects/p.json", "$ROOT/conf/projects/p.json",
+        "--ro-bind", "$ROOT/conf/secret-scan/p.allow", "$ROOT/conf/secret-scan/p.allow",
+        "--ro-bind", "$ROOT/conf/install.json", "$ROOT/conf/install.json",
+        "--ro-bind", "$ROOT/lead/tools", "$ROOT/lead/tools",
+        "--ro-bind", "$ROOT/lead/installed", "$ROOT/lead/installed",
+        "--ro-bind-data", "FD", "$ROOT/conf/instances.json",
+        "--ro-bind-data", "FD", "$ROOT/conf/agents.json",
+        "--ro-bind-data", "FD", "$ROOT/state/sessions.json",
+        "--ro-bind-data", "FD", "$ROOT/state/local-runs.jsonl",
+        "--"
+      ],
+      "writable": [
+        "$ROOT", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/temporary", "/dev", "/dev/full", "/dev/null", "/dev/pts", "/dev/random", "/dev/shm", "/dev/tty", "/dev/urandom", "/dev/zero", "/proc"
+      ],
+      "exposed": [
+        "$ROOT/conf/agents.json", "$ROOT/conf/install.json", "$ROOT/conf/instances.json", "$ROOT/conf/projects/p.json", "$ROOT/conf/secret-scan/p.allow", "$ROOT/lead/installed", "$ROOT/lead/tools", "$ROOT/scratch/qargi.abcdef", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/state/local-runs.jsonl", "$ROOT/state/sessions.json", "/run/resolver"
+      ]
+    }
+  }
+}

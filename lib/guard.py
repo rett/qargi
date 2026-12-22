@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qargi __guard: a PreToolUse hook for the local members' Bash, Monitor, Edit, Write, NotebookEdit, Read and Grep tools and their MCP tools. Reads the hook's
+"""qargi __guard: a PreToolUse hook for the local members' Bash, Monitor, Edit, Write, NotebookEdit, Read, Grep and Glob tools and their MCP tools. Reads the hook's
 JSON on stdin and refuses (exit 2, reason on stderr) what would publish, reach out or change a skill, and a call of an MCP tool that the tool packs of the
 member's role do not allow (MCP TOOLS, before the decisions, says which). A barrier, not
 proof: a second barrier beside the git wrapper (which has no credentials) and `qargi local verify`; an agent that goes
@@ -8,7 +8,7 @@ out of its way can still get around it, which is why verify exists.
 Two layers. The hook protocol (HOOK PROTOCOL below) is data: where in the hook's JSON the tool, the command, the paths and the working
 directory are, which tool names are a shell, a write or a read, and how a refusal is given back (exit status and stream, or JSON on
 standard output). It turns the hook's input into a neutral Call(kind, name, command, path, cwd) and a refusal into the hook's answer.
-The decisions (judge and everything it calls) see only the Call. The data of the runtime that qargi was built for is CLAUDE_HOOK, used
+The decisions (judge and everything it calls) see only the Call. The shipped default hook is used
 when the hook command names no provider; `--provider NAME` reads it from the barrier.hook of that provider's local definition instead
 (the shipped ones and the library's), and a provider whose definition has no usable hook data refuses every call, in the plain way (exit 2,
 reason on stderr), since it has no other. A refusal, a failure and an unknown class are given back in the provider's way.
@@ -56,7 +56,7 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     Known limit: the clone's own install.sh (and its lib/install_record.py) is the member's file, and in a clone of qargi it is a whole
     installer: run with the live HOME, `bash install.sh --user` moves every recorded runtime of the lead's install to the clone (a bare
     --user from another tool moves them all). The guard does not refuse it; the lead's verify of the patches is the backstop);
-  - qargi project init (it stores a whole answers file, so it is a way to models.extensions, models.accept_no_barrier and models.reads_ack, which have gated verbs;
+  - qargi project init (it stores a whole answers file, so it is a way to models.extensions, models.accept_no_barrier, models.accept_no_sandbox and models.reads_ack, which have gated verbs;
     found like the skill verbs), and qargi project set of any models answer, of release.*, of test_command, of gates, of env.*, of site.* (the commands, environment and site the lead later runs or builds), of packs.* (the opt-out of the render check), of git.* and review.* (the identity and the author rule qargi review apply gives the commits it applies, and the scrub command and trailer policy qargi review check runs), of ci.* and methodology_accepted (the CI jobs left out of the gate comparison, the deviations the lead accepts), of runs.* (the refs that verify and clean accept as a runtime's own) and of
     roles.<role>.tools, a whole role or roles (the tools env apply installs and local prepare checks out; the other answers stay open), and of profiles.<name>.runtime, a whole profile or profiles (the runtime a profile's members run on; the other answers of a profile stay open). A project verb the guard cannot read is
     refused: set with a path that is missing or built by xargs, a variable, a substitution, a brace or a glob; and any command with the word project,
@@ -98,7 +98,8 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     repository's `skills/` directory included, and in its run directories stays allowed: protection is by the
     resolved path relative to the roots above, never by the word `skills`.
 Provider: `qargi provider accept` (it records that the owner accepts a provider surface with no read-only barrier, which lets a
-read-only role run there) is refused to a member, found like the skill verbs, and so is every other provider verb that changes the
+read-only role run there, and with --executable or --clear pins the program a runtime's members are started with) is refused to a member,
+found like the skill verbs, and so is every other provider verb that changes the
 definitions (new, import, seal, remove, rename, enable, disable, attest, and any verb added later: only the ones in
 PROVIDER_READ, list, show, effective, require-barrier, skills-dirs, of, layout, require-skills, launch, addenda, notes, model, runtimes, reads-warning, reads-ack and reads-info, stay allowed;
 check records what it verified and may run a pack's code, and adapter-run runs the adapter, so both are refused with their own reasons).
@@ -243,8 +244,8 @@ Judge state: the lead's judge salt (STATE/media/judge/salt, mode 600), the pendi
   them are what the key of a judge's brief is rebuilt from, so lib/medium_judge.py writes the key nowhere while a judge works. A read below media/judge is refused
   as a read below research/quotes is, with its own reason: the same words, links, variables, recursive readers and searches, among them a search that starts at
   media/judge, at media/ above it or at any directory above that (the state, the home directory). ls, stat and test of it, and cd into it, stay allowed. This holds
-  a member on a runtime whose hook runs the guard; a member of a runtime without the hook (a Codex member) is held by its sandbox, which confines its writes, not
-  its reads (docs/skills-tools-and-memory/media.md).
+  a member on a runtime whose hook runs the guard. A hookless runtime relies on its sandbox, which may confine only writes
+  (docs/skills-tools-and-memory/media.md).
 Artifact store: the lead's artifact store (STATE/artifacts: the objects of a medium's binary items and the index of their imports) is written by qargi artifact
   import alone and read by the lead: a write into it is refused as a write into the history is, and a read below it is refused as a read below media/judge is,
   with its own reason (Stored), the same words, links, variables, recursive readers and searches, among them a search that starts at artifacts/ or at a directory
@@ -404,10 +405,33 @@ is read as the words of STRING. An option the table does not know may take the n
 of a shell is the first word past its options (bash -c -e STRING, -co errexit STRING); when the options cannot be read, every word after -c is read as a command.
 Not seen: a script built by code (python -c ...), a program or a verb held in a variable, the output of a substitution handed to sh -c (`bash -c "$(echo qargi upgrade)"`).
 
-Codes: six families of refusal carry a code of lib/refusals.json (class guard, exit 2), given back as `[CODE] ` before the sentence, which is the sentence it always was, and a
+Member sandbox (MEMBER SANDBOX below): the guard reads at each call whether the member sandbox holds the member, from the answers of its project (the hook
+command's --project, else the project the lead's registry records for the run the call is made in). It holds unless the answers carry the owner's record
+models.accept_no_sandbox.local.RUNTIME, exactly {by, at, reason}, for the runtime whose hook this is, and that record covers the write class only: a member of
+the read-only class (its hook's --class, the run's class in the registry, or a read-only role among the roles of its hook) is always held. Answers that cannot be
+read refuse every call. Under the sandbox a shell call (Bash, Monitor) passes only when its whole command is the envelope `TOOL/bin/qargi __box RUN <<'TAG'`,
+a body and a last line TAG (one anchored pattern: TOOL the installed tool root as the card writes it, TAG QARGI_BOX and at most 32 letters, digits or _, no line
+of the body equal to TAG, no NUL, at most MAX_COMMAND characters), and RUN is a run the lead's registry names as written, open, of that project, of one of the
+member's roles and not of the write class for a read-only member. Then the body is judged as the command, with the clone as the directory (the rules above are
+the second layer). Everything else is refused with the line to use. An envelope is checked the same way when the sandbox does not hold. Every member file
+names its project and roles in its hook command (lib/agent.sh guard_command), and under a project the hook names a shell or file-tool call that finds no
+run is refused, never judged as before. A hook command that names no project is an older member file: in a member's run (the member mark set) every call
+of it is refused until the member is refreshed (HOOK_WITHOUT_PROJECT); without the mark the project is the registry's project of the run the call is made
+in, and a call made in no run of the registry is judged as before.
+Under the sandbox the file tools (Read, Grep, Glob, Edit, Write, NotebookEdit) reach only what the box shows (lib/member_sandbox.py visible): the path,
+resolved as the rules above resolve it (~, variables, links; for Glob the directory its pattern starts in, below its path), must be one the member's
+view of its run shows (the run the call is made in, else the run the path lies in or whose TMP it is, held to the same project, role and class), written
+only in the clone (write class), OUT and TMP; a search tool with no path reaches the call's directory. A link swapped between this check and the tool's own
+open of the path is not seen (a stated limit: the box holds the shell, the guard only checks the file tools' paths).
+Codes: ten families of refusal carry a code of lib/refusals.json (class guard, exit 2), given back as `[CODE] ` before the sentence, which is the sentence it always was, and a
 `  next:` line after it (GUARD_NEXT, the table of the codes and their next steps): ro-write-outside (a read-only run writes only OUT and TMP), ro-second-tree (a clone, an
 init or a worktree made inside the clone), ro-env-restricted (a variable that decides what runs), member-push (a push, or reaching out), member-lead-verb (a qargi verb of the
-lead's) and member-run-record (the run's own record, or the run directory). Every other refusal is the one line `qargi guard: ...`, as before.
+lead's), member-run-record (the run's own record, or the run directory), and the four of the member sandbox: member-box-envelope (a shell command outside
+its envelope, or a body that holds its closing line), member-box-run (an envelope or a file tool's path in a run the member may not work in: not named by the
+registry, closed, of another project or role, of the write class for a read-only member, or not the run the call is made in), member-box-path (a file tool's
+path the box does not show or let the member write, a path in no run, a call that names no path) and member-hook-stale (a hook command that names no
+project, in a member's run). Every other refusal is the one line `qargi guard: ...`, as before (the answers of the project or the tool root the sandbox cannot
+read, too).
 
 Failure: the guard fails closed. Any unexpected exception ends in exit 2 with the reason on stderr. Input that is empty, is not
 valid UTF-8 or is not JSON is refused (exit 2): the call cannot be read. Known limits outside this file: a hook that cannot start, exits other than 0 or 2, times out or prints invalid
@@ -694,7 +718,7 @@ GLOB_ENTRIES = 100000                                        # directory entries
 NAME_MAX = 255                                               # the longest name of a directory entry (readdir's d_name): a glob pattern that needs more characters than this matches no name (glob_matcher)
 HOLD_DIRS = 20000                                            # directories looked into, in all, below the directories a call removes, moves or copies over, to find a project's skills or agents directory in one (holds_resource); more is refused
 HARDLINK_WALK = 100000                                       # entries of a source tree read, in all, where a recursive copy goes over a directory that is there, to find a file of many names it writes into (copied_over); more is refused
-BUDGET = 5.0                                                 # seconds of checking before a call is refused, counted from the start of judge() and checked in every loop (tick): the hook is killed at its timeout, and a hook that times out does not block
+BUDGET = 5.0                                                 # seconds from file screening or the start of judge(), checked in loops (tick): a hook killed at its timeout does not block
 MAX_BRACE = 256                                              # words one brace expression may stand for; more is refused, not cut (the words past the cut would be unchecked)
 MAX_BRACE_WORK = 20000                                       # brace words, in all, that one call may expand
 _DEADLINE = [None]
@@ -748,6 +772,8 @@ def member_kept_answer(path):
     adds or changes."""
     if path == "models.reads_ack" or path.startswith("models.reads_ack."):
         return "qargi project set of %s writes the owner's acknowledgement of a runtime's read exposure (models.reads_ack) and is not available to an agent: a member may never write it, and it has no plan token here (qargi provider accept --reads and qargi provider enable --runtime have)" % path
+    if path == "models.runtime_exec" or path.startswith("models.runtime_exec."):
+        return "qargi project set of %s changes the program the owner pinned for a runtime's members (models.runtime_exec) and is not available to an agent: a member may never write it, and it has no plan token here (qargi provider accept NAME --surface local --executable PATH and --clear have)" % path
     if path == "models" or path.startswith("models."):
         return "qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent (qargi provider enable and qargi provider accept have a plan token)" % path
     if path in EXECUTED_ANSWERS or path.startswith(tuple(a + "." for a in EXECUTED_ANSWERS)):
@@ -2974,6 +3000,10 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-push": "return patches in OUT; the lead takes them in",
     "member-lead-verb": "report what you need in your task output; the lead, or the owner for a skill, runs the verb",
     "member-run-record": "write your outputs in OUT and report; the lead's registry records the run",
+    "member-box-envelope": "write the command between the BOX: line of your CARD and a last line QARGI_BOX",
+    "member-box-run": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP",
+    "member-box-path": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope",
+    "member-hook-stale": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)",
 }
 
 
@@ -2993,6 +3023,11 @@ def framed(why, text):
     """The text of a refusal as the hook gives it back: for a refusal with a code `[CODE] ` before the sentence and a `next:` line after it; any other as it is."""
     code = getattr(why, "code", None)
     return text if code is None else "[%s] %s\n  next: %s" % (code, text, GUARD_NEXT[code])
+
+
+def with_code(code, text):
+    """A whole refusal (text, from `qargi guard: `) of the family code, framed as framed() frames one."""
+    return framed(coded(text, code), text)
 
 
 NO_RUN = ("under the read-only class nothing is written or changed here: no run directory (the place of OUT and of the clone) is found from this directory, "
@@ -3104,9 +3139,9 @@ def run_dir_refusal(full):
     return None
 
 
-def registered_tmps():
-    """(run, tmpdir) for every line of the lead's registry that names an absolute temporary directory for a run, both as real paths."""
-    for st in state_dirs():
+def registry_records():
+    """Yield records in registry order, latest last."""
+    for st in sorted(state_dirs()):
         try:
             with open(os.path.join(st, REGISTRY), encoding="utf-8", errors="replace") as f:
                 for n, line in enumerate(f):
@@ -3116,10 +3151,34 @@ def registered_tmps():
                         e = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(e, dict) and isinstance(e.get("run"), str) and isinstance(e.get("tmpdir"), str) and os.path.isabs(e["tmpdir"]):
-                        yield os.path.realpath(e["run"]), os.path.realpath(e["tmpdir"])
+                    if isinstance(e, dict) and isinstance(e.get("run"), str):
+                        yield e
         except OSError:
             pass
+
+
+_FILE_RUNS = [None]  # One validated snapshot through the file call's sandbox and ordinary rules.
+
+
+def registry_rows():
+    if _FILE_RUNS[0] is not None:
+        yield from _FILE_RUNS[0].items()
+        return
+    for row in registry_records():
+        yield os.path.realpath(row["run"]), row
+
+
+def registered_tmp(row):
+    tmp = row.get("tmpdir")
+    return os.path.realpath(tmp) if isinstance(tmp, str) and os.path.isabs(tmp) else None
+
+
+def registered_tmps():
+    for run, row in registry_rows():
+        if _FILE_RUNS[0] is not None and "cleaned" in row:
+            continue
+        if tmp := registered_tmp(row):
+            yield run, tmp
 
 
 @functools.cache                                     # the files do not change while one command is judged
@@ -8544,7 +8603,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if name == "project.sh":
         words = ["project"] + words
     if name == "gated_answers.py":                       # store behind the dedicated provider and member-skills gates
-        return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier, models.reads_ack and packs.member_skills for the verbs that have a plan token and is not available to an agent"
+        return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier, models.reads_ack and packs.member_skills, as well as models.accept_no_sandbox and models.runtime_exec, for the verbs that have a plan token and is not available to an agent"
     if name == "packs_audit.py":                         # only `store` writes accepted.json; scan, report, target and acceptance read (scan and target write the file they are given)
         if words[:1] != ["store"] and not any("$" in w or "`" in w for w in words):
             return None
@@ -8715,6 +8774,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         if why:
             return why
     if area == "provider" and verb == "accept":
+        if any(t.split("=")[0] in ("--executable", "--clear") for t in cut):     # words has no option: they are read from the uncut line
+            return "qargi provider accept --executable|--clear pins the program a runtime's members are started with (models.runtime_exec) and is not available to an agent"
         return "qargi provider accept records that you accept a provider with no read-only barrier and is not available to an agent"
     if area == "provider" and verb == "check":
         return "qargi provider check records what it verified of a library pack (and may run the pack's code) and is not available to an agent"
@@ -9139,6 +9200,8 @@ def tar_targets(rest):
 #   tool_names     kind -> tool names. shell: runs a command; write: changes the file it names; read: reads the file it names; search:
 #                  reads like read and also reaches the directory it names. A call that names no tool is a shell command; a tool in
 #                  no list is not judged, unless its name has the form of the runtime's MCP tool names (mcp_refusal below)
+#   glob_pointers  optional: tool name -> the pointers to a glob pattern the tool expands below its path (a read or search tool): the directory the
+#                  pattern starts in (pattern_dir) is joined to the path, and an absolute pattern is its own path
 #   deny           how a refusal is given back: {"exit": N, "stream": "stderr"|"stdout"} prints the reason there, or {"exit": 0,
 #                  "stdout": {...}} prints that JSON with "{reason}" replaced in every string; allow: {"exit": N}, the answer to a call that passes
 # The data must be complete: tool_names.shell is listed, and every kind that lists a tool has a pointer for its path (hook_problem).
@@ -9146,14 +9209,6 @@ def tar_targets(rest):
 
 Call = collections.namedtuple("Call", "kind name command path cwd")    # kind: shell, write, read, search or None; name: the runtime's name of the tool
 KINDS = ("shell", "write", "read", "search")
-
-CLAUDE_HOOK = {
-    "input": "json-stdin", "tool_pointer": "/tool_name", "command_pointer": "/tool_input/command", "cwd_pointer": "/cwd",
-    "path_pointers": {"write": ["/tool_input/file_path", "/tool_input/notebook_path"],
-                      "read": ["/tool_input/file_path", "/tool_input/notebook_path", "/tool_input/path"]},
-    "tool_names": {"shell": ["Bash", "Monitor"], "write": ["Edit", "Write", "NotebookEdit"], "read": ["Read"], "search": ["Grep"]},   # Monitor starts a shell command in the background: its `command` is judged as Bash's is
-    "deny": {"exit": 2, "stream": "stderr"}, "allow": {"exit": 0},
-}
 
 
 def pointer(doc, ptr):
@@ -9197,8 +9252,48 @@ def parse_call(hook, data):
     command = pointer(data, hook["command_pointer"]) or ""        # read for every call: a tool_input that cannot be read is an error
     kind = kind_of(hook, name)
     path = next((v for v in (pointer(data, p) for p in path_pointers(hook, kind)) if v), "")
+    for gp in (hook.get("glob_pointers") or {}).get(name) or () if kind in ("read", "search") else ():
+        pattern = pointer(data, gp)
+        if pattern:
+            if not isinstance(pattern, str) or not isinstance(path, str):
+                raise TypeError("%s: a glob pattern is a string" % gp)
+            path = pattern_reach(path, pattern)
+            if path:
+                # A read tool with a glob can walk a tree too. Keep refusing
+                # a read that provides no starting path under the sandbox.
+                kind = "search"
+            break
     cwd = (pointer(data, hook["cwd_pointer"]) if hook.get("cwd_pointer") else None) or os.getcwd()
     return Call(kind, name, command if kind == "shell" else "", path, cwd)
+
+
+GLOB_CHARS = re.compile(r"[*?\[\]{}()!+@]")                  # a character that may start a pattern in a glob (an extglob and a brace too)
+
+
+class GlobTraversal(ValueError):
+    """A glob can leave the tree rooted at its literal prefix."""
+
+
+def pattern_dir(pattern):
+    """The directory a glob pattern starts in: its literal part up to the last / before the first character that may be a pattern ("" for one that starts
+    with a pattern, / for one at the root); a pattern with no such character is the path it names."""
+    m = GLOB_CHARS.search(pattern)
+    if not m:
+        return pattern
+    # A literal parent step is resolved with the starting path. After a
+    # wildcard its reach depends on the matches (and links) the tool follows.
+    if ".." in pattern[m.start():].split("/"):
+        raise GlobTraversal
+    literal = pattern[:m.start()]
+    if "/" not in literal:
+        return ""
+    return literal[:literal.rindex("/")] or "/"
+
+
+def pattern_reach(base, pattern):
+    """The path a glob tool reaches with the pattern below base (an absolute pattern reaches its own root)."""
+    root = pattern_dir(pattern)
+    return os.path.join(base, root) if base else root
 
 
 def fill(node, reason):
@@ -9214,6 +9309,9 @@ def fill(node, reason):
 
 def refuse(hook, reason):
     """Give back a refusal in the hook's way; the exit status to end with."""
+    if hook is None:  # No validated protocol to answer in.
+        print(reason, file=sys.stderr)
+        return 2
     deny = hook["deny"]
     if "stdout" in deny:
         print(json.dumps(fill(deny["stdout"], reason)))
@@ -9222,7 +9320,7 @@ def refuse(hook, reason):
     return deny["exit"]
 
 
-HOOK_KEYS = ("input", "tool_pointer", "command_pointer", "cwd_pointer", "path_pointers", "tool_names", "deny", "allow")
+HOOK_KEYS = ("input", "tool_pointer", "command_pointer", "cwd_pointer", "path_pointers", "tool_names", "glob_pointers", "deny", "allow")
 
 
 class HookError(Exception):
@@ -9274,6 +9372,12 @@ def hook_problem(h):
     for kind in ("write", "read", "search"):
         if names.get(kind) and not path_pointers(h, kind):
             return "barrier.hook.path_pointers must give at least one pointer for %s (tool_names lists %s)" % (kind, ", ".join(names[kind]))
+    gp = h.get("glob_pointers", {})
+    readers = set(names.get("read") or ()) | set(names.get("search") or ())
+    if not (isinstance(gp, dict) and all(isinstance(v, list) and v and all(_is_pointer(p) for p in v) for v in gp.values())):
+        return "barrier.hook.glob_pointers must be a map of tool names to lists of JSON pointers"
+    for n in sorted(set(gp) - readers):
+        return "barrier.hook.glob_pointers names %s, which tool_names does not list as a read or search tool" % n
     deny = h.get("deny")
     if not (isinstance(deny, dict) and _is_exit(deny.get("exit")) and (("stdout" in deny) != ("stream" in deny))
             and set(deny) <= {"exit", "stream", "stdout"} and (deny.get("stream") in ("stderr", "stdout") if "stream" in deny else isinstance(deny["stdout"], dict))):
@@ -9301,8 +9405,8 @@ def _has_reason(node):
     return False
 
 
-def hook_of(name):
-    """The hook protocol data of the local definition of a provider. HookError when there is none or it is not usable."""
+def provider_hook(name):
+    """Return the validated hook and its definition so even MCP errors can use the hook's denial."""
     provider = _provider()
     try:
         d = provider.definition(name, "local")
@@ -9315,7 +9419,19 @@ def hook_of(name):
     why = hook_problem(barrier.get("hook"))
     if why:
         raise HookError("the hook protocol of provider %s cannot be used: %s" % (name, why))
-    return barrier["hook"]
+    return barrier["hook"], d
+
+
+def provider_mcp(hook, doc):
+    mcp = doc.get("resources", {}).get("mcp")
+    return checked_mcp(hook, mcp) if mcp is not None else None
+
+
+def hook_of(name):
+    """The usable hook protocol of a local provider, for member rendering."""
+    hook, doc = provider_hook(name)
+    provider_mcp(hook, doc)
+    return hook
 
 
 # --- MCP TOOLS: a member calls only the tools its role's tool packs give it
@@ -9330,11 +9446,48 @@ def hook_of(name):
 # The role is the one of the run: the run the member mark names (QARGI_MEMBER_RUN) or the nearest run directory above the call's directory, and of
 # that run the project and the role the lead's registry records (never a file of the run directory). An MCP call names no path, so a member a session
 # starts in a directory outside the run has no run to be found by: its hook command then says whose member it is, `--project P --roles a,b` (written
-# when the member is added or refreshed and its roles have tool packs; the member's file is protected), and the call must be allowed for every one of
+# in every member's file when the member is added or refreshed; the member's file is protected), and the call must be allowed for every one of
 # those roles, each held to its class, since the guard cannot tell which of them the task is. With neither a run nor a hook command that names the
 # member the call is refused. Nothing of this reads a shell command.
 
-DEFAULT_MCP = {"permission_rule": "mcp__{server}__{tool}", "name_key": "nonword-underscore"}  # what resources.mcp of the definition whose hook data is the default above says of the names: used when the hook command names no provider (a test holds the two together)
+def checked_mcp(hook, mcp):
+    """Validate the names the hook must leave to pack authorization."""
+    import packs_mcp
+    # An unusable form would leave MCP calls unclaimed. A tool classified
+    # by the hook would bypass pack authorization even with a valid form.
+    form = packs_mcp.form_of(mcp)
+    if form is None or re.search(r"[{}]", packs_mcp.PLACEHOLDER.sub("", form["rule"])):
+        raise HookError("invalid MCP naming rule")
+    packs_mcp.part(form["name_key"], "probe")
+    if any(packs_mcp.is_claimed(form, name) for names in hook["tool_names"].values() for name in names):
+        raise HookError("hook and MCP tool names overlap")
+    return mcp
+
+
+def shipped_defaults():
+    """The unqualified hook, its acceptance key and its MCP names come from the same shipped definition."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import member_policy
+    doc = member_policy.shipped().default
+    hook = doc["barrier"]["hook"]
+    why = hook_problem(hook)
+    if why:
+        raise HookError(why)
+    try:
+        mcp = doc["resources"]["mcp"]
+        names = checked_mcp(hook, {k: mcp[k] for k in ("permission_rule", "name_key")})
+    except Exception:
+        # The shipped default requires MCP names. Keep only the protocol to refuse every call.
+        return None, hook, None
+    return doc["provider"], hook, names
+
+
+try:
+    DEFAULT_RUNTIME, DEFAULT_HOOK, DEFAULT_MCP = shipped_defaults()
+except Exception:
+    # The dispatcher imports this module. Refuse at the common entry point.
+    DEFAULT_RUNTIME, DEFAULT_HOOK, DEFAULT_MCP = None, None, None
+
 _MCP = [DEFAULT_MCP]                                         # the MCP names of the runtime whose hook this is (main sets it for --provider NAME; None: the runtime has none, and no call is an MCP call)
 MEMBER = {"project": "", "roles": ()}                         # whose member the hook command says this is (--project P --roles a,b)
 MEMBER_PROJECT = re.compile(r"[a-z][a-z0-9]{0,23}\Z")                 # a project name (valid_project of lib/lib.sh)
@@ -9364,35 +9517,13 @@ def read_member(argv):
     return got["--project"], roles
 
 
-def mcp_of(name):
-    """What the local definition of a provider says of its MCP tool names (its resources.mcp), or None when it says nothing."""
-    provider = _provider()
-    try:
-        d = provider.definition(name, "local")
-    except provider.ProviderError as e:
-        raise HookError(str(e))
-    res = d.get("resources") if isinstance(d.get("resources"), dict) else {}
-    return res["mcp"] if isinstance(res.get("mcp"), dict) else None
-
-
 def registered_run(run):
     """The line of the lead's registry for the run directory (the last one that names it), or None: what the lead recorded when it prepared the run, the
     project and the role among it. The run's own files are not read for them: a member can write in the run directory."""
     real, found = os.path.realpath(run), None
-    for st in sorted(state_dirs()):
-        try:
-            with open(os.path.join(st, REGISTRY), encoding="utf-8", errors="replace") as f:
-                for n, line in enumerate(f):
-                    if not n % 256:
-                        tick()
-                    try:
-                        e = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(e, dict) and isinstance(e.get("run"), str) and os.path.realpath(e["run"]) == real:
-                        found = e
-        except OSError:
-            pass
+    for path, row in registry_rows():
+        if path == real:
+            found = row
     return found
 
 
@@ -9432,8 +9563,8 @@ def mcp_refusal(call):
         cases = [(r, CLASS == "read-only" or read_only_role(r)) for r in MEMBER["roles"]]
     else:
         return McpReason("no run directory is found from the directory of this call and the hook command does not say whose member this is, so the guard cannot tell "
-                         "which tool packs apply to the call of %s; a member whose roles have tool packs is rendered with its project and roles in the hook command "
-                         "(the lead refreshes it)" % M.shown(call.name))
+                         "which tool packs apply to the call of %s; every member is rendered with its project and roles in the hook command "
+                         "(the lead refreshes an older one)" % M.shown(call.name))
     for role, read_only in cases:
         why = M.refusal(P.conf(), project, role, read_only, call.name, form)
         if why:
@@ -9441,6 +9572,289 @@ def mcp_refusal(call):
                                                "the task is, and the call must be allowed for each of %s)" % ", ".join(r for r, _ in cases))
             return McpReason(why + more)
     return None
+
+
+# --- MEMBER SANDBOX: a shell call runs inside `qargi __box RUN` (lib/member_box.py), which starts it in the member's view (lib/member_sandbox.py)
+#
+# The requirement is read from the answers of the project at every call (the member file holds no copy that could go stale): required unless the owner's
+# record models.accept_no_sandbox.local.RUNTIME (lib/gated_answers.py sandbox_acceptances: exactly {by, at, reason}) is there for the runtime of this hook,
+# and then only for a member of the write class. The envelope is one anchored pattern, no parser: the shell runs the program at TOOL/bin/qargi with its
+# standard input from the quoted heredoc, so nothing of the body is expanded or run outside the box, and the body ends at the one line that equals the tag.
+
+_RUNTIME = [DEFAULT_RUNTIME]                                  # the runtime of this hook (main sets it for --provider NAME): the key of the owner's acceptance
+BOX_TAG = r"QARGI_BOX[A-Za-z0-9_]{0,32}"
+BOX_RUN = r"(/[A-Za-z0-9._/-]+)"
+PLAIN_PATH = re.compile(BOX_RUN + r"\Z")                    # a path the shell reads as one word, unquoted
+Need = collections.namedtuple("Need", "required project run row")   # run: the run the call is made in (the member mark or the cwd), row: its registry line
+
+
+class SandboxUnread(Exception):
+    """The guard cannot read whether the member sandbox holds the call: the message says why."""
+
+
+def box_tool():
+    """Keep __box on the checkout that selected the run registry."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paths as P
+    # Without overrides a different recorded installation would read live
+    # state, while this checkout prepared the run in its own .qargi.
+    if not P.explicit():
+        return P.tool_root()
+    return P.installed_tool_root() or P.tool_root()
+
+
+def box_line(tool, run):
+    return "%s/bin/qargi __box %s <<'QARGI_BOX'" % (tool, run or "RUN")
+
+
+def box_pattern(tool):
+    return re.compile(r"\A" + re.escape(tool) + r"/bin/qargi __box " + BOX_RUN + r" <<'(" + BOX_TAG + r")'\n(?P<body>.*)\n\2\n?\Z", re.DOTALL)
+
+
+def sandbox_acceptance(project):
+    """The owner's acceptance of running members of the project unboxed on this runtime ({by, at, reason}), or None. SandboxUnread when the answers cannot be read."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paths as P
+    import gated_answers as GA
+    try:
+        with open(os.path.join(P.conf(), "projects", project + ".json"), encoding="utf-8") as f:
+            doc = json.load(f)
+        if not isinstance(doc, dict):
+            raise ValueError("not a JSON object")
+        return GA.sandbox_acceptances(doc).get(_RUNTIME[0])
+    except (OSError, ValueError, RecursionError, GA.Refused) as e:
+        raise SandboxUnread("the answers of project %s cannot be read (%s), so the guard cannot tell whether the member sandbox holds this call; refusing it"
+                            % (project, " ".join(str(e).split())[:200] or type(e).__name__))
+
+
+def member_run(call):
+    """The run the call is made in: the one the member mark names, else the nearest run directory above the call's directory, or None."""
+    mark = os.environ.get(MEMBER_MARK)
+    if mark and is_run(os.path.realpath(mark)):
+        return os.path.realpath(mark)
+    return run_dir(call.cwd) if call.cwd else None
+
+
+HOOK_WITHOUT_PROJECT = ("qargi guard: the hook command names no project (--project P --roles a,b) and this call is made in a member's run (%s is set), so "
+                        "the guard cannot tell whether the member sandbox holds the member; refusing every call until the member is refreshed "
+                        "(qargi agent refresh NAME --project P), which writes its project and roles into the hook command." % MEMBER_MARK)
+
+
+def sandbox_need(call):
+    """Whether the member sandbox holds the call, and the project it is read from (Need). The project is the hook command's (then a call that finds no
+    run has none to fall back on: enveloped and file_refusal refuse it), else the one the lead's registry records for the run the call is made in. With
+    neither the call is judged as before (required False, project ""): only an older member file names no project, and main() refuses every call of
+    one made in a member's run (HOOK_WITHOUT_PROJECT)."""
+    run = member_run(call)
+    row = (registered_run(run) or {}) if run else {}
+    project = MEMBER["project"]
+    if not project:
+        p = row.get("project")
+        project = p if isinstance(p, str) and MEMBER_PROJECT.match(p) else ""
+    if not project:
+        return Need(False, "", run, row)
+    accepted = sandbox_acceptance(project)
+    if CLASS == "read-only":
+        write = False
+    elif row and row.get("project") == project:
+        write = row.get("class") == "write"
+    else:
+        write = bool(MEMBER["roles"]) and not any(read_only_role(r) for r in MEMBER["roles"])
+    return Need(not (accepted and write), project, run, row)
+
+
+def box_registry_row(run):
+    """The lead's registry line for RUN as `qargi __box RUN` reads it (lib/member_box.py): the last line of $QARGI_STATE/local-runs.jsonl whose run is the
+    same directory, and only when it names the run as written. None otherwise (also for a registry that is a link or cannot be read)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paths as P
+    reg, real, found = os.path.join(P.state(), REGISTRY), os.path.realpath(run), None
+    if os.path.islink(reg) or not os.path.isfile(reg):
+        return None
+    try:
+        with open(reg, encoding="utf-8", errors="replace") as f:
+            for n, line in enumerate(f):
+                if not n % 256:
+                    tick()
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and isinstance(e.get("run"), str) and os.path.realpath(e["run"]) == real:
+                    found = e
+    except OSError:
+        return None
+    return found if found and found.get("run") == run else None
+
+
+def wrong_runtime(row):
+    """A missing command request alone cannot identify an in-session run."""
+    runtime = _RUNTIME[0]
+    return (not runtime or "command_request" in row or row.get("in_session_runtime") != runtime
+            or row.get("runtime", runtime) != runtime)
+
+
+def box_run_refusal(run, row, need):
+    """The reason the member may not work in the run (its registry line row), or None: the run must be open, of the project the sandbox is read from, of one
+    of the member's roles, not of the write class for a read-only member, and the run the call is made in when there is one."""
+    if not row:
+        return "the lead's registry names no run %s (write the run directory as your task block gives it)" % run
+    if row.get("closed") or row.get("cleaned"):
+        return "the run %s is closed or cleaned" % run
+    if wrong_runtime(row):
+        return "the run %s is not for this in-session runtime" % run
+    project = row.get("project")
+    if not (isinstance(project, str) and MEMBER_PROJECT.match(project)):
+        return "the lead's registry names no project for the run %s" % run
+    if need.project and project != need.project:
+        return "the run %s is a run of project %s, not of %s" % (run, project, need.project)
+    cls = row.get("class")
+    if cls not in ("write", "read-only"):
+        return "the lead's registry has no valid class for the run %s" % run
+    if MEMBER["roles"] and row.get("ability") not in MEMBER["roles"]:
+        return "the run %s is a run of the role %s, which is not one of this member's roles (%s)" % (run, row.get("ability"), ", ".join(MEMBER["roles"]))
+    if CLASS == "read-only" and cls != "read-only":
+        return "the run %s is of the write class and this member is of the read-only class" % run
+    if need.run and os.path.realpath(run) != need.run:
+        return "the run %s is not the run this call is made in (%s)" % (run, need.run)
+    return None
+
+
+def box_refusal(need, tool, why, code="member-box-envelope"):
+    """The refusal of a shell call under the sandbox, of the family code (member-box-envelope, or member-box-run for a run the member may not work in):
+    why, and the exact envelope to use instead."""
+    held = ("the member sandbox holds the members of project %s" % need.project) if need.project else "this is an envelope of the member sandbox"
+    return with_code(code, "qargi guard: %s, and %s, so a shell command runs only inside its envelope: the line %s, the command on the lines after it, and a last "
+                           "line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)." % (why, held, box_line(tool, need.run if need.run else None)))
+
+
+def enveloped(call, need):
+    """(refusal, body call): the refusal of a shell call under the sandbox, or the call the envelope's body stands for (judged as the command, in the clone);
+    (None, None) when the command is no envelope and the sandbox does not hold it."""
+    command = call.command or ""
+    if "\0" in command or len(command) > MAX_COMMAND:
+        return raw_refusal(command), None
+    tool = box_tool()
+    if not PLAIN_PATH.match(tool):
+        return ("qargi guard: the tool root %s cannot be written as one word in a command, so no envelope of the member sandbox can name it; refusing the call "
+                "until qargi is installed in a plain directory." % json.dumps(tool)), None
+    m = box_pattern(tool).match(command)
+    if not m:
+        if not need.required:
+            return None, None
+        return box_refusal(need, tool, "this command is not the envelope"), None
+    run, tag, body = m.group(1), m.group(2), m.group("body")
+    if tag in body.split("\n"):
+        return box_refusal(need, tool, "a line of the envelope's body is its closing line %s, which would end the body early and run the rest outside the box" % tag), None
+    why = box_run_refusal(run, box_registry_row(run), need)
+    if why:
+        return box_refusal(need, tool, why, "member-box-run"), None
+    return None, Call(call.kind, call.name, body, "", os.path.join(run, "clone"))
+
+
+def file_registry():
+    """Read all candidate registries before considering a writer exception."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paths_doc
+    _, latest = paths_doc.sandbox_registries(sorted(state_dirs()), tick=tick)
+    return {path: row for path, (row, _) in latest.items()}
+
+
+def file_refusal(call, need):
+    """The refusal of a file tool's call under the sandbox, or None: the path, resolved as the rules resolve it, must be one the box of the member's run shows
+    (written: one it binds writable). The run is the one the call is made in, else the run the path lies in or whose TMP it is."""
+    if call.path:
+        full = resolve(call.cwd, call.path)
+    elif call.kind == "search":
+        full = os.path.realpath(call.cwd)
+    elif not need.required:
+        return None
+    else:
+        return with_code("member-box-path", "qargi guard: the call of %s names no path, and the member sandbox holds the members of project %s, so it is not available "
+                                            "to an agent." % (call.name, need.project))
+    write = call.kind == "write"
+    enclosing = run_dir(full if os.path.isdir(full) else os.path.dirname(full))
+    run = need.run or enclosing
+    # Keep only matches of the latest row per resolved run. A later row
+    # can move or release a TMP, so it must also retire an earlier match.
+    search = call.kind == "search"
+    targets = {path: (None, False) for path in (run, enclosing) if path}
+    for path, row in registry_rows():
+        tick()
+        if path == run or path == enclosing:
+            targets[path] = (row, False)  # check these runs even if closed or cleaned
+            continue
+        if "cleaned" in row:
+            continue
+        tmp = registered_tmp(row)
+        contains = tmp is not None and inside(full, tmp)
+        touches_run = inside(full, path) or (search and inside(path, full))
+        # Even a missing command RUN, or one stripped of its markers,
+        # stays reserved. It can deny a path but cannot supply a box.
+        if contains or (search and tmp and inside(tmp, full)) or (touches_run and ("command_request" in row or run_like(path))):
+            targets[path] = (row, contains)
+    # An external TMP can survive RUN until cleanup. It can deny access
+    # even inside another run's view or for an accepted writer. Only a live
+    # run containing the target (never a search descendant) can supply a box.
+    for target, (row, contains) in targets.items():
+        tick()
+        if contains and not run and is_run(target):
+            run = target
+        if need.required and target == run:
+            continue  # box_run_refusal checks this run below
+        if (need.project or row) and wrong_runtime(row or {}):
+            return with_code("member-box-run", "qargi guard: the target run is not for this in-session runtime.")
+    if not need.required:
+        return None
+    held = "the member sandbox holds the members of project %s, so %s reaches only what the box of the member's run shows" % (need.project, call.name)
+    if not run:
+        return with_code("member-box-path", "qargi guard: %s lies in no run of the lead's registry and this call is made in none, and %s; name a path in the clone, "
+                                            "OUT or TMP of your run, or read it with a shell command in the envelope." % (call.path or full, held))
+    row = targets[run][0] or {}
+    why = box_run_refusal(run, row, need)
+    if why:
+        return with_code("member-box-run", "qargi guard: %s, and %s." % (why, held))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import member_sandbox
+    if not member_sandbox.visible(full, row, write=write, search=search, tick=tick):
+        return with_code("member-box-path", "qargi guard: the box of the run %s does not %s %s (resolved: %s), and %s; %s the clone, OUT or TMP of your run."
+                         % (run, "let a member write" if write else "show", call.path or full, full, held, "write in" if write else "read"))
+    return None
+
+
+def screen(call):
+    """judge() with the member sandbox in front: the refusal a call earns, or None."""
+    if call.kind not in KINDS:
+        return judge(call)
+    clear_caches()
+    try:
+        mark = os.environ.get(MEMBER_MARK)
+        if mark is not None and (not mark or not is_run(os.path.realpath(mark))):
+            return with_code("member-box-run", "qargi guard: the member mark does not name a run.")
+        if call.kind != "shell":
+            _DEADLINE[0] = _CLOCK[0]() + BUDGET
+            try:
+                _FILE_RUNS[0] = file_registry()
+            except (OSError, ValueError, RecursionError):
+                return with_code("member-box-run", "qargi guard: cannot validate the registry of local runs.")
+        need = sandbox_need(call)
+        if need.run and (need.project or need.row) and wrong_runtime(need.row):
+            return with_code("member-box-run", "qargi guard: the current run is not for this in-session runtime.")
+        if call.kind == "shell":
+            why, body = enveloped(call, need)
+        else:
+            if need.run and ("closed" in need.row or "cleaned" in need.row):
+                return with_code("member-box-run", "qargi guard: the current run is closed or cleaned.")
+            why, body = file_refusal(call, need), None
+            tick()
+        return why or judge(body or call)
+    except TooSlow:
+        return with_code("member-box-run", "qargi guard: checking the registry of local runs took longer than %d seconds." % BUDGET)
+    except SandboxUnread as e:
+        return "qargi guard: %s." % e
+    finally:
+        _FILE_RUNS[0] = _DEADLINE[0] = None
+        clear_caches()
 
 
 # --- the decisions
@@ -9457,18 +9871,30 @@ def clear_caches():
         f.cache_clear()
 
 
-def judge(call):
-    """The refusal (a sentence for the member, ending in what to do instead) a Call earns, or None. The neutral core."""
-    if call.kind == "shell" and "\0" in (call.command or ""):
+def raw_refusal(command):
+    """The refusal of a command the guard does not read at all (a NUL byte in it, or more than MAX_COMMAND characters), or None."""
+    if "\0" in command:
         return "qargi guard: a NUL byte in a command cuts it short for the shell and hides the rest from this check, so it is not available to an agent. Write the text without it."
-    if call.kind == "shell" and len(call.command or "") > MAX_COMMAND:
+    if len(command) > MAX_COMMAND:
         return ("qargi guard: a command of more than %d characters cannot be checked in the time the hook has, so it is not available to an agent. "
                 "Write the text to a file with the Write tool, or run it in parts." % MAX_COMMAND)
+    return None
+
+
+def judge(call):
+    """The refusal (a sentence for the member, ending in what to do instead) a Call earns, or None. The neutral core."""
+    why = raw_refusal(call.command or "") if call.kind == "shell" else None
+    if why:
+        return why
     clear_caches()
-    _DEADLINE[0] = _CLOCK[0]() + BUDGET
+    if _DEADLINE[0] is None:  # screened file calls already spent part of this budget
+        _DEADLINE[0] = _CLOCK[0]() + BUDGET
     try:
         _OUT[0] = out_dir(call)
-        return decide_call(call)
+        result = decide_call(call)
+        if call.kind != "shell":
+            tick()
+        return result
     except TooNested:
         return ("qargi guard: substitutions nested more than %d deep cannot be checked in the time the hook has, so the command is not available to an agent. "
                 "Write it in parts." % MAX_NESTED)
@@ -9556,25 +9982,37 @@ def decide(hook):
         # the hook is only ever run on a tool call, and every protocol it supports sends JSON
         what = "is empty" if not text.strip() else "is not valid JSON (%s)" % str(e).splitlines()[0][:100]
         return refuse(hook, "qargi guard: the hook input %s, so the guard cannot read the call; refusing it." % what)
-    why = judge(parse_call(hook, data))
+    try:
+        call = parse_call(hook, data)
+    except GlobTraversal:
+        return refuse(hook, with_code("member-box-path", "qargi guard: a glob with a .. path component after a wildcard can leave the search directory."))
+    why = screen(call)
     return refuse(hook, why) if why else hook["allow"]["exit"]
 
 
 def main():
     global CLASS
-    hook = CLAUDE_HOOK
     _MCP[0] = DEFAULT_MCP
+    _RUNTIME[0] = DEFAULT_RUNTIME
     name = read_provider(sys.argv[1:])
-    if name is not None:                                  # the provider's protocol; one that cannot be read refuses (in the plain way: there is no other)
+    hook = DEFAULT_HOOK
+    if name is not None:
+        hook = None
         try:
             if not name:
                 raise HookError("--provider needs the name of a provider")
-            hook = hook_of(name)
-            _MCP[0] = mcp_of(name)
+            hook, doc = provider_hook(name)
+            if DEFAULT_MCP is not None:
+                _MCP[0] = provider_mcp(hook, doc)
+                _RUNTIME[0] = name
         except Exception as e:
-            print("qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed." % (name or "?", e),
-                  file=sys.stderr)
-            return 2
+            # With broken defaults, report the policy failure below. Only
+            # a validated explicit hook can supply its denial protocol.
+            if DEFAULT_MCP is not None:
+                return refuse(hook, "qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed."
+                              % (name or "?", e))
+    if DEFAULT_MCP is None:
+        return refuse(hook, "qargi guard: cannot read the shipped member policy, refusing every call.")
     cls = read_class(sys.argv[1:])
     if cls not in CLASSES:
         return refuse(hook, "qargi guard: unknown class %r in the hook command; refusing every call until the member is refreshed." % cls)
@@ -9584,6 +10022,8 @@ def main():
         return refuse(hook, "qargi guard: the hook command does not name the member's project and roles in a way the guard can read (--project P --roles a,b); "
                             "refusing every call until the member is refreshed.")
     MEMBER["project"], MEMBER["roles"] = who
+    if not who[0] and MEMBER_MARK in os.environ:
+        return refuse(hook, with_code("member-hook-stale", HOOK_WITHOUT_PROJECT))
     try:
         return decide(hook)
     except Unreadable as e:                               # a run file the guard decides on cannot be read: the message names it

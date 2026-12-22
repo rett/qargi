@@ -2,8 +2,8 @@
 # A run on one of several runtimes (the third task of the runtime-per-profile design): `qargi local prepare` resolves the runtime of a run (the task's
 # --runtime, the runtime a profile names, the project's own) before anything else, asks the read-only barrier of THAT runtime, binds the run to it, and
 # records it in the lead's registry; `qargi local run` starts the run on the runtime it was prepared for or refuses (runtime-drift); `local list` and
-# `review check` show it; verify, review, apply, close and clean never ask for a runtime. A project without extra runtimes (models.extra_runtimes.local
-# empty) sees nothing new: its prepare output, registry line and run list are the ones recorded in tests/fixtures/runtime-no-extras before the change.
+# `review check` show it; verify, review, apply, close and clean never ask for a runtime. Even without extra runtimes, prepare binds each
+# in-session run to its selected runtime in the registry's in_session_runtime field. Command runs omit that field.
 # Hermetic and offline: a copy of the tool holds the fake command runtimes (tests/fakeprov.sh), the scratch directories are under the test's own
 # directory (TMPDIR on disk: the shipped codex definition hides /dev, so a test under /dev/shm would refuse its own runs).
 # Run: tests/test_runtime_run.sh
@@ -35,8 +35,8 @@ jq --arg h "$HID" '.dispatch.hidden_paths.prefixes = [$h]' "$SRC/lib/providers/c
 ok() { echo "ok $1"; }
 no() { echo "FAIL $1"; fail=1; }
 
-# --- a project without extras: what prepare printed, what the registry recorded and what the list showed are on record (tests/fixtures/
-# runtime-no-extras, recorded from the head before the change). Paths, run names, times and commit ids are masked; everything else must not move.
+# --- For projects without extras, compare prepare output, registry records and the run list exactly with tests/fixtures/runtime-no-extras
+# after masking paths, run names, times and commit ids.
 mkrepo() { # DIR: a repository with develop and master at one commit
   git init -q -b master "$1" && $LC -C "$1" commit -q --allow-empty -m one && git -C "$1" branch develop
 }
@@ -88,7 +88,7 @@ VERIFIED='.capabilities.per_dispatch_model_override.verified_on = "2026-11-02"'
 export PATH=$TOOL/stubs:$PATH          # a runtime's command is found by name on PATH
 mkfake() { # NAME FILTER: a fake command runtime whose command is its stub by name, its sign-in a file of the test's home
   fake_command_runtime "$SRC" "$TOOL" "$1" ".dispatch.argv[0] = \"$1\" | $NOHIDE | ${2:-.}"
-  mkdir -p "$HOME/.$1-members"; echo '{}' > "$HOME/.$1-members/auth.json"
+  mkdir -p "$HOME/.$1-members"; python3 tests/dummy_signin.py > "$HOME/.$1-members/auth.json"
 }
 mkfake fakecx                           # partial barrier, the model override unverified (the shipped claims)
 mkfake fakever "$VERIFIED"              # the same, its model override verified
@@ -98,7 +98,7 @@ mkfake fakehid '.dispatch.hidden_paths.prefixes = ["'"$T"'/hid"]'
 mkfake fakedis
 mkfake fakechg
 mkfake fakeuse
-mkfake fakelate
+mkfake fakelate 'del(.dispatch.home.link[0].private)'
 mkdir -p "$T/hid"
 mkproj() { # NAME PROVIDER-JSON EXTRAS-JSON PROFILES-JSON [ACCEPT]: stored answers with a repository of their own (and the members of an in-session own runtime)
   local repo=$T/repo-$1
@@ -108,6 +108,7 @@ mkproj() { # NAME PROVIDER-JSON EXTRAS-JSON PROFILES-JSON [ACCEPT]: stored answe
       roles:{build:{base:"main",push:{mode:"none"}},review:{base:"main",push:{mode:"none"}}}, profiles:($pr // {}),
       models:({provider:$prov} + (if $ex == null then {} else {extra_runtimes:{local:$ex}} end) + (if $acc == null then {} else {accept_no_barrier:{local:$acc}} end)),
       memory:{},budget_cents:500}' > "$T/c/projects/$1.json"
+  pin_stubs "$TOOL" "$T/c/projects/$1.json"   # the stubs made so far: a script on PATH is passed over by a run, the owner's pin starts it with a native bash
   if [ "$(jq -r .local <<<"$2")" = claude-code ]; then
     "$DA" agent add worker --roles build,write,test --project "$1" >/dev/null 2>&1; "$DA" agent add reviewer --roles review --project "$1" >/dev/null 2>&1
   fi
@@ -287,6 +288,9 @@ out=$(dispatch); rc=$?
 # --- the wait for the lock of a sign-in has no bound: a run that waited is checked again when it holds the lock. The test holds the lock of the members' sign-in, the
 # run queues behind it, the project stops enabling the runtime meanwhile, and the lock is let go: the run is refused as drift, no member is started
 mkproj lk "$CC" '["fakelate"]' null
+# Only this plain-link lane needs the unboxed write exception. The other launches keep the real sandbox.
+jq '.models.accept_no_sandbox.local.fakelate = {by:"fixture",at:"2026-12-15T00:00:00Z",reason:"plain-link lock wait"}' \
+  "$T/c/projects/lk.json" > "$T/lk.json" && mv "$T/lk.json" "$T/c/projects/lk.json"
 LKF=$HOME/.fakelate-members/.qargi-run.lock
 prep lk --slug l1 --runtime fakelate
 LKRUN=$RUN
@@ -296,7 +300,7 @@ rm -f "$T/lk-held" "$T/lk-go" "$T/lk.rc"
 spawn_bg bash -c 'flock 9; : > "$1/lk-held"; for _ in $(seq 300); do [ -e "$1/lk-go" ] && break; sleep 0.1; done' _ "$T" 9> "$LKF"
 LKHOLD=$SPAWNED_PID
 wait_until '[ -e "$T/lk-held" ]' 30 || no "the test could not take the lock of the sign-in"
-spawn_bg bash -c '"$1" local run "$2" > "$3" 2>&1; echo $? > "$4"' _ "$DA" "$LKRUN" "$T/lk.out" "$T/lk.rc"
+spawn_bg env QARGI_BWRAP="$T/absent" bash -c '"$1" local run "$2" > "$3" 2>&1; echo $? > "$4"' _ "$DA" "$LKRUN" "$T/lk.out" "$T/lk.rc"
 wait_until 'grep -q "waiting for it to end" "$T/lk.out"' 30 || no "the run did not queue behind the lock: $(cat "$T/lk.out")"
 jq '.models.extra_runtimes.local -= ["fakelate"]' "$T/c/projects/lk.json" > "$T/lk.json" && mv "$T/lk.json" "$T/c/projects/lk.json"
 : > "$T/lk-go"; wait "$LKHOLD"
