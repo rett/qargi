@@ -776,12 +776,14 @@ def probe(shape=None, runtime_sandbox=None, *, nested=False, require_policy=Fals
 
 def checkout_problems():
     """The registered checkouts that stop sandbox setup, for the lead: (project, setting, problem) for one that stops every member and
-    (run id, problem) for the repository of an open run, which stops that run. Setup makes the same checks on the same paths. No path is returned."""
+    (run id, problem) for the repository of an open run, which stops that run. Setup makes the same checks on the same paths, under the masks
+    it would use: those of the registered checkouts and, for a run, its own repository. No path is returned."""
     roots = _roots("")
     _, registered = _registered(roots["CONF"])
-    _, masks, _ = _masked(roots, _modes("per_call", None), _path_forms(path for _, _, path in registered))
+    modes, checkouts = _modes("per_call", None), _path_forms(path for _, _, path in registered)
+    _, masks, _ = _masked(roots, modes, checkouts)
 
-    def problem(path):
+    def problem(path, masks=masks):
         return next(filter(None, (_mask_problem(p, masks) for p in _path_forms([path]))), None)
 
     projects = [(project, setting, why) for project, setting, path in registered if (why := problem(path))]
@@ -795,7 +797,13 @@ def checkout_problems():
             _directory(row.get("tmpdir"))
         except Refused:
             continue
-        if why := problem(repo):
+        if not problem(repo):
+            continue
+        try:  # setup masks the run's own repository too, so a directory outside the shared masks may be hidden by that
+            own = _masked(roots, modes, checkouts, repo)[1]
+        except Refused:
+            own = masks
+        if why := problem(repo, own):
             runs.append((os.path.basename(row["run"]), why))
     return projects, runs
 

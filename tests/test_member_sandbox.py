@@ -832,6 +832,20 @@ class Policy(Scratch):
         with self.assertRaisesRegex(M.Refused, "^cannot hide a registered checkout: it " + problem + "$"):
             M.view(self.row, "per_call")
 
+    def test_checkout_problems_skip_a_run_repository_no_project_registers(self):
+        # Setup adds the run's own repository to the masks, so a healthy directory outside the shared masks starts.
+        self.outside_hidden_roots()
+        repo = self.root / "earlier"
+        repo.mkdir()
+        row = self.row | {"repo": str(repo)}
+        put(self.registry, json.dumps(row) + "\n")
+        M.view(row, "per_call")
+        self.assertEqual(M.checkout_problems(), ([], []))
+        put(self.registry, json.dumps(self.row | {"repo": "/"}) + "\n")  # setup refuses the root, so the row stays
+        with self.assertRaises(M.Refused):
+            M.view(self.row | {"repo": "/"}, "per_call")
+        self.assertEqual(M.checkout_problems(), ([], [("qargi.abcdef", "is a directory the sandbox cannot hide")]))
+
     def test_a_refused_login_or_reserved_path_has_its_own_sentence(self):
         self.outside_hidden_roots()
         site = put(self.root / "site", "visible")
