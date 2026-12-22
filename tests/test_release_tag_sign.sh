@@ -464,7 +464,9 @@ out=$(PR_TEST_REF_RC=1 REL push 0.6.0 --plan "$ct" 2>&1); rc=$?
   [ "$(rev "$O" refs/heads/release/0.6.0)" = "$(rev "$R" release/0.6.0)" ] &&
   jq -e '.done.push == null' "$T/s/release/app-0.6.0.cut.json" >/dev/null &&
   ok "failed hosted ref lookup leaves the cut push incomplete" || no "cut ref: rc=$rc $out"
-REL push 0.6.0 --plan "$ct" >/dev/null 2>&1
+out=$(REL push 0.6.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "next in the cut $ct: qargi release finish 0.6.0 --plan $ct" <<<"$out" &&
+  ok "push under the cut offers finish on the approved target" || no "cut push: rc=$rc $out"
 reopen_finish() {
   local report
   report=$(REL plan 0.6.0 2>&1) && grep -qxF '  finish: pending' <<<"$report" &&
@@ -487,7 +489,9 @@ out=$(PR_TEST_NUM=9 REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
   && ok "the cut binds finish to the PR recorded by push" || no "cut PR changed: rc=$rc $out"
 # A separately approved push can record a matching PR at a different target.
 jq '.repo.url = "https://github.com/acme/other"' "$T/app.pre" > "$T/c/projects/app.json"
-rpush 0.6.0
+out=$(apply_plan push 0.6.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'separate finish plan' <<<"$out" && ! grep -Eq 'next in the cut|--plan' <<<"$out" &&
+  ok "a separate push to another target withholds the cut token" || no "retargeted push: rc=$rc $out"
 scope="github.com/acme/other master release/0.6.0 $(rev "$R" release/0.6.0) #1"
 out=$(REL status 0.6.0 2>&1) &&
   jq -e --arg scope "$scope" '.pr_target == "github.com/acme/app master release/0.6.0" and
@@ -497,7 +501,9 @@ out=$(REL status 0.6.0 2>&1) &&
   ok "matching the latest push alone cannot authorize a cut retry at another target" || no "changed cut target: $out"
 reopen_finish "a different target"
 cp "$T/app.pre" "$T/c/projects/app.json"
-rpush 0.6.0
+out=$(apply_plan push 0.6.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "next in the cut $ct: qargi release finish 0.6.0 --plan $ct" <<<"$out" &&
+  ok "a separate push back to the approved target offers finish" || no "restored push: rc=$rc $out"
 out=$(REL status 0.6.0 2>&1) && grep -qF "next in the cut $ct: qargi release finish 0.6.0 --plan $ct" <<<"$out" &&
   ok "a separate push to the approved target restores the finish instruction" || no "restored cut target: $out"
 cp "$T/c/projects/app.json" "$T/app.pre"; jq '.owner.signing = "request"' "$T/app.pre" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"

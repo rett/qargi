@@ -270,8 +270,8 @@ refusal changes nothing.
    observation. A cut records the target at approval and the pull request identity at push.
    A changed identity requires a new approval. A separately approved push updates the recorded
    identity but leaves the cut's approved target in place.
-   Before preparation, `release status` points to a separate finish plan if it cannot confirm both
-   the approved target and the identity recorded by the push. Once prepared,
+   Before preparation, `release push` and `release status` point to a separate finish plan if
+   they cannot confirm both the approved target and the identity recorded by the push. Once prepared,
    follow the signing or recovery instructions. The cut token cannot approve the signed push.
    Once the push has reached origin,
    recovery completes the local steps even if the pull request has closed. Recovery after a signed push
