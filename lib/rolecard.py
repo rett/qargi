@@ -3,7 +3,8 @@
 
   rolecard.py card ROLE [--project P] [--run RUN] [--json]
   rolecard.py run-card ROLE RUN [RUNTIME [PROJECT]]
-  rolecard.py sandbox PROJECT RUNTIME CLASS   (internal dispatch check for local prepare and agent for)
+  rolecard.py sandbox PROJECT RUNTIME CLASS [attached]   (internal dispatch check for local prepare and agent for. With attached, a second
+                                                          line says attached when the probe passed and the runtime's hooks hold, at either level)
   rolecard.py check-envelope RUN              (internal check before local prepare creates RUN)
 
 prints the card of ROLE, read-only (nothing is written, nothing is asked of a remote). A card is generated, not written by hand: from the role's
@@ -219,28 +220,36 @@ def member_kind(cls, doc):
     return cls
 
 
-def dispatch_sandbox(project, runtime, cls):
-    """One probe for the selected local runtime. Return the level for dispatch, or None to refuse."""
+def sandbox_state(project, runtime, cls):
+    """One probe for the selected local runtime. Return the level for dispatch, or None to refuse, and whether the sandbox attaches,
+    which an in-session writer's exception hides from the level."""
     import member_sandbox
     import provider
     try:
         dispatch = provider.definition(runtime, "local").get("dispatch") or {}
     except provider.ProviderError:
-        return None
+        return None, False
     ok = False
     if dispatch.get("mode") == "in-session":
         ok, _ = member_sandbox.probe("per_call")
     elif dispatch.get("mode") == "command" and dispatch.get("sandbox"):
         ok, _ = member_sandbox.probe("process", dispatch["sandbox"])
     level = provider.sandbox_level(project, runtime, ok, cls=cls)
+    # A read-only run has no exception, so its level is that of the sandbox alone.
+    attached = provider.sandbox_level(project, runtime, ok, cls="read-only") == "strong"
     if level == "strong":
-        return level
+        return level, attached
     if level == "weak":
         accepted = provider.sandbox_acceptance(project, runtime)
         if accepted:
             who = provider.vis(" ".join(accepted["by"].split()))
-            return "weak (accepted by %s at %s)" % (who, accepted["at"])
-    return None
+            return "weak (accepted by %s at %s)" % (who, accepted["at"]), attached
+    return None, attached
+
+
+def dispatch_sandbox(project, runtime, cls):
+    """The level for dispatch, or None to refuse."""
+    return sandbox_state(project, runtime, cls)[0]
 
 
 # ---------------------------------------------------------------------------------------------------------------------------- the lead card
@@ -421,11 +430,13 @@ def main(argv):
     if len(args) == 2 and args[0] == "check-envelope":
         envelope(args[1])
         return 0
-    if len(args) == 4 and args[0] == "sandbox":
-        level = dispatch_sandbox(*args[1:])
+    if args[:1] == ["sandbox"] and (len(args) == 4 or args[4:] == ["attached"]):
+        level, attached = sandbox_state(*args[1:4])
         if not level:
             return 1
         print(level)
+        if attached and len(args) == 5:
+            print("attached")
         return 0
     if args and args[0] == "run-card":
         return run_card(args[1:])

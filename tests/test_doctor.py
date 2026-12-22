@@ -854,6 +854,7 @@ class MemberSandbox(Base):
         if outer is not None:
             self.assertEqual(probe.call_args_list[-1], mock.call("process", self.process.args[1]))
         self.isolation = [(c["runtime"], c["level"]) for c in rows if c["name"] == "isolation"]
+        self.read_only = {c["runtime"]: c.get("read_only_level") for c in rows if c["name"] == "isolation"}
         for row in rows:
             if row["name"] == "isolation":
                 self.assertEqual(row["status"], {"strong": "ok", "weak": "expected", "none": "fail"}[row["level"]])
@@ -964,7 +965,8 @@ class MemberSandbox(Base):
         self.assertEqual(self.isolation, [("claude-code", "weak"), ("codex", "strong")])
         row = self.checks(nested=failure, outer=failure)["member-sandbox"]
         self.assertEqual(row["status"], "fail")
-        self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "none")])
+        self.assertEqual(self.isolation, [("claude-code", "weak"), ("codex", "none")])
+        self.assertEqual(self.read_only, {"claude-code": "strong", "codex": "none"})
         row = self.checks(per_call=failure, nested=failure, outer=failure)["member-sandbox"]
         self.assertEqual(row["status"], "fail")
         self.assertIn("codex", row["detail"])
@@ -972,11 +974,42 @@ class MemberSandbox(Base):
         accepted["codex"] = self.ACCEPT
         self.project(models=models)
         self.assertEqual(self.checks(per_call=failure, nested=failure, outer=failure)["member-sandbox"]["status"], "expected")
-        self.assertEqual(self.checks(nested=failure, outer=(True, ""))["member-sandbox"]["status"], "ok")
-        self.assertEqual(self.isolation, [("claude-code", "strong"), ("codex", "strong")])
+        self.assertEqual(self.checks(nested=failure, outer=(True, ""))["member-sandbox"]["status"], "expected")
+        self.assertEqual(self.isolation, [("claude-code", "weak"), ("codex", "strong")])
         accepted["codex"] = dict(self.ACCEPT, at="invalid")
         self.project(models=models)
         self.assertEqual(self.checks(per_call=failure, nested=failure, outer=failure)["member-sandbox"]["status"], "fail")
+
+    def test_an_in_session_exception_shows_both_levels_and_the_true_reason(self):
+        import provider as P
+        models = {"provider": {"local": "claude-code"}, "accept_no_sandbox": {"local": {"claude-code": self.ACCEPT}}}
+        self.project(models=models)
+        row = self.checks()["member-sandbox"]
+        self.assertEqual(row["status"], "expected")
+        accepted = "Accepted for write runs only on claude-code by owner at 2026-12-15T12:00:00Z"
+        self.assertEqual(row["detail"], "claude-code: weak for write runs, strong for read-only runs "
+                         "(the exception lets write runs work outside the per-call sandbox). " + accepted)
+        self.assertEqual(self.read_only, {"claude-code": "strong"})
+        row = self.checks(per_call=(False, "no bwrap"))["member-sandbox"]
+        self.assertEqual(row["detail"], "claude-code: weak for write runs, none for read-only runs (per-call sandbox: no bwrap). " + accepted)
+        doc = P.definition("claude-code", "local")
+        del doc["barrier"]["hook"]
+        with mock.patch.object(P, "definition", return_value=doc):
+            row = self.checks()["member-sandbox"]
+        self.assertEqual(row["detail"], "claude-code: weak for write runs, none for read-only runs "
+                         "(invalid per-call dispatch or guard hook). " + accepted)
+        # The owner can withdraw the exception between the two reads.
+        with mock.patch.object(P, "sandbox_acceptance", side_effect=[self.ACCEPT, None]):
+            self.assertEqual(self.checks()["member-sandbox"]["status"], "ok")
+        self.assertEqual(self.isolation, [("claude-code", "strong")])
+        with mock.patch.object(P, "sandbox_acceptance", side_effect=[self.ACCEPT, None]):
+            self.assertEqual(self.checks(per_call=(False, "no bwrap"))["member-sandbox"]["status"], "fail")
+        for record in ({"by": "owner"}, dict(self.ACCEPT, at="invalid")):
+            models["accept_no_sandbox"] = {"local": {"claude-code": record}}
+            self.project(models=models)
+            self.assertEqual(self.checks()["member-sandbox"]["status"], "ok")
+            self.assertEqual(self.isolation, [("claude-code", "strong")])
+            self.assertEqual(self.checks(per_call=(False, "no bwrap"))["member-sandbox"]["status"], "fail")
 
     def test_unresolved_runtime_cannot_pass_on_the_host_probe(self):
         for name in ("missingruntime", "claude-platform", 42):

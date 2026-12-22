@@ -1027,6 +1027,11 @@ mv "$T/registry.saved" "$T/c/agents.json"
 mv "$worker_copy" "$T/copy.saved"
 refused_member && ok "missing configuration copy blocks strong dispatch" || no "missing copy"
 mv "$T/copy.saved" "$worker_copy"
+mv "$worker_file" "$T/target.md"
+ln -s "$T/target.md" "$worker_file"
+refused_member && ok "a linked registered file blocks strong dispatch" || no "linked worker"
+rm "$worker_file"
+mv "$T/target.md" "$worker_file"
 export QARGI_BWRAP=$T/box/fail/bwrap
 refused_box build --project boxp && refused_box review --project boxp --json \
   && ok "sandbox: with no box and no acceptance agent for refuses [member-sandbox-off] for either class, text or JSON" || no "sandbox off: $(cat "$T/box.err")"
@@ -1036,7 +1041,8 @@ box_accept boxp claude-code
   && ok "sandbox: the owner's acceptance gives a write role SANDBOX=weak, naming who accepted it and when" || no "sandbox weak: $($DA agent for build --project boxp 2>&1)"
 refused_box review --project boxp && ok "sandbox: and a read-only role is still refused under the acceptance" || no "sandbox review under the acceptance: $(cat "$T/box.err")"
 export QARGI_BWRAP=$T/box/pass/bwrap
-[ "$($DA agent for build --project boxp)" = "worker sonnet high build$STRONG" ] && ok "sandbox: a box that holds the member wins over an acceptance on file" || no "sandbox strong over weak: $($DA agent for build --project boxp 2>&1)"
+[ "$($DA agent for build --project boxp)" = "worker sonnet high build$WEAK" ] && [ "$($DA agent for review --project boxp)" = "reviewer opus high review$STRONG" ] \
+  && ok "sandbox: an accepted in-session writer is weak also where the box works, and a review stays strong" || no "sandbox weak over strong: $($DA agent for build --project boxp 2>&1)"
 refused_box build --project cmdnp && refused_box review --project cmdnp \
   && ok "sandbox: a command runtime whose definition declares no dispatch.sandbox is refused although the host has a box" || no "sandbox cmdn: $(cat "$T/box.err")"
 box_accept cmdnp cmdn

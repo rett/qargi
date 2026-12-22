@@ -132,7 +132,8 @@ class View:
             if scratch != self.scratch or frozenset(checkouts) != self.checkouts or set(logins) != set(self.logins):
                 raise Refused("member sandbox masks changed during preparation; retry launch")
             masks = set(gate._tmpfs_targets(self))
-            if any(not _covered(p, masks) and os.path.exists(p) for p in runs + tmps):
+            # A mask lies at the real path. The registered name of a TMP or checkout can hold a link.
+            if any(not _covered(os.path.realpath(p), masks) and os.path.exists(p) for p in runs + tmps + checkouts):
                 raise Refused("member sandbox masks changed during preparation; retry launch")
             self._lock_mounts(stack)
         finally:
@@ -366,7 +367,7 @@ def _base(roots, modes, checkouts, repo=None, *, tick=None):
             if os.path.isdir(path):
                 masks.add(path)
     masks = set(gate._tmpfs_targets(box))
-    for path in logins + foreign + runs:
+    for path in logins + foreign + runs + checkouts:
         if tick:
             tick()
         try:
@@ -374,10 +375,10 @@ def _base(roots, modes, checkouts, repo=None, *, tick=None):
         except FileNotFoundError:
             continue
         except OSError as e:
-            raise Refused("cannot resolve a shipped login or reserved path") from e
+            raise Refused("cannot resolve a shipped login, reserved path or registered checkout") from e
         # The gate masks directories. A file needs a masked ancestor.
         if not _covered(target, masks):
-            raise Refused("cannot hide a shipped login or reserved path")
+            raise Refused("cannot hide a shipped login, reserved path or registered checkout")
     for p in POLICY["empty"]:
         box.data[p.format(**roots)] = "{}"
     if modes["net"] == "host":
@@ -652,14 +653,16 @@ def check_prepared_run(row):
 
 
 def _launch(box, command, stdout, stderr, timeout=None):
-    exp = _expect(box)
-    spec = dict(expect=exp, cwd=box.clone, env=box.env, argv=command, data=list(box.data.values()))
-
-    def start(w, m):
-        return [gate.find_python(), "-I", "-S", "-c", _BIND_DATA] + argv(box, w, m, range(len(box.data)), expect=exp)
-
     with ExitStack() as stack:
         box.hold_directories(stack)
+        # A registered directory can appear during the wait. Take the masks
+        # after it, as local_run.start_runtime does.
+        exp = _expect(box)
+        spec = dict(expect=exp, cwd=box.clone, env=box.env, argv=command, data=list(box.data.values()))
+
+        def start(w, m):
+            return [gate.find_python(), "-I", "-S", "-c", _BIND_DATA] + argv(box, w, m, range(len(box.data)), expect=exp)
+
         if box.per_call_row is not None:
             try:
                 check_prepared_run(box.per_call_row)
@@ -728,6 +731,9 @@ def probe(shape=None, runtime_sandbox=None, *, nested=False, require_policy=Fals
         for kind in (shape,) if shape else ("per_call", "process"):
             checking_policy = True
             box = _probe_view(kind, runtime_sandbox if kind == "process" else None)
+            # A gate helper this module no longer matches is a defect here,
+            # not a host that cannot run the sandbox.
+            _helper(box, _expect(box))
             checking_policy = False
             command = None
             if kind == "process" and nested:

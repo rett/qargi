@@ -470,19 +470,25 @@ def member_isolation(project, runtimes, per_call):
         else:
             available = False
             why = "missing or invalid dispatch.sandbox" if mode == "command" else "no usable local dispatch"
-        level = P.sandbox_level(project, runtime, available)
+        # The exception covers write runs alone, so the two classes can differ.
+        level = P.sandbox_level(project, runtime, available, cls="write")
+        read_only = P.sandbox_level(project, runtime, available, cls="read-only")
         record = P.sandbox_acceptance(project, runtime) if level == "weak" else None
         if level == "weak" and not record:  # the exception disappeared between reads
-            level = "none"
+            level = read_only
         status = {"strong": "ok", "weak": "expected", "none": "fail"}[level]
         detail = "%s: %s" % (clean(runtime), level)
+        if level != read_only:
+            detail += " for write runs, %s for read-only runs" % read_only
+            if read_only == "strong":
+                why = "the exception lets write runs work outside the per-call sandbox"
         if level == "strong":
             detail += " (process sandbox, %s network)" % sandbox["net"] if sandbox else " (per-call shell sandbox, no network)"
         else:
             detail += " (%s)" % why
             if record:
                 detail += ". Accepted for write runs only on %s by %s at %s" % (clean(runtime), clean(record["by"]), record["at"])
-        isolation.append(dict(check("isolation", status, detail), runtime=runtime, level=level))
+        isolation.append(dict(check("isolation", status, detail), runtime=runtime, level=level, read_only_level=read_only))
 
     if not nested:
         works, why = MS.probe("process", nested=True)

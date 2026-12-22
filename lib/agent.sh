@@ -962,7 +962,7 @@ request_lookup() {
 }
 
 resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, or the reason on stderr (exit 1, or 2 for a refusal)
-  local role=$1 prof=$2 proj=$3 pf prov pd res code noeff=false mem mm want ov mode own bad repo
+  local role=$1 prof=$2 proj=$3 pf prov pd res code noeff=false mem mm want ov mode own bad repo attached=''
   # shellcheck disable=SC2034  # refuse (lib/lib.sh) names the verb and the project of its contract line from these
   PROJECT=$proj QARGI_VERB="agent for"
   pf=$(pf_json "$proj"); own=$(provider_for "$proj" local) || exit $?
@@ -971,7 +971,9 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
   mode=$(apy dmode "$prov") || exit 1
   sandbox=''
   if ! request_lookup "$mode"; then
-    sandbox=$(pymod rolecard sandbox "$proj" "$prov" "$(role_class "$role")") || refuse member-sandbox-off verb="agent for"
+    sandbox=$(pymod rolecard sandbox "$proj" "$prov" "$(role_class "$role")" attached) || refuse member-sandbox-off verb="agent for"
+    # A second line says that the sandbox attaches, whatever level the owner's exception leaves the run.
+    case $sandbox in *$'\n'attached) attached=1 sandbox=${sandbox%$'\n'attached};; esac
   fi
   if [ "$mode" = command ]; then resolve_command "$role" "$prof" "$proj" "$prov"; return; fi
   ! no_effort "$prov" local || noeff=true
@@ -996,7 +998,7 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
       exit 2
     fi
   fi
-  if [ "$sandbox" = strong ]; then
+  if [ -n "$attached" ]; then
     if ! repo=$(repo_path "$proj") || ! apy current "$proj" "$prov" "$repo" "$COPIES" <<<"$res"; then
       echo "qargi: cannot verify the member file for $prov. Check the current checkout and refresh the selected member (qargi agent refresh $(jq -r .out.member <<<"$res") --project $proj) before dispatch" >&2
       exit 1

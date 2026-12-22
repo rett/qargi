@@ -562,6 +562,35 @@ class Policy(Scratch):
             with self.assertRaisesRegex(M.Refused, "protected path"):
                 launch.result(timeout=5)
 
+    def test_direct_launch_masks_a_checkout_created_during_the_allocation_wait(self):
+        self.outside_hidden_roots()
+        late = self.root / "late"
+        put(self.conf / "projects/q.json", json.dumps({"repo": {"path": str(late)}}))
+        hold = M.View.hold_directories
+
+        def wait(box, stack):
+            late.mkdir()
+            hold(box, stack)
+
+        launched = []
+
+        def launch(start, spec, *args, **kwargs):
+            launched.append((start(3, 4), spec["expect"]))
+            return ['{"phase":"contained"}', '{"phase":"done","exit":0,"left":false}'], 0, "", None
+
+        for shape, modes, command in (("per_call", None, "true"), ("process", PROCESS, ["/bin/true"])):
+            with (self.subTest(shape=shape), mock.patch.object(M.View, "hold_directories", wait),
+                  mock.patch.object(M.gate, "find_bwrap", return_value="/usr/bin/bwrap"),
+                  mock.patch.object(M.gate, "launch", launch)):
+                self.assertEqual(M.run(self.row, command, shape, modes), 0)
+                args, expect = launched.pop()
+                mounts = [args[i + 1] for i, arg in enumerate(args) if arg == "--tmpfs"]
+                self.assertIn(str(late), mounts)
+                # The helper refuses a mount it was not told about, so it must expect the same masks.
+                self.assertIn(str(late), expect["tmpfs"])
+                self.assertIn(str(late), expect["writable"])
+            late.rmdir()
+
     def test_launch_rechecks_foreign_run_and_releases_coordination_before_child(self):
         self.answers(binds=[str(self.tools)])
         box = M.view(self.row, "process", PROCESS)
@@ -718,6 +747,27 @@ class Policy(Scratch):
                 box.hold_directories(locks)
             alias.unlink()
 
+    def test_a_registered_checkout_that_is_a_file_stops_the_launch(self):
+        """The gate masks directories only, so the file would stay readable."""
+        self.outside_hidden_roots()
+        site = self.root / "site"
+        alias = self.root / "alias"
+        alias.symlink_to(site)
+        project = self.conf / "projects/q.json"
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            for group, key, path in (("repo", "path", site), ("worktrees", "root", site), ("repo", "path", alias)):
+                with self.subTest(shape=shape, group=group, path=path):
+                    put(project, json.dumps({group: {key: str(path)}}))
+                    box = M.view(self.row, shape, modes)  # an absent checkout needs no mask
+                    put(site, "visible")
+                    with self.assertRaisesRegex(M.Refused, "registered checkout"):
+                        M.view(self.row, shape, modes)
+                    with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "masks changed"):
+                        box.hold_directories(locks)
+                    site.unlink()
+            put(project, json.dumps({"repo": {"path": str(put(self.home / "file", "hidden"))}}))
+            M.view(self.row, shape, modes)  # below a mask already
+
     def test_final_check_covers_added_binds_and_limits_private_exceptions(self):
         source = str(put(self.home / ".codex-members/marker", "fixture"))
         for shape, modes in (("per_call", None), ("process", PROCESS)):
@@ -753,6 +803,108 @@ class Policy(Scratch):
                 box.hold_directories(locks)
         with self.assertRaises(M.Refused):
             M.view(self.row, "per_call")
+
+    def test_a_foreign_tmp_reserves_its_registered_name_too(self):
+        """A member could retarget a link in its own TMP after the view was built."""
+        self.outside_hidden_roots()
+        link = self.tmp / "link"
+        link.symlink_to(self.other)
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            for name in (link, link / "child"):
+                box = M.view(self.row, shape, modes)
+                foreign = dict(run=str(self.sibling), tmpdir=str(name))
+                put(self.registry, json.dumps(self.row) + "\n" + json.dumps(foreign))
+                with self.subTest(shape=shape, name=name), self.assertRaisesRegex(M.Refused, "protected path"):
+                    M.view(self.row, shape, modes)
+                with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "protected path"):
+                    box.hold_directories(locks)
+                put(self.registry, json.dumps(self.row))
+
+    def test_a_foreign_tmp_under_a_linked_parent_stays_masked_and_launches(self):
+        self.outside_hidden_roots()
+        alias = self.root / "alias"
+        alias.symlink_to(self.root / "external")
+        tmp = self.root / "external/tmp"
+        tmp.mkdir(parents=True)
+        foreign = dict(run=str(self.sibling), tmpdir=str(alias / "tmp"))
+        put(self.registry, json.dumps(self.row) + "\n" + json.dumps(foreign))
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            with self.subTest(shape=shape), contextlib.ExitStack() as locks:
+                self.assertEqual({str(tmp), str(alias / "tmp")}, set(box.foreign_tmps))
+                self.assertIn(str(tmp), M._expect(box)["tmpfs"])
+                box.hold_directories(locks)
+
+    def test_linked_foreign_run_outside_its_parent_stays_reserved(self):
+        self.outside_hidden_roots()
+        target = self.root / "external/run"
+        target.mkdir(parents=True)
+        self.sibling.rmdir()
+        self.sibling.symlink_to(target)
+        foreign = dict(run=str(self.sibling), tmpdir=str(self.passwd / "external"))
+        put(self.registry, "\n".join(map(json.dumps, (self.row, foreign))))
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            self.answers()
+            self.assertIn(str(target), M._expect(M.view(self.row, shape, modes))["tmpfs"])
+            self.answers(binds=[str(target.parent)])
+            with self.subTest(shape=shape), self.assertRaisesRegex(M.Refused, "protected path"):
+                M.view(self.row, shape, modes)
+
+    def test_scratch_parent_linked_to_root_fails_closed(self):
+        alias = self.root / "broad"
+        alias.symlink_to("/")
+        old = dict(run=str(alias / "gone"), tmpdir=str(self.other), cleaned="2026-01-02T00:00:00Z")
+        put(self.registry, "\n".join(map(json.dumps, (self.row, old))))
+        with self.assertRaisesRegex(M.Refused, "registry"):
+            M.allocation_exclusions(str(self.passwd), None)
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            with self.subTest(shape=shape), self.assertRaisesRegex(M.Refused, "registry"):
+                M.view(self.row, shape, modes)
+
+    def test_historical_parents_above_and_below_the_current_run(self):
+        def old(parent):
+            return dict(run=str(parent / "gone"), tmpdir=str(parent / "gone/tmp"), cleaned="2026-01-02T00:00:00Z")
+
+        parent = self.root / "shared"
+        parent.mkdir()
+        self.run_dir.parent.rename(parent / "nested")
+        row = self.row | {"run": str(parent / "nested" / self.run_dir.name)}
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            put(self.registry, "\n".join(map(json.dumps, (old(parent), row))))
+            self.assertIn(row["run"], M.view(row, shape, modes).binds)
+            for below in (self.tmp / "nested", Path(row["run"]) / "nested"):
+                put(self.registry, "\n".join(map(json.dumps, (old(below), row))))
+                with self.subTest(shape=shape, below=below), self.assertRaisesRegex(M.Refused, "protected path"):
+                    M.view(row, shape, modes)
+
+    def test_registered_repository_is_protected_without_a_project_entry(self):
+        self.outside_hidden_roots()
+        checkout = self.root / "unlisted"
+        inside = checkout / "temporary"
+        inside.mkdir(parents=True)
+        row = self.row | {"repo": str(checkout)}
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            put(self.registry, json.dumps(row))
+            self.assertIn(str(checkout), M._expect(M.view(row, shape, modes))["tmpfs"])
+            for bad in (row | {"tmpdir": str(inside)}, row | {"repo": str(self.run_dir.parent)}):
+                put(self.registry, json.dumps(bad))
+                with self.subTest(shape=shape, bad=bad), self.assertRaisesRegex(M.Refused, "protected path"):
+                    M.view(bad, shape, modes)
+
+    def test_retargeted_scratch_parent_needs_a_new_view(self):
+        self.outside_hidden_roots()
+        alias, site = self.root / "alias", self.root / "visible"
+        site.mkdir()
+        old = dict(run=str(alias / "gone"), tmpdir=str(self.passwd / "gone"), cleaned="2026-01-02T00:00:00Z")
+        put(self.registry, "\n".join(map(json.dumps, (self.row, old))))
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            alias.symlink_to(self.other)
+            box = M.view(self.row, shape, modes)
+            alias.unlink()
+            alias.symlink_to(site)
+            with self.subTest(shape=shape), contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "masks changed"):
+                box.hold_directories(locks)
+            alias.unlink()
 
     def test_ambiguous_registry_never_releases_reservations(self):
         boxes = [M.view(self.row, "per_call"), M.view(self.row, "process", PROCESS)]
@@ -818,6 +970,20 @@ class Policy(Scratch):
                 put(self.registry, "\n".join(map(json.dumps, (self.row, invalid, row))))
                 with self.assertRaisesRegex(M.Refused, "registry"):
                     M._probe_view("process", PROCESS)
+
+    def test_writer_exception_does_not_cover_engine_drift(self):
+        runner = M.local_run
+        plan = dict(sandbox=PROCESS, project="p", env={"TMPDIR": str(self.tmp)}, runtime="codex", **{"class": "write"})
+        accepted = {"by": "owner", "at": "then", "reason": "fixture"}
+        with (mock.patch.object(runner.P, "sandbox_acceptance", return_value=accepted),
+              mock.patch.object(runner.A.Store, "authority", return_value=self.row),
+              mock.patch.object(M, "_helper", side_effect=M.Refused("unknown gate helper id check")),
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            with self.assertRaisesRegex(runner.Stop, "member-sandbox-off") as err:
+                runner.prepare_sandbox(plan, str(self.run_dir))
+        self.assertNotIn("SANDBOX=", out.getvalue())
+        self.assertNotIn("weak_row", plan)
+        self.assertNotIn(str(self.root), str(err.exception))
 
     def test_writer_exception_requires_safe_reservations(self):
         runner = M.local_run
@@ -1936,6 +2102,25 @@ class Policy(Scratch):
             self.assertIn("user namespaces disabled", why)
             self.assertIn("user.max_user_namespaces", why)
 
+    def test_engine_drift_is_no_unavailable_host(self):
+        """The owner's exception is for a host that cannot run the sandbox, never for a gate engine this module no longer matches."""
+        helper = M.gate.helper_command
+        for shape, modes, removed in (("process", PROCESS, "rows != "), ("process", PRIVATE, "code = 127 if"), ("per_call", None, "code = 127 if")):
+            def drifted(*args, **kwargs):
+                *head, script = helper(*args, **kwargs)
+                self.assertIn(removed, script)
+                return [*head, script.replace(removed, "drifted ")]
+
+            with (self.subTest(shape=shape, modes=modes), mock.patch.object(M.gate, "probe_namespaces", return_value=(True, "")),
+                  mock.patch.object(M.gate, "helper_command", drifted), mock.patch.object(M.gate, "launch") as launch):
+                self.assertEqual(M.probe(shape, modes), (False, "cannot establish member sandbox policy"))
+                with self.assertRaisesRegex(M.Refused, "sandbox policy"):
+                    M.probe(shape, modes, require_policy=True)
+                launch.assert_not_called()
+        # A host without bwrap is still an unavailable host.
+        with mock.patch.object(M.gate, "find_bwrap", return_value=None):
+            self.assertEqual(M.probe("process", PROCESS, require_policy=True), (False, "bwrap is not installed"))
+
     def test_leak_ids_only(self):
         canary = secrets.token_hex()
         put(self.home / ".ssh/id_x", canary)
@@ -2092,6 +2277,16 @@ qargi
 """
         argv = ["/bin/bash", "-c", script, "fixture", str(link), str(adjacent), str(command)]
         self.assertEqual(M.run(self.row, argv if modes else shlex.join(argv), shape, modes), 37)
+        # The real entry point must find its lib/ through the private link.
+        shutil.copyfile(HERE.parent / "bin/qargi", command)
+        shutil.copytree(HERE.parent / "lib", self.tool / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+        script = "qargi secret-scan --help && qargi review check --help"
+        with tempfile.TemporaryFile() as out:
+            self.assertEqual(M.run(self.row, ["/bin/bash", "-c", script] if modes else script, shape, modes, stdout=out), 0)
+            out.seek(0)
+            text = out.read().decode()
+        for verb in ("secret-scan", "review check"):
+            self.assertIn("qargi " + verb, text)
 
     def test_installed_command_per_call(self):
         self.check_installed_command("per_call", None)
