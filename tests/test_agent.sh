@@ -1027,6 +1027,11 @@ mv "$T/registry.saved" "$T/c/agents.json"
 mv "$worker_copy" "$T/copy.saved"
 refused_member && ok "missing configuration copy blocks strong dispatch" || no "missing copy"
 mv "$T/copy.saved" "$worker_copy"
+mv "$worker_file" "$T/target.md"
+ln -s "$T/target.md" "$worker_file"
+refused_member && ok "a linked registered file blocks strong dispatch" || no "linked worker"
+rm "$worker_file"
+mv "$T/target.md" "$worker_file"
 export QARGI_BWRAP=$T/box/fail/bwrap
 refused_box build --project boxp && refused_box review --project boxp --json \
   && ok "sandbox: with no box and no acceptance agent for refuses [member-sandbox-off] for either class, text or JSON" || no "sandbox off: $(cat "$T/box.err")"

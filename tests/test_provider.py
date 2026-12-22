@@ -502,6 +502,8 @@ class Barrier(Tree):
         import rolecard
         kw = dict(conf=self.conf, root=self.root)
         self.answers("alpha", {"accept_no_sandbox": {"local": {"copy": self.ACC}}})
+        fields = CODE["renderers"]["agent"]["fields"]
+        matcher = fields[-1]["value"]["PreToolUse"][0]["matcher"]
         for target, key, value in (
                 ("doc", "barrier", None), ("barrier", "kind", "none"), ("deny", "exit", 0),
                 ("mcp", "name_key", "unknown"), ("mcp", "permission_rule", "Bash{server}{tool}"),
@@ -515,14 +517,20 @@ class Barrier(Tree):
                 ("map", "read", "Grep"), ("map", "edit", "Read"), ("map", "write", ["Write", "Bash"]),
                 ("map", "search_text", "Read"), ("map", "search_files", "Edit"), ("map", "monitor", "Write"),
                 ("command", "command", "echo {barrier.guard_command}"), ("command", "type", "prompt"),
-                ("command", "onFailure", None), ("command", "onFailure", "continue"), ("command", "async", True)):
+                ("command", "onFailure", None), ("command", "onFailure", "continue"), ("command", "async", True),
+                ("command", "timeout", 0), ("command", "timeout", "5"), ("command", "timeout", True),
+                ("group", "if", "never"), ("group", "matcher", "^(?=x)|" + matcher),
+                ("spec", "fields", fields + [{"to": "hooks", "value": {}}]),
+                ("spec", "fields", fields + [{"to": "tools", "value": "Bash"}]),
+                ("tools", "when", {"class": "write"}), ("tools", "resolve", "model"),
+                ("agents", "project_dir", " "), ("dispatch", "sandbox", {"net": "host"})):
             with self.subTest(target=target, key=key, value=value):
                 d = dict(descriptor(), provider="copy")
                 hook = d["barrier"]["hook"]
                 spec = d["renderers"]["agent"]
                 tools, field = spec["fields"][-2:]
                 group = field["value"]["PreToolUse"][0]
-                node = {"doc": d, "barrier": d["barrier"], "deny": hook["deny"], "names": hook["tool_names"],
+                node = {"doc": d, "agents": d["resources"]["agents"], "dispatch": d["dispatch"], "barrier": d["barrier"], "deny": hook["deny"], "names": hook["tool_names"],
                         "resources": d["resources"], "mcp": d["resources"]["mcp"], "renderers": d["renderers"],
                         "spec": spec, "tools": tools, "map": tools["tool_map"], "field": field, "value": field["value"],
                         "group": group, "command": group["hooks"][0]}[target]
