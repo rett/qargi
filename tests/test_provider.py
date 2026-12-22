@@ -2159,6 +2159,8 @@ class ShippedClaude(unittest.TestCase):
             self.assertIn((model, 1000000), tr["windows"])
             self.assertEqual(P.transcript_window(tr, model), (1000000, "model"))
             self.assertEqual(P.transcript_window(tr, model + "0"), (200000, "assumed"))
+            self.assertEqual(P.transcript_window(tr, model + "-20261215"), (1000000, "model"))       # a dated id takes its family's window; a sibling such as 5-60 stays unknown
+            self.assertEqual(P.transcript_window(tr, model + "0-20261215"), (200000, "assumed"))
 
     def test_claude_code_has_the_notes_the_skills_point_at_and_claude_platform_the_two_directories(self):
         notes = P.definition("claude-code")["notes"]
