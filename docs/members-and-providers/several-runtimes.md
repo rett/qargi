@@ -26,6 +26,8 @@ reads: members on codex can read the real ~/.codex (sessions, history, sign-in) 
 the owner's approval words must contain: "reads are not confined"
 ```
 
+The warning describes the runtime alone. A strong [member sandbox](member-sandbox.md) also hides the personal runtime home. Check the run's isolation level before dispatch.
+
 Approval records your acknowledgement of read exposure. The secret scan and sign-in path checks can flag evidence of disclosure, but cannot prevent it. Use your own words with that phrase, as in `qargi provider enable PROJECT --runtime codex --plan TOKEN --approved "yes, I know reads are not confined"`. Without the phrase it refuses with `runtime-reads-unacknowledged` and the token stays good, so you can say it again. A runtime whose definition confines reads asks for no phrase. `qargi provider runtimes PROJECT` now prints `extra codex` under the primary.
 
 ## 2. Choose it by profile
@@ -48,11 +50,11 @@ MEMBER_SKILLS=none (not delivered to an extra runtime)
 
 Start the run as the run's runtime says: `qargi provider notes spawn --run RUN` prints it (`qargi local run RUN` for a command runtime). Runs that share the members' sign-in overlap, each with a private copy of it, so a build and a review on `codex` run together; a run that would outlive the access token in the copy is refused before it starts (`runtime-signin-expiring`: sign in again with `CODEX_HOME=~/.codex-members codex login`). A run starts on the runtime it was prepared for.
 
-A review on `codex` is a **reading review**: its sandbox refuses every write, so the member cannot run a build, `git apply` or tests that write files. Put the diff or the patch series on disk before the run, where the member can read it (never under `/dev`), name the files in the task block, run the tests and gates yourself and put their output beside the diff. The member can cite that output. For the secret scan, `qargi local run` scans the clone before launch and records the verdict in `RUN/dispatch.json`. The reviewer quotes the whole `SECRET_SCAN=` line from the recorded lines of the prompt once under `# Checked`. `qargi review check` requires a matching pass.
+A review on `codex` is a **reading review**: its sandbox refuses every write, so the member cannot run a build, `git apply` or tests that write files. Put the diff or the patch series on disk before the run, at a path visible inside the review sandbox, name the files in the task block, run the tests and gates yourself and put their output beside the diff. The member can cite that output. For the secret scan, `qargi local run` scans the clone before launch and records the verdict in `RUN/dispatch.json`. The reviewer quotes the whole `SECRET_SCAN=` line from the recorded lines of the prompt once under `# Checked`. `qargi review check` requires a matching pass.
 
 Take both runs in as for any run: `qargi local verify RUN`, `qargi review check RUN/out`, `qargi review apply RUN` for a build, `qargi local close RUN` and `qargi local clean RUN`. `qargi local list` shows a `RUNTIME` column and a tail `model=gpt-6.1-terra (requested at prepare, not confirmed)`, and `review check` prints `runtime=codex model=gpt-6.1-terra (requested at prepare, not confirmed)` first. `(requested at prepare, override verified)` appears when the runtime's per-dispatch model override is verified. It is never "confirmed": no runtime reports which model answered, so a verified override is still a request.
 
-The recommended practice: a review on `codex` is advisory and is never the sole review behind a merge. It relies on the lead's test results, its sandbox does not confine reads, and the model behind its verdict is unconfirmed, so a second review on the project's own runtime, or yours, stands behind the merge. No verb checks it; you decide whether to keep it.
+The recommended practice: a review on `codex` is advisory and is never the sole review behind a merge. It relies on the lead's test results, the runtime alone permits broad reads, and the model behind its verdict is unconfirmed, so a second review on the project's own runtime, or yours, stands behind the merge. No verb checks it; you decide whether to keep it.
 
 ## 5. Stop using it
 

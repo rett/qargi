@@ -160,6 +160,7 @@ wait
 
 ok() { echo "ok $1"; }            # the named cases below print `ok NAME`
 refusal_code() { sed -n 's/^qargi-refusal\/1 .*"code":"\([a-z-]*\)".*/\1/p' <<<"$1"; }
+S=$'\nSANDBOX=strong'   # agent for answers with the member box it probed for the answer, on a line after it
 
 for pair in session:s command:c; do
   out=$(nx_collect "${pair##*:}" 2>&1)
@@ -172,20 +173,20 @@ out=$(cat "$T/request.out")
 
 # --- the order: the task's --runtime, then the profile's runtime, then the project's own
 out=$(res own)
-[ "$out" = "worker sonnet high build claude-code" ] && ok resolve-own-runtime || no "own runtime: $out"
+[ "$out" = "worker sonnet high build claude-code$S" ] && ok resolve-own-runtime || no "own runtime: $out"
 out=$(res prof)
-[ "$out" = "worker gpt-6.1-terra high cx-build fakecx" ] && ok resolve-profile-runtime || no "profile runtime: $out"
+[ "$out" = "worker gpt-6.1-terra high cx-build fakecx$S" ] && ok resolve-profile-runtime || no "profile runtime: $out"
 out=$(res optprof)
-[ "$out" = "worker sonnet high cx-build claude-code" ] && ok resolve-option-over-profile || no "option over profile: $out"
+[ "$out" = "worker sonnet high cx-build claude-code$S" ] && ok resolve-option-over-profile || no "option over profile: $out"
 out=$(res optown)
-[ "$out" = "worker gpt-6.1-terra high build fakecx" ] && ok resolve-option-over-own || no "option over own: $out"
+[ "$out" = "worker gpt-6.1-terra high build fakecx$S" ] && ok resolve-option-over-own || no "option over own: $out"
 out=$(res revopt); out2=$(res revprof)
-{ [ "$out" = "reviewer gpt-6.2-sol high review fakecx" ] && [ "$out2" = "reviewer gpt-6.2-sol medium cx-review fakecx" ]; } && ok resolve-read-only-role || no "review: $out | $out2"
+{ [ "$out" = "reviewer gpt-6.2-sol high review fakecx$S" ] && [ "$out2" = "reviewer gpt-6.2-sol medium cx-review fakecx$S" ]; } && ok resolve-read-only-role || no "review: $out | $out2"
 # the profile is resolved in the runtime that serves it: the same tier is another model there, and the effort the profile names is kept
 out=$(res fast); out2=$(res fastcx)
-{ [ "$out" = "worker haiku low cc-fast claude-code" ] && [ "$out2" = "worker gpt-6-luna low cc-fast fakecx" ]; } && ok resolve-tier-in-runtime || no "tier in runtime: $out | $out2"
+{ [ "$out" = "worker haiku low cc-fast claude-code$S" ] && [ "$out2" = "worker gpt-6-luna low cc-fast fakecx$S" ]; } && ok resolve-tier-in-runtime || no "tier in runtime: $out | $out2"
 out=$(res ccown)
-[ "$out" = "worker haiku medium cc-own claude-code" ] && ok resolve-profile-names-own || no "profile names the own runtime: $out"
+[ "$out" = "worker haiku medium cc-own claude-code$S" ] && ok resolve-profile-names-own || no "profile names the own runtime: $out"
 
 # --- with extras every answer names its runtime: a fifth word, and a key of the JSON; `mode` stays where it was
 out=$(res jsonin)
@@ -196,11 +197,11 @@ jq -e '.runtime == "fakecx" and .mode == "command" and .model_id == "gpt-6.1-ter
 
 # --- a project without extras sees no new word
 out=$(res plain); out2=$(res plainjson)
-{ [ "$out" = "worker sonnet high build" ] && ! jq -e 'has("runtime")' <<<"$out2" >/dev/null; } && ok resolve-no-extras-no-word || no "no extras: $out | $out2"
+{ [ "$out" = "worker sonnet high build$S" ] && ! jq -e 'has("runtime")' <<<"$out2" >/dev/null; } && ok resolve-no-extras-no-word || no "no extras: $out | $out2"
 out=$(res plainown)
-[ "$out" = "worker sonnet high build" ] && ok resolve-no-extras-own-runtime-option || no "no extras, own runtime: $out"
+[ "$out" = "worker sonnet high build$S" ] && ok resolve-no-extras-own-runtime-option || no "no extras, own runtime: $out"
 out=$(res plainprof)
-[ "$out" = "worker haiku medium cc-own" ] && ok resolve-no-extras-profile-own-runtime || no "no extras, profile names own: $out"
+[ "$out" = "worker haiku medium cc-own$S" ] && ok resolve-no-extras-profile-own-runtime || no "no extras, profile names own: $out"
 out=$(res plaincx); rc=$(rc_of plaincx)
 { [ "$rc" = 1 ] && [ "$(refusal_code "$out")" = runtime-not-enabled ] && grep -q 'refused \[runtime-not-enabled\] the runtime fakecx is not enabled for this project' <<<"$out"; } \
   && ok resolve-no-extras-not-enabled || no "no extras, --runtime: rc=$rc $out"
@@ -226,7 +227,7 @@ out=$(res cxpin); rc=$(rc_of cxpin)
 out=$(res pingpt); rc=$(rc_of pingpt)
 { [ "$rc" = 1 ] && [ "$(refusal_code "$out")" = runtime-profile-model ] && grep -q 'name=claude-code profile=pin-gpt' <<<"$out"; } && ok resolve-profile-model-insession || no "model in session: rc=$rc $out"
 out=$(res pingptcx)
-[ "$out" = "worker gpt-6-luna medium pin-gpt fakecx" ] && ok resolve-profile-model-offered || no "model offered: $out"
+[ "$out" = "worker gpt-6-luna medium pin-gpt fakecx$S" ] && ok resolve-profile-model-offered || no "model offered: $out"
 out=$(res plainpin); rc=$(rc_of plainpin)
 { [ "$rc" = 0 ] && ! grep -q 'qargi-refusal/1' <<<"$out"; } && ok resolve-no-extras-profile-model-as-before || no "no extras, a model in session: rc=$rc $out"
 out=$(res cmdpin); rc=$(rc_of cmdpin)
@@ -235,12 +236,12 @@ out=$(res cmdpin); rc=$(rc_of cmdpin)
 
 # --- a project whose own runtime is a command runtime: the same order, and the answer names the own runtime when there are extras
 out=$(res oldsol); out2=$(res oldastra)
-{ [ "$(rc_of oldsol)" = 0 ] && [ "$(rc_of oldastra)" = 0 ] && [ "$out" = "reviewer gpt-6.1-sol medium sol" ] && [ "$out2" = "reviewer gpt-6-astra medium astra" ]; } \
+{ [ "$(rc_of oldsol)" = 0 ] && [ "$(rc_of oldastra)" = 0 ] && [ "$out" = "reviewer gpt-6.1-sol medium sol$S" ] && [ "$out2" = "reviewer gpt-6-astra medium astra$S" ]; } \
   && ok resolve-previous-codex-ids || no "pinned Codex profiles: $out | $out2"
 out=$(res cmdplain)
-[ "$out" = "worker gpt-6.1-terra high build" ] && ok resolve-command-own-no-extras || no "command own, no extras: $out"
+[ "$out" = "worker gpt-6.1-terra high build$S" ] && ok resolve-command-own-no-extras || no "command own, no extras: $out"
 out=$(res cmdtwo1); out2=$(res cmdtwo2); out3=$(res cmdtwo3)
-{ [ "$out" = "worker gpt-6.1-terra high build fakeown" ] && [ "$out2" = "worker gpt-6.1-terra high cx-build fakeown" ] && [ "$out3" = "worker gpt-6.1-terra high cx-build fakecx" ]; } \
+{ [ "$out" = "worker gpt-6.1-terra high build fakeown$S" ] && [ "$out2" = "worker gpt-6.1-terra high cx-build fakeown$S" ] && [ "$out3" = "worker gpt-6.1-terra high cx-build fakecx$S" ]; } \
   && ok resolve-command-own-with-extras || no "command own, extras: $out | $out2 | $out3"
 
 # --- agent models: a RUNTIME column and each profile resolved in its own runtime, on the same condition
@@ -276,15 +277,19 @@ out=$(res mplain)
 { ! grep -q 'runtime' <<<"$out" && ! jq -e 'has("runtimes") or ([.profiles[] | has("runtime")] | any)' "$T/jobs/mplainjson.out" >/dev/null; } && ok models-no-extras-no-column || no "models, no extras: $out"
 
 # --- the prepared request: the profile is resolved in the run's runtime; the request of the project's own runtime is the request it was without extras
-CURRENT() { # PROJECT RUNTIME CLASS REQUEST-JSON: prepared_request.current(), whose drift is an Invalid
+CURRENT() { # PROJECT RUNTIME CLASS REQUEST-JSON: prepared_request.current(), whose drift is an Invalid, checked as local run checks it in its own
+  # process (as_run of tests/attempt_fixture.py: this one is python3 -I -c, whose agent for lookups would answer with the member box)
   python3 -I -c 'import json, sys
 sys.path.insert(0, sys.argv[1] + "/lib")
 import prepared_request as PR
+sys.path.insert(0, sys.argv[6] + "/tests")
+from attempt_fixture import as_run
+as_run(PR)
 try:
     PR.current(json.loads(sys.argv[5]), sys.argv[2], sys.argv[3], sys.argv[4])
 except PR.Invalid as e:
     print(e)
-    sys.exit(2)' "$TOOL" "$@"
+    sys.exit(2)' "$TOOL" "$@" "$SRC"
 }
 mkproj cmdx '{"local":"fakeown"}' null "$PROFILES"
 PRQJ ownb cmdx fakeown build write; PRQJ selb cmdx fakeown build write cc-fast

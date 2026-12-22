@@ -200,7 +200,9 @@ echo '{}' > "$T/c/instances.json"; "$YES" agent for build --surface cloud --proj
 "$YES" agent for build --surface elsewhere --project alpha >/dev/null 2>&1; [ $? != 0 ] && ok "an unknown surface is an error" || no "bad surface"
 "$YES" agent for build --surface cloud >/dev/null 2>&1; [ $? != 0 ] && ok "cloud needs a project (none is inferred outside one)" || no "cloud without project"
 
-# --- local is unchanged: absent and --surface local give the same bytes, members and all
+# --- absent and --surface local give the same bytes, including the sandbox probe result
+fake_process_bwrap "$T/bwrap"
+export QARGI_BWRAP=$T/bwrap
 export QARGI_PROJECT=alpha   # a member belongs to a project, and the project's models.provider renders it: alpha gets a checkout
 git init -q "$T/repoa"; jq --arg p "$T/repoa" '.repo.path = $p' "$T/c/projects/alpha.json" > "$T/a.json" && mv "$T/a.json" "$T/c/projects/alpha.json"
 $YES agent add worker --project alpha >/dev/null 2>&1; $YES agent add reviewer --project alpha >/dev/null 2>&1
@@ -208,5 +210,9 @@ for args in "build" "test" "review" "review --profile auditor" "build --profile 
   a=$($YES agent for $args 2>&1; echo "rc=$?"); b=$($YES agent for $args --surface local 2>&1; echo "rc=$?")
   [ "$a" = "$b" ] && ok "local: 'for $args' is the same with --surface local" || no "local differs for $args: [$a] vs [$b]"
 done
-[ "$($YES agent for build)" = "worker sonnet high build" ] && [ "$($YES agent for review)" = "reviewer opus high review" ] && ok "local output keeps its shape: MEMBER ALIAS EFFORT PROFILE" || no "local shape: $($YES agent for build)"
+strong=$'\nSANDBOX=strong'
+build=$($YES agent for build)
+review=$($YES agent for review)
+[ "$build" = "worker sonnet high build$strong" ] && [ "$review" = "reviewer opus high review$strong" ] \
+  && ok "local output gives the exact selection followed by SANDBOX=strong" || no "local shape: build=[$build] review=[$review]"
 exit $fail

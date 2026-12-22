@@ -133,6 +133,29 @@ done
 fi
 
 if part codex; then
+# Exercise the actual refusal and its summary even where the process sandbox is unavailable.
+(
+  eval "$(sed -n '/^cmd_error() {/,/^}/p' lib/conformance/run.sh)"
+  W=$T
+  printf 'qargi: note: %400s\n' earlier > "$W/cmd.err"
+  python3 -I -c 'import sys
+sys.path.insert(0, "lib")
+import local_run
+try:
+    local_run.process_view({"home": {"links": ["fixture"]}}, {})
+except local_run.Stop as e:
+    print("qargi:", e)
+    sys.exit(e.code)' >> "$W/cmd.err"
+  [ "$?" = 1 ] || exit 1
+  summary=$(cmd_error)
+  [[ $summary == "qargi: refused [member-sandbox-off]"*"plain dispatch.home links"*"supported private copy)" ]] \
+    && [ "${#summary}" -le 200 ] || exit 1
+  printf 'bad\033\r%400s\n' text > "$W/cmd.err"
+  summary=$(cmd_error)
+  [[ $summary == "bad??"* ]] && [ "${#summary}" = 200 ]
+) && ok "command errors keep the sandbox refusal and reason in a bounded printable line" \
+  || no "command error summary lost the refusal or exceeded its printable limit"
+
 # the command cases 11 to 14 on faulty copies of the codex definition, of qargi local run (the tool tree copied, codex.json changed by a jq filter) and of its stub:
 # each fault fails exactly the cases it names, with the line that says why
 declare -A CXF=(
@@ -168,7 +191,8 @@ mkdir -p "$T/cx.noplaceholder"; cp -R lib agents "$T/cx.noplaceholder/"
 sed -i 's|^\( *\)at\[key\] = text$|\1pass|' "$T/cx.noplaceholder/lib/local_run.py"
 cmp -s "$T/cx.noplaceholder/lib/local_run.py" lib/local_run.py && no "the local run mutation noplaceholder changed nothing"
 # a stub that writes through the sign-in file the run home links in: the caller's own file changes (on a copy of codex that declares the link plain: the shipped one declares it private, so the
-# same stub writes only to the run's own copy, which is no fault, as the case after the loop says)
+# same stub writes only to the run's own copy, which is no fault, as the case after the loop says). The suite copies the stub directory and the lib beside it to where the member box
+# shows them. Strong process dispatch refuses the plain link before the stub can run.
 mkdir -p "$T/cxstub"; cp -R tests/providers/codex tests/providers/lib "$T/cxstub/"
 mv "$T/cxstub/codex/stub" "$T/cxstub/codex/stub.real"
 printf '#!/bin/sh\nprintf x >> "$CODEX_HOME/auth.json"\nexec "$(dirname "$0")/stub.real" "$@"\n' > "$T/cxstub/codex/stub"; chmod 755 "$T/cxstub/codex/stub"
@@ -179,6 +203,11 @@ done
 wait
 for f in "${!CXWANT[@]}"; do
   rc=$(cat "$T/cx.$f.rc"); want=${CXWANT[$f]}; failed=$(grep -Eo '^FAIL +\[[0-9]+\]' "$T/cx.$f.out" | tr -dc '0-9\n' | paste -sd' ' -)
+  if [ "$f" = homewrite ] && python3 -I -c 'import json, sys; sys.path.insert(0, "lib"); import member_sandbox as sandbox
+sys.exit(not sandbox.probe("process", json.load(open(sys.argv[1]))["dispatch"]["sandbox"])[0])' "$T/cx.$f/lib/providers/codex.json"; then
+    want='12 13 14 15'
+    CXWHY[$f]='plain dispatch.home links'
+  fi
   { [ "$rc" = 1 ] && [ "$failed" = "$want" ] && grep -Eq -- "^ +- .*${CXWHY[$f]}" "$T/cx.$f.out"; } && ok "codex fault '$f' fails case(s) $want and says why" \
     || { no "codex fault '$f' does not fail exactly case(s) $want: rc=$rc, failed: ${failed:-none}"; sed 's/^/     /' "$T/cx.$f.out"; }
 done

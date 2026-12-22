@@ -8,7 +8,7 @@
 # A security key's signature (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256) needs OpenSSH 8.2 or newer. The doctor checks it by probe, never by version, against a fixed signature
 # (lib/owner_sig.py sk-probe), and an ssh-keygen that does not verify one gives an `expected:` line (the owner's security keys are then refused), not a problem.
 # flock (util-linux) keeps two runs of a finishing verb apart and timeout (coreutils) bounds a question put to a remote; `qargi doctor` warns when either is missing.
-# bwrap (bubblewrap) sets up the step sandbox of qargi gate (lib/gate_sandbox.py): user, mount, pid and network namespaces, no capability.
+# bwrap (bubblewrap) sets up the gate and member sandboxes (lib/gate_sandbox.py and lib/member_sandbox.py). Both need unprivileged user namespaces.
 # What it can do on this host is found by probe, never by its version: the doctor adds an `expected:` line when the sandbox cannot be set up
 # (unprivileged user namespaces restricted, by AppArmor for example) and when it cannot overlay; the gate then refuses those profiles.
 # gitleaks scans the repository for secrets (qargi secret-scan): a missing scanner is a failure, never a skip, so the doctor prints `missing` for it and the suite and the finish verbs fail without it.
@@ -66,7 +66,10 @@ doctor:
 	  echo "expected: systemd-run is not installed; the cpu part of verify.environment is refused (optional, not in the bootstrap)"; \
 	fi; \
 	if command -v ssh-keygen >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then python3 -I lib/owner_sig.py sk-probe; fi; \
-	if command -v bwrap >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then python3 -I lib/gate_sandbox.py doctor; fi; \
+	if command -v bwrap >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then \
+	  python3 -I lib/gate_sandbox.py doctor; \
+	  python3 -I -B -c 'import sys; sys.path.insert(0, "lib"); import doctor; doctor.make_member_doctor()' || rc=1; \
+	fi; \
 	if command -v python3 >/dev/null 2>&1 && ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= tuple(map(int, "$(PYTHON_MIN)".split("."))) else 1)'; then \
 	  echo "missing: python3 older than $(PYTHON_MIN)"; rc=1; \
 	fi; \

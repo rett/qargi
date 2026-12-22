@@ -1,5 +1,6 @@
 --- agent for build
 worker sonnet high build
+SANDBOX=strong
 exit 0
 --- agent for build --json
 {
@@ -14,11 +15,13 @@ exit 0
   "model_id": "claude-sonnet-5-6",
   "effort": "high",
   "opt_in": false,
-  "purpose": "changes the code of a project, with its tests and documentation, in a clone of its own"
+  "purpose": "changes the code of a project, with its tests and documentation, in a clone of its own",
+  "sandbox": "strong"
 }
 exit 0
 --- agent for review
 reviewer opus high review
+SANDBOX=strong
 exit 0
 --- agent for review --json
 {
@@ -33,14 +36,17 @@ exit 0
   "model_id": "claude-opus-5-6",
   "effort": "high",
   "opt_in": false,
-  "purpose": "judges a change someone else made and writes a report; read-only"
+  "purpose": "judges a change someone else made and writes a report; read-only",
+  "sandbox": "strong"
 }
 exit 0
 --- agent for --profile worker-fast
 worker haiku low worker-fast
+SANDBOX=strong
 exit 0
 --- agent for --profile reviewer-deep
 reviewer opus high reviewer-deep
+SANDBOX=strong
 exit 0
 --- agent models
 bases (one member each, by guard class)

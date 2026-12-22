@@ -1,5 +1,6 @@
 --- agent for build
 worker gpt-6.1-terra high build
+SANDBOX=strong
 exit 0
 --- agent for build --json
 {
@@ -15,11 +16,13 @@ exit 0
   "model_id": "gpt-6.1-terra",
   "effort": "high",
   "opt_in": false,
-  "purpose": "changes the code of a project, with its tests and documentation, in a clone of its own"
+  "purpose": "changes the code of a project, with its tests and documentation, in a clone of its own",
+  "sandbox": "strong"
 }
 exit 0
 --- agent for review
 reviewer gpt-6.2-sol high review
+SANDBOX=strong
 exit 0
 --- agent for review --json
 {
@@ -35,14 +38,17 @@ exit 0
   "model_id": "gpt-6.2-sol",
   "effort": "high",
   "opt_in": false,
-  "purpose": "judges a change someone else made and writes a report; read-only"
+  "purpose": "judges a change someone else made and writes a report; read-only",
+  "sandbox": "strong"
 }
 exit 0
 --- agent for --profile worker-fast
 worker gpt-6-luna low worker-fast
+SANDBOX=strong
 exit 0
 --- agent for --profile reviewer-deep
 reviewer gpt-6.2-sol high reviewer-deep
+SANDBOX=strong
 exit 0
 --- agent models
 bases (logical, by guard class; command dispatch needs no member registration)

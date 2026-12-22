@@ -2,7 +2,10 @@
 199 python3 tests/test_member_skills.py
 98 bash tests/test_packs_claude_hostile.sh
 179 bash tests/test_marshal_refs.sh
-221 python3 tests/test_provider.py
+13 python3 tests/test_provider.py CasesPackHook
+13 python3 tests/test_provider.py CasesShippedHook
+15 python3 tests/test_provider.py CasesSealedAdapter
+180 python3 tests/test_provider.py ExceptCases
 194 bash tests/test_packs_link.sh
 185 bash tests/test_packs_render.sh
 284 bash tests/test_packs_audit.sh
@@ -29,6 +32,10 @@
 315 bash tests/test_conformance_selftest.sh codex
 285 bash tests/test_conformance_selftest.sh hidden
 196 bash tests/test_conformance_selftest.sh layouts
+8 python3 tests/test_member_sandbox.py
+15 python3 tests/test_member_box.py
+3 python3 tests/test_escape_corpus.py
+114 bash tests/test_member_sandbox_dispatch.sh
 450 bash tests/test_local_run.sh fake
 338 bash tests/test_local_run.sh codex
 280 bash tests/test_local_run.sh report
@@ -125,6 +132,7 @@
 9 python3 tests/test_help.py
 2 python3 tests/test_tools.py
 1 python3 tests/test_procenv.py
+1 python3 tests/test_runtime_exec.py
 0 python3 tests/role_seed_sim.py shared
 6 bash tests/test_methodology.sh
 3 bash tests/test_verify_env.sh

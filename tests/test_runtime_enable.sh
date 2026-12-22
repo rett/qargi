@@ -323,6 +323,9 @@ for r in lryes lrno lrhk; do mkdir -p "$HOME/.$r-members"; echo '{}' > "$HOME/.$
 git init -q -b main "$T/lrrepo" && git -C "$T/lrrepo" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 mkproj lr '{"local":"lryes","cloud":"claude-platform"}' '["lrno","lrhk"]'
 jq --arg p "$T/lrrepo" '.repo.path = $p' "$T/c/projects/lr.json" > "$T/lr.json" && mv "$T/lr.json" "$T/c/projects/lr.json"
+# a run starts a native program only (lib/runtime_exec.py) and the stubs are scripts: the project pins a copy of bash with each stub as its script
+native_copy "$(realpath "$HOME")/native/sh"
+for r in lryes lrno lrhk; do pin_program "$T/c/projects/lr.json" "$r" "$(realpath "$HOME")/native/sh" "$(realpath "$TOOL/stubs/$r")"; done
 eval "$("$DA" local prepare --repo "$T/lrrepo" --base main --slug lr1 --scratch "$T" --role review | sed '/^$/,$d' | sed 's/^/export /')"
 printf 'TASK: look\nDONE: a report\n' > "$RUN/task.md"
 # a run prepared before command requests names no runtime, so it may be run with any: the fixture of tests/test_local_run.sh
@@ -444,10 +447,49 @@ out=$("$DA" project validate st1 2>&1)
 ! grep -q 'warning:' <<<"$out" && ok "project validate of a project already on such a runtime stays silent" || no "validate: $out"
 out=$("$DA" project show st1 2>&1); ! grep -q 'warning:' <<<"$out" && ok "so do the other verbs" || no "show: $out"
 
+PA() { (cd "$T" && "$DA" provider accept "$@"); }      # likewise
+# The exception is local, separate from the read-only barrier and read acknowledgement, and scoped to one runtime.
+mkproj box "$CC" '["fakecx"]'
+boxfile=$T/c/projects/box.json
+cp "$boxfile" "$T/box-before.json"
+boxargs=(fakecx --surface local --no-sandbox --project box --asked "temporary host restriction")
+out=$(PA "${boxargs[@]}" 2>&1); rc=$?
+boxtok=$(tokof_ "$out")
+{ [ "$rc" = 0 ] && [ -n "$boxtok" ] && grep -q 'members are not sandboxed.*write class only' <<<"$out" \
+  && grep -q 'models.accept_no_sandbox.local.fakecx' <<<"$out" && cmp -s "$boxfile" "$T/box-before.json"; } \
+  && ok "no-sandbox plans a write-only exception for an enabled extra runtime" || no "sandbox plan: $out"
+for flag in --reads --no-barrier; do
+  PA "${boxargs[@]}" "$flag" >"$T/o" 2>&1; rc=$?
+  [ "$rc" = 2 ] && ok "no-sandbox excludes $flag" || no "sandbox with $flag: rc=$rc"
+done
+PA fakecx --surface cloud --no-sandbox --project box --asked "test" >"$T/o" 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "no-sandbox is local only" || no "sandbox cloud: rc=$rc"
+PA fakeyes --surface local --no-sandbox --project box --asked "test" >"$T/o" 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "no-sandbox requires an enabled runtime" || no "sandbox disabled runtime: rc=$rc"
+out=$(PA claude-code --surface local --no-sandbox --project box --asked "test" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ -n "$(tokof_ "$out")" ]; } && ok "in-session members also have a plan" || no "sandbox in-session: $out"
+PA "${boxargs[@]}" --approved "members are not sandboxed" >"$T/o" 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "no-sandbox requires the token" || no "sandbox no token: rc=$rc"
+PA "${boxargs[@]}" --plan wrong --approved "members are not sandboxed" >"$T/o" 2>&1; rc=$?
+{ [ "$rc" = 1 ] && grep -q 'plan-stale' "$T/o"; } && ok "wrong sandbox token refused" || no "sandbox stale: $(cat "$T/o")"
+for words in "go ahead" "non-members are not sandboxed" "members are not sandboxed-ever"; do
+  PA "${boxargs[@]}" --plan "$boxtok" --approved "$words" >"$T/o" 2>&1; rc=$?
+  { [ "$rc" = 1 ] && grep -q 'members are not sandboxed' "$T/o" && [ "$(nlines accept-no-sandbox)" = 0 ] && cmp -s "$boxfile" "$T/box-before.json"; } \
+    && ok "no-sandbox requires the whole phrase" || no "sandbox missing phrase: $(cat "$T/o")"
+done
+PA "${boxargs[@]}" --plan "$boxtok" --approved "I understand Members are  NOT sandboxed" >"$T/o" 2>&1; rc=$?
+{ [ "$rc" = 0 ] && [ "$(nlines accept-no-sandbox)" = 1 ] && jq -e '
+  .models | (has("reads_ack") or has("accept_no_barrier") | not) and
+  (.accept_no_sandbox.local | keys == ["fakecx"]) and
+  (.accept_no_sandbox.local.fakecx | keys == ["at","by","reason"] and .reason == "temporary host restriction" and (.by | length > 0) and (.at | endswith("Z")))
+' "$boxfile" >/dev/null; } && ok "approval stores exactly by, at and reason and audits once" || no "sandbox apply: $(cat "$T/o")"
+out=$(PA "${boxargs[@]}" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^nothing to do:' <<<"$out" && [ "$(nlines accept-no-sandbox)" = 1 ]; } \
+  && ok "the sandbox acceptance is idempotent" || no "sandbox again: $out"
+
 # --- the owner's acknowledgement of read exposure: models.reads_ack.local.RUNTIME, once per project and runtime
 # one statement in both flows (the enable plan of an extra runtime, the plan of the own-runtime acknowledgement and the line project set prints), the phrase in the owner's
 # words, a record {by, at} stored only by the gated flows, and a prepare that says READS=not acknowledged for a runtime with none (the run goes on)
-PA() { (cd "$T" && "$DA" provider accept "$@"); }      # likewise
 ack_of() { jq -c '.models.reads_ack // "none"' "$T/c/projects/$1.json"; }
 mkproj rd1 '{"local":"fakecx","cloud":"claude-platform"}'
 mkproj rd2 "$CC"
@@ -534,16 +576,29 @@ fake_command_runtime "$SRC" "$TOOL" rdconf ".dispatch.reads = {\"confined\": tru
 for r in rdcx rdconf; do mkdir -p "$HOME/.$r-members"; echo '{}' > "$HOME/.$r-members/auth.json"; done
 git init -q -b main "$T/repo-rdp" && git -C "$T/repo-rdp" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 mkproj rdp '{"local":"rdcx","cloud":"claude-platform"}'
-out=$("$DA" local prepare --repo "$T/repo-rdp" --base main --slug rdp1 --scratch "$T" --role build 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -qx 'READS=not acknowledged for rdcx' <<<"$out" && grep -q '^RUN=' <<<"$out" && [ "$(sed -n '/^$/q;p' <<<"$out" | grep -c '^READS=')" = 0 ]; } \
-  && ok "reads-ack-prepare: a project on an unconfined own runtime with no record prepares with READS=not acknowledged for rdcx, after the variables" || no "prepare unacknowledged: rc=$rc $out"
+# The member box (lib/member_box.py) confines a member's reads where it holds: prepare prints READS= only when the run would start without it
+# (SANDBOX= other than strong; lib/local.sh). Which one this host gives is not the test's to choose, so each case names it: a recording launcher
+# that contains (QARGI_BWRAP, the test seam of the box), or one that is not there with the owner's acceptance of writes without the box.
+mkdir -p "$T/box"; fake_process_bwrap "$T/box/bwrap"
+accept_unboxed() { # PROJECT RUNTIME: the owner's acceptance of write runs of RUNTIME that the box cannot hold
+  jq --arg r "$2" '.models.accept_no_sandbox.local[$r] = {by: "fixture", at: "2026-12-15T00:00:00Z", reason: "offline test"}' "$T/c/projects/$1.json" > "$T/c/projects/$1.json.new" \
+    && mv "$T/c/projects/$1.json.new" "$T/c/projects/$1.json"
+}
+accept_unboxed rdp rdcx
+out=$(QARGI_BWRAP=$T/box/absent "$DA" local prepare --repo "$T/repo-rdp" --base main --slug rdp1 --scratch "$T" --role build 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^SANDBOX=weak' <<<"$out" && grep -qx 'READS=not acknowledged for rdcx' <<<"$out" && grep -q '^RUN=' <<<"$out" && [ "$(sed -n '/^$/q;p' <<<"$out" | grep -c '^READS=')" = 0 ]; } \
+  && ok "reads-ack-prepare: a project on an unconfined own runtime with no record, prepared without the box, prints READS=not acknowledged for rdcx, after the variables" || no "prepare unacknowledged: rc=$rc $out"
+out=$(QARGI_BWRAP=$T/box/bwrap "$DA" local prepare --repo "$T/repo-rdp" --base main --slug rdp1b --scratch "$T" --role build 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } \
+  && ok "the same run prepared with the box (SANDBOX=strong) prints no READS line: the box confines the member's reads" || no "prepare boxed: rc=$rc $out"
 out=$(PA rdcx --surface local --reads --project rdp --asked "the owner accepts" 2>&1); ptok=$(tokof_ "$out")
 PA rdcx --surface local --reads --project rdp --asked "the owner accepts" --plan "$ptok" --approved "reads are not confined" >/dev/null 2>&1
-out=$("$DA" local prepare --repo "$T/repo-rdp" --base main --slug rdp2 --scratch "$T" --role build 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } && ok "with the acknowledgement the prepare prints nothing new" || no "prepare acknowledged: rc=$rc $out"
+out=$(QARGI_BWRAP=$T/box/absent "$DA" local prepare --repo "$T/repo-rdp" --base main --slug rdp2 --scratch "$T" --role build 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^SANDBOX=weak' <<<"$out" && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } && ok "with the acknowledgement the prepare prints nothing new" || no "prepare acknowledged: rc=$rc $out"
 git init -q -b main "$T/repo-rdq" && git -C "$T/repo-rdq" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 mkproj rdq '{"local":"rdconf","cloud":"claude-platform"}'
-out=$("$DA" local prepare --repo "$T/repo-rdq" --base main --slug rdq1 --scratch "$T" --role build 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } && ok "a runtime that confines reads prepares with no READS line" || no "prepare confined: rc=$rc $out"
+accept_unboxed rdq rdconf
+out=$(QARGI_BWRAP=$T/box/absent "$DA" local prepare --repo "$T/repo-rdq" --base main --slug rdq1 --scratch "$T" --role build 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^SANDBOX=weak' <<<"$out" && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } && ok "a runtime that confines reads prepares with no READS line" || no "prepare confined: rc=$rc $out"
 
 exit $fail

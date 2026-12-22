@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
 export QARGI_LEAD=lead HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr" "$T/bin"
@@ -879,21 +881,60 @@ jl "$T/bare-link" refs/heads/agent/shared "$old" "$new" feature:finish ''
 [ "$(tail -n 1 "$J" | jq -r .repo)" = "$(readlink -f "$T/origin.git")" ] \
   && ok "a bare repository is keyed by its resolved directory" || no "bare journal key: $(tail -n 1 "$J")"
 
-# --- the guard protects the journal from a member; reading stays allowed
-RG=$(mkrun guard-run); cd "$RG/clone" || exit 1
-g() { # tool, json input -> exit status of the guard run in the clone, as a member would
-  jq -nc --arg t "$1" --argjson i "$2" --arg c "$RG/clone" '{tool_name:$t, tool_input:$i, cwd:$c}' | "$DA" __guard 2>"$T/guard.err" >/dev/null; }
-for spec in "Write|$(jq -nc --arg p "$J" '{file_path:$p, content:"x"}')" "Edit|$(jq -nc --arg p "$J" '{file_path:$p, old_string:"a", new_string:"b"}')" \
-            "Bash|$(jq -nc --arg c "echo '{}' >> $J" '{command:$c}')" "Bash|$(jq -nc --arg c "sed -i s/a/b/ $J" '{command:$c}')" \
-            "Bash|$(jq -nc --arg c "cat x | tee $J" '{command:$c}')" "Bash|$(jq -nc --arg c "rm -f $J" '{command:$c}')" "Bash|$(jq -nc --arg c "cp x $J" '{command:$c}')" \
-            "Bash|$(jq -nc --arg c "head -n 0 $J > $J.new && mv $J.new $J" '{command:$c}')"; do
-  g "${spec%%|*}" "${spec#*|}"; rc=$?
-  [ $rc = 2 ] && ok "the guard refuses a member's ${spec%%|*} to the journal (${spec#*|})" || no "guard let through ${spec%%|*} ${spec#*|} (rc=$rc)"
+# --- the guard protects the journal from a member
+# Prepare this run for the same in-session runtime that supplies the hook.
+jq '.models.provider.local = "claude-code"' "$T/c/projects/app.json" > "$T/app.json" && mv "$T/app.json" "$T/c/projects/app.json" || exit 1
+fake_process_bwrap "$T/bwrap" || exit 1
+RG=$(QARGI_BWRAP=$T/bwrap mkrun guard-run)
+[[ -n $RG && -d $RG/clone && -d $RG/out ]] || { no "(setup) prepare guard-run"; exit 1; }
+jq -es --arg run "$RG" 'last | .run == $run and .in_session_runtime == "claude-code" and (has("command_request") | not)' "$QARGI_STATE/local-runs.jsonl" >/dev/null || exit 1
+cd "$RG/clone" || exit 1
+guard_check() { # expected decision, tool, JSON input
+  local expected=$1 tool=$2 input=$3 msg rc
+  msg=$(jq -nc --arg t "$tool" --argjson i "$input" --arg c "$RG/clone" '{tool_name:$t, tool_input:$i, cwd:$c}' |
+    "$DA" __guard --project app --roles build 2>&1); rc=$?
+  case $expected in
+    allow) [[ $rc = 0 && -z $msg ]] ;;
+    journal) [[ $rc = 2 && $msg = *"the lead's ref journal of branch moves"* ]] ;;
+    *) [[ $rc = 2 && $msg = "[$expected] "* ]] ;;
+  esac && ok "guard $expected: $tool $input" || no "expected $expected: $tool $input (rc=$rc) $msg"
+}
+shell_check() { guard_check "$1" Bash "$(jq -nc --arg c "$2" '{command:$c}')"; }
+# Hook input only. Approval of a read by the guard cannot make the state directory visible in the box.
+boxed_check() {
+  shell_check "$1" "$DA __box $RG <<'QARGI_BOX'
+$2
+QARGI_BOX"
+}
+
+# A second set of scratch answers exercises the journal policy for an unboxed build.
+unboxed=$T/unboxed
+mkdir -p "$unboxed/projects" || exit 1
+jq '.models.accept_no_sandbox.local["claude-code"] = {by:"fixture",at:"2026-12-15T00:00:00Z",reason:"journal test"}' \
+  "$T/c/projects/app.json" > "$unboxed/projects/app.json" || exit 1
+for spec in "Write|$(jq -nc --arg p "$J" '{file_path:$p, content:"x"}')" "Edit|$(jq -nc --arg p "$J" '{file_path:$p, old_string:"a", new_string:"b"}')"; do
+  guard_check member-box-path "${spec%%|*}" "${spec#*|}"
+  QARGI_CONF=$unboxed guard_check journal "${spec%%|*}" "${spec#*|}"
 done
-for spec in "Read|$(jq -nc --arg p "$J" '{file_path:$p}')" "Bash|$(jq -nc --arg c "cat $J" '{command:$c}')" "Bash|$(jq -nc --arg c "grep -c agent $J" '{command:$c}')" \
-            "Bash|$(jq -nc --arg c "jq . $J > $RG/out/copy.json" '{command:$c}')"; do
-  g "${spec%%|*}" "${spec#*|}"; rc=$?
-  [ $rc = 0 ] && ok "the guard lets a member read the journal (${spec#*|})" || no "guard refused a read ${spec#*|} (rc=$rc): $(cat "$T/guard.err")"
+read_journal=$(jq -nc --arg p "$J" '{file_path:$p}')
+guard_check member-box-path Read "$read_journal"
+QARGI_CONF=$unboxed guard_check allow Read "$read_journal"
+
+# The same file name in the clone is visible to both tools.
+visible=$RG/clone/ref-journal.jsonl
+printf '{}\n' > "$visible" || exit 1
+guard_check allow Read "$(jq -nc --arg p "$visible" '{file_path:$p}')"
+boxed_check allow "cat $visible"
+
+for cmd in "echo '{}' >> $J" "sed -i s/a/b/ $J" "cat x | tee $J" "rm -f $J" "cp x $J" "head -n 0 $J > $J.new && mv $J.new $J"; do
+  shell_check member-box-envelope "$cmd"
+  boxed_check journal "$cmd"
+  QARGI_CONF=$unboxed shell_check journal "$cmd"
+done
+for cmd in "cat $J" "grep -c agent $J" "jq . $J > $RG/out/copy.json"; do
+  shell_check member-box-envelope "$cmd"
+  boxed_check allow "$cmd"
+  QARGI_CONF=$unboxed shell_check allow "$cmd"
 done
 cd "$OLDPWD" || exit 1
 rm -rf "$T"

@@ -1,0 +1,4 @@
+{
+  "default_hook": "claude-code",
+  "providers": ["claude-code", "claude-platform", "codex"]
+}

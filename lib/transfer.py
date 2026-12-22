@@ -897,13 +897,16 @@ def build_plan(archive, comps, projects, modes):
     return plan
 
 
-GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.extra_runtimes", "models.run_options", "models.reads_ack",   # what an agent may run on, a surface accepted with no read-only barrier, the extra runtimes of the local surface, the options of a runtime's definition the project enabled and the owner's acknowledgement of a runtime's read exposure (their own verbs, a plan token and an approval)
+GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.accept_no_sandbox", "models.extra_runtimes", "models.run_options", "models.reads_ack",   # provider answers require a plan token and approval
+              "models.runtime_exec",    # the program the owner pinned for a runtime's members (provider accept --executable|--clear): compared whole, below
               "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section",   # the lead's answers, which a member's project set is refused
               "render",                 # render.owner (the key that signs the envelopes that authorize spend) and render.broker (the command the lead's gate runs): project set takes a plan token and the owner's words
               "packs.member_skills",    # whether members get the role's skill snapshots: only qargi packs member-skills stores it (lib/gated_answers.py, a plan token and an approval)
               "owner", "grants", "release.tag_sign")   # the owner answers (lib/gated_answers.py OWNER_ANSWERS): project set and unset take a plan token and the owner's words
 OWNER_HELD = ("owner", "grants", "release.tag_sign")   # the ones above held to the stored value in both directions (_held_exact): dropping release.tag_sign, or grants.epoch, is the weakening
-PROVIDER_KEYS = ("models.extensions", "models.accept_no_barrier", "models.extra_runtimes", "models.run_options", "models.reads_ack")      # the ones above that only the provider verbs store
+PIN_HELD = ("models.runtime_exec",)   # held whole the same way: without the pin a member is started with what PATH finds, which is wider than the one approved file
+HELD_WHOLE = OWNER_HELD + PIN_HELD
+PROVIDER_KEYS = tuple(k for k in GATED_KEYS if k.startswith("models."))   # only the provider verbs store these
 OWN_VERB_KEYS = {"packs.member_skills": "qargi packs member-skills PROJECT --enable|--disable"}   # the others with a verb of their own, by the verb that stores them
 # Not held, from the answers the lead's guard keeps from a member (lib/guard.py EXECUTED_ANSWERS): verify.environment is gated by its approved declaration,
 # which lies in the state (lib/suite_env.py approved, STATE/verify-env.json) and never travels, so an imported one that differs is refused by every verify
@@ -934,7 +937,7 @@ def _gated_narrower(new, old):
 
 
 def _held_exact(doc, names, held):
-    """For a key of OWNER_HELD (its dotted NAMES): True when the archive's answers DOC hold another value than the stored object HELD (the object that holds
+    """For a key of HELD_WHOLE (its dotted NAMES): True when the archive's answers DOC hold another value than the stored object HELD (the object that holds
     the key in the stored answers), counting a key one side lacks as a change; DOC then gets the stored value back (an object that holds it made where the
     archive lacks one, or replaces one that is no object) or loses the key when none is stored. Compared as canonical JSON, so true and 1 differ."""
     node = doc
@@ -956,12 +959,14 @@ def _held_exact(doc, names, held):
 
 
 def gate_answers(archive):
-    """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.extra_runtimes, models.run_options
+    """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.accept_no_sandbox, models.extra_runtimes, models.run_options
     and models.reads_ack have verbs with a plan token and an approval (provider enable|disable|accept), and so has packs.member_skills (packs member-skills), the others are answers a member's project set is refused (render, the owner's key and
     the broker the lead's render gate trusts and runs, takes a plan token and the owner's words in project set too), and an archive is untrusted data. Where the file would, the stored value stays (or the key is left out when none is stored).
     The owner answers (OWNER_HELD: owner, grants, release.tag_sign) take a plan token and the owner's words in project set and unset, and narrowing them is no
     safe direction (an absent release.tag_sign is an unsigned release tag): they keep the stored value whatever the archive holds, also where it lacks the key or
-    the object that holds it (_held_exact). Returns the paths changed and the keys, for a note."""
+    the object that holds it (_held_exact). models.runtime_exec (PIN_HELD: the program, and script, the owner pinned for a runtime's members, stored by provider
+    accept --executable or removed by --clear) is held whole the same way: a dropped pin sends the launch back to PATH, which is wider than the approved file.
+    Returns the paths changed and the keys, for a note."""
     changed = []
     for path in sorted(archive):
         m = re.fullmatch(r"config/projects/([^/]+)\.json", path)
@@ -982,7 +987,7 @@ def gate_answers(archive):
                 node = node.get(n) if isinstance(node, dict) else None
                 held = held.get(n) if isinstance(held, dict) else None
             held = held if isinstance(held, dict) else {}
-            if key in OWNER_HELD:                    # both directions, also where the archive lacks the key
+            if key in HELD_WHOLE:                    # both directions, also where the archive lacks the key
                 if _held_exact(doc, names, held):
                     hit.append(key)
                 continue
@@ -1228,9 +1233,10 @@ def cmd_import(args):
               "qargi packs seed, which approves the content qargi ships" % (len(seed_only), seed_only[0][:80]), file=sys.stderr)
     raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}   # the archive's own project answers, gated again under the locks
     for path, keys in gate_answers(archive):
-        theirs = [k for k in keys if k in PROVIDER_KEYS]
+        theirs = [k for k in keys if k in PROVIDER_KEYS and k not in PIN_HELD]
         lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD]
         owner = [k for k in keys if k in OWNER_HELD]
+        pinned = [k for k in keys if k in PIN_HELD]
         if theirs:
             print("note: %s would add or change %s, which only qargi provider enable|disable|accept store (a plan token and an approval); the stored value stays, none is added" % (path, ", ".join(theirs)), file=sys.stderr)
         for k in (k for k in keys if k in OWN_VERB_KEYS):
@@ -1240,6 +1246,10 @@ def cmd_import(args):
         if owner:
             print("note: %s would add, change or remove %s, the owner answers, which only qargi project set and unset change (a plan token and the owner's words); "
                   "the stored value stays, also where the archive lacks it, and none is added" % (path, ", ".join(owner)), file=sys.stderr)
+        if pinned:
+            print("note: %s would add, change or remove %s, the programs the owner pinned for the members of a runtime, which only qargi provider accept "
+                  "NAME --surface local --executable PATH or --clear changes (a plan token and an approval); the stored value stays, also where the archive "
+                  "lacks it, and none is added" % (path, ", ".join(pinned)), file=sys.stderr)
     out = tty()[1] or sys.stdout
     present = [c for c in ORDER if manifest["components"].get(c)]
     aprojects = manifest.get("projects") or []
@@ -1380,7 +1390,7 @@ def cmd_import(args):
               "are not accepted here until you review and accept each with: qargi skill accept PROJECT NAME [--user] (it prints the review and a "
               "plan token; then --plan TOKEN --approved WORDS)" % unaccepted)
     if "config" in comps:
-        print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.extra_runtimes, models.run_options, models.reads_ack, packs.member_skills and the other answers the notes named; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
+        print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.accept_no_sandbox, models.extra_runtimes, models.run_options, models.reads_ack, packs.member_skills and the other answers the notes named; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
     return 0
 
 

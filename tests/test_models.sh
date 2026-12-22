@@ -7,6 +7,8 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; TABLE=$PWD/lib/model-defaults.json
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s
 mkdir -p "$HOME" "$T/c/projects"
 # there is no default provider: the provider is a project's models.provider, and a member belongs to a project. pbase is the project in effect
@@ -116,9 +118,14 @@ $DA agent models --project alpha --json | jq -e '.profiles.build.source == "proj
 # the researcher is read-only when added
 $DA agent add res2 --project pbase --roles review --model claude-fable-5-2 --effort high >/dev/null 2>&1 && grep -q -- '--class read-only' "$A/res2.md" && ok "a researcher (review ability) is read-only by class" || no "researcher class"
 
+# Let the sandbox probe for `agent for` succeed on hosts without user namespaces.
+fake_process_bwrap "$T/bwrap"
+export QARGI_BWRAP=$T/bwrap
+STRONG=$'\nSANDBOX=strong'
+
 # the frontier tier is the model the catalog names for it: in session the runtime is given the alias, and the id is what the rows show
 $DA agent add reviewer --project pbase --roles review >/dev/null 2>&1
-[ "$($DA agent for review --profile researcher 2>/dev/null)" = "reviewer fable high researcher" ] && $DA agent for review --profile researcher --json 2>/dev/null | jq -e '.tier == "frontier" and .model == "fable" and .model_id == "claude-fable-5-2"' >/dev/null \
+[ "$($DA agent for review --profile researcher 2>/dev/null)" = "reviewer fable high researcher$STRONG" ] && $DA agent for review --profile researcher --json 2>/dev/null | jq -e '.tier == "frontier" and .model == "fable" and .model_id == "claude-fable-5-2"' >/dev/null \
   && ok "agent for: the frontier tier is the alias fable and the id claude-fable-5-2 on claude-code" || no "agent for frontier: $($DA agent for review --profile researcher --json 2>&1)"
 j=$($DA agent models --json 2>&1)
 jq -e '(.profiles.researcher | .tier == "frontier" and .model == "fable" and .model_id == "claude-fable-5-2") and (.escalate | length == 4 and all(.[]; . == {tier:"frontier",model:"claude-fable-5-2"}))' <<<"$j" >/dev/null \
@@ -130,7 +137,7 @@ out=$($DA agent models 2>&1)
 { [ "$(mline keep51 model claude-fable-5-1)" = 1 ] && jq -e '.projects.pbase.keep51.model == "claude-fable-5-1"' "$T/c/agents.json" >/dev/null && grep -E '^ *keep51 ' <<<"$out" | grep -q 'claude-fable-5-1/high' && ! grep -E '^ *keep51 ' <<<"$out" | grep -q frontier; } \
   && ok "a member pinned to claude-fable-5-1 by id keeps it, and is not flagged as on the frontier model" || no "pinned member: $out"
 out=$($DA agent for review --profile elder 2>"$T/elder.err"); rc=$?
-{ [ $rc = 0 ] && [ "$out" = "reviewer - high elder" ] && grep -q 'model claude-fable-5-1 has no alias; the definition of member reviewer applies. To pass an alias, give the profile a tier that has one in place of the model, such as tier: frontier' "$T/elder.err" \
+{ [ $rc = 0 ] && [ "$out" = "reviewer - high elder$STRONG" ] && grep -q 'model claude-fable-5-1 has no alias; the definition of member reviewer applies. To pass an alias, give the profile a tier that has one in place of the model, such as tier: frontier' "$T/elder.err" \
   && $DA agent for review --profile elder --json 2>/dev/null | jq -e '.tier == null and .model == null and .model_id == "claude-fable-5-1"' >/dev/null; } \
   && ok "agent for: a profile pinned to claude-fable-5-1 keeps the id, with no tier and no alias (the member's definition applies in session)" || no "pinned profile: rc=$rc $out $(cat "$T/elder.err")"
 

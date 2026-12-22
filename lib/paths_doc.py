@@ -27,7 +27,7 @@ Exit: 0 printed; 1 a stored project whose answers, seat marker, assignment or ru
 is not stored; 70 a document that does not validate (a defect).
 
 Library: context(project) -> Ctx, document(ctx) -> dict, forbidden(ctx, sysroot="/") -> [dict], OWNER_WRITES, NOT_WRITERS."""
-import glob, json, os, re, shutil, stat, subprocess, sys
+import datetime, glob, json, os, re, shutil, stat, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -291,10 +291,273 @@ def runtimes_of(ctx):
     return out
 
 
+def _utc_stamp(stamp):
+    if not isinstance(stamp, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp):
+        return False
+    try:
+        datetime.datetime.fromisoformat(stamp)
+    except ValueError:
+        return False
+    return True
+
+
+def _absent(path):
+    try:
+        os.lstat(path)  # A dangling link is still an entry. Other errors propagate.
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _absent_historical_run(row, extra=frozenset()):
+    """Check the original fields and cleanup marks. Only the caller can
+    admit additional fields from a specific writer."""
+    required = {"run", "slug", "ability", "base", "started"}
+    if not required <= row.keys() <= required | {"lead", "profile", "cleaned", "clean_timings"} | extra:
+        return False
+    if not all(isinstance(row[k], str) and row[k] for k in required):
+        return False
+    if not isinstance(row.get("profile", ""), str) or not isinstance(row.get("lead"), str | None):
+        return False
+    # Legacy clean --discard can remove a run without repository authority.
+    # reg_edit records the UTC time before tm_done adds the optional phases.
+    if "cleaned" in row and not _utc_stamp(row["cleaned"]):
+        return False
+    if "clean_timings" in row:
+        if "cleaned" not in row or not _timings(row["clean_timings"], "checks removal prune"):
+            return False
+    return _absent(row["run"])
+
+
+def _timings(value, phases):
+    pattern = " ".join(phase + r"=[0-9]+\.[0-9]{3}s" for phase in phases.split())
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def _scope_records(records):
+    """Review widen can append evidence to a pre-lifecycle write run."""
+    return isinstance(records, list) and bool(records) and all(
+        isinstance(r, dict) and _utc_stamp(r.get("at"))
+        and all(isinstance(r.get(k), str) for k in ("by", "user", "why"))
+        and all(isinstance(r.get(k), list) and r[k] and all(isinstance(p, str) for p in r[k])
+                for k in ("old", "added", "new")) for r in records)
+
+
+def _historical_path(path):
+    # Prepare passed both parents to mktemp verbatim. Never collapse link/..
+    # or strip a suffix that would make lstat follow a link at the last name.
+    return (isinstance(path, str) and path.startswith("/") and not path.startswith("//")
+            and "\0" not in path and ".." not in path.split("/") and os.path.basename(path) not in ("", "."))
+
+
+def _parents_without_links(path):
+    """Every existing parent of this normal absolute path must be a real directory."""
+    parent = "/"
+    for part in path.split("/")[1:-1]:
+        parent = os.path.join(parent, part)
+        try:
+            if not stat.S_ISDIR(os.lstat(parent).st_mode):
+                return False
+        except FileNotFoundError:
+            break
+    return True
+
+
+def _cleaned_tmp(row):
+    """A vanished RUN and TMP pair that can supply only a scratch parent mask."""
+    tmp = row.get("tmpdir")
+    run = row["run"]
+    lifecycle = "lifecycle" in row
+    if lifecycle:
+        # clean_check compares the claim without trailing slashes to private
+        # ownership. Check absence at that same name so lstat sees a final link.
+        if type(row["lifecycle"]) is not int or row["lifecycle"] != 1 or "class" not in row:
+            return False
+        if not isinstance(tmp, str) or not tmp.endswith("/"):
+            return False
+        tmp = tmp.rstrip("/")
+        if not is_abs_normal(run) or not is_abs_normal(tmp):
+            return False
+    if not _historical_path(tmp) or not re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", os.path.basename(run)):
+        return False
+    if not re.fullmatch(r"qargi-run\.[A-Za-z0-9]{6}", os.path.basename(tmp)) and norm(tmp) != norm(run) + "/tmp":
+        return False
+    if not {"profile", "lead", "cleaned"} <= row.keys():
+        return False
+    if any(k in row and not _utc_stamp(row[k]) for k in ("started", "verified", "closed")):
+        return False
+    if "closed_by" in row and ("closed" not in row or row["closed_by"] != "applied-by-am"):
+        return False
+    if "verify_timings" in row and not _timings(row["verify_timings"], "checks registry snapshot compare save"):
+        return False
+    # TMP preceded the source fields. Prepare then added project and answers
+    # together, followed by class. The snapshot contents varied and have no
+    # authority here. Launch fields are confined to the lifecycle case.
+    source = row.keys() & {"repo", "url", "cred"}
+    if source and source not in ({"repo"}, {"url"}, {"url", "cred"}):
+        return False
+    if not all(isinstance(row[k], str) and row[k] for k in source):
+        return False
+    snapshot = row.keys() & {"project", "answers", "class"}
+    if snapshot:
+        if not source or not isinstance(row.get("project"), str) or not isinstance(row.get("answers"), dict):
+            return False
+        if "class" in row and row["class"] not in ("write", "read-only"):
+            return False
+    if "scope_widened" in row and (row.get("class") != "write" or not _scope_records(row["scope_widened"])):
+        return False
+    extra = source | snapshot | {"tmpdir", "verified", "verify_timings", "closed", "closed_by", "scope_widened"}
+    if lifecycle:
+        if not _parents_without_links(run) or not _parents_without_links(tmp):
+            return False
+        extra |= {"lifecycle", "in_session_runtime", "actor", "feature", "medium", "medium_content",
+                  "command_request", "runtime", "model_confirmed", "model"}
+    return _absent_historical_run(row, extra) and _absent(tmp)
+
+
+def _sandbox_run_parent(row):
+    run = row.get("run") if isinstance(row, dict) else None
+    if is_abs_normal(run) and run != "/":
+        return os.path.dirname(run)
+    if _historical_path(run):
+        check = _cleaned_tmp if "tmpdir" in row else _absent_historical_run
+        if check(row):
+            return os.path.dirname(norm(run))
+    raise ValueError("invalid run registry row")
+
+
+def _unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate run registry key")
+    return obj
+
+
+def _invalid_constant(_):
+    raise ValueError("invalid run registry constant")
+
+
+def _sandbox_tmp(row):
+    """A historical exception supplies a parent mask only, never a TMP."""
+    if not is_abs_normal(row["run"]):  # already checked by _sandbox_run_parent
+        return None
+    if "tmpdir" not in row and _absent_historical_run(row):
+        return None
+    tmp = row.get("tmpdir")
+    if is_abs_normal(tmp) and tmp != "/":
+        return tmp
+    if _cleaned_tmp(row):
+        return None
+    raise ValueError("invalid registered TMP")
+
+
+def _registry_rows(states, tick):
+    for state in states:
+        path = os.path.join(state, "local-runs.jsonl")
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            continue
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("invalid run registry")
+            if info.st_size > REGISTRY_MAX:
+                raise ValueError("oversized run registry")
+            remaining = REGISTRY_MAX
+            while line := stream.readline(remaining + 1):
+                if tick:
+                    tick()
+                remaining -= len(line)
+                if remaining < 0:
+                    raise ValueError("oversized run registry")
+                if line.strip():
+                    yield state, json.loads(line.decode("utf-8"), object_pairs_hook=_unique_object,
+                                            parse_constant=_invalid_constant)
+
+
+def sandbox_registries(states, *, tick=None):
+    """Validate identities across all states. Only rows in the same file
+    have a known order, so one state cannot release another's reservation."""
+    # Store keys lifecycle authority by the generated basename. Check both
+    # directions before selecting the last row for a resolved directory.
+    # Legacy-only histories have no such key and can use arbitrary aliases.
+    parents, latest = {}, {}
+    by_id, by_root, records = {}, {}, []
+    for state, row in _registry_rows(states, tick):
+        parents[_sandbox_run_parent(row)] = None
+        tmp = _sandbox_tmp(row)
+        # Both local close and reg_edit write now() in UTC. Validate every
+        # occurrence before an alias can supersede a malformed record.
+        if any(key in row and not _utc_stamp(row[key]) for key in ("cleaned", "closed")):
+            raise ValueError("invalid registry cleanup or close timestamp")
+        root = os.path.realpath(row["run"])
+        name = os.path.basename(row["run"])
+        records.append((state, root, name, row, tmp))
+        if "lifecycle" in row:
+            if (type(row["lifecycle"]) is not int or row["lifecycle"] != 1
+                    or not re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", name)):
+                raise ValueError("invalid registered TMP or lifecycle identity")
+            by_id[name] = root
+            by_root[root] = name
+    histories = {}
+    for state, root, name, row, tmp in records:
+        if tick:
+            tick()
+        if by_root.get(root, name) != name or by_id.get(name, root) != root:
+            raise ValueError("ambiguous registry lifecycle identity")
+        # Only generated names can select private Store authority. A legacy
+        # row cannot release such a claim even with the same spelling.
+        if name in by_id and "lifecycle" not in row:
+            raise ValueError("mixed registry lifecycle identity")
+        histories[state, root] = row, tmp
+    for (_, root), (row, tmp) in histories.items():
+        if tick:
+            tick()
+        if root in latest and (latest[root][0] | {"run": root}) != (row | {"run": root}):
+            raise ValueError("conflicting run registries")
+        latest[root] = row, tmp
+    return list(parents), latest
+
+
+def sandbox_run_roots(current=None, *, expected_tmp=None, tick=None):
+    """Scratch parents and uncleaned foreign RUN and TMP roots from one
+    bounded snapshot. A probe or first prepare can precede the registry."""
+    try:
+        parents, latest = sandbox_registries([PA.state()], tick=tick)
+    except RecursionError as e:
+        raise ValueError("invalid run registry") from e
+    if current is not None and current not in latest:
+        raise ValueError("missing run registration")
+    runs, tmps = [], {}
+    for run, (row, tmp) in latest.items():
+        if tick:
+            tick()
+        if tmp is None:
+            if run == current:
+                raise ValueError("invalid registered TMP for current run")
+            continue
+        if run == current:
+            if "cleaned" in row or "closed" in row:
+                raise ValueError("inactive current run")
+            if expected_tmp is not None and tmp != expected_tmp:
+                raise ValueError("changed current TMP")
+        elif "cleaned" not in row:
+            runs.append(run)
+            tmps[tmp] = None  # a member could retarget a link at this name
+            tmps[os.path.realpath(tmp)] = None
+    return parents, runs, list(tmps)
+
+
+def sandbox_run_paths(current):
+    parents, _, tmps = sandbox_run_roots(current)
+    return parents, tmps
+
+
 def registered_run_parents():
     """The directories the lead's registry of runs (STATE/local-runs.jsonl) prepared runs in: the parent of each run's directory, once each."""
     text = read_small(os.path.join(PA.state(), "local-runs.jsonl"), REGISTRY_MAX) or ""
-    out = []
+    out = {}
     for line in text.splitlines():
         try:
             rec = json.loads(line)
@@ -302,10 +565,8 @@ def registered_run_parents():
             continue
         run = rec.get("run") if isinstance(rec, dict) else None
         if is_abs_normal(run) and run != "/":
-            parent = os.path.dirname(run)
-            if parent not in out:
-                out.append(parent)
-    return out
+            out[os.path.dirname(run)] = None
+    return list(out)
 
 
 def owner_signers_path():
@@ -618,7 +879,7 @@ AUTH_UNRESOLVED = ("the authority store has no default here (QARGI_STATE or QARG
                    "to the path where the authority side resolves the store")
 
 
-def forbidden(ctx, sysroot="/"):
+def forbidden(ctx, sysroot="/", *, login_config_dirs=None):
     """The `forbidden` section: one entry for each id, in the vocabulary's order. sysroot prefixes the paths of the system (/dev, /run, /etc) for a
     test; the document is always built with /. An entry's `unresolved` says what could not be resolved on this machine and what to set (null when
     everything resolved): doctor --managed fails the id while it is not null, since a check of nothing shows nothing."""
@@ -642,7 +903,11 @@ def forbidden(ctx, sysroot="/"):
     signers = sysp("etc/qargi/owner_signers")
     if not os.path.lexists(signers):
         signers = norm(os.path.join(PA.live_root(), "owner_signers"))
-    logins, broken = login_dirs(cfg) if cfg else ([], [])
+    if login_config_dirs is None:
+        logins, broken = login_dirs(cfg) if cfg else ([], [])
+    else:
+        # The member probe uses only the tool's shipped definitions.
+        logins, broken = sorted(at(cfg, *login_config_dirs)), []
     if no_cfg:
         no_logins = no_cfg
     elif broken:

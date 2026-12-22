@@ -486,9 +486,15 @@ run member-out --project oncodex --lead-runtime claude-code
 
 # the name selects which definition is read and nothing else: no other code of qargi reads it (the schema and the texts only describe it),
 # so no approval, identity or authority can depend on it. lib/lib.sh names the variable once, to unset it for cloud_note's question.
-readers=$(grep -rlE --exclude='*.pyc' --exclude='*.json' --exclude='*.md' 'QARGI_LEAD_RUNTIME|LEAD_RUNTIME_ENV|lead-runtime|lead_notes_of' lib bin install.sh | LC_ALL=C sort | tr '\n' ' ')
-[ "$readers" = "lib/commands.py lib/lib.sh lib/provider.py " ] && ok "only the notes verb (lib/provider.py), its help (lib/commands.py) and cloud_note (lib/lib.sh) know the lead runtime" || no "the lead runtime is known to: $readers"
-uses=$(grep -nE 'QARGI_LEAD_RUNTIME|LEAD_RUNTIME_ENV|lead-runtime|lead_notes_of' lib/lib.sh | grep -vE '^[0-9]+:[[:space:]]*#')
+lead_pattern='QARGI_LEAD_RUNTIME|LEAD_RUNTIME_ENV|lead-runtime|lead_notes_of'
+readers=$(grep -rlE --exclude='*.pyc' --exclude='*.json' --exclude='*.md' "$lead_pattern" lib bin install.sh | LC_ALL=C sort | tr '\n' ' ')
+[ "$readers" = "lib/commands.py lib/doctor.py lib/lib.sh lib/provider.py " ] && ok "only the notes verb, its help, doctor and cloud_note know the lead runtime" || no "the lead runtime is known to: $readers"
+# Include the format string so the only permitted use in doctor is the diagnostic naming the variable.
+uses=$(grep -B1 -E "$lead_pattern" lib/doctor.py)
+[ "$uses" = '    lead = check("lead-sandbox", "unknown", "not checked: %s can name the lead runtime but does not report its active sandbox mode"
+                 % P.LEAD_RUNTIME_ENV)' ] \
+  && ok "doctor only displays the lead runtime variable name" || no "lib/doctor.py uses the lead runtime: $uses"
+uses=$(grep -nE "$lead_pattern" lib/lib.sh | grep -vE '^[0-9]+:[[:space:]]*#')
 { [ "$(grep -c . <<<"$uses")" = 1 ] && grep -qE '^[0-9]+:  \( unset QARGI_LEAD_RUNTIME; pymod provider notes ' <<<"$uses"; } \
   && ok "and lib/lib.sh only unsets it, in the one line that asks cloud_note's question: nothing there reads it" || no "lib/lib.sh uses the lead runtime: $uses"
 

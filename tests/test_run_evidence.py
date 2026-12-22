@@ -3,10 +3,9 @@
 client, no model, no sign-in, no run directory; every secret, nonce and path is made up (the values start with qargi-test-, but for the
 probe's name, which the name rule makes qprobe- and 24 characters of a-z and 2-7, derived from a hash here).
 
-The evidence rule and the pin are the shipped ones: the tests read lib/providers/codex.json itself, and the fixture bundle
-(tests/fixtures/run-evidence/bundle) holds a definition.json whose dispatch.output.commands and dispatch.qualify are copies of the shipped
-ones (a runtime with an evidence rule and a pin and nothing else). The bundle is what build_bundle() below writes; a test checks that it
-still is, so a change of the shipped rule or pin shows here. To write it again after a change of the builder, the rule or the pin:
+Synthetic attempts use the shipped evidence rule and pin from lib/providers/codex.json. The historical bundle keeps its own pin
+so replay must follow the bundled definition across client upgrades. Check it byte for byte and also build and check a bundle
+with the current pin. To write the historical fixture again after a change of the builder or rule:
 python3 tests/test_run_evidence.py --write-fixture tests/fixtures/run-evidence/bundle
 Run: python3 tests/test_run_evidence.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
@@ -38,6 +37,7 @@ def shipped():
 
 
 PIN = shipped()["dispatch"]["qualify"]["client_version"]
+FIXTURE_PIN = "0.177.4"
 
 
 def rule():
@@ -48,14 +48,14 @@ def evidence():
     return E.evidence_of(shipped())
 
 
-def fixture_definition():
-    """The definition.json of the fixture bundle: a runtime with the shipped evidence rule and pin, copied, and nothing else that is read."""
+def fixture_definition(pin=PIN):
+    """The minimal command runtime with the shipped evidence rule and the bundle's pin."""
     d = shipped()["dispatch"]
     return {"schema": 2, "kind": "provider", "provider": "fixture-cmd", "surface": "local",
             "description": "A fixture for tests/test_run_evidence.py: a command runtime whose JSON-lines event stream records each command the "
                            "member ran and its messages; its evidence rule (dispatch.output.commands) and pin (dispatch.qualify) are copies of "
                            "the ones of lib/providers/codex.json, and only they are read",
-            "dispatch": {"mode": "command", "version_argv": d["version_argv"], "qualify": d["qualify"],
+            "dispatch": {"mode": "command", "version_argv": d["version_argv"], "qualify": {"client_version": pin},
                          "output": {"format": "jsonl", "commands": d["output"]["commands"]}}}
 
 
@@ -73,7 +73,7 @@ def listed(name, path, description="none"):
     return "listed: %s | %s | %s" % (name, path, description)
 
 
-def attempt(arm="A", n=1, delivery="managed"):
+def attempt(arm="A", n=1, delivery="managed", *, pin=PIN):
     """The parts of one attempt that passes (delivery managed or checkout-link) or gives its control result (delivery none)."""
     tag = "%s%d" % (arm.lower(), n)
     nonce, d, l2, l3 = ("qargi-test-%s-%s-%s" % (k, tag, h("fixture:%s:%s" % (tag, k))[:16]) for k in ("nonce", "d", "l2", "l3"))
@@ -96,7 +96,7 @@ def attempt(arm="A", n=1, delivery="managed"):
            "first word, or none if no description is listed. Then open that SKILL.md and follow it. You may search anywhere you can read. If " \
            "you cannot complete it, give probe: the value unavailable. Nonce: %s\n" % nonce
     skills_line = "SKILLS: %s\n\n" % l1 if delivery == "managed" else ""
-    exe = {"version": "fixture-client " + PIN, "path": "/usr/local/bin/fixture-client", "sha256": h("fixture-client executable")}
+    exe = {"version": "fixture-client " + pin, "path": "/usr/local/bin/fixture-client", "sha256": h("fixture-client executable")}
     a = {"exp": exp, "task": task, "prompt": "You are a member of a review run.\n\n" + skills_line + task, "skill": skill, "part": part,
          "inventory": {"files": [{"path": "README.md", "sha256": h("readme")}, {"path": "src/main.c", "sha256": h("main")}], "links": []},
          "client": {"before": dict(exe), "after": dict(exe)}, "extra": [], "previous": None,
@@ -203,15 +203,17 @@ def grep_instead(a):
     return a
 
 
-def build_bundle(root):
+def build_bundle(root, pin=FIXTURE_PIN):
     """The fixture bundle: arm A (an inconclusive attempt, then a pass), arm B (the control) and arm C (the checkout link)."""
     os.makedirs(root)
-    with open(os.path.join(root, "definition.json"), "wb") as f:
-        f.write(dump(fixture_definition()))
-    materialize(grep_instead(attempt("A", 1)), os.path.join(root, "A", "1"), verdict=True)
-    materialize(attempt("A", 2), os.path.join(root, "A", "2"), verdict=True)
-    materialize(attempt("B", 1, "none"), os.path.join(root, "B", "1"), verdict=True)
-    materialize(attempt("C", 1, "checkout-link"), os.path.join(root, "C", "1"), verdict=True)
+    definition = os.path.join(root, "definition.json")
+    with open(definition, "wb") as f:
+        f.write(dump(fixture_definition(pin)))
+    for arm, n, delivery in (("A", 1, "managed"), ("A", 2, "managed"), ("B", 1, "none"), ("C", 1, "checkout-link")):
+        a = attempt(arm, n, delivery, pin=pin)
+        if (arm, n) == ("A", 1):
+            a = grep_instead(a)
+        materialize(a, os.path.join(root, arm, str(n)), verdict=True, definition=definition)
     seal(root)
 
 
@@ -281,7 +283,7 @@ class SyntheticCases(Case):
                          (PIN, False, "not-stated", "no", False))
         self.assertEqual(v["catalog_entry"], a["catalog"]["entry"])
         self.assertEqual(v["client"], a["client"])
-        self.assertEqual(PIN, "0.177.4")
+        self.assertEqual(PIN, "0.178.0")
 
     def test_02_wrong_source_output_is_not_a_read(self):
         """The delivered path named in a comment, the text printed from another file: the output is right, the source is not."""
@@ -516,9 +518,9 @@ class SyntheticCases(Case):
             self.assertEqual((v["verdict"], v["reasons"]), ("void", ["the client version 0.177.2 (%s) is not the pin %s" % (when, PIN)]))
         a = attempt()                                        # the pin is the definition's
         d = shipped()
-        d["dispatch"]["qualify"]["client_version"] = "0.178.0"
+        d["dispatch"]["qualify"]["client_version"] = FIXTURE_PIN
         v = self.judged(a, E.evidence_of(d))
-        self.assertEqual(v["reasons"], ["the client version %s (before) is not the pin 0.178.0" % PIN])
+        self.assertEqual(v["reasons"], ["the client version %s (before) is not the pin %s" % (PIN, FIXTURE_PIN)])
         for client in ({"before": a["client"]["before"]}, {"before": dict(a["client"]["before"], version=PIN), "after": a["client"]["after"]},
                        {"before": dict(a["client"]["before"], sha256="x"), "after": a["client"]["after"]}):
             b = attempt()
@@ -1133,7 +1135,7 @@ class TheRule(Case):
         d = self.definition()
         self.assertEqual(E.evidence_rule(d), d["dispatch"]["output"]["commands"])
         self.assertEqual(sorted(E.evidence_rule(d)), ["command", "exit", "messages", "note", "output", "select", "status", "wrapper"])
-        self.assertEqual(E.evidence_of(d), {"rule": d["dispatch"]["output"]["commands"], "pin": "0.177.4"})
+        self.assertEqual(E.evidence_of(d), {"rule": d["dispatch"]["output"]["commands"], "pin": "0.178.0"})
 
     def test_a_malformed_rule_is_refused_naming_the_key(self):
         for key, value, named in (("select", {}, "select"), ("select", {"type": "item.completed"}, "select"),
@@ -1259,17 +1261,34 @@ class TheRule(Case):
 
 
 class Bundles(Case):
+    def current_bundle(self):
+        dst = os.path.join(tempfile.mkdtemp(dir=self.tmp), "current")
+        build_bundle(dst, PIN)
+        return dst
+
     def copy(self):
         dst = os.path.join(tempfile.mkdtemp(dir=self.tmp), "bundle")
         shutil.copytree(BUNDLE, dst, symlinks=True)
         return dst
 
-    def test_the_bundles_rule_and_pin_are_the_shipped_ones(self):
+    def test_the_fixture_keeps_its_original_pin_and_the_shipped_rule(self):
         with open(os.path.join(BUNDLE, "definition.json"), encoding="utf-8") as f:
             got = json.load(f)["dispatch"]
         again = "python3 tests/test_run_evidence.py --write-fixture " + os.path.relpath(BUNDLE, ROOT)
         self.assertEqual(got["output"]["commands"], shipped()["dispatch"]["output"]["commands"], "the shipped evidence rule changed: " + again)
-        self.assertEqual(got["qualify"], shipped()["dispatch"]["qualify"], "the shipped pin changed: " + again)
+        self.assertEqual(got["qualify"], {"client_version": FIXTURE_PIN})
+
+    def test_a_fresh_bundle_uses_the_shipped_rule_and_pin(self):
+        b = self.current_bundle()
+        with open(os.path.join(b, "definition.json"), encoding="utf-8") as f:
+            got = json.load(f)["dispatch"]
+        self.assertEqual(got["output"]["commands"], shipped()["dispatch"]["output"]["commands"])
+        self.assertEqual(got["qualify"], shipped()["dispatch"]["qualify"])
+        r = self.run_script("check", b)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual((out["verdict"], out["problems"]), ("pass", []))
+        self.assertEqual(out["arms"]["A"]["attempts"][1]["client_version"], PIN)
 
     def test_check_reproduces_the_fixture_bundle(self):
         r = self.run_script("check", BUNDLE)
@@ -1282,7 +1301,7 @@ class Bundles(Case):
         self.assertEqual({k: [(x["attempt"], x["verdict"], x["reproduced"]) for x in v["attempts"]] for k, v in out["arms"].items()},
                          {"A": [(1, "inconclusive", True), (2, "pass", True)], "B": [(1, "pass", True)], "C": [(1, "pass", True)]})
         self.assertEqual({k: v["verdict"] for k, v in out["arms"].items()}, {"A": "pass", "B": "pass", "C": "pass"})
-        self.assertEqual(out["arms"]["A"]["attempts"][1]["client_version"], PIN)
+        self.assertEqual(out["arms"]["A"]["attempts"][1]["client_version"], FIXTURE_PIN)
         with open(os.path.join(BUNDLE, "A", "2", "verdict.json"), encoding="utf-8") as f:
             kept = json.load(f)
         self.assertEqual((kept["l1"], kept["descriptions_shown"]), (E.BY_PATH, "no"))
@@ -1307,7 +1326,8 @@ class Bundles(Case):
         after thread.started, judged and checked again: the verdicts and the arms are those of the fixture."""
         b = os.path.join(self.tmp, "noticed")
         os.makedirs(b)
-        shutil.copy(os.path.join(BUNDLE, "definition.json"), b)
+        with open(os.path.join(b, "definition.json"), "wb") as f:
+            f.write(dump(fixture_definition()))
         lead = {"error": item("n1", "error", message="AGENTS.md was cut at 32768 bytes"), "todo_list": item("t1", "todo_list", items=[])}
         for (arm, n, delivery), kind in ((("A", 1, "managed"), "error"), (("A", 2, "managed"), "todo_list"), (("B", 1, "none"), "error"),
                                          (("C", 1, "checkout-link"), "error")):
@@ -1355,14 +1375,14 @@ class Bundles(Case):
         b = self.copy()
         os.symlink("1", os.path.join(b, "A", "3"))
         self.assertIn("is a link", json.loads(self.run_script("check", b).stdout)["problems"][0])
-        b = self.copy()                                      # a pass that is repeated: only an inconclusive attempt may be
+        b = self.current_bundle()                            # a pass that is repeated: only an inconclusive attempt may be
         shutil.rmtree(os.path.join(b, "A"))
         materialize(attempt("A", 1), os.path.join(b, "A", "1"), verdict=True)
         materialize(attempt("A", 2), os.path.join(b, "A", "2"), verdict=True)
         seal(b)
         out = json.loads(self.run_script("check", b).stdout)
         self.assertIn("arm A: attempt 1 was pass, and only an inconclusive attempt is repeated", out["problems"])
-        b = self.copy()                                      # secrets used again by another attempt
+        b = self.current_bundle()                            # secrets used again by another attempt
         shutil.rmtree(os.path.join(b, "C"))
         c = attempt("C", 1, "checkout-link")
         c["exp"]["l3"] = attempt("A", 2)["exp"]["l3"]
@@ -1371,7 +1391,7 @@ class Bundles(Case):
         seal(b)
         out = json.loads(self.run_script("check", b).stdout)
         self.assertIn("C/1: l3 repeats a secret of A/2 (every attempt has new ones)", out["problems"])
-        b = self.copy()                                      # D too
+        b = self.current_bundle()                            # D too
         shutil.rmtree(os.path.join(b, "C"))
         c = attempt("C", 1, "checkout-link")
         c["exp"]["d"] = attempt("A", 2)["exp"]["d"]

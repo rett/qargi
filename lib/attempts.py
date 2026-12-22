@@ -63,8 +63,8 @@ printed (init exits 3 when TMP is no longer that directory); gate-pending:
 refs/epoch; begin: pending/refs; member: pid; end: outcome; verified: refs.
 make-tmp: {parent} (a directory, or null for RUN/tmp) makes TMP and prints its
 evidence {path, inode, parent, generation}; tmp-drop: that evidence, removes TMP
-while it is still that directory and prints true, else false. Other verbs take
-no input.
+while it is still that directory and prints true, else false. check-tmp SCRATCH
+reads the proposed parent (JSON string or null) before RUN exists.
 CLI gate-pending defaults to its parent; in a pipeline/command substitution pass
 owner_pid=$$ explicitly in the JSON so the shell can exec the Python runtime
 which imports begin/member/end. Those owner-sensitive APIs must execute in the
@@ -172,6 +172,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths
+import paths_doc
 import packs_mcp
 import provider
 from procenv import now, clean_path
@@ -485,6 +486,18 @@ def identity(value):
          and re.fullmatch(r"[0-9]{1,24}", value["token"]), "invalid process identity")
 
 
+def check_allocation(scratch, parent):
+    """New allocations only. Recovery and cleanup use the recorded evidence."""
+    import member_sandbox as sandbox
+    canonical(scratch)
+    if parent is not None:
+        canonical(parent)
+    try:
+        return sandbox.allocation_exclusions(scratch, parent)
+    except sandbox.Refused as e:
+        raise Refuse(str(e)) from e
+
+
 class Store:
     def __init__(self, run, *, cleanup=False):
         # Recovery selects private authority by the recorded name, even if that
@@ -595,7 +608,7 @@ class Store:
             raise Legacy("legacy run: re-prepare, or clean --discard; no lifecycle adoption")
         need(type(row["lifecycle"]) is int and row["lifecycle"] == 1, "unsupported registry lifecycle marker")
         if active:
-            need(not row.get("closed") and not row.get("cleaned"), "lifecycle run is closed or cleaned")
+            need("closed" not in row and "cleaned" not in row, "lifecycle run is closed or cleaned")
         return row
 
     def _validate(self, record, fd):
@@ -700,7 +713,7 @@ class Store:
             if "request" in record["prepared"]:
                 request = record["prepared"]["request"]
                 # the registry line of a project with extra runtimes names the run's runtime, which the request binds; a line without the key was prepared without
-                # extras and is not compared. model and model_confirmed of the line are display fields: no check reads them.
+                # extras and is not compared. model and model_confirmed are display fields, not inputs to request validation.
                 need(all(row.get(k) == request[v] for k, v in (
                     ("project", "project"), ("ability", "role"), ("class", "class"), ("profile", "profile")) + ((("runtime", "runtime"),) if "runtime" in row else ())),
                      "prepared command request disagrees with lead registry; re-prepare")
@@ -755,17 +768,26 @@ class Store:
         directory put in TMP's place between the two is refused rather than adopted. On a failure nothing made here is left.
         prepare hands the evidence on through jq, which may hold a number as a double (jq before 1.7, or built without decNumber) and then
         rounds an integer above 2^53: a creation time in ns does not survive that, so fs is not in the evidence and init reads it itself."""
+        excluded, historical = check_allocation(os.path.dirname(self.run), parent)
+        need(not any(paths_doc.below(p, self.run) for p in historical),
+             "new RUN contains a historical scratch parent")
+        need(not any(paths_doc.below(self.run, p) or paths_doc.below(p, self.run) for p in excluded),
+             "new RUN overlaps a member RUN, TMP or tool bind")
         if parent is None:
             parent, names = self.run, iter(('tmp',))
         else:
-            canonical(parent)
+            need(not paths_doc.below(parent, self.run), "QARGI_RUN_TMP inside the new RUN")
             alphabet = string.ascii_letters + string.digits
             names = ('qargi-run.' + ''.join(secrets.choice(alphabet) for _ in range(6)) for _ in range(100))
+        reserved = excluded | historical
         pfd = directory(parent, private_leaf=False)
         try:
             pst = os.fstat(pfd)
             for name in names:
-                self._tmp_place(parent + '/' + name)
+                candidate = parent + '/' + name
+                self._tmp_place(candidate)
+                if name != 'tmp' and any(paths_doc.below(p, candidate) for p in reserved):
+                    continue  # even an absent registered path is reserved until cleanup
                 try:
                     os.mkdir(name, 0o700, dir_fd=pfd)
                     break
@@ -2312,6 +2334,11 @@ def main(argv=None):
         need(len(argv) == 2 or (len(argv) == 3 and argv[0] in ("clean-begin", "clean-discard") and argv[2] == "--kept-stdin"),
              "attempts requires COMMAND RUN")
         cmd, run = argv[:2]
+        if cmd == "check-tmp":
+            data = sys.stdin.buffer.read(MAX_RECORD + 1)
+            need(len(data) <= MAX_RECORD, "oversized TMP parent")
+            check_allocation(run, decode(data))
+            return 0
         store = Store(run, cleanup=cmd in ('lock-open', 'lock-match', 'lock-check', 'ready-clean')
                       or cmd.startswith('clean-'))
         if cmd == "lock-open":

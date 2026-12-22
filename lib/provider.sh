@@ -12,6 +12,10 @@
 #
 #   provider.sh accept NAME --surface local --reads --asked "<your words>" [--project P]          plan: the statement, what would be recorded, and a token
 #   provider.sh accept NAME --surface local --reads --asked "<your words>" [--project P] --plan TOKEN --approved "<words that carry the phrase>"
+#   provider.sh accept NAME --surface local --no-sandbox --asked "<reason>" [--project P] [--plan TOKEN --approved "<words that carry the phrase>"]
+#   provider.sh accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] [--project P] [--plan TOKEN --approved "<the owner's words>"]
+#   provider.sh accept NAME --surface local --clear [--project P] [--plan TOKEN --approved "<the owner's words>"]
+#                                                   pin (or unpin) the program a member of NAME is started with: models.runtime_exec.local.NAME (exec_accept)
 #
 #   provider.sh accept NAME --surface S --no-barrier --asked "<your words>" [--project P]       plan: what would be recorded, and a token
 #   provider.sh accept NAME --surface S --no-barrier --asked "<your words>" [--project P] --plan TOKEN --approved "<your go-ahead>"
@@ -23,7 +27,8 @@
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")
-usage='usage: qargi provider accept NAME --surface local|cloud --no-barrier|--reads --asked "<your words>" [--project P] [--plan TOKEN --approved "<your go-ahead>"]'
+usage='usage: qargi provider accept NAME --surface local|cloud --no-barrier|--reads|--no-sandbox --asked "<your words>" [--project P] [--plan TOKEN --approved "<your go-ahead>"]
+       qargi provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] | --clear [--asked "<your words>"] [--project P] [--plan TOKEN --approved "<your go-ahead>"]'
 verb=${1:-}; shift || true
 # option_verb: the gate of a run option of a runtime the project has enabled (provider enable|disable PROJECT --runtime NAME --option OPT), called by runtime_verb with
 # its variables. The plan names what the option adds to the run's configuration file, that it runs outside the sandbox and may spend, and the words the owner's approval
@@ -118,11 +123,6 @@ runtime_verb() { # enable|disable PROJECT --runtime NAME [--asked W] [--plan T -
 # The enable of an extra runtime that does not confine reads records the same acknowledgement. Called with the variables of the accept verb.
 reads_accept() {
   local info rt why statement phrase rec token
-  [ "$SURFACE" = local ] || usage_die "--reads is for the local surface: only a command runtime of the local surface has reads to acknowledge. $usage"
-  [ -n "$PROJ" ] || usage_die "no project: give --project P (the project whose answers record the acknowledgement)"
-  valid_project "$PROJ" && [ -f "$DA_CONF/projects/$PROJ.json" ] || fail "no stored answers for project '$PROJ' (qargi project list)"
-  # shellcheck disable=SC2034  # refuse (lib.sh) names the verb and the project of its contract line from these
-  PROJECT=$PROJ QARGI_VERB="provider accept"
   info=$(pymod provider reads-info "$PROJ" "$NAME" </dev/null) || exit $?
   why=$(jq -r '.refusal // empty' <<<"$info")
   if [ -n "$why" ]; then echo "qargi: $why; nothing was changed" >&2; exit 2; fi
@@ -147,14 +147,82 @@ reads_accept() {
   python3 -I "$here/gated_answers.py" store "$PROJ" "models.reads_ack.local.$rt" "$rec" --conf "$DA_CONF" >/dev/null || fail "could not record it in the answers of $PROJ; nothing changed"
   echo "project $PROJ acknowledges that reads are not confined for members on $rt (approved: $APPROVED)"
 }
+sandbox_accept() {
+  local info rt phrase classes path token rec
+  [[ $ASKED =~ [^[:space:]] ]] || usage_die "--asked requires a reason"
+  info=$(pymod provider sandbox-info "$PROJ" "$NAME" </dev/null) || exit $?
+  rt=$(jq -er .runtime <<<"$info")
+  phrase=$(jq -er .phrase <<<"$info")
+  classes=$(jq -er '.classes | join(",")' <<<"$info")
+  path="models.accept_no_sandbox.local.$rt"
+  if jq -e '.record' >/dev/null <<<"$info"; then
+    echo "nothing to do: project $PROJ already accepted $rt without a member sandbox for the $classes class only"
+    return 0
+  fi
+  token=$(printf '%s\n' "$path" "$PROJ" "$classes" "$phrase" "$ASKED" \
+    | plan_token --basis "answer:name project:name classes:label phrase:name reason:name" --verb "provider accept" --target "$PROJ:$rt no-sandbox")
+  if [ -z "$PLAN_ARG" ]; then
+    echo "accept: $phrase on $rt for the $classes class only (project $PROJ, local surface)"
+    echo "record in the answers of project $PROJ: $path = {by: $(id -un), at: <now>, reason: \"$ASKED\"}"
+    echo "read-only members still require the sandbox"
+    echo "the owner's approval words must contain: \"$phrase\""
+    echo "plan token: $token   (apply with: --plan $token --approved \"...\")"
+    return 0
+  fi
+  need_plan "$token"
+  phrase_in "$phrase" "$APPROVED" || fail "the owner's approval words must contain \"$phrase\""
+  rec=$(jq -nc --arg b "$(id -un)" --arg t "$(now)" --arg r "$ASKED" '{by: $b, at: $t, reason: $r}')
+  audit_log provider:accept-no-sandbox "$rt $SURFACE $PROJ $classes"
+  python3 -I "$here/gated_answers.py" store "$PROJ" "$path" "$rec" --conf "$DA_CONF" >/dev/null || fail "could not record $path for $PROJ"
+  echo "project $PROJ accepts $rt without a member sandbox for the $classes class only"
+}
+# exec_accept: provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] | --clear: the owner pins the program a member of the
+# runtime NAME (the project's own or an enabled extra one) is started with, models.runtime_exec.local.NAME = {program, sha256, script?: {path, sha256, flags?},
+# by, at}. The plan (lib/provider.py exec_info) shows the path, the sha256, the owner uid and the mode of each file and the record; the token is made of
+# those lines, so a file that changes between the plan and the apply makes the token stale. Called with the variables of the accept verb.
+exec_accept() {
+  local info rt path nothing new token rec f args=()
+  if [ "$ACCEPT" = --clear ]; then args=(--clear); else args=(--executable "$EXE"); fi
+  [ -z "$SCRIPT" ] || args+=(--script "$SCRIPT")
+  for f in ${FLAGS[@]+"${FLAGS[@]}"}; do args+=(--flag "$f"); done
+  info=$(pymod provider exec-info "$PROJ" "$NAME" "${args[@]}" </dev/null) || exit $?
+  rt=$(jq -er .runtime <<<"$info"); path=$(jq -er .path <<<"$info")
+  nothing=$(jq -r '.nothing // empty' <<<"$info")
+  [ -z "$nothing" ] || { echo "$nothing"; return 0; }
+  jq -r '.lines[]' <<<"$info"
+  token=$(jq -r '.lines[]' <<<"$info" | plan_token --basis "$(jq -r .labels <<<"$info")" --verb "provider accept" --target "$PROJ:$rt executable")
+  if [ -z "$APPROVED" ] || [ -z "$PLAN_ARG" ]; then
+    echo "plan token: $token   (apply with: --plan $token --approved \"<the owner's words>\")"
+    return 0
+  fi
+  need_plan "$token"
+  if [ "$ACCEPT" = --clear ]; then
+    audit_log provider:accept-exec-clear "$rt $SURFACE $PROJ $token"
+    python3 -I "$here/gated_answers.py" remove "$PROJ" "$path" --conf "$DA_CONF" >/dev/null || fail "could not remove $path from the answers of $PROJ"
+    echo "project $PROJ has no program pinned for $rt any more: a member is started with the program found on PATH (approved: $APPROVED)"
+    return 0
+  fi
+  new=$(jq -c .new <<<"$info")
+  rec=$(jq -c --arg b "$(id -un)" --arg t "$(now)" '. + {by: $b, at: $t}' <<<"$new")
+  audit_log provider:accept-exec "$rt $SURFACE $PROJ $(jq -r .sha256 <<<"$new") $token"
+  python3 -I "$here/gated_answers.py" store "$PROJ" "$path" "$rec" --conf "$DA_CONF" >/dev/null || fail "could not record $path in the answers of $PROJ"
+  echo "project $PROJ pins $(jq -r .program <<<"$new") for members of $rt (approved: $APPROVED)"
+}
 case $verb in enable|disable) runtime_verb "$verb" "$@"; exit 0;; esac
 [ "$verb" = accept ] || usage_die "$usage"
-NAME='' SURFACE='' NOBAR='' READS='' PROJ='' ASKED='' APPROVED='' PLAN_ARG=''
+NAME='' SURFACE='' ACCEPT='' PROJ='' ASKED='' APPROVED='' PLAN_ARG='' EXE='' SCRIPT='' FLAGS=()
 while [ $# -gt 0 ]; do
   case $1 in
     --surface) need_val "$1" $#; SURFACE=$2; shift 2;;
-    --no-barrier) NOBAR=1; shift;;
-    --reads) READS=1; shift;;
+    --no-barrier|--reads|--no-sandbox|--clear)
+      [ -z "$ACCEPT" ] || usage_die "give one acceptance at a time. $usage"
+      ACCEPT=$1; shift;;
+    --executable)
+      need_val "$1" $#
+      [ -z "$ACCEPT" ] || usage_die "give one acceptance at a time. $usage"
+      ACCEPT=$1; EXE=$2; shift 2;;
+    --script) need_val "$1" $#; [ -z "$SCRIPT" ] || usage_die "give one --script"; SCRIPT=$2; shift 2;;
+    --flag) need_val "$1" $#; FLAGS+=("$2"); shift 2;;
     --project) need_val "$1" $#; PROJ=$2; shift 2;;
     --asked) need_val "$1" $#; ASKED=$2; shift 2;;
     --approved) need_val "$1" $#; APPROVED=$2; shift 2;;
@@ -164,13 +232,30 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$NAME" ] && [ -n "$SURFACE" ] || usage_die "$usage"
-[ -z "$NOBAR" ] || [ -z "$READS" ] || usage_die "--no-barrier and --reads are two acceptances with their own plan: give one at a time. $usage"
-[ -n "$NOBAR" ] || [ -n "$READS" ] || usage_die "say what you accept: --no-barrier (running a read-only role on $SURFACE without a read-only barrier) or --reads (members on a runtime whose sandbox does not confine reads can read what the account can read). $usage"
-[ -n "$ASKED" ] || usage_die "--asked \"<your words>\" is required: they are recorded as the reason. $usage"
+[ -n "$ACCEPT" ] || usage_die "say what you accept: --no-barrier, --reads, --no-sandbox, --executable PATH or --clear. $usage"
 [ -z "$APPROVED" ] || [ -n "$PLAN_ARG" ] || usage_die "--approved needs --plan TOKEN, the token the plan printed"
+case $ACCEPT in
+  --executable|--clear) ;;
+  *) [ -z "$SCRIPT" ] && [ ${#FLAGS[@]} = 0 ] || usage_die "--script and --flag go with --executable PATH. $usage"
+     [ -n "$ASKED" ] || usage_die "--asked \"<your words>\" is required: they are recorded as the reason. $usage";;
+esac
+[ "$ACCEPT" != --clear ] || { [ -z "$SCRIPT" ] && [ ${#FLAGS[@]} = 0 ]; } || usage_die "--clear takes no --script or --flag. $usage"
+[ -n "$SCRIPT" ] || [ ${#FLAGS[@]} = 0 ] || usage_die "--flag is an option of the interpreter for the script: it needs --script PATH. $usage"
 
 [ -n "$PROJ" ] || PROJ=$(pymod help infer)
-if [ -n "$READS" ]; then reads_accept; exit 0; fi
+if [ "$ACCEPT" != --no-barrier ]; then
+  [ "$SURFACE" = local ] || usage_die "$ACCEPT requires --surface local. $usage"
+  [ -n "$PROJ" ] || usage_die "no project: give --project P (the project whose answers record the acceptance)"
+  valid_project "$PROJ" && [ -f "$DA_CONF/projects/$PROJ.json" ] || fail "no stored answers for project '$PROJ' (qargi project list)"
+  # shellcheck disable=SC2034  # refuse (lib.sh) names the verb and the project of its contract line from these
+  PROJECT=$PROJ QARGI_VERB="provider accept"
+  case $ACCEPT in
+    --reads) reads_accept;;
+    --executable|--clear) exec_accept;;
+    *) sandbox_accept;;
+  esac
+  exit 0
+fi
 # the barrier of the project's runtime as composed with the extensions the project enabled: one an extension provides and has verified counts
 state=$(pymod provider effective "$NAME" "$SURFACE" read_only_barrier ${PROJ:+--project "$PROJ"}) || exit 1
 [ -n "$PROJ" ] || usage_die "no project: give --project P (the project whose answers record the acceptance)"
