@@ -454,6 +454,50 @@ class Barrier(Tree):
         self.answers("alpha", {"accept_no_sandbox": {"local": {"plain": self.ACC}}})
         self.assertEqual(P.sandbox_level("alpha", "plain", True, **kw), "weak")
 
+    def test_an_exception_makes_only_in_session_writes_weak_despite_a_passing_probe(self):
+        import rolecard
+        self.reads_tree()
+        kw = dict(conf=self.conf, root=self.root)
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"claude-code": self.ACC, "codex": self.ACC}}})
+        for probe_ok in (True, False):
+            self.assertEqual(P.sandbox_level("alpha", "claude-code", probe_ok, **kw), "weak")
+        # The guard ignores the exception for reviews. A command launch uses it only after a failed probe.
+        self.assertEqual(P.sandbox_level("alpha", "claude-code", True, cls="read-only", **kw), "strong")
+        self.assertEqual(P.sandbox_level("alpha", "claude-code", False, cls="read-only", **kw), "none")
+        self.assertEqual(P.sandbox_level("alpha", "codex", True, **kw), "strong")
+        with (mock.patch.object(P, "PROVIDERS", self.root), mock.patch.dict(os.environ, QARGI_CONF=self.conf),
+              mock.patch("member_sandbox.probe", return_value=(True, ""))):
+            self.assertEqual(rolecard.dispatch_sandbox("alpha", "claude-code", "write"),
+                             "weak (accepted by %(by)s at %(at)s)" % self.ACC)
+            self.assertEqual(rolecard.dispatch_sandbox("alpha", "claude-code", "read-only"), "strong")
+            self.assertEqual(rolecard.dispatch_sandbox("alpha", "codex", "write"), "strong")
+        for answer in (None, "yes", {"local": {}}, {"local": {"codex": self.ACC}}, {"local": {"claude-code": {"by": "me"}}},
+                       {"local": {"claude-code": dict(self.ACC, at="yesterday")}}, {"cloud": {"claude-code": self.ACC}},
+                       {"local": {"claude-code": self.ACC, "codex": {}}}):
+            with self.subTest(answer=answer):
+                self.answers("alpha", {} if answer is None else {"accept_no_sandbox": answer})
+                for cls in ("write", "read-only"):
+                    self.assertEqual(P.sandbox_level("alpha", "claude-code", True, cls=cls, **kw), "strong")
+                    self.assertEqual(P.sandbox_level("alpha", "claude-code", False, cls=cls, **kw), "none")
+
+    def test_dispatch_says_when_the_sandbox_attaches_at_either_level(self):
+        """agent for checks the member file whenever the sandbox attaches, also for a writer the exception makes weak."""
+        import contextlib
+        import io
+        import rolecard
+        self.reads_tree()
+        weak = "weak (accepted by %(by)s at %(at)s)\n" % self.ACC
+        accepted = {"accept_no_sandbox": {"local": {"claude-code": self.ACC}}}
+        for answers, cls, probe_ok, want in ((accepted, "write", True, weak + "attached\n"), (accepted, "write", False, weak),
+                                             (accepted, "read-only", True, "strong\nattached\n"), (accepted, "read-only", False, ""),
+                                             ({}, "write", True, "strong\nattached\n"), ({}, "write", False, "")):
+            with (self.subTest(answers=answers, cls=cls, probe_ok=probe_ok), mock.patch.object(P, "PROVIDERS", self.root),
+                  mock.patch.dict(os.environ, QARGI_CONF=self.conf), mock.patch("member_sandbox.probe", return_value=(probe_ok, "")),
+                  contextlib.redirect_stdout(io.StringIO()) as out):
+                self.answers("alpha", answers)
+                self.assertEqual(rolecard.main(["sandbox", "alpha", "claude-code", cls, "attached"]), int(not want))
+                self.assertEqual(out.getvalue(), want)
+
     def test_per_call_needs_a_usable_hook_and_an_unconditional_guard(self):
         import rolecard
         kw = dict(conf=self.conf, root=self.root)

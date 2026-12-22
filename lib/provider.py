@@ -30,7 +30,8 @@ As a library (import provider; stdlib only, found beside the descriptors, so it 
   extension_base(ext, project=None)    (runtime, surface) an extension is composed onto, for check and attest
   accepted(project, surface)           the project's recorded acceptance of a surface with no read-only barrier, or None
   sandbox_level(project, runtime, probe_ok)
-                                       strong when attached and probed, weak for accepted write runs only, none otherwise
+                                       strong when attached and probed, weak for accepted write runs only (in-session ones
+                                       even when probed), none otherwise
   require_barrier(provider, surface, project)
                                        ("yes"|"partial"|"accepted"|"refused", text): may a read-only role run on this surface?
   composed(name, surface, project=None) definition() for a project: with a project, compose()'s definition (the one to read resources,
@@ -3092,11 +3093,15 @@ def sandbox_acceptance(project, runtime, conf=None):
 
 
 def sandbox_level(project, runtime, probe_ok, conf=None, root=None, library=None, *, cls="write"):
-    """The caller supplies the probe result for this host and shape. Only a write run may use the owner's exception."""
+    """The caller supplies the probe result for this host and shape. Only a write run may use the owner's exception.
+
+    The guard reads the exception at every call of an in-session writer and then lets it run bare commands (guard.sandbox_need), so a
+    passing probe does not make that run strong. A command launch uses the exception only after a failed probe (local_run.prepare_sandbox)."""
     try:
         name = resolve_runtime(runtime, "local", root, library)
         doc = definition(name, "local", root, library)
-        if project and probe_ok is True and _dict(doc.get("dispatch")).get("mode") == "in-session":
+        in_session = _dict(doc.get("dispatch")).get("mode") == "in-session"
+        if project and probe_ok is True and in_session:
             # Extensions only add keys. A complete member map needs no
             # extension lookup. Otherwise use the same composition as agent.sh,
             # here rather than in definition(), which compose itself calls.
@@ -3110,11 +3115,12 @@ def sandbox_level(project, runtime, probe_ok, conf=None, root=None, library=None
                 doc = comp["definition"]
     except ProviderError:
         return "none"
-    if _strong_sandbox(doc, probe_ok):
+    strong = _strong_sandbox(doc, probe_ok)
+    if strong and not in_session:
         return "strong"
     if cls in SANDBOX_EXCEPTION_CLASSES and sandbox_acceptance(project, name, conf):
         return "weak"
-    return "none"
+    return "strong" if strong else "none"
 
 
 def cmd_sandbox_info(args):

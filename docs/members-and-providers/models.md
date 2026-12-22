@@ -37,7 +37,7 @@ Runtime, mode, catalog, selected profile inputs, composition and effective capab
 
 In-session preparation records the selected runtime as `in_session_runtime` in the lead's registry. These runs cannot start as commands, even after a provider change. Prepare a new in-session run to use the [per-call sandbox](member-sandbox.md#one-shell-call) if this field is missing.
 
-For an in-session runtime, `qargi agent for ROLE [--profile NAME] [--runtime NAME] [--project P]` prints two lines on success. The first is `MEMBER MODEL EFFORT PROFILE`, with a fifth word `RUNTIME` when the project has extra local runtimes. MODEL is the alias or `-` if there is none. EFFORT is `default` when unset. The second line is `SANDBOX=strong` or `SANDBOX=weak (accepted by WHO at WHEN)`. Only a write role can use an [accepted exception](member-sandbox.md#exceptions-and-limits).
+For an in-session runtime, `qargi agent for ROLE [--profile NAME] [--runtime NAME] [--project P]` prints two lines on success. The first is `MEMBER MODEL EFFORT PROFILE`, with a fifth word `RUNTIME` when the project has extra local runtimes. MODEL is the alias or `-` if there is none. EFFORT is `default` when unset. The second line is `SANDBOX=strong` or `SANDBOX=weak (accepted by WHO at WHEN)`. Only a write role can use an [accepted exception](member-sandbox.md#exceptions-and-limits). With one, an in-session write role gets `weak` even when the sandbox probe passes.
 
 With `--json`, the command returns one object. Its `sandbox` field holds the value after `SANDBOX=`, and `runtime` appears when the project has extra local runtimes. The object includes `member`, `model` (the alias), `model_id`, `effort`, `profile` and `profile_source`. A missing alias or effort is `null`.
 

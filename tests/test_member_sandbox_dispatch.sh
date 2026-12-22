@@ -86,7 +86,9 @@ test "$(wc -l < "$QARGI_STATE/local-runs.jsonl")" = 1
 test "$(ls -A "$T/runs" | wc -l)" = 1
 ok "unusable envelope paths stop before a probe or run creation"
 prepare boxed build --profile build > "$T/o"
-grep -Fxq SANDBOX=strong "$T/o"
+# The guard lets this writer run bare commands, so a passing probe must not report strong.
+grep -Fxq "$weak" "$T/o"
+if grep -Fq SANDBOX=strong "$T/o"; then exit 1; fi
 # One per-call probe exercises the namespace helper and then the member view.
 test "$(wc -l < "$T/pass/calls")" = 2
 run=$(sed -n 's/^RUN=//p' "$T/o")
@@ -95,7 +97,33 @@ grep -Fxq "BOX: $DA __box $run <<'QARGI_BOX'" "$run/task.md"
 "$DA" agent for review > "$T/o"
 grep -Fxq SANDBOX=strong "$T/o"
 test "$(wc -l < "$T/pass/calls")" = 4
-ok "in-session dispatch probes once and prints the envelope even with an acceptance on file"
+"$DA" agent for build > "$T/o"
+grep -Fxq "$weak" "$T/o"
+"$DA" agent for build --json > "$T/o"
+jq -e --arg weak "${weak#SANDBOX=}" '.sandbox == $weak' "$T/o" >/dev/null
+prepare implicit build > "$T/o"
+grep -Fxq "$weak" "$T/o"
+prepare reviewed review > "$T/o"
+grep -Fxq SANDBOX=strong "$T/o"
+ok "in-session dispatch probes once, prints the envelope and reports an accepted writer weak even when the probe passes"
+
+# The hook in the member file still guards an accepted writer. A stale file must not pass where the sandbox attaches.
+member=$T/repo/.claude/agents/worker.md
+cp "$member" "$T/worker.saved"
+printf 'edited\n' >> "$member"
+for format in "" --json; do
+  rc=0
+  "$DA" agent for build ${format:+"$format"} > "$T/o" 2> "$T/e" || rc=$?
+  test "$rc" = 1
+  test ! -s "$T/o"
+  grep -Fq 'qargi agent refresh worker --project demo' "$T/e"
+done
+cp "$T/worker.saved" "$member"
+update_answers 'del(.models.accept_no_sandbox)'
+"$DA" agent for build > "$T/o"
+grep -Fxq SANDBOX=strong "$T/o"
+rm "$T/pass/calls"
+ok "an accepted writer still needs a current member file, and is strong again without the exception"
 
 update_answers '.models.provider.local = "fakecmd"'
 for arg in --dry-run ""; do
@@ -112,7 +140,7 @@ DA_NOSETUP=1 refused "$DA" agent for build --json
 export QARGI_BWRAP=$T/pass/bwrap
 prepare process build > "$T/o"
 grep -Fxq SANDBOX=strong "$T/o"
-test "$(wc -l < "$T/pass/calls")" = 5
+test "$(wc -l < "$T/pass/calls")" = 1
 run=$(sed -n 's/^RUN=//p' "$T/o")
 test -s "$run/task.md"
 jq -es 'last | .command_request == 1 and (has("in_session_runtime") | not)' "$QARGI_STATE/local-runs.jsonl" >/dev/null
