@@ -768,6 +768,85 @@ class Policy(Scratch):
             put(project, json.dumps({"repo": {"path": str(put(self.home / "file", "hidden"))}}))
             M.view(self.row, shape, modes)  # below a mask already
 
+    def bad_checkouts(self):
+        """Kind -> (path, problem). No problem is a checkout that needs no correction."""
+        (self.root / "loop").symlink_to(self.root / "loop")
+        closed = self.root / "closed"
+        closed.mkdir(mode=0)
+        self.addCleanup(closed.chmod, 0o700)
+        kinds = {
+            "file": (put(self.root / "site", "visible"), "is not a directory"),
+            "below a file": (self.root / "site/repo", "cannot be resolved (ENOTDIR)"),
+            "link loop": (self.root / "loop", "cannot be resolved (ELOOP)"),
+            "covered file": (put(self.home / "file", "hidden"), None),
+            "below a covered file": (self.home / "file/repo", "cannot be resolved (ENOTDIR)"),
+            "absent": (self.root / "absent", None),
+            "directory": (self.other, None),
+        }
+        if os.getuid():  # root enters every directory
+            kinds["closed directory"] = closed / "repo", "cannot be resolved (EACCES)"
+        return kinds
+
+    def test_checkout_problems_name_the_setting_exactly_when_setup_is_refused(self):
+        self.outside_hidden_roots()
+        project = self.conf / "projects/q.json"
+        for kind, (path, problem) in self.bad_checkouts().items():
+            for group, key in (("repo", "path"), ("worktrees", "root")):
+                with self.subTest(kind=kind, group=group):
+                    put(project, json.dumps({group: {key: str(path)}}))
+                    self.assertEqual(M.checkout_problems(), ([("q", group + "." + key, problem)] if problem else [], []))
+                    for setup in (lambda: M.view(self.row, "per_call"), lambda: M.view(self.row, "process", PROCESS),
+                                  lambda: M._probe_view("per_call", None), lambda: M._probe_view("process", None)):
+                        if not problem:
+                            setup()
+                            continue
+                        with self.assertRaises(M.Refused) as error:
+                            setup()
+                        self.assertEqual(str(error.exception), "cannot hide a registered checkout: it " + problem)
+
+    def test_checkout_problems_name_the_open_run_whose_repository_stops_it(self):
+        self.outside_hidden_roots()
+        for kind, (path, problem) in self.bad_checkouts().items():
+            row = self.row | {"repo": str(path)}
+            with self.subTest(kind=kind):
+                put(self.registry, json.dumps(row) + "\n")
+                self.assertEqual(M.checkout_problems(), ([], [("qargi.abcdef", problem)] if problem else []))
+                M._probe_view("per_call", None)  # the other runs are not affected
+                if not problem:
+                    M.view(row, "per_call")
+                    continue
+                with self.assertRaises(M.Refused) as error:
+                    M.view(row, "per_call")
+                self.assertEqual(str(error.exception), "cannot hide a registered checkout: it " + problem)
+        row = self.row | {"repo": str(self.root / "site")}
+        stamp = "2026-12-15T00:00:00Z"
+        for ended in ({"closed": stamp}, {"cleaned": stamp}, {"tmpdir": str(self.root / "gone")}):
+            with self.subTest(ended=ended):
+                put(self.registry, json.dumps(row | ended) + "\n")
+                self.assertEqual(M.checkout_problems(), ([], []))
+
+    def test_checkout_problems_include_a_directory_below_the_private_proc(self):
+        put(self.conf / "projects/q.json", json.dumps({"repo": {"path": "/proc/sys"}}))
+        problem = "is a directory the sandbox cannot hide"
+        self.assertEqual(M.checkout_problems(), ([("q", "repo.path", problem)], []))
+        with self.assertRaisesRegex(M.Refused, "^cannot hide a registered checkout: it " + problem + "$"):
+            M.view(self.row, "per_call")
+
+    def test_a_refused_login_or_reserved_path_has_its_own_sentence(self):
+        self.outside_hidden_roots()
+        site = put(self.root / "site", "visible")
+        for path, problem in ((site, "is not a directory"), (site / "below", "cannot be resolved (ENOTDIR)")):
+            with self.subTest(path=path):
+                with mock.patch.dict(os.environ, CODEX_HOME=str(path)), self.assertRaises(M.Refused) as error:
+                    M.view(self.row, "per_call")
+                self.assertEqual(str(error.exception), "cannot hide a shipped login: it " + problem)
+                sibling = self.row | {"run": str(self.sibling), "tmpdir": str(path)}
+                put(self.registry, json.dumps(self.row) + "\n" + json.dumps(sibling) + "\n")
+                with self.assertRaises(M.Refused) as error:
+                    M.view(self.row, "per_call")
+                self.assertEqual(str(error.exception), "cannot hide a path reserved by another run: it " + problem)
+                put(self.registry, json.dumps(self.row) + "\n")
+
     def test_final_check_covers_added_binds_and_limits_private_exceptions(self):
         source = str(put(self.home / ".codex-members/marker", "fixture"))
         for shape, modes in (("per_call", None), ("process", PROCESS)):

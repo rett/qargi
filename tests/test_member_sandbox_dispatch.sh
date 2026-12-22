@@ -125,6 +125,38 @@ grep -Fxq SANDBOX=strong "$T/o"
 rm "$T/pass/calls"
 ok "an accepted writer still needs a current member file, and is strong again without the exception"
 
+# One broken registration stops the members of every project. The refusal leads to doctor, which names the setting and a command that corrects it.
+other=$QARGI_CONF/projects/other.json
+mkdir "$T/worktrees"
+jq '.project = "other" | .repo += {url:"https://example.net/acme/other", path:"/etc/passwd"} | .worktrees.root = "/etc/passwd/below" | .roles.build.effort = "low" | .budget_cents = 100' "$answers" > "$other"
+refused prepare stopped build
+grep -Fq 'qargi doctor PROJECT' "$T/e"
+refused "$DA" agent for build
+grep -Fq 'qargi doctor PROJECT' "$T/e"
+"$DA" doctor demo > "$T/o" 2> "$T/e" || true
+grep -Fq 'fail  member-sandbox-checkouts: project other: repo.path is not a directory; project other: worktrees.root cannot be resolved (ENOTDIR).' "$T/o"
+corrected() { # KEY DIR: the command doctor printed, with DIR filled in
+  grep -Fq "fix: qargi project set other $1 DIR" "$T/o"
+  "$DA" project set other "$1" "$2" >/dev/null
+}
+corrected repo.path "$T/repo"
+corrected worktrees.root "$T/worktrees"
+"$DA" doctor demo > "$T/o" 2> "$T/e" || true
+grep -q '  member-sandbox: ' "$T/o"
+if grep -F member-sandbox-checkouts "$T/o" >&2; then exit 1; fi
+"$DA" agent for build > "$T/o"
+grep -Fxq SANDBOX=strong "$T/o"
+jq '.worktrees.root = "/etc/passwd"' "$other" > "$T/new"
+mv "$T/new" "$other"
+refused "$DA" agent for build
+"$DA" doctor demo > "$T/o" 2> "$T/e" || true
+grep -Fq 'qargi project unset other worktrees.root)' "$T/o"
+(cd "$T" && "$DA" project unset other worktrees.root >/dev/null)
+"$DA" agent for build > "$T/o"
+grep -Fxq SANDBOX=strong "$T/o"
+rm "$other" "$T/pass/calls"
+ok "a refusal for a broken registered checkout leads to doctor, and the commands it prints correct it"
+
 update_answers '.models.provider.local = "fakecmd"'
 for arg in --dry-run ""; do
   rc=0

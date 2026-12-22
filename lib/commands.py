@@ -1378,6 +1378,8 @@ COMMANDS = {
                  "(read from the ssh next to it) when it verifies a fixed signature of each sk type (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256; tests/fixtures/owner-sig/vectors.json, copied into lib/owner_sig.py) through the verifier "
                  "qargi uses; expected when it verifies neither or one of them (OpenSSH 8.2 or newer verifies sk signatures; an owner key of that type is refused there, a known limit of the host and no warning), "
                  "a warning when the ssh-keygen found is not root's, unknown when there is none. "
+                 "member-sandbox-checkouts: printed only when a registered checkout stops sandbox setup, as fail: it names the project and the setting (repo.path or worktrees.root), or the open run, "
+                 "and whether the path is not a directory or cannot be resolved, never the path itself; unknown when the registered checkouts cannot be read. "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "
                  "it warns on a recorded link or copy that is missing, dangling or now points elsewhere, on a recorded version other than the tool's VERSION, on a record that cannot be read, on a record that lacks the tool "
                  "(install.json without a tool_root, or runtimes recorded with no install.json) or its runtimes (install.json names the tool but no user runtime is in install.d), and on a leftover "

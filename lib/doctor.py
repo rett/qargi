@@ -48,6 +48,10 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
   member-sandbox
                  availability of each enabled runtime's required sandbox, or the per-call host probe alone without local runtimes.
                  An owner exception covers write runs of the named runtime only.
+  member-sandbox-checkouts
+                 only when there is something to correct: `fail` names the project and the setting (repo.path or worktrees.root), or the open run, whose
+                 registered checkout is not a directory or cannot be resolved, which stops sandbox setup. The path is not printed. `unknown` when the
+                 registered checkouts cannot be read.
   member-sandbox-nested
                  an inner bwrap inside the process view. Failure warns for runtimes that request nested user namespaces.
   member-sandbox-leaks
@@ -519,6 +523,29 @@ def _cloud_only(answers, project, local_error):
     return True
 
 
+def member_checkouts():
+    """No row on a host whose registered checkouts can all be hidden. The path is left out: the project and the setting are enough to find it."""
+    import member_sandbox as MS
+    name = "member-sandbox-checkouts"
+    try:
+        projects, runs = MS.checkout_problems()
+    except MS.ERRORS as e:
+        why = str(e) if isinstance(e, MS.Refused) else "cannot read the project answers or the run registry (%s)" % e.__class__.__name__
+        return [check(name, "unknown", "not checked: " + clean(why))]
+    detail, fix = [], []
+    if projects:
+        detail.append("%s. No member of any project can be sandboxed until this is corrected"
+                      % "; ".join("project %s: %s %s" % (clean(p), setting, why) for p, setting, why in projects))
+        for p, setting, _ in projects:
+            unset = " (or, for the default place, qargi project unset %s %s)" % (clean(p), setting) if setting == "worktrees.root" else ""
+            fix.append("fix: qargi project set %s %s DIR%s" % (clean(p), setting, unset))
+    if runs:
+        detail.append("%s. The sandbox of %s cannot be set up" % ("; ".join("run %s: its registered repository %s" % (clean(r), why) for r, why in runs),
+                                                                   "this run" if len(runs) == 1 else "these runs"))
+        fix.append("fix: make the repository a directory again at the path the run was prepared from, or prepare a new run")
+    return [check(name, "fail", ". ".join(detail), fix)] if detail else []
+
+
 def check_member_sandbox(project):
     import member_sandbox as MS
     import provider as P
@@ -548,7 +575,7 @@ def check_member_sandbox(project):
         leaks = check("member-sandbox-leaks", "unknown", "not checked: the per-call view could not be set up")
     lead = check("lead-sandbox", "unknown", "not checked: %s can name the lead runtime but does not report its active sandbox mode"
                  % P.LEAD_RUNTIME_ENV)
-    return [member, nested, leaks, lead, *isolation]
+    return [member, *member_checkouts(), nested, leaks, lead, *isolation]
 
 
 # ---------------------------------------------------------------------------------------------------------------- verify-environment
