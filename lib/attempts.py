@@ -62,7 +62,7 @@ UTF-8 string). init: refs/epoch/base/base_sha, and tmp, the evidence make-tmp
 printed (init exits 3 when TMP is no longer that directory); gate-pending:
 refs/epoch; begin: pending/refs; member: pid; end: outcome; verified: refs.
 make-tmp: {parent} (a directory, or null for RUN/tmp) makes TMP and prints its
-evidence {path, inode, parent, generation, fs}; tmp-drop: that evidence, removes TMP
+evidence {path, inode, parent, generation}; tmp-drop: that evidence, removes TMP
 while it is still that directory and prints true, else false. Other verbs take
 no input.
 CLI gate-pending defaults to its parent; in a pipeline/command substitution pass
@@ -747,11 +747,13 @@ class Store:
              'TMP is outside prepare locations')
 
     def make_tmp(self, parent=None):
-        """Make the run's TMP and return its evidence {path, inode, parent, generation, fs}, read in the one step that makes it: a new
+        """Make the run's TMP and return its evidence {path, inode, parent, generation}, read in the one step that makes it: a new
         qargi-run.XXXXXX directory in parent (/dev/shm or QARGI_RUN_TMP, resolved), or RUN/tmp when parent is None; mode 700, made
         and opened through the descriptor of its parent without following a link, its identity read from those two descriptors, and
         the generation token written into the directory just opened. init compares the directory it finds with this evidence, so a
-        directory put in TMP's place between the two is refused rather than adopted. On a failure nothing made here is left."""
+        directory put in TMP's place between the two is refused rather than adopted. On a failure nothing made here is left.
+        prepare hands the evidence on through jq, which may hold a number as a double (jq before 1.7, or built without decNumber) and then
+        rounds an integer above 2^53: a creation time in ns does not survive that, so fs is not in the evidence and init reads it itself."""
         if parent is None:
             parent, names = self.run, iter(('tmp',))
         else:
@@ -779,8 +781,7 @@ class Store:
                 os.fchmod(fd, 0o700)                     # what mktemp -d and mkdir -m 700 made, whatever the umask
                 need(not os.listdir(fd), 'TMP was not empty when it was made')
                 token = self._stamp_generation(fd)
-                return dict(path=parent + '/' + name, inode=[st.st_dev, st.st_ino], parent=[pst.st_dev, pst.st_ino], generation=token,
-                            fs=fs_identity(fd))
+                return dict(path=parent + '/' + name, inode=[st.st_dev, st.st_ino], parent=[pst.st_dev, pst.st_ino], generation=token)
             except BaseException:
                 if fd is not None:
                     with contextlib.suppress(OSError):
@@ -796,8 +797,7 @@ class Store:
 
     def _tmp_evidence(self, tmp):
         """Refuse evidence of make_tmp that is malformed or names a path prepare does not make."""
-        shape(tmp, 'path inode parent generation fs')
-        fs_record(tmp['fs'])
+        shape(tmp, 'path inode parent generation')
         self._tmp_place(tmp['path'], follow=False)
         canonical(os.path.dirname(tmp['path']))
         for field in ('inode', 'parent'):
@@ -807,7 +807,8 @@ class Store:
 
     def _tmp_unchanged(self, tmp):
         """Refuse (TmpReplaced) when the directory at TMP's path is not the one make_tmp made: the same device and inode in the same
-        parent, lead-owned with mode 700, holding the token it wrote."""
+        parent, lead-owned with mode 700, holding the token it wrote. Returns the fs_identity of that directory, read from the descriptor
+        these checks were made on."""
         path = tmp['path']
         try:
             fd, now_ = self.open_work(path)
@@ -825,6 +826,7 @@ class Store:
                     path, 'missing' if isinstance(e, FileNotFoundError) else str(e)[:120])) from e
             if not secrets.compare_digest(got.encode(), tmp['generation'].encode()):
                 raise TmpReplaced('TMP %s holds another generation token than the one prepare wrote' % path)
+            return fs_identity(fd)
         finally:
             os.close(fd)
 
@@ -897,8 +899,8 @@ class Store:
                 if tmp is not None:
                     # the evidence make_tmp read when it made TMP: the directory there now must be that one, never adopted as found
                     self._tmp_evidence(tmp)
-                    self._tmp_unchanged(tmp)
-                    work['tmp'] = {k: tmp[k] for k in ('path', 'inode', 'parent', 'generation', 'fs')}
+                    fs = self._tmp_unchanged(tmp)
+                    work['tmp'] = dict({k: tmp[k] for k in ('path', 'inode', 'parent', 'generation')}, fs=fs)
                 fd = directory(self.path)
                 try:
                     atomic(fd, 'work.json', encode(work))

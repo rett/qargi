@@ -1339,6 +1339,24 @@ class Cleanup(Integration):
                                   'left as it is.*run the command again' % self.run)
             self.assertEqual(kept, (self.bytes_tree(self.run), path.read_bytes()))
 
+    def test_a_run_prepared_through_a_jq_that_keeps_numbers_as_doubles_is_cleaned(self):
+        """jq before 1.7 rounds an integer above 2^53; the jq here does so to all that prepare builds with it (jq -nc), the request of init too."""
+        wrapper = self.bin / 'jq'
+        wrapper.write_text("""#!/usr/bin/env bash
+set -o pipefail
+[ "${1:-}" = -nc ] || exec %(jq)s "$@"
+touch %(used)s
+%(jq)s "$@" | %(jq)s -c 'walk(if type == "number" then . + 0 else . end)'
+""" % dict(jq=shlex.quote(shutil.which('jq')), used=shlex.quote(str(self.root / 'jq-used'))))
+        wrapper.chmod(0o755)
+        self.prepare()
+        wrapper.unlink()
+        self.assertTrue((self.root / 'jq-used').exists())
+        tmp = Path(json.loads((Path(self.store.path) / 'work.json').read_text())['tmp']['path'])
+        self.assertTrue(tmp.is_dir())
+        self.cmd('local', 'clean', self.run, '--discard')
+        self.assertFalse(self.run.exists() or tmp.exists())
+
     def test_internal_tmp_cleanup_never_traverses_replacement_run(self):
         self.env['QARGI_RUN_TMP'] = str(self.root / 'unavailable')
         for point in ('rename', 'staged', 'delete', 'removed'):

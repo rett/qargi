@@ -372,7 +372,10 @@ class Attempts(unittest.TestCase):
             with self.locked():
                 self.init_with(ev)
             work = json.loads((Path(self.store.path) / 'work.json').read_text())
-            self.assertEqual(work['tmp'], ev)                         # the evidence is the record: the shape a launch reads
+            self.assertEqual(set(ev), {'path', 'inode', 'parent', 'generation'})
+            fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+            self.addCleanup(os.close, fd)
+            self.assertEqual(work['tmp'], dict(ev, fs=A.fs_identity(fd)))   # the evidence, and the file system identity init read itself
             # a place prepare does not make TMP in is refused before anything is made there
             other = self.root / 'other'
             other.mkdir()
@@ -447,6 +450,28 @@ class Attempts(unittest.TestCase):
                                  env=env, timeout=30)
         self.assertEqual((dropped.returncode, dropped.stdout.strip()), (0, 'false'))
         self.assertTrue(tmp.is_dir())
+
+    def test_a_run_is_cleaned_when_jq_kept_the_numbers_of_the_evidence_as_doubles(self):
+        """prepare hands make-tmp's evidence to init through jq, and a jq before 1.7 (or one built without decNumber) prints an integer above
+        2^53 as another one: nothing in the record may come from such a number, or the first clean refuses a directory nobody touched."""
+        def jq(*args):
+            made = subprocess.run(['jq', '-nc', *args], capture_output=True, text=True, timeout=30, check=True).stdout
+            return subprocess.run(['jq', '-c', 'walk(if type == "number" then . + 0 else . end)'], input=made, capture_output=True,
+                                  text=True, timeout=30, check=True).stdout
+        self.assertNotEqual(jq('--argjson', 'n', '1797925849084839910', '$n').strip(), '1797925849084839910')   # it does round
+        cli = [sys.executable, '-I', str(ROOT / 'lib/attempts.py')]
+        made = subprocess.run(cli + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True, timeout=30)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.write(self.run / 'refs.before', b'lead refs\n')
+        req = jq('--rawfile', 'refs', str(self.run / 'refs.before'), '--argjson', 'epoch', '10', '--arg', 'base', 'main', '--arg', 'base_sha',
+                 'a' * 40, '--argjson', 'tmp', made.stdout, '--argjson', 'request', 'null', '--argjson', 'sd', 'null', '--argjson', 'cks', 'null',
+                 '{refs:$refs,epoch:$epoch,base:$base,base_sha:$base_sha,tmp:$tmp,request:$request,skills_digest:$sd,checkout_skills:$cks}')
+        with self.locked():
+            init = subprocess.run(cli + ['init', str(self.run)], input=req, capture_output=True, text=True, timeout=30, pass_fds=(7,))
+            self.assertEqual(init.returncode, 0, init.stderr)
+            self.register(tmpdir=str(self.run / 'tmp'))
+            self.store.clean_check(discard=True)
+            self.store.clean_begin(discard=True)
 
     def test_cleanup_failed_rm_keeps_owned_tombstone_for_retry(self):
         with self.locked():
