@@ -536,13 +536,16 @@ def member_checkouts():
     if projects:
         detail.append("%s. No member of any project can be sandboxed until this is corrected"
                       % "; ".join("project %s: %s %s" % (clean(p), setting, why) for p, setting, why in projects))
-        for p, setting, _ in projects:
+        for p, setting, why in projects:
             unset = " (or, for the default place, qargi project unset %s %s)" % (clean(p), setting) if setting == "worktrees.root" else ""
-            fix.append("fix: qargi project set %s %s DIR%s" % (clean(p), setting, unset))
+            # A path that cannot be resolved may be right and only out of reach.
+            reach = "make the path reachable again, or " if why.startswith("cannot be resolved") else ""
+            fix.append("fix: %sqargi project set %s %s DIR%s" % (reach, clean(p), setting, unset))
     if runs:
         detail.append("%s. The sandbox of %s cannot be set up" % ("; ".join("run %s: its registered repository %s" % (clean(r), why) for r, why in runs),
                                                                    "this run" if len(runs) == 1 else "these runs"))
-        fix.append("fix: make the repository a directory again at the path the run was prepared from, or prepare a new run")
+        for what in dict.fromkeys("reachable" if why.startswith("cannot be resolved") else "a directory" for _, why in runs):
+            fix.append("fix: make the repository %s again at the path the run was prepared from, or prepare a new run" % what)
     return [check(name, "fail", ". ".join(detail), fix)] if detail else []
 
 
