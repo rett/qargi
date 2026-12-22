@@ -2895,7 +2895,7 @@ def memory_dir(name, checkout, root=None, home=None, library=None, project=None,
 
 
 TRANSCRIPT_WINDOW = 200000   # the context window assumed when the definition names none
-WINDOWS_MAX = 32             # entries of resources.transcripts.windows
+WINDOWS_MAX = 64             # entries of resources.transcripts.windows
 
 
 def transcripts(name, checkout, root=None, home=None, library=None, project=None, conf=None):

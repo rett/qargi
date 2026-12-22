@@ -92,26 +92,33 @@ class Shipped(Tree):
         self.assertEqual(P.validate2(verified(PLATFORM), "claude-platform"), [])
 
     def test_the_catalog_keeps_the_ids_and_the_aliases_both_runtimes_pass(self):
+        self.assertEqual(CATALOG["version"], "2026-12-22")
+        for row in CATALOG["tiers"].values():
+            self.assertIsNone(row["verified_on"])
         self.assertEqual({t: v["model"] for t, v in CATALOG["tiers"].items()},
-                         {"fast": "claude-haiku-5-5", "balanced": "claude-sonnet-5-5", "deep": "claude-opus-5-5", "frontier": "claude-fable-5-2"})
+                         {"fast": "claude-haiku-5-5", "balanced": "claude-sonnet-5-6", "deep": "claude-opus-5-6", "frontier": "claude-fable-5-2"})
         self.assertEqual({t: v["alias"] for t, v in CATALOG["tiers"].items()}, {"fast": "haiku", "balanced": "sonnet", "deep": "opus", "frontier": "fable"})
         self.assertEqual((CODE["family"], CODE["models"]), ("claude", {"catalog": "claude", "use": "alias"}))
         self.assertEqual((PLATFORM["family"], PLATFORM["models"]), ("claude", {"catalog": "claude", "use": "id"}))
 
     def test_the_openai_catalog_validates_and_every_tier_resolves_to_a_model_of_its_pattern(self):
         cat = shipped("catalogs/openai.json")
+        self.assertEqual(cat["version"], "2026-12-22")
         self.assertEqual(fails(cat, "openai"), [])
         self.assertEqual(P.catalog("openai"), cat)
         self.assertEqual((cat["family"], cat["pattern"]), ("openai", "^gpt-[a-z0-9.-]+$"))
         self.assertEqual(set(cat["tiers"]), set(P.TIERS))                       # every tier named, none left to '*'
         self.assertEqual({t: v["model"] for t, v in cat["tiers"].items()},
-                         {"fast": "gpt-6-luna", "balanced": "gpt-6.1-terra", "deep": "gpt-6.1-sol", "frontier": "gpt-6-astra"})
+                         {"fast": "gpt-6-luna", "balanced": "gpt-6.1-terra", "deep": "gpt-6.2-sol", "frontier": "gpt-6.3-astra"})
         for t, row in cat["tiers"].items():
             with self.subTest(t):
                 self.assertRegex(row["model"], cat["pattern"])
                 self.assertIsNone(row["alias"])                                 # the runtimes of the family pass the id
                 self.assertIsNone(row["verified_on"])                           # not verified until a real run
         self.assertEqual(cat["effort"], {e: e for e in ("low", "medium", "high", "xhigh", "max")})
+        for previous in ("gpt-6.1-sol", "gpt-6-astra"):
+            self.assertRegex(previous, cat["pattern"])
+            self.assertNotIn(previous, [r["model"] for r in cat["tiers"].values()])
         broken = copy.deepcopy(cat)
         broken["tiers"]["deep"]["model"] = "o9-deep"
         self.assertTrue(any("does not match pattern" in m for m in fails(broken, "openai")), fails(broken, "openai"))
@@ -180,7 +187,7 @@ class Shipped(Tree):
         self.assertIn("/dev/shm", d["hidden_paths"]["note"])
         self.assertEqual(P.hidden_paths_problems(d), [])
         m = P.models_of("codex", "local")
-        self.assertEqual([P.model_for(m, t) for t in P.TIERS], ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra"])   # ids: the runtime passes ids
+        self.assertEqual([P.model_for(m, t) for t in P.TIERS], ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"])   # ids: the runtime passes ids
         self.assertEqual(P.contract_addenda("codex", "local")[0].splitlines()[0], "# In a Codex run")
         self.assertEqual(sorted(cx["notes"]), ["commands", "exploration", "identity", "message", "session-model", "skills-dir", "spawn"])
 
@@ -667,7 +674,7 @@ class Cli(CliBase):
         self.assertNotIn("the review role cannot be served", out)                       # the sandbox barrier is dated: partial, a review role is held
         self.assertRegex(out, r"(?m)^  local: per_dispatch_model_override\s+unverified \(counts as no\)$")
         self.assertNotRegex(out, r"(?m)^  local: (read_only_barrier|headless_dispatch|cost_report)\s")
-        for t, m in (("fast", "gpt-6-luna"), ("balanced", "gpt-6.1-terra"), ("deep", "gpt-6.1-sol"), ("frontier", "gpt-6-astra")):
+        for t, m in (("fast", "gpt-6-luna"), ("balanced", "gpt-6.1-terra"), ("deep", "gpt-6.2-sol"), ("frontier", "gpt-6.3-astra")):
             self.assertEqual(q("model", "codex", "local", t)[:2], (0, m + "\n"), t)
 
 
@@ -989,10 +996,16 @@ class Schema2(unittest.TestCase):
         bad({"transcripts": {"user_dir": "~/t", "window": 5}}, "resources.transcripts.window: 5 is not a number of tokens")
         bad({"transcripts": {"user_dir": "~/t", "windows": [{"model": "m", "tokens": 5}]}}, "resources.transcripts.windows[0].tokens: 5 is not a number of tokens")
         bad({"transcripts": {"user_dir": "~/t", "windows": [{"model": "m" * 81, "tokens": 5000}]}}, "resources.transcripts.windows[0].model:")
-        bad({"transcripts": {"user_dir": "~/t", "windows": [{"model": "m", "tokens": 5000}] * 33}}, "33 entries are more than the 32")
         bad({"transcripts": {"user_dir": "~/t", "usage": {"select": {"type": "assistant"}}}}, "resources.transcripts.usage.select: 'type' is not a JSON pointer")
         bad({"transcripts": {"user_dir": "~/t", "usage": {"tokens": "usage"}}}, "resources.transcripts.usage.tokens: 'usage' is not a JSON pointer")
         bad({"mcp": {"file": "../x.json"}}, "resources.mcp.file: '../x.json' is not a path inside the checkout")
+
+    def test_transcript_windows_accept_64_entries_and_reject_65(self):
+        windows = [{"model": f"model-{i}", "tokens": 5000} for i in range(64)]
+        d = runtime(resources={"transcripts": {"user_dir": "~/t", "windows": windows}})
+        self.assertEqual(fails(d, "mylocal"), [])
+        windows.append({"model": "model-64", "tokens": 5000})
+        self.one(d, "resources.transcripts.windows: 65 entries are more than the 64")
 
     def test_the_checkout_places_are_paths_inside_the_checkout_of_the_definitions_surface(self):
         def place(path="CLAUDE.md", **over):
@@ -2115,6 +2128,14 @@ class ShippedClaude(unittest.TestCase):
                 self.assertEqual({t: P.model_for(m, t) for t in P.TIERS}, {t: r["alias"] if use == "alias" else r["model"] for t, r in cat["tiers"].items()})
                 self.assertEqual((m["pattern"], m["effort"]), (cat["pattern"], cat["effort"]))
 
+    def test_previous_sonnet_and_opus_ids_still_match_both_runtimes_without_a_tier(self):
+        for name, _, _ in self.RUNTIMES:
+            m = P.models_of(name)
+            for previous in ("claude-sonnet-5-5", "claude-opus-5-5"):
+                with self.subTest(runtime=name, model=previous):
+                    self.assertRegex(previous, m["pattern"])
+                    self.assertNotIn(previous, [r["model"] for r in m["tiers"].values()])
+
     def test_the_frontier_tier_is_claude_fable_5_2_as_an_alias_in_session_and_as_an_id_in_the_cloud(self):
         passed = {"claude-code": "fable", "claude-platform": "claude-fable-5-2"}
         for name, _, _ in self.RUNTIMES:
@@ -2134,6 +2155,10 @@ class ShippedClaude(unittest.TestCase):
             with self.subTest(tier):
                 self.assertEqual(P.transcript_window(tr, row["model"])[1], "model", "%s: no entry of the table names %s" % (tier, row["model"]))
         self.assertEqual(P.transcript_window(tr, tiers["frontier"]["model"]), (1000000, "model"))
+        for model in ("claude-sonnet-5-6", "claude-opus-5-6"):
+            self.assertIn((model, 1000000), tr["windows"])
+            self.assertEqual(P.transcript_window(tr, model), (1000000, "model"))
+            self.assertEqual(P.transcript_window(tr, model + "0"), (200000, "assumed"))
 
     def test_claude_code_has_the_notes_the_skills_point_at_and_claude_platform_the_two_directories(self):
         notes = P.definition("claude-code")["notes"]
@@ -5070,11 +5095,11 @@ class ProjectConsumers(ExtensionBase):
         self.assertEqual(self.run_p("adapter-run", "claude-platform", "cloud", "dispatch-local", "--check")[0], 3)
         rc, out, err = self.run_p("adapter-run", "claude-platform", "cloud", "resolve", data=json.dumps({"surface": "cloud", "tier": "balanced", "effort": None, "profile": "build"}))
         self.assertEqual(rc, 0, err)
-        self.assertEqual(json.loads(out)["model"], "claude-sonnet-5-5")
+        self.assertEqual(json.loads(out)["model"], "claude-sonnet-5-6")
 
     def test_model_prints_the_id_of_a_tier_for_a_surface(self):
         rc, out, _ = self.run_p("model", "claude-platform", "cloud", "balanced")
-        self.assertEqual((rc, out.strip()), (0, "claude-sonnet-5-5"))
+        self.assertEqual((rc, out.strip()), (0, "claude-sonnet-5-6"))
         self.assertEqual(self.run_p("model", "claude", "cloud", "balanced")[0], 1)           # the family is not a runtime
         self.assertEqual(self.run_p("model", "plaincli", "local", "deep")[1].strip(), "my-model")
         self.assertEqual(self.run_p("model", "plaincli", "cloud", "deep")[0], 1)

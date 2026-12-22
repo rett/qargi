@@ -55,7 +55,7 @@ nx_collect() { # PREFIX: what nx_launch started, each with the exit status of it
   for label in "agent for build" "agent for build --json" "agent for review" "agent for review --json" "agent for --profile worker-fast" "agent for --profile reviewer-deep" \
                "agent models" "agent models --json"; do
     i=$((i + 1)); echo "--- $label"; res "$1-$i"; echo "exit $(rc_of "$1-$i")"
-  done
+  done | sed '/[ |]$/s/$/|/'  # preserve padding visibly in the golden files, escaping a literal final bar too
 }
 nx_request() { # PROJECT RUNTIME: the prepared request of a build and of a review run, the digests of the shipped definitions masked
   local pair
@@ -98,8 +98,16 @@ PROFILES='{"cx-build":{"base":"worker","tier":"balanced","effort":"high","runtim
 mkproj two "$CC" '["fakecx","fakeins"]' "$PROFILES"
 mkproj plain "$CC" null "$PROFILES"
 mkproj cmdplain '{"local":"fakeown"}' null "$PROFILES"
+mkproj pins '{"local":"codex"}' null '{"sol":{"base":"reviewer","model":"gpt-6.1-sol"},"astra":{"base":"reviewer","model":"gpt-6-astra"}}'
 mkproj cmdtwo '{"local":"fakeown"}' '["fakecx"]' "$PROFILES"
 mkproj cmdpin '{"local":"fakeown"}' null '{"pin":{"base":"worker","model":"claude-haiku-5-5"}}'
+
+# The same cloud-only ID is a role answer for build and an explicit model for pin.
+fake_runtime "$SRC" "$TOOL" fakecloud cloud '.models = {pattern:"^fake-cloud-.+$",
+  tiers:{"*":{model:"fake-cloud-m",alias:null,verified_on:null,source:"test"}},effort:null}' || exit 1
+mkproj mixed '{"local":"claude-code","cloud":"fakecloud"}' '["fakecx"]' '{"pin":{"base":"worker","model":"fake-cloud-m"}}'
+jq '.roles.build += {model:"fake-cloud-m",effort:"low"} | .roles.review.effort = "high"' "$T/c/projects/mixed.json" > "$T/mixed.json" \
+  && mv "$T/mixed.json" "$T/c/projects/mixed.json"
 
 # the commands of the next groups, started together
 nx_launch s nxsession; nx_launch c nxcommand
@@ -135,6 +143,8 @@ AFJ pingptcx build --project two --profile pin-gpt --runtime fakecx
 AFJ plainpin build --project plain --profile pin-gpt
 AFJ cmdpin build --project cmdpin --profile pin
 AFJ cmdplain build --project cmdplain
+AFJ oldsol review --project pins --profile sol
+AFJ oldastra review --project pins --profile astra
 AFJ cmdtwo1 build --project cmdtwo
 AFJ cmdtwo2 build --project cmdtwo --profile cx-build --runtime fakeown
 AFJ cmdtwo3 build --project cmdtwo --profile cx-build
@@ -143,6 +153,9 @@ AMJ mtwojson --project two --json
 AMJ mcmdtwo --project cmdtwo
 AMJ mplain --project plain
 AMJ mplainjson --project plain --json
+AFJ mixed build --project mixed --json
+AFJ mixedpin build --project mixed --profile pin --json
+AMJ mmixed --project mixed --json
 wait
 
 ok() { echo "ok $1"; }            # the named cases below print `ok NAME`
@@ -167,7 +180,7 @@ out=$(res optprof)
 out=$(res optown)
 [ "$out" = "worker gpt-6.1-terra high build fakecx" ] && ok resolve-option-over-own || no "option over own: $out"
 out=$(res revopt); out2=$(res revprof)
-{ [ "$out" = "reviewer gpt-6.1-sol high review fakecx" ] && [ "$out2" = "reviewer gpt-6.1-sol medium cx-review fakecx" ]; } && ok resolve-read-only-role || no "review: $out | $out2"
+{ [ "$out" = "reviewer gpt-6.2-sol high review fakecx" ] && [ "$out2" = "reviewer gpt-6.2-sol medium cx-review fakecx" ]; } && ok resolve-read-only-role || no "review: $out | $out2"
 # the profile is resolved in the runtime that serves it: the same tier is another model there, and the effort the profile names is kept
 out=$(res fast); out2=$(res fastcx)
 { [ "$out" = "worker haiku low cc-fast claude-code" ] && [ "$out2" = "worker gpt-6-luna low cc-fast fakecx" ]; } && ok resolve-tier-in-runtime || no "tier in runtime: $out | $out2"
@@ -221,6 +234,9 @@ out=$(res cmdpin); rc=$(rc_of cmdpin)
   && ok resolve-no-extras-profile-model-message-kept || no "no extras, a model of a command runtime: rc=$rc $out"
 
 # --- a project whose own runtime is a command runtime: the same order, and the answer names the own runtime when there are extras
+out=$(res oldsol); out2=$(res oldastra)
+{ [ "$(rc_of oldsol)" = 0 ] && [ "$(rc_of oldastra)" = 0 ] && [ "$out" = "reviewer gpt-6.1-sol medium sol" ] && [ "$out2" = "reviewer gpt-6-astra medium astra" ]; } \
+  && ok resolve-previous-codex-ids || no "pinned Codex profiles: $out | $out2"
 out=$(res cmdplain)
 [ "$out" = "worker gpt-6.1-terra high build" ] && ok resolve-command-own-no-extras || no "command own, no extras: $out"
 out=$(res cmdtwo1); out2=$(res cmdtwo2); out3=$(res cmdtwo3)
@@ -230,19 +246,29 @@ out=$(res cmdtwo1); out2=$(res cmdtwo2); out3=$(res cmdtwo3)
 # --- agent models: a RUNTIME column and each profile resolved in its own runtime, on the same condition
 out=$(res mtwo)
 { grep -q "^runtimes: claude-code (the project's own), fakecx, fakeins\$" <<<"$out" \
-  && grep -E '^ *build ' <<<"$out" | grep -q 'claude-code *balanced -> sonnet -> claude-sonnet-5-5' \
+  && grep -E '^ *build ' <<<"$out" | grep -q 'claude-code *balanced -> sonnet -> claude-sonnet-5-6' \
   && grep -E '^ *cx-build ' <<<"$out" | grep -q 'fakecx *gpt-6.1-terra/high' \
-  && grep -E '^ *cx-review ' <<<"$out" | grep -q 'fakecx *gpt-6.1-sol/medium' \
+  && grep -E '^ *cx-review ' <<<"$out" | grep -q 'fakecx *gpt-6.2-sol/medium' \
   && grep -E '^ *cx-pin ' <<<"$out" | grep -q 'fakecx .*! refused: .*model claude-haiku-5-5 is not in the catalog of fakecx' \
   && grep -E '^ *gone ' <<<"$out" | grep -q 'nosuch .*! refused: the runtime nosuch is not enabled for this project' \
   && grep -E '^ *unusable ' <<<"$out" | grep -q 'fakeins .*! refused: the runtime fakeins cannot be used' \
   && grep -E '^ *pin-gpt ' <<<"$out" | grep -q 'claude-code .*! refused: .*model gpt-6-luna is not in the catalog of claude-code' \
-  && grep -E '^ *worker ' <<<"$out" | grep -q 'claude-sonnet-5-5/high'; } && ok models-runtime-column || no "models text: $out"
+  && grep -E '^ *worker ' <<<"$out" | grep -q 'claude-sonnet-5-6/high'; } && ok models-runtime-column || no "models text: $out"
 out=$(res mtwojson)
 jq -e '.runtimes == {primary: "claude-code", extra: ["fakecx", "fakeins"]} and .profiles["cx-build"].runtime == "fakecx" and .profiles["cx-build"].selected == "gpt-6.1-terra" and .profiles["cx-build"].mode == "command"
   and .profiles.build.runtime == "claude-code" and .profiles.build.model == "sonnet" and .profiles.gone.runtime == "nosuch" and (.profiles.gone.refused | test("not enabled"))
   and ([.warnings[] | select(.kind == "profile" and .name == "cx-pin")] | length == 1) and (.members | length == 1) and ([.profiles[] | .runtime] | all(type == "string"))' <<<"$out" >/dev/null \
   && ok models-json-runtime || no "models json: $out"
+out=$(res mmixed)
+{ [ "$(rc_of mmixed)" = 0 ] && [ "$(rc_of mixed)" = 0 ] && jq -e --slurpfile dispatch "$T/jobs/mixed.out" '
+    def selection: {runtime,base,class,tier,model,model_id,effort};
+    .profiles.build as $b | $b.via_roles and $b.refused == null and ($b.flags | any(contains("has no alias")))
+    and ($b | selection) == ($dispatch[0] | selection) and $dispatch[0].member == "worker"
+    and ($b | selection) == {runtime:"claude-code",base:"worker",class:"write",tier:null,model:null,model_id:"fake-cloud-m",effort:"low"}' <<<"$out" >/dev/null; } \
+  && ok models-foreign-role-fallback || no "foreign role: $(res mixed) | $(jq .profiles.build <<<"$out")"
+{ [ "$(rc_of mixedpin)" = 1 ] && [ "$(refusal_code "$(res mixedpin)")" = runtime-profile-model ] \
+  && jq -e '.profiles.pin.refused | contains("model fake-cloud-m is not in the catalog of claude-code")' <<<"$out" >/dev/null; } \
+  && ok models-foreign-profile-refused || no "foreign profile: $(res mixedpin) | $(jq .profiles.pin <<<"$out")"
 out=$(res mcmdtwo)
 { grep -q "^runtimes: fakeown (the project's own), fakecx\$" <<<"$out" && grep -E '^ *build ' <<<"$out" | grep -q 'fakeown *gpt-6.1-terra/high' && ! grep -q '^members' <<<"$out"; } \
   && ok models-command-own-with-extras || no "models, command own: $out"

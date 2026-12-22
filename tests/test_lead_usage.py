@@ -188,7 +188,7 @@ class Usage(Base):
         self.assertEqual((d["window"], d["window_source"], d["percent"], d["model"]), (1000000, "model", 19.7, "claude-opus-5-5"))
         self.assertIs(d["window_exceeded"], False)
         self.assertIn("context: 197,001 of 1,000,000 tokens in use (19.7%)\n", self.run_cli("lead", "usage")[1])
-        self.transcript("s1", [turn(1, 197000, 0, model="claude-opus-5-6")])                           # a sibling the table does not name: only assumed
+        self.transcript("s1", [turn(1, 197000, 0, model="claude-opus-5-60")])                           # a sibling the table does not name: only assumed
         self.assertEqual(json.loads(self.run_cli("lead", "usage", "--json")[1])["window_source"], "assumed")
 
     def shipped_window(self, model):
@@ -198,7 +198,7 @@ class Usage(Base):
 
     def test_the_shipped_table_knows_the_claude_models_by_family_and_generation(self):
         one, two = (1000000, "model"), (200000, "model")
-        for model in ("claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-4-6", "claude-sonnet-5",
+        for model in ("claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-4-6", "claude-sonnet-5",
                       "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5", "claude-mythos-5-1",
                       "claude-mythos-5-2", "claude-opus-4-6-20260101", "claude-fable-5-2-20260101", "claude-opus-5-20260101", "claude-opus-4-6[1m]",
                       "claude-opus-4-5[1m]", "claude-opus-4-5-1m"):
@@ -208,7 +208,7 @@ class Usage(Base):
                       "claude-sonnet-4-20250514", "claude-sonnet-4-5-20250929", "claude-opus-4-0", "claude-sonnet-4-0"):
             self.assertEqual(self.shipped_window(model), two, model)
         # a generation the data does not name, a family of no entry, and an id of another runtime: only the assumed window
-        for model in ("claude-opus-9", "claude-opus-6", "claude-sonnet-6", "claude-haiku-6", "claude-fable-6", "claude-opus-4-9", "claude-opus-5-6",
+        for model in ("claude-opus-9", "claude-opus-6", "claude-sonnet-6", "claude-haiku-6", "claude-fable-6", "claude-opus-4-9", "claude-opus-5-60", "claude-sonnet-5-60",
                       "claude-opus-50", "claude-opus-4-10", "claude-opus-4-100", "claude-haiku-5", "claude-haiku-4", "claude-sonnet-4-9", "claude-mythos-6",
                       "claude-opus", "claude-plain-9", "gpt-5", "model-a", "", "claude-opus-4-9[1m]x",
                       "claude-opus-4-00", "claude-sonnet-4-01", "claude-opus-4-0-1"):
@@ -223,7 +223,7 @@ class Usage(Base):
         # past the two suffix entries the entries do not overlap: an id is taken by one of them, so their order does not matter
         for model in ("claude-opus-4", "claude-opus-4-1", "claude-opus-4-5", "claude-opus-4-6", "claude-opus-4-6-20260101", "claude-opus-4-20250514",
                       "claude-opus-4-1-20250805", "claude-opus-4-5-20251101", "claude-sonnet-4", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-sonnet-4-20250514",
-                      "claude-opus-5", "claude-opus-5-5", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-haiku-4-5", "claude-haiku-5-5",
+                      "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-haiku-4-5", "claude-haiku-5-5",
                       "claude-opus-4-0", "claude-sonnet-4-0"):
             self.assertEqual(sum(1 for pat in patterns[2:] if P._glob(pat, model)), 1, model)
         self.assertEqual(self.shipped_window("claude-opus-4"), (200000, "model"))                      # claude-opus-4 is no prefix of claude-opus-4-6, nor the reverse

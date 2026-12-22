@@ -130,7 +130,7 @@ $DA provision plan --project gamma --role build >/dev/null 2>&1 || no "plan gamm
 want='name: gamma-build
 description: Task-scoped build agent for the qargi cloud backend (one task, own clone, returns patches, never pushes).
 model:
-  id: claude-sonnet-5-5
+  id: claude-sonnet-5-6
   effort: high
 
 skills: []
@@ -163,7 +163,7 @@ $DA provision plan --project gamma --role write >/dev/null 2>&1 || no "plan gamm
 A=$PD/gamma-write/agents/gamma-write
 [ "$(front "$A/agent.md" | sed -n '2,8p')" = 'description: Task-scoped write agent for the qargi cloud backend (one task, own clone, returns patches, never pushes).
 model:
-  id: claude-sonnet-5-5
+  id: claude-sonnet-5-6
   effort: medium
 
 skills:
