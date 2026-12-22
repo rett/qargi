@@ -122,7 +122,7 @@ esac
 EOS
 chmod 755 "$FC/adapter"
 jq -n '{schema:2,kind:"provider",provider:"fakecloud",family:null,surface:"cloud",
-  models:{pattern:"^fake-.+$",tiers:{"*":{model:"fake-cloud-m",alias:null,verified_on:null,source:"test"},
+  models:{pattern:"(?i)fake-.+|SONNET-\\d+-\\d+",tiers:{"*":{model:"fake-cloud-m",alias:null,verified_on:null,source:"test"},
     deep:{model:"fake-cloud-d",alias:"heavy",verified_on:null,source:"test"}},effort:{low:"l",medium:"m",high:"h",xhigh:null,max:null}},
   capabilities:{},agents:null,resources:{},barrier:{kind:"none"},dispatch:{mode:"adapter"},adapter:"adapter",adapter_verbs:["resolve","start-session"]}' > "$FC/definition.json"
 jq -n '{schema:2,kind:"extension",extension:"ovext",description:"per-dispatch overrides of fakecloud",extends:"fakecloud",provides:["per_dispatch_effort_override","per_dispatch_model_override"],
@@ -154,6 +154,18 @@ e=$(cl "$SHIP" build --profile foreign --project zeta); rc=$?
 { [ $rc = 2 ] && grep -q 'no tier' <<<"$e"; } && ok "a foreign ID without a tier is refused" || no "foreign: rc=$rc $e"
 jq 'del(.profiles.build) | .roles.build.model = "other-id"' "$T/c/projects/zeta.json" > "$T/z.json" && mv "$T/z.json" "$T/c/projects/zeta.json"
 [ "$(cl "$SHIP" build --project zeta)" = "zeta-worker fake-cloud-m h build" ] && ok "a foreign role model keeps the cloud tier fallback" || no "foreign role"
+# The local provider accepts the entire ID. Only its suffix matches the second cloud alternative.
+jq '.models.provider.local = "claude-code" | .roles.build.model = "claude-sonnet-5-5"
+    | .profiles = {partial:{base:"worker",model:"claude-sonnet-5-5"},
+        pinned:{base:"worker",model:"sonnet-5-5",effort:"low"}, write:{model:"claude-sonnet-5-5",tier:"deep"}}' \
+  "$T/c/projects/zeta.json" > "$T/z.json" && mv "$T/z.json" "$T/c/projects/zeta.json"
+[ "$(cl "$SHIP" build --project zeta)" = "zeta-worker fake-cloud-m h build" ] && ok "a suffix match uses the shipped tier through the adapter" || no "partial role"
+[ "$(cl "$SHIP" write --project zeta)" = "zeta-worker fake-cloud-d h write" ] && ok "a suffix match uses the explicit tier through the adapter" || no "partial profile"
+e=$(cl "$SHIP" build --profile partial --project zeta); rc=$?
+{ [ $rc = 2 ] && grep -q 'does not match the cloud provider and the profile has no tier' <<<"$e"; } && ok "a suffix match alone cannot dispatch" || no "partial: rc=$rc $e"
+e=$(cl "$SHIP" review --profile partial --project zeta); rc=$?
+{ [ $rc = 2 ] && grep -q 'role is read-only' <<<"$e"; } && ok "class refusal precedes the model check" || no "partial class: rc=$rc $e"
+[ "$(cl "$SHIP" build --profile pinned --project zeta)" = "zeta-worker sonnet-5-5 low pinned" ] && ok "a full match with inline flags and escapes keeps the ID and effort" || no "full match"
 leftover=''; for d in "$TMPDIR"/qargi-exec.*; do [ ! -e "$d" ] || leftover=$d; done
 [ -z "$leftover" ] && ok "the adapter ran as a private copy that was removed" || no "an exec copy was left: $leftover"
 

@@ -651,7 +651,7 @@ models() { # the bases, the profiles with the project's own merged in, the escal
          | .value += {flags: (if .value.registered then [] else ["no \($k): \(.value.abilities | join(",")) profiles cannot dispatch"] end)})),
        profiles: ([profiles | .flags = ([if .refused then "refused: \(.refused)" else empty end,
            if .tier != null and ($aliases[.tier] // null) == null then "tier \(.tier) has no alias" else empty end,
-           if .tier == null and .model_id != null then "model \(.model_id) has no alias; the definition of the member applies" else empty end]) | {key: .name, value: .}] | from_entries),
+           if .base != null and .tier == null and .model_id != null then "model \(.model_id) has no alias; the definition of the member applies" else empty end]) | {key: .name, value: .}] | from_entries),
        escalate: ($d[0].escalate | with_entries(.value = {tier: .value, model: $tiers[.value]})),
        members: [$all | sort_by(.seq // 0)[] | .name as $k | .project as $mp | mclass as $c | .roles as $ab | ($mp + "/" + $k) as $sk
          | {name: $k, roles: $ab, class: $c, model: (.model // null),
@@ -937,19 +937,10 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
   fi
 }
 
-# the cloud resolver, in jq (with $PJQ and RESOLVE_HEAD): one role, one profile -> the profile's base, tier, model id and effort, or the
-# refusal. Which instance runs it is decided by resolve_cloud, from the registry.
+# Keep the declared tier separate from a pinned ID's catalog tier. Only a foreign ID needs the fallback.
 CLOUDJQ="$RESOLVE_HEAD"'
-  def resolved($tier; $id):
-    {code: 0, out: {role: $role, class: $rclass, profile: $pn, base: $p.base, tier: $tier, model: $p.model, model_id: $id,
-      effort: $p.effort, opt_in: $p.opt_in}};
-  refusal // (
-    if $p.tier != null or ($p.model_id | test($pat)) then resolved($p.tier; $p.model_id)
-    # A model meant for another runtime can only use the profile tier on this surface.
-    else (pprofiles[$pn].tier // $d[0].profiles[$pn].tier) as $t
-      | if $t == null then {code: 2, err: "the model of the \($pn) profile does not match the cloud provider and the profile has no tier"}
-        else resolved($t; $tiers[$t]) end
-    end)'
+  refusal // {code: 0, out: {class: $rclass, profile: $pn, base: $p.base, tier: $p.tier, model_id: $p.model_id,
+    fallback_tier: (pprofiles[$pn].tier // $d[0].profiles[$pn].tier), effort: $p.effort, opt_in: $p.opt_in}}'
 
 cloud_inst() { # name -> the registry record when the name is a registered cloud instance, else nothing (inst_get dies on a miss: in a subshell)
   [ -f "$REG" ] || return 0
@@ -958,25 +949,36 @@ cloud_inst() { # name -> the registry record when the name is a registered cloud
 
 resolve_cloud() { # role profile-or-empty project -> prints INSTANCE MODEL EFFORT PROFILE (or --json), or the reason on stderr (exit 1, or 2 for a refusal)
   local role=$1 prof=$2 proj=$3 pf prov pd res code noeff=false base cls model effort req out rc ovm=no ove=yes
-  local inst='' why='' ov
+  local inst='' why='' ov tier matches
   [ -n "$proj" ] || usage_die "--surface cloud needs --project (the bases are named <project>-worker and <project>-reviewer)"
   pf=$(pf_json "$proj"); prov=$(provider_for "$proj" cloud) || exit $?
   ! no_effort "$prov" cloud || noeff=true
   pd=$(pdesc "$prov" cloud) || exit 1
   res=$(jq -n --slurpfile d "$DEFAULTS" --argjson pf "$pf" --argjson tiers "$(jq -c .tiers <<<"$pd")" \
     --argjson aliases "$(jq -c '.aliases // {}' <<<"$pd")" --argjson rc "$(role_classes)" --argjson noeffort "$noeff" \
-    --arg pat "$(jq -r .model_pattern <<<"$pd")" --arg role "$role" --arg rclass "$(role_class "$role")" --arg prof "$prof" "$PJQ$CLOUDJQ") || die "could not resolve the profile"
+    --arg role "$role" --arg rclass "$(role_class "$role")" --arg prof "$prof" "$PJQ$CLOUDJQ") || die "could not resolve the profile"
   code=$(jq -r .code <<<"$res")
   if [ "$code" != 0 ]; then echo "qargi: $(jq -r .err <<<"$res")" >&2; exit "$code"; fi
   prof=$(jq -r .out.profile <<<"$res"); base=$(jq -r .out.base <<<"$res"); cls=$(jq -r .out.class <<<"$res")
+  tier=$(jq -r '.out.tier // empty' <<<"$res"); model=$(jq -r '.out.model_id // empty' <<<"$res")
+  if [ -z "$tier" ]; then
+    # Use the same regex engine and whole-ID match as project.sh, on the cloud provider alone.
+    matches=$(python3 -I -c 'import json, re, sys
+print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) else "no")' "$model" <<<"$pd") || die "could not check the cloud model"
+    if [ "$matches" = no ]; then
+      tier=$(jq -r '.out.fallback_tier // empty' <<<"$res")
+      [ -n "$tier" ] || usage_die "the model of the $prof profile does not match the cloud provider and the profile has no tier"
+      model=$(jq -r --arg t "$tier" '.tiers[$t] // empty' <<<"$pd")
+    fi
+  fi
   if [ "$(jq -r .out.opt_in <<<"$res")" = true ] && [ -z "$OPTIN" ]; then
     echo "qargi: the $prof profile is opt-in (it runs the frontier model on a cloud session): pass --opt-in when you or the person who dispatches the task names it" >&2; exit 2
   fi
   # the model id and the effort come from the provider's adapter (the profile's tier, on the cloud surface); a model with no tier is used as it is
-  model=$(jq -r '.out.model_id // empty' <<<"$res"); effort=$(jq -r '.out.effort // empty' <<<"$res")
-  if [ -n "$(jq -r '.out.tier // empty' <<<"$res")" ] && [ -n "$model" ]; then
+  effort=$(jq -r '.out.effort // empty' <<<"$res")
+  if [ -n "$tier" ] && [ -n "$model" ]; then
     adapter_run "$prov" cloud resolve --check || exit $?
-    req=$(jq -nc --arg t "$(jq -r .out.tier <<<"$res")" --arg e "$effort" --arg p "$prof" '{surface: "cloud", tier: $t, effort: (if $e == "" then null else $e end), profile: $p}')
+    req=$(jq -nc --arg t "$tier" --arg e "$effort" --arg p "$prof" '{surface: "cloud", tier: $t, effort: (if $e == "" then null else $e end), profile: $p}')
     out=$(adapter_run "$prov" cloud resolve <<<"$req") && rc=0 || rc=$?
     [ "$rc" = 0 ] || die "the adapter of the provider '$prov' could not resolve the $prof profile on the cloud surface (exit $rc): $(jq -r '.error // empty' <<<"$out" 2>/dev/null)"
     model=$(jq -r .model <<<"$out"); effort=$(jq -r '.effort_native // empty' <<<"$out")

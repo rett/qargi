@@ -93,8 +93,13 @@ jq -e 'keys == ["aliases","bases","effort_control","escalate","members","profile
 
 # a project's profiles and its old role answers
 jq '.profiles = {build:{model:"claude-opus-5-5",effort:"xhigh"}, scout:{base:"reviewer",tier:"fast"}, auditor:{tier:"deep"}, "Bad Name":{base:"worker"}, broken:"x", worse:{base:7,tier:[],model:{},effort:"turbo"}}' "$T/c/projects/alpha.json" > "$T/c/a.json" && mv "$T/c/a.json" "$T/c/projects/alpha.json"
-$DA agent models --project alpha --json | jq -e '.profiles.build | .model == null and .model_id == "claude-opus-5-5" and .effort == "xhigh" and .source == "project"' >/dev/null \
+j=$($DA agent models --project alpha --json)
+jq -e '.profiles.build | .model == null and .model_id == "claude-opus-5-5" and .effort == "xhigh" and .source == "project"' <<<"$j" >/dev/null \
   && ok "the previous Opus ID remains explicit without an alias" || no "previous Opus profile"
+jq -e '(.profiles.build.flags | any(contains("the definition of the member applies"))) and .profiles.lead.flags == []
+  and any(.warnings[]; .kind == "profile" and .name == "build" and (.message | contains("the definition of the member applies")))
+  and all(.warnings[]; .kind != "profile" or .name != "lead")' <<<"$j" >/dev/null \
+  && ok "the same previous Opus ID warns about the member definition only for build" || no "member warning: $j"
 deep=$(jq -er .tiers.deep.model "$PROV/catalogs/claude.json")
 jq --arg id "$deep" '.profiles.build.model = $id' "$T/c/projects/alpha.json" > "$T/c/a.json" && mv "$T/c/a.json" "$T/c/projects/alpha.json"
 out=$($DA agent models --project alpha 2>&1)
