@@ -6,6 +6,7 @@ run(row, script) runs a per-call shell. For a process pass an argv list,
 shape="process", the runtime's dispatch.sandbox and optionally its env_pass
 and planned home. probe() and leak_check() return (ok, reason).
 """
+import errno
 import fcntl
 import json
 import os
@@ -174,8 +175,9 @@ def _directory(path):
     return path
 
 
-def _projects(conf):
-    """An unreadable answer could name a checkout outside any hidden area."""
+def _registered(conf):
+    """The answers and the (project, setting, path) of every registered checkout.
+    An unreadable answer could name a checkout outside any hidden area."""
     directory = Path(conf, "projects")
     answers, checkouts = {}, []
     if directory.exists():
@@ -198,10 +200,15 @@ def _projects(conf):
                     continue
                 if not isinstance(value, str) or not os.path.isabs(os.path.expanduser(value)):
                     raise Refused("invalid checkout directory")
-                checkouts.append(os.path.expanduser(value))
+                checkouts.append((file.stem, name, os.path.expanduser(value)))
+    return answers, checkouts
+
+
+def _projects(conf):
+    answers, checkouts = _registered(conf)
     # Preserve the filesystem interpretation of link/.. before the gate
     # normalises paths. Keep the lexical name and the final entry too.
-    return answers, _path_forms(checkouts)
+    return answers, _path_forms(path for _, _, path in checkouts)
 
 
 def _roots(run):
@@ -328,6 +335,20 @@ def _covered(path, masks):
     return False
 
 
+def _mask_problem(path, masks):
+    """Why no mask hides this path, without naming it, or None. An absent path needs none."""
+    try:
+        target = os.path.realpath(path, strict=True)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return "cannot be resolved (%s)" % errno.errorcode.get(e.errno, "unknown error")
+    # The gate masks directories. A file needs a masked ancestor.
+    if _covered(target, masks):
+        return None
+    return "is a directory the sandbox cannot hide" if os.path.isdir(target) else "is not a directory"
+
+
 def _site_paths(roots, checkouts, logins):
     # Scratch is a mask shared by allocations. Keep independent protections
     # even when a checkout or another private site coincides with scratch.
@@ -336,7 +357,8 @@ def _site_paths(roots, checkouts, logins):
                                 state_dirs=private + logins + checkouts)
 
 
-def _base(roots, modes, checkouts, repo=None, *, tick=None):
+def _masked(roots, modes, checkouts, repo=None, *, tick=None):
+    """The view, its masks and the other runs it reserves, before _base requires a mask over each reservation."""
     hidden = [p.format(**roots) for p in POLICY["hide"]]
     logins = _login_paths(roots)
     if repo:
@@ -367,18 +389,20 @@ def _base(roots, modes, checkouts, repo=None, *, tick=None):
             if os.path.isdir(path):
                 masks.add(path)
     masks = set(gate._tmpfs_targets(box))
-    for path in logins + foreign + runs + checkouts:
-        if tick:
-            tick()
-        try:
-            target = os.path.realpath(path, strict=True)
-        except FileNotFoundError:
-            continue
-        except OSError as e:
-            raise Refused("cannot resolve a shipped login, reserved path or registered checkout") from e
-        # The gate masks directories. A file needs a masked ancestor.
-        if not _covered(target, masks):
-            raise Refused("cannot hide a shipped login, reserved path or registered checkout")
+    return box, masks, runs
+
+
+def _base(roots, modes, checkouts, repo=None, *, tick=None):
+    box, masks, runs = _masked(roots, modes, checkouts, repo, tick=tick)
+    # A member reads this refusal. Name the kind of path, never the path or its project.
+    for kind, reserved in (("shipped login", box.logins), ("path reserved by another run", box.foreign_tmps + runs),
+                           ("registered checkout", sorted(box.checkouts))):
+        for path in reserved:
+            if tick:
+                tick()
+            problem = _mask_problem(path, masks)
+            if problem:
+                raise Refused(f"cannot hide a {kind}: it {problem}")
     for p in POLICY["empty"]:
         box.data[p.format(**roots)] = "{}"
     if modes["net"] == "host":
@@ -748,6 +772,32 @@ def probe(shape=None, runtime_sandbox=None, *, nested=False, require_policy=Fals
                 raise Refused("cannot establish member sandbox policy") from None
             return False, "cannot establish member sandbox policy"
         return False, str(e)
+
+
+def checkout_problems():
+    """The registered checkouts that stop sandbox setup, for the lead: (project, setting, problem) for one that stops every member and
+    (run id, problem) for the repository of an open run, which stops that run. Setup makes the same checks on the same paths. No path is returned."""
+    roots = _roots("")
+    _, registered = _registered(roots["CONF"])
+    _, masks, _ = _masked(roots, _modes("per_call", None), _path_forms(path for _, _, path in registered))
+
+    def problem(path):
+        return next(filter(None, (_mask_problem(p, masks) for p in _path_forms([path]))), None)
+
+    projects = [(project, setting, why) for project, setting, path in registered if (why := problem(path))]
+    runs = []
+    for row, _ in paths_doc.sandbox_registries([paths.state()])[1].values():
+        repo = row.get("repo")
+        if "closed" in row or "cleaned" in row or not repo or not paths_doc.is_abs_normal(repo):
+            continue
+        try:  # setup refuses a run without its directories before it reads the repository
+            _directory(row["run"])
+            _directory(row.get("tmpdir"))
+        except Refused:
+            continue
+        if why := problem(repo):
+            runs.append((os.path.basename(row["run"]), why))
+    return projects, runs
 
 
 # A tmpfs mount point still exists. Compare identities for directories that

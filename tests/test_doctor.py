@@ -1109,6 +1109,92 @@ class MemberSandbox(Base):
         self.assertEqual(row, {"name": "member-sandbox-leaks", "status": "fail", "detail": ids, "fix": []})
         self.assertEqual(D.render([row]), "fail  member-sandbox-leaks: " + ids)
 
+    CHECKOUTS = "member-sandbox-checkouts"
+
+    def checkout_row(self, *args):
+        """The row, or None. With arguments the command runs twice, and its text and JSON outputs must agree."""
+        if not args:
+            return next(iter(D.member_checkouts()), None)
+        rc, out, err = self.doctor(*args)
+        self.assertIn(rc, (0, 1), err)
+        text = self.lines(out).get(self.CHECKOUTS)
+        doc = json.loads(self.doctor(*args, "--json")[1])
+        rows = [c for c in doc["checks"] if c["name"] == self.CHECKOUTS]
+        self.assertEqual(len(rows), int(text is not None), out)
+        if not rows:
+            return None
+        self.assertEqual(text, (rows[0]["status"], D.render(rows)))
+        if rows[0]["status"] == "fail":
+            self.assertEqual((rc, doc["exit"]), (1, 1))
+        return rows[0]
+
+    def test_a_checkout_that_stops_every_member_names_the_project_and_the_setting(self):
+        closed = os.path.join(self.t, "closed")
+        os.mkdir(closed, 0)
+        self.addCleanup(lambda: os.path.isdir(closed) and os.chmod(closed, 0o700))
+        bad = [("/etc/passwd", "is not a directory"), ("/etc/passwd/below", "cannot be resolved (ENOTDIR)")]
+        if os.getuid():  # root enters every directory
+            bad.append((closed + "/below", "cannot be resolved (EACCES)"))
+        for path, problem in bad:
+            for group, key in (("repo", "path"), ("worktrees", "root")):
+                with self.subTest(path=path, group=group):
+                    self.project(**{group: {key: path}})
+                    row = self.checkout_row()
+                    self.assertIsNotNone(row)
+                    self.assertEqual(row["status"], "fail")
+                    self.assertTrue(row["detail"].startswith("project app: %s.%s %s. No member of any project" % (group, key, problem)), row)
+                    self.assertTrue(row["fix"][0].startswith("fix: qargi project set app %s.%s DIR" % (group, key)), row)
+                    self.assertNotIn(path, json.dumps(row))
+        self.assertEqual(self.checkout_row("app"), row)
+
+    def test_a_covered_absent_or_healthy_checkout_adds_no_row(self):
+        covered = os.path.join(os.environ["HOME"], "covered-checkout")
+        script(covered, "")
+        self.addCleanup(os.remove, covered)
+        for path in ("", covered, self.t, self.t + "/absent"):
+            with self.subTest(path=path):
+                self.project(repo={"path": path}, worktrees={"root": path})
+                self.assertIsNone(self.checkout_row())
+        self.project(repo={"path": self.t}, worktrees={"root": covered})
+        self.assertIsNone(self.checkout_row("app"))
+        self.project(repo={"path": "/etc/passwd"}, worktrees={"root": covered})
+        row = self.checkout_row()  # the same check does report the one that no mask covers
+        self.assertIsNotNone(row)
+        self.assertNotIn("worktrees.root", json.dumps(row))
+
+    def test_a_run_whose_repository_stops_it_is_named_by_its_id(self):
+        run, tmp, state = (os.path.join(self.t, n) for n in ("qargi.abcdef", "tmp", "state"))
+        for d in (run, tmp, state):
+            os.mkdir(d)
+        self.env["QARGI_STATE"] = state
+        self.enterContext(mock.patch.dict(os.environ, QARGI_STATE=state))
+        self.project()
+        for repo, problem in (("/etc/passwd", "is not a directory"), ("/etc/passwd/below", "cannot be resolved (ENOTDIR)"), (self.t, None)):
+            with self.subTest(repo=repo):
+                with open(os.path.join(state, "local-runs.jsonl"), "w") as f:
+                    f.write(json.dumps({"run": run, "tmpdir": tmp, "project": "app", "class": "write", "repo": repo}) + "\n")
+                row = self.checkout_row()
+                self.assertEqual(self.checkout_row("app"), row)
+                if problem is None:
+                    self.assertIsNone(row)
+                    continue
+                self.assertIsNotNone(row)
+                self.assertEqual((row["status"], row["detail"]),
+                                 ("fail", "run qargi.abcdef: its registered repository %s. The sandbox of this run cannot be set up" % problem))
+                self.assertNotIn(self.t, json.dumps(row))
+                self.assertNotIn(repo, json.dumps(row))
+
+    def test_checkouts_that_cannot_be_read_are_unknown(self):
+        self.project(repo={"path": "relative"})
+        row = self.checkout_row("app")
+        self.assertIsNotNone(row)
+        self.assertEqual((row["status"], row["detail"]), ("unknown", "not checked: invalid checkout directory"))
+        with open(os.path.join(os.environ["QARGI_CONF"], "projects", "app.json"), "w") as f:
+            f.write("{")
+        row = self.checkout_row()
+        self.assertEqual((row["status"], row["detail"]),
+                         ("unknown", "not checked: cannot read the project answers or the run registry (JSONDecodeError)"))
+
     def test_make_doctor_probes_the_member_beside_the_gate(self):
         fake = script(os.path.join(self.fakes, "bwrap-fails"), FAILING_BWRAP)
         r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
