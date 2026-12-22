@@ -4,6 +4,7 @@
 # pending ones unless --ignore-checks gives the person's words. GitHub is a stub ($QARGI_GH), never reached.
 # Run: tests/test_release_ci.sh [pr|finish|all]
 set -eu
+shopt -u nocasematch  # Selector validation must be case-sensitive like part().
 PARTS="pr finish"
 PART=${1-all}
 [[ $# -le 1 && $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_release_ci.sh [all|${PARTS// /|}]" >&2; exit 2; }
