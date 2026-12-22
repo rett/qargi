@@ -898,6 +898,20 @@ out=$($Q local prepare --repo "$T/r" --base main --slug pf2 --scratch "$T" --rol
 out=$($Q local prepare --repo "$T/r" --base main --slug pf3 --scratch "$T" --role build 2>&1); P3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 grep -qx 'PROFILE=build' <<<"$out" && ! grep -q '^MODEL=' <<<"$out" && [ ! -e "$P3/profile" ] && [ "$(jq -r 'select(.slug=="pf3") | .profile' "$T/s/local-runs.jsonl")" = build ] \
   && ok "without --profile: PROFILE=<role> and nothing else changes" || no "no profile: $out"
+# a pinned ID with no alias is dropped in session (the member's definition runs): prepare says so on standard error, once; a tier, a profile with no model and a model with an alias do not
+cp "$T/c/projects/rproj.json" "$T/rproj.pin"
+jq '.profiles = {pinold:{base:"reviewer",model:"claude-opus-5-5",effort:"high"}, pintier:{base:"reviewer",tier:"deep",effort:"high"}, pinnone:{base:"reviewer",effort:"high"}, pinalias:{base:"reviewer",model:"opus",effort:"high"}}' "$T/rproj.pin" > "$T/c/projects/rproj.json"
+for pp in pinold pintier pinnone pinalias; do
+  $Q local prepare --repo "$T/r" --base main --slug "$pp" --scratch "$T" --role review --profile "$pp" >"$T/pp.out" 2>"$T/pp.err"; rcp=$?
+  nw=$(grep -c 'qargi: warning: the pinned model' "$T/pp.err")
+  case $pp in
+    pinold) { [ $rcp = 0 ] && [ "$nw" = 1 ] && grep -q 'the pinned model claude-opus-5-5 of profile pinold is not used' "$T/pp.err" && grep -q 'definition of member reviewer applies' "$T/pp.err" \
+      && grep -qx 'MODEL=-' "$T/pp.out" && ! grep -q 'warning' "$T/pp.out"; } \
+      && ok "prepare --profile: a pinned ID with no alias is named on standard error with the member whose definition applies, once, and MODEL stays -" || no "pinned id (rc=$rcp, $nw warnings): $(cat "$T/pp.err") $(cat "$T/pp.out")";;
+    *) { [ $rcp = 0 ] && [ "$nw" = 0 ]; } && ok "prepare --profile $pp: no pinned-ID warning" || no "$pp warned (rc=$rcp, $nw): $(cat "$T/pp.err")";;
+  esac
+done
+cp "$T/rproj.pin" "$T/c/projects/rproj.json"
 fi
 
 if part saved; then

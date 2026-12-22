@@ -1654,6 +1654,11 @@ case $verb in
       [ -z "$HASX" ] || pargs0+=(--runtime "$R")
       PRES=$("$(dirname "$0")/agent.sh" "${pargs0[@]}" 2>&1 </dev/null) || die "${PRES#qargi: }"
       OVMODEL=$(jq -r '.model // "-"' <<<"$PRES"); OVEFFORT=$(jq -r '.effort // "-"' <<<"$PRES")
+      # an in-session runtime is given an alias, never an ID: a pinned ID with no alias is dropped here (no alias, no tier), and the member's own definition runs.
+      # The text form of agent for says so; its --json form, which this reads, does not, so say it once for every route into this block
+      if [ "$OVMODEL" = - ] && jq -e '.tier == null and (.model_id // "") != ""' <<<"$PRES" >/dev/null; then
+        echo "qargi: warning: the pinned model $(jq -r .model_id <<<"$PRES") of profile $(jq -r '.profile // ""' <<<"$PRES") is not used: it has no alias in runtime $R, so the definition of member $(jq -r '.member // ""' <<<"$PRES") applies. To use a current model, give the profile a tier in place of the model, such as tier: deep" >&2
+      fi
       if [ -n "$SELECTOR" ]; then MEMBER=$(jq -r '.member // ""' <<<"$PRES"); MODEL=$OVMODEL; EFFORT=$OVEFFORT; fi
     fi
     # what a project with extra runtimes records of the run's runtime, for the views (local list, review check): the runtime, the model asked for and whether the runtime's
