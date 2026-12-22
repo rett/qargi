@@ -297,6 +297,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard refuses host searches above directories hidden by the sandbox, including registered checkouts. Grep and Glob can still search visible siblings and the member’s clone.
 - Per-call sandbox launches compute their masks after the allocation wait, as command launches do, so a registered checkout directory created during the wait is masked and no longer makes the sandbox helper refuse the call.
 - A command launch no longer falls back to the owner's sandbox exception when qargi's own sandbox helper does not match its policy code. Only a missing sandbox mode or a host that cannot run it selects the exception.
+- The member sandbox reserves another run's TMP under its registered name as well as at its resolved location, so a link inside a member's own TMP cannot stand in for it.
 
 ## [0.3.23] - 2026-12-10
 

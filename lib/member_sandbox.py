@@ -132,7 +132,8 @@ class View:
             if scratch != self.scratch or frozenset(checkouts) != self.checkouts or set(logins) != set(self.logins):
                 raise Refused("member sandbox masks changed during preparation; retry launch")
             masks = set(gate._tmpfs_targets(self))
-            if any(not _covered(p, masks) and os.path.exists(p) for p in runs + tmps):
+            # A mask lies at the real path. The registered name of a TMP can hold a link.
+            if any(not _covered(os.path.realpath(p), masks) and os.path.exists(p) for p in runs + tmps):
                 raise Refused("member sandbox masks changed during preparation; retry launch")
             self._lock_mounts(stack)
         finally:

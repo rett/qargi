@@ -783,6 +783,37 @@ class Policy(Scratch):
         with self.assertRaises(M.Refused):
             M.view(self.row, "per_call")
 
+    def test_a_foreign_tmp_reserves_its_registered_name_too(self):
+        """A member could retarget a link in its own TMP after the view was built."""
+        self.outside_hidden_roots()
+        link = self.tmp / "link"
+        link.symlink_to(self.other)
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            for name in (link, link / "child"):
+                box = M.view(self.row, shape, modes)
+                foreign = dict(run=str(self.sibling), tmpdir=str(name))
+                put(self.registry, json.dumps(self.row) + "\n" + json.dumps(foreign))
+                with self.subTest(shape=shape, name=name), self.assertRaisesRegex(M.Refused, "protected path"):
+                    M.view(self.row, shape, modes)
+                with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "protected path"):
+                    box.hold_directories(locks)
+                put(self.registry, json.dumps(self.row))
+
+    def test_a_foreign_tmp_under_a_linked_parent_stays_masked_and_launches(self):
+        self.outside_hidden_roots()
+        alias = self.root / "alias"
+        alias.symlink_to(self.root / "external")
+        tmp = self.root / "external/tmp"
+        tmp.mkdir(parents=True)
+        foreign = dict(run=str(self.sibling), tmpdir=str(alias / "tmp"))
+        put(self.registry, json.dumps(self.row) + "\n" + json.dumps(foreign))
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            box = M.view(self.row, shape, modes)
+            with self.subTest(shape=shape), contextlib.ExitStack() as locks:
+                self.assertEqual({str(tmp), str(alias / "tmp")}, set(box.foreign_tmps))
+                self.assertIn(str(tmp), M._expect(box)["tmpfs"])
+                box.hold_directories(locks)
+
     def test_ambiguous_registry_never_releases_reservations(self):
         boxes = [M.view(self.row, "per_call"), M.view(self.row, "process", PROCESS)]
         alias = self.sibling.with_name("qargi.OTH123")

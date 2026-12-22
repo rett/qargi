@@ -544,6 +544,7 @@ def sandbox_run_roots(current=None, *, expected_tmp=None, tick=None):
                 raise ValueError("changed current TMP")
         elif "cleaned" not in row:
             runs.append(run)
+            tmps[tmp] = None  # a member could retarget a link at this name
             tmps[os.path.realpath(tmp)] = None
     return parents, runs, list(tmps)
 
