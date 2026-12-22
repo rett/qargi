@@ -29,6 +29,9 @@ As a library (import provider; stdlib only, found beside the descriptors, so it 
                                        on that runtime; a change to the extension or a reseal of the runtime makes the record stale.
   extension_base(ext, project=None)    (runtime, surface) an extension is composed onto, for check and attest
   accepted(project, surface)           the project's recorded acceptance of a surface with no read-only barrier, or None
+  sandbox_level(project, runtime, probe_ok)
+                                       strong when attached and probed, weak for accepted write runs only (in-session ones
+                                       even when probed), none otherwise
   require_barrier(provider, surface, project)
                                        ("yes"|"partial"|"accepted"|"refused", text): may a read-only role run on this surface?
   composed(name, surface, project=None) definition() for a project: with a project, compose()'s definition (the one to read resources,
@@ -86,9 +89,16 @@ Usage: provider.py list
                                          provided each capability
        provider.py check NAME            exit 1 on a failure, 0 otherwise (warnings do not fail); the adapter, when the
                                          descriptor names one, must exist and be executable
-       provider.py accept NAME --surface S --no-barrier|--reads [--project P] --asked W [--approved W] [--plan T]
+       provider.py accept NAME --surface S --no-barrier|--reads|--no-sandbox [--project P] --asked W [--approved W] [--plan T]
                                          lib/provider.sh does it: plan first, then the token and the approval; --reads (the local
                                          surface) records the owner's acknowledgement of read exposure (models.reads_ack.local.NAME)
+                                         --no-sandbox accepts unboxed local write runs only (models.accept_no_sandbox.local.NAME)
+       provider.py accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] [--project P] [--approved W] [--plan T]
+       provider.py accept NAME --surface local --clear [--project P] [--approved W] [--plan T]
+                                         lib/provider.sh does it: pins the program a member of NAME is started with (models.runtime_exec.local.NAME
+                                         = {program, sha256, script?, by, at}; exec_info is the plan: path, sha256, owner uid and mode of each file)
+       provider.py exec-info PROJECT NAME --executable PATH [--script PATH [--flag -X]...] | --clear
+                                         the plan of that verb as one JSON object (what provider.sh reads); runtime_exec_record() reads the pin
        provider.py require-barrier PROVIDER SURFACE [--project P]
                                          exit 0 when a read-only role may run there (a partial barrier prints its note to
                                          stderr), 2 with the qargi provider accept command when it may not, 4 when PROVIDER is
@@ -243,6 +253,10 @@ class Drift(Refused):
 
 class Ambiguous(Refused):
     """A family name that matches more than one runtime on a surface."""
+
+
+class NoRuntime(Refused):
+    """Neither a runtime of this name nor a family member on the requested surface was found."""
 
 
 class NotServed(Refused):
@@ -569,7 +583,8 @@ def private_problems(ln, at, command=None):
 
 def home_problems(home, env_pass=(), shape=True, command=None):
     """The findings of a runtime's dispatch.home, as messages: {env, dir, link: [{from, to}]} gives the member a home directory of its own,
-    RUN/home/DIR, named by the variable env, with the files of link linked into it for the length of the run. env must be a variable a
+    RUN/home/DIR, named by the variable env. Strong process dispatch requires private copies for the files in link.
+    Plain links work only for accepted unboxed writes. env must be a variable a
     runtime may set (env_pass_problem, not one qargi local run sets, not one of env_pass); dir a relative path inside the run home; from a file
     under the user's home (home_link_problem); to a plain file name, each once. shape: also the types and keys (the schema states them too;
     qargi local run, which reads a definition without the schema, asks for them). command: the runtime's own command (dispatch.argv[0]), which a
@@ -857,8 +872,8 @@ def surfaces_of(name, root=None, library=None):
     return list(_docs(_entry(name, root, library)))
 
 
-def definition(name, surface=None, root=None, library=None):
-    """The definition of a runtime on its surface (a copy). Without a surface the runtime must serve only one, which is always so."""
+def definition(name, surface=None, root=None, library=None, *, probe_ok=False):
+    """A copy of the runtime definition. With a successful member probe, report effective reads on the copy only."""
     docs = _docs(_entry(name, root, library))
     if surface is None:
         if len(docs) != 1:
@@ -866,7 +881,10 @@ def definition(name, surface=None, root=None, library=None):
         surface = next(iter(docs))
     if surface not in docs:
         raise ProviderError("the provider %s does not list the surface %s" % (name, surface))
-    return copy.deepcopy(docs[surface])
+    doc = copy.deepcopy(docs[surface])
+    if _strong_sandbox(doc, probe_ok):
+        doc["dispatch"]["reads"] = {"confined": True}
+    return doc
 
 
 def composed(name, surface=None, project=None, root=None, library=None, conf=None, render=False, operation=None):
@@ -2154,6 +2172,8 @@ def validate2(d, name=None):
         if disp.get("mode") != "command":
             out.append(("fail", "dispatch.home: only a runtime that qargi local run starts (dispatch.mode command) has a run home"))
     if isinstance(disp, dict):
+        if "sandbox" in disp and disp.get("mode") != "command":
+            out.append(("fail", "dispatch.sandbox: only a command runtime (dispatch.mode command) can declare a process sandbox"))
         out += [("fail", m) for m in output_usage_problems(disp.get("output"))]
         out += [("fail", m) for m in output_commands_problems(disp.get("output"))]
         out += [("fail", m) for m in version_argv_problems(disp)]
@@ -2856,7 +2876,7 @@ def _resolve(name, surface, root, library):
     if own:
         raise NotServed("the provider %s does not serve the %s surface (it serves %s)" % (name, surface, ", ".join(served) or "none"))
     available = sorted(runtimes | {f for f in families if f})
-    raise Refused("no runtime or family '%s' for the %s surface; available: %s" % (name, surface, ", ".join(available) or "none"))
+    raise NoRuntime("no runtime or family '%s' for the %s surface; available: %s" % (name, surface, ", ".join(available) or "none"))
 
 
 def skills_dirs(name=None, root=None, library=None):
@@ -2951,6 +2971,326 @@ def launch_line(name, render, root=None, library=None, project=None, conf=None):
     return re.sub(r"\[([^\]]*)\]", group, tpl)
 
 
+def _guarded_matchers(groups):
+    """Recognize synchronous blocking PreToolUse commands and literal matcher alternatives.
+    Do not run a provider's regex or infer coverage from a substring of it."""
+    covered = set()
+    if not isinstance(groups, list):
+        return covered
+    for group in groups:
+        if not isinstance(group, dict) or set(group) != {"matcher", "hooks"} or not isinstance(group["hooks"], list):
+            continue
+        matcher = group["matcher"]
+        if not isinstance(matcher, str) or not all(re.fullmatch(r"[A-Za-z0-9_-]+(?:\.\*)?", s) for s in matcher.split("|")):
+            continue
+        for cmd in group["hooks"]:
+            if not isinstance(cmd, dict) or set(cmd) - {"type", "command", "onFailure", "timeout"}:
+                continue
+            if (cmd.get("type") == "command" and cmd.get("command") == "{barrier.guard_command}"
+                    and cmd.get("onFailure") == "block"
+                    and ("timeout" not in cmd or type(cmd["timeout"]) is int and cmd["timeout"] > 0)):
+                covered.update(matcher.split("|"))
+    return covered
+
+
+def _per_call_guard(doc):
+    """Check the protocol the guard reads and the map fields agent.sh uses for both member classes."""
+    import guard
+    import packs_mcp
+    import render
+
+    barrier = _dict(doc.get("barrier"))
+    hook = barrier.get("hook")
+    if guard.DEFAULT_MCP is None or barrier.get("kind") != "hook" or guard.hook_problem(hook):
+        return False
+    agents = _dict(_dict(doc.get("resources")).get("agents"))
+    if not isinstance(agents.get("project_dir"), str) or not agents["project_dir"].strip():
+        return False
+    spec = _dict(doc.get("renderers")).get("agent")
+    try:
+        mcp = guard.provider_mcp(hook, doc)
+        render._check_spec(spec)
+    except (guard.HookError, packs_mcp.McpError, render.RenderError):
+        return False
+
+    # Text templates can discard mapped fields. Require a direct, mandatory
+    # attachment, with no class filter, resolver or transform to change it.
+    hooks = [f for f in spec["fields"] if f["to"] == "hooks"]
+    tools = [f for f in spec["fields"] if f["to"] == "tools"]
+    if spec["format"] == "text" or len(hooks) != 1 or len(tools) != 1:
+        return False
+    field, tool_field = hooks[0], tools[0]
+    # Mirror render._map_fields: degrade alone cannot require a missing
+    # field. A nonempty literal with PreToolUse never uses its default.
+    mandatory = field.get("refuse_if_missing") or set(render.CLASSES).issubset(field.get("guarantee_for", []))
+    if not mandatory:
+        return False
+    if ("value" not in field or field.get("transform")
+            or set(field) - {"to", "value", "default", "transform", "refuse_if_missing", "guarantee_for", "degrade"}):
+        return False
+    covered = _guarded_matchers(_dict(field["value"]).get("PreToolUse"))
+    declared = hook["tool_names"]
+    if any(name not in covered or not re.fullmatch(r"[A-Za-z0-9_-]+", name)
+           for names in declared.values() for name in names):
+        return False
+    if mcp is not None:
+        # Match the whole namespace claimed by packs_mcp.is_claimed, including
+        # tools added to the member by its role after the map was defined.
+        prefix = packs_mcp.PLACEHOLDER.split(mcp["permission_rule"], 1)[0]
+        if not prefix or prefix + ".*" not in covered:
+            return False
+
+    # The guard must judge each native alias as the operation the neutral
+    # member requests. Optional tools may be absent from the map.
+    # _check_spec validated these transforms. A join without an argument
+    # uses the same comma and space as the explicit separator.
+    transforms = render._transform_list(tool_field.get("transform", []), "field tools")
+    if "when" in tool_field or "resolve" in tool_field or transforms not in ([], [("join", None)], [("join", ", ")]):
+        return False
+    mapping = tool_field.get("tool_map", {})
+    # An empty list contributes no native names, just like an omitted
+    # optional tool. Required tools must still contribute at least one.
+    if not all(mapping.get(key) for key in ("shell", "read", "edit", "write")):
+        return False
+    kinds = {"shell": "shell", "monitor": "shell", "read": "read", "edit": "write", "write": "write",
+             "search_text": "search", "search_files": "search"}
+    for key, kind in kinds.items():
+        if key not in mapping:
+            continue
+        names = mapping[key]
+        if isinstance(names, str):
+            names = [names]
+        if not set(names) <= set(declared.get(kind, ())):
+            return False
+    return True
+
+
+def _strong_sandbox(doc, probe_ok):
+    """A probe alone cannot attach a sandbox. Check even definitions loaded without validate2."""
+    if probe_ok is not True or _dict(doc).get("surface") != "local":
+        return False
+    disp = _dict(doc.get("dispatch"))
+    if disp.get("mode") == "in-session":
+        return "sandbox" not in disp and _per_call_guard(doc)
+    if disp.get("mode") != "command" or "sandbox" not in disp:
+        return False
+    schema = schema2()
+    errors = []
+    _check(disp["sandbox"], {"$ref": "#/$defs/provider/properties/dispatch/properties/sandbox"}, schema, "dispatch.sandbox", errors)
+    return not errors
+
+
+SANDBOX_EXCEPTION_CLASSES = ("write",)
+
+
+def sandbox_acceptance(project, runtime, conf=None):
+    """The owner's local write-class exception for this runtime, or None for missing or invalid answers."""
+    import gated_answers
+    try:
+        return gated_answers.sandbox_acceptances(project_answers(project, conf)).get(runtime)
+    except gated_answers.Refused:
+        return None
+
+
+def sandbox_level(project, runtime, probe_ok, conf=None, root=None, library=None, *, cls="write"):
+    """The caller supplies the probe result for this host and shape. Only a write run may use the owner's exception.
+
+    The guard reads the exception at every call of an in-session writer and then lets it run bare commands (guard.sandbox_need), so a
+    passing probe does not make that run strong. A command launch uses the exception only after a failed probe (local_run.prepare_sandbox)."""
+    try:
+        name = resolve_runtime(runtime, "local", root, library)
+        doc = definition(name, "local", root, library)
+        in_session = _dict(doc.get("dispatch")).get("mode") == "in-session"
+        if project and probe_ok is True and in_session:
+            # Extensions only add keys. A complete member map needs no
+            # extension lookup. Otherwise use the same composition as agent.sh,
+            # here rather than in definition(), which compose itself calls.
+            resources = _dict(doc.get("resources"))
+            if ("agent" not in _dict(doc.get("renderers")) or resources.get("agents") is None
+                    or resources.get("mcp") is None):
+                comp = compose(name, "local", project, root=root, library=library, conf=conf)
+                # __guard reads the runtime's own protocol and MCP names.
+                if any(comp["provenance"].get(key, name) != name for key in ("barrier", "resources.mcp")):
+                    probe_ok = False
+                doc = comp["definition"]
+    except ProviderError:
+        return "none"
+    strong = _strong_sandbox(doc, probe_ok)
+    if strong and not in_session:
+        return "strong"
+    if cls in SANDBOX_EXCEPTION_CLASSES and sandbox_acceptance(project, name, conf):
+        return "weak"
+    return "strong" if strong else "none"
+
+
+def cmd_sandbox_info(args):
+    """The local runtime and scope bound to the plan of provider accept --no-sandbox."""
+    if len(args) != 2:
+        raise Unsupported("usage: provider.py sandbox-info PROJECT NAME")
+    project, name = args
+    runtime = _enabled_runtime(project, resolve_runtime(name, "local"))
+    print(json.dumps({"runtime": runtime, "classes": SANDBOX_EXCEPTION_CLASSES, "phrase": "members are not sandboxed",
+                      "record": sandbox_acceptance(project, runtime)}))
+    return 0
+
+
+# ---- the program the owner pinned for a runtime: models.runtime_exec.local.RUNTIME = {program, sha256, script?, by, at} ----------------------
+# The launch of a member of RUNTIME takes this program, when the project holds one, and never falls back to PATH (lib/runtime_exec.py). Only
+# `qargi provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...]` stores it and --clear removes it, each with a plan
+# token and the owner's words (lib/provider.sh exec_accept); qargi project set, unset and init refuse the key. exec_info() is that verb's plan.
+
+NATIVE_DEFAULT = {"linux": ["7f454c46"]}        # the leading bytes of a native program, as hex, per platform (ELF), when lib/member-sandbox.json has no "native"
+
+
+def native_magic(path=None):
+    """The hex prefixes a native program of this platform starts with: "native" of lib/member-sandbox.json for the platform when the file has it,
+    else NATIVE_DEFAULT; [] for a platform neither names (nothing is native there, so nothing is accepted)."""
+    plat = "linux" if sys.platform.startswith("linux") else sys.platform
+    table = NATIVE_DEFAULT
+    try:
+        with open(path or os.path.join(HERE, "member-sandbox.json")) as f:
+            doc = json.load(f)
+        if isinstance(doc, dict) and isinstance(doc.get("native"), dict):
+            table = doc["native"]
+    except (OSError, ValueError):
+        pass
+    got = table.get(plat)
+    return [m.lower() for m in got if isinstance(m, str) and re.fullmatch(r"(?:[0-9A-Fa-f]{2}){1,16}", m)] if isinstance(got, list) else []
+
+
+def runtime_exec_record(project, runtime, conf=None):
+    """The project's models.runtime_exec.local.RUNTIME record {program, sha256, script?, by, at}, or None when there is none. An answer that is not
+    valid (a hand edit) is Refused: a pin that cannot be read is never read as no pin, which would send the launch to PATH."""
+    import gated_answers
+    try:
+        return gated_answers.runtime_exec_answers(project_answers(project, conf)).get(runtime)
+    except gated_answers.Refused as e:
+        raise Refused("the program pinned for %s in project %s cannot be read: %s" % (runtime, project, e))
+
+
+def _file_facts(path, what, program):
+    """{path, sha256, uid, mode} of the file a pin names, after its checks: an absolute, normal path that is its own real path and a regular file;
+    a program is also executable and native (native_magic). Refused, naming the file and why, otherwise."""
+    import gated_answers
+    if not gated_answers.normal_path(path):
+        raise Refused("%s %s: an absolute, normal path (no //, . or .. segment, no trailing slash)" % (what, _show(path)))
+    real = os.path.realpath(path)
+    if real != path:
+        raise Refused("%s %s is not its own real path: it resolves to %s; give that path" % (what, path, real))
+    try:
+        st = os.lstat(path)
+    except OSError as e:
+        raise Refused("%s %s: %s" % (what, path, e.strerror or e))
+    if not stat.S_ISREG(st.st_mode):
+        raise Refused("%s %s is not a regular file" % (what, path))
+    if program and not (st.st_mode & 0o111 and os.access(path, os.X_OK)):
+        raise Refused("%s %s is not executable" % (what, path))
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+            h.update(head)
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+    except OSError as e:
+        raise Refused("%s %s cannot be read: %s" % (what, path, e.strerror or e))
+    if program:
+        magic = native_magic()
+        if not any(head.hex().startswith(m) for m in magic):
+            raise Refused("%s %s is not a native program of this platform (%s): a script or a launcher is not pinned as the program; pin its interpreter "
+                          "with --executable and the script with --script" % (what, path, ", ".join(magic) or "none is known for %s" % sys.platform))
+    return {"path": path, "sha256": h.hexdigest(), "uid": st.st_uid, "mode": "%04o" % stat.S_IMODE(st.st_mode)}
+
+
+def exec_info(project, name, executable=None, script=None, flags=(), clear=False, conf=None, root=None, library=None):
+    """The plan of `qargi provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...]` (or --clear) as {runtime, path,
+    nothing, lines, labels, new}: lines are the plan the token is made of (labels names each line for plan_token --basis), new the record to store
+    without by and at (null for --clear), nothing a message when the stored record already says it. Refused (exit 2) for a runtime the project has
+    not enabled, a file that fails the checks of _file_facts or flags that are not one to four words each a dash and one letter (-E)."""
+    import gated_answers
+    import pwd
+    runtime = _enabled_runtime(project, resolve_runtime(name, "local", root, library), None, conf, root, library)
+    path = "models.runtime_exec.local." + runtime
+    rec = runtime_exec_record(project, runtime, conf)
+    out = {"runtime": runtime, "path": path, "nothing": None, "lines": [], "labels": "", "new": None}
+    shown = lambda r: json.dumps(r, sort_keys=True, separators=(", ", ": "))          # noqa: E731
+    if clear:
+        if executable or script or flags:
+            raise Refused("--clear takes no --executable, --script or --flag")
+        if rec is None:
+            out["nothing"] = "nothing to do: project %s has no program pinned for %s (%s)" % (project, runtime, path)
+            return out
+        out["lines"] = ["clear: the program members of %s are started with, pinned for project %s (local surface)" % (runtime, project),
+                        "remove from the answers of project %s: %s = %s" % (project, path, shown(rec)),
+                        "effect: a member of %s is started with the program found on PATH again; the audit log gets a line" % runtime]
+        out["labels"] = "runtime:name record:name effect:name"
+        return out
+    if not executable:
+        raise Refused("--executable PATH names the program to pin (or --clear removes the pin)")
+    if flags and not script:
+        raise Refused("--flag is an option of the interpreter for the script: it needs --script PATH")
+    if flags:
+        why = gated_answers.flags_problem(list(flags), "--flag")
+        if why:
+            raise Refused(why)
+    prog = _file_facts(executable, "--executable", True)
+    new = {"program": prog["path"], "sha256": prog["sha256"]}
+    lines = ["accept: the program members of %s are started with, pinned for project %s (local surface; while it is set the launch never takes PATH)"
+             % (runtime, project),
+             "program: %s" % prog["path"],
+             "  sha256 %s  owner uid %d  mode %s" % (prog["sha256"], prog["uid"], prog["mode"])]
+    labels = ["runtime:name", "program:path", "program-file:name"]
+    if script:
+        sc = _file_facts(script, "--script", False)
+        new["script"] = {"path": sc["path"], "sha256": sc["sha256"]}
+        lines += ["script: %s" % sc["path"], "  sha256 %s  owner uid %d  mode %s" % (sc["sha256"], sc["uid"], sc["mode"])]
+        labels += ["script:path", "script-file:name"]
+        if flags:
+            new["script"]["flags"] = list(flags)
+            lines.append("flags before the script: %s" % " ".join(flags))
+            labels.append("flags:name")
+    if rec is not None:
+        if {k: v for k, v in rec.items() if k not in ("by", "at")} == new:
+            out["nothing"] = "nothing to do: project %s pinned this program for %s already (by %s at %s)" % (project, runtime, rec["by"], rec["at"])
+            return out
+        lines.append("replaces: %s" % shown(rec))
+        labels.append("replaces:name")
+    try:
+        by = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        by = str(os.getuid())
+    lines += ["record in the answers of project %s: %s = %s" % (project, path, shown(dict(new, by=by, at="<now>"))),
+              "effect: a member of %s is started with exactly this program%s; a change of %s is refused when a run starts "
+              "(runtime-program-drift), never resolved from PATH; the audit log gets a line"
+              % (runtime, " and script" if script else "", "either file" if script else "the file")]
+    labels += ["record:name", "effect:name"]
+    out.update(lines=lines, labels=" ".join(labels), new=new)
+    return out
+
+
+def cmd_exec_info(args):
+    """exec-info PROJECT NAME [--executable PATH] [--script PATH] [--flag F]... [--clear]: exec_info() as JSON, for provider.sh."""
+    if len(args) < 2:
+        raise Unsupported("usage: provider.py exec-info PROJECT NAME --executable PATH [--script PATH [--flag -X]...] | --clear")
+    project, name, rest = args[0], args[1], args[2:]
+    kw = {"executable": None, "script": None, "flags": [], "clear": False}
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if a == "--clear":
+            kw["clear"], i = True, i + 1
+        elif a in ("--executable", "--script", "--flag") and i + 1 < len(rest):
+            if a == "--flag":
+                kw["flags"].append(rest[i + 1])
+            else:
+                kw[a[2:]] = rest[i + 1]
+            i += 2
+        else:
+            raise Unsupported("usage: provider.py exec-info PROJECT NAME --executable PATH [--script PATH [--flag -X]...] | --clear")
+    sys.stdout.write(json.dumps(exec_info(project, name, **kw)) + "\n")
+    return 0
+
+
 # ---- what a runtime's sandbox does not hold: dispatch.reads ----------------------------------------------------------------------
 
 READS_KEYS = ("confined", "exposes", "note")
@@ -2978,23 +3318,24 @@ def _reads_problems(disp):
     return bad
 
 
-def reads_claim(doc):
-    """{confined, exposes, note, declared} of a definition: what its dispatch.reads says. A definition with no valid dispatch.reads does not confine
-    reads and names no path (declared false): nothing is assumed in its favour."""
+def reads_claim(doc, *, probe_ok=False):
+    """Effective read exposure. Only a strong member sandbox can override an absent or unconfined native claim."""
     disp = doc.get("dispatch") if isinstance(doc, dict) else None
     r = disp.get("reads") if isinstance(disp, dict) else None
+    if _strong_sandbox(doc, probe_ok):
+        return {"confined": True, "exposes": [], "note": None, "declared": isinstance(r, dict) and not _reads_problems(disp)}
     if isinstance(r, dict) and not _reads_problems(disp):
         return {"confined": r["confined"], "exposes": list(r.get("exposes") or []), "note": r.get("note"), "declared": True}
     return {"confined": False, "exposes": [], "note": None, "declared": False}
 
 
-def reads_warning(name, doc):
+def reads_warning(name, doc, *, probe_ok=False):
     """The line that says what members on the runtime NAME can read, or None when the runtime confines reads (its definition says so) or is no
     command runtime (a member of a runtime that works in the session is not one this warning is about)."""
     disp = doc.get("dispatch") if isinstance(doc, dict) else None
     if not isinstance(disp, dict) or disp.get("mode") != "command":
         return None
-    c = reads_claim(doc)
+    c = reads_claim(doc, probe_ok=probe_ok)
     if c["confined"]:
         return None
     if c["exposes"]:
@@ -3004,12 +3345,12 @@ def reads_warning(name, doc):
     return "members on %s can read %s: %s" % (name, what, READS_PHRASE)
 
 
-def reads_warning_of(name, root=None, library=None):
+def reads_warning_of(name, root=None, library=None, *, probe_ok=False):
     """reads_warning() of the runtime NAME (a runtime or a family name, resolved on the local surface); None for an unknown runtime or one that
     cannot be used as it stands: the warning says nothing it cannot know."""
     try:
         runtime = resolve_runtime(name.strip(), "local", root, library)
-        return reads_warning(runtime, definition(runtime, "local", root, library))
+        return reads_warning(runtime, definition(runtime, "local", root, library), probe_ok=probe_ok)
     except (ProviderError, AttributeError):
         return None
 
@@ -3042,12 +3383,12 @@ def reads_ack_record(project, runtime, conf=None):
     return None
 
 
-def reads_ack_state(project, runtime, conf=None, root=None, library=None):
+def reads_ack_state(project, runtime, conf=None, root=None, library=None, *, probe_ok=False):
     """not-needed (the runtime confines reads or works in the session: nothing to acknowledge), acknowledged (the project holds the record for it),
     missing (reads are not confined and the project has no record) or unknown (the runtime cannot be resolved: nothing is assumed in its favour)."""
     try:
         r = resolve_runtime(str(runtime).strip(), "local", root, library)
-        warn = reads_warning(r, definition(r, "local", root, library))
+        warn = reads_warning(r, definition(r, "local", root, library), probe_ok=probe_ok)
     except (ProviderError, AttributeError):
         return "unknown"
     if warn is None:
@@ -3055,29 +3396,29 @@ def reads_ack_state(project, runtime, conf=None, root=None, library=None):
     return "acknowledged" if reads_ack_record(project, r, conf) else "missing"
 
 
-def reads_acknowledged(project, runtime, conf=None, root=None, library=None):
+def reads_acknowledged(project, runtime, conf=None, root=None, library=None, *, probe_ok=False):
     """Are reads acknowledged for (project, runtime)? True when the runtime needs no acknowledgement or the project holds one; False when it is missing
     or the runtime is unknown. What the delivery of member skills and the review checks on a runtime ask."""
-    return reads_ack_state(project, runtime, conf, root, library) in ("not-needed", "acknowledged")
+    return reads_ack_state(project, runtime, conf, root, library, probe_ok=probe_ok) in ("not-needed", "acknowledged")
 
 
 def reads_ack_command(runtime, project=None):
     return 'qargi provider accept %s --surface local --reads --project %s --asked "<your words>"' % (runtime, project or "PROJECT")
 
 
-def reads_ack_info(project, name, conf=None, root=None, library=None):
+def reads_ack_info(project, name, conf=None, root=None, library=None, *, probe_ok=False):
     """The facts of `qargi provider accept NAME --surface local --reads` as {runtime, refusal, nothing, statement, phrase}: runtime is the resolved name,
     refusal a message (exit 2) when NAME is not a command runtime of the project's own or extra runtimes, nothing says there is none to acknowledge or it
     is acknowledged already, statement is reads_warning() (the line the extra-runtime plan prints) and phrase the words the approval must carry."""
     out = {"runtime": None, "refusal": None, "nothing": None, "statement": None, "phrase": READS_PHRASE}
     try:
-        runtime = resolve_runtime(name.strip(), "local", None, None)
+        runtime = resolve_runtime(name.strip(), "local", root, library)
     except ProviderError as e:
         out["refusal"] = str(e)
         return out
     out["runtime"] = runtime
     try:
-        primary, extra = local_runtimes_of(project, conf)
+        primary, extra = local_runtimes_of(project, conf, root, library)
     except ProviderError as e:
         out["refusal"] = "project %s names no local runtime (%s)" % (project, e)
         return out
@@ -3085,7 +3426,7 @@ def reads_ack_info(project, name, conf=None, root=None, library=None):
         out["refusal"] = "%s is not a runtime of project %s (its own is %s%s): enable it first (qargi provider enable %s --runtime %s)" % (
             runtime, project, primary, "".join(", extra " + x for x in extra), project, runtime)
         return out
-    out["statement"] = reads_warning(runtime, definition(runtime, "local"))
+    out["statement"] = reads_warning(runtime, definition(runtime, "local", root, library), probe_ok=probe_ok)
     if out["statement"] is None:
         out["nothing"] = "nothing to acknowledge: %s confines reads, or works in the session, on the local surface" % runtime
         return out
@@ -4433,8 +4774,8 @@ def cmd_of(args, if_set=False):
 
 def main(argv):
     usage = ("usage: qargi provider list | show NAME [--project P] [--json] | effective RUNTIME SURFACE CAP [--project P] | check NAME|DIR [--project P] | new NAME [--kind K] [--from F] | import SOURCE [--name N] | seal NAME | remove NAME "
-             "| enable|disable PROJECT EXT | attest NAME CAP --asked W ... | accept NAME --surface S --no-barrier|--reads [--project P] --asked WORDS "
-             "[--approved WORDS] [--plan TOKEN] | layout NAME [FIELD] [--project P] | require-skills NAME [--project P] | launch NAME RENDER [--project P] | adapter-run NAME SURFACE VERB [--check] | addenda NAME SURFACE | hides NAME SURFACE PATH [--project P] | notes [TOPIC] [--project P] | model NAME SURFACE TIER | of PROJECT [--surface S] | of-if-set PROJECT --surface S | runtimes PROJECT | reads-warning NAME | reads-ack PROJECT RUNTIME | enable|disable PROJECT --runtime NAME [--option OPT]")
+             "| enable|disable PROJECT EXT | attest NAME CAP --asked W ... | accept NAME --surface S --no-barrier|--reads|--no-sandbox [--project P] --asked WORDS "
+             "[--approved WORDS] [--plan TOKEN] | accept NAME --surface local --executable PATH [--script PATH [--flag -X]...]|--clear [--project P] [--approved WORDS] [--plan TOKEN] | layout NAME [FIELD] [--project P] | require-skills NAME [--project P] | launch NAME RENDER [--project P] | adapter-run NAME SURFACE VERB [--check] | addenda NAME SURFACE | hides NAME SURFACE PATH [--project P] | notes [TOPIC] [--project P] | model NAME SURFACE TIER | of PROJECT [--surface S] | of-if-set PROJECT --surface S | runtimes PROJECT | reads-warning NAME | reads-ack PROJECT RUNTIME | enable|disable PROJECT --runtime NAME [--option OPT]")
     if not argv:
         print(usage, file=sys.stderr)
         return 2
@@ -4498,6 +4839,10 @@ def main(argv):
             return cmd_reads_warning(rest)
         if verb == "reads-info":
             return cmd_reads_info(rest)
+        if verb == "sandbox-info":
+            return cmd_sandbox_info(rest)
+        if verb == "exec-info":
+            return cmd_exec_info(rest)
         if verb == "reads-ack":
             return cmd_reads_ack(rest)
         if verb == "runtimes" and len(rest) == 1:

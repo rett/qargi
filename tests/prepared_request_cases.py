@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
-"""Prepare-to-run cases invoked by test_local_run.sh; all providers are fake."""
+"""Prepare-to-run cases invoked by test_local_run.sh; all providers are fake.
+
+The fakes' commands are scripts in self.bin, which a local run passes over on PATH (lib/runtime_exec.py starts a native program): each command
+runtime of the fixture is pinned by the owner's answer models.runtime_exec.local.RUNTIME (pin()) to a native copy of bash and a script of its
+own that hands over to the fake in self.bin, so a test may rewrite the fake and the pinned files stay as approved. save_answers() writes the
+pins into the answers, unless a test sets models.runtime_exec itself. The fakes declare a member sandbox (dispatch.sandbox), and the member
+box is the stand-in of tests/fakeprov.sh (fake_process_bwrap, QARGI_BWRAP): prepare and run probe it, and it starts the member unconfined."""
 import hermetic  # noqa: F401
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,21 +23,68 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import attempts as A
 import local_run as R
+from attempt_fixture import as_run
+
+as_run(R.PR)   # the tests that call the runner in their own process check its request as a run does (as_run of tests/attempt_fixture.py)
+
+SANDBOX = {"net": "host", "userns": "nested", "dev": "full"}
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def stand_in_box(path):
+    """The stand-in for the process-box launcher (fake_process_bwrap of tests/fakeprov.sh) at path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["bash", "-c", '. "$1" && fake_process_bwrap "$2"', "_", str(ROOT / "tests/fakeprov.sh"), str(path)], check=True, timeout=30)
 
 
 class PreparedRequests(unittest.TestCase):
     """Actual prepare -> run argv, with independent offline command providers."""
 
+    def pin(self, runtime, exe):
+        """The owner's pin of runtime (kept in self.pins, written by save_answers): the native bash of the fixture and a script that hands over
+        to the fake exe of self.bin. The pinned files lie outside self.root, the run's temporary parent, which a member box never binds."""
+        bash = self.pindir / "bash"
+        if not bash.exists():
+            shutil.copyfile(os.path.realpath(shutil.which("bash")), bash)
+            bash.chmod(0o755)
+        script = self.pindir / exe
+        script.write_text('#!/bin/sh\nexec "%s" "$@"\n' % (self.bin / exe))
+        self.pins[runtime] = {"program": str(bash), "sha256": sha256(bash),
+                              "script": {"path": str(script), "sha256": sha256(script)}, "by": "fixture", "at": "2026-12-15T00:00:00Z"}
+
+    def pin_python(self, runtime, exe):
+        """The owner's pin of runtime to another native program, a copy of python3, with a copy of the fake exe of self.bin as it is now as the
+        pinned script (in the pin directory, outside self.root); save_answers writes it."""
+        python = self.pindir / "python3"
+        if not python.exists():
+            shutil.copyfile(os.path.realpath(sys.executable), python)
+            python.chmod(0o755)
+        script = self.pindir / (exe + ".script")
+        shutil.copyfile(self.bin / exe, script)
+        self.pins[runtime] = {"program": str(python), "sha256": sha256(python), "script": {"path": str(script), "sha256": sha256(script)},
+                              "by": "fixture", "at": "2026-12-15T00:00:00Z"}
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        pindir = tempfile.TemporaryDirectory(prefix="pin.")
+        self.addCleanup(pindir.cleanup)
+        self.pindir = Path(os.path.realpath(pindir.name))
         self.repo, self.conf, self.state = (self.root / n for n in ("repo", "conf", "state"))
         self.bin = self.root / "bin"
         self.lib = self.conf / "packs/providers"
         for path in (self.repo, self.conf / "projects", self.bin):
             path.mkdir(parents=True)
-        self.env = dict(os.environ, QARGI_CONF=str(self.conf), QARGI_STATE=str(self.state),
+        self.pins, self.written_pins = {}, None
+        for provider, exe in (("cmdone", "qfakeone"), ("cmdtwo", "qfaketwo")):
+            self.pin(provider, exe)
+        self.box = self.root / "box/bwrap"
+        stand_in_box(self.box)
+        self.env = dict(os.environ, QARGI_CONF=str(self.conf), QARGI_STATE=str(self.state), QARGI_BWRAP=str(self.box),
                         QARGI_RUN_TMP=str(self.root), PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
         for key in list(self.env):
             if key.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_")):
@@ -57,7 +112,7 @@ class PreparedRequests(unittest.TestCase):
             doc = {"schema": 2, "kind": "provider", "provider": provider, "family": None, "surface": "local",
                    "models": copy.deepcopy(self.models), "agents": None, "resources": {},
                    "capabilities": {k: copy.deepcopy(cell) for k in ("per_dispatch_model_override", "per_dispatch_effort_override", "read_only_barrier")},
-                   "barrier": {"kind": "sandbox-args"}, "dispatch": {"mode": "command", "argv": [exe,
+                   "barrier": {"kind": "sandbox-args"}, "dispatch": {"mode": "command", "sandbox": copy.deepcopy(SANDBOX), "argv": [exe,
                        "--base", "{member}", "--model", "{model}", {"if": "effort", "then": ["--effort", "{effort}"]}],
                        "class_argv": {"read-only": ["--ro"]}, "prompt": {"via": "stdin"}, "output": {"format": "text"}}}
             self.definitions[provider] = doc
@@ -70,6 +125,11 @@ class PreparedRequests(unittest.TestCase):
         return p.stdout
 
     def save_answers(self):
+        """Write self.answers, with the pins of self.pins in them (models.runtime_exec), so a test's whole answers file has them as the project
+        has them; a models.runtime_exec a test set itself is kept."""
+        models = self.answers.setdefault("models", {})
+        if self.pins and models.get("runtime_exec", self.written_pins) == self.written_pins:
+            self.written_pins = models["runtime_exec"] = {"local": copy.deepcopy(self.pins)}
         (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
 
     def install(self, name, doc, verify=True):
@@ -302,6 +362,8 @@ class PreparedRequests(unittest.TestCase):
         self.assertEqual((self.run / "out/transcript").read_bytes(), transcript)
 
     def test_missing_executable_and_unsupported_barrier(self):
+        del self.pins["cmdone"]                 # the run looks on PATH for the command only when the owner pinned no program
+        self.save_answers()
         self.prepare()
         (self.bin / "qfakeone").unlink()
         self.assertIn("not on PATH", self.cmd("local", "run", self.run, code=3))

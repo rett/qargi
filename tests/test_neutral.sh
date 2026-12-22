@@ -68,6 +68,16 @@ done
 if [ $unlisted = 0 ]; then ok "all $nhits hits in $nfiles files are allowed (lib/ without lib/providers/, and bin/)"
 else no "$unlisted hits are not in tests/neutral-allowlist.txt: name the runtime in its definition under lib/providers/ instead, or (if it must stay) add an entry under a comment that says why"; fi
 
+# The member sandbox and its credential fixtures must stay neutral for both local runtimes.
+member_files=(lib/member_policy.py lib/member_sandbox.py lib/member-sandbox.json lib/conformance/cases.py lib/conformance/escape-corpus.jsonl)
+if grep -inE -e "$RE|codex|openai" "${member_files[@]}" || [ "$?" != 1 ]; then
+  no "keep member sandbox and canary data in the shipped provider definitions"
+elif grep -inE -e 'codex|openai' lib/guard.py || [ "$?" != 1 ]; then
+  no "keep the guard independent of the command runtime"
+else
+  ok "member sandbox policy and credential canaries name neither local runtime"
+fi
+
 # the texts a member or a lead loads
 VRE='claude|anthropic|managed agents?|haiku|sonnet|opus|\bant\b|agent tool'
 VLIST=$ROOT/tests/vendor-words-allowlist.txt

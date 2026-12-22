@@ -227,6 +227,8 @@ class DeliveryOwnership(unittest.TestCase):
 
 class MemberSkills(unittest.TestCase):
     setUp = prepared_request_cases.PreparedRequests.setUp
+    pin = prepared_request_cases.PreparedRequests.pin
+    pin_python = prepared_request_cases.PreparedRequests.pin_python
     git = prepared_request_cases.PreparedRequests.git
     save_answers = prepared_request_cases.PreparedRequests.save_answers
     install = prepared_request_cases.PreparedRequests.install
@@ -958,21 +960,27 @@ class MemberSkills(unittest.TestCase):
         self.assertEqual(record['skills'], dict(destination=os.path.join(os.path.realpath(self.run), 'home/.fake/skills'),
                                                 manifest_sha256=self.ref()['sha256'], skills=[dict(name='fixture', approved=approved)]))
         self.assertEqual(self.digest(Path(self.store.path) / 'skills.json'), record['skills']['manifest_sha256'])
-        self.assertEqual(record['client'], dict(executable=os.path.realpath(exe), sha256=self.digest(exe), argv=['--version'], version='qfake 3.1.4 (fixture)'))
+        pin = self.pins['cmdone']                                # the run starts the owner's pinned program, with the script that hands over to exe
+        self.assertEqual(record['client'], dict(executable=pin['program'], sha256=self.digest(pin['program']), argv=['--version'], version='qfake 3.1.4 (fixture)',
+                                                source='answer', prefix=[pin['script']['path']], chain=[], passed=[], notes=[]))
+        self.assertTrue(exe.is_file())
         self.assertEqual(record['catalog_settings'], dict(omit_skill_descriptions='unset', compress_skill_paths='unset'))
         self.assertEqual(record['transcript_sha256'], self.digest(self.run / 'out/transcript'))
         self.assertEqual(record['report_sha256'], self.digest(self.run / 'out/report.md'))
         self.assertNotIn('Read the supporting reference', json.dumps(record))      # names and hashes, never a content
         self.cmd('local', 'verify', self.run)
 
-    def test_a_run_without_delivery_has_no_skills_key_and_no_client_without_a_version_argv(self):
+    def test_a_run_without_delivery_has_no_skills_key_and_no_client_version_without_a_version_argv(self):
         self.configure(on=False)
         self.pack('fixture')
         self.prepare('--role', 'review')
         self.cmd('local', 'run', self.run)
         record = self.dispatch_record()
         self.assertNotIn('skills', record)                       # absent, not an empty list
-        self.assertNotIn('client', record)
+        # the client record says which program the ladder resolved (here the owner's pin), and asks no version without a version_argv
+        pin = self.pins['cmdone']
+        self.assertEqual(record['client'], dict(executable=pin['program'], sha256=pin['sha256'], source='answer', prefix=[pin['script']['path']],
+                                                chain=[], passed=[], notes=[]))
         self.assertEqual(record['catalog_settings'], dict(omit_skill_descriptions='unset', compress_skill_paths='unset'))
         self.assertEqual(record['transcript_sha256'], self.digest(self.run / 'out/transcript'))
 
@@ -988,7 +996,8 @@ class MemberSkills(unittest.TestCase):
                 self.assertEqual(record['outcome'], 'ok')
                 self.assertEqual(record['client']['version'], None)
                 self.assertIn(reason, record['client']['reason'])
-                self.assertEqual(record['client']['executable'], os.path.realpath(exe))
+                self.assertEqual(record['client']['executable'], self.pins['cmdone']['program'])     # the pinned program, which hands over to exe
+                self.assertTrue(exe.is_file())
                 self.assertIn('skills', record)
                 self.cmd('local', 'verify', self.run)
 
@@ -996,17 +1005,23 @@ class MemberSkills(unittest.TestCase):
         self.configure()
         self.pack('fixture')
         exe = self.versioned()
-        before = self.digest(exe)
+        program = Path(self.pins['cmdone']['program'])           # the run starts the owner's pinned program (a native bash), which hands over to exe
+        before = self.digest(program)
         self.prepare('--role', 'review')
         self.cmd('local', 'run', self.run)
         self.assertEqual(self.dispatch_record()['client']['sha256'], before)
         self.assertRegex(before, '^[0-9a-f]{64}$')
-        # a stub that is another file has another hash, so the field says which executable the run started
+        # another program has another hash, so the field says which executable the run started: here the owner pins a native python3 with a copy of exe as its script
         exe.write_text(exe.read_text() + '# another file\n')
+        self.pin_python('cmdone', exe.name)
+        self.save_answers()
         self.prepare('--role', 'review')
         self.cmd('local', 'run', self.run)
-        self.assertEqual(self.dispatch_record()['client']['sha256'], self.digest(exe))
-        self.assertNotEqual(self.digest(exe), before)
+        record = self.dispatch_record()['client']
+        script = self.pins['cmdone']['script']['path']
+        self.assertEqual((record['executable'], record['sha256'], record['prefix']), (self.pins['cmdone']['program'], self.digest(self.pins['cmdone']['program']), [script]))
+        self.assertEqual(Path(script).read_bytes(), exe.read_bytes())
+        self.assertNotEqual(record['sha256'], before)
         # the value a run configuration sets is recorded in place of unset, read from the file qargi writes (here TOML), the other feature stays unset
         doc = self.definitions['cmdone']
         doc['resources'] = {'mcp': {'file': 'mcp.toml', 'format': 'toml', 'root_pointer': '/mcp_servers', 'entry': {'url': '{url}'},
@@ -1600,6 +1615,7 @@ class MemberSkills(unittest.TestCase):
         shim.write_text('#!' + sys.executable + '\nimport os,sys,signal\n'
             'if len(sys.argv)>2 and sys.argv[1]=="-I" and sys.argv[2].endswith("/local_run.py"):\n'
             ' sys.path.insert(0,os.path.dirname(sys.argv[2])); import local_run as R; import member_skills as M\n'
+            ' sys.path.insert(0,' + repr(str(ROOT / 'tests')) + '); from attempt_fixture import as_run; as_run(R.PR)\n'   # the runner is this shim, not lib/local_run.py
             ' original=M.remove_staged\n'
             ' def killed(*args):\n'
             '  original(*args); os.kill(os.getpid(),signal.SIGKILL)\n'
@@ -1662,6 +1678,8 @@ class MemberSkills(unittest.TestCase):
             'Path(sys.argv[sys.argv.index("-o")+1]).write_text("DONE\\n")\n'
             'print(json.dumps({"skills":skills,"auth_copy":True,"config_in_home":True}))\n')
         fake.chmod(0o755)
+        self.pin('codex', 'codex')               # a run of codex starts the owner's pin, never the codex further down PATH
+        self.save_answers()
         self.prepare('--role', 'review')
         self.cmd('local', 'run', self.run)
         observed = self.transcript()

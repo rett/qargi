@@ -106,7 +106,16 @@ refr() { # TIMEOUT-SECONDS -> the private object with a refresh
 def fakeref "$(jq -n --argjson p "$(refr 20)" '[{from:"~/.fakesi-members/auth.json",to:"auth.json",private:$p}]')"
 def fakereft "$(jq -n --argjson p "$(refr 2)" '[{from:"~/.fakesi-members/auth.json",to:"auth.json",private:$p}]')"
 def fakemixr "$(jq -n --argjson p "$(refr 20)" '[{from:"~/.fakesi-members/auth.json",to:"auth.json",private:$p},{from:"~/.fakesi-members/settings.json",to:"settings.json"}]')"
-setprov() { proj rproj "$T/r" "$1"; }
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
+native_copy "$T/pin/bash"
+setprov() { # RUNTIME: the project rproj of RUNTIME. A run passes over a script on PATH, so the owner's pin starts the fake's command (fakesi) with a native
+  # bash, the sign-in refresh too; the fakes declare no member sandbox, so the owner accepts unboxed writes for RUNTIME
+  proj rproj "$T/r" "$1"
+  pin_program "$T/c/projects/rproj.json" "$1" "$T/pin/bash" "$T/bin/fakesi"
+  jq --arg n "$1" '.models.accept_no_sandbox.local[$n] = {by: "fixture", at: "2026-12-15T00:00:00Z", reason: "offline test"}' "$T/c/projects/rproj.json" > "$T/p.tmp" \
+    && mv "$T/p.tmp" "$T/c/projects/rproj.json"
+}
 LOCKF=$MEM/.qargi-run.lock; LDECL=\~/.fakesi-members/.qargi-run.lock; DECL=\~/.fakesi-members/auth.json   # the source as the definition declares it: what a message names
 printf '{"k": 1}\n' > "$MEM/settings.json"
 
@@ -271,8 +280,9 @@ import json, os, sys
 sys.path.insert(0, sys.argv[1])
 import local_run as L
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
-from attempt_fixture import wire
+from attempt_fixture import as_run, wire
 wire(L)
+as_run(L.PR)   # the prepared request is checked as local run checks it in its own process (this one is python3 -I -)
 run = os.path.realpath(sys.argv[2])
 copy = os.path.join(run, "home/.fk/auth.json")
 orig, n, seen = L.write_private, [0], []
@@ -436,7 +446,9 @@ src, pidf = os.path.join(d, "auth.json"), os.path.join(d, "descendant.pid")
 open(src, "w").write("{}")
 spec = {"argv": ["sh", "-c", 'sleep 60 & echo $! >> "$1"; exit 0', "sh", pidf], "prompt": "ok", "timeout_seconds": 20}
 home = {"private": {"auth.json": {"refresh": spec}}, "from": {"auth.json": "~/.x/auth.json"}, "refresh_tried": set(), "refreshed": {}, "locked": set(), "runtime": "fakeref", "env": "X_HOME", "wait": None}
-plan = {"env": {}, "env_pass": [], "exe": "sh", "project": "p"}
+import shutil
+# the refresh starts outside the member box here (box_row None), and only a resolved program that is its own real path
+plan = {"env": {}, "env_pass": [], "exe": os.path.realpath(shutil.which("sh")), "project": "p", "box_row": None}
 reads = []
 L.models_values = lambda *a: ["m"]
 L.refresh_argv = lambda home, plan, spec, exe=None: list(spec["argv"])

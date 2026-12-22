@@ -29,6 +29,9 @@ DA=$TOOL/bin/qargi
 # (tests/fakeprov.sh), with a catalog of its own (models, aliases, a pattern) and a reserved name of its own
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+# Give local selection and prepare a working probe even on hosts without namespaces.
+fake_process_bwrap "$T/bin/bwrap"
+export QARGI_BWRAP=$T/bin/bwrap
 FT='{fast: "fake-s-1", balanced: "fake-m-1", deep: "fake-l-1", frontier: "fake-xl-1"}'
 FA='{fast: "tiny", balanced: "mid", deep: "big", frontier: "huge"}'
 fake_family "$SRC" "$TOOL" fakeprov \
@@ -312,6 +315,13 @@ out=$(python3 -I "$TOOL/lib/provider.py" of fm --conf "$T/c" --surface local 2>"
 { [ "$rc" = 0 ] && [ "$out" = fam-cli ] && grep -q "models.provider is the single name 'fam'; on the local surface it resolves to fam-cli through the family" "$T/err" && grep -q 'qargi project set fm models.provider.local fam-cli' "$T/err"; } \
   && ok "a family name: the runtime of the surface, and the notice says what to set" || no "of fm local: rc=$rc $out $(cat "$T/err")"
 out=$(python3 -I "$TOOL/lib/provider.py" of fm --conf "$T/c" --surface cloud 2>/dev/null); [ "$out" = fam-hosted ] && ok "and the family has another runtime on the other surface" || no "of fm cloud: $out"
+# The command runtime needs a process sandbox before prepare checks its read-only barrier.
+out=$(prep "$T/repo-fm" unboxed review); rc=$?
+{ [ "$rc" = 1 ] && grep -Fq 'refused [member-sandbox-off] local prepare' <<<"$out" && ! grep -q '^RUN=' <<<"$out"; } \
+  && ok "fm: prepare refuses a review without a declared sandbox" || no "fm unboxed: rc=$rc $out"
+jq '.dispatch.sandbox = {net:"private", userns:"disabled", dev:"minimal"}' "$LIB/fam-cli/definition.json" > "$T/boxed.json" &&
+  mv "$T/boxed.json" "$LIB/fam-cli/definition.json" &&
+  python3 -I "$SRC/tests/handseal.py" "$LIB/fam-cli" || no "could not reseal fam-cli with its sandbox"
 out=$(prep "$T/repo-fm" rv6 review); rc=$?
 { [ "$rc" = 2 ] && grep -q "resolves to fam-cli through the family" <<<"$out" && grep -q 'qargi provider accept fam-cli --surface local --no-barrier --project fm' <<<"$out"; } \
   && ok "a verb on a string family name works on the runtime and prints the notice (here the barrier is refused for it)" || no "fm prepare: rc=$rc $out"

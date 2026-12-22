@@ -60,6 +60,11 @@
     }
   },
   "resources": {
+    "logins": {
+      "home_paths": [".claude", ".claude.json"],
+      "home_env": "CLAUDE_CONFIG_DIR",
+      "canary": {"id": "claude", "path": ".claude/.credentials.json"}
+    },
     "contract_addenda": ["local-run.md"],
     "checkout": [
       {"path": "CLAUDE.md", "type": "instructions", "surface": "local", "reads": "yes", "verified_on": null, "source": "the Claude Code documentation of memory files: the project instructions at the checkout root (and those of each directory above it) load when a session starts", "note": "a CLAUDE.md in a directory below the root loads when the session reads a file there; a line @PATH imports another file"},
@@ -227,7 +232,7 @@
           "value": {
             "PreToolUse": [
               {
-                "matcher": "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|mcp__.*",
+                "matcher": "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|mcp__.*",
                 "hooks": [
                   {"type": "command", "command": "{barrier.guard_command}", "timeout": 20, "onFailure": "block"}
                 ]
@@ -264,8 +269,9 @@
         "shell": ["Bash", "Monitor"],
         "write": ["Edit", "Write", "NotebookEdit"],
         "read": ["Read"],
-        "search": ["Grep"]
+        "search": ["Grep", "Glob"]
       },
+      "glob_pointers": {"Glob": ["/tool_input/pattern"]},
       "deny": {"exit": 2, "stream": "stderr"},
       "allow": {"exit": 0}
     }

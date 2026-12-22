@@ -28,7 +28,7 @@ HID=$T/hidden-by-the-sandbox
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
 NOHIDE='.dispatch.hidden_paths.prefixes = ["'"$HID"'"]'
-export PATH=$TOOL/stubs:$PATH          # a runtime's command is found by name on PATH
+export PATH=$TOOL/stubs:$PATH          # the stubs by name on PATH: scripts, which a run passes over; each project pins them (pin_stubs in mkproj)
 mkfake() { # NAME FILTER: a fake command runtime (the shipped codex definition under another name), its command a stub by name
   fake_command_runtime "$SRC" "$TOOL" "$1" ".dispatch.argv[0] = \"$1\" | $NOHIDE | ${2:-.}"
   mkdir -p "$HOME/.$1-members"; python3 tests/dummy_signin.py > "$HOME/.$1-members/auth.json"
@@ -54,6 +54,7 @@ mkproj() { # NAME RUNTIME-JSON REPO-NAME: stored answers
     '{schema:1,project:$n,repo:{url:("https://github.com/example/" + $n),path:$p,long_lived:["main"]},
       roles:{build:{base:"main",push:{mode:"none"},effort:"medium"},review:{base:"main",push:{mode:"none"},effort:"medium"}},
       models:{provider:$prov}, memory:{},budget_cents:500}' > "$T/c/projects/$1.json"
+  pin_stubs "$TOOL" "$T/c/projects/$1.json"   # a stub is a script, which a run passes over on PATH: the owner's pin starts it with a native bash
 }
 printf 'Write a file.\n' > "$T/task.txt"
 prep() { # NAME ARGS...: prepare in the repository of project NAME with a task block: PREP (standard error too), PREP_RC, RUN
@@ -128,11 +129,14 @@ jq -e --argjson b "$BASE" --arg k "$KEY" '.run_config.instruction_budget == {key
   && ok "dispatch.json: run_config.instruction_budget records the key and the bytes, run_config.baseline stays the definition's" || no "dispatch.json: $(jq -c .run_config "$RUN2/dispatch.json")"
 # the budget written is the one the drift check held equal with the prepared request: the owner changes the answer after that check and before the configuration
 # file is planned (a write between the two reads, made here by wrapping the check), and the plan still has the prepared 65536, never the new answer
-out=$(python3 -I - "$TOOL/lib" "$RUN2" "$T/c/projects/big.json" <<'PY' 2>&1
+out=$(python3 -I - "$TOOL/lib" "$RUN2" "$T/c/projects/big.json" "$SRC/tests" <<'PY' 2>&1
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import local_run as R
 import prepared_request as PR
+sys.path.insert(0, sys.argv[4])
+from attempt_fixture import as_run
+as_run(PR)                                           # the request is checked as local run checks it in its own process (this one is python3 -I -)
 run, answers = sys.argv[2], sys.argv[3]
 checked = PR.current
 def current(*args, **kw):

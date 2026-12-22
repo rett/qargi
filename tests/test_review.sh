@@ -20,6 +20,8 @@ unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GI
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
 git init -q -b main "$T/r"; cd "$T/r" || exit 1
 git config user.name t; git config user.email t@example.net
 mkdir -p internal docs man; echo a > internal/a.go; echo a > docs/a.md; echo a > man/a.1; git add -A; git commit -q -m base; BASE=$(git rev-parse HEAD)
@@ -415,7 +417,11 @@ out=$($DA review apply "$R14" 2>&1); rc=$?
 # (3c) the local lines exceed the file size limit. The snapshot stays as it was, the record stays built, and a retry finishes it.
 pad=$(printf 'x%.0s' {1..40}); bulk=$(for i in $(seq 1000); do printf 'create refs/bulk/%s-%04d %s\n' "$pad" "$i" "$dev"; done)
 git -C "$A" update-ref --stdin <<<"$bulk" || no "(setup) the bulk refs"
-R15=$(newrun snapspool); id15=${R15##*/}
+# Register both snapshot runs for the hook that checks their staging paths.
+setans '.models.provider.local = "claude-code"' || exit 1
+fake_process_bwrap "$T/bwrap" || exit 1
+R15=$(QARGI_BWRAP=$T/bwrap newrun snapspool) || exit 1
+id15=${R15##*/}
 PATH=$T/sortshim:$PATH SORT_FAIL=agent/snapspool $DA review apply "$R15" >/dev/null 2>&1   # stopped at the snapshot: the record says built
 cp "$R15/refs.before" "$T/snap15.before"
 { [ "$(grep '^local ' "$T/snap15.before" | wc -c)" -gt 70000 ] && [ "$(jq -r .status "$T/s/apply/$id15.json")" = built ]; } || no "(setup) $R15: no large snapshot, or no record at built"
@@ -456,7 +462,7 @@ stage15=$(cat "$T/stage15.path")
   && [ ! -e "$stage15" ] && [ "$(stat -c %a "$R15/refs.before")" = 600 ] \
   && ok "the retry stages the snapshot in the lock directory of the apply and publishes it in the run, leaving no temporary file" || no "snapshot staged at $stage15 for $R15/refs.before"
 out=$(jq -n --arg cwd "$R15/clone" --arg f "$stage15" '{cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}' | $DA __guard 2>&1); rc=$?
-[ $rc = 2 ] && grep -qF "finish-intent/ and apply/" <<<"$out" \
+[ $rc = 2 ] && [[ -n $stage15 && $out = "[member-box-path] "*" $stage15 (resolved: "* ]] \
   && ok "the member guard refuses a write to the snapshot staging name" || no "snapshot staging write: rc=$rc $out"
 git -C "$A" for-each-ref --format='delete %(refname)' refs/bulk | git -C "$A" update-ref --stdin || no "(teardown) the bulk refs"
 # (3d) an apply killed with SIGKILL while it stages the new snapshot (its whole process group, so no trap runs) leaves the staged file in its own lock directory in
@@ -475,14 +481,17 @@ snapkill() { # RUN SLUG: the apply of RUN killed at the snapshot; prints where i
   SNAP_KILL=$T/kill-$2 BASH_ENV=$T/snap-kill.sh setsid -w "$DA" review apply "$1" >/dev/null 2>&1
   cat "$T/kill-$2" 2>/dev/null
 }
-R16=$(newrun snapkill); id16=${R16##*/}
+R16=$(QARGI_BWRAP=$T/bwrap newrun snapkill) || exit 1
+id16=${R16##*/}
+cp "$AF0" "$AF" || exit 1
 stage16=$(snapkill "$R16" snapkill)
 { [ "${stage16%/*}" = "$T/s/apply/$id16.json.run" ] && [ -f "$stage16" ] && [ "$(stat -c %a "$stage16")" = 600 ] && [ "$(jq -r .status "$T/s/apply/$id16.json")" = built ] \
   && [ -z "$(find "$R16" "$T/s/apply" -maxdepth 1 -name 'refs.before.tmp.*')" ]; } \
   && ok "an apply killed while it stages the snapshot leaves the staged file in its lock directory in the lead's state, mode 600, and a record that says built" \
   || no "killed at the snapshot: staged at '$stage16'; record: $(jq -r .status "$T/s/apply/$id16.json" 2>&1); $(find "$T/s" "$R16" -name 'refs.before.tmp.*')"
 out=$(jq -n --arg cwd "$R16/clone" --arg f "${stage16:-$T/s/apply/$id16.json.run/refs.before.tmp.x}" '{cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}' | $DA __guard 2>&1); rc=$?
-[ $rc = 2 ] && grep -qF "finish-intent/ and apply/" <<<"$out" && ok "the member guard refuses a write to the staged file a killed apply left" || no "killed staging write: rc=$rc $out"
+[ $rc = 2 ] && [[ -n $stage16 && $out = "[member-box-path] "*" $stage16 (resolved: "* ]] \
+  && ok "the member guard refuses a write to the staged file a killed apply left" || no "killed staging write: rc=$rc $out"
 out=$($DA review apply "$R16" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && [ "$(jq -r .status "$T/s/apply/$id16.json")" = "done" ] && [ -n "$stage16" ] && [ ! -e "$stage16" ] \
   && [ -z "$(find "$T/s" "$R16" -name 'refs.before.tmp.*')" ] && grep -q "^local refs/heads/agent/snapkill " "$R16/refs.before"; } \
@@ -843,14 +852,25 @@ out=$($DA review apply --from-saved "$id19r" 2>&1); rc=$?
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
 PATH=$T/shim:$PATH PAUSE_AFTER="worktree add -q -b agent/conc" PAUSE_FLAG=$T/p-flag PAUSE_GO=$T/p-go $DA review apply "$R12" > "$T/conc1.out" 2>&1 &
 cpid=$!
-for _ in $(seq 100); do [ -e "$T/p-flag" ] && break; sleep 0.1; done
-wt12=$(git -C "$A" worktree list --porcelain | sed -n 's/^worktree \(.*apply-wt.*\)/\1/p')
-rp=$(jq -r .pid "$rec12" 2>/dev/null)
-[ -e "$T/p-flag" ] && [[ $rp =~ ^[0-9]+$ ]] && kill -0 "$rp" 2>/dev/null && [ -n "$(jq -r .ptoken "$rec12")" ] && [ -n "$wt12" ] \
-  && ok "(setup) the first apply is held inside: its record says started and carries its pid and start token, its worktree exists" || no "setup conc: flag=$([ -e "$T/p-flag" ] && echo yes || echo no) pid=$rp $(cat "$rec12" 2>&1)"
-out=$($DA review apply "$R12" 2>&1); rc=$?
-[ $rc = 3 ] && grep -q "lifecycle lock busy" <<<"$out" && [ -d "$wt12" ] && git -C "$A" rev-parse -q --verify agent/conc >/dev/null && [ "$(jq -r .status "$rec12")" = started ] && [ "$(jq -r .pid "$rec12")" = "$rp" ] \
-  && ok "a second apply of the run is refused while the first is alive, and removes neither its worktree, its branch nor its record" || no "second apply: rc=$rc $out"
+# A slow start can delay the shim. Stop waiting early if the first apply exits.
+if ! wait_until '[ -e "$T/p-flag" ] || ! kill -0 "$cpid" 2>/dev/null' 60; then
+  no "setup conc: timed out waiting for the first apply to pause"
+elif [ ! -e "$T/p-flag" ] || ! kill -0 "$cpid" 2>/dev/null; then
+  no "setup conc: the first apply exited before the second could start: $(cat "$T/conc1.out")"
+else
+  wt12=$(git -C "$A" worktree list --porcelain | sed -n 's/^worktree \(.*apply-wt.*\)/\1/p')
+  rp=$(jq -r .pid "$rec12" 2>/dev/null)
+  if [ "$rp" = "$cpid" ] && kill -0 "$rp" 2>/dev/null && [ -d "$wt12" ] &&
+      jq -e '.status == "started" and (.ptoken | length > 0)' "$rec12" >/dev/null; then
+    ok "(setup) the first apply is held inside: its record says started and carries its pid and start token, its worktree exists"
+    out=$($DA review apply "$R12" 2>&1); rc=$?
+    [ $rc = 3 ] && grep -q "lifecycle lock busy" <<<"$out" && [ -d "$wt12" ] && git -C "$A" rev-parse -q --verify agent/conc >/dev/null && [ "$(jq -r .status "$rec12")" = started ] && [ "$(jq -r .pid "$rec12")" = "$rp" ] \
+      && ok "a second apply of the run is refused while the first is alive, and removes neither its worktree, its branch nor its record" || no "second apply: rc=$rc $out"
+  else
+    no "setup conc: expected live holder $cpid and its worktree, got [$wt12] $(cat "$rec12" 2>&1)"
+  fi
+fi
+# Release even on setup failure, including a shim that reaches the pause after the timeout.
 : > "$T/p-go"; wait "$cpid"; rc1=$?
 [ $rc1 = 0 ] && [ "$(jq -r .status "$rec12")" = "done" ] && [ "$(git -C "$A" rev-list --count "$dev..agent/conc")" = 2 ] && [ -f "$R12/applied" ] && [ ! -d "$rec12.run" ] \
   && ok "the first apply then finishes: two commits on the branch, the record done, its lock removed" || no "first apply: rc=$rc1 $(cat "$T/conc1.out")"
