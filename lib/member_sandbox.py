@@ -652,14 +652,16 @@ def check_prepared_run(row):
 
 
 def _launch(box, command, stdout, stderr, timeout=None):
-    exp = _expect(box)
-    spec = dict(expect=exp, cwd=box.clone, env=box.env, argv=command, data=list(box.data.values()))
-
-    def start(w, m):
-        return [gate.find_python(), "-I", "-S", "-c", _BIND_DATA] + argv(box, w, m, range(len(box.data)), expect=exp)
-
     with ExitStack() as stack:
         box.hold_directories(stack)
+        # A registered directory can appear during the wait. Take the masks
+        # after it, as local_run.start_runtime does.
+        exp = _expect(box)
+        spec = dict(expect=exp, cwd=box.clone, env=box.env, argv=command, data=list(box.data.values()))
+
+        def start(w, m):
+            return [gate.find_python(), "-I", "-S", "-c", _BIND_DATA] + argv(box, w, m, range(len(box.data)), expect=exp)
+
         if box.per_call_row is not None:
             try:
                 check_prepared_run(box.per_call_row)

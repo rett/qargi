@@ -562,6 +562,35 @@ class Policy(Scratch):
             with self.assertRaisesRegex(M.Refused, "protected path"):
                 launch.result(timeout=5)
 
+    def test_direct_launch_masks_a_checkout_created_during_the_allocation_wait(self):
+        self.outside_hidden_roots()
+        late = self.root / "late"
+        put(self.conf / "projects/q.json", json.dumps({"repo": {"path": str(late)}}))
+        hold = M.View.hold_directories
+
+        def wait(box, stack):
+            late.mkdir()
+            hold(box, stack)
+
+        launched = []
+
+        def launch(start, spec, *args, **kwargs):
+            launched.append((start(3, 4), spec["expect"]))
+            return ['{"phase":"contained"}', '{"phase":"done","exit":0,"left":false}'], 0, "", None
+
+        for shape, modes, command in (("per_call", None, "true"), ("process", PROCESS, ["/bin/true"])):
+            with (self.subTest(shape=shape), mock.patch.object(M.View, "hold_directories", wait),
+                  mock.patch.object(M.gate, "find_bwrap", return_value="/usr/bin/bwrap"),
+                  mock.patch.object(M.gate, "launch", launch)):
+                self.assertEqual(M.run(self.row, command, shape, modes), 0)
+                args, expect = launched.pop()
+                mounts = [args[i + 1] for i, arg in enumerate(args) if arg == "--tmpfs"]
+                self.assertIn(str(late), mounts)
+                # The helper refuses a mount it was not told about, so it must expect the same masks.
+                self.assertIn(str(late), expect["tmpfs"])
+                self.assertIn(str(late), expect["writable"])
+            late.rmdir()
+
     def test_launch_rechecks_foreign_run_and_releases_coordination_before_child(self):
         self.answers(binds=[str(self.tools)])
         box = M.view(self.row, "process", PROCESS)
