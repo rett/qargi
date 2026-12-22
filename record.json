@@ -4,19 +4,14 @@
  "goal": "Runs prepared before a reboot or remount can be cleaned: record a directory identity that is stable across mounts, with a safe path for existing records",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-22T06:53:43Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-22T16:40:54Z",
- "finished_at": null,
+ "finished_at": "2026-12-22T16:42:12Z",
  "updated_by": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
  "record": 2,
- "rev": 8,
- "updated_at": "2026-12-22T16:40:54Z",
+ "rev": 9,
+ "updated_at": "2026-12-22T16:42:12Z",
  "feature": "run-identity-remount",
  "project": "qargi"
 }
