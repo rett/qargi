@@ -577,7 +577,7 @@ def profiles:
   | ($m.base // null) as $base
   | (if $p.model then {k: "m", v: $p.model} elif $p.tier then {k: "t", v: $p.tier} elif $lg.model then {k: "m", v: $lg.model}
      else {k: "t", v: ($m.tier // "balanced")} end) as $sel
-  | (if $sel.k == "m" then tier_of($sel.v) as $t | {tier: ($t // $m.tier // null), alias: (if $t then ($aliases[$t] // null) else null end), id: (if $t then ($tiers[$t] // null) else $sel.v end)}
+  | (if $sel.k == "m" then tier_of($sel.v) as $t | {tier: $t, alias: (if $t then ($aliases[$t] // null) else null end), id: (if $t then ($tiers[$t] // null) else $sel.v end)}
      else {tier: $sel.v, alias: ($aliases[$sel.v] // null), id: ($tiers[$sel.v] // null)} end) as $r
   | (if $base == null then (if $n == "lead" then null else "no base: give base worker or reviewer" end)
      elif $bases[$base] == null then "base \($base) is not a base (\($bases | keys | join(", ")))"
@@ -938,8 +938,16 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
 # the cloud resolver, in jq (with $PJQ and RESOLVE_HEAD): one role, one profile -> the profile's base, tier, model id and effort, or the
 # refusal. Which instance runs it is decided by resolve_cloud, from the registry.
 CLOUDJQ="$RESOLVE_HEAD"'
-  refusal // {code: 0, out: {role: $role, class: $rclass, profile: $pn, base: $p.base, tier: $p.tier, model: $p.model, model_id: $p.model_id,
-    effort: $p.effort, opt_in: $p.opt_in}}'
+  def resolved($tier; $id):
+    {code: 0, out: {role: $role, class: $rclass, profile: $pn, base: $p.base, tier: $tier, model: $p.model, model_id: $id,
+      effort: $p.effort, opt_in: $p.opt_in}};
+  refusal // (
+    if $p.tier != null or ($p.model_id | test($pat)) then resolved($p.tier; $p.model_id)
+    # A model meant for another runtime can only use the profile tier on this surface.
+    else (pprofiles[$pn].tier // $d[0].profiles[$pn].tier) as $t
+      | if $t == null then {code: 2, err: "the model of the \($pn) profile does not match the cloud provider and the profile has no tier"}
+        else resolved($t; $tiers[$t]) end
+    end)'
 
 cloud_inst() { # name -> the registry record when the name is a registered cloud instance, else nothing (inst_get dies on a miss: in a subshell)
   [ -f "$REG" ] || return 0
@@ -955,7 +963,7 @@ resolve_cloud() { # role profile-or-empty project -> prints INSTANCE MODEL EFFOR
   pd=$(pdesc "$prov" cloud) || exit 1
   res=$(jq -n --slurpfile d "$DEFAULTS" --argjson pf "$pf" --argjson tiers "$(jq -c .tiers <<<"$pd")" \
     --argjson aliases "$(jq -c '.aliases // {}' <<<"$pd")" --argjson rc "$(role_classes)" --argjson noeffort "$noeff" \
-    --arg role "$role" --arg rclass "$(role_class "$role")" --arg prof "$prof" "$PJQ$CLOUDJQ") || die "could not resolve the profile"
+    --arg pat "$(jq -r .model_pattern <<<"$pd")" --arg role "$role" --arg rclass "$(role_class "$role")" --arg prof "$prof" "$PJQ$CLOUDJQ") || die "could not resolve the profile"
   code=$(jq -r .code <<<"$res")
   if [ "$code" != 0 ]; then echo "qargi: $(jq -r .err <<<"$res")" >&2; exit "$code"; fi
   prof=$(jq -r .out.profile <<<"$res"); base=$(jq -r .out.base <<<"$res"); cls=$(jq -r .out.class <<<"$res")

@@ -92,6 +92,16 @@ e=$("$SHIP" agent for build --surface cloud --project gamma 2>&1); rc=$?
 [ "$(cl "$YES" build --project gamma)" = "gamma-worker claude-sonnet-5-6 high build" ] && ok "the same base is used once the capability is verified" || no "gamma yes"
 e=$("$YES" agent for build --profile pm --surface cloud --project alpha 2>&1); [ "$e" = "alpha-worker $O medium pm" ] && ok "verified: a profile with another model runs on the base (nothing to degrade to)" || no "pm yes: $e"
 
+# A shipped profile and a role can each pin an ID outside the current tiers.
+jq '.profiles.build.model = "claude-opus-5-5" | .roles.write = {model:"claude-sonnet-5-5",effort:"xhigh"}' \
+  "$T/c/projects/gamma.json" > "$T/g.json" && mv "$T/g.json" "$T/c/projects/gamma.json"
+[ "$(cl "$YES" build --project gamma)" = "gamma-worker $O high build" ] && ok "the build profile pins previous Opus over balanced" || no "profile pin"
+cj "$YES" write --project gamma | jq -e --arg m "$S" '.instance == "gamma-worker" and .model == $m and .effort == "xhigh" and .profile == "write"' >/dev/null \
+  && ok "the write role keeps previous Sonnet and its effort" || no "role pin"
+[ "$(cl "$YES" test --project gamma)" = "gamma-worker claude-sonnet-5-6 low test" ] && ok "the unpinned test role follows balanced" || no "unpinned test"
+e=$(cl "$SHIP" build --project gamma); rc=$?
+{ [ $rc = 2 ] && grep -q 'per_dispatch_model_override' <<<"$e"; } && ok "a pin still requires a verified override" || no "unverified pin: rc=$rc $e"
+
 # --- effort: asked, so its override must be verified too
 e=$("$YES" agent for build --surface cloud --project epsilon 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'epsilon-worker' <<<"$e" && grep -q 'per_dispatch_effort_override' <<<"$e" && ! grep -q 'per_dispatch_model_override' <<<"$e"; } && ok "effort override unverified: an effort is asked, so the base is refused (exit 2), naming only that capability" || no "epsilon: rc=$rc $e"
@@ -105,14 +115,15 @@ FC=$T/ext/fc; OV=$T/ext/ovext; mkdir -p "$FC" "$OV"
 cat > "$FC/adapter" <<'EOS'
 #!/bin/sh
 case $1 in
-  resolve) printf '{"model":"fake-cloud-m","effort_native":"h"}\n';;
+  resolve) jq -c '{model:(if .tier == "deep" then "fake-cloud-d" else "fake-cloud-m" end),effort_native:"h"}';;
   start-session) jq -c --arg p "$0" '. + {fake_adapter: $p}';;
   *) echo '{"error":"no such verb"}'; exit 3;;
 esac
 EOS
 chmod 755 "$FC/adapter"
 jq -n '{schema:2,kind:"provider",provider:"fakecloud",family:null,surface:"cloud",
-  models:{pattern:"^fake-.+$",tiers:{"*":{model:"fake-cloud-m",alias:null,verified_on:null,source:"test"}},effort:{low:"l",medium:"m",high:"h",xhigh:null,max:null}},
+  models:{pattern:"^fake-.+$",tiers:{"*":{model:"fake-cloud-m",alias:null,verified_on:null,source:"test"},
+    deep:{model:"fake-cloud-d",alias:"heavy",verified_on:null,source:"test"}},effort:{low:"l",medium:"m",high:"h",xhigh:null,max:null}},
   capabilities:{},agents:null,resources:{},barrier:{kind:"none"},dispatch:{mode:"adapter"},adapter:"adapter",adapter_verbs:["resolve","start-session"]}' > "$FC/definition.json"
 jq -n '{schema:2,kind:"extension",extension:"ovext",description:"per-dispatch overrides of fakecloud",extends:"fakecloud",provides:["per_dispatch_effort_override","per_dispatch_model_override"],
   adds:{capabilities:{per_dispatch_model_override:{value:"yes",note:"n"},per_dispatch_effort_override:{value:"yes",note:"n"}}}}' > "$OV/definition.json"
@@ -133,6 +144,16 @@ P.record_verification("ovext", {c: {"hash": h, "by": "attest", "at": "2026-11-02
 PY
 [ "$(cl "$SHIP" build --project zeta)" = "zeta-worker fake-cloud-m h build" ] && ok "verified extension: the base runs for the project that enabled it, on the model and effort the library adapter resolved" || no "extension verified: $(cl "$SHIP" build --project zeta)"
 "$SHIP" agent for build --surface cloud --project eta >/dev/null 2>&1; [ $? = 2 ] && ok "and a project that did not enable it is still refused" || no "eta after verification: $(cl "$SHIP" build --project eta)"
+# Only the adapter returns native effort "h". Its catalog ID has no alias.
+jq '.profiles = {build:{model:"fake-previous"}, write:{model:"fake-cloud-m"}, test:{model:"heavy"},
+    foreign:{base:"worker",model:"other-id"}}' "$T/c/projects/zeta.json" > "$T/z.json" && mv "$T/z.json" "$T/c/projects/zeta.json"
+[ "$(cl "$SHIP" build --project zeta)" = "zeta-worker fake-previous high build" ] && ok "a matching non-tier ID passes through directly" || no "fake pin"
+[ "$(cl "$SHIP" write --project zeta)" = "zeta-worker fake-cloud-m h write" ] && ok "a tier ID without an alias uses the adapter" || no "tier ID"
+[ "$(cl "$SHIP" test --project zeta)" = "zeta-worker fake-cloud-d h test" ] && ok "a catalog alias uses the adapter" || no "tier alias"
+e=$(cl "$SHIP" build --profile foreign --project zeta); rc=$?
+{ [ $rc = 2 ] && grep -q 'no tier' <<<"$e"; } && ok "a foreign ID without a tier is refused" || no "foreign: rc=$rc $e"
+jq 'del(.profiles.build) | .roles.build.model = "other-id"' "$T/c/projects/zeta.json" > "$T/z.json" && mv "$T/z.json" "$T/c/projects/zeta.json"
+[ "$(cl "$SHIP" build --project zeta)" = "zeta-worker fake-cloud-m h build" ] && ok "a foreign role model keeps the cloud tier fallback" || no "foreign role"
 leftover=''; for d in "$TMPDIR"/qargi-exec.*; do [ ! -e "$d" ] || leftover=$d; done
 [ -z "$leftover" ] && ok "the adapter ran as a private copy that was removed" || no "an exec copy was left: $leftover"
 

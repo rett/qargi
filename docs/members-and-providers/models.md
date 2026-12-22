@@ -26,7 +26,9 @@ The [Claude catalog](../../lib/providers/catalogs/claude.json) follows the [dire
 
 Claude Code defaults to a 1,000,000-token context window for both 5.6 IDs. If your session uses a smaller window, set `lead.context_window` to that limit. It takes precedence over the transcript table.
 
-Catalog updates leave stored IDs alone. The previous `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-fable-5-1` still match the family pattern but have no catalog alias. A member definition can keep the ID. In session, `agent for` prints `-` and warns that the member definition applies. A cloud profile with no tier passes the ID directly. A cloud profile that inherits a tier can resolve to that tier's current ID, so check `qargi agent for ROLE --surface cloud --project P --json` before dispatch.
+Catalog updates leave stored IDs alone. The previous `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-fable-5-1` still match the family pattern and have no catalog tier or alias. A member definition can keep the ID. In session, `agent for` prints `-` and warns that the member definition applies.
+
+For a cloud base, an explicit `profiles.<name>.model` or, when the project has no entry for that profile, `roles.<name>.model` can pin an ID outside the current tiers. If it matches the cloud runtime's pattern, qargi passes it directly. For example, `profiles.build.model` set to `claude-opus-5-5` keeps that ID even though `build` ships with the balanced tier. Catalog IDs and aliases still select their tier through the adapter. A model from another runtime that matches neither the catalog nor the pattern falls back to the profile's tier. Without a tier, qargi refuses it. Check the request with `qargi agent for ROLE --surface cloud --project P --json`. A pattern match alone does not establish availability.
 
 A catalog or runtime change can invalidate render input hashes. Review `qargi agent list` and any local edits before using `qargi agent refresh NAME --project P` for a stale member. Refresh keeps its recorded model. Review the resulting definition and the requested model before dispatch. Catalog entries describe requests and leave runtime identity unverified.
 
