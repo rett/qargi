@@ -747,6 +747,27 @@ class Policy(Scratch):
                 box.hold_directories(locks)
             alias.unlink()
 
+    def test_a_registered_checkout_that_is_a_file_stops_the_launch(self):
+        """The gate masks directories only, so the file would stay readable."""
+        self.outside_hidden_roots()
+        site = self.root / "site"
+        alias = self.root / "alias"
+        alias.symlink_to(site)
+        project = self.conf / "projects/q.json"
+        for shape, modes in (("per_call", None), ("process", PROCESS)):
+            for group, key, path in (("repo", "path", site), ("worktrees", "root", site), ("repo", "path", alias)):
+                with self.subTest(shape=shape, group=group, path=path):
+                    put(project, json.dumps({group: {key: str(path)}}))
+                    box = M.view(self.row, shape, modes)  # an absent checkout needs no mask
+                    put(site, "visible")
+                    with self.assertRaisesRegex(M.Refused, "registered checkout"):
+                        M.view(self.row, shape, modes)
+                    with contextlib.ExitStack() as locks, self.assertRaisesRegex(M.Refused, "masks changed"):
+                        box.hold_directories(locks)
+                    site.unlink()
+            put(project, json.dumps({"repo": {"path": str(put(self.home / "file", "hidden"))}}))
+            M.view(self.row, shape, modes)  # below a mask already
+
     def test_final_check_covers_added_binds_and_limits_private_exceptions(self):
         source = str(put(self.home / ".codex-members/marker", "fixture"))
         for shape, modes in (("per_call", None), ("process", PROCESS)):

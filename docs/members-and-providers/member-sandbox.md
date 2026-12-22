@@ -108,7 +108,7 @@ Each call gets fresh process and private network namespaces, minimal devices and
 
 ## Files and reports
 
-The outer sandbox mounts the host root read-only and masks both host homes, shared temporary areas, runtime sockets, registered checkouts and run parents, qargi configuration, state and [shipped login paths](providers.md#shipped-member-sandbox-policy). It exposes the registered run read-only with specific mounts inside it. Use the paths supplied, including TMP when it is outside RUN.
+The outer sandbox mounts the host root read-only and masks both host homes, shared temporary areas, runtime sockets, registered checkouts and run parents, qargi configuration, state and [shipped login paths](providers.md#shipped-member-sandbox-policy). It exposes the registered run read-only with specific mounts inside it. A registered checkout that exists but is not a directory cannot be masked. Unless another mask already covers it, sandbox setup fails for every project until `repo.path` or `worktrees.root` is corrected. Use the paths supplied, including TMP when it is outside RUN.
 
 | Path | Use |
 | --- | --- |

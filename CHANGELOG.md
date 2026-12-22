@@ -298,6 +298,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Per-call sandbox launches compute their masks after the allocation wait, as command launches do, so a registered checkout directory created during the wait is masked and no longer makes the sandbox helper refuse the call.
 - A command launch no longer falls back to the owner's sandbox exception when qargi's own sandbox helper does not match its policy code. Only a missing sandbox mode or a host that cannot run it selects the exception.
 - The member sandbox reserves another run's TMP under its registered name as well as at its resolved location, so a link inside a member's own TMP cannot stand in for it.
+- Member sandbox setup fails when a registered checkout is a file it cannot mask. It used to start with the file readable.
 
 ## [0.3.23] - 2026-12-10
 
