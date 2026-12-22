@@ -117,7 +117,8 @@
 3 bash tests/test_project_profile.sh
 5 bash tests/test_new.sh
 11 python3 tests/test_canon.py
-29 bash tests/test_release_ci.sh
+15 bash tests/test_release_ci.sh pr
+14 bash tests/test_release_ci.sh finish
 14 bash tests/test_release_ci_owner.sh
 92 bash tests/test_release_push_dest.sh
 1 bash tests/test_changelog_section.sh

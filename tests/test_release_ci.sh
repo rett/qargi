@@ -2,14 +2,20 @@
 # `qargi release` and the pull request's CI: fix makes a worktree on the release branch and --push re-pushes it, push says "updated PR #N" when
 # the pull request is open, status shows the checks and the checklist after the release, finish lists the checks and refuses on failing or
 # pending ones unless --ignore-checks gives the person's words. GitHub is a stub ($QARGI_GH), never reached.
-# Run: tests/test_release_ci.sh
-set -u
+# Run: tests/test_release_ci.sh [pr|finish|all]
+set -eu
+PARTS="pr finish"
+PART=${1-all}
+[[ $# -le 1 && $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_release_ci.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+# Both parts check the release and its fix worktree. Report each success once.
+setup_ok() { if part pr; then ok "$1"; fi; }
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s TMPDIR=$T/tmp GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/tmp"
 REL="$DA release"; tok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
@@ -21,7 +27,11 @@ pr_refusal() {
       'length == 1 and (.[0] | .code == $code and .exit == 1 and .verb == $verb and .detail == $detail)' >/dev/null
 }
 # rstart ARGS: release start through its plan (a token) and the approval; a refusal of the plan is printed and fails
-rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
+rstart() {
+  local p t
+  p=$($REL start "$@" 2>&1) && t=$(tok <<<"$p") && [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }
+  $REL start "$@" --plan "$t" --approved go
+}
 # The stub reads the pushed commit from the bare origin. A test may change
 # one field, replace a PR or retarget it while the CLI reads the checks.
 export PR_FIXTURE=$T PR_API=$PWD/tests/fixtures/release/gh
@@ -77,20 +87,28 @@ green='[{"name":"build","bucket":"pass","link":"https://github.com/acme/relci/ac
 setchecks() { printf '%s\n' "$2" > "$T/checks.out"; echo "$1" > "$T/checks.rc"; }
 R=$T/relci; git init -q -b master "$R"
 echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a change\n' > "$R/CHANGELOG.md"
-git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop
-git clone -q --bare "$R" "$T/origin.git" && git -C "$R" remote add origin "$T/origin.git" && git -C "$R" fetch -q origin
+git -C "$R" add -A
+git -C "$R" commit -q -m one
+git -C "$R" branch develop
+git clone -q --bare "$R" "$T/origin.git"
+git -C "$R" remote add origin "$T/origin.git"
+git -C "$R" fetch -q origin
 git -C "$R" checkout -q -b parked
 jq -n --arg p "$R" '{schema:1, project:"relci", methodology:"gitflow", repo:{url:"https://github.com/acme/relci.git", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/relci.json"
 export QARGI_PROJECT=relci
 setans() { jq "$1" "$T/c/projects/relci.json" > "$T/ans.tmp" && mv "$T/ans.tmp" "$T/c/projects/relci.json"; }
 
-$REL verify 0.2.0 >/dev/null 2>&1 && rstart 0.2.0 --date 2026-01-02 >/dev/null 2>&1 && ok "a release starts" || no "start 0.2.0"
+# From here the assertions inspect nonzero exits and accumulate failures.
+set +e
+$REL verify 0.2.0 >/dev/null 2>&1 && rstart 0.2.0 --date 2026-01-02 >/dev/null 2>&1 && setup_ok "a release starts" || { no "start 0.2.0"; exit 1; }
 
 # --- fix: a worktree under the state directory, a clear next step, the same worktree on a second run
 out=$($REL fix 0.2.0 2>&1); rc=$?
 WTP=$T/s/worktrees/relci/release/0.2.0
 [ $rc = 0 ] && grep -qx "worktree: $WTP" <<<"$out" && [ "$(git -C "$WTP" rev-parse --abbrev-ref HEAD)" = release/0.2.0 ] && grep -q "release fix 0.2.0 --push" <<<"$out" \
-  && ok "release fix makes a worktree on release/0.2.0, prints its path and the next step" || no "fix: rc=$rc $out"
+  && setup_ok "release fix makes a worktree on release/0.2.0, prints its path and the next step" || { no "fix: rc=$rc $out"; exit 1; }
+
+if part pr; then
 out=$($REL fix 0.2.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -qx "worktree: $WTP" <<<"$out" && grep -q "checked out in $WTP already" <<<"$out" && ok "a second fix names the same worktree" || no "fix again: rc=$rc $out"
 out=$($REL fix 9.9.9 2>&1); rc=$?
@@ -128,7 +146,10 @@ done
 t=$($REL push 0.2.0 | tok); out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "pushed release/0.2.0 and opened: https://github.com/acme/relci/pull/1" <<<"$out" && ok "the first push opens the pull request" || no "first push: rc=$rc $out"
 echo 7 > "$T/pr.num"
-echo fix > "$WTP/fixed.txt"; git -C "$WTP" add fixed.txt; git -C "$WTP" commit -q -m "A fix"
+fi
+
+echo fix > "$WTP/fixed.txt" && git -C "$WTP" add fixed.txt && git -C "$WTP" commit -q -m "A fix" || exit 1
+if part pr; then
 echo dirty >> "$WTP/fixed.txt"
 out=$($REL fix 0.2.0 --push 2>&1); rc=$?
 t=$(tok <<<"$out")
@@ -137,9 +158,13 @@ t=$(tok <<<"$out")
 out=$($REL fix 0.2.0 --push --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "updated PR #7" <<<"$out" && ! grep -q "pr create failed" <<<"$out" && ! grep -q "pr create" "$T/gh.log" \
   && [ "$(git -C "$T/origin.git" rev-parse release/0.2.0)" = "$(git -C "$R" rev-parse release/0.2.0)" ] && ok "re-pushing says updated PR #7, opens nothing and moves origin's branch" || no "update: rc=$rc $out $(cat "$T/gh.log")"
-git -C "$WTP" checkout -q -- fixed.txt
+git -C "$WTP" checkout -q -- fixed.txt || exit 1
+fi
+
+git -C "$WTP" commit -q --allow-empty -m "Another fix" || exit 1
+if part pr; then
 # Neither the first match nor an "already exists" diagnostic establishes identity.
-echo 8 > "$T/pr.num"; git -C "$WTP" commit -q --allow-empty -m "Another fix"
+echo 8 > "$T/pr.num"
 old=$(git -C "$T/origin.git" rev-parse release/0.2.0)
 t=$($REL fix 0.2.0 --push | tok)
 echo base > "$T/mode"
@@ -221,6 +246,15 @@ for status in 124 255; do
       ok "failed checks command ($status) cannot establish $bucket" || no "checks $status $bucket: rc=$rc $out"
   done
 done
+else
+  # Standalone finish needs only one push of the fixed head to the bare
+  # origin. Give the stub PR the same number the audit assertion expects.
+  out=$($REL push 0.2.0 2>&1) && t=$(tok <<<"$out") && [ -n "$t" ] &&
+    out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1) || { no "push for finish: $out"; exit 1; }
+  echo 8 > "$T/pr.num" || exit 1
+fi
+
+if part finish; then
 for bad in cancel skipping malformed exit pending link absent; do
   case $bad in
     cancel|skipping) setchecks 0 "[{\"name\":\"build\",\"bucket\":\"$bad\"}]";;
@@ -434,5 +468,6 @@ out=$($REL finish 0.2.2 --plan "$t" --approved go 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "pull request identity changed since preparation" <<<"$out" && grep -q 'plan-stale' <<<"$out" \
   && [ -f "$rec" ] && ! git -C "$T/origin.git" rev-parse -q --verify refs/tags/0.2.2 >/dev/null \
   && ok "signed resume refuses a replacement PR even with recorded override words" || no "resume: rc=$rc $out"
+fi
 rm -rf "$T"
 exit $fail
