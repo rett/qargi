@@ -989,10 +989,16 @@ class Schema2(unittest.TestCase):
         bad({"transcripts": {"user_dir": "~/t", "window": 5}}, "resources.transcripts.window: 5 is not a number of tokens")
         bad({"transcripts": {"user_dir": "~/t", "windows": [{"model": "m", "tokens": 5}]}}, "resources.transcripts.windows[0].tokens: 5 is not a number of tokens")
         bad({"transcripts": {"user_dir": "~/t", "windows": [{"model": "m" * 81, "tokens": 5000}]}}, "resources.transcripts.windows[0].model:")
-        bad({"transcripts": {"user_dir": "~/t", "windows": [{"model": "m", "tokens": 5000}] * 33}}, "33 entries are more than the 32")
         bad({"transcripts": {"user_dir": "~/t", "usage": {"select": {"type": "assistant"}}}}, "resources.transcripts.usage.select: 'type' is not a JSON pointer")
         bad({"transcripts": {"user_dir": "~/t", "usage": {"tokens": "usage"}}}, "resources.transcripts.usage.tokens: 'usage' is not a JSON pointer")
         bad({"mcp": {"file": "../x.json"}}, "resources.mcp.file: '../x.json' is not a path inside the checkout")
+
+    def test_transcript_windows_accept_64_entries_and_reject_65(self):
+        windows = [{"model": f"model-{i}", "tokens": 5000} for i in range(64)]
+        d = runtime(resources={"transcripts": {"user_dir": "~/t", "windows": windows}})
+        self.assertEqual(fails(d, "mylocal"), [])
+        windows.append({"model": "model-64", "tokens": 5000})
+        self.one(d, "resources.transcripts.windows: 65 entries are more than the 64")
 
     def test_the_checkout_places_are_paths_inside_the_checkout_of_the_definitions_surface(self):
         def place(path="CLAUDE.md", **over):
