@@ -1339,6 +1339,66 @@ class Cleanup(Integration):
                                   'left as it is.*run the command again' % self.run)
             self.assertEqual(kept, (self.bytes_tree(self.run), path.read_bytes()))
 
+    def test_clean_accepts_a_run_whose_device_number_changed_at_a_reboot(self):
+        """No test can mount btrfs again: the lifecycle commands run as they are, but with the two readers of the host that a reboot on btrfs would
+        answer otherwise (subvolume and boot_time of lib/attempts.py) replaced, and the record holds other device numbers than the disk."""
+        shim = self.root / 'shim.py'
+        shim.write_text("""import os, sys, time
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+import attempts as A
+A.subvolume = lambda fd: ('5' * 32, 1)
+A.boot_time = lambda: int(time.time()) + 100
+sys.argv = sys.argv[1:]
+sys.exit(A.main())
+""")
+        python = self.bin / 'python3'
+        python.write_text("""#!/usr/bin/env bash
+if [ "${1:-}" = -I ] && [ "${2##*/}" = attempts.py ]; then
+  touch %(used)s
+  exec %(python)s -I %(shim)s "${@:2}"
+fi
+exec %(python)s "$@"
+""" % dict(python=shlex.quote(shutil.which('python3')), shim=shlex.quote(str(shim)), used=shlex.quote(str(self.root / 'shim-used'))))
+        python.chmod(0o755)
+        for legacy in (False, True):                                  # legacy: a record from before fs, accepted on all of the evidence
+            with self.subTest(legacy=legacy):
+                self.prepare()
+                self.assertTrue((self.root / 'shim-used').exists())
+                path = Path(self.store.path) / 'work.json'
+                work = json.loads(path.read_text())
+                tmp = Path(work['tmp']['path'])
+                for item in work.values():
+                    self.assertEqual(item['fs'][1], '5' * 32)
+                    if legacy:
+                        del item['fs']
+                    for field in ('inode', 'parent'):
+                        item[field][0] += 1000
+                path.write_text(json.dumps(work))
+                self.assertTrue(self.run.is_dir() and tmp.is_dir())
+                out = self.cmd('local', 'clean', self.run, '--discard')
+                self.assertNotIn('ownership mismatch', out)
+                self.assertNotIn('was not found after this host started again', out)
+                self.assertFalse(self.run.exists() or tmp.exists() or Path(self.store.path).exists())
+                self.assertTrue(self.registry_row()['cleaned'])
+
+    def test_a_run_prepared_through_a_jq_that_keeps_numbers_as_doubles_is_cleaned(self):
+        """jq before 1.7 rounds an integer above 2^53; the jq here does so to all that prepare builds with it (jq -nc), the request of init too."""
+        wrapper = self.bin / 'jq'
+        wrapper.write_text("""#!/usr/bin/env bash
+set -o pipefail
+[ "${1:-}" = -nc ] || exec %(jq)s "$@"
+touch %(used)s
+%(jq)s "$@" | %(jq)s -c 'walk(if type == "number" then . + 0 else . end)'
+""" % dict(jq=shlex.quote(shutil.which('jq')), used=shlex.quote(str(self.root / 'jq-used'))))
+        wrapper.chmod(0o755)
+        self.prepare()
+        wrapper.unlink()
+        self.assertTrue((self.root / 'jq-used').exists())
+        tmp = Path(json.loads((Path(self.store.path) / 'work.json').read_text())['tmp']['path'])
+        self.assertTrue(tmp.is_dir())
+        self.cmd('local', 'clean', self.run, '--discard')
+        self.assertFalse(self.run.exists() or tmp.exists())
+
     def test_internal_tmp_cleanup_never_traverses_replacement_run(self):
         self.env['QARGI_RUN_TMP'] = str(self.root / 'unavailable')
         for point in ('rename', 'staged', 'delete', 'removed'):
