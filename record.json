@@ -3,20 +3,15 @@
  "started": "2026-12-22T04:11:40Z",
  "goal": "Refresh provider catalogs for current Claude and Codex models, retain explicit pins and check dispatch compatibility",
  "plan": "",
- "note": "",
- "status": "active",
- "lead": {
-  "id": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-22T04:11:40Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "note": "handoff note: /home/rett/.cache/qargi-runs/qargi-claude-handoff-20261222/qargi-handoff.md",
+ "status": "released",
+ "lead": null,
  "renewed_at": "2026-12-22T05:49:15Z",
  "finished_at": null,
  "updated_by": "codex-01a1cc7c-f897-7241-b4cb-5cb6a41fc832",
  "record": 2,
- "rev": 3,
- "updated_at": "2026-12-22T05:49:15Z",
+ "rev": 4,
+ "updated_at": "2026-12-22T06:06:58Z",
  "feature": "model-catalog-freshness",
  "project": "qargi"
 }
