@@ -166,6 +166,17 @@ e=$(cl "$SHIP" build --profile partial --project zeta); rc=$?
 e=$(cl "$SHIP" review --profile partial --project zeta); rc=$?
 { [ $rc = 2 ] && grep -q 'role is read-only' <<<"$e"; } && ok "class refusal precedes the model check" || no "partial class: rc=$rc $e"
 [ "$(cl "$SHIP" build --profile pinned --project zeta)" = "zeta-worker sonnet-5-5 low pinned" ] && ok "a full match with inline flags and escapes keeps the ID and effort" || no "full match"
+# A cloud definition with no pattern or an invalid one (the schema refuses both; the copy of the tool holds them anyway) cannot check a pinned ID:
+# the verb says so and names the runtime, with no traceback
+NPE='{low:"l",medium:"m",high:"h",xhigh:null,max:null}'
+fake_runtime "$TOOL" "$TOOL" nopat cloud ".models = {tiers:{\"*\":{model:\"np-m\",alias:null,verified_on:null,source:\"test\"}},effort:$NPE}"
+fake_runtime "$TOOL" "$TOOL" badpat cloud ".models = {pattern:\"(\",tiers:{\"*\":{model:\"np-m\",alias:null,verified_on:null,source:\"test\"}},effort:$NPE}"
+for rt in nopat badpat; do
+  jq -n --arg p "${rt}p" --arg rt "$rt" '{schema:1,project:$p,repo:{url:"https://github.com/example/\($p)",long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{cloud:$rt}},profiles:{build:{model:"m-0"}},memory:{},budget_cents:500}' > "$T/c/projects/${rt}p.json"
+  e=$(cl "$YES" build --project "${rt}p"); rc=$?
+  { [ $rc != 0 ] && ! grep -q 'Traceback' <<<"$e" && grep -q "could not check the model m-0: the definition of $rt has no usable model pattern (qargi provider check $rt)" <<<"$e"; } \
+    && ok "a pinned ID on a cloud runtime whose pattern is missing or invalid ($rt): the clear message names the runtime, no traceback" || no "$rt: rc=$rc $e"
+done
 leftover=''; for d in "$TMPDIR"/qargi-exec.*; do [ ! -e "$d" ] || leftover=$d; done
 [ -z "$leftover" ] && ok "the adapter ran as a private copy that was removed" || no "an exec copy was left: $leftover"
 

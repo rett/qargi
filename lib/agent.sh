@@ -964,7 +964,8 @@ resolve_cloud() { # role profile-or-empty project -> prints INSTANCE MODEL EFFOR
   if [ -z "$tier" ]; then
     # Use the same regex engine and whole-ID match as project.sh, on the cloud provider alone.
     matches=$(python3 -I -c 'import json, re, sys
-print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) else "no")' "$model" <<<"$pd") || die "could not check the cloud model"
+print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) else "no")' "$model" <<<"$pd" 2>/dev/null) \
+      || die "could not check the model $model: the definition of $prov has no usable model pattern (qargi provider check $prov)"
     if [ "$matches" = no ]; then
       tier=$(jq -r '.out.fallback_tier // empty' <<<"$res")
       [ -n "$tier" ] || usage_die "the model of the $prof profile does not match the cloud provider and the profile has no tier"
