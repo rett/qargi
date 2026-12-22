@@ -2207,7 +2207,9 @@ if sys.argv[3] == 'member':
             A.boot_time = lambda: 0
             self.store.clean_check(discard=True)
             self.edit(self.work, lambda d: d["run"].pop("fs"))
-            self.refused_clean("host has not started again")
+            self.refused_clean("its device number changed, and the time this host started cannot be read")
+            A.boot_time = lambda: int(time.time()) - 100
+            self.refused_clean("its device number changed, and by its time the record is not older than the start of this host")
 
     def test_clean_accepts_an_applied_run_from_before_the_identity_was_recorded(self):
         """review apply adds the line of its branch to RUN/refs.before; every other line is still the private snapshot's."""
@@ -2264,7 +2266,7 @@ if sys.argv[3] == 'member':
             "another parent": (work("run", "parent", 1, 1), "another directory"),
             "created after the record (a reused inode number)": (
                 lambda: self.edit(state, lambda d: d["prepared"].update(at="2026-01-01T00:00:00Z")), "not created before the record"),
-            "a record made since the boot": (lambda: setattr(A, "boot_time", lambda: int(self.run.stat().st_ctime) - 5), "host has not started again"),
+            "a record made since the boot": (lambda: setattr(A, "boot_time", lambda: int(self.run.stat().st_ctime) - 5), "not older than the start of this host"),
             "a snapshot, another device number": (lambda: setattr(A, "subvolume", lambda fd: ("6" * 32, time.time_ns())), "a snapshot or a restored copy"),
             "a snapshot, by chance the same number": (
                 lambda: (self.reboot(self.work, legacy=True, shift=-1000), setattr(A, "subvolume", lambda fd: ("6" * 32, time.time_ns()))),
@@ -2351,10 +2353,48 @@ if sys.argv[3] == 'member':
         with self.locked():
             record = self.stopped_clean("source")
             self.reboot(record, legacy=True)
-            (Path(self.store.path + ".clean") / "state.json").unlink()
-            with self.assertRaisesRegex(A.Refuse, "ownership mismatch"):
-                self.store.clean_pending()
-            self.assertTrue((self.run / "clone" / "work").exists())
+            state = Path(self.store.path + ".clean") / "state.json"
+            good = json.loads(state.read_text())
+            for label, change, expect in (
+                    ("another run", lambda d: d.update(run=str(self.root / "qargi.Zzz999")), "state.json of the run's private state proves nothing: it is of another run"),
+                    ("another use of the run id", lambda d: d["prepared"].update(identity="0" * 32), "proves nothing: it is of another run"),
+                    ("no epoch", lambda d: d["prepared"].pop("epoch"), "proves nothing: it does not say when the run was prepared"),
+                    ("missing", None, "state.json of the run's private state is missing")):
+                with self.subTest(state=label):
+                    if change is None:
+                        state.unlink()
+                    else:
+                        doc = copy.deepcopy(good)
+                        change(doc)
+                        state.write_text(json.dumps(doc))
+                    kept = record.read_bytes()
+                    with self.assertRaisesRegex(A.Refuse, "ownership mismatch: %s is not shown.*%s" % (self.run, expect)):
+                        self.store.clean_pending()
+                    self.assertEqual(record.read_bytes(), kept)
+                    self.assertTrue((self.run / "clone" / "work").exists())
+
+    def test_a_directory_a_cleanup_does_not_find_after_a_reboot_is_named_once(self):
+        """Nothing is deleted for a RUN that was renamed by hand, and clean says so; in the same boot it finishes without a word, as ever."""
+        for point in ("before", "source"):
+            for rebooted in (True, False):
+                with self.subTest(point=point, rebooted=rebooted), self.locked():
+                    record = self.stopped_clean("source") if point == "source" else self.remounted_run(legacy=False)
+                    if record and rebooted:
+                        self.reboot(record, legacy=False)
+                    if not rebooted:
+                        A.boot_time = lambda: 0
+                    self.run.rename(self.root / "away")
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr):
+                        if record:
+                            self.store.clean_outputs()                  # a read names nothing
+                            self.assertEqual(stderr.getvalue(), "")
+                        else:
+                            self.store.clean_begin(discard=True)
+                        self.finish()
+                    said = "note: %s was not found after this host started again" % self.run
+                    self.assertEqual((stderr.getvalue().count("\n"), said in stderr.getvalue()), (1, True) if rebooted else (0, False))
+                    self.assertTrue((self.root / "away" / "clone" / "work").exists())
 
     def test_tmp_on_a_tmpfs_is_gone_after_the_reboot_and_run_is_not(self):
         shm = self.root / "shm"
@@ -2368,9 +2408,12 @@ if sys.argv[3] == 'member':
                     if record:
                         self.reboot(record, legacy=legacy)
                     shutil.rmtree(self.registered["tmpdir"])
-                    if not record:
-                        self.store.clean_begin(discard=True)
-                    self.finish()
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr):
+                        if not record:
+                            self.store.clean_begin(discard=True)
+                        self.finish()
+                    self.assertRegex(stderr.getvalue(), r"\A.*note: %s was not found after this host started again.*\n\Z" % self.registered["tmpdir"])
                     shm.rmdir()
 
     def test_save_staging_outlives_a_reboot_only_as_the_recorded_directory(self):

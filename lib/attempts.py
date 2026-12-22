@@ -499,6 +499,7 @@ class Store:
         self.lock_path = self.area + "/.locks/" + self.id + ".lock"
         self.clean_name = self.id + ".clean.json"
         self.receipts = self.area + "/.receipts"
+        self._unfound = []   # RUN and TMP that this cleanup counts as removed only because a reboot later they are not found (_clean_commit says so)
 
     def open_lock(self):
         """Create only private directories and a permanent, nontruncated lock."""
@@ -1216,13 +1217,13 @@ class Store:
         finally:
             os.close(fd)
 
-    def _remounted(self, item, tomb, recorded, born_by, devices, proof):
+    def _remounted(self, item, tomb, recorded, born_by, devices, proof, lost=None):
         """Bring the identity ITEM (path, inode, perhaps parent, fs, phase) to the device numbers of this mount, in memory, when the directory at its
         path (or at TOMB, where cleanup put it) is shown to be the recorded one though its file system was mounted again. Without a remount nothing
         changes and the strict comparisons that follow decide as ever; they decide after a remount too, now with the numbers of this mount. Anything
         less than all of the evidence is a refusal that says what differs. RECORDED (seconds) is when the record was made, BORN_BY (ns) the
         latest creation time it allows, DEVICES the old and new numbers of the record so far, PROOF(fd, in_place) says what in the
-        directory disagrees with the lead's private state (only asked for a record without fs)."""
+        directory disagrees with the lead's private state (only asked for a record without fs), LOST why that state proves nothing at all."""
         parent, name = os.path.split(item['path'])
         try:
             pfd = directory(parent, private_leaf=False)
@@ -1230,12 +1231,14 @@ class Store:
             return
         fd = None
         try:
-            before = recorded < boot_time()
+            boot = boot_time()
+            before = recorded < boot
             pst = os.fstat(pfd)
             staged = tomb is not None and self._work_entry(pfd, tomb) is not None
             if not staged and (item.get('phase', 'source') != 'source' or self._work_entry(pfd, name) is None):
                 if before and 'phase' in item and pst.st_ino == item['parent'][1]:
                     item['phase'] = 'removed'            # a cleanup the reboot cut off, and neither name is there (TMP on a tmpfs): nothing is left to delete
+                    self._unfound.append(item['path'])
                 return
             with contextlib.suppress(OSError):           # a link or a file: never the recorded directory
                 fd = os.open(tomb if staged else name, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW, dir_fd=pfd)
@@ -1255,7 +1258,10 @@ class Store:
             elif not same and live[1] is None:
                 why = 'its device number changed, and this file system has no identity that is stable across mounts'
             elif not was and not same and not before:
-                why = 'its device number changed though the host has not started again since the record was made'
+                why = 'its device number changed, and ' + ('by its time the record is not older than the start of this host' if boot
+                                                           else 'the time this host started cannot be read')
+            elif not was and lost:
+                why = lost
             elif live[2] is None or (not was and late):
                 why = 'it was not created before the record was made, or its creation time is not known'
             elif st.st_dev != pst.st_dev or any(devices.setdefault(old[0], st.st_dev) != st.st_dev for old in olds) \
@@ -1277,10 +1283,14 @@ class Store:
                 os.close(fd)
             os.close(pfd)
 
+    @staticmethod
+    def _prepared_at(prepared):
+        return calendar.timegm(time.strptime(prepared['at'], '%Y-%m-%dT%H:%M:%SZ'))
+
     def work_remounted(self, work, prepared, recorded=None, devices=None):
         """_remounted for RUN and TMP of work.json or of a cleanup record (which passes when it was made). PREPARED is the prepared part of the
-        run's private state."""
-        made = calendar.timegm(time.strptime(prepared['at'], '%Y-%m-%dT%H:%M:%SZ'))
+        run's private state, or what _row_remounted puts in its place when there is none: then lost says why."""
+        made = self._prepared_at(prepared)
         recorded, devices = made if recorded is None else recorded, {} if devices is None else devices
 
         def run_proof(fd, in_place):
@@ -1316,7 +1326,7 @@ class Store:
             item = work[key]
             if item is not None and item.get('phase') != 'removed':
                 self._remounted(item, os.path.basename(self._work_tomb(item, prepared['identity'])), recorded,
-                                (made + 1) * 10**9, devices, proof)
+                                (made + 1) * 10**9, devices, proof, prepared.get('lost'))
 
     def _stage_remounted(self, fd, stage):
         """_remounted for the staging of a save, whose record is in the state directory fd and names the prepared identity."""
@@ -1328,17 +1338,21 @@ class Store:
 
     def _row_remounted(self, row, recorded):
         """_remounted for every directory a cleanup record names: RUN and TMP, the lifecycle state and the saved copy."""
-        prepared, devices = dict(identity=row['identity'], at='1970-01-01T00:00:00Z'), {}   # without the state, no record from before a reboot passes
-        with contextlib.suppress(OSError, Refuse):
+        devices = {}
+        try:
             fd = directory(self.path if os.path.lexists(self.path) else self.path + '.clean')
             try:
                 state = decode(read_at(fd, 'state.json', MAX_RECORD, 0o600))
                 need(type(state) is dict and state.get('run') == self.run and type(state.get('prepared')) is dict
-                     and state['prepared'].get('identity') == row['identity'], 'the state is of another run')
+                     and state['prepared'].get('identity') == row['identity'], 'it is of another run')
+                need('epoch' in state['prepared'], 'it does not say when the run was prepared')
                 stamp(state['prepared'].get('at'))
                 prepared = state['prepared']
             finally:
                 os.close(fd)
+        except (OSError, Refuse) as e:                   # without the state, no record from before fs passes after a reboot
+            prepared = dict(identity=row['identity'], at='1970-01-01T00:00:00Z', lost="the state.json of the run's private state " + (
+                'is missing' if isinstance(e, FileNotFoundError) else 'proves nothing: ' + str(e)[:200]))
         self.work_remounted(row['work'], prepared, recorded, devices)
 
         def saved_proof(fd, in_place):
@@ -1349,7 +1363,7 @@ class Store:
                 pass
             return 'its attempt marker is not of this run'
 
-        proofs = dict(saved=saved_proof, state=lambda *_: None if 'epoch' in prepared else 'its state.json is not there or not of this run')
+        proofs = dict(saved=saved_proof, state=lambda *_: prepared.get('lost'))
         for (parent, src, dst, expected), key in zip(self._clean_paths(row), ('saved', 'state')):
             if expected is not None:
                 item = dict(path=parent + '/' + src, inode=expected, fs=(row.get('fs') or {}).get(key))
@@ -1360,6 +1374,7 @@ class Store:
     def clean_pending(self):
         self.require_lock()
         self.authority()
+        self._unfound = []
         fd = directory(self.area)
         try:
             try:
@@ -1397,6 +1412,11 @@ class Store:
             atomic(fd, self.clean_name, encode(row))
         finally:
             os.close(fd)
+        unfound, self._unfound = self._unfound, []
+        for path in unfound:
+            with contextlib.suppress(OSError):           # the phase is committed, even if stderr is broken
+                print('qargi: lifecycle: note: %s was not found after this host started again (a tmpfs is empty then): the cleanup counts it as '
+                      'removed and deletes nothing for it; if it was moved or renamed, it is still there' % path, file=sys.stderr)
 
     def clean_check(self, discard=False):
         """Read-only authorization before shell inspection can write into RUN."""
@@ -1433,6 +1453,8 @@ class Store:
                 tomb = self._work_tomb(item, record['prepared']['identity'])
                 need(not os.path.lexists(tomb), 'unowned work cleanup tombstone')
                 item['phase'] = 'source' if os.path.lexists(item['path']) else 'removed'
+                if item['phase'] == 'removed' and self._prepared_at(record['prepared']) < boot_time():
+                    self._unfound.append(item['path'])
                 if item['phase'] == 'source' and not item.get('fs'):
                     item['fs'] = self._dir_fs(item['path'])
         return record, work
