@@ -425,6 +425,269 @@ def contract(err):
 
 
 class TheShellHelpers(unittest.TestCase):
+    def release_helper(self, script, **env):
+        """Load only the PR helpers, without running a release command."""
+        with open(os.path.join(LIB, "release.sh")) as f:
+            source = f.read()
+        helpers = source[source.index("PR_TOOL="):source.index("pr_checks_print()")]
+        return sh('. "$QARGI_TOOL/lib/gitflow.sh"\n' + helpers + '''
+            set -eo pipefail
+            BR=release/1.0.0 PR_REPO=github.com/acme/demo h=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            ''' + script, **env)
+
+    def test_hosted_ref_read_and_decoder_must_both_succeed(self):
+        script = '''
+            verb=push PR_STATE=nopr
+            pr_find() { :; }
+            ghq() {
+                [ "$1" = api ] || { echo "unexpected create" >&2; return 1; }
+                printf '%s' "$BODY"
+                return "$STATUS"
+            }
+            pr_after_push ""
+        '''
+        url = "https://api.github.com/repos/acme/demo/git/"
+        ref = "refs/heads/release/1.0.0"
+        valid = json.dumps(dict(ref=ref, url=url + ref,
+                                object=dict(type="commit", sha="a" * 40, url=url + "commits/" + "a" * 40)))
+        for status, body in [(0, "{"), (1, valid), (2, "{"), (124, ""), (141, valid), (255, "{")]:
+            with self.subTest(status=status):
+                rc, out, err = self.release_helper(script, BODY=body, STATUS=str(status))
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn("pushed release/1.0.0, but could not confirm", err)
+                self.assertIn("no pull request was created", err)
+                self.assertNotIn("unexpected create", err)
+                if status:
+                    self.assertNotIn("qargi-refusal/1 ", err)
+                else:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
+                                     ("release-pr-identity", "release push", "phase=after-push"))
+
+    def test_hosted_ref_status_pairs(self):
+        # Exercise the pipeline with errexit enabled. A failed producer
+        # takes precedence, including SIGPIPE and simultaneous failures.
+        rc, out, err = self.release_helper('''
+            ghq() { return "$producer"; }
+            python3() { return "$decoder"; }
+            for producer in 0 1 2 124 127 141 255; do
+                for decoder in 0 1 2 127 141 255; do
+                    status_code=0
+                    pr_head_confirmed || status_code=$?
+                    case $producer:$decoder in
+                        0:0) want=0;;
+                        0:1) want=1;;
+                        *) want=2;;
+                    esac
+                    [ "$status_code" = "$want" ] || { echo "$producer:$decoder -> $status_code"; exit 1; }
+                done
+            done
+        ''')
+        self.assertEqual((rc, out, err), (0, "", ""))
+
+    def test_final_check_results_require_a_compatible_command_status(self):
+        script = '''
+            verb=finish IGNORE_CHECKS=''
+            remote_tip() { RSTATE=found RTIP=$h; }
+            g() { echo "refs/heads/$BR $h symref="; }
+            pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1; }
+            ghq() { printf '%s' "$BODY"; return "$STATUS"; }
+            pr_confirm_finish
+        '''
+        for status, bucket, state in [
+                (0, "fail", "failing"), (1, "fail", "failing"), (1, "cancel", "failing"),
+                (0, "pending", "pending"), (8, "pending", "pending"), (8, "pass", "pending"),
+                (1, "pass", "unchecked"), (1, "pending", "unverified"), (8, "fail", "unverified"),
+                (124, "fail", "unverified"), (255, "pending", "unverified"), (127, "pass", "unverified")]:
+            with self.subTest(status=status, bucket=bucket):
+                body = json.dumps([dict(name="build", bucket=bucket)])
+                rc, out, err = self.release_helper(script, STATUS=str(status), BODY=body)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(f"checks are {state} at final confirmation: nothing was pushed", err)
+                if state in ("failing", "pending"):
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"], obj["exit"]),
+                                     ("release-pr-checks", "release finish", f"phase=final checks={state}", 1))
+                else:
+                    self.assertNotIn("qargi-refusal/1 ", err)
+
+    def test_ci_outage_override_is_scoped_and_the_next_read_starts_clean(self):
+        script = '''
+            verb=finish IGNORE_CHECKS=override PR_SCOPE=confirmed
+            remote_tip() { RSTATE=found RTIP=$h; }
+            g() { echo "refs/heads/$BR $h symref="; }
+            pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1 PR_SCOPE=$SCOPE; }
+            ghq() { echo '[{"name":"build","bucket":"fail"}]'; return "$status"; }
+            status=124
+            pr_confirm_finish
+            [ "$IGNORED" = 1 ]
+            IGNORE_CHECKS='' status=1
+            pr_confirm_finish
+        '''
+        for scope in ("confirmed", "replacement"):
+            with self.subTest(scope=scope):
+                rc, out, err = self.release_helper(script, SCOPE=scope)
+                self.assertEqual(rc, 1, err)
+                obj = contract(err)
+                if scope == "confirmed":
+                    self.assertIn("unverified at final confirmation, ignored on your word: override", out)
+                    self.assertEqual((obj["code"], obj["detail"]), ("release-pr-checks", "phase=final checks=failing"))
+                else:
+                    self.assertEqual(out, "")
+                    self.assertEqual((obj["code"], obj["detail"]), ("release-pr-identity", "phase=final"))
+
+    def test_ci_api_and_decoder_errors_are_not_rejected_evidence(self):
+        # Every producer prints the same data even when it fails. A decoder
+        # may also fail after writing its full result.
+        script = r'''
+            verb=finish
+            pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1; }
+            ghq() {
+                case $4 in
+                    checks) echo '[{"name":"build","bucket":"pass"}]'; return 0;;
+                    */actions/runs\?*) stage=runs;;
+                    */contents/*) stage=workflow;;
+                    */jobs\?*) stage=jobs;;
+                    *) return 99;;
+                esac
+                echo '{}'
+                if [ "$stage" = "$STAGE" ]; then return "$STATUS"; fi
+            }
+            python3() {
+                case $3 in
+                    github-run) echo "81 2 .github/workflows/build.yaml";;
+                    github-jobs) :;;
+                    checks) echo "candidate 1 0 0";;
+                    *) command python3 "$@"; return;;
+                esac
+                if [ "$3" = "$STAGE" ]; then return "$STATUS"; fi
+            }
+            pr_checks
+            [ "$PRC_STATE" = pass ] || pr_checks_refuse "$PHASE" "checks are $PRC_STATE"
+        '''
+        for stage in ("runs", "workflow", "jobs", "github-run", "github-jobs", "checks"):
+            for status in (0, 1, 127):
+                phase = {"runs": "plan", "workflow": "apply"}.get(stage, "resume")
+                with self.subTest(stage=stage, status=status):
+                    rc, out, err = self.release_helper(script, STAGE=stage, STATUS=str(status), PHASE=phase)
+                    if not status:
+                        self.assertEqual((rc, out, err), (0, "", ""))
+                        continue
+                    self.assertEqual((rc, out), (1, ""), err)
+                    self.assertIn("checks are unchecked" if stage == "checks" and status == 1 else "checks are unverified", err)
+                    if status == 1 and stage.startswith("github-"):
+                        obj = contract(err)
+                        self.assertEqual((obj["code"], obj["verb"], obj["detail"], obj["exit"]),
+                                         ("release-pr-checks", "release finish", f"phase={phase} checks=unverified", 1))
+                    else:
+                        self.assertNotIn("qargi-refusal/1 ", err)
+
+    def test_final_ref_outage_is_distinct_from_a_missing_branch(self):
+        for state in ("unchecked", "none", "absent", "found"):
+            with self.subTest(state=state):
+                rc, out, err = self.release_helper('''
+                    verb=finish IGNORE_CHECKS=override
+                    if [ "$STATE" = none ]; then
+                        # Exercise remote_tip's failed origin configuration read.
+                        g() { [ "$*" = "remote get-url origin" ] || exit 70; return 128; }
+                    else
+                        remote_tip() { RSTATE=$STATE RTIP=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; }
+                    fi
+                    pr_checks() { echo "unexpected checks"; }
+                    pr_confirm_finish
+                ''', STATE=state)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn("cannot confirm release/1.0.0", err)
+                self.assertIn("nothing was pushed", err)
+                if state in ("unchecked", "none"):
+                    self.assertNotIn("qargi-refusal/1 ", err)
+                else:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
+                                     ("release-pr-identity", "release finish", "phase=final"))
+
+    def test_final_local_branch_must_be_the_exact_direct_ref(self):
+        repo = tempfile.mkdtemp(prefix="release-ref.")
+        self.addCleanup(shutil.rmtree, repo, True)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+        git("init", "-q", "-b", "source")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "fixture")
+        head = git("rev-parse", "HEAD")
+        ref = "refs/heads/release/1.0.0"
+        # Revision lookup can fall back to this tag when the branch is missing.
+        git("update-ref", "refs/tags/" + ref, head)
+        script = '''
+            verb=finish IGNORE_CHECKS=override h=$HEAD_OID
+            remote_tip() { RSTATE=found RTIP=$h; }
+            pr_checks() { echo "checked"; PRC_STATE=pass; }
+            pr_confirm_finish
+        '''
+        for kind in ("missing", "direct", "symbolic"):
+            with self.subTest(kind=kind):
+                if kind == "direct":
+                    git("update-ref", ref, head)
+                elif kind == "symbolic":
+                    git("symbolic-ref", ref, "refs/heads/source")
+                rc, out, err = self.release_helper(script, REPO=repo, HEAD_OID=head)
+                if kind == "direct":
+                    self.assertEqual((rc, out, err), (0, "checked\n", ""))
+                    continue
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(f"cannot confirm release/1.0.0 at {head} here and on origin: nothing was pushed", err)
+                obj = contract(err)
+                self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
+                                 ("release-pr-identity", "release finish", "phase=final"))
+
+    def test_final_local_read_must_succeed_even_with_an_override(self):
+        head = "a" * 40
+        ref = "refs/heads/release/1.0.0"
+        valid = f"{ref} {head} symref="
+        child = f"{ref}/child {head} symref="
+        for status, body in [
+                (0, valid), (0, ""), (0, f"{ref} {'b' * 40} symref="),
+                (0, child), (0, "refs/tags/" + valid), (0, valid + "\n" + child),
+                (1, ""), (1, valid), (128, ""), (128, valid), (128, valid[:30])]:
+            with self.subTest(status=status, body=body):
+                rc, out, err = self.release_helper('''
+                    verb=finish IGNORE_CHECKS=override
+                    remote_tip() { RSTATE=found RTIP=$h; }
+                    g() {
+                        [ "$1" = for-each-ref ] && [ "$3" = "refs/heads/$BR" ] || exit 70
+                        printf '%s' "$BODY"
+                        return "$STATUS"
+                    }
+                    pr_checks() { echo "checked"; PRC_STATE=pass; }
+                    pr_confirm_finish
+                ''', STATUS=str(status), BODY=body)
+                if status == 0 and body == valid:
+                    self.assertEqual((rc, out, err), (0, "checked\n", ""))
+                    continue
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(f"cannot confirm release/1.0.0 at {head} here and on origin: nothing was pushed", err)
+                if status:
+                    self.assertNotIn("qargi-refusal/1 ", err)
+                else:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"], obj["exit"]),
+                                     ("release-pr-identity", "release finish", "phase=final", 1))
+
+    def test_final_lookup_outage_cannot_transfer_an_override(self):
+        rc, out, err = self.release_helper('''
+            verb=finish IGNORE_CHECKS=override PR_SCOPE=confirmed
+            remote_tip() { RSTATE=found RTIP=$h; }
+            g() { echo "refs/heads/$BR $h symref="; }
+            pr_checks() { PR_STATE=unchecked PR_WHY="lookup failed" PRC_STATE=invalid PR_SCOPE=unavailable; }
+            pr_confirm_finish
+        ''')
+        self.assertEqual((rc, out), (1, ""), err)
+        self.assertIn("lookup failed", err)
+        self.assertIn("nothing was pushed", err)
+        self.assertNotIn("qargi-refusal/1 ", err)
+
     def test_refuse_prints_the_refusal_and_exits_with_the_code_status(self):
         rc, out, err = sh('verb=push; refuse plan-stale moved=head,base token=012345012345; echo not-reached', PROJECT="acme", QARGI_ROLE="lead")
         self.assertEqual((rc, out), (1, ""))

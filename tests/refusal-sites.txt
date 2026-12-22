@@ -18,7 +18,7 @@
 22 lib/provision.sh
 9 lib/ref.sh
 33 lib/registry.sh
-102 lib/release.sh
+97 lib/release.sh
 62 lib/review.sh
 35 lib/session.sh
 2 lib/supervise.sh

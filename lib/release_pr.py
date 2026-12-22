@@ -101,8 +101,12 @@ def identify(rows, repo, base, branch, head):
 
 def checks(rows, rc):
     """Require explicit check results. A successful command alone proves nothing."""
+    # gh can exit 1 for failed checks and 8 for pending checks. Other
+    # failures can leave complete rows on stdout. Discard those rows.
+    if rc not in ("0", "1", "8"):
+        return "unverified"
     if not isinstance(rows, list) or not rows:
-        return "nochecks"
+        return "nochecks" if rc == "0" else "unchecked"
     counts = {"pass": 0, "fail": 0, "pending": 0, "skipped": 0}
     lines = []
     for row in rows:
@@ -115,6 +119,8 @@ def checks(rows, rc):
             raise ValueError("unknown check result")
         counts[state] += 1
         lines.append(f"{name}: {state}")
+    if (rc == "8" and counts["fail"]) or (rc == "1" and counts["pending"] and not counts["fail"]):
+        return "unverified"
     if counts["fail"]:
         verdict = "failing"
     elif counts["pending"] or rc == "8":

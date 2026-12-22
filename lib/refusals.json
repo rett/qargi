@@ -431,6 +431,36 @@
       "message": "{count} changelog fragments are left unfolded, or the released section of the changelog is empty",
       "next": {"lead": "fold them in the fix worktree, commit, then run qargi release fix VER --record", "host": "fold them in the fix worktree, commit, then run qargi release fix VER --record"}
     },
+    "release-pr-identity": {
+      "rule": "The release branch and pull request must match the expected repository, target, head and pull request number",
+      "why": "checks or approval for another pull request cannot authorize this release",
+      "class": "release",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "phase": "enum:before-push,after-push,plan,apply,resume,final"},
+      "message": "{verb} could not confirm the release pull request identity",
+      "next": {"lead": "check the branch on origin and the open pull requests into master, then inspect release status before retrying", "host": "check the branch on origin and the open pull requests into master, then inspect release status before retrying"}
+    },
+    "release-pr-checks": {
+      "rule": "Release finish requires passing checks for the confirmed pull request unless the owner has explicitly accepted the risk",
+      "why": "the release needs evidence that CI passed on the exact head being released",
+      "class": "release",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "phase": "enum:plan,apply,resume,final", "checks": "label"},
+      "message": "release finish lacks passing pull request checks ({checks})",
+      "next": {"lead": "check release status, resolve the CI problem and plan the finish again", "host": "check release status, resolve the CI problem and plan the finish again"}
+    },
+    "push-recovery-destination": {
+      "rule": "Recovery must check the destination of the attempted release push",
+      "why": "another repository cannot establish whether the signed tag and branches reached that destination",
+      "class": "release",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "cannot confirm the attempted push at its recorded destination: restore origin's push address before recovery",
+      "next": {"lead": "check the original push address and retry release finish there", "host": "check the original push address and retry release finish there"}
+    },
     "tag-foreign": {
       "rule": "An owner-signed release uses only the tag object its finish signed and recorded, here and at the publication repository",
       "why": "a tag of the release's name at another object (made by hand, by another run, or a lightweight one on the same commit), here or at the publication repository where publish creates the release, is not the one the owner signed: the steps after finish (assets, sign, site, publish) would build, sign or publish another tag, and deleting it could lose someone's work",

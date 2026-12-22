@@ -263,6 +263,7 @@
 4 python3 tests/test_run_evidence.py
 8 python3 tests/test_codex_qualify_names.py
 133 bash tests/test_live_harness.sh
-185 bash tests/test_release_tag_sign.sh
+243 bash tests/test_release_tag_sign.sh recovery
+234 bash tests/test_release_tag_sign.sh requests
 1 python3 tests/test_owner_signers_status.py
 14 python3 tests/test_sign_check.py

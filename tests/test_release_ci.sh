@@ -13,6 +13,13 @@ T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s TMPDIR=$T/tmp GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/tmp"
 REL="$DA release"; tok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
+# Check the contract independently of the human diagnostic. In particular,
+# neither provider output nor the owner's override words belong in detail.
+pr_refusal() {
+  sed -n 's/^qargi-refusal\/1 //p' <<<"$out" |
+    jq -se --arg code "$1" --arg verb "release $2" --arg detail "$3" \
+      'length == 1 and (.[0] | .code == $code and .exit == 1 and .verb == $verb and .detail == $detail)' >/dev/null
+}
 # rstart ARGS: release start through its plan (a token) and the approval; a refusal of the plan is printed and fails
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
 # The stub reads the pushed commit from the bare origin. A test may change
@@ -21,6 +28,11 @@ export PR_FIXTURE=$T PR_API=$PWD/tests/fixtures/release/gh
 cat > "$T/gh" <<'G'
 #!/usr/bin/env bash
 T=$PR_FIXTURE
+if [[ $1 == api && $4 == */git/ref/heads/* && ${PR_TEST_MALFORMED:-} == 1 ]]; then
+  echo "$*" >> "$T/gh.log"
+  printf '{'
+  exit "${PR_TEST_REF_RC:-0}"
+fi
 if [ "$1" = api ]; then PR_TEST_FILE=$T/pr.branch PR_TEST_NUM=$(cat "$T/pr.num" 2>/dev/null) exec bash "$PR_API" "$@"; fi
 echo "$*" >> "$T/gh.log"
 case "$*" in
@@ -90,17 +102,23 @@ out=$($REL start 0.2.0 --push 2>&1); rc=$?
 # The repository hosting the PR can be different from the push destination.
 git clone -q --bare "$R" "$T/host.git"
 ref=refs/heads/release/0.2.0
-for mode in missing stale failed; do
-  api_rc=0
+for mode in missing stale failed malformed failed-malformed; do
+  api_rc=0 malformed=0
   case $mode in
     missing) git -C "$T/host.git" update-ref -d "$ref";;
     stale) git -C "$T/host.git" update-ref "$ref" master;;
     failed) git -C "$T/host.git" update-ref "$ref" "$(git -C "$R" rev-parse "$ref")"; api_rc=1;;
+    malformed) malformed=1;;
+    failed-malformed) malformed=1; api_rc=2;;
   esac
   : > "$T/gh.log"
   t=$(PR_TEST_HOST=$T/host.git $REL push 0.2.0 2>&1 | tok)
-  out=$(PR_TEST_HOST=$T/host.git PR_TEST_REF_RC=$api_rc $REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-  [ "$rc" = 1 ] && grep -q 'no pull request was created' <<<"$out" &&
+  out=$(PR_TEST_HOST=$T/host.git PR_TEST_REF_RC=$api_rc PR_TEST_MALFORMED=$malformed $REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+  case $mode in
+    stale|malformed) pr_refusal release-pr-identity push phase=after-push;;
+    *) ! grep -q '^qargi-refusal/1 ' <<<"$out";;
+  esac &&
+    [ "$rc" = 1 ] && grep -q 'pushed release/0.2.0, but could not confirm' <<<"$out" && grep -q 'no pull request was created' <<<"$out" &&
     [ "$(git -C "$T/origin.git" rev-parse "$ref")" = "$(git -C "$R" rev-parse "$ref")" ] &&
     grep -Fxq 'api --hostname github.com repos/acme/relci/git/ref/heads/release/0.2.0' "$T/gh.log" &&
     ! grep -q 'pr create' "$T/gh.log" && [ ! -e "$T/pr.branch" ] &&
@@ -126,7 +144,7 @@ old=$(git -C "$T/origin.git" rev-parse release/0.2.0)
 t=$($REL fix 0.2.0 --push | tok)
 echo base > "$T/mode"
 out=$($REL fix 0.2.0 --push --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "wrong pull request base" <<<"$out" && [ "$(git -C "$T/origin.git" rev-parse release/0.2.0)" = "$old" ] \
+[ $rc = 1 ] && pr_refusal release-pr-identity push phase=before-push && grep -q "wrong pull request base" <<<"$out" && [ "$(git -C "$T/origin.git" rev-parse release/0.2.0)" = "$old" ] \
   && ok "a retarget after the fix plan stops the push" || no "retarget fix: rc=$rc $out"
 rm "$T/mode"; echo 9 > "$T/pr.num"
 out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
@@ -135,7 +153,7 @@ out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 echo 8 > "$T/pr.num"; touch "$T/nopr" "$T/refuse"
 other=$($REL push 0.2.0 | tok)
 out=$($REL push 0.2.0 --plan "$other" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "gh pr create failed" <<<"$out" && ! grep -q "updated PR" <<<"$out" \
+[ $rc = 1 ] && ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q "pushed release/0.2.0; gh pr create failed" <<<"$out" && ! grep -q "updated PR" <<<"$out" \
   && ok "a URL in a create error cannot establish the pull request identity" || no "create refusal: rc=$rc $out"
 rm "$T/nopr" "$T/refuse"
 setchecks 0 "$green"
@@ -143,7 +161,12 @@ setchecks 0 "$green"
 for mode in base fork owner source repo branch sha closed missing partial two; do
   echo "$mode" > "$T/mode"
   out=$($REL finish 0.2.0 --ignore-checks "manual review" 2>&1); rc=$?
-  [ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "pull request identity refused" <<<"$out" \
+  if [ "$mode" = partial ]; then
+    grep -q 'partial pull request response' <<<"$out" && ! grep -q '^qargi-refusal/1 ' <<<"$out"
+  else
+    pr_refusal release-pr-identity finish phase=plan
+  fi &&
+    [ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "pull request identity refused" <<<"$out" \
     && ok "finish refuses green checks with mismatched or ambiguous identity ($mode)" || no "identity $mode: rc=$rc $out"
 done
 out=$($REL status 0.2.0 2>&1)
@@ -169,14 +192,35 @@ for mode in target base head number fork push pending missing newer untrusted un
   grep -q 'CI run or required jobs not verified' <<<"$out" && ! grep -q 'all passed' <<<"$out" \
     && ok "status withholds green for $mode run evidence" || no "$mode: $out"
 done
-for mode in target head number unrelated missing no-url; do
+# A complete jobs response followed by a command failure and a successful
+# read of rejected evidence both block the plan. Only the latter is a refusal.
+release_refs() {
+  git -C "$R" for-each-ref refs/heads refs/tags &&
+    git -C "$T/origin.git" for-each-ref refs/heads refs/tags
+}
+before=$(release_refs) || no "read release refs"
+for mode in target head number unrelated missing no-url partial; do
   out=$(PR_TEST_RUN=$mode $REL finish 0.2.0 2>&1); rc=$?
-  [ "$rc" = 1 ] && grep -q 'are unverified' <<<"$out" && [ -z "$(tok <<<"$out")" ] \
+  if [ "$mode" = partial ]; then
+    ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'CI evidence lookup or decoder failed' <<<"$out"
+  else
+    pr_refusal release-pr-checks finish "phase=plan checks=unverified"
+  fi &&
+    [ "$rc" = 1 ] && grep -q 'are unverified' <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ "$(release_refs)" = "$before" ] \
     && ok "no finish on $mode evidence" || no "$mode finish: rc=$rc $out"
 done
 out=$(PR_TEST_RUN=target $REL finish 0.2.0 --ignore-checks "manual review" 2>&1)
 [ -n "$(tok <<<"$out")" ] && grep -q 'unverified.*ignored on your word' <<<"$out" \
   && ok "an unverified run can be overridden for this scope" || no "override run: $out"
+for status in 124 255; do
+  for bucket in fail pending; do
+    setchecks "$status" "[{\"name\":\"build\",\"bucket\":\"$bucket\"}]"
+    out=$($REL finish 0.2.0 2>&1); rc=$?
+    [ "$rc" = 1 ] && [ -z "$(tok <<<"$out")" ] && ! grep -q '^qargi-refusal/1 ' <<<"$out" &&
+      grep -Fq "gh pr checks failed (exit $status)" <<<"$out" && [ "$(release_refs)" = "$before" ] &&
+      ok "failed checks command ($status) cannot establish $bucket" || no "checks $status $bucket: rc=$rc $out"
+  done
+done
 for bad in cancel skipping malformed exit pending link absent; do
   case $bad in
     cancel|skipping) setchecks 0 "[{\"name\":\"build\",\"bucket\":\"$bad\"}]";;
@@ -193,7 +237,7 @@ done
 setchecks 0 '[]'
 out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out")
 out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "nochecks" <<<"$out" && ok "empty successful CLI output cannot pass" || no "empty checks: rc=$rc $out"
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=nochecks" && grep -q "nochecks" <<<"$out" && ok "empty successful CLI output cannot pass" || no "empty checks: rc=$rc $out"
 # --- status: the checks of the pull request
 setchecks 1 '[{"name":"build","bucket":"fail"},{"name":"lint","bucket":"pass"},{"name":"docs","bucket":"pending"}]'
 out=$($REL status 0.2.0 2>&1)
@@ -224,7 +268,7 @@ touch "$T/nopr"
 t=$($REL finish 0.2.0 --ignore-checks "manual review" | tok)
 git -C "$T/origin.git" update-ref -d refs/heads/release/0.2.0
 out=$($REL finish 0.2.0 --ignore-checks "manual review" --plan "$t" --approved go 2>&1); rc=$?
-[ -n "$t" ] && [ $rc = 1 ] && grep -q "cannot confirm release/0.2.0" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+[ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-identity finish phase=final && grep -q "cannot confirm release/0.2.0" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
   && ok "a stale tracking ref cannot stand in for the live release head" || no "deleted head: rc=$rc $out"
 git -C "$R" push -q origin release/0.2.0
 rm "$T/nopr"
@@ -232,10 +276,10 @@ rm "$T/nopr"
 # --- finish: the plan lists the checks and refuses while one fails or is pending
 setchecks 1 '[{"name":"build","bucket":"fail"},{"name":"lint","bucket":"pass"}]'
 out=$($REL finish 0.2.0 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "checks of the pull request of release/0.2.0 are failing" <<<"$out" && grep -qx "  check build: fail" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "a failing check refuses the plan, which names the check and gives no token" || no "finish failing: rc=$rc $out"
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=failing" && grep -q "checks of the pull request of release/0.2.0 are failing" <<<"$out" && grep -qx "  check build: fail" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "a failing check refuses the plan, which names the check and gives no token" || no "finish failing: rc=$rc $out"
 setchecks 8 '[{"name":"build","bucket":"pending"}]'
 out=$($REL finish 0.2.0 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "are pending" <<<"$out" && grep -q -- "--ignore-checks" <<<"$out" && ok "a pending check refuses the plan and names the way past" || no "finish pending: rc=$rc $out"
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=pending" && grep -q "are pending" <<<"$out" && grep -q -- "--ignore-checks" <<<"$out" && ok "a pending check refuses the plan and names the way past" || no "finish pending: rc=$rc $out"
 out=$($REL finish 0.2.0 --ignore-checks "" 2>&1); rc=$?
 [ $rc = 2 ] && grep -q "needs the reason" <<<"$out" && ok "--ignore-checks needs words" || no "ignore empty: rc=$rc $out"
 out=$($REL start 0.2.0 --ignore-checks x 2>&1); rc=$?
@@ -251,7 +295,7 @@ setchecks 0 "$green"
 t=$($REL finish 0.2.0 | tok)
 setchecks 1 '[{"name":"build","bucket":"fail"}]'
 out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "checks of the pull request of release/0.2.0 are failing" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "a check that fails between plan and apply refuses the apply and tags nothing" || no "apply failing: rc=$rc $out"
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=failing" && grep -q "checks of the pull request of release/0.2.0 are failing" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "a check that fails between plan and apply refuses the apply and tags nothing" || no "apply failing: rc=$rc $out"
 # no gh: the plan warns, the apply refuses unless the words are given
 out=$(QARGI_GH=$T/nogh $REL finish 0.2.0 2>&1); rc=$?
 t=$(tok <<<"$out")
@@ -273,7 +317,7 @@ for late in pending fail; do
   setchecks 0 "$green"
   printf '[{"name":"build","bucket":"%s"}]\n' "$late" > "$T/late"
   out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-  [ "$rc" = 1 ] && grep -q "checks are $late.*at final confirmation" <<<"$out" \
+  [ "$rc" = 1 ] && pr_refusal release-pr-checks finish "phase=final checks=${late/fail/failing}" && grep -q "checks are $late.*at final confirmation" <<<"$out" \
     && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
     && ! git -C "$T/origin.git" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
     && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] \
@@ -340,13 +384,13 @@ out=$($REL push 0.2.2 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && ! git -C "$T/origin.git" rev-parse -q --verify refs/heads/release/0.2.2 >/dev/null \
   && ok "a branch-only token cannot open a PR when service returns" || no "lookup changed: rc=$rc $out"
 out=$(QARGI_GH=false $REL push 0.2.2 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "no pull request was verified" <<<"$out" && ! grep -q "updated PR" <<<"$out" \
+[ $rc = 1 ] && ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q "no pull request was verified" <<<"$out" && ! grep -q "updated PR" <<<"$out" \
   && [ "$(git -C "$T/origin.git" rev-parse release/0.2.2)" = "$(git -C "$R" rev-parse release/0.2.2)" ] \
   && ok "a failed lookup allows only the planned branch push and cannot claim PR success" || no "branch push: rc=$rc $out"
 
 touch "$T/wrong-url"
 t=$($REL push 0.2.2 | tok); out=$($REL push 0.2.2 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "could not confirm the identity" <<<"$out" && ! grep -q "and opened:" <<<"$out" \
+[ $rc = 1 ] && pr_refusal release-pr-identity push phase=after-push && grep -q "pushed release/0.2.2, but could not confirm the identity" <<<"$out" && ! grep -q "and opened:" <<<"$out" \
   && ok "creation requires the returned URL and observed PR number to agree" || no "wrong create URL: rc=$rc $out"
 rm "$T/wrong-url"
 t=$($REL push 0.2.2 | tok); $REL push 0.2.2 --plan "$t" --approved go >/dev/null 2>&1 || no "push 0.2.2"

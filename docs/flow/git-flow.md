@@ -261,10 +261,17 @@ refusal changes nothing.
    A fork, another repository or base, a different branch or commit, or multiple open matches cannot qualify.
    The finish token covers the repository, base, branch, full commit ID and pull request number. Apply checks them
    again with fresh check results after local work and before preparing or tagging. Signed finish does the
-   same before sending or retrying its push. These remote reads cannot prevent changes after the last
-   observation. A cut records the target at approval and the
-   pull request identity at push. A changed identity requires a new approval. If status cannot confirm
-   the recorded identity before preparation, it points to a separate finish plan. Once prepared,
+   same before sending or retrying its push. Final confirmation requires successful reads of the exact
+   release head both locally and on origin, even with `--ignore-checks`. The local branch under
+   `refs/heads/` must point directly to the approved commit. A tag or symbolic ref cannot stand
+   in for it. A missing or changed branch gives a `release-pr-identity` refusal.
+   A read error, including failure to read the origin URL, stops the finish without a refusal code.
+   These remote reads cannot prevent changes after the last
+   observation. A cut records the target at approval and the pull request identity at push.
+   A changed identity requires a new approval. A separately approved push updates the recorded
+   identity but leaves the cut's approved target in place.
+   Before preparation, `release push` and `release status` point to a separate finish plan if
+   they cannot confirm both the approved target and the identity recorded by the push. Once prepared,
    follow the signing or recovery instructions. The cut token cannot approve the signed push.
    Once the push has reached origin,
    recovery completes the local steps even if the pull request has closed. Recovery after a signed push
@@ -294,6 +301,12 @@ refusal changes nothing.
    (`NaN`, `Infinity`, `-Infinity`) throughout responses and job declarations. Missing or conflicting evidence,
    an incomplete page (over 100 runs for that head or 100 jobs in the attempt), and partial reruns without
    every required job need a fresh complete run or the explicit override.
+
+   When CI blocks `release finish`, a `release-pr-checks` refusal identifies the phase and the
+   observed check state. GitHub CLI can report failed checks with exit 1 and pending checks with
+   exit 8. A command error, a failed Actions or workflow lookup, or an unexpected decoder exit
+   gives a plain error even if the command printed results before it failed. The same pull request
+   identity and owner override rules apply.
 
    To opt in, one reviewed workflow under `.github/workflows/` records the event in its run name and declares
    its required job names in one comment at the release commit. For example, a workflow with a job named
@@ -435,7 +448,9 @@ refusal changes nothing.
    that way, with `release fix --push`); the cut
    records that and goes on from the new state. `finish` is still the push and tag gate: the approval words are the owner's, and
    `--ignore-checks "<words>"` at the call is recorded as before. `release plan VERSION` again, and `release status`, show which
-   steps ran; `--again` discards the record. The single verbs and their own tokens work as before.
+   steps ran. `--again` discards the record. When finish is next, reopening the plan points to
+   `qargi release status VERSION` (add `--hotfix` for a hotfix) for current pull request and signing
+   instructions. The single verbs and their own tokens work as before.
    A fix after `start`, and what the cut's approval covers of it:
    - `qargi release fix VERSION --record` journals the commits you made with git on the release (or hotfix) branch. It is a record of
      fact, like `ref note`: the lead's (exit 2 in a member run), with no plan, no token and no approval, and exclusive with `--push`,
